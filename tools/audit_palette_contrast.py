@@ -32,8 +32,8 @@ def main():
     source=(Path(__file__).resolve().parents[1]/'gui/src/theme.cpp').read_text()
     block=source.split('const Palette PALETTES[] = {',1)[1].split('\n};',1)[0]
     palettes=re.findall(r'\{"([^"\n]+)",\s*"[^"\n]+",\s*\{([^}]+)\}\}',block)
-    if len(palettes)!=57 or len({name for name,_ in palettes})!=len(palettes):
-        raise ValueError('Expected 57 distinct built-in palettes; update audit for palette changes')
+    if len(palettes)!=66 or len({name for name,_ in palettes})!=len(palettes):
+        raise ValueError('Expected 66 distinct built-in palettes; update audit for palette changes')
     total=failed=exempt=0; affected=set()
     with a.output.open('w',encoding='utf-8',newline='') as f:
         w=csv.writer(f, lineterminator='\n'); w.writerow(['palette','role','foreground','background','ratio','target','status'])

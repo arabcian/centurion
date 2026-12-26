@@ -21,8 +21,8 @@ enum class Mode { Vram, Core };
 enum class Verdict { Pass, Fail, Incomplete };
 
 constexpr int KEEP = 50;
-/// The core test with voltage droop and load steps in it. A pass of one with a lower number (or none) is weaker evidence.
-constexpr int SUITE = 2;
+/// The core test with all its loads in their present shares. A pass of one with a lower number (or none) is weaker evidence.
+constexpr int SUITE = 3;
 constexpr int MIN_PERCENT = 10, MAX_PERCENT = 95;
 constexpr int DEFAULT_PERCENT = 80, DEFAULT_MINUTES = 10;
 
@@ -43,7 +43,7 @@ struct Plan {
     QString error;  // "device", "percent" or "seconds": not startable; args empty
 };
 /// `percent` is only used by Mode::Vram.
-Plan plan(Mode m, const QString &pci, int percent, int seconds);
+Plan plan(Mode m, const QString &pci, int percent, int seconds, const QString &profile = {});
 
 /// What the output said so far, fed line by line.
 struct Run {
@@ -51,15 +51,18 @@ struct Run {
     qint64 errorLines = 0;
     qint64 passes = 0;
     qint64 bytes = 0;        // start: how much one run tests
-    QString name;            // start: the device
+    QString name, driver, vramProfile; // start: device, driver and selected VRAM profile
     QString status;          // end: pass / fail / stopped / device_lost / init_failed
     QString msg;             // end
     QString reason;          // end: why it was lost or could not run ("timeout": work not finished in time, the driver reported no loss)
     QString load;            // start: what the core test runs (mix, or one load by name)
     int suite = 0;           // start: how much the core test finds (SUITE); 0 = a tool from before it said so
+    QJsonObject experiment;  // start/end: experimental profile parameters
     QJsonObject loads;       // end: passes, errors and GPU seconds of each load of the core test
+    QJsonObject traffic, errorStats; // progress/end: logical VRAM traffic and complete mismatch summaries
+    double activeSeconds = 0;
     QJsonObject timing;      // end: gpu_busy_pct, submit_ms_max, timing, timing_invalid (docs/GPUSTRESS.md §3a), as far as given
-    bool ended = false, deviceLost = false;
+    bool active = false, ended = false, deviceLost = false;
 };
 void feed(Run &r, const QString &line);
 
@@ -79,10 +82,16 @@ QString verdictName(Verdict v);
 
 /// What NVML said while the test loaded the GPU: the clock, power and temperature the tested curve really gave.
 struct Load {
-    int samples = 0, limited = 0;
+    int samples = 0, limited = 0, busySamples = 0;
+    int powerSamples = 0, temperatureSamples = 0, limitSamples = 0;
+    int intervals = 0, windowSamples = 0;
+    int memSamples = 0, windowClockSamples = 0, windowMemSamples = 0, windowTempSamples = 0;
+    double memMhz = 0, windowMhz = 0, windowMemMhz = 0, windowCelsius = 0;
+    double windowWatts = 0;
     double mhz = 0, watts = 0, celsius = 0;  // sums
     /// One reading. Without load (start-up, a pause between passes) or without a clock it is left out.
-    void add(unsigned busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, bool powerLimited);
+    void add(std::optional<unsigned> busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, std::optional<bool> powerLimited, std::optional<unsigned> memoryClock = std::nullopt);
+    void merge(const Load &other);
     /// {"mhz", "watts", "celsius", "power_limited"}: averages, and whether the power limit held the clock most of the
     /// time. Empty under MIN_SAMPLES.
     QJsonObject summary() const;
@@ -90,6 +99,24 @@ struct Load {
 constexpr int MIN_SAMPLES = 20;
 /// "2050 MHz · 78 W · 71 °C" of a stored summary; empty without one.
 QString loadText(const QJsonObject &summary);
+
+/// Active-window telemetry for devices without NVML. Only a verified active PCI device is read.
+/// nowMs is monotonic; root may be a synthetic sysfs tree in a unit test.
+class SysfsMeter {
+public:
+    Load read(const QString &root, const QString &pci, int vendor, qint64 nowMs);
+private:
+    QString energyPath_;
+    std::optional<quint64> lastEnergy_;
+    qint64 lastMs_ = -1;
+};
+QString windowText(const QJsonObject &summary);
+
+/// Relative payload-throughput drop vs. the newest comparable prior clean run; unknown => no warning.
+std::optional<double> vramDrop(const QJsonObject &record, const QJsonArray &history);
+
+/// Advisory only: all five profiles must have two non-overlapping repeat ranges in comparable records.
+std::optional<QString> powerWinner(const QJsonArray &history, const QString &pci);
 
 QString stateFile();
 QJsonArray load();

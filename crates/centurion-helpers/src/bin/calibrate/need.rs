@@ -81,7 +81,7 @@ pub(super) fn groups(cal: &Calibration, items: &[Item], cx: &str, models: bool, 
     let all = knobs(cal, items, cx, models);
     let worst = all.values().filter_map(|k| k.loss).fold(0.0, f64::max);
     let judged = worst > 0.0;
-    let table = |k: &str| tune::find(k).map_or(if k == centurion_helpers::autotune::SLICE_KEY { "Scheduler" } else { "Memory" }, |t| t.group);
+    let table = |k: &str| tune::find(k).map_or(match k { centurion_helpers::autotune::SLICE_KEY => "Scheduler", EPP_DIES_KEY => "CPU", _ => "Memory" }, |t| t.group);
     let round = |x: f64| (x * 1e4).round() / 1e4;
     let mut out: Vec<(f64, Value)> = Vec::new();
     for g in calib::GROUPS {

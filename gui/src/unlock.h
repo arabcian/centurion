@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <functional>
 
 class QWidget;
 
@@ -33,10 +34,16 @@ public:
     bool canWrite(quint64 session) const { return session && session == writeSession(); }
     /// Asks for the PIN (or for a new one when none is set) and unlocks.
     void requestUnlock(QWidget *parent);
+    // Continue only after this prompt succeeds, never after a later, unrelated unlock.
+    bool requestUnlockFor(QWidget *parent, std::function<void()> then);
     /// Locks the UI. `keepScenes`: scene steps keep the grant (window closed, app still in the tray).
     void lock(bool keepScenes);
     /// Sets a new PIN (administrator password), then unlocks with it.
     void changePin(QWidget *parent);
+    /// Replaces the plain input dialogs. Gets the note to show and whether a new PIN is wanted (it then asks for it
+    /// twice itself); answers with the PIN, or nothing when cancelled.
+    using Prompt = std::function<QString(QWidget *parent, const QString &note, bool create)>;
+    static void setPrompt(Prompt prompt);
 
 Q_SIGNALS:
     void changed(bool unlocked);
@@ -45,13 +52,15 @@ private:
     Manager();
     bool eventFilter(QObject *receiver, QEvent *event) override;
     void askPin(QWidget *parent, const QString &note);
-    void setNewPin(QWidget *parent);
+    void setNewPin(QWidget *parent, const QString &why = {});
     void submitPin(QWidget *parent, const QString &pin, bool retryWrongPin);
     void revokeGrant(bool keepScenes);
     void setUnlocked(bool on);
     QTimer idleTimer_;
     quint64 session_ = 0;
     bool unlocked_ = false;
+    std::function<void()> continuation_;
+    void finishPrompt() { continuation_ = {}; busy_ = false; }
     bool busy_ = false;
     bool revoking_ = false;
     bool hiddenDuringUnlock_ = false;

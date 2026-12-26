@@ -15,9 +15,11 @@ class MainWindow;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QHBoxLayout;
 class QLabel;
 class QPushButton;
 class QSlider;
+class QVBoxLayout;
 
 class QuickPanel : public QFrame {
     Q_OBJECT
@@ -38,9 +40,13 @@ Q_SIGNALS:
 protected:
     bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
+    class Meter;
     void refresh();
+    /// The new look (Experimental): a card with one row per setting. Returns where a row's control goes.
+    QHBoxLayout *settingRow(QVBoxLayout *column, QWidget *picture, const QString &name);
     void refreshLimiter();
     void refreshLive();
 
@@ -49,6 +55,9 @@ private:
     explicit QuickPanel(HomeTab *home) : win_(nullptr), home_(home) {}
 #endif
     MainWindow *win_;
+    Meter *meters_[4] = {};  // CPU, GPU, power, battery
+    bool fresh_ = false;     // Experimental
+    QFrame *ground_ = nullptr;
     HomeTab *home_;
     std::function<bool()> claim_;
     QButtonGroup *profiles_;

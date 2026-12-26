@@ -29,6 +29,12 @@ use std::time::Duration;
 
 const INTERVAL: Duration = Duration::from_secs(2);
 
+fn clock_ms(id: libc::clockid_t) -> Option<i64> {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    if unsafe { libc::clock_gettime(id, &mut t) } != 0 { return None; }
+    Some(t.tv_sec * 1000 + t.tv_nsec / 1_000_000)
+}
+
 fn main() {
     centurion_helpers::init();
     if unsafe { libc::geteuid() } != 0 {
@@ -68,6 +74,8 @@ fn main() {
     const CHARGER_EVERY: u32 = 15;  // x INTERVAL = 30 s
     let (mut tick, mut weak) = (0u32, None::<bool>);
     loop {
+        let boot = clock_ms(libc::CLOCK_BOOTTIME);
+        let mono = clock_ms(libc::CLOCK_MONOTONIC);
         let mut line = match legion_wmi::ec_gpu_temp() {
             Ok(t) => { fails = 0; worked = true; serde_json::json!({"gpu_temp_c": t}) }
             Err(e) => {
@@ -88,6 +96,8 @@ fn main() {
         if tick % CHARGER_EVERY == 0 { weak = legion_wmi::charger_weak(); }
         tick = tick.wrapping_add(1);
         if let Some(w) = weak { line["charger_weak"] = serde_json::json!(w); }
+        line["captured_boottime_ms"] = serde_json::json!(boot);
+        line["suspend_offset_ms"] = serde_json::json!(boot.zip(mono).map(|(b, m)| b - m));
         if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() { break; }
         std::thread::sleep(INTERVAL);
     }

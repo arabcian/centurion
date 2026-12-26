@@ -11,6 +11,7 @@
 #include "../src/zone4tab.h"
 #include "lamplayout319.h"
 
+#include <QGroupBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -234,6 +235,26 @@ static void editorTests() {
         });
         Q_EMIT chips.last()->clicked();
         check(!tab.hasUnappliedChanges(), "a colour picked for an effect that is gone changes nothing");
+    }
+    if (theme::experimentalEnabled()) {
+        // A message lies over the keyboard's box: the keyboard neither moves nor changes its size.
+        LightingTab tab(access);
+        tab.resize(1400, 850);
+        tab.show();
+        open(tab);
+        auto *keyboard = tab.findChild<KeyboardView *>();
+        waitFor([] { return false; }, 100);
+        const QRect before = keyboard->geometry();
+        const QPoint at = keyboard->mapTo(&tab, QPoint());
+        tab.activateProfile(1);
+        QLabel *note = nullptr;
+        check(waitFor([&] {
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text() == "Profile 1 active.") note = l;
+            return note && !tab.busy();
+        }), "the new profile is reported");
+        waitFor([] { return false; }, 100);
+        check(keyboard->geometry() == before && keyboard->mapTo(&tab, QPoint()) == at, "a message does not move the keyboard");
+        check(note->parentWidget() == keyboard->parentWidget() && before.contains(note->geometry()), "the message is in the keyboard's box");
     }
     {
         // Painting in the colour of an effect that covers all lights keeps them all.
@@ -685,6 +706,24 @@ print('{"ok":true,"frames":1}', flush=True)
     LightingTab spectrum(access);
     Zone4Tab zone4(access);
     check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }), "read-only Spectrum preview loads while locked");
+    if (theme::experimentalEnabled()) {
+        // The effects, the keyboard and the open effect's settings: in every width, all three stay on the page.
+        auto *deck = spectrum.findChild<QWidget *>(QStringLiteral("lightingWorkspace"));
+        auto *board = spectrum.findChild<KeyboardView *>();
+        check(deck && board && deck->isAncestorOf(board), "profile editor has the keyboard");
+        spectrum.show();
+        for (const QSize size : {QSize(1800, 900), QSize(760, 540), QSize(1800, 900)}) {
+            spectrum.resize(size);
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const auto groups = deck->findChildren<QGroupBox *>();
+            check(groups.size() >= 4 && std::all_of(groups.cbegin(), groups.cend(), [deck](const QGroupBox *box) {
+                return box->isVisible() && box->width() > 100 && deck->rect().contains(QRect(box->mapTo(deck, QPoint()), box->size())); }),
+                "every group of the editor stays on the page");
+        }
+        const auto centre = board->mapTo(deck, board->rect().center());
+        check(std::abs(centre.x() - deck->width() / 2) <= 4, "the keyboard stands in the middle");
+    } else {
     auto *split = spectrum.findChild<QSplitter *>(QStringLiteral("lightingWorkspace"));
     check(split && split->count() == 2, "profile editor has both panes");
     auto *workspace = split->parentWidget();
@@ -701,6 +740,7 @@ print('{"ok":true,"frames":1}', flush=True)
         check(split->isVisible() && split->count() == 2 && split->widget(0)->isVisible()
               && split->widget(1)->isVisible() && split->sizes().at(0) > 0 && split->sizes().at(1) > 0,
               "widening restores both layout and effects panes");
+    }
     }
     spectrum.hide();
     auto *profile = spectrum.findChild<QComboBox *>();
@@ -743,7 +783,7 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 53 && startResource,
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 55 && startResource,
           "every sound and screen effect has a tile and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };

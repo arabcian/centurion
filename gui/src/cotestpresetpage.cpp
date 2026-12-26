@@ -4,6 +4,7 @@
 #include "cpustress.h"
 #include "cpustressbox.h"
 #include "glyphs.h"
+#include "pageparts.h"
 #include "ryzentab.h"
 #include "theme.h"
 
@@ -148,10 +149,14 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     glyphs::button(removeStep_, "trash");
     glyphs::button(up_, "up");
     glyphs::button(down_, "down");
-    auto *actions = new QHBoxLayout;
-    for (QPushButton *b : {new_, copy_, delete_}) actions->addWidget(b);
-    actions->addStretch(1);
-    savedLayout->addLayout(actions);
+    if (theme::experimentalEnabled()) {
+        page->addWidget(new pageparts::ActionBar(delete_, pageparts::primary(new_), copy_));
+    } else {
+        auto *actions = new QHBoxLayout;
+        for (QPushButton *b : {new_, copy_, delete_}) actions->addWidget(b);
+        actions->addStretch(1);
+        savedLayout->addLayout(actions);
+    }
 
     connect(new_, &QPushButton::clicked, this, [this] { create(false); });
     connect(copy_, &QPushButton::clicked, this, [this] { create(true); });

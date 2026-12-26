@@ -33,5 +33,20 @@ struct Range {
         out.push_back(high);
         return out;
     }
+    /// This range widened to round marks (1, 2, 2.5 or 5 times a power of ten apart), about `divisions` steps of
+    /// them. The first and the last mark are its ends. A range too odd for that is returned as ticks() has it.
+    std::vector<double> roundTicks(unsigned divisions = 4) const {
+        const long double span = static_cast<long double>(high) - low;
+        divisions = std::clamp(divisions, 1u, 12u);
+        if (!(span > 0) || !(span < 1e15L) || !(span > 1e-12L)
+            || std::max(std::fabs(static_cast<long double>(low)), std::fabs(static_cast<long double>(high))) / span > 1e9L) return ticks(divisions);
+        const long double rough = span / divisions, power = std::pow(10.0L, std::floor(std::log10(rough)));
+        long double step = 10 * power;
+        for (const long double nice : {1.0L, 2.0L, 2.5L, 5.0L}) if (nice * power >= rough * 0.999L) { step = nice * power; break; }
+        const long double first = std::floor(low / step + 1e-9L), last = std::ceil(high / step - 1e-9L);
+        std::vector<double> out;
+        for (long double i = first; i <= last; ++i) out.push_back(double(i * step));
+        return out;
+    }
 };
 }

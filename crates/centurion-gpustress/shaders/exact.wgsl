@@ -23,7 +23,12 @@ struct Params {
     mask: u32,     // droop: table words - 1 (a power of two)
 }
 // count of all mismatches, then the first 16 as (word index, integer result, f32 result)
-struct Found { count: atomic<u32>, first: array<u32, 48> }
+// Shared region ABI: first 16 examples, 32 bit counters and word-index bounds.
+struct Found {
+    count: atomic<u32>, first: array<u32, 48>, high: array<u32, 16>,
+    bits: array<atomic<u32>, 32>, single: atomic<u32>,
+    min_lo: atomic<u32>, max_lo: atomic<u32>, min_hi: atomic<u32>, max_hi: atomic<u32>,
+}
 
 var<push_constant> p: Params;
 @group(0) @binding(0) var<storage, read_write> found: Found;
@@ -104,6 +109,18 @@ fn report(id: u32, s: vec4<u32>, t: vec4<u32>, first_want: vec4<u32>, first_got:
     for (var j = 0u; j < 4u; j++) {
         if want[j] != got[j] {
             let slot = atomicAdd(&found.count, 1u);
+            let diff = want[j] ^ got[j];
+            if countOneBits(diff) == 1u { atomicAdd(&found.single, 1u); }
+            var remaining = diff;
+            while remaining != 0u {
+                let bit = firstTrailingBit(remaining);
+                atomicAdd(&found.bits[bit], 1u);
+                remaining &= remaining - 1u;
+            }
+            atomicMin(&found.min_lo, id * 4u + j);
+            atomicMax(&found.max_lo, id * 4u + j);
+            atomicMin(&found.min_hi, 0u);
+            atomicMax(&found.max_hi, 0u);
             if slot < 16u {
                 found.first[slot * 3u] = id * 4u + j;
                 found.first[slot * 3u + 1u] = want[j];

@@ -81,8 +81,10 @@ private:
     QPixmap background_;
     quint64 revision_ = 0;
     QFont cachedFont_;
+    void paintBubble(QPainter &p, const QRectF &r);
     void paintBackground(QPainter &p);
     QString anomaly(int i) const;
+    QStringList pointNotes(int i) const;
     QRectF plotRect() const;
     QPointF toPixel(QPointF v, const QRectF &area) const;
     QPointF toValue(QPointF px) const;

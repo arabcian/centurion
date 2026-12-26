@@ -16,25 +16,30 @@ namespace onscreen { class PollPause; }
 #include <QJsonObject>
 #include "presetapprovals.h"
 #include <QMap>
+#include <QPointer>
+#include <QProcess>
 #include <QStringList>
 #include <QWidget>
 #include <functional>
+#include <optional>
 
 class QAction;
 class QEvent;
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QGridLayout;
+class QTabBar;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class SceneEngine;
 class Int64SpinBox;
-class QTabBar;
 class QTabWidget;
 class QTimer;
-class QStringListModel;
+class QVBoxLayout;
+namespace optimizestudio { class Page; }
 
 /// Whether two presets hold the same values: a number or switch equals its text form (60 and "60", true and "1").
 bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b);
@@ -48,6 +53,8 @@ public:
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
     QString presetDisplayName(const QString &name, bool *approved = nullptr) const;
+    /// The same about an entry that shows the plain name: why it cannot be applied, or that a built-in one was changed.
+    QString presetNote(const QString &name, bool *approved) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
@@ -79,7 +86,10 @@ public:
     static GameLaunch gameLaunch();
     bool saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error);
     /// The root-owned approved copy of `name` exists and still holds `values`.
+    /// In words; empty for a preset without an approved copy. `fresh`: the copy is what the preset holds now.
+    QString approvalBadge(const QString &name, bool *fresh) const;
     static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
+    void reviewPreset(const QString &name);
     void setPresetApprovalCheck(bool running, bool complete);
     /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().
     /// `sceneUse`: preset name -> scenes that use it. Built-in presets nobody edited or uses are left out.
@@ -96,15 +106,18 @@ Q_SIGNALS:
     void detectLaunchersChanged(bool on);
     void presetApprovalCheckRequested();
     void waitingApprovalsRequested();
+    void sceneRequested(const QString &name);  ///< show this scene on its page
 
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
-    void resizeEvent(QResizeEvent *e) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    friend class optimizestudio::Page;
+    optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
     bool settingsShown() const;
+    static bool onBattery();
     onscreen::PollPause *pause_ = nullptr;
     struct Option { QString value, label; };
     struct Row {
@@ -115,16 +128,18 @@ private:
         QList<Option> options;
         qint64 min = 0, max = 0;
         bool available = false, debugfs = false, caution = false, hotplug = false;
+        bool rootOnly = false;    // the file can be seen by all and read by root only; `debugfs` is set for it too
+        QJsonObject effects;      // what a change is expected to do (effectadvice.h); empty for most rows
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
         bool storageBound = false;
         bool touched = false;  // user edited the editor since the last sync
+        bool open = false;     // "mixed" was chosen: nothing is written for this row, its narrower rows decide
+        QString liveTip;       // more about the live value: files, garbage collection, the NPU
         QString shadowedBy;    // label of the checked global row that covers this one (tune::SHADOWS)
         QCheckBox *include = nullptr;
         QLabel *name = nullptr, *cur = nullptr, *bootValue = nullptr, *baseline = nullptr, *viewState = nullptr;
         bool cached = false;
         QComboBox *filter = nullptr;
-        QTabBar *parts = nullptr;  // Experimental: a long list is split into tabs; this row is on tab `part`
-        int part = 0;
         QGridLayout *grid = nullptr;
         QWidget *stripe = nullptr, *target = nullptr;  // target: the storage "verify" button
         int gridLine = -1;
@@ -152,17 +167,15 @@ private:
     void onDescribe(const QJsonObject &d, bool light = false);
     void buildRows(const QJsonArray &rows);
     void buildSection(int index);
+    QWidget *makeEditor(Row &r, QWidget *page);
     void buildAllRows();
+    bool editable(const Row &r) const;
+    static bool ccdRole(const QString &key);
+    static bool inBytes(const QString &key) { return key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"); }
+    static QString shortLabel(const Row &r);
+    static QString rowPart(const QString &group, const QString &home, const QString &key);
+    static bool isBuiltin(const QString &name);  // and nobody edited it
     QString includeTip(const Row &r) const;
-    // Experimental: what the setting under the pointer (or being edited) does, in a panel beside the list.
-    void showAbout(const QString &key);
-    void placeAbout();
-    /// Tooltip beside that panel: the value each preset gives this setting, and the allowed range.
-    QString presetTip(const Row &r) const;
-    QWidget *about_ = nullptr;
-    QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr;
-    QString aboutKey_;
-    void jumpToSetting(const QString &query);
     bool focusSettingKey(const QString &key);
     static void revealRow(const Row &r);
     QString pendingNavigationKey_;
@@ -174,6 +187,7 @@ private:
     void updateLaunchPreview();
     void updateGameSceneNote();
     void saveUndervolt();
+    static QString draftFile();
     void draftWorkspace();
     void restoreStartupDraft();
     bool startupDraftChecked_ = false;
@@ -201,7 +215,12 @@ private:
     Row *row(const QString &key);
 
     QJsonObject collectValues() const;
+    QJsonObject valuesToApply(const QString &home = {}) const;  // what Apply takes: home as in applySelected()
     QJsonObject collectRun() const;
+    void loadRun(const QJsonObject &run);
+    void loadGameRun();
+    std::optional<QJsonObject> savedRun_;  // the launch page as the game preset holds it
+    QString runPreset_;
     /// How a preset's rows were filled by loadPresetObject.
     struct Fill { int preset = 0, boot = 0, live = 0, unchecked = 0, radios = 0; };
     /// Loads a preset into the rows. With `fillDefaults` every row the preset leaves out is checked
@@ -242,8 +261,15 @@ private:
     // Autotune: tune-helper {"op":"autotune"} profiles the hardware and
     // returns a preset for the chosen base (see centurion_helpers::autotune).
     void runAutotune(bool exploreOnly = false);
+    void cancelAutotune();
+    /// What the next search for `goal` is told besides the goal: its weights, the power profile, the depth.
+    QJsonObject autotuneOptions(const QString &goal) const;
+    /// Makes these the weights of the goal; what equals its default is not stored.
+    static void storeAutotuneWeights(const QString &goal, const QJsonObject &weights);
     /// Per-goal objective weights (QSettings autotune/weights/<goal>); empty = goal defaults.
     QJsonObject autotuneWeights(const QString &goal) const;
+    /// All nine, in the order of the weights window: the user's own, else the goal's default.
+    QList<double> goalWeights(const QString &goal) const;
     void editAutotuneWeights();
     void showAutotuneWeights();
     bool weightsPending_ = false;
@@ -254,6 +280,7 @@ private:
     void watchCalibration(const QString &id);
     void stopCalibrationNow();
     void verifyPresetNow();
+    void verifyPreset(const QString &name);
     void startPresetVerification(const QString &name, const QJsonObject &values, const QJsonObject &criteria);
     void showVerificationHistory();
     /// Status line of a scheduled / running / finished boot calibration (world-readable files, no helper call).
@@ -276,9 +303,12 @@ private:
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {},
                std::function<void(const QString &)> unreached = {});
     struct Approval { QString name; QJsonObject preset; };
-    void approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
+    void approveNext(quint64 session, QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
     // Stores the preset's values root-owned (tune-helper preset_save) so it can be applied by name; then() runs on success.
-    void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then);
+    /// `force`: values this computer refuses are left out of the approved copy instead of refusing the preset.
+    void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then, bool force = false);
+    struct Approving { QString name; QJsonObject preset; std::function<void()> then; } approving_;  ///< the one under way
+    std::function<void()> wayOn_;  ///< what "Apply anyway" does after the last operation; none: it was not refused
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
     void refreshPresetApplyLock();
@@ -291,6 +321,14 @@ private:
     bool readbackStale_ = true;
     QJsonArray discovered_;  // scheduler entries the helper's table does not know (read-only)
     QJsonArray shadows_;     // tune::SHADOWS: {"global", "when", "keys"}
+    QJsonArray refines_;     // tune::REFINES: {"global", "keys"}
+    /// The available rows that set a part of what `key` sets, one CCD or one device each.
+    QStringList narrower(const QString &key) const;
+    bool held(const QString &key) const { return state_.value("keys").toArray().contains(key); }
+    /// Editor values of the Experimental page that are no values of the setting.
+    static inline const QString MIXED = QStringLiteral("mixed"), STOCK = QStringLiteral("@stock");
+    /// Held by Centurion while no single value describes what stood there before: it can only be released.
+    bool ownStock(const Row &r) const;
     bool active_ = false, busy_ = false, describing_ = false, helperMissing_ = false;
     bool needFull_ = true;                 // next describe must read the slow rows too
     int opGen_ = 0;                        // bumped when a privileged op starts: a describe begun before it is stale
@@ -298,8 +336,10 @@ private:
 
     QLabel *banner_ = nullptr, *bannerDetail_ = nullptr, *status_ = nullptr, *bootLabel_ = nullptr;
     QJsonArray reportedConflicts_;
+    QString lastIssues_;
+    QString issueDetails(const QJsonObject &request, const QJsonObject &reply);
     QStringList reportedDrift_;
-    QString reportedDriftCandidates_;
+    QString reportedDriftCandidates_, firmware_, swapTiers_;
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
@@ -312,7 +352,10 @@ private:
     QPushButton *autoBtn_ = nullptr, *autoExploreBtn_ = nullptr;
     // The request of the last Fast result: Explore… asks the same question (goal, weights, profile).
     QJsonObject exploreReq_;
-    bool autoRunning_ = false;
+    bool autoRunning_ = false, autoCancelled_ = false;
+    QString autoWorking_;                ///< the goal of the running search
+    QPointer<QProcess> autoProcess_;
+    QJsonObject autoOptions_;            ///< autotuneOptions() of the last search, or of the proposal that is explored
     QStringList autoTimeline_;
     QSpinBox *nice_ = nullptr;
     QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr, *l3Reserve_ = nullptr;
@@ -338,8 +381,6 @@ private:
     QHash<QString, QWidget *> homeHolders_;
     QHash<QString, QLabel *> homeBootStatus_;
     QHash<QString, QPushButton *> homeBootLoad_;
-    QLineEdit *settingSearch_ = nullptr;
-    QStringListModel *settingSearchModel_ = nullptr;
     QTimer *poll_ = nullptr, *statusTimer_ = nullptr;
     QString loadedPreset_;
     /// Autotune record ("autotune", "summary") of what the editor was last filled from; empty for a preset

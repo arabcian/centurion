@@ -1,6 +1,7 @@
 #include "calibrationdialog.h"
 #include "consolelog.h"
 #include "glyphs.h"
+#include "pageparts.h"
 #include "theme.h"
 
 #include <QButtonGroup>
@@ -11,10 +12,6 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
-#include <QHelpEvent>
-#include <QStyleOption>
-#include <QStylePainter>
-#include <QToolTip>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -32,43 +29,6 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-
-// The two parts of the Experimental look's pageparts.h that this window needs.
-namespace pageparts {
-/// A remark that always takes one line: what does not fit is cut with "…" and stands in the tooltip.
-class Line final : public QLabel {
-public:
-    Line() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); setAlignment(Qt::AlignCenter); }
-    QSize sizeHint() const override { ensurePolished(); return {200, fontMetrics().height() + 4}; }
-    QSize minimumSizeHint() const override { return {40, sizeHint().height()}; }
-    bool hasHeightForWidth() const override { return false; }
-protected:
-    bool event(QEvent *e) override {
-        if (e->type() == QEvent::ToolTip && toolTip().isEmpty() && fontMetrics().horizontalAdvance(plain()) > width())
-            QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), QStringLiteral("<div style='max-width:420px;'>%1</div>").arg(plain().toHtmlEscaped()), this);
-        return QLabel::event(e);
-    }
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        style()->drawItemText(&p, rect(), int(alignment()), palette(), isEnabled(), fontMetrics().elidedText(plain(), Qt::ElideRight, width()), foregroundRole());
-    }
-private:
-    QString plain() const { return text().simplified(); }
-};
-/// A choice whose long entries are cut with "…" instead of widening the window.
-class Choice : public QComboBox {
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QStylePainter p(this);
-        QStyleOptionComboBox o;
-        initStyleOption(&o);
-        p.drawComplexControl(QStyle::CC_ComboBox, o);
-        const int room = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6;
-        o.currentText = fontMetrics().elidedText(o.currentText, Qt::ElideRight, room);
-        p.drawControl(QStyle::CE_ComboBoxLabel, o);
-    }
-};
-}  // namespace pageparts
 
 namespace {
 
@@ -599,6 +559,8 @@ void CalibrationDialog::refresh() {
     start_->setEnabled(!nothing && !nowhere && !stuck && (atBoot() || setup_.canStart));
     if (own_) own_->setEnabled(!atBoot());
 }
+
+QString CalibrationDialog::groupName(const QString &id) { return about(id).name; }
 
 /// The state of the data: first what was measured (at once), then judged by the model (seconds on a long log).
 void CalibrationDialog::load(bool need) {

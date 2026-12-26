@@ -17,6 +17,9 @@
 #include "i18n.h"
 #include "insights.h"
 #include "optimizetab.h"
+#include "dials.h"
+#include "pageparts.h"
+#include "tunerail.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
 #include "calibrationjobstatus.h"
@@ -31,6 +34,7 @@
 #include "workspacestate.h"
 #include "tunejournal.h"
 #include "tuneoutcome.h"
+#include "tuneissues.h"
 #include "privileged.h"
 #include "inteltab.h"
 #include "ryzentab.h"
@@ -40,8 +44,12 @@
 #include "sysinfo.h"
 #include "theme.h"
 #include "experimentalui.h"
+#include "knobcatalog.h"
+#include "optimizestudio.h"
 #include "autotunereport.h"
 #include "diagsources.h"
+#include "effectadvice.h"
+#include "integerunits.h"
 
 #include <memory>
 #include <utility>
@@ -143,7 +151,7 @@ QString OptimizeTab::helperPathForDescribe() { return helperPath(); }
 // raw values, the boot preset, the preset store and driver options go to tune-helper (install.sh security level 3
 // asks for the password there only).
 static QString helperForOp(const QString &op) {
-    static const QStringList profileOps{"snapshot", "apply_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "tool"};
+    static const QStringList profileOps{"snapshot", "apply_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "tool", "tune_keep", "tune_revert"};
     // What root applies at every boot and the unlock PIN go through tune-admin-helper: the administrator password
     // every time (crates/centurion-helpers/src/bin/tune-helper.rs ADMIN_OPS). The preset store needs the unlocked window.
     static const QStringList adminOps{"set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"};
@@ -152,7 +160,14 @@ static QString helperForOp(const QString &op) {
 }
 
 // Root-owned copy of a preset that tune-profile-helper / centurion-gamemode apply by name.
-static QString storeFile(const QString &name) { return QStringLiteral("/etc/centurion/presets/") + name + QStringLiteral(".json"); }
+static QString storeFile(const QString &name) {
+#ifdef CENTURION_HOME_TEST
+    // Test scenes use an isolated XDG config. Installed presets must not participate.
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/fixture-approved/" + name + ".json";
+#else
+    return QStringLiteral("/etc/centurion/presets/") + name + QStringLiteral(".json");
+#endif
+}
 static bool storeHas(const QString &name) { return QFile::exists(storeFile(name)); }
 
 // Radio on/off rows (rf.wlan / rf.bluetooth / rf.wwan; tune::user_switch in the helper). Their early-boot
@@ -312,6 +327,8 @@ QJsonObject OptimizeTab::builtinValues(const QString &name) {
     return b ? builtinObject(*b).value(QStringLiteral("values")).toObject() : QJsonObject();
 }
 
+bool OptimizeTab::isBuiltin(const QString &name) { return builtin(name) && !QFile::exists(presetsDir() + QLatin1Char('/') + name + QStringLiteral(".json")); }
+
 /// Same rule as centurion-gamemode's valid_name().
 bool OptimizeTab::validPresetName(const QString &n) {
     static const QRegularExpression re(QStringLiteral(R"(^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,63}\z)"));
@@ -390,7 +407,6 @@ static QLabel *muted(const QString &t) {
     return l;
 }
 
-constexpr int ABOUT_WIDTH = 1150;  // a tab this wide has room for the explanation panel beside the settings
 
 // The two action groups retain their order when the available row becomes narrow.
 class AdaptiveActionRows final : public QWidget {
@@ -438,9 +454,10 @@ OptimizeTab::~OptimizeTab() {
 }
 
 void OptimizeTab::buildUi() {
+    const bool studio = theme::experimentalEnabled();
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setSpacing(studio ? theme::GAP_S : 6);
 
     // State banner: is anything changed right now, by whom, and the way back.
     auto *bannerFrame = new QFrame;
@@ -465,7 +482,7 @@ void OptimizeTab::buildUi() {
     restoreBtn_->setToolTip(QCoreApplication::translate("OptimizeTab", "Write every saved original value back (hot-plugged CPUs first)."));
     connect(restoreBtn_, &QPushButton::clicked, this, [this] { restoreAll(true); });
     bl->addWidget(restoreBtn_);
-    root->addWidget(bannerFrame);
+    if (!studio) root->addWidget(bannerFrame);
     conflictBanner_ = muted({});
     conflictBanner_->setObjectName("optimizationConflicts");
     conflictBanner_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -474,13 +491,7 @@ void OptimizeTab::buildUi() {
     conflictRow->addWidget(conflictBanner_, 1);
     auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…"));
     connect(sourceInspector, &QPushButton::clicked, this, &OptimizeTab::sourceWorkspace);
-    if (theme::experimentalEnabled()) {
-        // The conflict text gets its own line; the inspector joins the Wi-Fi row below (one row, not two).
-        sourceInspector->setText(sourceInspector->text().replace(QLatin1Char('&'), QLatin1String("&&")));  // no mnemonic
-        root->addLayout(conflictRow);
-    } else {
-        conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow);
-    }
+    if (!studio) { conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow); }
 
     // Drift banner: hidden until DriftWatch finds a setting changed behind Centurion's back.
     driftBar_ = new QFrame;
@@ -501,7 +512,7 @@ void OptimizeTab::buildUi() {
     dl->addWidget(dRe);
     dl->addWidget(dHide);
     driftBar_->hide();
-    root->addWidget(driftBar_);
+    if (!studio) root->addWidget(driftBar_);
 
     // Master switch: outranks every scene, preset and autotune result.
     wirelessLock_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Forcefully disable Wi-Fi and Bluetooth power management"));
@@ -514,7 +525,7 @@ void OptimizeTab::buildUi() {
         "Power management of Wi-Fi and Bluetooth chips (802.11 power save, PCIe ASPM, runtime PM, USB autosuspend) has been\n"
         "unreliable on Linux for many years, and several drivers and firmwares (notably some MediaTek adapters) misbehave when\n"
         "the radio or its link is put to sleep. The price is a little more idle power."));
-    if (!theme::experimentalEnabled()) root->addWidget(wirelessLock_);  // else beside the search below
+    if (!studio) root->addWidget(wirelessLock_);
     connect(wirelessLock_, &QCheckBox::toggled, this, [this](bool on) {
         auto revert = [this, on] { const QSignalBlocker b(wirelessLock_); wirelessLock_->setChecked(!on); };
         if (busy_) { revert(); return; }
@@ -566,7 +577,7 @@ void OptimizeTab::buildUi() {
     connect(gameBtn_, &QPushButton::clicked, this, &OptimizeTab::useForGames);
     connect(bootBtn_, &QPushButton::clicked, this, [this] { setBoot(); });
     connect(bootClear_, &QPushButton::clicked, this, &OptimizeTab::clearBoot);
-    auto *summary = muted({});
+    QLabel *summary = muted({});
     connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary] {
         const QString n = presetCombo_->currentData().toString();
         const bool isGamePreset = !n.isEmpty() && n == gamePreset();
@@ -1118,182 +1129,16 @@ void OptimizeTab::buildUi() {
     pl->addLayout(autoRow, 3, 0, 1, 8);
     pl->addWidget(calLabel_, 4, 0, 1, 8);
     refreshCalibrationStatus();
-    if (theme::experimentalEnabled()) {
-        // Two compact workflow rows, not two permanently open side-by-side
-        // cards. Reuse every control and every existing signal connection.
-        // All optimization categories gain the full content width below.
-        pl->removeItem(autoRow);
-        pl->removeWidget(calLabel_);
-        for (QWidget *w : {static_cast<QWidget *>(presetCombo_),
-                           static_cast<QWidget *>(bLoad), static_cast<QWidget *>(bSave),
-                           static_cast<QWidget *>(bDel), static_cast<QWidget *>(gameBtn_),
-                           static_cast<QWidget *>(bootBtn_), static_cast<QWidget *>(bootClear_),
-                           static_cast<QWidget *>(summary), static_cast<QWidget *>(bootLabel_),
-                           static_cast<QWidget *>(applySaved), static_cast<QWidget *>(presetApprovalCheck_),
-                           static_cast<QWidget *>(presetApprovalList_)})
-            pl->removeWidget(w);
-        while (QLayoutItem *item = pl->takeAt(0)) delete item;
-        // Everything now lives in column 0: let it, not the old column 4, take the width.
-        pl->setColumnStretch(4, 0);
-        pl->setColumnStretch(0, 1);
-
-        auto *workflowTabs = new QTabBar;
-        workflowTabs->setExpanding(false);
-        workflowTabs->setUsesScrollButtons(false);
-        workflowTabs->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        workflowTabs->setDocumentMode(true);
-        workflowTabs->addTab(pbox->title());
-        workflowTabs->addTab(tr("Autotune"));
-        auto *workflowHeader = new QHBoxLayout;
-        workflowHeader->setSpacing(theme::GAP_M);
-        workflowHeader->addWidget(workflowTabs);
-        workflowHeader->addWidget(calLabel_, 1);
-        root->addLayout(workflowHeader);
-
-        auto *preset = new QWidget;
-        auto *presetPage = new QVBoxLayout(preset);
-        presetPage->setContentsMargins(0, 0, 0, 0);
-        presetPage->setSpacing(theme::GAP_XS);
-        pbox->setTitle({});
-        pbox->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
-        pbox->setStyleSheet(QStringLiteral("QGroupBox#box_purple { padding: %1px %2px; }")
-                             .arg(theme::GAP_XS).arg(theme::GAP_S));
-        pl->setContentsMargins(0, 0, 0, 0);
-        pl->addWidget(preset, 0, 0);
-
-        auto *presetLine = new AdaptiveActionRows;
-        presetLine->first->addWidget(presetCombo_, 1);
-        presetLine->first->addWidget(bLoad);
-        presetLine->first->addWidget(applySaved);
-        presetLine->first->addWidget(bSave);
-        presetLine->second->addWidget(gameBtn_);
-        presetLine->second->addWidget(bootBtn_);
-        presetLine->second->addWidget(bootClear_);
-        presetLine->second->addSpacing(theme::GAP_M);
-        presetLine->second->addWidget(bDel);
-        presetPage->addWidget(presetLine);
-        auto *presetInfo = new QHBoxLayout;
-        presetInfo->setSpacing(theme::GAP_M);
-        presetInfo->addWidget(presetApprovalCheck_);
-        presetInfo->addWidget(presetApprovalList_);
-        presetInfo->addWidget(summary, 1);
-        presetInfo->addWidget(bootLabel_);
-        presetPage->addLayout(presetInfo);
-
-        auto *autoPage = new QWidget;
-        auto *autoLayout = new QVBoxLayout(autoPage);
-        autoLayout->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, 0);
-        autoLayout->setSpacing(theme::GAP_XS);
-        pl->addWidget(autoPage, 0, 0);
-        autoPage->hide();
-        auto *mainActions = new AdaptiveActionRows;
-        auto *advanced = new AdaptiveActionRows;
-        int index = 0;
-        while (auto *item = autoRow->takeAt(0)) {
-            if (auto *control = item->widget()) {
-                if (index < 4) mainActions->first->addWidget(control, qobject_cast<QComboBox *>(control) ? 1 : 0);
-                else if (index < 7) mainActions->second->addWidget(control);
-                else if (index < 9) advanced->first->addWidget(control);
-                else advanced->second->addWidget(control);
-            }
-            ++index;
-            delete item;
-        }
-        delete autoRow;
-        autoBtn_->setObjectName(QStringLiteral("btnAccent"));
-        autoLayout->addWidget(mainActions);
-        auto *showAuto = new QToolButton;
-        showAuto->setObjectName(QStringLiteral("expDisclosure"));
-        showAuto->setText(tr("AUTOTUNE  ·  Goals, custom weights and calibration"));
-        showAuto->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        showAuto->setArrowType(Qt::RightArrow);
-        showAuto->setCheckable(true);
-        autoLayout->addWidget(showAuto);
-        autoLayout->addWidget(advanced);
-        advanced->hide();
-        connect(showAuto, &QToolButton::toggled, advanced, [advanced,showAuto](bool open) {
-            advanced->setVisible(open);
-            showAuto->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-        });
-        // Keep the existing controls and their signal connections when switching tabs.
-        pl->setVerticalSpacing(theme::GAP_XS);
-        connect(workflowTabs, &QTabBar::currentChanged, pbox, [preset, autoPage](int index) {
-            preset->setVisible(index == 0);
-            autoPage->setVisible(index == 1);
-        });
-        root->addWidget(pbox);
-    } else {
-        root->addWidget(pbox);
-    }
-
-    // Opt-in keyboard navigation through the dozens of fine-grained tuning
-    // knobs. A search only changes the selected subtab/scroll position; the
-    // existing Apply checked operation is the sole commit path.
-    if (theme::experimentalEnabled()) {
-        auto *findRow = new AdaptiveActionRows;
-        findRow->first->setSpacing(7);
-        auto *caption = muted(tr("Find setting"));
-        findRow->first->addWidget(caption);
-        settingSearch_ = new QLineEdit;
-        settingSearch_->setObjectName(QStringLiteral("optimizeSettingSearch"));
-        settingSearch_->setPlaceholderText(tr("Search across CPU, memory, storage, network…  (Enter to locate)"));
-        settingSearch_->setClearButtonEnabled(true);
-        settingSearchModel_ = new QStringListModel(this);
-        auto *completer = new QCompleter(settingSearchModel_, this);
-        completer->setCaseSensitivity(Qt::CaseInsensitive);
-        completer->setFilterMode(Qt::MatchContains);
-        completer->setCompletionMode(QCompleter::PopupCompletion);
-        settingSearch_->setCompleter(completer);
-        connect(settingSearch_, &QLineEdit::returnPressed, this, [this] {
-            jumpToSetting(settingSearch_->text());
-        });
-        findRow->first->addWidget(settingSearch_, 1);
-        findRow->second->setSpacing(theme::GAP_M);
-        findRow->second->addWidget(wirelessLock_, 1);
-        findRow->second->addWidget(sourceInspector);
-        root->addWidget(findRow);
-    }
+    if (!studio) root->addWidget(pbox);
     groups_ = new QTabWidget;
-    groups_->setDocumentMode(true);
-    if (theme::experimentalEnabled()) {
-        auto *box = new QGroupBox(tr("About This Setting"));
-        glyphs::title(box, "table");
-        about_ = box;
-        box->setObjectName(QStringLiteral("settingAbout"));
-        auto *column = new QVBoxLayout(box);
-        aboutTitle_ = new QLabel;
-        aboutTitle_->setProperty("role", "cardTitle");
-        aboutTitle_->setTextFormat(Qt::PlainText);
-        aboutTitle_->setWordWrap(true);
-        column->addWidget(aboutTitle_);
-        aboutText_ = new QLabel;
-        aboutText_->setTextFormat(Qt::RichText);
-        aboutText_->setWordWrap(true);
-        aboutText_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-        aboutText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidget(aboutText_);
-        column->addWidget(scroll, 1);
-        box->setFixedWidth(340);
-        box->hide();
-        auto *work = new QHBoxLayout;
-        work->setSpacing(theme::GAP_S);
-        work->addWidget(groups_, 1);
-        work->addWidget(box);
-        root->addLayout(work, 1);
-        connect(groups_, &QTabWidget::currentChanged, this, &OptimizeTab::placeAbout);
-        showAbout({});
-    } else {
-        root->addWidget(groups_, 1);
-    }
+    groups_->setDocumentMode(!theme::experimentalEnabled());
+    if (!studio) root->addWidget(groups_, 1);
 
     // Action bar
     auto *bar = new QHBoxLayout;
     auto *sel = new QLabel(QCoreApplication::translate("OptimizeTab", "Select:"));
     sel->setProperty("role", "muted");
-    bar->addWidget(sel);
+    if (!studio) bar->addWidget(sel);
     auto selector = [this](const QString &text, const QString &tip, std::function<bool(const Row &)> pred) {
         auto *b = new QPushButton(text);
         b->setToolTip(tip);
@@ -1303,20 +1148,21 @@ void OptimizeTab::buildUi() {
         });
         return b;
     };
-    bar->addWidget(selector(tr("Changed"), tr("Check exactly the rows whose editor differs from the live value"),
-                            [this](const Row &r) { return differs(r); }));
-    bar->addWidget(selector(tr("None"), tr("Uncheck every row"), [](const Row &) { return false; }));
+    auto *pickChanged = selector(tr("Changed"), tr("Check exactly the rows whose editor differs from the live value"),
+                            [this](const Row &r) { return differs(r); });
+    auto *pickNone = selector(tr("None"), tr("Uncheck every row"), [](const Row &) { return false; });
+    if (!studio) { bar->addWidget(pickChanged); bar->addWidget(pickNone); }
     bar->addSpacing(12);
     status_ = new QLabel;
     status_->setWordWrap(true);
-    bar->addWidget(status_, 1);
+    if (!studio) bar->addWidget(status_, 1);
     auto *refreshBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Refresh"));
     connect(refreshBtn, &QPushButton::clicked, this, &OptimizeTab::refreshDebugfs);
-    bar->addWidget(refreshBtn);
+    if (!studio) bar->addWidget(refreshBtn);
     auto *draftBtn = new QPushButton(tr("Draft…"));
     draftBtn->setToolTip(tr("Save or restore an editor-only draft without applying it."));
     connect(draftBtn, &QPushButton::clicked, this, &OptimizeTab::draftWorkspace);
-    bar->addWidget(draftBtn);
+    if (!studio) bar->addWidget(draftBtn);
     applyBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Apply checked"));
     applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
@@ -1327,8 +1173,23 @@ void OptimizeTab::buildUi() {
     applyBtn_->setObjectName("btnAccent");
     applyBtn_->setMinimumWidth(132);
     connect(applyBtn_, &QPushButton::clicked, this, [this] { applySelected(); });
-    bar->addWidget(applyBtn_);
-    root->addLayout(bar);
+    if (!studio) {
+        bar->addWidget(applyBtn_);
+        root->addLayout(bar);
+    } else {
+        // Studio shows a page of its own (optimizestudio.h). It borrows the choices of Autotune and the calibration
+        // menu; the other controls stay hidden, and the operations behind them are the same.
+        delete bar;
+        delete conflictRow;
+        autoGoal_->setCurrentIndex(autoGoal_->findData(onBattery() ? QStringLiteral("powersave") : QStringLiteral("gaming")));
+        autoMode_->setCurrentIndex(autoMode_->findData(QStringLiteral("balanced")));  // Fast finds no other balance to choose from
+        studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn});
+        root->addWidget(studio_, 1);
+        auto *shelf = new QWidget(this);
+        shelf->hide();
+        for (QWidget *w : std::initializer_list<QWidget *>{bannerFrame, conflictBanner_, sourceInspector, driftBar_, pbox, sel, pickChanged, pickNone, status_, refreshBtn, draftBtn, applyBtn_})
+            w->setParent(shelf);
+    }
 
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
@@ -1344,16 +1205,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     auto *v = new QVBoxLayout(page);
     v->setContentsMargins(2, 6, 2, 2);
     v->setSpacing(5);
-    // Experimental: three tabs instead of one long page.
-    QTabWidget *parts = nullptr;
-    const auto part = [&](const QString &title) {
-        if (!theme::experimentalEnabled()) return v;
-        QVBoxLayout *layout = experimentalui::pagePart(v, parts, title);
-        layout->setAlignment(Qt::AlignTop);
-        return layout;
-    };
-
-    auto *runBox = box("Launch boost  (saved in the preset's \"run\" block)", "box_green");
+    auto *runBox = box(tr("Launch boost  (saved in the preset's \"run\" block)"), "box_green");
     auto *g = new QGridLayout(runBox);
     g->setHorizontalSpacing(10);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Nice")), 0, 0);
@@ -1362,7 +1214,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     nice_->setSpecialValueText("off");
     nice_->setFixedWidth(90);
     g->addWidget(nice_, 0, 1);
-    g->addWidget(muted("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio."), 0, 2);
+    g->addWidget(muted(tr("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.")), 0, 2);
     autogroup_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Also renice the autogroup"));
     autogroup_->setChecked(true);
     g->addWidget(autogroup_, 1, 1, 1, 2);
@@ -1371,8 +1223,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
     affinity_->setMinimumWidth(180);
     g->addWidget(affinity_, 2, 1);
     g->addWidget(muted(sysinfo::isIntel()
-        ? QStringLiteral("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
-        : QStringLiteral("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD.")), 2, 2);
+        ? tr("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
+        : tr("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD.")), 2, 2);
     preciseTimers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Precise timers (timer slack 1 ns)"));
     preciseTimers_->setToolTip(QCoreApplication::translate("OptimizeTab", "The kernel may deliver a normal thread's sleep or wait time-out up to 50 µs late (default timer slack,\n"
                                               "used to batch wake-ups). With this on, the game's whole process tree gets 1 ns: frame limiters, audio\n"
@@ -1382,14 +1234,14 @@ QWidget *OptimizeTab::buildLaunchPage() {
     sliceUs_ = new QComboBox;
     for (const auto &[label, us] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"1 ms", 1000}, {"2 ms", 2000}, {"3 ms", 3000}}) sliceUs_->addItem(label, us);
     g->addWidget(sliceUs_, 4, 1);
-    g->addWidget(muted("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
-                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP."), 4, 2);
+    g->addWidget(muted(tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
+                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.")), 4, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game CPU share")), 5, 0);
     gameShare_ = new QComboBox;
     for (const auto &[label, w] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"2× the rest", 200}, {"4× the rest", 400}, {"8× the rest", 800}}) gameShare_->addItem(label, w);
     g->addWidget(gameShare_, 5, 1);
-    g->addWidget(muted("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
-                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends."), 5, 2);
+    g->addWidget(muted(tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
+                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends.")), 5, 2);
     zramRecompress_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Recompress cold zram pages after the game"));
     zramRecompress_->setToolTip(QCoreApplication::translate("OptimizeTab", "At game start every zram page is marked idle; when game mode ends, pages the session never touched are\n"
                                                "recompressed with the secondary algorithm (at most 64 MiB per device): more free RAM afterwards.\n"
@@ -1412,18 +1264,18 @@ QWidget *OptimizeTab::buildLaunchPage() {
     for (const auto &[label, mib] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"1 GiB", 1024}, {"2 GiB", 2048}, {"4 GiB", 4096}, {"8 GiB", 8192}}) memoryLow_->addItem(label, mib);
     g->addWidget(memoryLow_, 9, 1);
-    g->addWidget(muted("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required."), 9, 2);
+    g->addWidget(muted(tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.")), 9, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Reserve L3 cache for the game")), 10, 0);
     l3Reserve_ = new QComboBox;
     for (const auto &[label, pct] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"50%", 50}, {"75%", 75}, {"90%", 90}}) l3Reserve_->addItem(label, pct);
     g->addWidget(l3Reserve_, 10, 1);
-    g->addWidget(muted("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."), 10, 2);
+    g->addWidget(muted(tr("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status.")), 10, 2);
     g->setColumnStretch(2, 1);
-    part(tr("Launch Boost"))->addWidget(runBox);
+    v->addWidget(runBox);
 
     // Global (tune.json), not per preset: takes effect on the next game start.
-    auto *uvBox = box(QStringLiteral("System at game start"), "box_purple");
+    auto *uvBox = box(tr("System at game start"), "box_purple");
     auto *ug = new QGridLayout(uvBox);
     ug->setHorizontalSpacing(10);
     ug->setVerticalSpacing(6);
@@ -1452,7 +1304,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     uvInfo_->setTextFormat(Qt::RichText);
     uvInfo_->setWordWrap(true);
     ug->addWidget(uvInfo_, 2, 2);
-    ug->addWidget(muted(QStringLiteral("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
+    ug->addWidget(muted(tr("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
                                        "the scene loads without touching the curves. Without a scene: the \"%1\" curve profiles "
                                        "are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.").arg(UNDERVOLT_PROFILE)),
                    3, 0, 1, 3);
@@ -1469,7 +1321,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         showStatus(on ? tr("A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.")
                       : tr("A/B comparison off."), theme::OK, 6000);
     });
-    ug->addWidget(fieldAb_, 4, 0, 1, 2);
+    if (!studio_) ug->addWidget(fieldAb_, 4, 0, 1, 2);
     auto *fieldLog = new QCheckBox(tr("Record their frame times (MangoHud)"));
     fieldLog->setChecked(cfg.value("field_log").toBool());
     fieldLog->setEnabled(fieldAb_->isChecked() && mangohud::available());
@@ -1487,7 +1339,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
         if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
         showStatus(on ? tr("Frame times of the next A/B launches are recorded.") : tr("Frame-time recording off."), theme::OK, 6000);
     });
-    ug->addWidget(fieldLog, 4, 2);
+    if (studio_) studio_->setFieldSwitches(fieldAb_, fieldLog);  // with the results of the game measurements
+    else ug->addWidget(fieldLog, 4, 2);
     detectLaunchers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Detect games started from Heroic and Bottles (no launch options needed)"));
     detectLaunchers_->setChecked(cfg.value("detect_launchers").toBool());
     detectLaunchers_->setToolTip(QCoreApplication::translate("OptimizeTab", "Heroic and Bottles have no pre/post hook like Lutris. With this on, Centurion notices their games itself\n"
@@ -1525,26 +1378,25 @@ QWidget *OptimizeTab::buildLaunchPage() {
     const bool dev = QFileInfo::exists(QStringLiteral("/dev/ntsync"));
     const bool rw = dev && ::access("/dev/ntsync", R_OK | W_OK) == 0;
     auto *ntsyncState = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(rw ? theme::OK : theme::WARN,
-        rw ? QStringLiteral("/dev/ntsync ready")
-           : dev ? QStringLiteral("/dev/ntsync is not read / write for you: a udev rule KERNEL==\"ntsync\", MODE=\"0666\" (kernels before 6.14)")
-                 : QStringLiteral("/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)")));
+        rw ? tr("/dev/ntsync ready")
+           : dev ? tr("/dev/ntsync is not read / write for you: a udev rule KERNEL==\"ntsync\", MODE=\"0666\" (kernels before 6.14)")
+                 : tr("/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)")));
     ntsyncState->setTextFormat(Qt::RichText);
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
     ug->setColumnStretch(2, 1);
-    QVBoxLayout *startPart = part(tr("At Game Start"));
-    startPart->addWidget(uvBox);
+    v->addWidget(uvBox);
     fillGameScenes();
 
-    auto *topo = box("CPU topology", "box_blue");
+    auto *topo = box(tr("CPU topology"), "box_blue");
     auto *tl = new QVBoxLayout(topo);
     topoLabel_ = new QLabel;
     topoLabel_->setTextFormat(Qt::RichText);
     topoLabel_->setWordWrap(true);
     tl->addWidget(topoLabel_);
-    startPart->addWidget(topo);
+    v->addWidget(topo);
 
-    auto *hooks = box("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)", "box_yellow");
+    auto *hooks = box(tr("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)"), "box_yellow");
     auto *hg = new QGridLayout(hooks);
     hg->setHorizontalSpacing(8);
     auto line = [&](int r, const QString &label, QLineEdit *&edit) {
@@ -1560,18 +1412,69 @@ QWidget *OptimizeTab::buildLaunchPage() {
         });
         hg->addWidget(copy, r, 2);
     };
-    line(0, "Lutris pre-game script", lutrisPre_);
-    line(1, "Lutris post-game script", lutrisPost_);
-    line(2, "Lutris command prefix", lutrisPrefix_);
-    line(3, "Steam launch options", steam_);
-    hg->addWidget(muted("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
+    line(0, tr("Lutris pre-game script"), lutrisPre_);
+    line(1, tr("Lutris post-game script"), lutrisPost_);
+    line(2, tr("Lutris command prefix"), lutrisPrefix_);
+    line(3, tr("Steam launch options"), steam_);
+    hg->addWidget(muted(tr("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
                         "name the ★ game preset is used; append a name to pin one per game, e.g. PRE \"Competitive\". "
                         "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
-                        "(nice, affinity) comes from the RUN prefix / WRAP."), 4, 0, 1, 3);
+                        "(nice, affinity) comes from the RUN prefix / WRAP.")), 4, 0, 1, 3);
     hg->setColumnStretch(1, 1);
-    part(tr("Lutris and Steam"))->addWidget(hooks);
-    if (!parts) v->addStretch();
+    v->addWidget(hooks);
+    v->addStretch();
     scroll->setWidget(page);
+    QWidget *shown = scroll;
+    if (studio_) {
+        // Experimental: the same controls as rows of one list, like the settings. The boxes around them go.
+        const auto name = [](const char *text) { return QCoreApplication::translate("OptimizeTab", text); };
+        const auto said = [](const QWidget *w) { return QString(w->toolTip()).replace(QLatin1Char('\n'), QLatin1Char(' ')); };
+        const QString boost = tr("Launch Boost"), start = tr("At Game Start"), stores = tr("Lutris and Steam");
+        const QString undervolt = tr("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
+                                     "the scene loads without touching the curves. Without a scene: the \"%1\" curve profiles "
+                                     "are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.").arg(UNDERVOLT_PROFILE);
+        const QString lutris = tr("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
+                        "name the ★ game preset is used; append a name to pin one per game, e.g. PRE \"Competitive\". "
+                        "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
+                        "(nice, affinity) comes from the RUN prefix / WRAP.");
+        for (QLineEdit *command : {lutrisPre_, lutrisPost_, lutrisPrefix_, steam_}) {
+            command->setCursorPosition(0);
+            connect(command->addAction(glyphs::icon(QStringLiteral("copy")), QLineEdit::TrailingPosition), &QAction::triggered, this, [this, command] {
+                QApplication::clipboard()->setText(command->text());
+                showStatus(tr("Copied: %1").arg(command->text()), theme::OK, 3000);
+            });
+        }
+        shown = studio_->launchList({
+            {boost, name("Nice"), nice_, tr("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio."), {}, nullptr},
+            {boost, name("Also renice the autogroup"), autogroup_, tr("The kernel ranks programs inside groups of one session. This gives the group of the game the same priority, so that it also counts against the other sessions."), tr("The group of the game gets the same priority, so that it counts against other sessions too"), nullptr},
+            {boost, name("CPU affinity"), affinity_, sysinfo::isIntel()
+                ? tr("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
+                : tr("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD."), {}, nullptr},
+            {boost, name("Precise timers (timer slack 1 ns)"), preciseTimers_, said(preciseTimers_), tr("The game's waits and frame limiters wake when they asked to, not up to 50 µs later"), nullptr},
+            {boost, name("Time slice"), sliceUs_, tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
+                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP."), tr("Shorter gives steadier frames, too short costs throughput (kernel 6.12 or newer)"), nullptr},
+            {boost, name("Game CPU share"), gameShare_, tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
+                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends."), tr("How much processor time the game gets when other programs want it too (default 100)"), nullptr},
+            {boost, name("Recompress cold zram pages after the game"), zramRecompress_, said(zramRecompress_), tr("Pages the game never touched are packed tighter, so more memory is free afterwards"), nullptr},
+            {boost, name("Game uclamp minimum"), uclampMin_, tr("Minimum scheduler utilization for the game. Raising it can increase power use."), tr("The cores never clock lower than this load asks for; costs power"), nullptr},
+            {boost, name("Game uclamp maximum"), uclampMax_, tr("Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload."), tr("A ceiling for the clock of the game; can cost much performance"), nullptr},
+            {boost, name("Protect game memory"), memoryLow_, tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required."), tr("The pages the game uses are pushed out last when memory gets tight"), nullptr},
+            {boost, name("Reserve L3 cache for the game"), l3Reserve_, tr("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."),
+                tr("Background programs cannot push the game out of this share of the cache"), nullptr},
+            {start, name("Scene"), gameScene_, said(gameScene_), tr("Taken when the first game starts, given back when the last one ends"), gameSceneNote_},
+            {start, name("Undervolt CPU"), uvCpu_, undervolt, tr("Applies the CPU curve of the scene, or the \"%1\" profile without a scene").arg(UNDERVOLT_PROFILE), uvInfo_},
+            {start, name("Undervolt GPU"), uvGpu_, undervolt, tr("Applies the GPU curve of the scene, or the \"%1\" profile without a scene").arg(UNDERVOLT_PROFILE), nullptr},
+            {start, tr("Detect games from Heroic and Bottles"), detectLaunchers_, said(detectLaunchers_), tr("Starts and ends game mode for them without launch options"), nullptr},
+            {start, tr("NTSYNC for Wine and Proton"), ntsync, said(ntsync), tr("The kernel's own Windows synchronisation: less overhead in games with many threads"), ntsyncState},
+            {stores, tr("Lutris pre-game script"), lutrisPre_, lutris, tr("Lutris: Configure → System options → Pre-launch script"), nullptr},
+            {stores, tr("Lutris post-game script"), lutrisPost_, lutris, tr("Lutris: Configure → System options → Post-exit script"), nullptr},
+            {stores, tr("Lutris command prefix"), lutrisPrefix_, lutris, tr("Lutris: Configure → System options → Command prefix"), nullptr},
+            {stores, tr("Steam launch options"), steam_, tr("In Steam: the properties of the game → General → Launch options. The ★ game preset is applied when the game starts and taken back when it ends."),
+                tr("Steam: Properties → General → Launch options"), nullptr}});
+        topoLabel_->setParent(shown);
+        topoLabel_->hide();
+        delete scroll;
+    }
 
     auto onRun = [this] { updateLaunchPreview(); };
     connect(nice_, &QSpinBox::valueChanged, this, onRun);
@@ -1601,7 +1504,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     connect(uvCpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
     connect(uvGpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
     connect(gameScene_, &QComboBox::activated, this, &OptimizeTab::saveUndervolt);
-    return scroll;
+    return shown;
 }
 
 OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
@@ -1696,18 +1599,19 @@ void OptimizeTab::updateGameSceneNote() {
                     : key == QLatin1String("before") ? tr("command before apply") : tr("command after success"));
     gameSceneNote_->setText(options.isEmpty() ? QString()
         : tr("Not applied at game start, only from the Centurion window: %1. The scene is then shown as partly applied.").arg(options.join(QStringLiteral(", "))));
-    gameSceneNote_->setVisible(!options.isEmpty());
+    gameSceneNote_->setVisible(!studio_ && !options.isEmpty());  // Experimental shows it beside the list
 }
 
 void OptimizeTab::updateLaunchPreview() {
+    if (studio_) studio_->launchChanged();
     if (!lutrisPre_) return;
     const QString gp = gamePreset();
     lutrisPre_->setText(GAMEMODE + " PRE");
     lutrisPost_->setText(GAMEMODE + " POST");
     lutrisPrefix_->setText(GAMEMODE + " RUN");
     steam_->setText(QStringLiteral("centurion-gamemode WRAP -- %command%"));
-    const QString who = gp.isEmpty() ? QStringLiteral("⚠ no ★ game preset chosen yet — the hooks will refuse to run")
-                                     : QStringLiteral("uses ★ \"%1\"").arg(gp);
+    const QString who = gp.isEmpty() ? tr("⚠ no ★ game preset chosen yet — the hooks will refuse to run")
+                                     : tr("uses ★ \"%1\"").arg(gp);
     for (QLineEdit *e : {lutrisPre_, lutrisPrefix_, steam_}) e->setToolTip(who);
     autogroup_->setEnabled(nice_->value() < 0);
 
@@ -1730,7 +1634,7 @@ void OptimizeTab::updateLaunchPreview() {
         const bool gpu = QFileInfo(NVCURVE_PROFILES + '/' + UNDERVOLT_PROFILE + ".json").isFile();
         auto tag = [](const char *what, bool found, bool on) {
             const char *c = !on ? theme::MUTED : found ? theme::OK : theme::WARN;
-            return QStringLiteral("<span style='color:%1'>%2 %3</span>").arg(c, what, found ? "✓ found" : "✗ missing");
+            return QStringLiteral("<span style='color:%1'>%2 %3</span>").arg(c, what, found ? tr("✓ found") : tr("✗ missing"));
         };
         const QString cpuTag = sysinfo::isAmd() ? tag("Ryzen", cpu, uvCpu_->isChecked())
             : sysinfo::isIntel() ? tag("Intel", cpu, uvCpu_->isChecked())
@@ -1761,99 +1665,15 @@ void OptimizeTab::refreshDebugfs() {
         [this](const privileged::Result &) { debugfsRefreshing_=false; needFull_=true; refresh(); },15000);
 }
 
-void OptimizeTab::resizeEvent(QResizeEvent *e) {
-    QWidget::resizeEvent(e);
-    placeAbout();
-}
-
-// Beside the settings of the open tab where there is room for it, always with a setting of that tab in it.
-void OptimizeTab::placeAbout() {
-    if (!about_) return;
-    const auto *scroll = qobject_cast<QScrollArea *>(groups_->currentWidget());
-    const QVariant section = scroll && scroll->widget() ? scroll->widget()->property("optimizationSection") : QVariant();
-    about_->setVisible(section.isValid() && width() >= ABOUT_WIDTH);
-    if (about_->isHidden()) return;
-    const auto open = [&section](const Row &r) {
-        return r.section == section.toInt() && (!r.parts || !r.parts->isEnabled() || r.parts->currentIndex() == r.part);
-    };
-    const Row *shown = row(aboutKey_);
-    for (const Row &r : std::as_const(rows_)) {
-        if (shown && open(*shown)) break;
-        if (open(r)) shown = &r;
-    }
-    showAbout(shown ? shown->key : QString());
-}
-
-void OptimizeTab::showAbout(const QString &key) {
-    const Row *r = row(key);
-    if (!r) {
-        aboutKey_.clear();
-        aboutTitle_->clear();
-        aboutText_->clear();
-        return;
-    }
-    aboutKey_ = key;
-    aboutTitle_->setText(r->label);
-    const auto paragraph = [](const QString &text, const char *color) {
-        return QStringLiteral("<p style='color:%1'>%2</p>").arg(QLatin1String(color), text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
-    };
-    QString html = paragraph(r->key, theme::MUTED) + paragraph(r->help, theme::FG);
-    if (r->caution) html += paragraph(tr("May adversely affect stability, temperature or idle power consumption."), theme::WARN);
-    if (!r->conflict.isEmpty()) html += paragraph(r->conflict, theme::WARN);
-    if (r->hotplug) html += paragraph(tr("Hot-plugs CPU cores: applied last and restored first."), theme::MUTED);
-    if (r->debugfs) html += paragraph(tr("debugfs: current values can only be read by root."), theme::MUTED);
-    html += QStringLiteral("<table cellspacing='0' cellpadding='3'>");
-    const auto line = [&html](const QString &name, const QLabel *value) {
-        html += QStringLiteral("<tr><td style='color:%1'>%2</td><td><b>%3</b></td></tr>")
-                    .arg(QLatin1String(theme::MUTED), name.toHtmlEscaped(), value ? value->text().toHtmlEscaped() : QStringLiteral("—"));
-    };
-    line(tr("Live value"), r->cur);
-    line(tr("Boot default"), r->baseline);
-    line(tr("Saved for boot"), r->bootValue);
-    aboutText_->setText(html + QStringLiteral("</table>"));
-}
-
-/// Rows whose value is a CCD role (tune.rs maps the same three in validate).
+/// Rows whose value is a CCD role (tune.rs maps the same ones in validate).
 /// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
 /// must not be rewritten to "ccdN".
-static bool isCcdRoleKey(const QString &key) {
-    return key == QLatin1String("wq.cpumask") || key == QLatin1String("irq.affinity") || key == QLatin1String("cpu.ccd_park");
+bool OptimizeTab::ccdRole(const QString &key) {
+    return key == QLatin1String("wq.cpumask") || key == QLatin1String("cpu.ccd_park") || key.startsWith(QLatin1String("irq."))
+        || key == QLatin1String("net.rps_cpus") || key == QLatin1String("net.xps_cpus");
 }
 
 static QString jsonText(const QJsonValue &v) { return v.isDouble() ? QString::number(v.toVariant().toLongLong()) : v.toVariant().toString(); }
-
-QString OptimizeTab::presetTip(const Row &r) const {
-    QStringList values;  // in the order the presets are listed
-    QHash<QString, QStringList> presets;
-    for (const QString &name : presetNames()) {
-        const QJsonObject p = presetObject(name);
-        const QJsonValue raw = p.value(QStringLiteral("values")).toObject().value(r.key);
-        // A stored disk value belongs to the disk it was saved for, not to whatever has its name now.
-        if (raw.isUndefined() || (r.storageBound && (r.storageTarget.isEmpty()
-                || p.value(QStringLiteral("storage_targets")).toObject().value(r.key).toString() != r.storageTarget))) continue;
-        const QString value = isCcdRoleKey(r.key) ? canonicalCcd(jsonText(raw)) : jsonText(raw);
-        if (!presets.contains(value)) values << value;
-        presets[value] << name;
-    }
-    QString html = QStringLiteral("<div style='max-width:420px;'>");
-    if (values.isEmpty()) {
-        html += tr("No preset sets this.");
-    } else {
-        html += QStringLiteral("<b>%1</b><table cellspacing='0' cellpadding='3'>").arg(tr("Value in the presets").toHtmlEscaped());
-        for (const QString &value : std::as_const(values)) {
-            QString shown = value;
-            for (const Option &o : r.options)
-                if (o.value == value) shown = QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
-            if (r.available && value == r.current) shown = tr("%1 (live)").arg(shown);
-            html += QStringLiteral("<tr><td style='white-space:nowrap;'><b>%1</b></td><td>%2</td></tr>")
-                        .arg(shown.toHtmlEscaped(), presets.value(value).join(QStringLiteral(", ")).toHtmlEscaped());
-        }
-        html += QStringLiteral("</table>");
-    }
-    if (r.kind == QLatin1String("int") && r.available)
-        html += QStringLiteral("<br>") + tr("Allowed range: %1 – %2").arg(r.min).arg(r.max);
-    return html + QStringLiteral("</div>");
-}
 
 void OptimizeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
@@ -1861,6 +1681,8 @@ void OptimizeTab::hideEvent(QHideEvent *e) {
     // Do not stop their live-value updates when Optimize is hidden.
     if (!settingsShown()) poll_->stop();
 }
+
+bool OptimizeTab::onBattery() { return scenes::onAc(true, nullptr) == std::optional(false); }
 
 /// This page or one of the settings placed on another page is shown.
 bool OptimizeTab::settingsShown() const {
@@ -1873,16 +1695,6 @@ bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {
         if (section.isValid() && section.toInt() < sections_.size() && sections_[section.toInt()].page == watched)
             buildSection(section.toInt());
     }
-    // The panel already explains the setting: its name and editor then say which presets set it. Without the
-    // panel (Classic, a narrow window, the System tools pages) the widget's own tooltip explains it.
-    if (event->type() == QEvent::ToolTip && about_ && about_->isVisible())
-        if (const Row *r = row(watched->property("settingKey").toString()); r && r->home.isEmpty()
-                && (watched == r->name || watched == r->combo || watched == r->spin)) {
-            QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), presetTip(*r), static_cast<QWidget *>(watched));
-            return true;
-        }
-    if (about_ && (event->type() == QEvent::Enter || event->type() == QEvent::FocusIn))
-        if (const QString key = watched->property("settingKey").toString(); !key.isEmpty()) showAbout(key);
     if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
         for (QWidget *holder : std::as_const(homeHolders_)) {
             if (watched != holder) continue;
@@ -1892,6 +1704,7 @@ bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {
                 for (QWidget *home : std::as_const(homeHolders_))
                     if (home && home->isVisible()) { visible = true; break; }
                 if (visible) {
+                    if (studio_) studio_->refreshed();
                     refresh();
                     poll_->start();
                 } else {
@@ -1913,7 +1726,8 @@ void OptimizeTab::refresh(bool fromPoll) {
     if (describing_ || busy_ || debugfsRefreshing_) return;
     // CENTURION_TUNE_FAKE=/path/describe.json renders canned data (dev only).
     if (const QString fake = qEnvironmentVariable("CENTURION_TUNE_FAKE"); !fake.isEmpty()) {
-        onDescribe(readJsonFile(fake));
+        QFile canned(fake);  // a full describe is larger than a preset may be
+        onDescribe(canned.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(canned.readAll()).object() : QJsonObject());
         return;
     }
     if (!QFileInfo(helperPath()).isExecutable()) {
@@ -1967,7 +1781,7 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
     reportedConflicts_ = d.value("conflicts").toArray();
-    if (conflictBanner_) {
+    {
         QStringList issues;
         for (const QJsonValue &v : d.value("conflicts").toArray()) {
             const QString message = v.toObject().value("message").toString();
@@ -1993,8 +1807,10 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
                 if (fw.contains(QLatin1String(item.key))) values << QString::fromLatin1(item.label) + QLatin1Char(' ')
                     + QString::number(fw.value(QLatin1String(item.key)).toInt()) + QString::fromUtf8(item.unit);
             }
-            firmware = tr("Firmware limits (readback): ") + values.join(QStringLiteral(" · "));
+            firmware_ = values.join(QStringLiteral(" · "));
+            firmware = tr("Firmware limits (readback): ") + firmware_;
         }
+        swapTiers_ = swap.join(QLatin1Char('\n'));
         QString report;
         if (!issues.isEmpty()) report = tr("Optimization conflicts: ") + issues.join(QStringLiteral(" | "));
         if (!firmware.isEmpty()) {
@@ -2006,11 +1822,12 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
             report += tr("Swap tiers (read-only): ") + swap.join(QStringLiteral(" → "));
         }
         conflictBanner_->setText(report);
-        conflictBanner_->setVisible(!report.isEmpty());
+        if (!studio_) conflictBanner_->setVisible(!report.isEmpty());
     }
     if (!light) {
         discovered_ = d.value("discovered").toArray();
         shadows_ = d.value("shadows").toArray();
+        refines_ = d.value("refines").toArray();
     }
     if (wirelessLock_ && !busy_) {  // the root-owned marker is the truth, not the checkbox
         const QSignalBlocker b(wirelessLock_);
@@ -2111,6 +1928,11 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
             lines << QStringLiteral("<span style='color:%1'>Single CCD: affinity, workqueue/IRQ steering and CCD parking do not apply.</span>").arg(theme::MUTED);
         topoLabel_->setText(lines.join("<br>"));
     }
+    if (studio_) {
+        startupDraftChecked_ = true;  // the page offers what waited there
+        studio_->setTrial(d.value("trial").toObject());
+        studio_->bringTriedBack();
+    }
     updateLaunchPreview();
     if (!light && !startupDraftChecked_ && !rows_.isEmpty()) {
         if (!busy_ && !autoRunning_ && !state_.value("active").toBool()) restoreStartupDraft();
@@ -2118,7 +1940,6 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     }
     updateStateBanner();
     reloadPresets(presetCombo_->currentData().toString(), true);
-    placeAbout();
     // Out of the describe callback: it may open a question.
     if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
@@ -2126,7 +1947,11 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
 bool OptimizeTab::focusSettingKey(const QString &key) {
     Row *r = row(key);
     if (r) buildSection(r->section);
-    if (!r || !r->name) return false;
+    if (!r || !r->include) return false;
+    if (studio_) {
+        if (!r->home.isEmpty() && (!homeHolders_.value(r->home) || !homeHolders_.value(r->home)->isVisible())) return false;
+        return studio_->reveal(key);
+    }
     if (r->home.isEmpty()) {
         for (int i=0; i<groups_->count(); ++i)
             if (groups_->widget(i)->property("optimizationGroup").toString() == r->group) { groups_->setCurrentIndex(i); break; }
@@ -2144,40 +1969,6 @@ void OptimizeTab::navigateSetting(const QString &key) {
     // The selected page already requests describe on show. Do not launch another query here.
 }
 
-void OptimizeTab::jumpToSetting(const QString &query) {
-    if (!settingSearch_ || !groups_) return;
-    QString text = query.trimmed();
-    if (text.isEmpty()) return;
-    buildAllRows();
-    // Completer entries use "Group / Setting"; free-text searches match
-    // labels/help/keys. Keep the source row and its include checkbox intact.
-    for (Row &r : rows_) {
-        if (!r.name || !r.home.isEmpty()) continue;
-        const QString localizedGroup = QCoreApplication::translate("OptimizationGroups", r.group.toUtf8().constData());
-        const QString fullname = localizedGroup + QStringLiteral(" / ") + r.label;
-        if (!fullname.contains(text, Qt::CaseInsensitive) &&
-            !r.label.contains(text, Qt::CaseInsensitive) &&
-            !r.key.contains(text, Qt::CaseInsensitive) &&
-            !r.help.contains(text, Qt::CaseInsensitive) &&
-            text.compare(fullname, Qt::CaseInsensitive) != 0)
-            continue;
-        for (int i = 0; i < groups_->count(); ++i) {
-            if (groups_->widget(i)->property("optimizationGroup").toString() != r.group) continue;
-            groups_->setCurrentIndex(i);
-            revealRow(r);
-            if (auto *scroll = qobject_cast<QScrollArea *>(groups_->widget(i)))
-                scroll->ensureWidgetVisible(r.name, 14, 40);
-            // Focus the checkbox only to show keyboard users where they are.
-            // No toggle, helper call or automatic application takes place.
-            if (r.include && r.include->isEnabled())
-                r.include->setFocus(Qt::OtherFocusReason);
-            return;
-        }
-    }
-    showStatus(tr("No setting matched: %1").arg(text));
-}
-
-// The device suffix is live data. Only the static part belongs to the Qt catalogue.
 static QString tuningRowLabel(const QJsonObject &row) {
     const QString label = row.value("label").toString();
     const QString base = row.value("base_label").toString();
@@ -2198,6 +1989,8 @@ static QString shortStorageLabel(const QString &label, const QJsonObject &row) {
     if (!m.hasMatch() || !label.endsWith(suffix)) return label;
     return label.left(label.size() - suffix.size()) + QStringLiteral(" · ") + m.captured(1);
 }
+
+QString OptimizeTab::shortLabel(const Row &r) { return shortStorageLabel(r.label, r.last); }
 
 void OptimizeTab::buildRows(const QJsonArray &rows) {
     QJsonObject values = collectValues();  // keep the user's edits across a rebuild
@@ -2237,7 +2030,9 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         r.help = QCoreApplication::translate("OptimizationBackend", o.value("help").toString().toUtf8().constData());
         r.kind = o.value("kind").toString();
         r.storageBound = o.value("storage_bound").toBool();
-        r.debugfs = o.value("debugfs").toBool();
+        r.rootOnly = o.value("root_only").toBool();
+        r.debugfs = r.rootOnly || o.value("debugfs").toBool();
+        r.effects = o.value("effects").toObject();
         r.caution = o.value("caution").toBool();
         r.conflict = o.value("conflict").toString();
         r.hotplug = o.value("hotplug").toBool();
@@ -2255,8 +2050,13 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     for (const char *h : {"network", "storage", "kernel"}) sections_.append(RowSection{QString(), QString::fromLatin1(h)});
     const auto setHome = [this](const QString &home, QWidget *content) {
         auto *lay = qobject_cast<QVBoxLayout *>(homePage(home)->layout());
-        while (lay->count() > 1) {
-            QLayoutItem *it = lay->takeAt(1);
+        int first = 1;  // after the page's own controls
+        if (auto *slot = homePage(home)->findChild<QWidget *>(QStringLiteral("homeRows"))) {
+            lay = qobject_cast<QVBoxLayout *>(slot->layout());
+            first = 0;
+        }
+        while (lay->count() > first) {
+            QLayoutItem *it = lay->takeAt(first);
             if (it->widget()) it->widget()->deleteLater();
             delete it;
         }
@@ -2269,7 +2069,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
             return sec.home.isEmpty() ? r.group == group && r.home.isEmpty() : r.home == sec.home;
         };
         if (std::none_of(rows_.cbegin(), rows_.cend(), inSection)) {
-            if (!sec.home.isEmpty()) setHome(sec.home, nullptr);
+            if (!sec.home.isEmpty() && !studio_) setHome(sec.home, nullptr);
             continue;
         }
         // Before the page exists: a page that shows at once (the current tab) is built right away.
@@ -2282,6 +2082,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
             updateRow(r, r.last);  // the row's data; its widgets come with the page
             if (r.available) ++available;
         }
+        if (studio_) continue;  // its lists take the rows from here
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
         auto *page = new QWidget;
@@ -2316,20 +2117,16 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         calibrationPage->setProperty("calibrationReportTab",true);
     }
     groups_->addTab(calibrationPage,tr("Calibration"));
-    if (settingSearchModel_) {
-        QStringList entries;
-        for (const Row &r : rows_) if (!r.label.isEmpty() && r.home.isEmpty())
-            entries.append(QCoreApplication::translate("OptimizationGroups", r.group.toUtf8().constData())
-                           + QStringLiteral(" / ") + r.label);
-        entries.removeDuplicates();
-        entries.sort(Qt::CaseInsensitive);
-        settingSearchModel_->setStringList(entries);
-    }
     if(calibrationSelected)groups_->setCurrentWidget(calibrationPage);
     else if (tabIndex >= 0 && tabIndex < groups_->count()) groups_->setCurrentIndex(tabIndex);
     // Dev aids for screenshots (like CENTURION_TAB): CENTURION_OPT_SUBTAB=N, CENTURION_OPT_LOAD=<preset>.
-    if (qEnvironmentVariableIsSet("CENTURION_OPT_SUBTAB")) groups_->setCurrentIndex(qEnvironmentVariableIntValue("CENTURION_OPT_SUBTAB"));
-    if (const QString n = qEnvironmentVariable("CENTURION_OPT_LOAD"); !n.isEmpty() && values.isEmpty())
+    if (studio_) {
+        studio_->rowsReplaced();
+        if (qEnvironmentVariableIsSet("CENTURION_OPT_SUBTAB")) studio_->openSettings(qEnvironmentVariableIntValue("CENTURION_OPT_SUBTAB"));
+        if (const QString n = qEnvironmentVariable("CENTURION_OPT_LOAD"); !n.isEmpty()) studio_->openPreset(n);
+    }
+    if (!studio_ && qEnvironmentVariableIsSet("CENTURION_OPT_SUBTAB")) groups_->setCurrentIndex(qEnvironmentVariableIntValue("CENTURION_OPT_SUBTAB"));
+    if (const QString n = qEnvironmentVariable("CENTURION_OPT_LOAD"); !studio_ && !n.isEmpty() && values.isEmpty())
         QTimer::singleShot(0, this, [this, n] { const int i = presetCombo_->findData(n); if (i >= 0) { presetCombo_->setCurrentIndex(i); loadSelected(); } });
 
     QStringList lost;
@@ -2337,7 +2134,10 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         if (values.contains(r.key) || uncheckedDrafts.contains(r.key)) lost << r.key;
         values.remove(r.key); uncheckedDrafts.remove(r.key);
     }
-    if (!values.isEmpty() || !run.isEmpty()) {
+    if (studio_) {
+        if (!run.isEmpty()) loadRun(run);
+        for (auto it = values.constBegin(); it != values.constEnd(); ++it) studio_->stage(it.key(), tuningview::valueText(it.value()));
+    } else if (!values.isEmpty() || !run.isEmpty()) {
         // Restores exactly what was checked before the rebuild: no boot-default fill, or a row the
         // user had unchecked would come back checked.
         QJsonObject p{{"values", values}, {"run", run}, {"storage_targets", targets}};
@@ -2356,8 +2156,8 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     if (!lost.isEmpty()) showStatus(tr("Some drafts are no longer available or their target changed: %1").arg(lost.join(QStringLiteral(", "))), theme::WARN, 10000);
 }
 
-// Experimental: the tab of a long list a setting belongs to. "" = this list is short enough to stay whole.
-static QString rowPart(const QString &group, const QString &home, const QString &key) {
+// Experimental: the part of a System tools page a setting belongs to. "" = this list is short enough to stay whole.
+QString OptimizeTab::rowPart(const QString &group, const QString &home, const QString &key) {
     const auto starts = [&key](std::initializer_list<const char *> prefixes) {
         return std::any_of(prefixes.begin(), prefixes.end(), [&key](const char *p) { return key.startsWith(QLatin1String(p)); });
     };
@@ -2367,44 +2167,21 @@ static QString rowPart(const QString &group, const QString &home, const QString 
         return starts({"net.tcp_"}) ? OptimizeTab::tr("TCP") : OptimizeTab::tr("Queues and Polling");
     }
     if (home == QLatin1String("kernel")) return QCoreApplication::translate("OptimizationGroups", group.toUtf8().constData());
-    if (!home.isEmpty()) return {};
-    if (group == QLatin1String("CPU"))
-        return starts({"cpu.idle", "cpu.cstate", "cpu.wake", "cpu.smt", "cpu.ccd", "clock."}) ? OptimizeTab::tr("Idle and Cores") : OptimizeTab::tr("Frequency and Power");
-    if (group == QLatin1String("Memory")) {
-        if (starts({"thp."})) return OptimizeTab::tr("Huge Pages");
-        if (starts({"zswap.", "zram.", "vm.swappiness", "vm.page_cluster", "vm.vfs_cache", "mm.lru_gen", "mm.swap_"})) return OptimizeTab::tr("Swap and Reclaim");
-        return starts({"vm.dirty", "vm.laptop_mode"}) ? OptimizeTab::tr("Writeback") : OptimizeTab::tr("Allocation and Compaction");
-    }
-    if (group == QLatin1String("Scheduler")) {
-        if (starts({"sched.feat_"})) return OptimizeTab::tr("Scheduler Features");
-        if (starts({"sched.llc", "sched.mc_", "sched.pkg_"})) return OptimizeTab::tr("Load Balancing");
-        if (starts({"kernel.sched_b", "kernel.infinity"})) return OptimizeTab::tr("BORE and Project C");
-        return starts({"wq.", "irq.", "kernel.split_lock", "kernel.watchdog", "kernel.nmi", "kernel.timer"}) ? OptimizeTab::tr("Interrupts and Watchdogs")
-                                                                                                          : OptimizeTab::tr("Tasks and Slices");
-    }
-    if (group == QLatin1String("Storage")) {
-        if (starts({"blk.nvme"})) return OptimizeTab::tr("Per Drive");
-        return starts({"f2fs.", "btrfs."}) ? OptimizeTab::tr("File Systems") : OptimizeTab::tr("All Drives");
-    }
-    if (group == QLatin1String("Devices")) {
-        if (starts({"pci."})) return OptimizeTab::tr("PCI Express");
-        return starts({"pm."}) ? OptimizeTab::tr("Sleep and Disk Power") : OptimizeTab::tr("Peripherals");
-    }
     return {};
 }
 
 /// Shows a row that a filter or another tab of its list hides.
 void OptimizeTab::revealRow(const Row &r) {
     if (r.filter) r.filter->setCurrentIndex(0);
-    if (r.parts) r.parts->setCurrentIndex(r.part);
 }
 
 // Builds the row widgets of one page, where buildRows left it empty: on its first show, or when
 // something has to check or edit rows on pages nobody opened (buildAllRows). Until then a row is
 // data only, never checked or edited.
 void OptimizeTab::buildSection(int index) {
-    if (index < 0 || index >= sections_.size() || sections_[index].built || !sections_[index].page) return;
+    if (index < 0 || index >= sections_.size() || sections_[index].built || (!studio_ && !sections_[index].page)) return;
     sections_[index].built = true;
+    if (studio_) { studio_->buildEditors(index); return; }
     QWidget *page = sections_[index].page;
     QGridLayout *grid = sections_[index].grid;
     const QString group = sections_[index].group, home = sections_[index].home;
@@ -2420,41 +2197,9 @@ void OptimizeTab::buildSection(int index) {
     auto *filterHint = new QLabel(tr("Filtering does not change selection."), page);
     filterHint->setWordWrap(true);
     filterHint->setProperty("role", "muted");
-    const bool experimental = theme::experimentalEnabled();
-    QStringList partNames;
-    if (experimental) {
-        for (const Row &r : std::as_const(rows_))
-            if (const QString part = r.section == index ? rowPart(r.group, home, r.key) : QString(); !part.isEmpty() && !partNames.contains(part)) partNames << part;
-    }
-    QTabBar *parts = nullptr;
-    if (partNames.size() > 1) {
-        parts = new QTabBar(page);
-        parts->setObjectName(QStringLiteral("settingParts"));
-        parts->setDrawBase(false);
-        parts->setExpanding(false);
-        for (const QString &part : std::as_const(partNames)) parts->addTab(part);
-        auto *partRow = new QHBoxLayout;
-        partRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
-        partRow->addWidget(parts, 1);
-        partRow->addWidget(filter);
-        grid->addLayout(partRow, 0, 0, 1, 8);
-        filterHint->hide();  // the filter's tooltip says the same
-        connect(parts, &QTabBar::currentChanged, this, [this, parts] {
-            for (Row &r : rows_) if (r.parts == parts) updateRowPresentation(r);
-            placeAbout();
-        });
-    } else if (experimental) {
-        auto *filterRow = new QHBoxLayout;
-        filterRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
-        filterRow->addWidget(filter);
-        filterRow->addWidget(filterHint, 1);
-        grid->addLayout(filterRow, 0, 0, 1, 8);
-    } else {
-        grid->addWidget(filter, 0, 0, 1, 3);
-        grid->addWidget(filterHint, 0, 3, 1, 5);
-    }
-    connect(filter, &QComboBox::currentIndexChanged, this, [this, filter, parts](int i) {
-        if (parts) parts->setEnabled(i == 0);  // a filter lists its matches from every tab
+    grid->addWidget(filter, 0, 0, 1, 3);
+    grid->addWidget(filterHint, 0, 3, 1, 5);
+    connect(filter, &QComboBox::currentIndexChanged, this, [this, filter] {
         for (Row &r : rows_) if (r.filter == filter) updateRowPresentation(r);
     });
     const char *heads[] = {"", "Setting", "Live value", "Boot default", "Saved for boot", "New value", "State", ""};
@@ -2467,15 +2212,13 @@ void OptimizeTab::buildSection(int index) {
     QString lastGroup;
     for (Row &r : rows_) {
         if (r.section != index) continue;
-        if (!parts && !home.isEmpty() && r.group != lastGroup) {  // a System tools page mixes groups: name them
+        if (!home.isEmpty() && r.group != lastGroup) {  // a System tools page mixes groups: name them
             lastGroup = r.group;
             auto *head = new QLabel(QCoreApplication::translate("OptimizationGroups", r.group.toUtf8().constData()), page);
             head->setProperty("role", "muted");
             grid->addWidget(head, line++, 0, 1, 8);
         }
         r.filter = filter;
-        r.parts = parts;
-        r.part = parts ? int(partNames.indexOf(rowPart(r.group, home, r.key))) : 0;
         r.grid = grid;
         r.gridLine = line;
         const QString key = r.key;
@@ -2489,10 +2232,20 @@ void OptimizeTab::buildSection(int index) {
         QString tip = QStringLiteral("<div style='max-width:420px;'><b>%1</b><br>%2</div>")
                           .arg(r.key.toHtmlEscaped(), r.help.toHtmlEscaped());
         if (shown != r.label) tip.prepend(r.label.toHtmlEscaped() + QStringLiteral("<br>"));
-        if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
+        if (r.rootOnly) tip += tr("<br><i>The current value can only be read by root.</i>");
+        else if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
         if (r.hotplug) tip += tr("<br><i>Hot-plugs CPU cores: applied last and restored first.</i>");
         if (r.caution) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, tr("May adversely affect stability, temperature or idle power consumption."));
         if (!r.conflict.isEmpty()) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, r.conflict.toHtmlEscaped());
+        const auto shownValue = [&r](const QString &v) {
+            for (const Option &o : std::as_const(r.options)) if (o.value == v) return QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
+            const QByteArray id = r.key.toUtf8();
+            bool ok = false;
+            const qint64 n = v.toLongLong(&ok);
+            return ok && r.kind == QLatin1String("int") ? Int64SpinBox::friendly(n, inBytes(r.key), integerunits::timeUnitForKey({id.constData(), std::size_t(id.size())})) : v;
+        };
+        if (const QStringList said = effectadvice::lines(r.effects, r.current, shownValue); !said.isEmpty())
+            tip += QStringLiteral("<div style='max-width:420px;'><br>%1</div>").arg(said.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
         r.name->setToolTip(tip);
         r.name->setTextFormat(Qt::PlainText);
         r.cur = new QLabel(page);
@@ -2510,46 +2263,7 @@ void OptimizeTab::buildSection(int index) {
         r.name->setWordWrap(true);
         r.name->setMinimumWidth(r.name->fontMetrics().horizontalAdvance(QStringLiteral("MMMMMMMMMM")));
         r.cur->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        QWidget *editor;
-        if (r.kind == "int") {
-            r.spin = new Int64SpinBox(page);
-            if (key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"))
-                r.spin->enableByteUnits();
-            else {
-                const auto utf8 = key.toUtf8();
-                const auto unit = integerunits::timeUnitForKey({utf8.constData(), static_cast<std::size_t>(utf8.size())});
-                if (unit != integerunits::TimeUnit::None) r.spin->enableTimeUnits(unit);
-            }
-            r.spin->setMinimumWidth(120);
-            r.spin->setAccelerated(true);
-            // Keyboard tracking off means valueChanged only fires on Enter/focus-out,
-            // not per keystroke - correct for the wheel/arrow case, but it left a gap
-            // while typing: the 4s poll could overwrite whatever partial number was
-            // on screen before a signal ever told us the row was touched. hasFocus()
-            // closes that gap without touching on every keystroke.
-            r.spin->setKeyboardTracking(false);
-            editor = r.spin;
-            connect(r.spin, &Int64SpinBox::valueChanged, this, [this, key] {
-                if (Row *x = row(key)) { x->touched = true; x->include->setChecked(true); markRow(*x); }
-                applyShadows();
-            });
-            // valueChanged doesn't fire if focus is lost without the number actually
-            // changing (e.g. typed it, then re-typed the same value) - editingFinished
-            // still does, and touched must be true the moment focus leaves or the next
-            // poll's updateRow (midEdit now false) would treat it as never-edited.
-            connect(r.spin, &Int64SpinBox::editingFinished, this, [this, key] {
-                if (Row *x = row(key)) x->touched = true;
-            });
-        } else {
-            r.combo = new QComboBox(page);
-            r.combo->setMinimumWidth(120);
-            r.combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-            editor = r.combo;
-            connect(r.combo, &QComboBox::activated, this, [this, key] {
-                if (Row *x = row(key)) { x->touched = true; x->include->setChecked(!editorValue(*x).isEmpty()); markRow(*x); }
-                applyShadows();
-            });
-        }
+        QWidget *editor = makeEditor(r, page);
         editor->setToolTip(tip);
         // Buttons as tall as the editor: a glyph the UI font lacks (ⓘ, ↺) is drawn from a
         // fallback font whose line height can be twice as tall, and that doubled the row.
@@ -2560,12 +2274,6 @@ void OptimizeTab::buildSection(int index) {
         connect(r.revert, &QPushButton::clicked, this, [this, key] { revertRow(key); });
         connect(r.include, &QCheckBox::toggled, this, [this, key] { if (Row *x = row(key)) markRow(*x); applyShadows(); });
         grid->addWidget(r.include, line, 0);
-        if (about_)
-            for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.cur),
-                               static_cast<QWidget *>(r.baseline), static_cast<QWidget *>(r.bootValue), static_cast<QWidget *>(r.viewState), editor}) {
-                w->setProperty("settingKey", key);
-                w->installEventFilter(this);
-            }
         grid->addWidget(r.name, line, 1);
         grid->addWidget(r.cur, line, 2);
         // One column width for every editor, so the value controls line up.
@@ -2633,12 +2341,59 @@ void OptimizeTab::buildSection(int index) {
     }
     grid->setColumnStretch(1, 2);
     grid->setColumnStretch(5, 2);
-    if (experimental) for (int c : {2, 3, 4, 6}) grid->setColumnStretch(c, 1);
     grid->setRowStretch(line, 1);
     // On a page that is showing already the new widgets would appear one event loop pass later.
     if (page->isVisible())
         for (QWidget *w : page->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
             if (!(w->testAttribute(Qt::WA_WState_ExplicitShowHide) && w->isHidden())) w->show();
+}
+
+/// The live editor of a setting: a number field or a drop-down. The same one in both looks.
+QWidget *OptimizeTab::makeEditor(Row &r, QWidget *page) {
+    const QString key = r.key;
+    QWidget *editor;
+    if (r.kind == "int") {
+        r.spin = new Int64SpinBox(page);
+        if (key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"))
+            r.spin->enableByteUnits();
+        else {
+            const auto utf8 = key.toUtf8();
+            const auto unit = integerunits::timeUnitForKey({utf8.constData(), static_cast<std::size_t>(utf8.size())});
+            if (unit != integerunits::TimeUnit::None) r.spin->enableTimeUnits(unit);
+        }
+        r.spin->setMinimumWidth(120);
+        r.spin->setAccelerated(true);
+        // Keyboard tracking off means valueChanged only fires on Enter/focus-out,
+        // not per keystroke - correct for the wheel/arrow case, but it left a gap
+        // while typing: the 4s poll could overwrite whatever partial number was
+        // on screen before a signal ever told us the row was touched. hasFocus()
+        // closes that gap without touching on every keystroke.
+        r.spin->setKeyboardTracking(false);
+        editor = r.spin;
+        connect(r.spin, &Int64SpinBox::valueChanged, this, [this, key] {
+            if (Row *x = row(key); x && studio_) { studio_->edited(*x); return; }
+            if (Row *x = row(key)) { x->touched = true; x->include->setChecked(true); markRow(*x); }
+            applyShadows();
+        });
+        // valueChanged doesn't fire if focus is lost without the number actually
+        // changing (e.g. typed it, then re-typed the same value) - editingFinished
+        // still does, and touched must be true the moment focus leaves or the next
+        // poll's updateRow (midEdit now false) would treat it as never-edited.
+        connect(r.spin, &Int64SpinBox::editingFinished, this, [this, key] {
+            if (Row *x = row(key)) x->touched = !studio_ || differs(*x);
+        });
+    } else {
+        r.combo = new QComboBox(page);
+        r.combo->setMinimumWidth(120);
+        r.combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        editor = r.combo;
+        connect(r.combo, &QComboBox::activated, this, [this, key] {
+            if (Row *x = row(key); x && studio_) { studio_->edited(*x); return; }
+            if (Row *x = row(key)) { x->touched = true; x->include->setChecked(!editorValue(*x).isEmpty()); markRow(*x); }
+            applyShadows();
+        });
+    }
+    return editor;
 }
 
 void OptimizeTab::buildAllRows() {
@@ -2662,6 +2417,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     const bool targetChanged = ((!r.draftIdentity.isEmpty() || r.touched) && r.draftIdentity != identity)
         || (r.key.startsWith(QStringLiteral("f2fs.")) && !label.isEmpty() && label != r.label);
     r.draftIdentity = identity;
+    r.conflict = o.value("conflict").toString();
     if (deviceLabel) {
         if (!label.isEmpty() && label!=r.label) { r.label=label; if (r.name) r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+shortStorageLabel(label, o)); }
     }
@@ -2682,29 +2438,39 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     for (const auto &v : o.value("options").toArray())
         opts.append({v.toObject().value("value").toString(), v.toObject().value("label").toString()});
     if (r.kind == "bool") opts = {{"1", "enabled"}, {"0", "disabled"}};
-    if (!r.name) {  // page not built yet: the data only (the combo branch below keeps the options)
+    if (!r.include) {  // page not built yet: the data only (the combo branch below keeps the options)
         if (r.kind != "int") r.options = opts;
+        // What the row's widgets start from when the page is opened: the latest answer, not the first.
+        if (studio_) for (auto it = o.constBegin(); it != o.constEnd(); ++it) r.last.insert(it.key(), it.value());
         return;
     }
 
     const bool rootOnly = r.available && r.current.isEmpty() && r.debugfs;
-    r.cur->setText(!r.available ? tr("n/a") : rootOnly ? tr("root only")
-                                : r.kind == "bool" ? (r.current == "1" ? tr("enabled") : r.current == "0" ? tr("disabled") : r.current)
-                                : QCoreApplication::translate("OptimizationOptions", r.current.toUtf8().constData()));
-    // Show the separate persistent boot value next to the live readback without
-    // turning the Apply checkbox into a misleading boot-enabled indicator.
-    const QJsonValue bootRaw = boot_.value(QStringLiteral("values")).toObject().value(r.key);
-    const QString bootExpected = bootRaw.isString() ? bootRaw.toString()
-                               : bootRaw.isDouble() ? QString::number(bootRaw.toVariant().toLongLong()) : QString();
-    const bool bootDiffers = !readbackStale_ && !r.cached && r.available && !rootOnly && !r.current.isEmpty()
-                           && !bootExpected.isEmpty() && bootExpected != r.current;
-    theme::setLiveSheet(r.cur, [bootDiffers, readable=r.available && !rootOnly] { return QStringLiteral("color:%1; background:transparent;")
-                            .arg(bootDiffers ? theme::WARN : readable ? theme::FG_DIM : theme::MUTED); });
+    if (r.cur) {
+        r.cur->setText(!r.available ? tr("n/a") : rootOnly ? tr("root only")
+                                    : r.kind == "bool" ? (r.current == "1" ? tr("enabled") : r.current == "0" ? tr("disabled") : r.current)
+                                    : QCoreApplication::translate("OptimizationOptions", r.current.toUtf8().constData()));
+        // Show the separate persistent boot value next to the live readback without
+        // turning the Apply checkbox into a misleading boot-enabled indicator.
+        const QJsonValue bootRaw = boot_.value(QStringLiteral("values")).toObject().value(r.key);
+        const QString bootExpected = bootRaw.isString() ? bootRaw.toString()
+                                   : bootRaw.isDouble() ? QString::number(bootRaw.toVariant().toLongLong()) : QString();
+        const bool bootDiffers = !readbackStale_ && !r.cached && r.available && !rootOnly && !r.current.isEmpty()
+                               && !bootExpected.isEmpty() && bootExpected != r.current;
+        theme::setLiveSheet(r.cur, [bootDiffers, readable=r.available && !rootOnly] { return QStringLiteral("color:%1; background:transparent;")
+                                .arg(bootDiffers ? theme::WARN : readable ? theme::FG_DIM : theme::MUTED); });
+    }
     QString liveTip = r.available ? tr("%1 file(s)").arg(o.value("files").toInt())
                                   : tr("Not present on this kernel/hardware");
     if (r.available && o.value("zone_reclaim_off").toBool()) {
-        r.cur->setText(tr("%1 (inactive)").arg(r.current));
+        if (r.cur) r.cur->setText(tr("%1 (inactive)").arg(r.current));
         liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
+    }
+    if (const auto irqs = o.value("irqs").toObject(); irqs.value("kept").toInt() > 0) {
+        const int kept = irqs.value("kept").toInt(), movable = irqs.value("movable").toInt();
+        liveTip += QLatin1Char('\n') + (movable ? tr("%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.").arg(movable).arg(movable + kept).arg(kept)
+                                                : tr("None of the %1 interrupts can be moved: the kernel places them itself.").arg(kept));
+        if (r.key.startsWith(QLatin1String("irq.nvme"))) liveTip += QLatin1Char(' ') + tr("They belong to the disk queues and answer on the core that asked for the data.");
     }
     if (r.available && o.value("pressure_denom").isDouble() && !r.current.isEmpty())
         liveTip += QLatin1Char('\n') + tr("VFS cache pressure ratio %1 / %2").arg(r.current).arg(o.value("pressure_denom").toInteger());
@@ -2730,25 +2496,40 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         line("watts", tr("NPU power  %1 W").arg(value("watts")));
         line("tops", tr("NPU load  %1 of %2 TOPS, %3 of %4 tasks").arg(value("tops"), value("tops_max"), value("tasks"), value("tasks_max")));
     }
-    r.cur->setToolTip(liveTip);
+    r.liveTip = liveTip;
+    if (r.cur) r.cur->setToolTip(liveTip);
 
     // Keep a user edit; otherwise follow the live value. A spin box mid-edit
     // (has focus, keyboard tracking off so no valueChanged yet) is left alone
     // outright - re-syncing its range/value while someone is still typing a
     // 7-digit kHz number is what let the periodic poll stomp on it before.
     const bool midEdit = !targetChanged && r.spin && r.spin->hasFocus();
-    const QString want = (r.touched || midEdit) ? oldEditor : r.current;
+    if (r.current == MIXED) r.open = false;
+    const QString want = (r.touched || midEdit) ? oldEditor : r.open ? MIXED : r.current;
     if (r.combo) {
-        bool same = r.options.size() == opts.size();
+        const bool offered = std::any_of(opts.begin(), opts.end(), [&](const Option &x) { return x.value == r.current; });
+        // What the drop-down offers besides values: the state it is in, "mixed" for a row with narrower ones, its stock.
+        QList<Option> before, after;
+        const bool parts = studio_ && !narrower(r.key).isEmpty();
+        const QString oneByOne = tr("Mixed · one by one");
+        if (studio_ && !offered && !r.current.isEmpty())
+            before << Option{r.current, r.current == MIXED && parts ? oneByOne : QCoreApplication::translate("OptimizationOptions", r.current.toUtf8().constData())};
+        // A live state that is not a choice (mixed, "offline 8-15", "4000 kHz"): shown, not applicable.
+        else if (!offered) before << Option{QString(), r.current.isEmpty() ? QStringLiteral("—") : QStringLiteral("— (%1)").arg(r.current)};
+        if (parts && r.current != MIXED) after << Option{MIXED, oneByOne};
+        if (studio_ && ownStock(r)) after << Option{STOCK, tr("Stock · each its own")};
+        QStringList extras;
+        for (const auto &x : before + after) extras << x.value;
+        bool same = r.options.size() == opts.size() && r.combo->property("extras").toStringList() == extras;
         for (int i = 0; same && i < opts.size(); ++i) same = r.options[i].value == opts[i].value;
         r.options = opts;
         const QSignalBlocker b(r.combo);
         if (!same || r.combo->count() == 0 || oldCurrent != r.current) {
             r.combo->clear();
-            const bool offered = std::any_of(opts.begin(), opts.end(), [&](const Option &x) { return x.value == r.current; });
-            // A live state that is not a choice (mixed, "offline 8-15", "4000 kHz"): shown, not applicable.
-            if (!offered) r.combo->addItem(r.current.isEmpty() ? QStringLiteral("—") : QStringLiteral("— (%1)").arg(r.current), QString());
+            for (const Option &x : std::as_const(before)) r.combo->addItem(x.label, x.value);
             for (const Option &x : opts) r.combo->addItem(QCoreApplication::translate("OptimizationOptions", x.label.toUtf8().constData()), x.value);
+            for (const Option &x : std::as_const(after)) r.combo->addItem(x.label, x.value);
+            r.combo->setProperty("extras", extras);
         }
         if (!setEditorValue(r, want)) {
             if (r.touched && !want.isEmpty()) {
@@ -2772,13 +2553,31 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
             if (!setEditorValue(r, want)) setEditorValue(r, r.current);
         }
     }
-    const bool saved = state_.value("keys").toArray().contains(r.key);
-    r.revert->setVisible(saved);
+    if (r.revert) r.revert->setVisible(state_.value("keys").toArray().contains(r.key));
     for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.combo),
                        static_cast<QWidget *>(r.spin)})
-        if (w) w->setEnabled(unlock::Manager::instance().unlocked() && r.available && r.shadowedBy.isEmpty());
+        if (w) w->setEnabled(editable(r));
     if (!r.available) r.include->setChecked(false);
+    if (studio_ && !midEdit && (r.include->isChecked() || r.touched) && !differs(r)) {  // what waited is in place now
+        const QSignalBlocker b(r.include);
+        r.include->setChecked(false);
+        r.touched = false;
+    }
     markRow(r);
+}
+
+/// Studio collects edits while the window is locked and asks for the PIN when they are applied.
+bool OptimizeTab::editable(const Row &r) const {
+    return (studio_ || unlock::Manager::instance().unlocked()) && r.available && r.shadowedBy.isEmpty();
+}
+
+/// A plain number from 0 to 255 for an EPP row whose driver takes numbers (it then offers the steps in between).
+static bool rawEpp(const auto &r, const QString &v) {
+    if (r.kind != QLatin1String("choice") || !r.key.startsWith(QLatin1String("cpu.epp"))
+        || std::none_of(r.options.begin(), r.options.end(), [](const auto &o) { return o.value == QLatin1String("64"); })) return false;
+    bool ok = false;
+    const uint n = v.toUInt(&ok);
+    return ok && n <= 255 && QString::number(n) == v;
 }
 
 bool OptimizeTab::validFor(const Row &r, const QString &v) {
@@ -2790,10 +2589,26 @@ bool OptimizeTab::validFor(const Row &r, const QString &v) {
     }
     if (r.kind == "bool") return v == "1" || v == "0";
     // debugfs choice rows are Fixed lists; the kernel has the last word.
-    return std::any_of(r.options.begin(), r.options.end(), [&](const Option &o) { return o.value == v; });
+    return std::any_of(r.options.begin(), r.options.end(), [&](const Option &o) { return o.value == v; }) || rawEpp(r, v);
+}
+
+QStringList OptimizeTab::narrower(const QString &key) const {
+    QStringList out;
+    // The byte and the percent form of a limit are two ways to say one thing, not a whole and its parts.
+    if (key.startsWith(QLatin1String("vm."))) return out;
+    for (const auto &family : tuneplan::families(shadows_, refines_)) {
+        if (family.global != key || family.when.isString()) continue;
+        for (const Row &r : rows_) if (r.available && family.keys.contains(r.key)) out << r.key;
+    }
+    return out;
+}
+
+bool OptimizeTab::ownStock(const Row &r) const {
+    return held(r.key) && state_.value("originals").toObject().value(r.key).isUndefined() && baselineValues_.value(r.key).isUndefined();
 }
 
 QString OptimizeTab::editorValue(const Row &r) const {
+    if (r.spin && r.spin->hasWord()) return r.spin->word();
     if (r.spin) return QString::number(r.spin->value());
     if (r.combo) return r.combo->currentData().toString();
     return {};
@@ -2809,19 +2624,24 @@ QString OptimizeTab::canonicalCcd(const QString &v) const {
 }
 
 bool OptimizeTab::setEditorValue(Row &r, const QString &v0) {
-    const QString v = r.combo && isCcdRoleKey(r.key) ? canonicalCcd(v0) : v0;
+    const QString v = r.combo && ccdRole(r.key) ? canonicalCcd(v0) : v0;
     if (r.spin) {
         bool ok = false;
         const qint64 n = v.toLongLong(&ok);
-        if (!ok || n < r.min || n > r.max) return false;
         const QSignalBlocker b(r.spin);
+        if (studio_ && !ok && (v == STOCK || v == r.current)) {  // no number: shown as it is, until one is chosen
+            r.spin->setWord(v, v == STOCK ? tr("Stock") : v.isEmpty() ? QStringLiteral("—") : QCoreApplication::translate("OptimizationOptions", v.toUtf8().constData()));
+            return true;
+        }
+        if (!ok || n < r.min || n > r.max) return false;
         r.spin->setValue(n);
         return true;
     }
     if (r.combo) {
-        const int i = r.combo->findData(v);
-        if (i < 0) return false;
         const QSignalBlocker b(r.combo);
+        int i = r.combo->findData(v);
+        if (i < 0 && rawEpp(r, v)) { i = r.combo->count(); r.combo->addItem(v, v); }
+        if (i < 0) return false;
         r.combo->setCurrentIndex(i);
         return true;
     }
@@ -2834,6 +2654,7 @@ bool OptimizeTab::differs(const Row &r) const {
 }
 
 void OptimizeTab::markRow(Row &r) {
+    if (studio_) { studio_->rowChanged(r); return; }
     if (!r.name) return;
     const bool pending = r.include->isChecked() && differs(r);
     const char *color = !r.available || !r.shadowedBy.isEmpty() ? theme::MUTED : pending ? theme::ACCENT : r.caution ? theme::WARN : theme::FG;
@@ -2878,7 +2699,7 @@ void OptimizeTab::updateRowPresentation(Row &r) {
         case 3: visible = match == BootMatch::Different; break;
         case 4: visible = saved.contains(r.key); break;
         case 5: visible = !r.available || r.current.isEmpty() || readbackStale_ || r.cached; break;
-        default: visible = !r.parts || r.parts->currentIndex() == r.part; break;
+        default: break;
         }
         // Filtering only affects presentation; do not toggle include or change an editor.
         // Keep a focused editor visible until the next refresh to avoid losing typed input.
@@ -2935,16 +2756,20 @@ void OptimizeTab::applyShadows() {
         if (!g || !g->include || !g->include->isChecked() || !g->available) continue;
         const QString val = editorValue(*g);
         if (val.isEmpty() || (s.value("when").isString() && s.value("when").toString() != val)) continue;
-        for (const QJsonValue &k : s.value("keys").toArray()) by.insert(k.toString(), g->label);
+        for (const QJsonValue &k : s.value("keys").toArray()) by.insert(k.toString(), studio_ && !knobcatalog::title(g->key).isEmpty() ? knobcatalog::title(g->key) : g->label);
     }
     for (Row &r : rows_) {
         const QString was = r.shadowedBy;
         r.shadowedBy = by.value(r.key);
         if (!r.include || r.shadowedBy == was) continue;
-        if (!r.shadowedBy.isEmpty()) { const QSignalBlocker b(r.include); r.include->setChecked(false); }
+        if (!r.shadowedBy.isEmpty()) {
+            const QSignalBlocker b(r.include);
+            r.include->setChecked(false);
+            if (studio_) { r.touched = false; setEditorValue(r, r.current); }
+        }
         for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.combo),
                            static_cast<QWidget *>(r.spin)})
-            if (w) w->setEnabled(unlock::Manager::instance().unlocked() && r.available && r.shadowedBy.isEmpty());
+            if (w) w->setEnabled(editable(r));
         r.include->setToolTip(includeTip(r));
         markRow(r);
     }
@@ -2956,6 +2781,12 @@ OptimizeTab::Row *OptimizeTab::row(const QString &key) {
 }
 
 void OptimizeTab::updateStateBanner() {
+    if (studio_) {
+        active_ = state_.value("active").toBool();
+        loadGameRun();
+        studio_->refreshed();
+        return;
+    }
     auto *frame = banner_->parentWidget();
     const char *accent = theme::OK;
     if (helperMissing_) {
@@ -3024,9 +2855,30 @@ QStringList OptimizeTab::presetNames() const {
 QJsonObject OptimizeTab::presetObject(const QString &name) {
     if (!validPresetName(name)) return {};
     const QString file = presetsDir() + '/' + name + ".json";
-    if (QFile::exists(file)) return readJsonFile(file);
+    if (QFile::exists(file)) {
+        // Saved from the live readback by an earlier version: "mixed" is no value, the narrower rows carry them.
+        QJsonObject preset = readJsonFile(file);
+        if (preset.value("values").isObject()) preset["values"] = tuneplan::withoutSummaries(preset.value("values").toObject());
+        return preset;
+    }
     if (const Builtin *b = builtin(name)) return builtinObject(*b);
     return {};
+}
+
+QString OptimizeTab::approvalBadge(const QString &name, bool *fresh) const {
+    *fresh = false;
+    if (!storeHas(name)) return {};
+    QByteArray bytes;
+    *fresh = storeFresh(name, presetObject(name), &bytes);
+    const auto status = presetapprovals::status(name, bytes);
+    return status == presetapprovals::CopyStatus::Unknown ? tr("Approval status unknown")
+        : *fresh && status == presetapprovals::CopyStatus::Current ? tr("Approved") : tr("Approval needs review");
+}
+
+QString OptimizeTab::presetNote(const QString &name, bool *approved) const {
+    const QString badge = approvalBadge(name, approved);
+    if (!*approved) return badge.isEmpty() ? tr("Never approved") : badge;
+    return builtin(name) && QFile::exists(presetsDir() + '/' + name + ".json") ? tr("Edited") : QString();
 }
 
 QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) const {
@@ -3034,14 +2886,7 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     QString label = (builtin(name) && !saved ? QStringLiteral("◆ ") : QString()) + name;
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
     bool fresh = false;
-    if (storeHas(name)) {
-        QByteArray bytes;
-        fresh = storeFresh(name, presetObject(name), &bytes);
-        const auto status = presetapprovals::status(name, bytes);
-        const QString badge = status == presetapprovals::CopyStatus::Unknown ? tr("Approval status unknown")
-            : fresh && status == presetapprovals::CopyStatus::Current ? tr("Approved") : tr("Approval needs review");
-        label.prepend(QStringLiteral("[%1]  ").arg(badge));
-    }
+    if (const QString badge = approvalBadge(name, &fresh); !badge.isEmpty()) label.prepend(QStringLiteral("[%1]  ").arg(badge));
     if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
 }
@@ -3085,12 +2930,33 @@ QList<presetapprovals::Waiting> OptimizeTab::waitingApprovals(const QMap<QString
     return out;
 }
 
+void OptimizeTab::reviewPreset(const QString &name) {
+    if (name.isEmpty() || !presetNames().contains(name)) {
+        showStatus(tr("This preset is no longer available."), theme::WARN);
+        return;
+    }
+    if (studio_) studio_->openPreset(name);
+    else reloadPresets(name);
+}
+
 void OptimizeTab::setPresetApprovalCheck(bool running, bool complete) {
     presetApprovalCheck_->setEnabled(!running);
     const QString text = running ? tr("Checking preset approvals…")
         : complete ? tr("Recheck preset approvals") : tr("Approval status unknown. Recheck");
     presetApprovalCheck_->setText(text);
-    if (!running) reloadPresets({}, true);
+    if (studio_ && presetApprovalCheck_->property("userRequested").toBool()) {
+        if (running) studio_->say(text, theme::MUTED, 0);
+        else {
+            presetApprovalCheck_->setProperty("userRequested", false);
+            studio_->say(complete ? tr("Approval check finished. Review the status of the selected preset.")
+                                  : tr("Some approvals could not be checked. Try again."),
+                         complete ? theme::OK : theme::WARN, 10000);
+        }
+    }
+    if (!running) {
+        reloadPresets({}, true);
+        if (studio_) studio_->refreshed();
+    }
 }
 
 void OptimizeTab::reloadPresets(const QString &select, bool poll) {
@@ -3137,6 +3003,11 @@ QString OptimizeTab::draftFingerprint() const {
     const QString machine = diagsrc::read(QStringLiteral("/etc/machine-id"), 128);
     if (machine.isEmpty() || topology_.isEmpty()) return {};
     return QString::fromLatin1(QCryptographicHash::hash(machine.toUtf8() + '\n' + QJsonDocument(topology_).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+}
+
+/// Studio: what waited on the page when the program was closed. Not the draft somebody saved by hand in Classic.
+QString OptimizeTab::draftFile() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/optimization-waiting-v1.json");
 }
 
 static QString draftPath() {
@@ -3276,10 +3147,20 @@ QJsonObject OptimizeTab::collectValues() const {
     for (const Row &r : rows_) {
         if (!r.include || !r.include->isChecked() || !r.available) continue;
         const QString val = editorValue(r);
-        if (val.isEmpty()) continue;
+        if (val.isEmpty() || val == STOCK) continue;
         v[r.key] = r.kind == "int" ? QJsonValue(val.toLongLong()) : QJsonValue(val);
     }
     return v;
+}
+
+QJsonObject OptimizeTab::valuesToApply(const QString &home) const {
+    QJsonObject values = collectValues();
+    if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
+    // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
+    // (tune-helper drops them too).
+    if (home.isEmpty() && autotuneOrigin_.value(QStringLiteral("autotune")).isObject())
+        for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
+    return values;
 }
 
 QJsonObject OptimizeTab::collectRun() const {
@@ -3402,13 +3283,13 @@ QString OptimizeTab::bootValueFor(const Row &r, const QJsonObject &defs, bool *l
     if (!r.available || r.userSwitch) return {};  // radios: left as they are, never a "default"
     const QJsonValue d = defs.value(r.key);
     const QString raw = d.isString() ? d.toString() : d.isDouble() ? QString::number(d.toVariant().toLongLong()) : QString();
-    const QString boot = isCcdRoleKey(r.key) ? canonicalCcd(raw) : raw;
+    const QString boot = ccdRole(r.key) ? canonicalCcd(raw) : raw;
     if (validFor(r, boot)) return boot;
     // Not in the snapshot (the guard skips best-effort rows: IRQs, PCI, USB and AHCI power states), or
     // not a value this row offers right now: the live value is still the boot state while Centurion
     // has not changed the key. One Centurion changed has no trustworthy default here.
     if (state_.value("keys").toArray().contains(r.key)) return {};
-    const QString cur = isCcdRoleKey(r.key) ? canonicalCcd(r.current) : r.current;
+    const QString cur = ccdRole(r.key) ? canonicalCcd(r.current) : r.current;
     if (!validFor(r, cur)) return {};
     if (live) *live = true;
     return cur;
@@ -3467,7 +3348,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
     for (auto it = values.begin(); it != values.end(); ++it) {
         Row *r = row(it.key());
         const QString raw = it->isString() ? it->toString() : QString::number(it->toVariant().toLongLong());
-        const QString v = isCcdRoleKey(it.key()) ? canonicalCcd(raw) : raw;
+        const QString v = ccdRole(it.key()) ? canonicalCcd(raw) : raw;
         if (!r || (r->storageBound && (readbackStale_ || r->cached || r->storageTarget.isEmpty()
                 || targets.value(r->key).toString() != r->storageTarget))
                 || !validFor(*r, v) || !setEditorValue(*r, v)) { if (skipped) *skipped << it.key(); continue; }
@@ -3501,22 +3382,34 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
     if (fill) *fill = f;
     for (Row &r : rows_) markRow(r);
     applyShadows();
-    const QJsonObject run = p.value("run").toObject();
-    if (nice_ && !run.isEmpty()) {
-        nice_->setValue(std::clamp(run.value("nice").toInt(0), -20, 0));
-        autogroup_->setChecked(run.value("autogroup").toBool(true));
-        const int i = affinity_->findData(canonicalCcd(run.value("affinity").toString("none")));
-        affinity_->setCurrentIndex(i < 0 ? 0 : i);
-        if (preciseTimers_) preciseTimers_->setChecked(run.value("timerslack_ns").toInt(0) > 0);
-        if (sliceUs_) { const int i = sliceUs_->findData(run.value("slice_us").toInt(0)); sliceUs_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (gameShare_) { const int i = gameShare_->findData(run.value("cpu_weight").toInt(0)); gameShare_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (uclampMin_) { const int i = uclampMin_->findData(std::min(run.value("uclamp_min").toInt(0), run.value("uclamp_max").toInt(1024))); uclampMin_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (uclampMax_) { const int i = uclampMax_->findData(run.value("uclamp_max").toInt(1024)); uclampMax_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (memoryLow_) { const int i = memoryLow_->findData(run.value("memory_low_mb").toInt(0)); memoryLow_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (l3Reserve_) { const int i = l3Reserve_->findData(run.value("l3_reserve_pct").toInt(0)); l3Reserve_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (zramRecompress_) zramRecompress_->setChecked(run.value("zram_recompress").toBool(false));
-    }
+    if (const QJsonObject run = p.value("run").toObject(); !run.isEmpty()) loadRun(run);
     return n;
+}
+
+void OptimizeTab::loadRun(const QJsonObject &run) {
+    if (!nice_) return;
+    nice_->setValue(std::clamp(run.value("nice").toInt(0), -20, 0));
+    autogroup_->setChecked(run.value("autogroup").toBool(true));
+    const int i = affinity_->findData(canonicalCcd(run.value("affinity").toString("none")));
+    affinity_->setCurrentIndex(i < 0 ? 0 : i);
+    if (preciseTimers_) preciseTimers_->setChecked(run.value("timerslack_ns").toInt(0) > 0);
+    if (sliceUs_) { const int i = sliceUs_->findData(run.value("slice_us").toInt(0)); sliceUs_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (gameShare_) { const int i = gameShare_->findData(run.value("cpu_weight").toInt(0)); gameShare_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (uclampMin_) { const int i = uclampMin_->findData(std::min(run.value("uclamp_min").toInt(0), run.value("uclamp_max").toInt(1024))); uclampMin_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (uclampMax_) { const int i = uclampMax_->findData(run.value("uclamp_max").toInt(1024)); uclampMax_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (memoryLow_) { const int i = memoryLow_->findData(run.value("memory_low_mb").toInt(0)); memoryLow_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (l3Reserve_) { const int i = l3Reserve_->findData(run.value("l3_reserve_pct").toInt(0)); l3Reserve_->setCurrentIndex(i < 0 ? 0 : i); }
+    if (zramRecompress_) zramRecompress_->setChecked(run.value("zram_recompress").toBool(false));
+}
+
+/// Studio: the launch page shows what the game preset holds.
+void OptimizeTab::loadGameRun() {
+    if (!nice_ || !affinity_->count()) return;
+    const QString name = gamePreset();
+    if (savedRun_ && name == runPreset_) return;
+    runPreset_ = name;
+    loadRun(presetObject(name).value("run").toObject());
+    savedRun_ = collectRun();
 }
 
 void OptimizeTab::loadSelected() {
@@ -3606,7 +3499,8 @@ void OptimizeTab::deleteSelected() {
     const QString file = presetsDir() + '/' + name + ".json";
     if (!QFile::exists(file)) return;
     const QString extra = builtin(name) ? tr("\n\nThe built-in version comes back.") : QString();
-    if (QMessageBox::question(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra) != QMessageBox::Yes) return;
+    if (studio_) { if (!optimizestudio::Page::ask(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra, tr("Delete"), true)) return; }
+    else if (QMessageBox::question(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra) != QMessageBox::Yes) return;
     if (!unlock::Manager::instance().canWrite(session) || busy_) return;
     if (storeHas(name) && optimizationHelperActive()) {
         showStatus(tr("An optimization helper is still running. Wait for its process to exit before retrying."), theme::WARN);
@@ -3640,7 +3534,7 @@ void OptimizeTab::deleteSelected() {
 }
 
 void OptimizeTab::useForGames() {
-    buildAllRows();  // reads or sets the editors of rows on any page
+    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
     const QString name = presetCombo_->currentData().toString();
     if (name.isEmpty()) return;
     QString err;
@@ -3661,7 +3555,7 @@ void OptimizeTab::useForGames() {
     const bool copy = !QFile::exists(presetsDir() + '/' + name + ".json");
     // A built-in copied for centurion-gamemode carries every row (the others at their boot-guard
     // defaults), the same state loading it in the tab shows.
-    if (copy) p["values"] = withBootDefaults(p.value("values").toObject());
+    if (copy && !studio_) p["values"] = withBootDefaults(p.value("values").toObject());
     if (!unlock::Manager::instance().unlocked() && !storeFresh(name, p)) return;
     if (copy && !writeUserPreset(name, p, &err)) {
         QMessageBox::critical(this, tr("Use for games"), err);
@@ -3689,6 +3583,9 @@ void OptimizeTab::useForGames() {
 
 void OptimizeTab::setBoot(const QString &home) {
     QJsonObject values = collectValues();
+    if (studio_) for (const Row &r : std::as_const(rows_))  // the page as it stands: what waits and what is written already
+        if (r.home == home && !values.contains(r.key) && !(r.include && r.include->isChecked()) && validFor(r, r.current) && held(r.key))
+            values[r.key] = r.kind == "int" ? QJsonValue(r.current.toLongLong()) : QJsonValue(r.current);
     QJsonObject targets = selectedStorage(values);
     if (!home.isEmpty()) {
         QJsonObject mergedTargets = boot_.value("storage_targets").toObject();
@@ -3701,7 +3598,10 @@ void OptimizeTab::setBoot(const QString &home) {
             else mergedTargets.remove(r.key);
             any = true;
         }
-        if (!any) { QMessageBox::information(this, tr("Apply at boot"), tr("Check the rows to apply at boot first.")); return; }
+        if (!any) {
+            QMessageBox::information(this, tr("Apply at boot"), studio_ ? tr("No setting of this page has a value that can be written at boot.") : tr("Check the rows to apply at boot first."));
+            return;
+        }
         values = merged;
         targets = mergedTargets;
     }
@@ -3715,7 +3615,9 @@ void OptimizeTab::setBoot(const QString &home) {
     preview.setTextFormat(Qt::PlainText);
     preview.setDetailedText(changePreview(values, true));
     preview.setDefaultButton(QMessageBox::No);
-    if (preview.exec() != QMessageBox::Yes) return;
+    if (studio_ ? !optimizestudio::Page::ask(this, tr("Also at boot"), tr("Write the changed settings of this page at every start of the system too? The rest of what is written at boot stays as it is.")
+            + (risky.isEmpty() ? QString() : QStringLiteral("\n\n") + tr("Risky settings are among them: %1. A bad value would be written before you can sign in.").arg(risky.join(QStringLiteral(", ")))), tr("Write at boot"), !risky.isEmpty())
+                : preview.exec() != QMessageBox::Yes) return;
     const QString bootPreset = boot_.value("preset").toString();
     const QString name = !home.isEmpty() && validPresetName(bootPreset) ? bootPreset
                        : validPresetName(loadedPreset_) ? loadedPreset_ : QStringLiteral("Custom");
@@ -3764,7 +3666,7 @@ void OptimizeTab::showAutotuneHistory() {
         const auto outcome=record.value("outcome").toString();
         const auto report=record.value("report").toObject();
         if((outcome=="staged" || outcome=="explore_only" || outcome=="draft_changed" || outcome=="context_changed") && report.value("ok").toBool() && report.value("preset").isObject())names<<id;
-        const auto label=outcome=="pending"?tr("Pending / interrupted"):outcome=="staged"?tr("Staged in editor"):outcome=="explore_only"?tr("Explore only"):outcome=="draft_changed"?tr("Draft changed; result read-only"):outcome=="context_changed"?tr("Power profile changed; result read-only"):outcome=="timeout"?tr("Timed out"):outcome=="output_limit"?tr("Output limit exceeded"):outcome=="failed_to_start"?tr("Helper failed to start"):outcome=="failed"?tr("Request failed"):tr("Unknown");
+        const auto label=outcome=="pending"?tr("Pending / interrupted"):outcome=="staged"?tr("Staged in editor"):outcome=="explore_only"?tr("Explore only"):outcome=="draft_changed"?tr("Draft changed; result read-only"):outcome=="context_changed"?tr("Power profile changed; result read-only"):outcome=="timeout"?tr("Timed out"):outcome=="cancelled"?tr("Cancelled"):outcome=="output_limit"?tr("Output limit exceeded"):outcome=="failed_to_start"?tr("Helper failed to start"):outcome=="failed"?tr("Request failed"):tr("Unknown");
         const QStringList cells{record.value("started").toString(),req.value("goal").toString(),req.value("mode").toString(),label,profilediff::display(record.value("elapsed_ms")),record.value("boot").toString(),id};
         const int r=table->rowCount(); table->insertRow(r); for(int c=0;c<cells.size();++c)table->setItem(r,c,new QTableWidgetItem(cells.at(c)));
     }
@@ -3810,6 +3712,9 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     };
     const auto initialDraft = draft();
     autoRunning_ = true;
+    autoCancelled_ = false;
+    autoWorking_ = goal;
+    if (!exploreOnly) autoOptions_ = autotuneOptions(goal);
     operations::notifyChanged();
     autoTimeline_.clear(); autoTimeline_ << tr("Request started");
     auto elapsed = std::make_shared<QElapsedTimer>(); elapsed->start();
@@ -3845,6 +3750,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     auto *p = new QProcess(this);
     consolelog::watch(p);
     QPointer<QProcess> guard(p);
+    autoProcess_ = p;
     auto timedOut = std::make_shared<bool>(false);
     auto errorLog = std::make_shared<QByteArray>();
     auto partialLine = std::make_shared<QByteArray>();
@@ -3889,6 +3795,12 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         const QByteArray err = (*errorLog + p->readAllStandardError()).trimmed();
         p->deleteLater();
         const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        if (autoCancelled_) {
+            autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(tr("Cancelled"));
+            finishHistory(QStringLiteral("cancelled"), {}, code);
+            showStatus(tr("Autotune was cancelled. Nothing was changed."), theme::MUTED, 8000);
+            return;
+        }
         if (*timedOut || *oversized || st != QProcess::NormalExit || code != 0 || !d.value("ok").toBool() || !d.value("preset").isObject() || !d.value("preset").toObject().value("values").isObject()) {
             autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(*timedOut ? tr("Timed out") : tr("Request failed"));
             finishHistory(*timedOut ? QStringLiteral("timeout") : *oversized ? QStringLiteral("output_limit") : QStringLiteral("failed"), d, code);
@@ -3905,15 +3817,16 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
             return;
         }
         autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(tr("Result received"));
-        const QString outcome = autotunehistory::successfulOutcome(d, exploreOnly, draft() != initialDraft || busy_);
+        const QString outcome = autotunehistory::successfulOutcome(d, exploreOnly || studio_, !studio_ && (draft() != initialDraft || busy_));
         if (outcome == QLatin1String("context_changed")) {
             finishHistory(outcome, d, code);
+            if (studio_) { studio_->autotuneFailed(tr("The power profile changed meanwhile, so the proposal no longer fits. Work it out again.")); return; }
             showStatus(tr("Autotune finished, but the power profile changed during the request. "
                           "The result is read-only; run Autotune again before applying."), theme::WARN, 12000);
             showAutotuneReport(d, {}, true);
             return;
         }
-        if (outcome == QLatin1String("explore_only")) {
+        if (outcome == QLatin1String("explore_only") && !studio_) {
             finishHistory(QStringLiteral("explore_only"),d,code);
             showStatus(QCoreApplication::translate("OptimizeTab", "Autotune · trade-offs computed; the table was left as it was."), theme::OK, 8000);
             showAutotuneReport(d, {}, true);
@@ -3925,6 +3838,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
             showAutotuneReport(d, {}, true);
             return;
         }
+        if (studio_) { finishHistory(outcome, d, code); studio_->showReport(d); return; }
         QStringList notLoaded;
         Fill f;
         loadPresetObject(d.value("preset").toObject(), &notLoaded, true, &f);
@@ -3958,6 +3872,17 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     p->start(helperPath(), {});
     p->write(QJsonDocument(req).toJson(QJsonDocument::Compact));
     p->closeWriteChannel();
+}
+
+void OptimizeTab::cancelAutotune() {
+    if (!autoRunning_ || !autoProcess_ || autoProcess_->state() == QProcess::NotRunning) return;
+    autoCancelled_ = true;
+    autoProcess_->kill();  // it only reads
+}
+
+QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
+    return {{"weights", autotuneWeights(goal)}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
+            {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}};
 }
 
 static const char *const WEIGHT_KEYS[] = {"latency", "throughput", "power", "footprint", "stability", "storage", "load", "heat", "budget"};
@@ -4039,6 +3964,23 @@ QJsonObject OptimizeTab::autotuneWeights(const QString &goal) const {
     return QJsonDocument::fromJson(raw).object();
 }
 
+QList<double> OptimizeTab::goalWeights(const QString &goal) const {
+    QList<double> all = defaultWeights(goal);
+    const QJsonObject own = autotuneWeights(goal);
+    for (int i = 0; i < N_WEIGHTS; ++i)
+        if (const QJsonValue v = own.value(QLatin1String(WEIGHT_KEYS[i])); v.isDouble() && calibrationmath::validWeight(i, v.toDouble())) all[i] = v.toDouble();
+    return all;
+}
+
+void OptimizeTab::storeAutotuneWeights(const QString &goal, const QJsonObject &weights) {
+    const QList<double> def = defaultWeights(goal);
+    QJsonObject w;
+    for (int i = 0; i < N_WEIGHTS; ++i)
+        if (weights.contains(WEIGHT_KEYS[i]) && qAbs(weights.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = weights.value(WEIGHT_KEYS[i]).toDouble();
+    const QString key = QStringLiteral("autotune/weights/") + goal;
+    if (w.isEmpty()) QSettings().remove(key); else QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
+}
+
 void OptimizeTab::editAutotuneWeights() {
     if (weightsPending_ || busy_) return;
     if (!helperWeights().goals.isEmpty()) { showAutotuneWeights(); return; }
@@ -4095,7 +4037,15 @@ void OptimizeTab::showAutotuneWeights() {
     dlg.setObjectName(QStringLiteral("autotuneWeights"));
     dlg.setWindowTitle(tr("Autotune Weights — %1").arg(autoGoal_->currentText()));
     auto *form = new QFormLayout(&dlg);
-    form->addRow(muted(tr("0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.\n"
+    if (studio_) {
+        dlg.setWindowTitle(tr("Weights · %1").arg(autoGoal_->currentText()));
+        form->setHorizontalSpacing(24);
+        form->setVerticalSpacing(10);
+        auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
+        intro->setWordWrap(true);
+        intro->setMinimumWidth(560);
+        form->addRow(intro);
+    } else form->addRow(muted(tr("0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.\n"
                                       "Stability cannot go below 0.5. Saved per goal.\n"
                                       "Storage: how much the calibrated disk benchmarks count (Storage rows, dirty window);\n"
                                       "their latency/throughput/power/footprint are weighed with the weights above times this.\n"
@@ -4109,6 +4059,12 @@ void OptimizeTab::showAutotuneWeights() {
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
                                 tr("CPU→GPU power budget")};
+    const QStringList plain = {tr("Steady frames and quick reactions."), tr("Work done per second: builds, encodes, averages."),
+                               tr("Less power drawn, less heat and noise, longer battery life."), tr("More memory left free for programs."),
+                               tr("Fewer risky values. It cannot go below 0.5."), tr("Speed and power of the drives, as far as they were measured."),
+                               tr("0 trusts the measurements of the quiet computer, 1 those taken under load with little free memory."),
+                               tr("0 trusts the measurements of the cool computer, 1 those taken after it had warmed up."),
+                               tr("For games: power the processor saves counts as speed of the graphics card (NVIDIA Dynamic Boost).")};
     QList<QDoubleSpinBox *> boxes;
     for (int i = 0; i < N_WEIGHTS; ++i) {
         auto *b = new QDoubleSpinBox;
@@ -4117,6 +4073,27 @@ void OptimizeTab::showAutotuneWeights() {
         b->setDecimals(2);
         const auto saved=cur.value(WEIGHT_KEYS[i]);
         b->setValue(saved.isDouble() && calibrationmath::validWeight(i,saved.toDouble()) ? saved.toDouble() : def[i]);
+        if (studio_) {
+            auto *about = new QWidget;
+            auto *lines = new QVBoxLayout(about);
+            lines->setContentsMargins(0, 0, 0, 0);
+            lines->setSpacing(1);
+            lines->addWidget(new QLabel(labels[i]));
+            QString text = plain[i];
+            if (qAbs(eff[i] - def[i]) > 1e-6) text += QLatin1Char(' ') + tr("Left at %1, the history of this computer makes it %2.").arg(QLocale().toString(def[i], 'f', 2), QLocale().toString(eff[i], 'f', 2));
+            auto *detail = muted(text);
+            detail->setWordWrap(true);
+            detail->setFixedWidth(480);
+            detail->ensurePolished();
+            detail->setMinimumHeight(detail->heightForWidth(480));  // the form gives a label one height for every width
+            detail->setToolTip(effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString());
+            lines->addWidget(detail);
+            b->setAccessibleName(labels[i]);
+            b->setMinimumWidth(96);
+            form->addRow(about, b);
+            boxes << b;
+            continue;
+        }
         auto *row = new QWidget;
         auto *h = new QHBoxLayout(row);
         h->setContentsMargins(0, 0, 0, 0);
@@ -4188,6 +4165,7 @@ void OptimizeTab::showAutotuneWeights() {
     else QSettings().remove(key);
     showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
                       : tr("%1 uses its default weights.").arg(autoGoal_->currentText()), theme::OK, 6000);
+    if (studio_) studio_->optionsChanged();
 }
 
 void OptimizeTab::fillAutotuneContexts() {
@@ -4263,7 +4241,8 @@ void OptimizeTab::refreshCalibrationStatus() {
     } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
     else if (state == QLatin1String("done") || state == QLatin1String("incomplete") || state == QLatin1String("stopped"))
         t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
-    else t = tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    else t = studio_ ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
+                     : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
     calLabel_->setText(t);
 }
 
@@ -4447,7 +4426,12 @@ void OptimizeTab::verifyPresetNow() {
     bool ok=false;
     const auto name=QInputDialog::getItem(this,tr("Verify saved preset"),tr("Approved preset"),names,
         std::max(0,int(names.indexOf(loadedPreset_))),false,&ok);
-    if (!ok) return;
+    if (ok) verifyPreset(name);
+}
+
+void OptimizeTab::verifyPreset(const QString &name) {
+    if (calRequest_ || busy_ || autoRunning_) return;
+    bool ok=false;
     const auto p=presetObject(name);
     auto criteria=p.value("autotune").toObject();
     if (criteria.isEmpty()) {
@@ -4505,7 +4489,7 @@ void OptimizeTab::showVerificationHistory() {
     for (int i=0;groups_ && i<groups_->count();++i) {
         auto *tab=groups_->widget(i);
         if (!tab->property("calibrationReportTab").toBool()) continue;
-        groups_->setCurrentIndex(i);
+        if (studio_) studio_->openVerification(); else groups_->setCurrentIndex(i);
         if (auto *lazy=dynamic_cast<LazyWidget*>(tab))
             if (auto *report=qobject_cast<CalibrationReportPage*>(lazy->content())) {
                 const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
@@ -4571,7 +4555,7 @@ void OptimizeTab::importFieldData() {
 static constexpr double RISK_FLAG = -0.05;
 
 void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
-    buildAllRows();  // reads or sets the editors of rows on any page
+    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
     const QJsonObject preset = d.value("preset").toObject();
     const QJsonObject values = preset.value("values").toObject();
     const QJsonObject why = d.value("rationale").toObject();
@@ -4585,18 +4569,18 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     auto *root = new QVBoxLayout(&dlg);
     auto *tabs = new QTabWidget;
     root->addWidget(tabs, 1);
-    const auto scrollPage = [tabs](const QString &title) {
+    const auto scrollPage = [this, tabs](const QString &title) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
         layout->setSpacing(6);
         scroll->setWidget(page);
-        tabs->addTab(scroll, title);
+        tabs->addTab(scroll, studio_ ? QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : title);
         return layout;
     };
     auto *v = scrollPage(tr("Summary & evidence"));
-    if (exploreOnly) {
+    if (exploreOnly && !studio_) {  // the Experimental page keeps the proposal and decides beside its list
         auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
             ? tr("Autotune finished, but the power profile changed during the request. "
                           "The result is read-only; run Autotune again before applying.")
@@ -4630,7 +4614,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(perf);
     }
     if (d.value(QStringLiteral("explore_available")).toBool()) {
-        auto *hint = new QLabel(QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
+        auto *hint = new QLabel(studio_ ? tr("Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.")
+            : QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
         hint->setWordWrap(true);
         v->addWidget(hint);
     }
@@ -4679,7 +4664,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
         }
         auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
-            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QStringLiteral("<br>")).toHtmlEscaped()));
+            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
         wl->setWordWrap(true);
         wl->setTextFormat(Qt::RichText);
         wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -4946,12 +4931,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             use->setToolTip(QCoreApplication::translate("OptimizeTab", "Saves this trade-off's weights for the goal and runs Autotune again."));
             const QJsonObject wts = a.value(QStringLiteral("weights")).toObject();
             connect(use, &QPushButton::clicked, &dlg, [&dlg, &rerun, goal, wts] {
-                const QList<double> def = defaultWeights(goal);
-                QJsonObject w;
-                for (int i = 0; i < N_WEIGHTS; ++i)
-                    if (wts.contains(WEIGHT_KEYS[i]) && qAbs(wts.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = wts.value(WEIGHT_KEYS[i]).toDouble();
-                const QString key = QStringLiteral("autotune/weights/") + goal;
-                if (w.isEmpty()) QSettings().remove(key); else QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
+                storeAutotuneWeights(goal, wts);
                 rerun = true;
                 dlg.reject();
             });
@@ -4984,7 +4964,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     }
     off << notLoaded;
     off.removeDuplicates();
-    auto *foot = muted((exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
+    auto *foot = muted((studio_ ? tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
+                                  : exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
                                   : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
                            .arg(values.size() - notLoaded.size()).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
@@ -5075,12 +5056,7 @@ void OptimizeTab::applySelected(const QString &home) {
         showStatus(privileged::coSearchUnavailable(), theme::WARN); return;
     }
     if (!unlock::Manager::instance().unlocked()) return;
-    QJsonObject values = collectValues();
-    if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
-    // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
-    // (tune-helper drops them too).
-    if (home.isEmpty() && autotuneOrigin_.value(QStringLiteral("autotune")).isObject())
-        for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
+    const QJsonObject values = valuesToApply(home);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
     const QJsonObject instances = selectedStorage(values, true);
     const QStringList risky = riskyChanges(values);
@@ -5190,6 +5166,7 @@ OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool 
         showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
         return NamedApply::Unavailable;
     }
+    if (studio_) return studio_->applyNamed(name, confirmRisk) ? NamedApply::Started : NamedApply::Declined;
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
     QJsonObject verifiedFor;
@@ -5221,6 +5198,7 @@ void OptimizeTab::restoreAll(bool confirm) {
     }
     runOp({{"op", "restore"}}, tr("Restore"), [this](const QJsonObject &res) {
         const auto result = tuneoutcome::restored(res);
+        if (studio_ && result.verified && !result.deferred) { showStatus(tr("Everything Centurion changed is back at its stock value."), theme::OK, 10000); return; }
         if (result.verified)
             for (Row &x : rows_) if (result.confirmed.contains(x.key)) x.touched = false;
         QString message = tr("Restore reported %1 file(s); deferred: %2.").arg(result.restored).arg(result.deferred);
@@ -5277,34 +5255,116 @@ void OptimizeTab::returnToBootDefaults() {
     });
 }
 
-void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then) {
-    runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")},
-           {"storage_targets", preset.value("storage_targets")}}, tr("Approve preset"),
-          [this, then](const QJsonObject &res) {
+QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject &reply) {
+    const QString name = reply.value("preset").toString(request.value("name").toString(request.value("preset").toString()));
+    QStringList lines;
+    const bool blocked = tuneissues::restoreBlocked(reply);
+    if (blocked) {
+        const QString old = reply.value("previous_preset").toString(request.value("previous_preset").toString());
+        if (!old.isEmpty()) lines << tr("Previous preset: %1").arg(old);
+        if (!name.isEmpty()) lines << tr("Requested preset: %1").arg(name);
+        lines << (request.value("replace").toBool()
+            ? tr("The new preset leaves out settings changed earlier. Centurion could not restore all their original values, so it stopped before applying the new preset.")
+            : tr("Centurion could not restore all selected settings before applying the changes."));
+    } else if (!reply.value("error").toString().isEmpty()) lines << reply.value("error").toString();
+    if (reply.value("state_error").isString()) lines << reply.value("state_error").toString();
+    if (reply.value("partial").toBool() && reply.value("ok").toBool())
+        lines << (reply.contains("trial") ? tr("Partial trial. Close this report and choose Keep before the countdown ends to retain the applied values.")
+                                          : tr("Applied as far as this computer allows. The settings below were skipped or are incomplete, the others stay."));
+    if (reply.contains("rolled_back"))
+        lines << (reply.value("rolled_back").toBool() ? tr("Changes rolled back.") : tr("Rollback incomplete. Check the current values."));
+    const auto add = [&](const QJsonObject &item, const QString &why) {
+        const QString key = item.value("key").toString(), preset = item.value("preset").toString(name);
+        QJsonValue v = request.value("values").toObject().value(key);
+        if (v.isUndefined()) v = request.value("presets").toObject().value(preset).toObject().value(key);
+        if (v.isUndefined()) v = item.value("value");
+        QStringList entry;
+        QString label = key;
+        if (const Row *r = row(key)) {
+            if (!r->label.isEmpty()) label = r->label + " (" + key + ")";
+            if (!r->current.isEmpty()) entry << tr("Last read: %1").arg(r->current);
+            if (r->kind == "int") entry << tr("Range: %1…%2").arg(r->min).arg(r->max);
+            else if (r->kind == "bool") entry << tr("Allowed: 0, 1");
+            else {
+                QStringList options;
+                for (const auto &o : r->options) options << o.value;
+                if (!options.isEmpty()) entry << tr("Allowed: %1").arg(options.join(", "));
+            }
+        }
+        if (!v.isUndefined()) label += " = " + tuneissues::value(v);
+        if (!preset.isEmpty()) label.prepend(preset + " / ");
+        entry.prepend(label);
+        entry << why;
+        lines << entry.join('\n');
+    };
+    const auto restore = [&](const QJsonObject &summary, const QString &phase) {
+        QStringList problems;
+        for (const auto &item : summary.value("per_key").toArray()) {
+            const auto row = item.toObject();
+            const auto why = tuneissues::restoreReason(row);
+            if (why.isEmpty()) continue;
+            const auto key = row.value("key").toString();
+            const auto *setting = this->row(key);
+            const auto label = setting && !setting->label.isEmpty() ? setting->label + " (" + key + ")" : key;
+            problems << label + "\n" + why;
+        }
+        for (const auto &item : summary.value("errors").toArray()) {
+            const auto e = item.toObject();
+            problems << (item.isString() ? item.toString() : e.value("key").toString() + ": " + e.value("error").toString());
+        }
+        problems.removeDuplicates();
+        if (problems.isEmpty() && summary.value("deferred").toInt() > 0)
+            problems << tr("Deferred targets: %1. This helper did not identify the settings.").arg(summary.value("deferred").toInt());
+        if (!problems.isEmpty()) lines << phase + "\n" + problems.join("\n\n");
+    };
+    restore(reply.value("restored").toObject(), tr("Restoring original settings"));
+    for (const auto &item : reply.value("results").toArray()) {
+        const auto result = item.toObject();
+        if (result.contains("per_key") || result.contains("errors")) {
+            restore(result, tr("Restoring original settings"));
+            continue;
+        }
+        if (result.value("key") == "irq.affinity" && result.value("ok").toBool()
+            && result.value("refused").toInt() > 0 && result.value("error").toString().isEmpty()
+            && result.value("mismatch").toArray().isEmpty()) {
+            lines << tr("IRQ affinity: %1 targets refused the change. This alone does not cause rollback.").arg(result.value("refused").toInt());
+            continue;
+        }
+        const auto why = tuneissues::reason(result);
+        if (!why.isEmpty()) add(result, why);
+    }
+    restore({{"per_key", reply.value("rollback_per_key")}, {"errors", reply.value("rollback_errors")}},
+            tr("Rolling back the attempted change"));
+    if (blocked) lines << tr("After resolving the issue, retry Apply. To discard all current tuning instead, use Back to stock → Everything Centurion changed. Check the restore result before trying another preset.");
+    for (const auto &item : reply.value("dropped").toArray())
+        add(item.toObject(), tr("Excluded from approval: %1").arg(tuneissues::reason(item.toObject())));
+    QJsonArray omitted = reply.value("approval_omitted_keys").toArray();
+    for (const auto &k : reply.value("storage_omitted_keys").toArray()) if (!omitted.contains(k)) omitted.append(k);
+    for (const auto &k : omitted) add({{"key", k}}, tr("Excluded from the approved copy or storage target check."));
+    if (lines.isEmpty() && !reply.value("ok").toBool()) lines << tr("The helper did not report a reason.");
+    return lines.join("\n\n");
+}
+
+void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then, bool force) {
+    if (!busy_) approving_ = {name, preset, then ? then : [] {}};
+    QJsonObject req{{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}};
+    if (force) req["force"] = true;
+    runOp(req, tr("Approve preset"),
+          [this, then, force](const QJsonObject &res) {
               if (!res.value(QStringLiteral("ok")).toBool()) return;
               reloadPresets();
               Q_EMIT presetApprovalCheckRequested();
-              if (then) then();
+              if ((force || res.value("dropped").toArray().isEmpty()) && then) then();
           });
 }
 
 void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done) {
     auto &manager = unlock::Manager::instance();
     if (!manager.unlocked()) {
-        // One wait at a time, and not for an unlock that comes much later for another reason.
-        delete over->findChild<QTimer *>(QStringLiteral("approvalUnlockWait"), Qt::FindDirectChildrenOnly);
-        auto *wait = new QTimer(over);
-        wait->setObjectName(QStringLiteral("approvalUnlockWait"));
-        wait->setSingleShot(true);
-        connect(wait, &QTimer::timeout, wait, &QObject::deleteLater);
-        connect(&manager, &unlock::Manager::changed, wait, [this, over, names, done, wait](bool unlocked) {
-            if (!unlocked) return;
-            wait->disconnect();
-            wait->deleteLater();
-            QTimer::singleShot(0, over, [this, over, names, done] { if (unlock::Manager::instance().unlocked()) approveWaiting(over, names, done); });
-        });
-        wait->start(120000);
-        manager.requestUnlock(over);
+        const QPointer<OptimizeTab> self(this);
+        if (!manager.requestUnlockFor(over, [self, over, names, done] {
+                if (self) self->approveWaiting(over, names, done);
+            })) done(tr("Another PIN operation is in progress. Try again when it finishes."));
         return;
     }
     const auto session = manager.writeSession();
@@ -5349,9 +5409,7 @@ void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::f
         QStringList keys = values.keys();
         for (const auto &key : before.keys()) if (!values.contains(key)) keys << key;
         for (const auto &key : keys) {
-            QString known;
-            for (const auto &row : rows_) if (row.key == key) { known = row.label; break; }
-            const QString label = known.isEmpty() ? key : QStringLiteral("%1  (%2)").arg(known, key);
+            const QString known = knobcatalog::title(key), label = known.isEmpty() ? key : QStringLiteral("%1  (%2)").arg(known, key);
             (before.value(key) != values.value(key) ? changed : same) << Line{label, text(before.value(key)), text(values.value(key))};
             if (!before.isEmpty() && targetsBefore.value(key) != targets.value(key))
                 changed << Line{tr("%1: drive").arg(label), text(targetsBefore.value(key)), text(targets.value(key))};
@@ -5390,10 +5448,14 @@ void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::f
     if (!manager.canWrite(session)) { done(tr("Centurion was locked meanwhile. Nothing was approved.")); return; }
     QList<Approval> chosen;
     for (int i = 0; i < shown.size(); ++i) if (tree->topLevelItem(i)->checkState(0) == Qt::Checked) chosen << shown.at(i);
-    approveNext(std::move(chosen), {}, std::move(done));
+    approveNext(session, std::move(chosen), {}, std::move(done));
 }
 
-void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done) {
+void OptimizeTab::approveNext(quint64 session, QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done) {
+    if (!left.isEmpty() && !unlock::Manager::instance().canWrite(session)) {
+        errors << tr("The unlock session ended. Remaining presets were not approved: %1").arg(left.size());
+        left.clear();
+    }
     if (left.isEmpty()) {
         reloadPresets();
         Q_EMIT presetApprovalCheckRequested();
@@ -5403,19 +5465,23 @@ void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::fun
     if (busy_) { done((errors << tr("Another optimization operation is running. Try again when it has finished.")).join(QLatin1Char('\n'))); return; }
     const auto [name, preset] = left.takeFirst();
     // The next one starts once runOp() has finished with this reply.
-    const auto next = [this, name, left, errors, done](const QString &error) {
-        QTimer::singleShot(0, this, [this, left, done, errors = error.isEmpty() ? errors : errors + QStringList{QStringLiteral("%1: %2").arg(name, error)}] {
-            approveNext(left, errors, done);
+    const auto next = [this, session, name, left, errors, done](const QString &error) {
+        QTimer::singleShot(0, this, [this, session, left, done, errors = error.isEmpty() ? errors : errors + QStringList{QStringLiteral("%1: %2").arg(name, error)}] {
+            approveNext(session, left, errors, done);
         });
     };
-    runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}},
-          tr("Approve preset"), [next](const QJsonObject &reply) {
-              const bool ok = reply.value("ok").toBool();
-              QStringList refused;  // settings the safety check left out, or the ones it stopped at
-              for (const auto &row : reply.value(ok ? "dropped" : "results").toArray()) refused << row.toObject().value("key").toString();
-              const QString why = reply.value("error").toString(), names = refused.join(QStringLiteral(", "));
-              if (ok) next(refused.isEmpty() ? QString() : tr("approved without %1, which the safety check refused").arg(names));
-              else next((why.isEmpty() ? tr("unknown error") : why) + (refused.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(names)));
+    const QJsonObject request{{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}};
+    runOp(request, tr("Approve preset"), [this, session, name, request, next, preset](const QJsonObject &reply) {
+              const QString details = issueDetails(preset, reply);
+              if (!studio_ || reply.value("ok").toBool() || reply.value("results").toArray().isEmpty()) { next(details); return; }
+              // Asked once runOp() has finished, like the next preset.
+              QTimer::singleShot(0, this, [this, session, name, request, next, preset, details] {
+                  if (!optimizestudio::Page::ask(this, tr("Approve preset"), tr("“%1” holds values this computer refuses. Approve it without them?").arg(name) + QStringLiteral("\n\n") + details, tr("Approve without them"), true)
+                      || !unlock::Manager::instance().canWrite(session)) { next(details); return; }
+                  QJsonObject forced = request;
+                  forced["force"] = true;
+                  runOp(forced, tr("Approve preset"), [this, next, preset](const QJsonObject &again) { next(again.value("ok").toBool() ? QString() : issueDetails(preset, again)); }, next);
+              });
           }, next);
 }
 
@@ -5448,11 +5514,19 @@ void OptimizeTab::showTransactionJournal() {
     table->setHorizontalHeaderLabels({tr("Transaction"),tr("Time"),tr("Operation"),tr("Setting"),tr("Requested"),tr("Result"),tr("Helper reply"),tr("Boot ID"),tr("Helper receipt")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
     auto add = [&](const QJsonObject &tx, const QString &key, const QJsonValue &requested, const QJsonObject &receipt, const QString &result) {
-        const QStringList cells{tx.value("id").toString(), tx.value("started").toString(), tx.value("op").toString(),key,
+        QString operation = tx.value("op").toString();
+        if (tx.contains("preset")) operation += " · " + tx.value("preset").toString();
+        if (tx.value("failure_stage") == "restore_previous") operation += tr(" · original settings blocked the switch");
+        if (tx.contains("rolled_back")) operation += tx.value("rolled_back").toBool() ? tr(" · rolled back") : tr(" · rollback incomplete");
+        const QStringList cells{tx.value("id").toString(), tx.value("started").toString(), operation,key,
             requested.isUndefined() || requested.isNull() ? QStringLiteral("—") : tuningview::valueText(requested), result, tx.value("reply").toString(), tx.value("boot").toString(),
             profilediff::display(receipt)};
         const int row = table->rowCount(); table->insertRow(row);
-        for (int c = 0; c < cells.size(); ++c) table->setItem(row,c,new QTableWidgetItem(cells.at(c)));
+        for (int c = 0; c < cells.size(); ++c) {
+            auto *item = new QTableWidgetItem(cells.at(c));
+            item->setToolTip(cells.at(c).toHtmlEscaped());
+            table->setItem(row, c, item);
+        }
     };
     if (data) for (qsizetype i = data->size(); i > 0; --i) {
         const auto tx = data->at(i-1).toObject(); const auto requested = tx.value("requested").toObject();
@@ -5480,7 +5554,11 @@ void OptimizeTab::showTransactionJournal() {
 
 void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then,
                         std::function<void(const QString &)> unreached) {
-    if (busy_) return;
+    if (busy_) {
+        const auto why = tr("Another optimization operation is running. Try again when it has finished.");
+        if (unreached) unreached(why); else showStatus(why, theme::WARN);
+        return;
+    }
     if (optimizationHelperActive()) {
         if (unreached) { unreached(tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return; }
         QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return;
@@ -5493,7 +5571,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         if (unreached) unreached(privileged::coSearchUnavailable());
         return;
     }
-    const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
+    const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "apply_preset" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
     const QString path = tracked ? tuneJournalPath() : QString();
     QJsonObject tx;
     bool journaled = false;
@@ -5508,18 +5586,29 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         for (const auto &key : keys) if (key.isString()) requested.insert(key.toString(),QJsonValue::Null);
         tx = QJsonObject{{"id",QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"op",op}, {"started",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
             {"boot",diagsrc::bootId()}, {"requested",requested}, {"reply","pending"}};
+        if (op == "apply_preset") tx.insert("preset", req.value("preset"));
         journaled = !path.isEmpty() && QDir().mkpath(QFileInfo(path).absolutePath()) && tunejournal::store(path,tx,false);
         // Do not disable recovery because a user-local evidence file is broken.
         // No nested event loop between the resource check and helper dispatch.
         if (!journaled) qWarning("Optimization journal could not record the transaction");
     }
-    showStatus(what + "…" + (tracked && !journaled ? tr(" · transaction journal unavailable") : QString()),
+    if (!studio_) showStatus(what + "…" + (tracked && !journaled ? tr(" · transaction journal unavailable") : QString()),
         tracked && !journaled ? theme::WARN : theme::MUTED, 0);
-    privileged::runUntilExit(helperForOp(op), req, this, [this, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
+    QJsonObject snapshot = req;
+    snapshot["previous_preset"] = state_.value("preset");
+    if (op == "apply_preset") snapshot["values"] = presetObject(req.value("preset").toString()).value("values");
+    privileged::runUntilExit(helperForOp(op), req, this, [this, snapshot, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
             QJsonArray receipts;
             const auto results = r.json.value("results").toArray();
+            if (tuneissues::restoreBlocked(r.json)) tx.insert("failure_stage", "restore_previous");
+            if (r.json.contains("rolled_back")) tx.insert("rolled_back", r.json.value("rolled_back"));
+            for (const auto &row : r.json.value("restored").toObject().value("per_key").toArray()) {
+                auto receipt = tunejournal::receipt(row.toObject());
+                receipt["phase"] = "restore";
+                receipts.append(receipt);
+            }
             for (const auto &v : results) if (v.isObject()) {
                 const auto o = v.toObject();
                 receipts.append(tunejournal::receipt(o));
@@ -5527,7 +5616,11 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
                     if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
             }
             if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
-            for (const auto &v : r.json.value("rollback_per_key").toArray()) receipts.append(tunejournal::receipt(v.toObject()));
+            for (const auto &v : r.json.value("rollback_per_key").toArray()) {
+                auto receipt = tunejournal::receipt(v.toObject());
+                receipt["phase"] = "rollback";
+                receipts.append(receipt);
+            }
             tx.insert("receipts",receipts);
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");
@@ -5535,14 +5628,34 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         }
         setBusy(false);
         if (!r.reached) {
-            showStatus(tr("%1 failed.").arg(what), theme::DANGER);
+            if (studio_) showStatus(tr("%1 failed.").arg(what) + QLatin1Char(' ') + r.error, theme::DANGER, 0);
+            else {
+                showStatus(tr("%1 failed.").arg(what), theme::DANGER);
+                if (!unreached) QMessageBox::critical(this, what, r.error);
+            }
             if (unreached) unreached(r.error);
-            else QMessageBox::critical(this, what, r.error);
         } else {
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
+            const auto way = studio_ && !unreached ? studio_->wayOn(snapshot, r.json) : std::pair<QString, std::function<void()>>();
+            wayOn_ = op == QLatin1String("apply_preset") ? way.second : nullptr;
+            if (!unreached && (op == "preset_save" || (studio_ && (op == "apply" || op == "apply_preset" || op == "set_boot" || op == "restore" || op == "restore_keys")))) {
+                const auto details = issueDetails(snapshot, r.json);
+                if (!details.isEmpty()) {
+                    lastIssues_ = what + "\n\n" + details;
+                    if (!r.ok() || r.json.value("partial").toBool() || op == "restore" || op == "restore_keys" || !r.json.value("dropped").toArray().isEmpty())
+                        tuneissues::show(this, what, details, way.first, way.second);
+                    if (studio_ && op == "preset_save")
+                        studio_->say((r.ok() ? tr("Approved with exclusions.") : tr("Approval failed.")).toHtmlEscaped()
+                            + QStringLiteral(" · <a href='issues'>%1</a>").arg(tr("Show")), theme::WARN, 0);
+                }
+            }
             if (then) then(r.json);
-            if (!r.ok() && !unreached && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty()))
+            const bool silent = !r.ok() && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty());
+            // Studio's page says why itself after these.
+            if (silent && studio_ && op != "preset_save" && !QStringList{"apply", "apply_preset", "tune_keep", "tune_revert", "set_boot"}.contains(op))
+                showStatus(tr("%1 failed.").arg(what) + QLatin1Char(' ') + r.message(), theme::DANGER, 0);
+            else if (silent && !studio_ && !unreached && op != "preset_save")
                 QMessageBox::critical(this, what, r.message().isEmpty() ? tr("unknown error") : r.message());
         }
         updateStateBanner();
@@ -5585,7 +5698,7 @@ void OptimizeTab::updateHomeBootStatuses() {
                           .arg(stored).arg(matching).arg(different).arg(unknown);
             if (different)
                 message += tr("Check the OpenRC service, boot guard and other tuning services. ");
-            message += tr("Checkboxes select pending changes; they do not indicate boot status.");
+            if (!studio_) message += tr("Checkboxes select pending changes; they do not indicate boot status.");
         }
         if (label->text() != message) label->setText(message);
         theme::setLiveSheet(label, [different] { return QStringLiteral("color:%1; background:transparent;")
@@ -5609,9 +5722,16 @@ void OptimizeTab::loadHomeBootValues(const QString &home) {
         QMessageBox::information(this, tr("Load Boot Values"), tr("No boot values are saved for this page."));
         return;
     }
-    if (pending && QMessageBox::question(this, tr("Load Boot Values"),
+    if (pending && !studio_ && QMessageBox::question(this, tr("Load Boot Values"),
             tr("Replace this page's uncommitted editor selections with the saved boot values? "
                "Other System Tools pages will not be changed.")) != QMessageBox::Yes) return;
+    if (studio_) {
+        int waiting = 0;
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+            if (const Row *r = row(it.key()); r && r->home == home && r->current != tuningview::valueText(it.value())) { studio_->stage(it.key(), tuningview::valueText(it.value())); ++waiting; }
+        showStatus(waiting ? tr("The values written at boot wait here now. Press Apply to write them.") : tr("This page already has the values written at boot."), theme::OK, 10000);
+        return;
+    }
     // Never write to the system as part of loading; Apply Checked remains explicit.
     int loaded = 0;
     QStringList skipped;
@@ -5681,9 +5801,23 @@ QWidget *OptimizeTab::homePage(const QString &home) {
     connect(apply, &QPushButton::clicked, this, [this, home] { applySelected(home); });
     controls->addWidget(apply);
     barLayout->addLayout(controls);
+    if (studio_) {
+        // One line about boot, the list, the page's own bar.
+        lay->setContentsMargins(8, 0, 8, 6);
+        lay->setSpacing(theme::GAP_S);
+        auto *line = new QHBoxLayout;
+        line->addWidget(bootStatus, 1);
+        glyphs::button(load, "history");
+        line->addWidget(load);
+        lay->addLayout(line);
+        for (QWidget *w : {static_cast<QWidget *>(note), static_cast<QWidget *>(boot), static_cast<QWidget *>(apply)}) w->setParent(bar);
+        delete barLayout;
+        bar->hide();  // Classic's keys; the page has its own
+        studio_->fillHome(home, holder);
+    } else
     lay->addWidget(bar);
     updateHomeBootStatuses();
-    holder->setEnabled(!busy_);
+    holder->setEnabled(studio_ || !busy_);
     homeApply_.insert(home, apply);
     refreshEditorLock();
     return holder;
@@ -5713,7 +5847,7 @@ void OptimizeTab::refreshEditorLock() {
     if (applyBtn_) { applyBtn_->setEnabled(unlocked && !busy_); applyBtn_->setToolTip(lockedHint); }
     for (QPushButton *button : std::as_const(homeApply_)) { button->setEnabled(unlocked && !busy_); button->setToolTip(lockedHint); }
     for (const Row &r : rows_) {
-        const bool enabled = unlocked && r.available && r.shadowedBy.isEmpty();
+        const bool enabled = editable(r);
         for (QWidget *editor : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.combo),
                                 static_cast<QWidget *>(r.spin)})
             if (editor) editor->setEnabled(enabled);
@@ -5724,8 +5858,10 @@ void OptimizeTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
     if (b) { ++opGen_; readbackStale_ = true; }
-    groups_->setEnabled(!b);
-    for (QWidget *h : std::as_const(homeHolders_)) h->setEnabled(!b);
+    if (!studio_) {  // Studio's keys say that something is written; its page stays as it is
+        groups_->setEnabled(!b);
+        for (QWidget *h : std::as_const(homeHolders_)) h->setEnabled(!b);
+    }
     refreshEditorLock();
     bootBtn_->setEnabled(!b);
     restoreBtn_->setEnabled(!b && active_);
@@ -5733,9 +5869,11 @@ void OptimizeTab::setBusy(bool b) {
     bootClear_->setEnabled(!b && !boot_.isEmpty());
     if (autoBtn_) autoBtn_->setEnabled(!b && !autoRunning_);
     updateHomeBootStatuses();
+    if (studio_) studio_->refreshed();
 }
 
 void OptimizeTab::showStatus(const QString &msg, const char *color, int ms) {
+    if (studio_) { studio_->say(msg.toHtmlEscaped(), color, ms); return; }
     status_->setText(msg);
     theme::setLiveSheet(status_, [color] { return QStringLiteral("color:%1; background:transparent;").arg(color ? color : theme::FG_DIM); });
     if (ms > 0) statusTimer_->start(ms); else statusTimer_->stop();
@@ -5745,6 +5883,12 @@ void OptimizeTab::setDrift(const QStringList &lines, const QString &culprits, st
     if (!driftBar_) return;
     reportedDrift_ = lines; reportedDriftCandidates_ = culprits;
     driftReapply_ = std::move(reapply);
+    if (studio_) {
+        QStringList keys;  // "key: now X (was Y …)"
+        for (const QString &l : lines) keys << l.section(QStringLiteral(": "), 0, 0);
+        studio_->setDrift(keys, culprits);
+        return;
+    }
     if (lines.isEmpty()) { driftBar_->hide(); return; }
     QStringList esc;
     for (const QString &l : lines.mid(0, 8)) esc << l.toHtmlEscaped();
@@ -5843,9 +5987,9 @@ void OptimizeTab::showSemanticDiff() {
         for(const auto &key:sorted) {
             const auto e=entries.value(key); if(checked->isChecked() && !e.checked)continue;
             auto lv=e.live,bv=text(boot.value(key)),pv=text(values.value(key));
-            if(isCcdRoleKey(key)){lv=normalizeRole(lv);bv=normalizeRole(bv);pv=normalizeRole(pv);}
+            if(ccdRole(key)){lv=normalizeRole(lv);bv=normalizeRole(bv);pv=normalizeRole(pv);}
             const auto a=lv.toUtf8(),b=bv.toUtf8(),c=pv.toUtf8();
-            const auto roleKnown=[&key](const QString &v){return !isCcdRoleKey(key) || (v!=QStringLiteral("cache") && v!=QStringLiteral("frequency"));};
+            const auto roleKnown=[&key](const QString &v){return !ccdRole(key) || (v!=QStringLiteral("cache") && v!=QStringLiteral("frequency"));};
             const Value live{entries.contains(key),e.readable && roleKnown(lv),std::string_view(a.constData(),std::size_t(a.size()))};
             const Value bootV{boot.contains(key),bootReadable && roleKnown(bv),std::string_view(b.constData(),std::size_t(b.size()))};
             const Value presetV{values.contains(key),hasPreset && roleKnown(pv),std::string_view(c.constData(),std::size_t(c.size()))};

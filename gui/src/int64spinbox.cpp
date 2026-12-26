@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 
 #include <QLineEdit>
+#include <algorithm>
 
 namespace {
 
@@ -33,14 +34,23 @@ void Int64SpinBox::setRange(qint64 min, qint64 max) {
     if (max < min) max = min;
     min_ = min;
     max_ = max;
-    setValue(value_);
+    if (hasWord()) value_ = qBound(min_, value_, max_);  // a new range is no choice of a number
+    else setValue(value_);
+    showValue();
+}
+
+void Int64SpinBox::setWord(const QString &token, const QString &shown) {
+    word_ = token;
+    shown_ = shown;
     showValue();
 }
 
 void Int64SpinBox::setValue(qint64 v) {
     v = qBound(min_, v, max_);
-    const bool changed = v != value_;
+    const bool changed = v != value_ || hasWord();
     value_ = v;
+    word_.clear();
+    shown_.clear();
     showValue();
     if (changed) Q_EMIT valueChanged(value_);
 }
@@ -104,7 +114,13 @@ qint64 Int64SpinBox::stepped(qint64 v, qint64 step, int steps, qint64 min, qint6
 
 void Int64SpinBox::stepBy(int steps) {
     commitText();
-    setValue(stepped(value_, 1, steps, min_, max_));
+    qint64 step = 1;
+    if (friendly_ && value_ > 0 && hasExplicitUnits()) {  // one of the unit on screen: "256 MiB" goes to "257 MiB"
+        const qint64 number = friendly(value_, byteUnits_, timeUnit_).section(QLatin1Char(' '), 0, 0).toLongLong();
+        if (number > 0) step = value_ / number;
+        if (steps < 0 && number == 1 && step > 1) step /= byteUnits_ ? 1024 : 1000;
+    }
+    setValue(stepped(value_, step, steps, min_, max_));
     selectAll();
 }
 
@@ -117,6 +133,8 @@ QAbstractSpinBox::StepEnabled Int64SpinBox::stepEnabled() const {
 
 QValidator::State Int64SpinBox::validate(QString &input, int &) const {
     const QString t = input.trimmed();
+    // The word may be shortened with the keyboard on the way to a number.
+    if (hasWord() && std::none_of(t.cbegin(), t.cend(), [](QChar c) { return c.isDigit(); })) return t == shown_ ? QValidator::Acceptable : QValidator::Intermediate;
     if (t.isEmpty()) return QValidator::Intermediate;
     const bool negative = t.startsWith(QLatin1Char('-'));
     static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
@@ -164,7 +182,18 @@ QValidator::State Int64SpinBox::validate(QString &input, int &) const {
 
 void Int64SpinBox::fixup(QString &input) const {
     qint64 n = 0;
-    input = QString::number(parseInRange(input, &n) ? n : value_);
+    if (parseInRange(input, &n)) input = display(n);
+    else input = hasWord() ? shown_ : display(value_);
+}
+
+QString Int64SpinBox::friendly(qint64 value, bool bytes, integerunits::TimeUnit unit) {
+    const bool time = unit != integerunits::TimeUnit::None;
+    if (value <= 0 || (!bytes && !time)) return QString::number(value);  // 0 and -1 have meanings of their own
+    static constexpr const char *BYTES[] = {"B", "KiB", "MiB", "GiB", "TiB"}, *TIMES[] = {"ns", "µs", "ms", "s"};
+    const qint64 step = bytes ? 1024 : 1000;
+    int i = bytes ? 0 : int(unit) / 3;
+    for (const int last = bytes ? 4 : 3; i < last && value % step == 0; ++i) value /= step;
+    return QStringLiteral("%1 %2").arg(value).arg(QString::fromUtf8(bytes ? BYTES[i] : TIMES[i]));
 }
 
 void Int64SpinBox::commitText() {
@@ -174,6 +203,6 @@ void Int64SpinBox::commitText() {
 }
 
 void Int64SpinBox::showValue() {
-    const QString t = QString::number(value_);
+    const QString t = hasWord() ? shown_ : display(value_);
     if (lineEdit()->text() != t) lineEdit()->setText(t);
 }

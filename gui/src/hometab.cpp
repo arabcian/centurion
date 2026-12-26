@@ -20,12 +20,14 @@
 #include "sceneicons.h"
 #include "scenes.h"
 #include "prewrite.h"
+#include "pageparts.h"
 #include "privileged.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
 #include "theme.h"
 #include "themepicker.h"
 #include "experimentalui.h"
+#include "homeparts.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -207,8 +209,20 @@ public:
     }
 
 protected:
+    void showEvent(QShowEvent *event) override {
+        QTabWidget::showEvent(event);
+        balance();
+    }
+    // Equal corners keep the tabs in the exact middle of the page.
+    void balance() {
+        QWidget *left = cornerWidget(Qt::TopLeftCorner), *right = cornerWidget(Qt::TopRightCorner);
+        if (!left || !right) return;
+        const int side = std::max(left->layout()->minimumSize().width(), right->layout()->minimumSize().width());
+        for (QWidget *w : {left, right}) if (w->minimumWidth() != side) w->setFixedWidth(side);
+    }
     void resizeEvent(QResizeEvent *event) override {
         QTabWidget::resizeEvent(event);
+        balance();
         // The hidden page takes the columns it will have when shown.
         for (int i = 0; i < count(); ++i) {
             QWidget *page = widget(i);
@@ -248,6 +262,15 @@ static constexpr int FAN_GUARD_BLIND_POLLS = 5;  // this many checks in a row wi
 // runtime-PM state (sysfs) and the EC's temperature sensor only; clock, power
 // and utilisation live in the NVIDIA tab, which the user opens on purpose.
 
+/// Helpers run without a password prompt.
+static bool silentAccess() {
+#ifdef CENTURION_HOME_TEST
+    extern std::optional<bool> testSilentAccess;
+    if (testSilentAccess) return *testSilentAccess;
+#endif
+    return smart::silentHelperAccess();
+}
+
 /// Monotonic milliseconds (QDeadlineTimer-free, works on Qt 6.4).
 static qint64 monoMs() {
 #ifdef CENTURION_HOME_TEST
@@ -260,6 +283,10 @@ static qint64 monoMs() {
 
 /// NVIDIA display-class PCI function (sysfs dir), or empty.
 static QString nvidiaPciDir() {
+#ifdef CENTURION_HOME_TEST
+    extern std::optional<QString> testNvidiaPci;
+    if (testNvidiaPci) return *testNvidiaPci;
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
         const QString p = d.filePath(e);
@@ -320,7 +347,7 @@ QString HomeTab::helperPath() { return privileged::helperPath(QStringLiteral("le
 
 void HomeTab::setHealthLevel(int level) {
     if (!healthBadge_) return;
-    healthBadge_->setVisible(level >= 0);
+    healthBadge_->setVisible(level >= 0 && !theme::experimentalEnabled());  // there the top bar shows it
     if (level < 0) return;
     const char *color = level >= 2 ? theme::DANGER : level == 1 ? theme::WARN : theme::OK;
     healthBadge_->setText(level >= 2 ? tr("Health: problem found") : level == 1 ? tr("Health: needs a look") : tr("Health: all clear"));
@@ -337,6 +364,7 @@ static QLabel *muted(const QString &text, QWidget *parent = nullptr) {
 }
 
 static QPushButton *profileButton(const QString &label, const QString &profile) {
+    if (theme::experimentalEnabled()) return new homeparts::GemButton(label, profile);
     auto *b = new QPushButton(label);
     b->setCheckable(true);
     b->setCursor(Qt::PointingHandCursor);
@@ -345,7 +373,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
     // Rows grow a little into the card's height instead of leaving it empty.
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     b->setMinimumHeight(28);
-    b->setMaximumHeight(theme::experimentalEnabled() ? 56 : 38);
+    b->setMaximumHeight(38);
     // The active key is bold, which its size hint does not know: without the room its last letter is cut.
     const auto reserveBold = [b] {
         b->ensurePolished();
@@ -357,21 +385,9 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
     theme::bindPresentation(b, [b, profile, reserveBold] {
         const QString accent = theme::profileAccent(profile);
         const QByteArray a = accent.toLatin1();
-        if (theme::experimentalEnabled()) {
-            // Flat keys: the active one is lit in the profile's colour.
-            b->setStyleSheet(QStringLiteral(
-                "QPushButton { background: %1; color: %2; border: 1px solid %3; border-radius: 9px;"
-                " padding: 3px 12px; font-weight: 500; text-align: left; }"
-                "QPushButton:hover { background: %4; color: %5; }"
-                "QPushButton:checked { background: %6; color: %5; border-color: %7; font-weight: 700; }")
-                .arg(theme::rgba(theme::FG, 0.02), theme::FG_DIM, theme::BORDER_SOFT, theme::rgba(theme::FG, 0.06), theme::FG,
-                     theme::rgba(a.constData(), 0.11), theme::rgba(a.constData(), 0.40)));
-            reserveBold();
-            return;
-        }
         // A plate per profile with its LED colour on the left edge; the active one is lit
         // (a wash of its colour fading to the right, a matching hairline frame).
-        b->setStyleSheet(QStringLiteral(
+        b->setStyleSheet(theme::flat(QStringLiteral(
             "QPushButton { background: %1; color: %2; border: 1px solid %3; border-left: 3px solid %9; border-radius: 7px;"
             " padding: 3px 12px 3px 10px; font-weight: 500; text-align: left; }"
             "QPushButton:hover { background: %4; color: %5; border-color: %6; border-left-color: %8; }"
@@ -380,7 +396,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
             .arg(theme::BG2, theme::FG_DIM, theme::BORDER_SOFT, theme::BG3, theme::FG, theme::BORDER,
                  theme::rgba(a.constData(), 0.30), theme::rgba(a.constData(), 1.0), theme::rgba(a.constData(), 0.45),
                  theme::rgba(a.constData(), 0.10), theme::rgba(a.constData(), 0.55))
-            .arg(theme::rgba(a.constData(), 0.03)));
+            .arg(theme::rgba(a.constData(), 0.03))));
         reserveBold();
     });
     return b;
@@ -391,7 +407,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(5);
 
-    // Header
+    // Header. Experimental: model, health and scene stand in the window's top bar, the two menus beside the tabs.
+    const bool studio = theme::experimentalEnabled();
+    if (studio) {
+        root->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_XS);
+        root->setSpacing(theme::GAP_S);
+    }
+    QPushButton *preferencesButton = nullptr;
     auto *title = new QLabel(sysinfo::dmi("product_version").value_or(sysinfo::dmi("product_name").value_or("Lenovo Legion")));
     title->setProperty("role", "title");
     QStringList sub{sysinfo::cpuModel().value_or(tr("unknown CPU"))};
@@ -403,14 +425,16 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     head->addWidget(muted(sub.join("   ·   ")));
     auto *headRow = new QHBoxLayout;
     headRow->addLayout(head, 1);
+    if (studio) for (int i = 0; i < head->count(); ++i) head->itemAt(i)->widget()->hide();
     healthBadge_ = new QLabel;
+    if (studio) healthBadge_->setParent(this);
     healthBadge_->setVisible(false);
     healthBadge_->setProperty("healthLevel", -1);
     theme::bindPresentation(healthBadge_, [badge=healthBadge_] {
         const int level=badge->property("healthLevel").toInt();
         if (level >= 0) theme::setSheet(badge, QStringLiteral("color:%1").arg(level >= 2 ? theme::DANGER : level == 1 ? theme::WARN : theme::OK));
     });
-    headRow->addWidget(healthBadge_, 0, Qt::AlignVCenter);
+    if (!studio) headRow->addWidget(healthBadge_, 0, Qt::AlignVCenter);
     auto *themeBox = new ThemeBox;
     themeBox->setToolTip(tr("Colour theme. Changes take effect immediately without restarting."));
     QPixmap empty(1, 1);
@@ -459,7 +483,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(712, 560);
         auto *layout = new QVBoxLayout(&dlg);
         auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
-        auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), tr("Pastel themes")}); layout->addWidget(family);
+        auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), theme::experimentalEnabled() ? tr("Futuristic themes") : tr("Pastel themes")}); layout->addWidget(family);
         auto *list = new QListWidget; layout->addWidget(list, 1);
         list->setViewMode(QListView::IconMode); list->setMovement(QListView::Static); list->setResizeMode(QListView::Adjust);
         list->setUniformItemSizes(true); list->setMouseTracking(true); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -493,29 +517,83 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     connect(contrastAudit, &QPushButton::clicked, this, [this, themeBox] {
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("paletteContrastAudit")); dlg.setWindowTitle(tr("Palette Contrast Audit")); dlg.resize(840, 560);
         auto *layout = new QVBoxLayout(&dlg);
+        const bool studio = theme::experimentalEnabled();
         auto *hint = new QLabel(tr("Opaque token-pair audit: 4.5:1 for normal text and 3:1 for indicators. Disabled controls are exempt. Derived gradients, alpha blending and actual rendered controls require separate visual testing."));
         hint->setWordWrap(true); layout->addWidget(hint);
         auto *picker = new QComboBox; picker->addItem(tr("All palettes"), QString());
         for (const auto &[id, name] : theme::themes()) picker->addItem(name, id);
-        layout->addWidget(picker);
+        auto *onlyFail = new QCheckBox(tr("Show only below-target pairs")); onlyFail->setChecked(true);
+        // The numbers first: a palette without a problem is not an empty window.
+        auto *tiles = new pageparts::ReadingTiles;
+        auto *pairs = tiles->add(tr("Pairs checked")), *failing = tiles->add(tr("Below target")), *lowest = tiles->add(tr("Lowest contrast")), *exempt = tiles->add(tr("Exempt"));
         auto *table = new QTableWidget; table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->setColumnCount(6); table->setHorizontalHeaderLabels({tr("Palette"), tr("Role"), tr("Foreground"), tr("Background"), tr("Contrast / target"), tr("Result")});
-        table->verticalHeader()->hide(); table->horizontalHeader()->setStretchLastSection(true);
-        layout->addWidget(table, 1);
-        auto *onlyFail = new QCheckBox(tr("Show only below-target pairs")); onlyFail->setChecked(true); layout->addWidget(onlyFail);
+        table->verticalHeader()->hide();
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        auto *fine = new QWidget;
+        auto *fineColumn = new QVBoxLayout(fine);
+        auto *fineText = new QLabel; fineText->setAlignment(Qt::AlignCenter); fineText->setWordWrap(true); fineText->setProperty("role", "cardTitle");
+        auto *showAll = new QPushButton(tr("Show all pairs"));
+        showAll->setAutoDefault(false);
+        connect(showAll, &QPushButton::clicked, onlyFail, [onlyFail] { onlyFail->setChecked(false); });
+        fineColumn->addStretch(1);
+        if (studio) fineColumn->addWidget(new dials::GlyphTile(QStringLiteral("ok"), 56), 0, Qt::AlignHCenter);
+        fineColumn->addWidget(fineText);
+        fineColumn->addWidget(showAll, 0, Qt::AlignHCenter);
+        fineColumn->addStretch(1);
+        auto *stack = new QStackedWidget; stack->addWidget(table); stack->addWidget(fine);
+        if (studio) {
+            picker->setMinimumWidth(260);
+            layout->addWidget(new pageparts::FoldRow({picker, onlyFail}, theme::GAP_XL), 0, Qt::AlignHCenter);
+            layout->addWidget(tiles);
+            layout->addWidget(stack, 1);
+        } else {
+            tiles->setParent(&dlg); tiles->hide();
+            layout->addWidget(picker); layout->addWidget(stack, 1); layout->addWidget(onlyFail);
+        }
+        // Sorted by the number, not by its text: "10.2" stands after "4.5".
+        struct Ratio final : QTableWidgetItem {
+            explicit Ratio(const QString &text, double value) : QTableWidgetItem(text), value(value) {}
+            bool operator<(const QTableWidgetItem &o) const override { const auto *r = dynamic_cast<const Ratio *>(&o); return r ? value < r->value : QTableWidgetItem::operator<(o); }
+            double value;
+        };
+        const auto swatch = [](const QString &hex) {
+            QPixmap chip(28, 28); chip.fill(Qt::transparent);
+            QPainter p(&chip); p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(theme::MUTED), 1.5)); p.setBrush(QColor(hex)); p.drawRoundedRect(QRectF(2, 2, 24, 24), 7, 7);
+            return QIcon(chip);
+        };
         auto rebuild = [=] {
             table->setSortingEnabled(false); table->setRowCount(0);
             const auto selected = picker->currentData().toString();
+            int all = 0, below = 0, free = 0;
+            double least = 0;
             for (const auto &[id, name] : theme::themes()) {
                 if (!selected.isEmpty() && selected != id) continue;
                 for (const auto &c : theme::contrastChecks(theme::paletteColors(id))) {
-                    if (onlyFail->isChecked() && (c.exempt || c.ratio >= c.target)) continue;
+                    ++all;
+                    const bool fails = !c.exempt && c.ratio < c.target;
+                    below += fails; free += c.exempt;
+                    if (!c.exempt && (least == 0 || c.ratio < least)) least = c.ratio;
+                    if (onlyFail->isChecked() && !fails) continue;
                     const int row = table->rowCount(); table->insertRow(row);
-                    const QStringList values{name, QCoreApplication::translate("theme", c.role.toUtf8().constData()), c.foreground, c.background, QStringLiteral("%1 / %2").arg(c.ratio, 0, 'f', 2).arg(c.target, 0, 'f', 1), c.exempt ? tr("Exempt") : c.ratio >= c.target ? tr("Pass") : tr("Below target")};
-                    for (int col = 0; col < values.size(); ++col) table->setItem(row, col, new QTableWidgetItem(values.at(col)));
+                    const QStringList values{name, QCoreApplication::translate("theme", c.role.toUtf8().constData()), c.foreground, c.background, QStringLiteral("%1 / %2").arg(c.ratio, 0, 'f', 2).arg(c.target, 0, 'f', 1), c.exempt ? tr("Exempt") : fails ? tr("Below target") : tr("Pass")};
+                    for (int col = 0; col < values.size(); ++col) {
+                        auto *item = col == 4 ? new Ratio(values.at(col), c.ratio) : new QTableWidgetItem(values.at(col));
+                        item->setTextAlignment(Qt::AlignCenter);
+                        if (col == 2 || col == 3) item->setIcon(swatch(values.at(col)));
+                        if (col == 5) item->setForeground(QColor(QLatin1String(c.exempt ? theme::MUTED : fails ? theme::DANGER : theme::OK)));
+                        table->setItem(row, col, item);
+                    }
                 }
             }
-            table->resizeColumnsToContents(); table->setSortingEnabled(true);
+            table->setSortingEnabled(true);
+            pairs->setText(QString::number(all)); failing->setText(QString::number(below)); exempt->setText(QString::number(free));
+            lowest->setText(least > 0 ? QStringLiteral("%1 : 1").arg(least, 0, 'f', 2) : QStringLiteral("—"));
+            failing->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(below ? theme::DANGER : theme::OK)));
+            fineText->setText(selected.isEmpty() ? tr("Every pair of every palette meets its target.") : tr("Every pair of %1 meets its target.").arg(picker->currentText()));
+            stack->setCurrentWidget(table->rowCount() ? static_cast<QWidget *>(table) : fine);
         };
         connect(picker, &QComboBox::currentIndexChanged, &dlg, rebuild); connect(onlyFail, &QCheckBox::toggled, &dlg, rebuild);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons);
@@ -620,7 +698,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     auto *typography = new QPushButton(tr("Typography…"));
     connect(typography, &QPushButton::clicked, this, [this] {
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("typography")); dlg.setWindowTitle(tr("Typography"));
-        auto *layout = new QVBoxLayout(&dlg); auto *form = new QFormLayout; layout->addLayout(form);
+        auto *layout = new QVBoxLayout(&dlg); auto *form = new QFormLayout;
         const auto pref = theme::typographyPreference(); const auto installed = QFontDatabase::families();
         auto *system = new QCheckBox(tr("Use system interface font")); system->setChecked(pref.family.isEmpty() || !installed.contains(pref.family));
         auto *family = new QFontComboBox; family->setCurrentFont(QFont(pref.family.isEmpty() || !installed.contains(pref.family) ? QFontDatabase::systemFont(QFontDatabase::GeneralFont).family() : pref.family));
@@ -629,9 +707,27 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         auto *points = new QSpinBox; points->setRange(8,14); points->setValue(pref.points); points->setSuffix(QStringLiteral(" pt"));
         auto *sample = new QLabel(tr("Temperature · Fan Speed · Configuration")); sample->setWordWrap(true);
         auto *number = new QLabel(QStringLiteral("0123456789  −125.75  2560 × 1600")); number->setWordWrap(true);
-        form->addRow(system); form->addRow(tr("Interface Font"), family); form->addRow(tr("Point Size"),points); form->addRow(mono); form->addRow(tr("Numeric Font"),numeric);
-        layout->addWidget(sample); layout->addWidget(number);
-        auto refresh = [=] { family->setEnabled(!system->isChecked()); numeric->setEnabled(mono->isChecked()); QFont f = system->isChecked() ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : family->currentFont(); f.setPointSize(points->value()); sample->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); sample->setFont(f); QFont n = mono->isChecked() ? numeric->currentFont() : f; n.setPointSize(points->value()); number->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); number->setFont(n); };
+        QLabel *heading = nullptr;
+        if (theme::experimentalEnabled()) {
+            dlg.resize(560, 480);
+            // One line per choice, each with its switch or field in the same column; then what it looks like.
+            auto *fonts = new QGroupBox(tr("Fonts")); glyphs::title(fonts, "sliders"); fonts->setLayout(form);
+            form->setHorizontalSpacing(theme::GAP_XL); form->setVerticalSpacing(theme::GAP_M);
+            form->addRow(tr("Point Size"), points); form->addRow(tr("Interface Font"), family); form->addRow(QString(), system);
+            form->addRow(tr("Numeric Font"), numeric); form->addRow(QString(), mono);
+            layout->addWidget(fonts);
+            auto *preview = new QGroupBox(tr("Preview")); glyphs::title(preview, "lens");
+            auto *lines = new QVBoxLayout(preview); lines->setSpacing(theme::GAP_S);
+            heading = new QLabel(tr("Power Profile"));
+            lines->addStretch(1); for (QLabel *l : {heading, sample, number}) { l->setAlignment(Qt::AlignCenter); lines->addWidget(l); } lines->addStretch(1);
+            layout->addWidget(preview, 1);
+            auto *when = new QLabel(tr("The new fonts are used after a restart of Centurion.")); when->setProperty("role", "muted"); when->setAlignment(Qt::AlignCenter); layout->addWidget(when);
+        } else {
+            layout->addLayout(form);
+            form->addRow(system); form->addRow(tr("Interface Font"), family); form->addRow(tr("Point Size"),points); form->addRow(mono); form->addRow(tr("Numeric Font"),numeric);
+            layout->addWidget(sample); layout->addWidget(number);
+        }
+        auto refresh = [=] { family->setEnabled(!system->isChecked()); numeric->setEnabled(mono->isChecked()); QFont f = system->isChecked() ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : family->currentFont(); f.setPointSize(points->value()); sample->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); sample->setFont(f); if (heading) { QFont h = f; h.setPointSize(points->value() + 5); h.setWeight(QFont::DemiBold); heading->setStyleSheet(QStringLiteral("font-size:%1pt; font-weight:600;").arg(points->value() + 5)); heading->setFont(h); } QFont n = mono->isChecked() ? numeric->currentFont() : f; n.setPointSize(points->value()); number->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); number->setFont(n); };
         connect(system,&QCheckBox::toggled,&dlg,refresh); connect(mono,&QCheckBox::toggled,&dlg,refresh); connect(family,&QFontComboBox::currentFontChanged,&dlg,refresh); connect(numeric,&QFontComboBox::currentFontChanged,&dlg,refresh); connect(points,&QSpinBox::valueChanged,&dlg,refresh);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel|QDialogButtonBox::Reset); layout->addWidget(buttons);
         connect(buttons->button(QDialogButtonBox::Reset),&QPushButton::clicked,&dlg,[=]{system->setChecked(true);mono->setChecked(false);points->setValue(theme::FONT_PT);refresh();});
@@ -655,7 +751,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         preferencesRow->addRow(density);
         auto *navColors = new QCheckBox(tr("Colored navigation icons"));
         navColors->setChecked(theme::colorNavIcons());
-        navColors->setToolTip(tr("Give each page icon in the sidebar its own color. Off: one neutral color."));
+        navColors->setToolTip(tr("Give each page icon in the top bar its own color. Off: one neutral color."));
         connect(navColors, &QCheckBox::toggled, this, [this, navColors](bool on) {
             if (!theme::saveColorNavIcons(on)) { QSignalBlocker blocker(navColors); navColors->setChecked(!on); showStatus(tr("Could not save the icon color choice."),6000); }
         });
@@ -668,31 +764,6 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         for (QWidget *w : {accent, static_cast<QWidget *>(customTheme), static_cast<QWidget *>(themeGallery), static_cast<QWidget *>(contrastAudit), static_cast<QWidget *>(density), static_cast<QWidget *>(typography)}) { auto *a = new QWidgetAction(appearance); a->setDefaultWidget(w); appearance->addAction(a); }
         auto *appearanceButton = new QPushButton(tr("Appearance")); appearanceButton->setMenu(appearance); headRow->addWidget(appearanceButton);
     }
-    // Both UI modes use the exact same hardware features. Saving the mode
-    // changes only visual presentation and the top-level navigation shell.
-    auto *uiMode = new QComboBox;
-    uiMode->setObjectName(QStringLiteral("uiModeSelector"));
-    uiMode->setToolTip(tr("Choose the original UI or the experimental layout. Applies on restart."));
-    uiMode->addItem(tr("Experimental"), QStringLiteral("experimental"));
-    uiMode->addItem(tr("Classic"), QStringLiteral("classic"));
-    const QString savedMode = uiSettings.value(QStringLiteral("ui/mode"), theme::experimentalEnabled() ? QStringLiteral("experimental") : QStringLiteral("classic")).toString();
-    uiMode->setCurrentIndex(std::max(0, uiMode->findData(savedMode)));
-    connect(uiMode, &QComboBox::activated, this, [this, uiMode](int index) {
-        const bool experimental = uiMode->itemData(index).toString() == QLatin1String("experimental");
-        if (!theme::saveUiMode(experimental)) {
-            showStatus(tr("Could not save the interface mode."), 6000);
-            return;
-        }
-        if (experimental == theme::experimentalEnabled()) { showStatus(tr("Pending interface choice cleared."), 4000); return; }
-        if (QMessageBox::question(this, tr("Interface"),
-                tr("Restart Centurion now to switch interface layout?")) == QMessageBox::Yes)
-            theme::requestRestart();
-        else showStatus(tr("The interface changes at the next start."), 6000);
-    });
-    auto *uiLabel = muted(tr("Interface"));
-    uiLabel->setWordWrap(false);
-    if (preferencesRow) { preferencesRow->addRow(uiLabel, uiMode); }
-    else { headRow->addWidget(uiLabel, 0, Qt::AlignVCenter); headRow->addWidget(uiMode, 0, Qt::AlignVCenter); }
     // Interface language: same mechanism as the theme (saved, applied at the next start).
     auto *langBox = new QComboBox;
     langBox->setToolTip(tr("Interface language. Applied by restarting the app (a few seconds)."));
@@ -732,7 +803,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             preferencesRow->addRow(label, seconds);
         };
         refreshRow(refreshrate::Group::Home, tr("Home refresh"),
-                   tr("Readings and charts on Home, the quick panel, System Information and the fan curve window."),
+                   tr("Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics."),
                    refreshrate::HOME_MS, "refreshHome");
         refreshRow(refreshrate::Group::Processor, tr("Processor refresh"), tr("Live readings and charts of the processor curve page."),
                    sysinfo::isIntel() ? 2000 : 1000, "refreshProcessor");
@@ -747,17 +818,17 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         connect(pinButton, &QPushButton::clicked, this, [this] { unlock::Manager::instance().changePin(this); });
         preferencesRow->addRow(pinButton);
         auto *settingsButton = new QPushButton(tr("Preferences"));
-        settingsButton->setObjectName(QStringLiteral("btnMini"));
+        preferencesButton = settingsButton;
         auto *popup = new QMenu(settingsButton);
         auto *panelAction = new QWidgetAction(popup);
         panelAction->setDefaultWidget(preferences);
         popup->addAction(panelAction);
         settingsButton->setMenu(popup);
-        headRow->addWidget(settingsButton);
     } else {
         headRow->addWidget(langLabel, 0, Qt::AlignVCenter);
         headRow->addWidget(langBox, 0, Qt::AlignVCenter);
     }
+    if (studio) { headRow->setContentsMargins(0, 0, 0, 0); headRow->setSpacing(0); }
     root->addLayout(headRow);
 
     guardBanner_ = new QFrame;
@@ -814,13 +885,18 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     grid_->setContentsMargins(6, 2, 6, 4);  // same inner inset as Device and Hardware
     grid_->setHorizontalSpacing(8);
     grid_->setVerticalSpacing(4);
+    if (studio) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setHorizontalSpacing(theme::GAP_XS);
+        profileBox->setProperty("tint", "accent");
+    }
 
-    // One line, fixed height, elided: messages never push the boxes around.
-    status_ = muted(QString());
+    // Single-line feedback; full text remains available in the tooltip.
+    status_ = muted(QString(), this);
     status_->setMinimumHeight(status_->fontMetrics().height() + 2);
     status_->setTextFormat(Qt::PlainText);
-    status_->setWordWrap(true);
-    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    status_->setWordWrap(false);
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
 
     QGroupBox *dev = buildDeviceBox();
     QGroupBox *hardware = buildHardwareBox();
@@ -837,20 +913,20 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         profileBox->setObjectName(QStringLiteral("homePowerCard"));
         auto *detailCard = new QFrame;
         detailCard->setObjectName(QStringLiteral("homeDetailCard"));
-        detailCard->setProperty("homeCard", true);
         auto *detailLayout = new QVBoxLayout(detailCard);
-        detailLayout->setContentsMargins(6, 4, 6, 6);
-        detailLayout->setSpacing(0);
+        detailLayout->setContentsMargins(0, 0, 0, 0);
+        detailLayout->setSpacing(theme::GAP_XS);
         detailTabs = new DetailTabs;
         detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
-        detailTabs->setProperty("homeCard", true);
-        detailTabs->setDocumentMode(true);
+        detailTabs->setDocumentMode(!theme::experimentalEnabled());
         detailLayout->addWidget(detailTabs, 1);
         if (dev) {
             dev->setTitle(QString());
+            dev->setObjectName(QStringLiteral("homePlain"));
             detailTabs->addTab(dev, tr("Device"));
         }
         hardware->setTitle(QString());
+        hardware->setObjectName(QStringLiteral("homePlain"));
         detailTabs->addTab(hardware, tr("Hardware && Firmware"));
         // The old home_details index selected Hardware or Sensors, not Device.
         if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
@@ -860,17 +936,27 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                 .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
         // Profile and device feedback must stay visible on either tab.
-        if (dev) detailCard->layout()->addWidget(status_);
+        if (dev) {
+            auto *foot = new QHBoxLayout;
+            foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, 0);
+            foot->addWidget(status_, 1);
+            if (sceneStatus_) {
+                sceneStatus_->setWordWrap(false);
+                sceneStatus_->setProperty("tone", "warn");
+                foot->addWidget(sceneStatus_);
+            }
+            detailLayout->addLayout(foot);
+        }
         panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
     } else {
         panels = {{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors},
                   {QStringLiteral("power"),profileBox},{QStringLiteral("devices"),dev}};
     }
     {
-        auto *gridHost = new QWidget;
+        auto *gridHost = experimental ? new homeparts::Workspace : new QWidget;
         if (experimental) gridHost->setObjectName(QStringLiteral("homeWorkspace"));
         auto *cells = new QGridLayout(gridHost);
-        cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_S : 6);
+        cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_M : 6);
         if (experimental)
             for (QWidget *w : {static_cast<QWidget *>(liveSensors), static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)})
                 if (w) w->setParent(gridHost);
@@ -898,7 +984,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QList<QWidget *> sensors;
             if (!liveSensors->isHidden()) for (QWidget *w : {static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)}) if (w) sensors.append(w);
             // Three across while each card keeps its own minimum width; else the profile gets a row of its own.
-            int widest = 0;  // the profile keys, stacked, are never the widest
+            int widest = profileBox->minimumSizeHint().width();  // five profile keys side by side are wider than a sensor card
             for (const auto *w : std::as_const(sensors)) widest = std::max(widest, w->minimumSizeHint().width());
             const int across = int(sensors.size()) + 1;
             const bool oneRow = sensors.isEmpty() || width >= std::max(across * widest + (across - 1) * cells->spacing(), 840);
@@ -978,25 +1064,88 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             panelMenu->addAction(tr("Monitoring"), this, [this, plotPanel = QPointer<QDialog>()]() mutable {
                 if (!plotPanel) {
                     plotPanel = new QDialog(this);
+                    plotPanel->setObjectName(QStringLiteral("temperatureMonitor"));
                     plotPanel->setWindowTitle(tr("Monitoring"));
-                    plotPanel->resize(680, 340);
+                    plotPanel->resize(820, 480);
+                    onscreen::whenShown(plotPanel, [this] {
+                        if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+                        if (monitorTimer_) monitorTimer_->start();
+                        refreshLive();
+                    });
                     auto *chartLayout = new QVBoxLayout(plotPanel);
+                    chartLayout->setSpacing(theme::GAP_M);
                     QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-                    auto *range = new QComboBox;
+                    const int wanted = prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt();
+                    if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
+                    temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, temperatureLog_);
+                    auto *tiles = new pageparts::ReadingTiles;
+                    QLabel *numbers[4];
+                    const auto spanTip = tr("Lowest, mean and highest reading of the shown range.");
+                    numbers[0] = tiles->add(tr("CPU now"));
+                    numbers[1] = tiles->add(tr("CPU low · mean · high"), nullptr, spanTip);
+                    numbers[2] = tiles->add(tr("GPU low · mean · high"), nullptr, spanTip);
+                    numbers[3] = tiles->add(tr("GPU now"), nullptr, tr("The EC's reading while the graphics processor is awake. It is not woken for this chart."));
+                    temperatureSummary_ = [this, a = numbers[0], b = numbers[1], c = numbers[2], d = numbers[3]] {
+                        const auto now = [this](bool cpu) {
+                            const auto value = temperaturePlot_->latest(cpu);
+                            return value ? pageparts::figure(QStringLiteral("%1 °C").arg(qRound(*value))) : QStringLiteral("—");
+                        };
+                        const auto span = [this](bool cpu) {
+                            const auto s = temperaturePlot_->span(cpu);
+                            return s ? QStringLiteral("%1 · %2 · %3°").arg(qRound(s->low)).arg(qRound(s->mean)).arg(qRound(s->high)) : QStringLiteral("—");
+                        };
+                        a->setText(now(true)); b->setText(span(true)); c->setText(span(false)); d->setText(now(false));
+                    };
+                    chartLayout->addWidget(tiles);
+                    auto *card = new QGroupBox(tr("Temperatures"));
+                    glyphs::title(card, "temp");
+                    auto *inside = new QVBoxLayout(card);
+                    inside->addWidget(temperaturePlot_, 1);
+                    chartLayout->addWidget(card, 1);
+                    // The range in the middle under the chart, as one choice.
+                    auto *range = pageparts::rail({});
                     range->setAccessibleName(tr("Monitoring time range"));
-                    for (const int minutes : {1, 5, 15, 30, 60}) range->addItem(tr("%1 min").arg(minutes), minutes);
-                    range->setCurrentIndex(std::max(0, range->findData(prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt())));
-                    temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, range);
-                    temperaturePlot_->setRangeMinutes(range->currentData().toInt());
-                    connect(range, &QComboBox::currentIndexChanged, this, [this, range](int) {
-                        const int minutes = range->currentData().toInt();
+                    auto *choice = new QButtonGroup(range);
+                    for (const int minutes : {1, 5, 15, 30, 60}) {
+                        auto *key = new QPushButton(tr("%1 min").arg(minutes));
+                        key->setObjectName(QStringLiteral("segmentKey"));
+                        key->setCheckable(true);
+                        key->setAutoDefault(false);
+                        choice->addButton(key, minutes);
+                        range->layout()->addWidget(key);
+                    }
+                    (choice->button(wanted) ? choice->button(wanted) : choice->button(5))->setChecked(true);
+                    temperaturePlot_->setRangeMinutes(choice->checkedId());
+                    connect(choice, &QButtonGroup::idClicked, this, [this](int minutes) {
                         temperaturePlot_->setRangeMinutes(minutes);
+                        temperatureSummary_();
                         QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                             .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
                     });
-                    chartLayout->addWidget(temperaturePlot_, 1);
+                    chartLayout->addWidget(range, 0, Qt::AlignHCenter);
                 }
-                plotPanel->open();
+                temperatureSummary_();
+                plotPanel->show();  // beside Home, not in front of it: the pages stay usable while it runs
+                plotPanel->raise();
+                plotPanel->activateWindow();
+                if (!monitorTimer_) {
+                    monitorTimer_ = new QTimer(this);
+                    refreshrate::follow(monitorTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
+                    connect(monitorTimer_, &QTimer::timeout, this, [this] {
+                        if (!monitorVisible()) {
+                            monitorTimer_->stop();
+                            if (!onscreen::visible(this)) {
+                                liveContext_.reset();
+                                if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
+                                if (!keepEcStream()) stopEcStream();
+                            }
+                            return;
+                        }
+                        if (!onscreen::visible(this)) refreshLive();
+                    });
+                }
+                if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+                monitorTimer_->start();
                 refreshLive();
             });
         }
@@ -1030,13 +1179,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             if (detailTabs) detailTabs->setCurrentIndex(0);
             arrange(scroll->viewport()->width());
         });
-        if (experimental) {  // beside Preferences: one header row instead of a row of its own
-            if (sceneStatus_) {
-                sceneStatus_->setWordWrap(false);
-                headRow->insertWidget(1, sceneStatus_, 0, Qt::AlignVCenter);
+        if (experimental) {  // beside the tabs, across from Preferences
+            for (const auto &[key, corner] : {std::pair(preferencesButton, Qt::TopLeftCorner), std::pair(dashboardMenu, Qt::TopRightCorner)}) {
+                auto *host = new QWidget;
+                auto *h = new QHBoxLayout(host);
+                h->setContentsMargins(0, 0, 0, theme::GAP_XS);
+                h->addWidget(key, 0, (corner == Qt::TopLeftCorner ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+                detailTabs->setCornerWidget(host, corner);
             }
-            dashboardMenu->setObjectName(QStringLiteral("btnMini"));
-            headRow->addWidget(dashboardMenu, 0, Qt::AlignVCenter);
         } else {
             root->addWidget(dashboardMenu,0,Qt::AlignRight);
         }
@@ -1047,7 +1197,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     if (!dev) root->addWidget(status_);
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
-    connect(statusTimer_, &QTimer::timeout, status_, [this] { status_->clear(); });
+    connect(statusTimer_, &QTimer::timeout, status_, [this] { status_->clear(); status_->setToolTip(QString()); });
 
     if (!theme::experimentalEnabled())
         root->addWidget(muted(tr("Per-component limits and undervolt curves live in the other tabs. "
@@ -1062,7 +1212,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     rebuild();
 
     // Profile changes arrive as sysfs notifications (Fn+Q, scenes, helpers): no polling.
-    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &HomeTab::refreshSelection);
+    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, [this] {
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+        limiterText_.clear();
+        if (limiter_) limiter_->hide();
+        refreshSelection();
+    });
     connect(&operations::events(), &operations::Events::changed, this, [this] {
         const bool searching = privileged::coSearchActive();
         for (auto *button : std::as_const(buttons_)) button->setEnabled(!applying_ && !searching);
@@ -1079,8 +1236,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     connect(live_, &QTimer::timeout, this, &HomeTab::refreshLive);
     pause_ = new onscreen::PollPause(this, [this] {
         live_->stop();
-        if (smart::silentHelperAccess() && !keepEcStream()) stopEcStream();
-    }, [this] { if (isVisible()) startLive(); });
+        // Without silent access a restart would ask for the password again.
+        if (silentAccess() && !keepEcStream()) stopEcStream();
+        updateCameraDemand();
+    }, [this] { if (isVisible()) { startLive(); updateCameraDemand(); } });
+    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
+        QStringLiteral("PrepareForSleep"), this, SLOT(onCameraPrepareForSleep(bool)));
     readWhenShown();
 }
 
@@ -1096,8 +1258,8 @@ QGroupBox *HomeTab::buildHardwareBox() {
     QGridLayout *g = nullptr, *second = nullptr;
     if (theme::experimentalEnabled()) {  // two columns of facts: one list left two thirds of the card empty
         auto *outer = new QVBoxLayout(box);
-        outer->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-        auto *columnBox = new experimentalui::ColumnBox;
+        outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
+        auto *columnBox = new experimentalui::ColumnBox(theme::GAP_M, true);
         outer->addWidget(columnBox);
         g = columnBox->addColumn(tr("Computer"), "table");
         second = columnBox->addColumn(tr("Processor and memory"), "chip");
@@ -1133,8 +1295,8 @@ QGroupBox *HomeTab::buildHardwareBox() {
             g->removeWidget(sysVal);
             h->addWidget(sysVal, 1);
             auto *btn = new QPushButton(tr("Device info…"));
-            btn->setToolTip("Model series, firmware interfaces and the capability list this machine reports (read-only).\n"
-                            "Useful when reporting how Centurion behaves on another model.");
+            btn->setToolTip(tr("Model series, firmware interfaces and the capability list this machine reports (read-only).\n"
+                            "Useful when reporting how Centurion behaves on another model."));
             connect(btn, &QPushButton::clicked, this, [this] { (new DeviceInfoDialog(helperPath(), this))->show(); });
             h->addWidget(btn);
             if (BootLogoDialog::available()) {
@@ -1179,12 +1341,13 @@ QGroupBox *HomeTab::buildHardwareBox() {
             g->removeWidget(memVal);
             h->addWidget(memVal, 1);
             auto *btn = new QPushButton(tr("Timings…"));
-            btn->setToolTip("Show each module's JEDEC timings from its SPD chip (read-only).");
+            btn->setToolTip(tr("Show each module's JEDEC timings from its SPD chip (read-only)."));
             connect(btn, &QPushButton::clicked, this, [this] { (new MemoryDialog(helperPath(), this))->show(); });
             h->addWidget(btn);
             g->addWidget(w, row - 1, 1);
         }
     }
+    if (theme::experimentalEnabled() && handler_) add(tr("Profile driver"), handler_->name);
     add(tr("Scheduler"), sysinfo::schedulerSummary());
     add(tr("CPU layout"), sysinfo::cpuLayout());
     add(tr("CPU power"), sysinfo::cpuPowerSummary());
@@ -1212,13 +1375,23 @@ void HomeTab::buildProcessorCards() {
     cpuCard_ = new livetiles::SensorCard(tr("Processor"), "chip", Series::Cpu, new QLabel(QStringLiteral("—")));
     cpuCard_->setObjectName(QStringLiteral("homeCpuCard"));
     cpuCard_->trace()->setLimits(90, 97);
+    if (sysinfo::isAmd()) cpuCard_->setRyzen();  // Intel and others keep the blue
+    cpuCard_->setSubtitle(sysinfo::cpuModel().value_or(QString()));
     if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: its card would stay empty
     gpuCard_ = new livetiles::SensorCard(tr("Graphics"), "gpu", Series::Gpu, new QLabel(QStringLiteral("—")));
     gpuCard_->setObjectName(QStringLiteral("homeGpuCard"));
     gpuLiveKey_ = new QLabel(QStringLiteral("NVIDIA"));
     gpuLiveValue_ = hidden(new QLabel);
-    gpuLiveDetail_ = muted(nvidiaProcModel().value_or(QString()));
+    gpuLiveDetail_ = new QLabel;
+    gpuCard_->setSubtitle(nvidiaProcModel().value_or(QString()));
     gpuCard_->addRow(gpuLiveKey_, gpuLiveValue_, gpuLiveDetail_);
+    // The other wing: which card drives the screen. Read once with the page, as in the hardware list.
+    if (const auto mode = sysinfo::gpuMode()) {
+        const bool hybrid = mode->startsWith(QLatin1String("Hybrid"));
+        auto *name = new QLabel(tr("Mode")), *value = new QLabel(hybrid ? tr("Hybrid") : tr("dGPU")), *facts = new QLabel;
+        gpuCard_->addRow(name, value, facts);
+        gpuCard_->setDetail(facts, hybrid ? tr("iGPU + NVIDIA") : tr("MUX · iGPU off"));
+    }
     gpuSpark_ = gpuCard_->trace();
     gpuSpark_->setLimits(80, 87);
 }
@@ -1241,9 +1414,26 @@ void HomeTab::showReading(const LiveRow &live, const QString &text) {
         if (live.value->text() != text) live.value->setText(text);
         return;
     }
-    const auto [big, rest] = livetiles::headline(text, live.unit, live.largest);
+    auto [big, rest] = livetiles::headline(text, live.unit, live.largest);
+    // "package 29.8 W": the number stands alone, its source goes to the line below.
+    static const QRegularExpression named(QStringLiteral("^([^\\d\\s-][^\\d]*?)\\s+(-?\\d[\\d.,]*\\s*\\S+)$"));
+    if (const auto m = named.match(big); m.hasMatch()) {
+        big = m.captured(2);
+        rest = rest.isEmpty() ? m.captured(1) : m.captured(1) + QStringLiteral("  ·  ") + rest;
+    }
+    if (live.metric == sysinfo::PresentationMetric::Battery && batteryRing_) {
+        static const QRegularExpression percent(QStringLiteral("(\\d+)\\s*%"));
+        const auto m = percent.match(big);
+        batteryRing_->setValue(m.hasMatch() ? std::optional(m.captured(1).toDouble() / 100) : std::nullopt, m.captured(1));
+    }
     live.value->setText(big);
+    if (auto *card = live.metric == sysinfo::PresentationMetric::PackagePower ? cpuCard_
+                     : live.metric == sysinfo::PresentationMetric::Igpu ? gpuCard_ : nullptr; card && live.detail->parentWidget() == card) {
+        card->setDetail(live.detail, QString(rest).replace(QStringLiteral("  ·  "), QStringLiteral(" · ")));
+        return;
+    }
     live.detail->setText(rest);
+    live.detail->setToolTip(rest);  // the line is cut where the tile is narrow
     live.detail->setVisible(!rest.isEmpty());
 }
 
@@ -1264,7 +1454,8 @@ QGroupBox *HomeTab::buildLiveBox() {
         if (!sceneTimer->isActive()) sceneTimer->start(3000);
         QStringList state;
         const auto active=scenes::activeScene();
-        if (!active.isEmpty()) state<<tr("Scene · %1").arg(active);
+        // The top bar names the active scene; here only what needs a look.
+        if (!active.isEmpty() && !theme::experimentalEnabled()) state<<tr("Scene · %1").arg(active);
         if (scenes::activeScenePartial()) state<<tr("Partial apply");
         if (!scenes::bootGuardReason().isEmpty()) state<<tr("Boot presets paused");
         if (!scenes::loginGuardReason().isEmpty()) state<<tr("Automatic scenes paused");
@@ -1273,7 +1464,7 @@ QGroupBox *HomeTab::buildLiveBox() {
     };
     connect(sceneTimer,&QTimer::timeout,sceneStatus,updateScene);
     onscreen::whenShown(this,updateScene);
-    if (theme::experimentalEnabled()) sceneStatus_ = sceneStatus;  // goes into the page header
+    if (theme::experimentalEnabled()) sceneStatus_ = sceneStatus;  // goes under the device cards
     else outer->addWidget(sceneStatus);
 #endif
     auto *tiles = new livetiles::TileGrid;
@@ -1283,31 +1474,35 @@ QGroupBox *HomeTab::buildLiveBox() {
     // unit/largest: the number the tile's trace follows (first, or largest, value with that unit);
     // warn/danger: where the trace changes colour. No unit = no trace.
     struct Spec { QString name; std::function<sysinfo::Opt()> getter; std::optional<Metric> metric;
-                  QString unit; bool largest; double warn, danger; };
+                  QString unit; bool largest; double warn, danger; const char *glyph = "chip"; };
     const double off = std::numeric_limits<double>::infinity();
     const QString C = QStringLiteral("°C"), W = QStringLiteral("W");
-    const QList<Spec> spec{
+    QList<Spec> spec{
         {tr("CPU Temp"), sysinfo::cpuTemp, Metric::CpuTemp, C, false, 90, 97}, {tr("GPU"), nullptr, {}, C, false, 80, 87},
-        {tr("iGPU"), sysinfo::igpu, Metric::Igpu, C, false, 90, 100},
-        {tr("Fans"), sysinfo::fans, Metric::Fans, QStringLiteral("RPM"), true, off, off},
-        {tr("Storage"), sysinfo::storage, Metric::Storage, C, true, 70, 80},
-        {tr("Memory"), sysinfo::memoryTemps, {}, C, true, 55, 70},
-        {tr("Power"), sysinfo::power, Metric::Power, W, false, off, off},
+        {tr("iGPU"), sysinfo::igpu, Metric::Igpu, C, false, 90, 100, "gpu"},
+        {tr("Fans"), sysinfo::fans, Metric::Fans, QStringLiteral("RPM"), true, off, off, "fan"},
+        {tr("Storage"), sysinfo::storage, Metric::Storage, C, true, 70, 80, "disk"},
+        {tr("Memory"), sysinfo::memoryTemps, {}, C, true, 55, 70, "memory"},
+        {tr("Power"), sysinfo::power, Metric::Power, W, false, off, off, "power"},
         {tr("CPU Power"), sysinfo::cpuPackagePower, Metric::PackagePower, W, false, off, off}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}, {}, false, off, off},
-        {tr("USB-C in"), sysinfo::usbcInputs, {}, {}, false, off, off},
-        {tr("Battery"), sysinfo::battery, Metric::Battery, W, false, off, off}};
+        {tr("USB-C in"), sysinfo::usbcInputs, {}, {}, false, off, off, "plug"},
+        {tr("Battery"), sysinfo::battery, Metric::Battery, W, false, off, off, "battery"}};
     const bool cards = theme::experimentalEnabled();
     if (cards) {
+        // Power in the middle: temperatures at both sides of it, the fans and the battery at the ends.
+        const auto at = [&](Metric m) { return std::find_if(spec.begin(), spec.end(), [m](const Spec &s) { return s.metric == m; }); };
+        std::iter_swap(at(Metric::Power), at(Metric::Storage) + 1);
         probeDgpu();
         buildProcessorCards();
     }
-    for (const auto &s : spec) {
+    for (const auto &s : std::as_const(spec)) {
         if (cards && !s.getter) continue;
         if (cards && s.metric == Metric::CpuTemp) {
             // "68 °C · CCD1 62°C · CCD2 55°C": the sensors count the dies from 1, every page here from 0.
             auto *value = new QLabel(cpuCard_);
             value->hide();
             liveRows_.append({value, value, s.getter, s.metric, cpuCard_->trace(), s.unit, s.largest, nullptr, [this](const QString &text) {
+                QSet<QString> seen;
                 const auto parts = text.split(QStringLiteral("  ·  "));
                 cpuCard_->dial()->setReading(parts.first());
                 static const QRegularExpression named(QStringLiteral("^(.*?)\\s*(-?\\d+)\\s*°C$")), die(QStringLiteral("^CCD(\\d+)$"));
@@ -1315,9 +1510,13 @@ QGroupBox *HomeTab::buildLiveBox() {
                     const auto m = named.match(parts.at(i));
                     if (!m.hasMatch()) continue;
                     const auto ccd = die.match(m.captured(1));
-                    ccdRow(ccd.hasMatch() ? QStringLiteral("CCD%1").arg(ccd.captured(1).toInt() - 1) : m.captured(1))
-                        .temp->setText(m.captured(2) + QStringLiteral(" °C"));
+                    const QString name = ccd.hasMatch() ? QStringLiteral("CCD%1").arg(ccd.captured(1).toInt() - 1) : m.captured(1);
+                    seen.insert(name);
+                    ccdRow(name).temp->setText(m.captured(2) + QStringLiteral(" °C"));
                 }
+                // A sensor that is gone must not leave its last temperature behind.
+                for (auto it = ccdRows_.begin(); it != ccdRows_.end(); ++it)
+                    if (!seen.contains(it.key())) it->temp->setText(QStringLiteral("—"));
             }});
             continue;
         }
@@ -1325,14 +1524,22 @@ QGroupBox *HomeTab::buildLiveBox() {
             auto *value = new QLabel(cpuCard_);
             value->hide();
             liveRows_.append({value, value, s.getter, s.metric, nullptr, {}, false, nullptr, [this](const QString &text) {
+                QSet<QString> seen;
                 for (const QString &line : text.split(QLatin1Char('\n')))
-                    if (line.startsWith(QLatin1String("CCD")))
-                        ccdRow(line.section(QStringLiteral(" · "), 0, 0)).detail->setText(line.section(QStringLiteral(" · "), 1));
+                    if (line.startsWith(QLatin1String("CCD"))) {
+                        const QString name = line.section(QStringLiteral(" · "), 0, 0);
+                        seen.insert(name);
+                        cpuCard_->setDetail(ccdRow(name).detail, line.section(QStringLiteral(" · "), 1));
+                    }
+                for (auto it = ccdRows_.begin(); it != ccdRows_.end(); ++it)
+                    if (!seen.contains(it.key())) cpuCard_->setDetail(it->detail, QString());
             }});
             continue;
         }
         if (cards) {
-            auto *key = new QLabel(s.name), *val = new QLabel(QStringLiteral("—")), *detail = new QLabel;
+            const bool inCard = s.metric == Metric::PackagePower || (s.metric == Metric::Igpu && gpuCard_);
+            auto *key = new QLabel(s.name), *val = new QLabel(QStringLiteral("—"));
+            QLabel *detail = inCard ? new QLabel : new livetiles::FactLine;
             val->hide();
             livetiles::Sparkline *spark = nullptr;
             const bool cpuRow = s.metric == Metric::PackagePower, gpuRow = s.metric == Metric::Igpu && gpuCard_;
@@ -1342,7 +1549,8 @@ QGroupBox *HomeTab::buildLiveBox() {
                 (cpuRow ? cpuCard_ : gpuCard_)->addRow(key, val, detail);
             } else {
                 key->setProperty("role", "muted");
-                spark = tiles->add(key, val, detail);
+                spark = tiles->add(key, val, detail, QString::fromLatin1(s.glyph));
+                if (s.metric == Metric::Battery) batteryRing_ = tiles->addRing(val, theme::OK);
                 spark->setLimits(s.warn, s.danger);
                 spark->setScale(s.unit == C ? 10 : s.unit == W ? 10 : 500);
             }
@@ -1375,25 +1583,36 @@ QGroupBox *HomeTab::buildLiveBox() {
     chargerKey_ = muted(tr("Charger"));
     chargerValue_ = new QLabel;
     for (QLabel *l : {ecFansKey_, ecFansValue_, chargerKey_, chargerValue_}) l->hide();
-    tiles->add(ecFansKey_, ecFansValue_);
-    tiles->add(chargerKey_, chargerValue_);
+    tiles->add(ecFansKey_, ecFansValue_, nullptr, cards ? QStringLiteral("fan") : QString());
+    tiles->add(chargerKey_, chargerValue_, nullptr, cards ? QStringLiteral("plug") : QString());
     chargerValue_->setTextFormat(Qt::RichText);
     chargerValue_->setProperty("role", "value");  // a warning sentence, not a number
     return box;
 }
 
 static QHash<QString, int> firmwareLimits();
+// The targets are read again after 15 s. Shown a little longer, so that they do not blink until the next sweep has them.
+static constexpr qint64 FW_LIMITS_VALID_MS = 30000;
+
+bool HomeTab::monitorVisible() const {
+    return temperaturePlot_ && onscreen::visible(temperaturePlot_);
+}
 
 void HomeTab::refreshLive() {
-    // Not visible (hidden to tray / other tab / minimized) → no reads.
-    if ((pause_ && pause_->skip()) || !onscreen::visible(this) || !liveContext_) return;
-    const bool sensors = livePanel_ && livePanel_->isVisible();
-    const bool chart = temperaturePlot_ && temperaturePlot_->isVisible();
+    // A visible modeless monitor is a sensor-only consumer, independent of Home.
+    const bool home = !(pause_ && pause_->skip()) && onscreen::visible(this);
+    const bool chart = monitorVisible();
+    if ((!home && !chart) || !liveContext_ || sleeping_) return;
+    const bool sensors = home && livePanel_ && livePanel_->isVisible();
 #ifndef CENTURION_HOME_TEST
     if (sensors || chart || !dgpuProbed_) refreshGpuLive();
+    checkEcStream();
+    if ((sensors || chart) && !dgpuRuntimeStatus_.isEmpty()) startEcStream();
+    updateCameraDemand();
 #endif
-    const bool device = hasDeviceRows() && devicePending_ == 0;
-    if (livePhase_ != LivePhase::Idle || ((!sensors && !chart) && !device)) return;  // never stack sweeps
+    const bool device = home && hasDeviceRows() && devicePending_ == 0;
+    if (device) { refreshFirmwareToggles(); refreshDeviceAsync(); }
+    if (livePhase_ != LivePhase::Idle || (!sensors && !chart)) return;  // never stack sweeps
 
     // Keep the displayed sample until this sweep completes so the labels
     // never flash a placeholder just because the next sample is in flight.
@@ -1418,23 +1637,19 @@ void HomeTab::refreshLive() {
         if (r.metric) requested.append(*r.metric);
     }
     QPointer<HomeTab> self(this);
-    // The device rows ride along: their EC-backed reads block the same way.
-    std::optional<DevicePaths> paths;
-    if (device) paths = devicePaths();
-    const quint64 gen = deviceGen_;
     const qint64 started = monoMs();
     // Firmware attribute reads are WMI calls answered by the EC: off the GUI thread and at most every 15 s.
     const bool readFw = (sensors || chart) && started - fwLimitsAt_ >= 15000;
-    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, paths, gen, sensors, chart, started, readFw](TelemetryService::Results results) {
+    const auto fwGen = fwLimitsGen_;
+    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, sensors, chart, started, readFw, fwGen](TelemetryService::Results results) {
         if (!self) return;
         self->livePhase_ = LivePhase::Idle;
-        if (!self->isVisible()) return;
+        if (!onscreen::visible(self) && !self->monitorVisible()) return;
         self->livePhase_ = LivePhase::ReadingDevices;
         std::weak_ptr<QObject> session = self->liveContext_;
-        QThreadPool::globalInstance()->start([self, session, rows, paths, gen, sensors, chart, started, readFw, results = std::move(results)]() mutable {
+        QThreadPool::globalInstance()->start([self, session, rows, sensors, chart, started, readFw, fwGen, results = std::move(results)]() mutable {
             // Only inspect the weak token here. Holding a strong reference
             // would delay cancellation and risk destroying QObject off-thread.
-            std::optional<DeviceSnap> snap;
             QHash<QString, int> fw;
             for (auto &row : rows) {
                 if (session.expired()) break;
@@ -1445,21 +1660,19 @@ void HomeTab::refreshLive() {
                     row.text = row.getter();
                 }
             }
-            if (paths && !session.expired()) snap = readDevice(*paths);
             if (readFw && !session.expired()) fw = firmwareLimits();
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), snap, gen, sensors, chart, started, readFw, fw] {
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), sensors, chart, started, readFw, fwGen, fw] {
                 if (!self) return;
                 self->livePhase_ = LivePhase::Idle;
                 if (session.expired()) {
                     // A different visibility session may have missed its first poll.
-                    if (self->isVisible()) self->refreshLive();
+                    if (onscreen::visible(self) || self->monitorVisible()) self->refreshLive();
                     return;
                 }
                 // A sweep that read the hardware before a write started or finished would put the OLD value back
                 // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
-                if (!self->isVisible()) return;
-                if (snap && gen == self->deviceGen_) self->applyDevice(*snap);
-                if (readFw) {
+                if (!onscreen::visible(self) && !self->monitorVisible()) return;
+                if (readFw && fwGen == self->fwLimitsGen_) {
                     self->fwLimits_ = fw;
                     self->fwLimitsAt_ = started;
                 }
@@ -1490,10 +1703,36 @@ void HomeTab::refreshLive() {
                         if (live.metric == sysinfo::PresentationMetric::CpuTemp) {
                             n = cpu;
                             limCpuC = n;
-                        } else if (t != QStringLiteral("—")) {
+                        } else if (fresh && row.reading) {
+                            const auto &r = *row.reading;
+                            using M = sysinfo::PresentationMetric;
+                            if (live.metric == M::PackagePower) n = r.packageWatts;
+                            else if (live.metric == M::Battery) {
+                                if (r.values.contains(QStringLiteral("battery_power_w"))) n = r.values.value(QStringLiteral("battery_power_w"));
+                            } else if (live.metric == M::Igpu) {
+                                if (r.values.contains(QStringLiteral("igpu_temp_c"))) n = r.values.value(QStringLiteral("igpu_temp_c"));
+                            } else if (live.metric == M::Fans || live.metric == M::Storage) {
+                                for (const auto &m : r.metrics)
+                                    if (m.unit == (live.metric == M::Fans ? sysinfo::MetricUnit::Rpm : sysinfo::MetricUnit::Celsius))
+                                        n = std::max(n.value_or(m.value), m.value);
+                            } else if (live.metric == M::Power && !r.metrics.isEmpty()) {
+                                // Keep the displayed first rail; a change of identity breaks the trace.
+                                const auto &m = r.metrics.first();
+                                const QString identity = m.device + QLatin1Char('/') + m.source;
+                                if (live.spark) live.spark->setToolTip(tr("Power rail: %1 (not total system power)").arg(m.key));
+                                if (live.spark && live.spark->property("rail").toString() != identity) {
+                                    live.spark->push(std::nullopt);
+                                    live.spark->setProperty("rail", identity);
+                                }
+                                n = m.value;
+                            }
+                        } else if (!row.reading && t != QStringLiteral("—")) {
                             n = livetiles::number(t, live.unit, live.largest);
                         }
-                        if (live.spark) { live.spark->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS)); live.spark->push(n); }
+                        if (live.spark) {
+                            live.spark->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
+                            live.spark->push(n, row.reading ? std::optional<qint64>(row.reading->captured.count()) : std::nullopt);
+                        }
                         if (live.metric == sysinfo::PresentationMetric::PackagePower) limCpuW = n;
                     }
                     if (live.metric == sysinfo::PresentationMetric::Fans && row.reading) {
@@ -1511,7 +1750,7 @@ void HomeTab::refreshLive() {
                 }
                 const auto limit = [&](const char *key) {
                     const int v = self->fwLimits_.value(QString::fromLatin1(key));
-                    return v > 0 ? std::optional<double>(v) : std::nullopt;
+                    return v > 0 && monoMs() - self->fwLimitsAt_ < FW_LIMITS_VALID_MS ? std::optional<double>(v) : std::nullopt;
                 };
                 if (self->cpuCard_ && sensors) {
                     self->cpuCard_->dial()->setLimit(limit("cpu_temp"));
@@ -1519,16 +1758,23 @@ void HomeTab::refreshLive() {
                 }
                 if (self->gpuCard_) self->gpuCard_->dial()->setLimit(limit("gpu_temp"));
                 self->updateLimiter(limCpuC, limCpuW);
-                if (chart && self->temperaturePlot_ && self->temperaturePlot_->isVisible()) {
+                const bool shown = chart && self->monitorVisible();
+                if (shown || (sensors && theme::experimentalEnabled())) {
                     auto cpu = limCpuC;
                     // An EC temperature is real only while the dGPU is awake and
                     // the last EC sample is recent. No NVML request is introduced.
                     std::optional<double> gpu;
-                    if (self->ecGpuTemp_ > 0 && monoMs() - self->ecAt_ < 5000 &&
+                    if (self->ecGpuTemp_ > 0 && self->ecFresh() &&
                         self->gpuRuntimeActive_)
                         gpu = self->ecGpuTemp_;
                     if (slow) gpu.reset();
-                    self->temperaturePlot_->append(cpu, gpu);
+                    // Read for the cards anyway: kept, so the chart has a past when it is opened.
+                    if (self->temperaturePlot_) self->temperaturePlot_->append(cpu, gpu);
+                    else {
+                        if (!self->temperatureLog_) self->temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
+                        self->temperatureLog_->append(cpu, gpu);
+                    }
+                    if (shown && self->temperatureSummary_) self->temperatureSummary_();
                 }
             }, Qt::QueuedConnection);
         });
@@ -1565,18 +1811,29 @@ QString HomeTab::limiterText() const {
 }
 
 void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW) {
-    // Within 2 °C of a temperature target, or 95 % of PL1, counts as held there.
+    // Proximity is not hardware throttling. Report only comparisons we have
+    // actually measured, with no assertion that an unknown rail is below target.
+    if (monoMs() - fwLimitsAt_ >= FW_LIMITS_VALID_MS) {
+        limiterText_.clear();
+        limiterTone_.clear();
+        if (limiter_) limiter_->hide();
+        return;
+    }
+    int compared = 0;
+    if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp"))) ++compared;
+    if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl"))) ++compared;
+    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && ecFresh() && fwLimits_.contains(QStringLiteral("gpu_temp"))) ++compared;
     QStringList hits;
     if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp")) && *cpuC >= fwLimits_.value(QStringLiteral("cpu_temp")) - 2)
         hits << tr("CPU temperature target %1 °C").arg(fwLimits_.value(QStringLiteral("cpu_temp")));
-    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 && fwLimits_.contains(QStringLiteral("gpu_temp")) &&
+    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && ecFresh() && fwLimits_.contains(QStringLiteral("gpu_temp")) &&
         ecGpuTemp_ >= fwLimits_.value(QStringLiteral("gpu_temp")) - 2)
         hits << tr("GPU temperature target %1 °C").arg(fwLimits_.value(QStringLiteral("gpu_temp")));
     if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl")) && *cpuW >= 0.95 * fwLimits_.value(QStringLiteral("ppt_pl1_spl")))
         hits << tr("CPU sustained power limit PL1 %1 W").arg(fwLimits_.value(QStringLiteral("ppt_pl1_spl")));
     QString text, tone;
-    if (!hits.isEmpty()) { text = tr("Limiting now: %1").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
-    else if (cpuC && !fwLimits_.isEmpty()) { text = tr("Limiting now: nothing — below the firmware temperature and power targets"); tone = QStringLiteral("muted"); }
+    if (!hits.isEmpty()) { text = tr("Near or above measured firmware targets: %1 (not a throttling diagnosis)").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
+    else if (compared > 0) { text = tr("Available readings are below their firmware targets; other limits may be unknown."); tone = QStringLiteral("muted"); }
     limiterAt_ = sysinfo::presentationClock();
     limiterText_ = text;
     limiterTone_ = tone;
@@ -1592,17 +1849,31 @@ void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cp
 
 // Reads runtime_status itself: gpuRuntimeActive_ is only refreshed while the tab is visible.
 std::optional<int> HomeTab::gpuTempC() const {
-    if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 && !dgpuRuntimeStatus_.isEmpty()
+    if (ecGpuTemp_ > 0 && ecFresh() && !dgpuRuntimeStatus_.isEmpty()
         && pp::readText(dgpuRuntimeStatus_).value_or(QString()) == QLatin1String("active"))
         return ecGpuTemp_;
     return std::nullopt;
+}
+
+HomeTab::RecentTemperature HomeTab::recentTemperature(bool cpu) const {
+    RecentTemperature out;
+    if (!cpu) if (const auto gpu = gpuTempC()) out.now = *gpu;
+    if (!temperatureLog_) return out;
+    const qint64 at = temperatureLog_->clock.elapsed();
+    for (const auto &sample : temperatureLog_->samples) {
+        const auto &value = cpu ? sample.cpu : sample.gpu;
+        if (!value || sample.ms < at - 3600000) continue;
+        out.highest = std::max(out.highest.value_or(*value), *value);
+        if (cpu && at - sample.ms < 60000) out.now = *value;
+    }
+    return out;
 }
 
 void HomeTab::wantGpuTemp() {
 #ifndef CENTURION_HOME_TEST
     probeDgpu();
     // Unattended: never raise a password prompt for a non-admin; they get the stream when Home opens.
-    if (dgpuRuntimeStatus_.isEmpty() || (!ecStream_ && !smart::silentHelperAccess())) return;
+    if (dgpuRuntimeStatus_.isEmpty() || (!ecStream_ && !silentAccess())) return;
     if (!gpuLease_) {
         gpuLease_ = new QTimer(this);
         gpuLease_->setSingleShot(true);
@@ -1610,7 +1881,7 @@ void HomeTab::wantGpuTemp() {
         connect(gpuLease_, &QTimer::timeout, this, [this] { if (!onscreen::visible(this) && !keepEcStream()) stopEcStream(); });
     }
     gpuLease_->start();
-    if (!ecStream_ && !ecFailed_) startEcStream();
+    if (!ecStream_) startEcStream();
 #endif
 }
 
@@ -1628,15 +1899,36 @@ QString HomeTab::chargeType() const {
 }
 
 void HomeTab::probeDgpu() {
-    if (dgpuProbed_) return;
+    const auto now = monoMs();
+    if (dgpuProbed_ && now < nextDgpuProbe_) return;
+    nextDgpuProbe_ = now + 10000;
     dgpuProbed_ = true;
-    if (const QString pci = nvidiaPciDir(); !pci.isEmpty()) dgpuRuntimeStatus_ = pci + QStringLiteral("/power/runtime_status");
+    const QString pci = nvidiaPciDir();
+    const QString path = pci.isEmpty() ? QString() : pci + QStringLiteral("/power/runtime_status");
+    const auto identity = pci.isEmpty() ? std::optional<sensorincarnation::Identity>{} : sensorincarnation::identify(QFile::encodeName(pci).constData());
+    if (path != dgpuRuntimeStatus_ || identity != dgpuIdentity_) {
+        stopEcStream();
+        invalidateEc();
+        gpuRuntimeActive_ = false;
+        dgpuRuntimeStatus_ = path;
+        dgpuIdentity_ = identity;
+    }
 }
 
 void HomeTab::refreshGpuLive() {
     probeDgpu();
     gpuRuntimeActive_ = false;
-    if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: row stays hidden
+    if (!gpuLiveValue_ || !gpuLiveKey_) return;
+    if (dgpuRuntimeStatus_.isEmpty()) {
+        gpuLiveValue_->setText(tr("off / unavailable"));
+        if (gpuSpark_) gpuSpark_->push(std::nullopt);
+        if (gpuCard_) {
+            gpuCard_->dial()->setReading(QStringLiteral("—"));
+            gpuCard_->dial()->setValue(std::nullopt);
+            gpuCard_->setDetail(gpuLiveDetail_, QString());
+        }
+        return;
+    }
     // sysfs + EC only — the driver is never queried, so this cannot keep the GPU awake.
     const std::optional<QString> raw = pp::readText(dgpuRuntimeStatus_);
     const QString st = raw.value_or(QString());
@@ -1649,17 +1941,24 @@ void HomeTab::refreshGpuLive() {
         t = tr("asleep (runtime suspended, ~0 W)");
     } else if (st == QLatin1String("active")) {
         gpuRuntimeActive_ = true;
-        if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) gpuTemp = ecGpuTemp_;
+        if (ecGpuTemp_ > 0 && ecFresh()) gpuTemp = ecGpuTemp_;
         t = gpuTemp ? tr("%1°C  ·  awake").arg(ecGpuTemp_) : tr("awake");
     } else {
         t = st.isEmpty() ? tr("GPU runtime state unavailable") : st;  // suspending / resuming / error
     }
-    gpuSpark_->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
-    gpuSpark_->push(gpuTemp);
+    if (gpuSpark_) {
+        gpuSpark_->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
+        gpuSpark_->push(gpuTemp, gpuTemp ? std::optional<qint64>(ecAt_) : std::nullopt);
+    }
     if (gpuCard_) {
         gpuCard_->dial()->setReading(gpuTemp ? QStringLiteral("%1 °C").arg(ecGpuTemp_) : QStringLiteral("—"));
         gpuCard_->dial()->setValue(gpuTemp);
         if (gpuRuntimeActive_) t = tr("awake");  // the crest shows the temperature
+        // "asleep (runtime suspended, ~0 W)": the word stands in the wing, the rest below it.
+        static const QRegularExpression aside(QStringLiteral("^(.*?)\\s*\\((.*)\\)$"));
+        const auto m = aside.match(t);
+        if (m.hasMatch()) t = m.captured(1);
+        gpuCard_->setDetail(gpuLiveDetail_, m.hasMatch() ? m.captured(2).replace(QStringLiteral(", "), QStringLiteral(" · ")) : QString());
     }
     if (gpuLiveValue_->text() != t) gpuLiveValue_->setText(t);
     gpuLiveKey_->show();
@@ -1669,12 +1968,15 @@ void HomeTab::refreshGpuLive() {
 // ── EC sensor stream (root, read-only) ──────────────────────────────────────
 
 HomeTab::~HomeTab() {
-    if (cameraStream_) cameraStream_->closeWriteChannel();
+    stopCameraStream();
     stopEcStream();
 }
 
+// Starts in a row without a result before a sensor stream is left alone.
+static constexpr int STREAM_ATTEMPTS = 3;
+
 void HomeTab::startCameraStream() {
-    if (cameraStream_) return;
+    if (cameraStream_ || sleeping_ || !cameraSwitch_ || cameraFailures_ >= STREAM_ATTEMPTS || monoMs() < cameraRetryAt_) return;
     const QString pkexec = privileged::pkexecPath();
     const QString helper = privileged::helperPath(QStringLiteral("legion-ec-sensors"));
     if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) return;
@@ -1686,78 +1988,189 @@ void HomeTab::startCameraStream() {
     p->setProgram(pkexec);
     p->setArguments({QStringLiteral("--disable-internal-agent"), helper, QStringLiteral("--camera-switch")});
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
+        if (cameraStream_ != p) return;
         while (p->canReadLine()) {
             const auto state = QJsonDocument::fromJson(p->readLine()).object().value(QStringLiteral("camera_closed"));
             if (state.isUndefined()) continue;
             const QString text = state.isBool()
                 ? (state.toBool() ? tr("Camera blocked") : tr("Camera unblocked"))
                 : tr("Unknown");
-            const bool changed = cameraSwitch_->text() != text;
+            const bool changed = cameraBaseline_ && state.isBool() && *cameraBaseline_ != state.toBool();
+            cameraBaseline_ = state.isBool() ? std::optional<bool>(state.toBool()) : std::nullopt;
             cameraSwitch_->setText(text);
             if (changed && state.isBool() && cameraNotify_->isChecked())
                 Q_EMIT alert(tr("Camera privacy switch"), text);
         }
     });
-    const auto stopped = [this, p] {
-        cameraStream_ = nullptr;
-        cameraSwitch_->setText(tr("Unknown"));
+    QPointer<HomeTab> self(this);
+    const auto started = monoMs();
+    const auto stopped = [self, p, started] {
+        if (self && self->cameraStream_ == p) {
+            // One that keeps ending at once is refused or not supported: not again this session.
+            self->cameraFailures_ = monoMs() - started >= 30000 ? 0 : self->cameraFailures_ + 1;
+            self->cameraStream_ = nullptr;
+            self->cameraBaseline_.reset();
+            self->cameraSwitch_->setText(tr("Unknown"));
+            self->cameraRetryAt_ = monoMs() + 30000;
+            QTimer::singleShot(30000, self.data(), &HomeTab::updateCameraDemand);
+        }
         p->deleteLater();
     };
-    connect(p, &QProcess::finished, this, stopped);
-    connect(p, &QProcess::errorOccurred, this, [stopped](QProcess::ProcessError error) {
+    connect(p, &QProcess::finished, p, stopped);
+    connect(p, &QProcess::errorOccurred, p, [stopped](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) stopped();
     });
-    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
-        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
-        QStringLiteral("PrepareForSleep"), this, SLOT(onCameraPrepareForSleep(bool)));
     p->start();
+}
+
+void HomeTab::stopCameraStream() {
+    if (auto *p = std::exchange(cameraStream_, nullptr)) {
+        disconnect(p, &QProcess::readyReadStandardOutput, this, nullptr);
+        p->closeWriteChannel();
+        if (p->state() == QProcess::Starting) p->kill();
+    }
+    cameraBaseline_.reset();
+    if (cameraSwitch_) cameraSwitch_->setText(tr("Unknown"));
+}
+
+void HomeTab::updateCameraDemand() {
+    // Without silent access every start asks for the password: the stream of the first visit then stays.
+    if (!cameraSwitch_ || !silentAccess()) return;
+    if (!sleeping_ && (onscreen::visible(this) || (cameraNotify_ && cameraNotify_->isChecked()))) startCameraStream();
+    else stopCameraStream();
 }
 
 void HomeTab::onCameraPrepareForSleep(bool sleeping) {
     // The IdeaPad driver does not synthesize a fresh switch state on resume.
-    if (sleeping && cameraSwitch_) cameraSwitch_->setText(tr("Unknown"));
+    sleeping_ = sleeping;
+    if (sleeping) {
+        ++deviceReadEpoch_;
+        deviceReadAgain_ = false;
+        fanInfoAt_ = -1;
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+        liveContext_.reset();
+        if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
+        invalidateEc();
+        if (silentAccess()) { stopCameraStream(); stopEcStream(); }
+        else {  // kept: a new start would ask for the password
+            cameraBaseline_.reset();
+            if (cameraSwitch_) cameraSwitch_->setText(tr("Unknown"));
+        }
+    }
+    else {
+        if ((onscreen::visible(this) || monitorVisible()) && !liveContext_) liveContext_ = std::make_shared<QObject>();
+        ecRetryAt_ = 0;
+        cameraRetryAt_ = 0;
+        ecStartedAt_ = sysinfo::presentationClock().count();  // a kept stream gets its full time to answer again
+        ecLastValidAt_ = 0;
+        updateCameraDemand();
+        if (onscreen::visible(this) || monitorVisible() || keepEcStream()) startEcStream();
+    }
 }
 
-void HomeTab::startEcStream() {
+bool HomeTab::ecFresh() const {
+    const auto age = sysinfo::presentationClock().count() - ecAt_;
+    if (!dgpuRuntimeStatus_.isEmpty() && dgpuIdentity_) {
+        const auto pci = QDir::cleanPath(QFileInfo(dgpuRuntimeStatus_).absolutePath() + QStringLiteral("/.."));
+        if (!sensorincarnation::same(QFile::encodeName(pci).constData(), dgpuIdentity_)) return false;
+    }
+    return !sleeping_ && !ecClosing_ && ecAt_ > 0 && age >= 0 && age < 5000 &&
+        sysinfo::sameAwakePeriod(ecSuspendNs_, sysinfo::suspendOffsetNs());
+}
+
+void HomeTab::checkEcStream() {
+    if (!ecStream_ || ecClosing_ || sleeping_) return;
+    if (!ecFresh()) invalidateEc();
+    const auto now = sysinfo::presentationClock().count();
+    const auto last = ecLastValidAt_ > 0 ? ecLastValidAt_ : ecStartedAt_;
+    if (now - last < 15000) return;
+    // No sample within the watchdog window. Closing stdin is the privileged
+    // helper's documented cancellation protocol. Do not run a second helper
+    // until the old process actually exits.
+    invalidateEc();
+    ecClosing_ = true;
+    ecStream_->closeWriteChannel();
+    if (ecStream_->state() == QProcess::Starting) ecStream_->kill();
+}
+
+void HomeTab::invalidateEc() {
+    ecGpuTemp_ = 0;
+    ecAt_ = 0;
+    for (QLabel *l : {ecFansKey_, ecFansValue_, chargerKey_, chargerValue_}) if (l) l->hide();
+}
+
+void HomeTab::startEcStream(bool interactive) {
+    if (sleeping_ || ecStream_ || ecGaveUp_ || monoMs() < ecRetryAt_ || (!interactive && !silentAccess())) return;
     QString pkexec;
     for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
         if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
     const QString helper = privileged::helperPath(QStringLiteral("legion-ec-sensors"));
-    if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) { ecFailed_ = true; return; }
+    if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) { ecRetryAt_ = monoMs() + 60000; return; }
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
     // we can't kill it (EPERM) — it exits on its own when stdin closes.
     auto *p = new QProcess(QCoreApplication::instance());
     consolelog::watch(p);
     ecStream_ = p;
+    ecClosing_ = false;
+    ecStartedAt_ = sysinfo::presentationClock().count();
+    ecLastValidAt_ = 0;
     p->setProgram(pkexec);
-    p->setArguments({helper});
+    p->setArguments({QStringLiteral("--disable-internal-agent"), helper});
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
+        if (ecStream_ != p || sleeping_ || ecClosing_) return;
         QByteArray last;
         while (p->canReadLine()) last = p->readLine();
         const QJsonObject o = QJsonDocument::fromJson(last).object();
-        if (o.isEmpty() || o.contains("error")) return;
+        const qint64 at = o.value("captured_boottime_ms").toInteger(-1);
+        const auto offset = o.value("suspend_offset_ms").toInteger(-1);
+        const qint64 now = sysinfo::presentationClock().count();
+        const auto currentOffset = sysinfo::suspendOffsetNs();
+        if (o.contains("error") || at <= 0 || at > now || now - at >= 5000 ||
+            offset < 0 || currentOffset < 0 || std::abs(currentOffset / 1000000 - offset) > 100) {
+            invalidateEc(); return;
+        }
         ecGpuTemp_ = o.value("gpu_temp_c").toInt(0);
-        ecAt_ = monoMs();
+        ecAt_ = at;
+        ecSuspendNs_ = currentOffset;
+        ecLastValidAt_ = now;
+        ecWorked_ = true;
+        ecFailures_ = 0;
         applyEcExtras(o);
     });
     QPointer<HomeTab> self(this);
     connect(p, &QProcess::finished, p, [self, p](int code) {
         if (self && self->ecStream_ == p) {
             self->ecStream_ = nullptr;
-            if (code != 0) self->ecFailed_ = true;  // unsupported / denied: not again this session
+            self->invalidateEc();
+            self->ecStreamFailed(code != 0);
         }
         p->deleteLater();
     });
     connect(p, &QProcess::errorOccurred, p, [self, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
-        if (self) { if (self->ecStream_ == p) self->ecStream_ = nullptr; self->ecFailed_ = true; }
+        if (self && self->ecStream_ == p) {
+            self->ecStream_ = nullptr;
+            self->invalidateEc();
+            self->ecStreamFailed(true);
+        }
         p->deleteLater();
     });
     p->start();
 }
 
+/// Tried again later, with growing pauses. Not where the user was asked for a password and it failed, nor on firmware
+/// that never gave a reading.
+void HomeTab::ecStreamFailed(bool error) {
+    ++ecFailures_;
+    ecRetryAt_ = monoMs() + std::min(120000, 5000 * (1 << std::min(ecFailures_, 5)));
+    if (error && (!silentAccess() || (!ecWorked_ && ecFailures_ >= STREAM_ATTEMPTS))) ecGaveUp_ = true;
+}
+
 // Fan speeds / charger verdict the EC stream carries on firmware that offers them.
 void HomeTab::applyEcExtras(const QJsonObject &o) {
+    if (!ecFansKey_ || !ecFansValue_ || !chargerKey_ || !chargerValue_) return;
     QStringList parts;
     if (ecFansWanted_) {
         const QJsonObject fans = o.value("fans").toObject();
@@ -1781,8 +2194,7 @@ void HomeTab::stopEcStream() {
     if (!ecStream_) return;
     QProcess *p = ecStream_;
     ecStream_ = nullptr;
-    ecGpuTemp_ = 0;
-    for (QLabel *l : {ecFansKey_, ecFansValue_, chargerKey_, chargerValue_}) if (l) l->hide();
+    invalidateEc();
     disconnect(p, &QProcess::readyReadStandardOutput, this, nullptr);
     p->closeWriteChannel();  // helper sees EOF and exits; finished() deletes it
     if (p->state() == QProcess::Starting) p->kill();
@@ -1829,6 +2241,13 @@ int HomeTab::kbdBacklightMax() {
     return max >= 1 && max <= 10 && QFileInfo(led + "/brightness").isFile() && !lighting::present() && !lighting::zone4Present() ? max : 0;
 }
 
+/// A switch as it was read; unset = the partial mark. setChecked() alone would leave that mark on screen: a partly
+/// checked box already counts as checked, and Qt does not draw it again.
+static void showKnown(QCheckBox *box, std::optional<bool> on) {
+    box->setTristate(!on.has_value());
+    box->setCheckState(!on ? Qt::PartiallyChecked : *on ? Qt::Checked : Qt::Unchecked);
+}
+
 QGroupBox *HomeTab::buildDeviceBox() {
     const QString bat = findDir("/sys/class/power_supply", [](const QString &p) {
         return rdText(p + "/type") == "Battery" && QFileInfo(p + "/charge_types").isFile(); });
@@ -1850,8 +2269,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
     experimentalui::ColumnBox *columnBox = nullptr;
     if (columns) {
         auto *outer = new QVBoxLayout(box);
-        outer->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-        outer->addWidget(columnBox = new experimentalui::ColumnBox);
+        outer->setContentsMargins(0, theme::GAP_XS, 0, 0);
+        outer->addWidget(columnBox = new experimentalui::ColumnBox(theme::GAP_M, true));
         fanGrid = columnBox->addColumn(tr("Fans"), "fan");
         powerGrid = columnBox->addColumn(tr("Battery and graphics"), "battery");
         board = columnBox->addSwitches(tr("Switches"), "switch");
@@ -1893,9 +2312,11 @@ QGroupBox *HomeTab::buildDeviceBox() {
             cameraNotify_ = new QCheckBox(tr("Notify on change"));
             QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
             cameraNotify_->setChecked(settings.value(QStringLiteral("home/camera_switch_notifications"), false).toBool());
-            connect(cameraNotify_, &QCheckBox::toggled, this, [](bool enabled) {
+            connect(cameraNotify_, &QCheckBox::toggled, this, [this](bool enabled) {
                 QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
                 settings.setValue(QStringLiteral("home/camera_switch_notifications"), enabled);
+                if (enabled && onscreen::visible(this)) startCameraStream();
+                updateCameraDemand();
             });
             if (board) {
                 board->add(captioned(label(tr("Camera privacy switch")), cameraSwitch_), true);
@@ -1906,18 +2327,18 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 g->addWidget(cameraSwitch_, row, 1);
                 g->addWidget(cameraNotify_, row++, 2, 1, 3);
             }
-            onFirstShow_.append([this] { startCameraStream(); });
-            if (cameraNotify_->isChecked()) QTimer::singleShot(0, this, &HomeTab::startCameraStream);
+            onFirstShow_.append([this] { if (onscreen::visible(this)) startCameraStream(); });
+            if (cameraNotify_->isChecked()) QTimer::singleShot(0, this, &HomeTab::updateCameraDemand);
             break;
         }
     }
 
     if (columns) g = powerGrid;
     if (!chargeFile_.isEmpty()) {
-        charge_ = new QComboBox;
+        charge_ = columns ? new homeparts::SegmentCombo : new QComboBox;
         navigationtargets::mark(charge_, QStringLiteral("home.charge"), QStringLiteral("Battery charge mode"), QStringLiteral("battery conservation pil şarj"));
-        charge_->setToolTip("Battery charge mode.\nLong_Life = stop around 80% (conservation), best while mostly plugged in.\n"
-                            "Standard = full charge.  Fast = rapid charge, more heat and wear.");
+        charge_->setToolTip(tr("Battery charge mode.\nLong_Life = stop around 80% (conservation), best while mostly plugged in.\n"
+                            "Standard = full charge.  Fast = rapid charge, more heat and wear."));
         for (const QString &w : rdText(chargeFile_).split(' ', Qt::SkipEmptyParts)) {
             const QString o = QString(w).remove('[').remove(']');
             charge_->addItem(QString(o).replace('_', ' '), o);
@@ -1993,13 +2414,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                              "battery life); games render on NVIDIA through PRIME offload. Needs the iGPU driver (amdgpu, or i915/xe on Intel).\n"
                              "dGPU only: the panel is wired straight to NVIDIA (lowest latency, G-SYNC on the\n"
                              "internal panel), the iGPU is hidden and the NVIDIA GPU never sleeps.");
-        const bool amdNow = [] {
-            const QDir d(QStringLiteral("/sys/bus/pci/devices"));
-            for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
-                if (rdText(d.filePath(e) + "/vendor") == "0x1002" && rdText(d.filePath(e) + "/class").startsWith("0x03")) return true;
-            return false;
-        }();
-        gpuMode_->setCurrentIndex(amdNow ? 0 : 1);
+        gpuMode_->setPlaceholderText(tr("Unknown — awaiting firmware read-back"));
+        gpuMode_->setCurrentIndex(-1);
         connect(gpuMode_, &QComboBox::activated, this, [this](int i) { setGpuMode(gpuMode_->itemData(i).toString(), false); });
         g->addWidget(label(tr("GPU mode")), row, 0);
         g->addWidget(gpuMode_, row++, 1, 1, 4);
@@ -2110,6 +2526,19 @@ QGroupBox *HomeTab::buildDeviceBox() {
         });
     }
 
+    if (columns && powerGrid->count()) {
+        // Why some of the controls on this page are dim. Its place is kept when it goes, so nothing moves.
+        auto *hint = new glyphs::Caption(tr("Dimmed controls need the administrator unlock"), QStringLiteral("lock"), 13);
+        hint->setProperty("role", "muted");
+        auto keep = hint->sizePolicy();
+        keep.setRetainSizeWhenHidden(true);
+        hint->setSizePolicy(keep);
+        const auto sync = [hint] { hint->setVisible(!unlock::Manager::instance().unlocked()); };
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, hint, sync);
+        g->addWidget(hint, row++, 0, 1, 5, Qt::AlignCenter);
+        sync();
+    }
+
     if (!ideapadDir_.isEmpty()) {
         const QList<QPair<QString, QString>> spec{
             {"fn_lock", tr("Fn lock")}, {"camera_power", tr("Camera")}, {"usb_charging", tr("USB charging when off")}};
@@ -2161,12 +2590,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
     if (columns) g = fanGrid;
     if (!fanHwmon_.isEmpty()) {
         const QDir d(fanHwmon_);
+        QHBoxLayout *fanCells = nullptr;
         for (const QString &f : d.entryList({"fan*_target"}, QDir::Files | QDir::System, QDir::Name)) {
             const QString n = f.mid(3, f.indexOf('_') - 3);
             const int lo = rdText(d.filePath("fan" + n + "_min")).toInt(), hi = rdText(d.filePath("fan" + n + "_max")).toInt();
-            const int top = hi > 0 ? hi : 9999;
+            const int top = std::max(0, hi);  // no invented hardware maximum
             auto *edit = new QLineEdit;
-            edit->setValidator(new QIntValidator(1, top, edit));
+            edit->setValidator(new QIntValidator(1, std::max(1, top), edit));
             edit->setPlaceholderText(tr("RPM"));
             edit->setMaximumWidth(80);
             edit->setToolTip(tr("Type a target RPM (1–%1) and press Enter or Set.\n"
@@ -2174,8 +2604,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                                             "the RPM column shows what it really runs at.\n"
                                             "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(lo));
             auto *autoBox = new QCheckBox(tr("Auto"));
-            autoBox->setToolTip("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
-                                "every fan is on Auto; while another fan is manual this one keeps its last speed.");
+            autoBox->setToolTip(tr("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
+                                "every fan is on Auto; while another fan is manual this one keeps its last speed."));
             auto *set = new QPushButton(tr("Set"));
             set->setFixedWidth(columns ? std::max(46, set->sizeHint().width()) : 46);
             auto *rpm = muted(QString());
@@ -2215,31 +2645,66 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 edit->setFocus();
                 edit->selectAll();
             });
-            g->addWidget(label(tr("Fan %1").arg(n)), row, 0);
-            QProgressBar *bar = nullptr;
+            dials::Rotor *rotor = nullptr;
             if (columns) {
-                // How far each fan is from its maximum, between its name and its controls.
-                auto *reading = new QHBoxLayout;
-                reading->setSpacing(theme::GAP_S);
-                bar = new QProgressBar;
-                bar->setObjectName(QStringLiteral("meterBar"));
-                bar->setRange(0, top);
-                bar->setTextVisible(false);
+                // A fan as a drawing with its share of the maximum round it, its controls centred underneath.
+                if (!fanCells) {
+                    auto *cells = new QWidget;
+                    fanCells = new QHBoxLayout(cells);
+                    fanCells->setContentsMargins(0, 0, 0, 0);
+                    fanCells->setSpacing(theme::GAP_S);
+                    g->addWidget(cells, row++, 0, 1, 5);
+                }
+                auto *cell = new QVBoxLayout;
+                cell->setSpacing(theme::GAP_XS);
+                cell->setContentsMargins(0, 0, 0, theme::GAP_XS);
+                rotor = new dials::Rotor;
+                cell->addWidget(rotor, 1);
+                auto *name = new QHBoxLayout;
+                name->setSpacing(theme::GAP_XS + 2);
+                name->addStretch(1);
+                auto *caption = label(tr("Fan %1").arg(n));
+                name->addWidget(caption);
                 rpm->setProperty("role", "rowValue");
-                reading->addWidget(rpm);
-                reading->addWidget(bar, 1);
-                g->addLayout(reading, row, 1);
+                rpm->setMinimumWidth(0);
+                name->addWidget(rpm);
+                name->addStretch(1);
+                cell->addLayout(name);
+                for (QCheckBox *mode : {autoBox, maxBox}) { mode->setObjectName(QStringLiteral("segment")); mode->setCursor(Qt::PointingHandCursor); }
+                edit->setObjectName(QStringLiteral("fanTarget"));
+                edit->setAlignment(Qt::AlignCenter);
+                edit->setFixedWidth(56);
+                set->setObjectName(QStringLiteral("fanSet"));
+                set->setMinimumWidth(0);
+                set->setMaximumWidth(QWIDGETSIZE_MAX);
+                for (const auto &[left, right] : {std::pair<QWidget *, QWidget *>(autoBox, maxBox), std::pair<QWidget *, QWidget *>(edit, set)}) {
+                    auto *pair = new QHBoxLayout;
+                    pair->setSpacing(theme::GAP_XS);
+                    pair->addStretch(1);
+                    pair->addWidget(left);
+                    pair->addWidget(right);
+                    pair->addStretch(1);
+                    cell->addLayout(pair);
+                }
+                fanCells->addLayout(cell, 1);
+                // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
+                caption->ensurePolished();
+                rpm->ensurePolished();
+                cell->addStrut(caption->sizeHint().width() + name->spacing()
+                               + rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             } else {
+                g->addWidget(label(tr("Fan %1").arg(n)), row, 0);
                 g->addWidget(rpm, row, 1);
+                auto *modes = new QHBoxLayout;
+                modes->setSpacing(5);
+                modes->addWidget(autoBox);
+                modes->addWidget(maxBox);
+                g->addLayout(modes, row, 2);
+                g->addWidget(edit, row, 3);
+                g->addWidget(set, row++, 4);
             }
-            auto *modes = new QHBoxLayout;
-            modes->setSpacing(5);
-            modes->addWidget(autoBox);
-            modes->addWidget(maxBox);
-            g->addLayout(modes, row, 2);
-            g->addWidget(edit, row, 3);
-            g->addWidget(set, row++, 4);
-            fans_.append({key, rpm, edit, autoBox, maxBox, set, top, bar});
+            fans_.append({key, rpm, edit, autoBox, maxBox, set, top, rotor});
+            fans_.last().min = lo;
         }
     }
 
@@ -2288,7 +2753,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                     return;
                 }
                 fullSpeedWmae_ = true;
-                wmaeFullSpeed_ = r.json.value("on").toBool();
+                if (const auto on = r.json.value("on"); on.isBool()) wmaeFullSpeed_ = on.toBool();
                 fullSpeed_->show();
                 fsLabel->show();
                 if (fanWarn_) fanWarn_->hide();
@@ -2307,20 +2772,22 @@ QGroupBox *HomeTab::buildDeviceBox() {
         };
         maxBannerBtn_ = disableButton(tr("Disable max fans"));
         fullSpeedOffBtn_ = disableButton(tr("Disable full speed"));
+        fanRetryBtn_ = disableButton(tr("Retry Auto"));
 
         // Entry point: one click puts every fan at max (and so into the mode above).
         maxAllBtn_ = new QPushButton(tr("Max all fans"));
         navigationtargets::mark(maxAllBtn_, QStringLiteral("home.fan.max"), QStringLiteral("Max all fans"), QStringLiteral("maximum RPM fan maksimum devir"));
-        maxAllBtn_->setToolTip("Set every fan to its maximum RPM. Controls lock until you press Disable max fans.");
+        maxAllBtn_->setToolTip(tr("Set every fan to its maximum RPM. Controls lock until you press Disable max fans."));
         connect(maxAllBtn_, &QPushButton::clicked, this, &HomeTab::setAllFansMax);
         QPushButton *curveBtn = nullptr;
         if (fanCurveSupported()) {
         curveBtn = new QPushButton(tr("Fan curve…"));
         navigationtargets::mark(curveBtn, QStringLiteral("home.fan.curve"), QStringLiteral("Fan curve"), QStringLiteral("EC custom fan eğrisi"));
-        curveBtn->setToolTip("Edit the Custom-mode fan curve the EC follows (all fans, 10 temperature steps).");
+        curveBtn->setToolTip(tr("Edit the Custom-mode fan curve the EC follows (all fans, 10 temperature steps)."));
         connect(curveBtn, &QPushButton::clicked, this, [this] {
             const auto prof = currentProfile();
             auto *dlg = new FanCurveDialog(helperPath(), prof.value_or(QStringLiteral("unknown")), this);
+            connect(dlg, &FanCurveDialog::customRequested, this, [this] { applyProfile(QStringLiteral("custom")); });
             dlg->show();
         });
         }
@@ -2333,6 +2800,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         fanActions_->addWidget(maxAllBtn_);
         fanActions_->addWidget(maxBannerBtn_);
         fanActions_->addWidget(fullSpeedOffBtn_);
+        fanActions_->addWidget(fanRetryBtn_);
         fanActions_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         mh->addWidget(fanActions_);
         connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
@@ -2413,19 +2881,33 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 connect(&unlock::Manager::instance(), &unlock::Manager::changed, cb, syncLock);
                 syncLock(unlock::Manager::instance().unlocked());
                 const QString key = d.key;
+                firmwareToggles_.insert(key, cb);
                 connect(cb, &QCheckBox::clicked, this, [this, cb, key, syncLock](bool on) {
+                    ++firmwareToggleGen_;
                     cb->setProperty("writePending", true);
                     syncLock(false);
                     privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "set"}, {"key", key}, {"on", on}}, this,
                                     [this, cb, key, on, syncLock](const privileged::Result &r) {
+                        ++firmwareToggleGen_;
                         cb->setProperty("writePending", false);
+                        const QSignalBlocker b(cb);
+                        const auto actual = r.json.value("on"); // helper verifies the underlying write
+                        const bool known = r.ok() && actual.isBool();
+                        showKnown(cb, known ? std::optional<bool>(actual.toBool()) : std::nullopt);
+                        if (known) {
+                            if (actual.toBool() == on) showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
+                            else showStatus(tr("%1: firmware kept a different state.").arg(key), 8000);
+                        } else {
+                            showStatus(tr("%1: state unknown — %2").arg(key, r.message()), 8000);
+                        }
                         syncLock(unlock::Manager::instance().unlocked());
-                        if (!r.ok()) { QSignalBlocker b(cb); cb->setChecked(!on); showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000); }
-                        else showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
+                        nextFirmwareToggleRead_ = 0;
+                        refreshFirmwareToggles();
                     });
                 });
                 place(cb, false);
             }
+            nextFirmwareToggleRead_ = monoMs() + 30000;
             addFirmwareLevels(place, r.json.value("levels").toObject());
             if (wl && wl->count()) { wl->setColumnStretch(3, 1); wrap->show(); wLabel->show(); }
         }); });
@@ -2442,6 +2924,30 @@ QGroupBox *HomeTab::buildDeviceBox() {
     return box;
 }
 
+// Firmware toggles are separate from the unprivileged sysfs snapshot. Refresh
+// only in a visible session with silent helper access; never background-prompt.
+void HomeTab::refreshFirmwareToggles() {
+    if (firmwareToggles_.isEmpty() || firmwareToggleReadPending_ || !onscreen::visible(this)
+        || !silentAccess() || monoMs() < nextFirmwareToggleRead_) return;
+    for (auto *cb : std::as_const(firmwareToggles_))
+        if (cb->property("writePending").toBool()) return;
+    nextFirmwareToggleRead_ = monoMs() + 30000;
+    firmwareToggleReadPending_ = true;
+    const auto gen = firmwareToggleGen_;
+    privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, gen](const privileged::Result &r) {
+        firmwareToggleReadPending_ = false;
+        if (gen != firmwareToggleGen_) return;
+        const auto states = r.json.value("toggles").toObject();
+        for (auto it = firmwareToggles_.cbegin(); it != firmwareToggles_.cend(); ++it) {
+            auto *cb = it.value();
+            const auto v = states.value(it.key());
+            const bool known = r.ok() && v.isBool();
+            const QSignalBlocker b(cb);
+            showKnown(cb, known ? std::optional<bool>(v.toBool()) : std::nullopt);
+        }
+    });
+}
+
 // Firmware settings with more than two states: the profile's power sub-level and the white backlight level.
 void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &place, const QJsonObject &levels) {
     const auto add = [&place](const QString &text, const QString &tip) {
@@ -2450,6 +2956,11 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
         h->setContentsMargins(0, 0, 0, 0);
         auto *box = new QComboBox;
         box->setToolTip(tip);
+        if (theme::experimentalEnabled()) {
+            // Two of them share a row of the switches: a long choice is cut there, not the card made wider.
+            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            box->setMinimumContentsLength(4);
+        }
         h->addWidget(new QLabel(text));
         h->addWidget(box, 1);
         place(cell, true);
@@ -2457,21 +2968,37 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
     };
     // Reads the state back after every write, refused or not; `show` puts it into the box.
     const auto wire = [this](QComboBox *box, const QString &key, std::function<void(const QJsonObject &)> show) {
-        const auto lock = [box] { box->setEnabled(unlock::Manager::instance().unlocked() && box->property("usable").toBool()); };
+        const auto lock = [box] {
+            box->setEnabled(unlock::Manager::instance().unlocked() && box->property("usable").toBool()
+                && !box->property("pending").toBool());
+        };
         const auto reload = [box, key, show, lock] {
-            privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, box, [key, show, lock](const privileged::Result &r) {
-                if (r.ok()) show(r.json.value("levels").toObject().value(key).toObject());
+            if (box->property("writing").toBool()) return;
+            const auto gen = box->property("generation").toULongLong() + 1;
+            box->setProperty("generation", gen);
+            box->setProperty("pending", true);
+            lock();
+            privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, box, [box, key, show, lock, gen](const privileged::Result &r) {
+                if (box->property("generation").toULongLong() != gen) return;
+                show(r.ok() ? r.json.value("levels").toObject().value(key).toObject() : QJsonObject{});
+                box->setProperty("pending", false);
                 lock();
             });
         };
         connect(&unlock::Manager::instance(), &unlock::Manager::changed, box, lock);
-        connect(box, &QComboBox::activated, this, [this, box, key, reload] {
-            box->setEnabled(false);
+        connect(box, &QComboBox::activated, this, [this, box, key, reload, lock] {
+            if (box->property("pending").toBool() || box->currentIndex() < 0) return;
+            box->setProperty("generation", box->property("generation").toULongLong() + 1);
+            box->setProperty("writing", true);
+            box->setProperty("pending", true);
+            lock();
             const QString choice = box->currentText();
             privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "set_level"}, {"key", key}, {"value", box->currentData().toInt()},
                                                       {"mode", box->property("mode").toString()}}, box,
-                            [this, key, choice, reload](const privileged::Result &r) {
-                showStatus(r.ok() ? tr("%1 → %2").arg(key, choice) : tr("%1 failed: %2").arg(key, r.message()), r.ok() ? 4000 : 8000);
+                            [this, box, key, choice, reload](const privileged::Result &r) {
+                showStatus(r.ok() ? tr("%1 → %2").arg(key, choice)
+                                  : tr("%1 failed: %2").arg(key, r.message()), r.ok() ? 4000 : 8000);
+                box->setProperty("writing", false);
                 reload();
             });
         });
@@ -2487,12 +3014,17 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
             QStringList watts;
             if (mode == QLatin1String("balanced")) watts = {"55 W", "60 W", "65 W", "70 W", "40 W"};
             if (mode == QLatin1String("performance")) watts = {"100 W", "100–105 W", "90 W", "80–85 W", "75 W"};
+            const int value = o.value("value").toInt(-1);
+            const bool valid = !watts.isEmpty() && value >= 0 && value <= watts.size();
+            QSignalBlocker block(box);
             box->clear();
-            box->addItem(watts.isEmpty() ? tr("Balanced / Performance only") : tr("Normal"), 0);
-            for (int i = 0; i < watts.size(); ++i) box->addItem(QStringLiteral("%1 · %2").arg(i + 1).arg(watts[i]), i + 1);
-            box->setCurrentIndex(std::max(0, box->findData(o.value("value").toInt())));
+            if (valid) {
+                box->addItem(tr("Normal"), 0);
+                for (int i = 0; i < watts.size(); ++i) box->addItem(QStringLiteral("%1 · %2").arg(i + 1).arg(watts[i]), i + 1);
+                box->setCurrentIndex(box->findData(value));
+            } else box->addItem(o.isEmpty() || !watts.isEmpty() ? tr("Unknown") : tr("Balanced / Performance only"));
             box->setProperty("mode", mode);
-            box->setProperty("usable", !watts.isEmpty());
+            box->setProperty("usable", valid);
         };
         const auto [lock, reload] = wire(box, QStringLiteral("sub_level"), show);
         show(levels.value("sub_level").toObject());
@@ -2505,7 +3037,11 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
                            "On RGB keyboards the Lighting page controls the brightness and this may do nothing visible."));
         for (int i = 1; i <= 3; ++i) box->addItem(QString::number(i), i);
         box->setProperty("usable", true);
-        const auto show = [box](const QJsonObject &o) { box->setCurrentIndex(box->findData(o.value("value").toInt())); };
+        const auto show = [box](const QJsonObject &o) {
+            const int at = box->findData(o.value("value").toInt(-1));
+            box->setCurrentIndex(at);
+            box->setProperty("usable", at >= 0);
+        };
         const auto [lock, reload] = wire(box, QStringLiteral("kbd_white_level"), show);
         show(levels.value("kbd_white_level").toObject());
         lock();
@@ -2522,15 +3058,23 @@ HomeTab::DevicePaths HomeTab::devicePaths() const {
 // Pure reads of plain strings: safe on a worker thread.
 HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
     DeviceSnap s;
+    s.capturedAt = sysinfo::presentationClock().count();
+    s.suspendOffset = sysinfo::suspendOffsetNs();
 #ifdef CENTURION_HOME_TEST
     extern std::function<QString()> testCharge;
     if (testCharge) s.charge = testCharge();  // unset in the tests that do not look at it
-    return s;
+    extern bool testDeviceReads;
+    if (!testDeviceReads) return s;
 #endif
     if (!p.chargeFile.isEmpty()) s.charge = rdText(p.chargeFile);
     if (!p.chargeLimitFile.isEmpty()) s.chargeLimit = rdText(p.chargeLimitFile);
     if (!p.chargeBehaviourFile.isEmpty()) s.chargeBehaviour = rdText(p.chargeBehaviourFile);
-    for (const QString &k : p.toggleKeys) s.toggles.append({k, rdText(p.ideapadDir + '/' + k) == QLatin1String("1")});
+    for (const QString &k : p.toggleKeys) {
+        const auto raw = pp::readText(p.ideapadDir + '/' + k);
+        std::optional<bool> on;
+        if (raw && (*raw == QLatin1String("0") || *raw == QLatin1String("1"))) on = *raw == QLatin1String("1");
+        s.toggles.append({k, on});
+    }
     for (const QString &key : p.fanKeys) {
         // Each attribute exactly once per poll: the old code read every fan's
         // input up to twice and its target three times (heuristic, max check,
@@ -2539,7 +3083,7 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
         bool okIn = false, okT = false;
         const int in = rdText(p.fanHwmon + QStringLiteral("/fan") + n + QStringLiteral("_input")).toInt(&okIn);
         const int tgt = rdText(p.fanHwmon + '/' + key).toInt(&okT);
-        s.fans.append({okIn ? in : -1, okT ? tgt : 0});
+        s.fans.append({okIn && in >= 0 ? in : -1, okT && tgt >= 0 ? tgt : -1});
     }
     if (!p.fullSpeedFile.isEmpty()) s.fullSpeedRaw = rdText(p.fullSpeedFile);
     if (!p.kbdLed.isEmpty()) { bool ok = false; const int v = rdText(p.kbdLed + QStringLiteral("/brightness")).toInt(&ok); s.kbdLevel = ok ? v : -1; }
@@ -2548,19 +3092,71 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
 
 void HomeTab::refreshDevice() {
     if (devicePending_ > 0 || !hasDeviceRows()) return;  // a write is in flight; its callback refreshes
+    ++deviceReadEpoch_; // a presentation read started earlier cannot overwrite this readback
     applyDevice(readDevice(devicePaths()));
+}
+
+void HomeTab::refreshDeviceAsync() {
+    if (sleeping_ || fanRecovery_ || devicePending_ > 0 || !hasDeviceRows()) return;
+    if (deviceReadBusy_) { deviceReadAgain_ = true; return; }
+    deviceReadBusy_ = true;
+    const auto paths = devicePaths();
+    const auto gen = deviceGen_, epoch = deviceReadEpoch_;
+    QPointer<HomeTab> self(this);
+    QThreadPool::globalInstance()->start([self, paths, gen, epoch] {
+        const auto snap = readDevice(paths);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, snap, gen, epoch] {
+            if (!self) return;
+            self->deviceReadBusy_ = false;
+            const bool again = std::exchange(self->deviceReadAgain_, false);
+            if (!self->sleeping_ && gen == self->deviceGen_ && epoch == self->deviceReadEpoch_ && self->devicePending_ == 0)
+                self->applyDevice(snap);
+            // A queued request comes only from an actual consumer/explicit action.
+            if (again && !self->sleeping_) self->refreshDeviceAsync();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// A label asks for a new page layout with every text unless its size is fixed. This gives it the room its number of
+// digits can need, so a changing speed neither moves its neighbours nor measures the page again.
+static void holdReading(QLabel *label, const QString &text) {
+    const QFontMetrics metrics = label->fontMetrics();
+    int width = 0;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+        QString widest = text;
+        for (QChar &c : widest) if (c.isDigit()) c = QLatin1Char(digit);
+        width = std::max(width, metrics.horizontalAdvance(widest));
+    }
+    label->setFixedSize(width + 1, metrics.height());
 }
 
 void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (devicePending_ > 0) return;  // a write started while the snapshot was taken: its callback refreshes
     if (snap.fans.size() != fans_.size() || snap.toggles.size() != toggles_.size()) return;  // rows rebuilt meanwhile
+    const auto now = sysinfo::presentationClock().count();
+    const auto offset = sysinfo::suspendOffsetNs();
+    if (snap.capturedAt >= 0 && (now < snap.capturedAt || now - snap.capturedAt >= 6000 ||
+        !sysinfo::sameAwakePeriod(snap.suspendOffset, offset))) {
+        fanInfoAt_ = -1;
+        // Stale observations may add a conservative guard, but must never
+        // remove one or certify Auto. Recheck on the next fresh transaction.
+        for (int i = 0; i < fans_.size(); ++i) {
+            const auto &f = fans_[i];
+            const int target = snap.fans[i].second;
+            if (target > 0 && (f.max <= 0 || target < f.max)) noteFanTarget(f.key, target);
+        }
+        return;
+    }
+    fanInfoGen_ = deviceGen_;
+    fanInfoAt_ = snap.capturedAt >= 0 ? snap.capturedAt : now;
+    fanInfoSuspend_ = snap.capturedAt >= 0 ? snap.suspendOffset : offset;
+    for (int i = 0; i < fans_.size(); ++i) fans_[i].knownTarget = snap.fans[i].second;
     if (charge_ && !charge_->view()->isVisible()) {
         const QString &raw = snap.charge;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
-        if (a >= 0 && b > a) {
-            QSignalBlocker blk(charge_);
-            if (const int i = charge_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) charge_->setCurrentIndex(i);
-        }
+        QSignalBlocker blk(charge_);
+        charge_->setPlaceholderText(tr("Unknown"));
+        charge_->setCurrentIndex(a >= 0 && b > a ? charge_->findData(raw.mid(a + 1, b - a - 1)) : -1);
     }
     // The charge limit and behaviour follow the hardware too: a refused write or a change made elsewhere
     // used to leave the requested value on screen.
@@ -2572,29 +3168,29 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (chargeBehaviour_ && !chargeBehaviour_->view()->isVisible()) {
         const QString &raw = snap.chargeBehaviour;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
-        if (a >= 0 && b > a) {
-            QSignalBlocker blk(chargeBehaviour_);
-            if (const int i = chargeBehaviour_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) chargeBehaviour_->setCurrentIndex(i);
-        }
+        QSignalBlocker blk(chargeBehaviour_);
+        chargeBehaviour_->setPlaceholderText(tr("Unknown"));
+        chargeBehaviour_->setCurrentIndex(a >= 0 && b > a ? chargeBehaviour_->findData(raw.mid(a + 1, b - a - 1)) : -1);
     }
-    if (kbdBl_ && snap.kbdLevel >= 0 && !kbdBl_->view()->isVisible()) {
+    if (kbdBl_ && !kbdBl_->view()->isVisible()) {
         QSignalBlocker blk(kbdBl_);
-        if (const int i = kbdBl_->findData(snap.kbdLevel); i >= 0) kbdBl_->setCurrentIndex(i);
+        kbdBl_->setPlaceholderText(tr("Unknown"));
+        kbdBl_->setCurrentIndex(snap.kbdLevel >= 0 ? kbdBl_->findData(snap.kbdLevel) : -1);
     }
     for (const auto &[key, on] : snap.toggles) {
         if (QCheckBox *c = toggles_.value(key)) {
             QSignalBlocker blk(c);
-            c->setChecked(on != (fnLockInverted_ && key == QLatin1String("fn_lock")));
+            showKnown(c, on ? std::optional<bool>(*on != (fnLockInverted_ && key == QLatin1String("fn_lock"))) : std::nullopt);
         }
     }
-    auto rpmOf = [&](int i) { return std::max(0, snap.fans[i].first); };
+    auto rpmOf = [&](int i) { return snap.fans[i].first; };
     auto targetOf = [&](int i) { return snap.fans[i].second; };
     // "Looks full" = every target 0 (= "auto"), every fan ≥ 92 % of its max.
     auto looksFull = [&] {
         bool looks = true;
         for (int i = 0; i < fans_.size(); ++i) {
             const FanRow &f = fans_[i];
-            looks &= targetOf(i) == 0 && f.max > 0 && f.max < 9999 && rpmOf(i) >= f.max * 92 / 100;
+            looks &= targetOf(i) == 0 && f.max > 0 && rpmOf(i) >= f.max * 92 / 100;
         }
         return looks;
     };
@@ -2602,51 +3198,94 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     // every target 0 (= "auto") yet every fan at ≥ 92 % of its max for two polls in a row.
     std::optional<bool> fs;
     if (fullSpeedWmae_) fs = wmaeFullSpeed_;
-    else if (snap.fullSpeedRaw && !snap.fullSpeedRaw->isEmpty())  // empty = read error: RPM heuristic
-        fs = fullSpeedPwm_ ? *snap.fullSpeedRaw == QLatin1String("0") : *snap.fullSpeedRaw == QLatin1String("1");
+    else if (snap.fullSpeedRaw) {
+        const auto &raw = *snap.fullSpeedRaw;
+        if (fullSpeedPwm_ && (raw == QLatin1String("0") || raw == QLatin1String("2")))
+            fs = raw == QLatin1String("0");
+        else if (!fullSpeedPwm_ && (raw == QLatin1String("0") || raw == QLatin1String("1")))
+            fs = raw == QLatin1String("1");
+    }
     bool suspect = false;
     if (fs) {
         fullSpeedOn_ = *fs;
         fullSpeedGuess_ = 0;
         // Cached WMAE state: re-read it when the fans disagree (Fn hotkey, Windows, another tool).
-        if (fullSpeedWmae_ && !fans_.isEmpty() && looksFull() != *fs) queryFullSpeed();
+        if (fullSpeedWmae_ && silentAccess()) queryFullSpeed();
     } else if (!fans_.isEmpty()) {
         const bool looks = looksFull();
-        fullSpeedGuess_ = looks ? fullSpeedGuess_ + 1 : 0;
+        fullSpeedGuess_ = looks ? std::min(fullSpeedGuess_ + 1, 2) : 0;
         if (!fanTouched_ && fullSpeedGuess_ >= 2) fullSpeedAtStart_ = true;
         if (!looks) fullSpeedAtStart_ = false;  // fans slowed down: whatever held them is gone
         suspect = fullSpeedAtStart_;
-        fullSpeedOn_ = suspect;
+        // RPM alone cannot prove the hardware Full Speed flag.
     }
-    if (fullSpeed_) { QSignalBlocker b(fullSpeed_); fullSpeed_->setChecked(fs.value_or(false)); }
+    if (fullSpeedWmae_ && !fs && silentAccess()) queryFullSpeed();
+    if (fullSpeed_) {
+        QSignalBlocker b(fullSpeed_);
+        showKnown(fullSpeed_, fs);
+    }
     // EC Full Speed only drives the fans in Custom; elsewhere targets still work.
     const bool ecFs = fs && *fs && currentProfile() == QStringLiteral("custom");
     if (fanWarn_) {
         if (suspect) {
-            fanWarn_->setText(tr("<span style='color:%1'>The fans run at maximum with no target set: the EC's Full Speed "
-                "mode is on (it survives reboots, e.g. switched on in Windows). This kernel has no interface to turn it off — "
-                "lenovo_wmi_other lacks pwm1_enable and legion_laptop is not loaded. Turn it off in Lenovo Vantage / Legion "
-                "Space, or load LenovoLegionLinux's legion_laptop module; an EC reset (power off, hold the power button "
-                "~30 s) also clears it.</span>").arg(theme::WARN));
+            fanWarn_->setText(tr("<span style='color:%1'>Fans are near maximum with Auto targets. EC Full Speed is possible, "
+                "but the firmware flag could not be verified; the normal thermal curve can produce the same readings.</span>").arg(theme::WARN));
         }
         fanWarn_->setVisible(suspect);
     }
 
-    for (int i = 0; i < fans_.size(); ++i) if (targetOf(i) >= 0) noteFanTarget(fans_[i].key, targetOf(i));
-    bool allMax = !fans_.isEmpty();
-    for (int i = 0; i < fans_.size(); ++i) allMax &= fans_[i].max > 0 && targetOf(i) >= fans_[i].max;
-    setMaxMode(allMax || ecFs, ecFs && !allMax);
+    bool allAuto = !fans_.isEmpty() || fullSpeed_ != nullptr;
+    bool allMax = !fans_.isEmpty(), targetsKnown = true;
+    for (int i = 0; i < fans_.size(); ++i) {
+        allAuto &= targetOf(i) == 0;
+        targetsKnown &= targetOf(i) >= 0;
+        allMax &= fans_[i].max > 0 && targetOf(i) >= fans_[i].max;
+    }
+    for (int i = 0; i < fans_.size(); ++i) {
+        // A zero target can retain the last speed until ALL targets are zero.
+        // Never disarm an existing guard on an unreadable or mixed-Auto snapshot.
+        if (targetOf(i) > 0 || allAuto) noteFanTarget(fans_[i].key, targetOf(i));
+    }
+    const bool fullSpeedVerifiedOff = (!fullSpeedWmae_ && fullSpeedFile_.isEmpty()) || (fs && !*fs);
+    // The guard leaves a Full Speed that is on alone: the fans run at their maximum, and it steps in because of heat.
+    const bool fullSpeedKept = fanRecoveryKeepsFullSpeed_ && fs && *fs;
+    if (fanRecovery_ && allAuto && (fullSpeedVerifiedOff || fullSpeedKept)) {
+        fanRecovery_ = false;
+        fanRecoveryAttempts_ = 0;
+        fanGuardMisses_ = 0;
+        if (fanGuard_ && lowManualFans_.isEmpty()) fanGuard_->stop();
+        const QString msg = fullSpeedKept ? tr("All fan targets verified as Auto; EC Full Speed stays on.")
+            : fs ? tr("All fans back to Auto — verified by firmware read-back.")
+            : tr("All fan targets verified as Auto; EC Full Speed flag is not available.");
+        showStatus(msg, 10000);
+        guardGpuTemperature();
+        // Answers an earlier warning. An Auto the user just asked for needs no notification.
+        if (std::exchange(fanRecoveryAlerted_, false)) Q_EMIT alert(tr("Fan Auto targets verified"), msg);
+    }
+    setMaxMode((targetsKnown && allMax) || ecFs, ecFs && !allMax);
+    if (fanRecovery_ && fanWarn_) {
+        fanWarn_->setText(tr("Auto recovery is unverified. Fixed fan speed requests remain blocked."));
+        fanWarn_->show();
+    }
 
     for (int i = 0; i < fans_.size(); ++i) {
         const FanRow &f = fans_[i];
-        const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QString()) + QStringLiteral(" RPM");
+        const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QStringLiteral("—")) + QStringLiteral(" RPM");
+        if (f.rotor) holdReading(f.rpm, QStringLiteral("00000 RPM"));  // each time: the font can change under a speed that does not
         if (f.rpm->text() != rpmText) f.rpm->setText(rpmText);
-        if (f.bar) f.bar->setValue(std::clamp(snap.fans[i].first, 0, f.max));
+        if (f.rotor && f.max > 0 && snap.fans[i].first >= 0) f.rotor->setShare(std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0));
         const int target = targetOf(i);
+        if (target < 0 && !ecFs) {
+            showKnown(f.autoBox, std::nullopt);
+            f.maxBox->setChecked(false);
+            f.target->setEnabled(false);
+            f.set->setEnabled(false);
+            continue;
+        }
+        if (f.autoBox->checkState() == Qt::PartiallyChecked) showKnown(f.autoBox, false);
         if (maxMode_) { f.maxBox->setChecked(true); f.autoBox->setChecked(false); continue; }
-        // Force the Max display only for a real (read) Full Speed, or an inferred one
-        // the user has not overridden yet; after a click the user's choice is shown.
-        if (!f.target->hasFocus() && (ecFs || (suspect && !fanTouched_))) {
+        // Only a verified firmware flag can force the Max display.
+        if (!f.target->hasFocus() && ecFs) {
             // target 0 would otherwise be shown as "Auto" while the EC holds the fans at max.
             f.maxBox->setChecked(true);
             f.autoBox->setChecked(false);
@@ -2660,14 +3299,14 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
         if (!f.target->hasFocus()) {
             // Auto only reflects the hardware while the user is not mid-edit
             // (unticked Auto + empty box = about to type a value).
-            f.maxBox->setChecked(target > 0 && target >= f.max);
+            f.maxBox->setChecked(f.max > 0 && target >= f.max);
             if (target > 0) {
                 f.autoBox->setChecked(false);
                 f.target->setText(QString::number(target));
             } else if (f.autoBox->isChecked() || f.target->text().isEmpty() || f.target->isEnabled() == false) {
                 f.autoBox->setChecked(true);
             }
-            const bool locked = !unlock::Manager::instance().unlocked() || f.autoBox->isChecked() || f.maxBox->isChecked();
+            const bool locked = fanRecovery_ || f.max <= 0 || !unlock::Manager::instance().unlocked() || f.autoBox->isChecked() || f.maxBox->isChecked();
             f.target->setEnabled(!locked);
             f.set->setEnabled(!locked);
         }
@@ -2680,7 +3319,7 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
     maxModeEcFullSpeed_ = ecFullSpeed;
     refreshFanLock();
     auto *disable = ecFullSpeed ? fullSpeedOffBtn_ : maxBannerBtn_;
-    fanActions_->setCurrentWidget(on ? disable : maxAllBtn_);
+    fanActions_->setCurrentWidget(fanRecovery_ ? fanRetryBtn_ : on ? disable : maxAllBtn_);
     QString message;
     if (on) {
         message = ecFullSpeed
@@ -2693,19 +3332,20 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
         maxBannerText_->setAccessibleName(QTextDocumentFragment::fromHtml(message).toPlainText());
         if (on) disable->setAccessibleDescription(maxBannerText_->accessibleName());
     }
-    if (fullSpeed_) fullSpeed_->setEnabled(!on || ecFullSpeed);
+    if (fullSpeed_) fullSpeed_->setEnabled(!fanRecovery_ && (!on || ecFullSpeed));
 }
 
 void HomeTab::refreshFanLock() {
     const bool unlocked = unlock::Manager::instance().unlocked();
+    if (fanRetryBtn_) fanRetryBtn_->setEnabled(devicePending_ == 0);
     if (maxBannerBtn_) maxBannerBtn_->setEnabled(unlocked);
     if (fullSpeedOffBtn_) fullSpeedOffBtn_->setEnabled(unlocked || maxModeEcFullSpeed_);
-    if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked);
-    const bool editable = unlocked && !maxMode_;
+    if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked && !fanRecovery_ && std::all_of(fans_.cbegin(), fans_.cend(), [](const FanRow &f) { return f.max > 0; }));
+    const bool editable = unlocked && !maxMode_ && !fanRecovery_;
     for (const FanRow &f : std::as_const(fans_)) {
         f.autoBox->setEnabled(editable);
-        f.maxBox->setEnabled(editable);
-        const bool manual = editable && !f.autoBox->isChecked() && !f.maxBox->isChecked();
+        f.maxBox->setEnabled(editable && f.max > 0);
+        const bool manual = editable && f.max > 0 && f.autoBox->checkState() == Qt::Unchecked && !f.maxBox->isChecked();
         f.target->setEnabled(manual);
         f.set->setEnabled(manual);
     }
@@ -2714,45 +3354,56 @@ void HomeTab::refreshFanLock() {
 // Not behind the unlock PIN: the helper takes Auto from a locked window too (needs_unlock), and the tray and the
 // emergency safe mode ask for it while the window is hidden, which locks it.
 void HomeTab::exitMaxMode() {
-    clearFullSpeed();
-    // All targets to 0 together: the only state in which the EC takes the fans back.
-    for (const FanRow &f : std::as_const(fans_)) {
-        f.maxBox->setChecked(false);
-        f.autoBox->setChecked(true);
-        setDevice(f.key, "0");
-    }
-    setMaxMode(false, false);
-    showStatus(tr("All fans back to Auto — the EC curve takes over as they spin down."), 6000);
+    if (fanRecovery_ && devicePending_ > 0) return;
+    fanRecoveryAttempts_ = 0;
+    fanRecoveryKeepsFullSpeed_ = false;
+    requestFanRecovery();
 }
 
-QList<HomeTab::FanInfo> HomeTab::fanInfo() const {
+QList<HomeTab::FanInfo> HomeTab::fanInfo(bool cached) const {
     QList<FanInfo> out;
+    const auto age = sysinfo::presentationClock().count() - fanInfoAt_;
+    const bool fresh = fanInfoGen_ == deviceGen_ && age >= 0 && age < 6000 &&
+        sysinfo::sameAwakePeriod(fanInfoSuspend_, sysinfo::suspendOffsetNs());
     for (const FanRow &f : fans_) {
         const QString n = f.key.mid(3, f.key.indexOf('_') - 3);
-        out.append({f.key, tr("Fan %1").arg(n), rdText(fanHwmon_ + "/fan" + n + "_min").toInt(), f.max,
-                    rdText(fanHwmon_ + '/' + f.key).toInt()});
+        int target = fresh ? f.knownTarget : -1;
+        if (!cached || !fresh) {
+            bool ok = false;
+            const int raw = rdText(fanHwmon_ + '/' + f.key).toInt(&ok);
+            target = ok && raw >= 0 ? raw : -1;
+        }
+        out.append({f.key, tr("Fan %1").arg(n), f.min, f.max, target});
     }
     return out;
 }
 
 bool HomeTab::setAllFansMax() {
-    if (!unlock::Manager::instance().unlocked() || fans_.isEmpty()) return false;
+    if (!unlock::Manager::instance().unlocked() || fanRecovery_ || fans_.isEmpty()
+        || std::any_of(fans_.cbegin(), fans_.cend(), [](const FanRow &f) { return f.max <= 0; })) return false;
     for (const FanRow &f : std::as_const(fans_)) setDevice(f.key, QString::number(f.max));
-    setMaxMode(true, false);
     return true;
 }
 
 void HomeTab::setFanTarget(const QString &key, int rpm) {
     if (rpm <= 0) { setFanAuto(key); return; }
-    clearFullSpeed();  // EC Full Speed would ignore the target
+    if (fanRecovery_) { showStatus(tr("Fan recovery is not yet verified; manual request blocked."), 8000); return; }
     for (const FanRow &f : std::as_const(fans_))
-        if (f.key == key) { setDevice(key, QString::number(std::min(rpm, f.max))); return; }
+        if (f.key == key) {
+            if (f.max > 0) { clearFullSpeed(); setDevice(key, QString::number(std::min(rpm, f.max))); }
+            else showStatus(tr("Fan maximum unavailable; fixed speed not requested."), 8000);
+            return;
+        }
 }
 
 void HomeTab::setFanAuto(const QString &key) {
     QStringList manual;
-    for (const FanRow &f : std::as_const(fans_))
-        if (f.key != key && rdText(fanHwmon_ + '/' + f.key).toInt() > 0) manual << f.key;
+    for (const FanRow &f : std::as_const(fans_)) {
+        if (f.key == key) continue;
+        bool ok = false;
+        const int target = rdText(fanHwmon_ + '/' + f.key).toInt(&ok);
+        if (!ok || target != 0) manual << f.key;
+    }
     int choice = manual.isEmpty() ? 2 : autoAllChoice_;
     if (choice == 0) {
         QMessageBox mb(QMessageBox::Question, tr("Fan to Auto"),
@@ -2769,34 +3420,28 @@ void HomeTab::setFanAuto(const QString &key) {
         mb.exec();
         choice = mb.clickedButton() == all ? 1 : mb.clickedButton() == one ? 2 : 0;
         if (choice && remember->isChecked()) autoAllChoice_ = choice;
-        if (!choice) { refreshDevice(); return; }  // cancelled: show the real state again
+        if (!choice) { refreshDeviceAsync(); return; }  // cancelled: show the real state again
     }
+    if (choice == 1 || manual.isEmpty()) { exitMaxMode(); return; }
     clearFullSpeed();
-    if (choice == 1) {
-        for (const FanRow &f : std::as_const(fans_)) {
-            f.autoBox->setChecked(true);
-            f.maxBox->setChecked(false);
-            f.target->setEnabled(false);
-            f.set->setEnabled(false);
-            setDevice(f.key, "0");
-        }
-        return;
-    }
     setDevice(key, "0");
     if (!manual.isEmpty())
-        showStatus(tr("Fan set to Auto, but it keeps its last speed until every fan is on Auto (EC behaviour)."), 8000);
+        showStatus(tr("Auto requested; the fan may keep its last speed until every fan is on Auto (EC behaviour)."), 8000);
 }
 
 void HomeTab::queryFullSpeed() {
     if (!fullSpeedWmae_ || fsQueryPending_ || devicePending_ > 0) return;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 now = monoMs();
     if (now < nextFsQueryAt_) return;
-    nextFsQueryAt_ = now + 6000;  // fans take a few seconds to ramp either way
+    nextFsQueryAt_ = now + (wmaeFullSpeed_ ? 30000 : 6000); // low-rate verified state refresh, faster retry if unknown
     fsQueryPending_ = true;
-    privileged::run(helperPath(), QJsonObject{{"fan_fullspeed", "get"}}, this, [this](const privileged::Result &r) {
+    const quint64 gen = deviceGen_;
+    privileged::run(helperPath(), QJsonObject{{"fan_fullspeed", "get"}}, this, [this, gen](const privileged::Result &r) {
         fsQueryPending_ = false;
-        if (!r.ok()) return;
-        const bool on = r.json.value("on").toBool();
+        if (gen != deviceGen_ || devicePending_ > 0) return;
+        const std::optional<bool> on = r.ok() && r.json.value("on").isBool()
+            ? std::optional<bool>(r.json.value("on").toBool()) : std::nullopt;
+        if (!on) nextFsQueryAt_ = monoMs() + 6000;  // was scheduled for a state that was still known
         if (wmaeFullSpeed_ != on) { wmaeFullSpeed_ = on; refreshDevice(); }
     });
 }
@@ -2812,8 +3457,20 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         showStatus(privileged::coSearchUnavailable(), 5000);
         return;
     }
-    if (key.startsWith(QLatin1String("fan"))) fanTouched_ = true;  // also for queued writes
-    noteFanTarget(key, value.toInt());  // armed by the request; the next device read corrects it
+    if (key.startsWith(QLatin1String("fan"))) {
+        if (fanRecovery_ && value != QLatin1String("0")) {
+            showStatus(tr("Fan recovery is not yet verified; manual request blocked."), 8000);
+            return;
+        }
+        fanTouched_ = true;
+        const int rpm = value.toInt();
+        // Arm conservatively for a low target request; disarm only on read-back.
+        const auto row = std::find_if(fans_.cbegin(), fans_.cend(), [&](const FanRow &f) { return f.key == key; });
+        if (row != fans_.cend()) {
+            if (rpm > 0 && row->max <= 0) { showStatus(tr("Fan maximum unavailable."), 8000); return; }
+            if (rpm > 0 && rpm < row->max) noteFanTarget(key, rpm);
+        }
+    }
     // One pkexec at a time: rapid clicks would otherwise stack polkit dialogs
     // and race on the same sysfs file. Later clicks on a key replace earlier ones.
     if (devicePending_ > 0) {
@@ -2822,6 +3479,7 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         return;
     }
     ++devicePending_;
+    if (fanRetryBtn_) fanRetryBtn_->setEnabled(false);
     operations::notifyChanged();
     ++deviceGen_;
     const QJsonObject req{{"device", key}, {"value", value}};
@@ -2829,8 +3487,12 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         --devicePending_;
         operations::notifyChanged();
         ++deviceGen_;
-        if (key == QLatin1String("fan_fullspeed") && fullSpeedWmae_ && r.ok())
-            wmaeFullSpeed_ = r.json.value("effective").toString() == QLatin1String("1");
+        if (fanRetryBtn_) fanRetryBtn_->setEnabled(devicePending_ == 0);
+        if (key == QLatin1String("fan_fullspeed") && fullSpeedWmae_) {
+            const QString eff = r.json.value("effective").toString();
+            if (r.ok() && (eff == QLatin1String("0") || eff == QLatin1String("1"))) wmaeFullSpeed_ = eff == QLatin1String("1");
+            else wmaeFullSpeed_.reset();
+        }
         if (r.ok()) {
             const QString eff = r.json.value("effective").toString();
             // charge_types reads back as "Standard [Fast] Long_Life": the bracketed word is what the firmware
@@ -2838,10 +3500,11 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             // used to look like a success and then silently snap back.
             const int a = eff.indexOf('['), b = eff.indexOf(']');
             const bool bracketed = key == QLatin1String("charge_type") || key == QLatin1String("charge_behaviour");
-            QString got = (bracketed && a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : value;
+            QString got = bracketed ? ((a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : QString()) : eff;
             // The limit reads back as a number: a firmware that rounds or refuses it shows here, not as success.
             if (key == QLatin1String("charge_end_threshold") && !eff.trimmed().isEmpty()) got = eff.trimmed();
-            if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
+            if (got.isEmpty()) showStatus(tr("%1: requested %2; effective state is unknown").arg(key, value), 10000);
+            else if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
             else showStatus(QStringLiteral("%1 → %2").arg(key, eff));
         }
         else showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000);
@@ -2850,13 +3513,20 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             setDevice(next.first, next.second);
             return;
         }
-        refreshDevice();  // shows what the hardware actually holds, success or not
+        if (key.startsWith(QLatin1String("fan")) || fanRecovery_) refreshDevice(); // safety readback
+        else refreshDeviceAsync();
+        if (fanRecovery_) {
+            const auto msg = tr("Fan Auto recovery is not verified. Check fan targets; manual writes remain blocked.");
+            showStatus(msg, 0);
+            fanRecoveryAlerted_ = true;
+            Q_EMIT alert(tr("Fan recovery unverified"), msg);
+        }
     });
 }
 
 void HomeTab::noteFanTarget(const QString &key, int rpm) {
     const auto row = std::find_if(fans_.cbegin(), fans_.cend(), [&](const FanRow &f) { return f.key == key; });
-    if (row == fans_.cend()) return;  // not a fan target (or rows not built yet)
+    if (row == fans_.cend() || rpm < 0) return;  // missing data never clears the guard
     if (rpm > 0 && (row->max <= 0 || rpm < row->max)) lowManualFans_.insert(key);
     else lowManualFans_.remove(key);
     if (!fanGuard_) {
@@ -2864,7 +3534,7 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
         fanGuard_->setInterval(FAN_GUARD_POLL_MS);
         connect(fanGuard_, &QTimer::timeout, this, &HomeTab::checkFanGuard);
     }
-    if (lowManualFans_.isEmpty()) fanGuard_->stop();
+    if (lowManualFans_.isEmpty() && !fanRecovery_) { fanGuard_->stop(); fanGuardMisses_ = 0; }
     else if (!fanGuard_->isActive()) fanGuard_->start();
     guardGpuTemperature();
 }
@@ -2878,26 +3548,78 @@ bool HomeTab::fanGuardBlind(bool readable) {
 }
 
 void HomeTab::checkFanGuard() {
+    if (fanRecovery_) {
+        // Never stack recovery requests or repeatedly prompt for authentication.
+        if (devicePending_ == 0) {
+            // A later read can confirm recovery without another privileged write.
+            refreshDevice();
+            if (fanRecovery_ && silentAccess() && fanRecoveryAttempts_ < 3)
+                requestFanRecovery();
+        }
+        return;
+    }
     if (lowManualFans_.isEmpty()) { fanGuard_->stop(); return; }
+    guardGpuTemperature();
     const auto cpuTemp = sysinfo::cpuTempC();
     const double cpu = cpuTemp.value_or(0);
-    const int gpu = ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 ? ecGpuTemp_ : 0;  // fresh EC reading only
-    const double hottest = std::max(cpu, double(gpu));
-    const bool blind = fanGuardBlind(cpuTemp.has_value() || gpu > 0);
-    if (hottest < FAN_GUARD_C && !blind) return;
-    // All targets to 0 together: the only state in which the EC takes the fans back.
-    for (const FanRow &f : std::as_const(fans_)) {
-        f.autoBox->setChecked(true);
-        f.maxBox->setChecked(false);
-        f.target->setEnabled(false);
-        f.set->setEnabled(false);
-        setDevice(f.key, "0");
+    probeDgpu();
+    // A device absent at startup can be restored later. Keep this passive
+    // discovery local to the guard; the dashboard's card lifetime is separate.
+    QString runtimePath = dgpuRuntimeStatus_;
+    if (runtimePath.isEmpty() || !QFileInfo::exists(QDir::cleanPath(QFileInfo(runtimePath).absolutePath() + QStringLiteral("/..")))) {
+        const auto pci = nvidiaPciDir();
+        runtimePath = pci.isEmpty() ? QString() : pci + QStringLiteral("/power/runtime_status");
     }
-    const QString msg = blind ? tr("No temperature could be read with a fixed fan speed set: all fans are back on Auto (the EC curve).")
-        : tr("%1 reached %2 °C with a fixed fan speed set: all fans are back on Auto (the EC curve).")
-        .arg(gpu > cpu ? QStringLiteral("GPU") : QStringLiteral("CPU")).arg(hottest, 0, 'f', 0);
-    showStatus(msg, 10000);
-    Q_EMIT alert(tr("Fans back to Auto"), msg);
+    const auto runtime = runtimePath.isEmpty() ? std::optional<QString>{} : pp::readText(runtimePath);
+    const bool gpuAbsent = runtimePath.isEmpty();
+    const bool gpuRequired = !gpuAbsent && (!runtime || *runtime != QLatin1String("suspended"));
+    const bool gpuFresh = runtimePath == dgpuRuntimeStatus_ && runtime && *runtime == QLatin1String("active") && ecGpuTemp_ > 0 && ecFresh();
+    const int gpu = gpuFresh ? ecGpuTemp_ : 0;
+    const bool blind = fanGuardBlind(cpuTemp.has_value() && (!gpuRequired || gpuFresh));
+    const auto limit = [&](const char *key) {
+        const int value = fwLimits_.value(QString::fromLatin1(key));
+        return value > 0 && monoMs() - fwLimitsAt_ < 15000 ? std::min(FAN_GUARD_C, double(value)) : FAN_GUARD_C;
+    };
+    const bool cpuHot = cpuTemp && cpu >= limit("cpu_temp");
+    const bool gpuHot = gpuFresh && gpu >= limit("gpu_temp");
+    if (!cpuHot && !gpuHot && !blind) return;
+    const QString msg = blind ? tr("A required temperature is unavailable with a fixed fan speed; requesting Auto recovery.")
+        : tr("%1 reached %2 °C with a fixed fan speed; requesting Auto recovery.")
+            .arg(gpuHot && (!cpuHot || gpu > cpu) ? QStringLiteral("GPU") : QStringLiteral("CPU"))
+            .arg(gpuHot && (!cpuHot || gpu > cpu) ? double(gpu) : cpu, 0, 'f', 0);
+    fanRecoveryAlerted_ = true;
+    Q_EMIT alert(tr("Fan recovery requested"), msg);
+    // Full Speed drives the fans in the Custom profile only.
+    fanRecoveryKeepsFullSpeed_ = (fullSpeedWmae_ ? wmaeFullSpeed_.value_or(false) : fullSpeedOn_)
+        && currentProfile() == QStringLiteral("custom");
+    requestFanRecovery();
+}
+
+void HomeTab::requestFanRecovery() {
+    if (fans_.isEmpty() && !fullSpeedWmae_ && fullSpeedFile_.isEmpty()) return;
+    fanRecovery_ = true;
+    ++fanRecoveryAttempts_;
+    refreshFanLock();
+    if (fanActions_ && fanRetryBtn_) fanActions_->setCurrentWidget(fanRetryBtn_);
+    // Drop queued fan writes; the in-flight command cannot be cancelled safely,
+    // so follow it immediately with the recovery batch, ahead of unrelated writes.
+    QList<QPair<QString, QString>> recovery;
+    if (!fanRecoveryKeepsFullSpeed_ && (fullSpeedWmae_ || !fullSpeedFile_.isEmpty())) recovery.append({QStringLiteral("fan_fullspeed"), QStringLiteral("0")});
+    for (const FanRow &f : std::as_const(fans_)) recovery.append({f.key, QStringLiteral("0")});
+    for (const auto &q : std::as_const(deviceQueue_))
+        if (!q.first.startsWith(QLatin1String("fan"))) recovery.append(q);
+    deviceQueue_ = std::move(recovery);
+    if (!fanGuard_) {
+        fanGuard_ = new QTimer(this);
+        fanGuard_->setInterval(FAN_GUARD_POLL_MS);
+        connect(fanGuard_, &QTimer::timeout, this, &HomeTab::checkFanGuard);
+    }
+    if (!fanGuard_->isActive()) fanGuard_->start();
+    showStatus(tr("Requesting all fans to Auto; waiting for firmware verification."), 0);
+    if (devicePending_ == 0 && !deviceQueue_.isEmpty()) {
+        const auto next = deviceQueue_.takeFirst();
+        setDevice(next.first, next.second);
+    }
 }
 
 // ── Profile buttons ─────────────────────────────────────────────────────────
@@ -2905,11 +3627,13 @@ void HomeTab::checkFanGuard() {
 void HomeTab::showStatus(const QString &msg, int timeoutMs) {
     status_->setText(msg);
     status_->setToolTip(msg);
-    if (timeoutMs) statusTimer_->start(timeoutMs);
+    if (statusTimer_) { statusTimer_->stop(); if (timeoutMs > 0) statusTimer_->start(timeoutMs); }
 }
 
 void HomeTab::updateDescription(const std::optional<QString> &p) {
     if (description_) description_->setText(p ? profileDescription(*p) : QString());
+    if (medal_) medal_->setProfile(p.value_or(QString()));
+    if (medalName_) medalName_->setText(p ? profileLabel(*p) : QStringLiteral("—"));
 }
 
 void HomeTab::rebuild() {
@@ -2917,6 +3641,8 @@ void HomeTab::rebuild() {
     buttons_.clear();
     description_ = nullptr;
     limiter_ = nullptr;
+    medal_ = nullptr;
+    medalName_ = nullptr;
     for (int row = 0; row < grid_->rowCount(); ++row) grid_->setRowStretch(row, 0);
     for (int column = 0; column < grid_->columnCount(); ++column) grid_->setColumnStretch(column, 0);
     while (QLayoutItem *it = grid_->takeAt(0)) {
@@ -2934,6 +3660,10 @@ void HomeTab::rebuild() {
     const QStringList profiles = pp::offeredProfiles(handler_);
     const auto current = pp::currentProfile(handler_);
     int i = 0;
+    const bool studio = theme::experimentalEnabled();
+    // Experimental: medallion, name and words in the middle, the keys as one row of round ones along the foot.
+    // Alone on its row the card keeps the keys and the words only.
+    const int keyRow = studio && !profilesAcross_ ? 4 : 0;
     for (const QString &name : profiles) {
         auto *b = profileButton(profileLabel(name), name);
         b->setProperty("profile", name);
@@ -2942,16 +3672,25 @@ void HomeTab::rebuild() {
         b->setEnabled(!applying_ && !privileged::coSearchActive());
         group_->addButton(b);
         buttons_.insert(name, b);
-        if (profilesAcross_) {
+        if (profilesAcross_ || studio) {
             grid_->setColumnStretch(i, 1);
-            grid_->addWidget(b, 0, i++);
+            grid_->addWidget(b, keyRow, i++);
             continue;
         }
         grid_->setRowStretch(i, 1);
         grid_->addWidget(b, i++, 0);
     }
-    const int span = profilesAcross_ ? std::max(1, i) : 1;
-    if (profilesAcross_) i = 1;
+    const int span = profilesAcross_ || studio ? std::max(1, i) : 1;
+    if (keyRow) {
+        medal_ = new homeparts::PowerMedal;
+        grid_->addWidget(medal_, 0, 0, 1, span);
+        grid_->setRowStretch(0, 1);
+        medalName_ = new QLabel;
+        medalName_->setProperty("role", "hero");
+        medalName_->setAlignment(Qt::AlignCenter);
+        grid_->addWidget(medalName_, 1, 0, 1, span);
+        i = 2;
+    } else if (profilesAcross_) i = 1;
     else grid_->setColumnStretch(0, 1);
     description_ = muted(QString());
     grid_->addWidget(description_, i, 0, 1, span);
@@ -2963,7 +3702,8 @@ void HomeTab::rebuild() {
                             "and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values."));
     limiter_->setVisible(!limiterText_.isEmpty());
     grid_->addWidget(limiter_, i + 1, 0, 1, span);
-    if (!theme::experimentalEnabled()) grid_->setRowStretch(i + 2, 1);
+    if (studio) for (QLabel *l : {description_, limiter_}) l->setAlignment(Qt::AlignCenter);
+    if (!studio) grid_->setRowStretch(i + 2, 1);
     updateDescription(current);
     if (!current) showStatus(tr("Could not read the current power profile."));
 }
@@ -2971,9 +3711,15 @@ void HomeTab::rebuild() {
 void HomeTab::refreshSelection() {
     if (applying_) return;  // don't move the checkmark under a pending polkit dialog
     const auto current = pp::currentProfile(handler_);
-    if (!current) return;
+    if (!current) {
+        group_->setExclusive(false);
+        for (auto *b : std::as_const(buttons_)) b->setChecked(false);
+        group_->setExclusive(true);
+        updateDescription(std::nullopt);
+        return;
+    }
     if (QPushButton *b = buttons_.value(*current)) {
-        if (!b->isChecked()) { b->setChecked(true); updateDescription(current); if (!fans_.isEmpty()) refreshDevice(); }
+        if (!b->isChecked()) { b->setChecked(true); updateDescription(current); if (!fans_.isEmpty()) refreshDeviceAsync(); }
     } else {
         rebuild();  // a hidden mode became active (hotkey) — give it a button
     }
@@ -3008,32 +3754,26 @@ void HomeTab::applyProfile(const QString &profile) {
             rebuild();
             return;
         }
-        // The helper only names a profile it read back; "effective": null means the write went through
-        // but the hardware state is unknown. Never substitute the requested name for it.
-        QString effective = r.json.value("effective").toString();
-        if (effective.isEmpty() || !r.json.value("verified").toBool(true)) {
-            const auto cur = pp::currentProfile(handler_);
-            if (!cur || cur->isEmpty()) {
-                showStatus(tr("Requested %1, but the active profile could not be read back — state unknown.").arg(profileLabel(profile)));
-                rebuild();
-                return;
-            }
-            effective = *cur;
+        // The final observation, not the requested value or the earlier helper
+        // read-back, owns the displayed profile and the firmware readiness signal.
+        const auto readBack = pp::currentProfile(handler_);
+        if (!readBack || readBack->isEmpty()) {
+            group_->setExclusive(false);
+            for (auto *b : std::as_const(buttons_)) b->setChecked(false);
+            group_->setExclusive(true);
+            updateDescription(std::nullopt);
+            showStatus(tr("Requested %1, but the final profile read-back is unknown.").arg(profileLabel(profile)), 8000);
+            return;
         }
-        if (effective != profile) {
-            showStatus(tr("Requested %1, but the firmware settled on %2.").arg(profileLabel(profile), profileLabel(effective)));
-            rebuild();
-        } else {
-            // Takes effect now: confirm by reading the profile back instead of trusting the helper's reply.
-            const auto readBack = pp::currentProfile(handler_);
-            if (readBack && *readBack == effective)
-                showStatus(tr("Power profile set to %1 — in effect now (read back).").arg(profileLabel(effective)));
-            else
-                showStatus(tr("Power profile set to %1, but the read-back shows %2.")
-                               .arg(profileLabel(effective), readBack ? profileLabel(*readBack) : tr("nothing readable")));
-            if (QPushButton *b = buttons_.value(effective)) b->setChecked(true);
+        const QString effective = *readBack;
+        if (QPushButton *b = buttons_.value(effective)) {
+            b->setChecked(true);
             updateDescription(effective);
-        }
+        } else rebuild();
+        if (effective != profile)
+            showStatus(tr("Requested %1, but the firmware settled on %2.").arg(profileLabel(profile), profileLabel(effective)));
+        else
+            showStatus(tr("Power profile set to %1 — in effect now (read back).").arg(profileLabel(effective)));
         if (previous != effective) Q_EMIT profileChanged(effective);
     }, 60000);
 }
@@ -3050,21 +3790,27 @@ void HomeTab::showEvent(QShowEvent *e) {
 #endif
     if (!liveContext_) liveContext_ = std::make_shared<QObject>();
     startLive();
+    updateCameraDemand();
 #ifndef CENTURION_HOME_TEST
     refreshGuard();
-    if (gpuMode_ && !gpuModeRead_) { gpuModeRead_ = true; readGpuMode(); }
+    if (gpuMode_ && !gpuModeRead_ && !gpuMode_->property("writePending").toBool()) readGpuMode();
 #endif
 }
 
 void HomeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     live_->stop();
-    liveContext_.reset();
+    deviceReadAgain_ = false;
+    // Only a window of its own keeps the session: a chart on this page goes with it.
+    const bool monitor = monitorVisible() && temperaturePlot_->window() != window();
+    if (!monitor) liveContext_.reset();
+    updateCameraDemand();
+    QTimer::singleShot(0, this, &HomeTab::updateCameraDemand);
     limiterText_.clear();
     if (limiter_) limiter_->hide();
     // Queued telemetry is cancelled immediately. Keep the device worker slot
     // occupied until completion so rapid tab changes cannot stack EC reads.
-    if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
+    if (!monitor && livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
     if (!keepEcStream()) stopEcStream();
 }
 
@@ -3074,8 +3820,9 @@ void HomeTab::guardGpuTemperature() {
     if (onscreen::visible(this)) return;  // Home runs the stream itself
     if (!keepEcStream()) { stopEcStream(); return; }
     probeDgpu();
+    checkEcStream();
     // Unattended: never a password prompt.
-    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && !ecFailed_ && smart::silentHelperAccess()) startEcStream();
+    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && silentAccess()) startEcStream();
 #endif
 }
 
@@ -3085,18 +3832,26 @@ void HomeTab::startLive() {
 #ifndef CENTURION_HOME_TEST
     // refreshLive() probed the dGPU; the EC stream only makes sense next to one.
     // …or next to the Lenovo capability interface (EC fan speeds, charger check).
-    if ((!dgpuRuntimeStatus_.isEmpty() || wmiHas("DC2A8805-3A8C-41BA-A6F7-092E0089CD3B")) && !ecStream_ && !ecFailed_) startEcStream();
+    if ((!dgpuRuntimeStatus_.isEmpty() || wmiHas("DC2A8805-3A8C-41BA-A6F7-092E0089CD3B")) && !ecStream_) startEcStream(true);
 #endif
 }
 
 // Nobody looks at Home, but something else still reads the stream: the quick panel's GPU temperature, or the
 // fan guard, which watches the GPU temperature while a fixed fan speed below the maximum is set.
 bool HomeTab::keepEcStream() const {
-    return (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty();
+    return monitorVisible() || (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty() || fanRecovery_;
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {
-    if (!eng || !pauseBanner_) return;
+    if (!eng) return;
+    connect(eng, &SceneEngine::powerSourceChanged, this, [this](bool) {
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+        limiterText_.clear();
+        if (limiter_) limiter_->hide();
+    });
+    if (!pauseBanner_) return;
     pauseBanner_->setVisible(eng->paused());
     connect(eng, &SceneEngine::pausedChanged, pauseBanner_, &QWidget::setVisible);
     connect(resumeScenes_, &QPushButton::clicked, this, [this, eng] {
@@ -3120,20 +3875,32 @@ void HomeTab::refreshGuard() {
 static QString modeLabel(const QString &m) { return m == QLatin1String("dgpu") ? HomeTab::tr("dGPU only") : HomeTab::tr("hybrid"); }
 
 void HomeTab::readGpuMode() {
+    if (!gpuMode_ || gpuMode_->property("writePending").toBool()) return;
+    gpuModeRead_ = true;
+    const auto gen = ++gpuModeReadGen_;
+    gpuMode_->setProperty("modeAvailable", false);
+    gpuMode_->setEnabled(false);
     privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "gpu_mode"}}, this,
-                    [this](const privileged::Result &r) {
+                    [this, gen](const privileged::Result &r) {
+        if (gen != gpuModeReadGen_ || gpuMode_->property("writePending").toBool()) return;
+        if (muxWriting_) { muxWriting_ = false; operations::notifyChanged(); }
         const QJsonObject j = r.json;
-        if (!r.ok() || !j.value("supported").toBool()) {
-            gpuMode_->setToolTip((r.ok() ? tr("Not supported by this firmware.") : r.message()) + "\n\n" + gpuMode_->toolTip());
+        const QString active = j.value("active").toString(), next = j.value("next_boot").toString();
+        const bool pending = j.value("reboot_pending").toBool();
+        if (!r.ok() || !j.value("supported").toBool() || gpuMode_->findData(active) < 0 || gpuMode_->findData(next) < 0) {
+            const QSignalBlocker b(gpuMode_);
+            gpuMode_->setCurrentIndex(-1);
+            gpuMode_->setPlaceholderText(tr("GPU mode unavailable"));
+            gpuMode_->setToolTip(r.ok() ? tr("GPU mode not supported or not readable.") : r.message());
+            theme::setSheet(gpuMode_, QString());
+            gpuModeRead_ = r.ok() && !j.value("supported").toBool(); // retry transient/invalid reads on next show
             return;
         }
-        const QString active = j.value("active").toString(), next = j.value("next_boot").toString(active);
-        const bool pending = j.value("reboot_pending").toBool();
         {
             const QSignalBlocker b(gpuMode_);
             gpuMode_->setItemText(0, tr("Hybrid (iGPU + NVIDIA)"));
             gpuMode_->setItemText(1, tr("dGPU only (MUX → NVIDIA)"));
-            const int i = std::max(0, gpuMode_->findData(next));
+            const int i = gpuMode_->findData(next);
             if (pending) gpuMode_->setItemText(i, gpuMode_->itemText(i) + tr("  — after reboot (running %1)").arg(modeLabel(active)));
             gpuMode_->setCurrentIndex(i);
         }
@@ -3144,6 +3911,7 @@ void HomeTab::readGpuMode() {
 }
 
 void HomeTab::setGpuMode(const QString &mode, bool force) {
+    if (!gpuMode_ || (mode != QLatin1String("hybrid") && mode != QLatin1String("dgpu"))) return;
     if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(), 5000); return; }
     if (!force) {
         const QString msg = mode == QLatin1String("hybrid")
@@ -3156,25 +3924,36 @@ void HomeTab::setGpuMode(const QString &mode, bool force) {
         if (QMessageBox::question(this, tr("GPU mode"), msg) != QMessageBox::Yes) { readGpuMode(); return; }
     }
     if (privileged::coSearchActive()) { readGpuMode(); return; }
+    ++gpuModeReadGen_;
+    muxWriting_ = true;
+    gpuMode_->setProperty("modeAvailable", false);
     gpuMode_->setProperty("writePending", true);
     gpuMode_->setEnabled(false);
+    { const QSignalBlocker b(gpuMode_); gpuMode_->setCurrentIndex(-1); }
+    operations::notifyChanged();
     // A MUX change persists in firmware: legion-firmware-helper, password every time, after a safety copy.
     prewrite::backupThen(QStringLiteral("gpumux"), this, [this, mode, force] {
+        if (privileged::coSearchActive()) {
+            gpuMode_->setProperty("writePending", false);
+            readGpuMode();
+            return;
+        }
         privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_gpu_mode"}, {"mode", mode}, {"force", force}}, this,
                         [this, mode](const privileged::Result &r) {
             gpuMode_->setProperty("writePending", false);
-            gpuMode_->setEnabled(!privileged::coSearchActive());
+            // Keep disabled until an authoritative read succeeds.
             if (r.reached && r.json.value("needs_force").toBool()) {
                 const auto a = QMessageBox::warning(this, tr("GPU mode — iGPU driver missing"), r.message() +
                     tr("\n\nSwitch anyway? Only do this if you are about to boot a kernel that has the iGPU driver, "
                        "or you know how to switch back in the BIOS setup (F2)."), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (a == QMessageBox::Yes) setGpuMode(mode, true); else readGpuMode();
+                if (a == QMessageBox::Yes && !privileged::coSearchActive()) setGpuMode(mode, true); else readGpuMode();
                 return;
             }
             // A dialog, not the 10 s status line: after a password prompt a failure
             // that only flashes by looks as if the switch was silently ignored.
             if (!r.ok()) { QMessageBox::warning(this, tr("GPU mode"), tr("The GPU mode was not changed:\n\n%1").arg(r.message())); readGpuMode(); return; }
-            showStatus(r.json.value("reboot_pending").toBool() ? tr("GPU mode set — reboot to switch.") : tr("GPU mode unchanged."), 8000);
+            const QString note = r.json.value("note").toString();
+            showStatus(!note.isEmpty() ? note : r.json.value("reboot_pending").toBool() ? tr("GPU mode requested — reboot to switch.") : tr("GPU mode unchanged."), 10000);
             readGpuMode();
         }, privileged::FIRMWARE_TIMEOUT_MS);
     });

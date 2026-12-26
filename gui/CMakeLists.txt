@@ -37,11 +37,13 @@ endif()
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
 set(CENTURION_GUI_SOURCES
-    src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
+    src/combopopupdefer.h src/dialogsizes.h src/dialoglook.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/refreshrate.h src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
+    src/shell.cpp        src/shell.h
+    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -62,6 +64,8 @@ set(CENTURION_GUI_SOURCES
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
+    src/traymenu.cpp src/traymenu.h
+    src/traypopup.cpp src/traypopup.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h
     src/cotestpresetpage.cpp src/cotestpresetpage.h
@@ -70,7 +74,9 @@ set(CENTURION_GUI_SOURCES
     src/inteltab.cpp     src/inteltab.h
     src/vfcurvewidget.cpp src/vfcurvewidget.h
     src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
-    src/optimizetab.cpp  src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
+    src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
+    src/effectwords.h src/weightgraph.h src/effectadvice.h src/tuneplan.h src/tunehistory.h src/knobcatalog.h
+    src/optimizetab.cpp  src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
     src/insights.cpp src/insights.h
@@ -79,11 +85,14 @@ set(CENTURION_GUI_SOURCES
     src/tray.cpp         src/tray.h
     src/scenes.cpp       src/scenes.h src/scenepolicy.h
     src/scenestab.cpp    src/scenestab.h
+    src/scenechecks.cpp  src/scenechecks.h
+    src/scenerulesdialog.cpp src/scenerulesdialog.h
+    src/sceneoptionsdialog.cpp src/sceneoptionsdialog.h
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
@@ -101,6 +110,7 @@ set(CENTURION_GUI_SOURCES
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h
     src/unlock.cpp       src/unlock.h
+    src/pindialog.cpp    src/pindialog.h
     src/dgpuusage.cpp    src/dgpuusage.h
     src/bootpage.cpp     src/bootpage.h
     src/nvregdialog.cpp  src/nvregdialog.h
@@ -148,7 +158,9 @@ set(CENTURION_GUI_SOURCES
     src/coolingpage.cpp  src/coolingpage.h
     src/i18n.cpp         src/i18n.h
     src/trialbar.cpp     src/trialbar.h
-    src/curvepage.cpp    src/curvepage.h      src/curvevalues.h
+    src/curvepage.cpp    src/curvepage.h      src/curvevalues.h src/curvefit.h src/coregrid.h src/verdict.h src/cardgrid.h
+    src/bootmodel.h src/bootwidgets.cpp src/bootwidgets.h
+    src/measurements.cpp src/measurements.h src/measurementviews.cpp src/measurementviews.h
     src/outputtables.cpp src/outputtables.h
     src/memtest.cpp      src/memtest.h
     src/memtestbox.cpp   src/memtestbox.h
@@ -208,17 +220,27 @@ qt_add_resources(centurion theme
         data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
-        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png)
+        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png
+        data/theme/chev-right.png data/theme/chev-right@2x.png data/theme/chev-right-off.png data/theme/chev-right-off@2x.png
+        data/theme/knob-off.png data/theme/knob-off@2x.png data/theme/knob-on.png data/theme/knob-on@2x.png
+        data/theme/knob-mid.png data/theme/knob-mid@2x.png data/theme/knob-off-dim.png data/theme/knob-off-dim@2x.png
+        data/theme/knob-on-dim.png data/theme/knob-on-dim@2x.png)
+# Display faces of the Experimental interface (static subsets of Saira and Cinzel; SIL OFL 1.1, data/fonts/OFL-*.txt).
+qt_add_resources(centurion fonts
+    PREFIX /fonts
+    BASE data/fonts
+    FILES data/fonts/CenturionDisplay.ttf data/fonts/CenturionBrand.ttf)
 # What's New page, one per language (whatsnew.cpp picks the UI language's).
 qt_add_resources(centurion whatsnew
     PREFIX /whatsnew
     BASE data/whatsnew
     FILES data/whatsnew/whatsnew-en.html data/whatsnew/whatsnew-tr.html)
-# App icon (window, tray, header mark): the same SVG that is installed to hicolor.
+# App icon: centurion.svg (window, header mark) is also installed to hicolor. The tray has its own simpler drawing,
+# and Classic keeps its helmet.
 qt_add_resources(centurion appicon
     PREFIX /
     BASE data
-    FILES data/centurion.svg)
+    FILES data/centurion.svg data/centurion-tray.svg data/centurion-classic.svg)
 
 set(CENTURION_ISSUES_URL "https://github.com/arabcian/centurion/issues/new" CACHE STRING
     "GitHub 'new issue' URL the unknown-model warning opens")
@@ -315,7 +337,7 @@ target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::
 find_package(LayerShellQt 6.6 QUIET)
 if(TARGET LayerShellQt::Interface)
     target_link_libraries(centurion PRIVATE LayerShellQt::Interface)
-    set_property(SOURCE src/quickpanel.cpp src/scenes.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
+    set_property(SOURCE src/quickpanel.cpp src/traypopup.cpp src/scenes.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
 endif()
 if(TARGET Qt6::Multimedia)
     target_link_libraries(centurion PRIVATE Qt6::Multimedia)
@@ -426,14 +448,27 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
-    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp ${CENTURION_GUI_SOURCES})
+    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp tests/homeguard_test.cpp ${CENTURION_GUI_SOURCES})
     target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
+    # Its own helper directory: the installed helpers must not answer when Centurion is installed on this machine.
     target_compile_definitions(centurion-hometab-test PRIVATE
-        $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
-    set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import rules log limits light ryzen options translate values source tray grid approvals stress)
+        $<FILTER:$<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS>,EXCLUDE,^CENTURION_HELPER_DIR=>
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
+    set_source_files_properties(tests/sceneengine_test.cpp tests/homeguard_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+    foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import regression rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals stress gputrial)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endforeach()
+    # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
+    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window)
+        add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
+        set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
+    endforeach()
+    # Both looks of the scene windows, whatever the user's own setting.
+    set_property(TEST scenes-rules APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
+    set_property(TEST scenes-options APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
+    foreach(window ruleswindow optionswindow)
+        set_property(TEST scenes-${window} APPEND PROPERTY ENVIRONMENT "CENTURION_UI=experimental")
     endforeach()
     # Read once at start-up by fwattrtab.cpp, so the test cannot set it itself.
     set_property(TEST scenes-limits APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/scenes-fwattr")
@@ -463,6 +498,8 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME setupwizard COMMAND centurion-hometab-test --setup-wizard)
     add_test(NAME homedashboard COMMAND centurion-hometab-test --dashboard)
     add_test(NAME livetiles COMMAND centurion-hometab-test --live-tiles)
+    add_test(NAME studiowidgets COMMAND centurion-hometab-test --studio-widgets)
+    set_tests_properties(studiowidgets PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     add_test(NAME batterylive COMMAND centurion-hometab-test --battery-live)
     add_test(NAME dgpulifetime COMMAND centurion-hometab-test --dgpu)
     add_test(NAME batteryminute COMMAND centurion-hometab-test --minute)
@@ -554,6 +591,12 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
+        src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)
+    target_compile_definitions(centurion-layoutrest-test PRIVATE QT_NO_KEYWORDS CENTURION_VERSION="fixture")
+    add_test(NAME layoutrest COMMAND centurion-layoutrest-test)
+    set_tests_properties(layoutrest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-outputtables-test tests/outputtables_test.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
     target_link_libraries(centurion-outputtables-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-outputtables-test PRIVATE QT_NO_KEYWORDS)
@@ -566,7 +609,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME calibration-dialog COMMAND centurion-calibrationdialog-test)
     set_tests_properties(calibration-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     add_executable(centurion-calibrationreportpage-test tests/calibrationreportpage_test.cpp
-        src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h src/consolelog.cpp src/consolelog.h
+        src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/consolelog.cpp src/consolelog.h
         src/charts.cpp src/charts.h src/theme.cpp src/theme.h)
     target_link_libraries(centurion-calibrationreportpage-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-calibrationreportpage-test PRIVATE QT_NO_KEYWORDS)
@@ -608,6 +651,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME nvregdialog COMMAND centurion-nvregdialog-test)
     set_tests_properties(nvregdialog PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-memorydialog-test tests/memorydialog_test.cpp src/memorydialog.cpp src/memorydialog.h
+        src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-memorydialog-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-memorydialog-test PRIVATE QT_NO_KEYWORDS
@@ -619,6 +663,16 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME combopopupdefer COMMAND centurion-combopopupdefer-test)
     set_tests_properties(combopopupdefer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-bootmodel-test tests/bootmodel_test.cpp src/bootmodel.h)
+    target_link_libraries(centurion-bootmodel-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-bootmodel-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME bootmodel COMMAND centurion-bootmodel-test)
+    add_executable(centurion-measurements-test tests/measurements_test.cpp src/measurements.cpp src/measurements.h)
+    target_link_libraries(centurion-measurements-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-measurements-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME measurements COMMAND centurion-measurements-test)
+    add_executable(centurion-curvefit-test tests/curvefit_test.cpp src/curvefit.h)
+    add_test(NAME curvefit COMMAND centurion-curvefit-test)
     add_executable(centurion-scenerules-test tests/scenerules_test.cpp src/scenerules.h)
     target_link_libraries(centurion-scenerules-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-scenerules-test PRIVATE QT_NO_KEYWORDS)
@@ -639,6 +693,16 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-tuningviewstate-test tests/tuningviewstate_test.cpp src/tuningviewstate.h)
     target_link_libraries(centurion-tuningviewstate-test PRIVATE Qt6::Core)
     add_test(NAME tuningviewstate COMMAND centurion-tuningviewstate-test)
+    add_executable(centurion-tuneplan-test tests/tuneplan_test.cpp src/tuneplan.h src/effectwords.h src/knobcatalog.h src/tunehistory.h)
+    target_link_libraries(centurion-tuneplan-test PRIVATE Qt6::Core)
+    add_test(NAME tuneplan COMMAND centurion-tuneplan-test)
+    add_executable(centurion-weightgraph-test tests/weightgraph_test.cpp src/weightgraph.h src/effectwords.h)
+    target_link_libraries(centurion-weightgraph-test PRIVATE Qt6::Core)
+    add_test(NAME weightgraph COMMAND centurion-weightgraph-test)
+    add_executable(centurion-tuneissues-test tests/tuneissues_test.cpp src/tuneissues.h)
+    target_link_libraries(centurion-tuneissues-test PRIVATE Qt6::Widgets)
+    add_test(NAME tuneissues COMMAND centurion-tuneissues-test)
+    set_tests_properties(tuneissues PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-draftidentity-test tests/draftidentity_test.cpp)
     target_link_libraries(centurion-draftidentity-test PRIVATE Qt6::Core)
     add_test(NAME draftidentity COMMAND centurion-draftidentity-test)
@@ -707,14 +771,18 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-memtest-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-memtest-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME memtest COMMAND centurion-memtest-test)
-    add_executable(centurion-gpustress-test tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h)
+    add_executable(centurion-gpustress-test tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h src/curvehistory.cpp src/curvehistory.h)
     target_link_libraries(centurion-gpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-gpustress-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME gpustress COMMAND centurion-gpustress-test)
-    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp src/soundeffects.cpp src/screeneffects.cpp src/screeneffects.h)
+    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
     target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
     target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
+    add_executable(centurion-screeneffects-test tests/screeneffects_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
+    target_link_libraries(centurion-screeneffects-test PRIVATE Qt6::Gui)
+    target_compile_definitions(centurion-screeneffects-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
@@ -803,6 +871,16 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-widget-150 COMMAND centurion-gpucurve-test --widget)
     set_tests_properties(gpucurve-widget-150 PROPERTIES TIMEOUT 60 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5")
+    # The live readout changes its length every second: at no width may that move the graph.
+    set(_steady_env "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
+    add_test(NAME gpucurve-steady COMMAND centurion-gpucurve-test --steady)
+    set_tests_properties(gpucurve-steady PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
+    if(Qt6LinguistTools_FOUND)
+        add_dependencies(centurion-gpucurve-test centurion_lrelease)
+        add_test(NAME gpucurve-steady-tr COMMAND centurion-gpucurve-test --steady)
+        set_tests_properties(gpucurve-steady-tr PROPERTIES TIMEOUT 120 ENVIRONMENT
+            "${_steady_env};CENTURION_TEST_QM=${CMAKE_CURRENT_BINARY_DIR}/centurion_tr.qm")
+    endif()
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
@@ -928,6 +1006,9 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     add_test(NAME cooling COMMAND centurion-cooling-test)
+    # The three longest: with several jobs ctest starts them first, so none of them is left running alone at the end.
+    set_tests_properties(cooling PROPERTIES COST 190)
+    set_tests_properties(privileged-lifecycle screeneffects PROPERTIES COST 60)
     add_executable(centurion-trialbar-test tests/trialbar_test.cpp src/trialbar.cpp src/trialbar.h src/operationevents.h src/theme.cpp src/theme.h)
     target_link_libraries(centurion-trialbar-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-trialbar-test PRIVATE QT_NO_KEYWORDS)
@@ -948,8 +1029,8 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-shortcuts-test PRIVATE Qt6::Gui Qt6::DBus)
     target_compile_definitions(centurion-shortcuts-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME shortcuts COMMAND centurion-shortcuts-test)
-    add_executable(centurion-sceneicons-test tests/sceneicons_test.cpp src/sceneicons.cpp src/sceneicons.h)
-    target_link_libraries(centurion-sceneicons-test PRIVATE Qt6::Svg)
+    add_executable(centurion-sceneicons-test tests/sceneicons_test.cpp src/sceneicons.cpp src/sceneicons.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-sceneicons-test PRIVATE Qt6::Widgets Qt6::Svg)
     target_compile_definitions(centurion-sceneicons-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME sceneicons COMMAND centurion-sceneicons-test)
     set_tests_properties(sceneicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

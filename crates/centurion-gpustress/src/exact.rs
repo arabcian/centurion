@@ -2,7 +2,7 @@
 //! No run is a reference for another, so a fault that repeats the same way every time is found too.
 //! `Known` runs and checks them; `Exact` is the plain load, `Step` the same work in pieces of changing size with
 //! pauses between, and droop.rs the one with memory stalls.
-use crate::cores::{calibrate, supported, Halt, Load, Log, Wrong, GROUP, INVOCATIONS, NO_PERTURB};
+use crate::cores::{calibrate, halt, supported, Halt, Load, Log, Wrong, GROUP, INVOCATIONS, NO_PERTURB};
 use crate::ctx::{self, Buf, Ctx, Mem, DEPTH, REGION};
 use ash::vk;
 use std::rc::Rc;
@@ -70,7 +70,7 @@ fn expected(seed: u32, w: Work) -> Vec<(u32, u32)> {
     }).collect()
 }
 
-/// The disturbed invocations of a pass, (f32 chain only, both chains), in the fault-inject build. The first
+/// The disturbed invocations of the load's `pass`th pass (from 0), (f32 chain only, both chains), in the fault-inject build. The first
 /// is what the shader finds; the second it cannot see, only the CPU's samples can.
 fn perturbed(pass: u64, seed: u32) -> (u32, u32) {
     if !cfg!(feature = "fault-inject") { return (NO_PERTURB, NO_PERTURB); }
@@ -95,6 +95,7 @@ pub struct Known {
     found: Buf,    // a region per slot
     samples: Buf,  // the same: 16 invocations x (4 end states of the f32 chains, 4 of the integer ones)
     want: [Vec<(u32, u32)>; DEPTH],
+    sent: u64,     // passes of this load
 }
 
 /// Words of the table one dispatch fills.
@@ -114,7 +115,7 @@ impl Known {
         ctx.bind(set, &[(dy, &found), (dy, &samples), (st, table.unwrap_or(&none))]);
         let module = ctx.module(SPV)?;
         let [exact, droop, fill] = [ctx.pipeline(layout, module, c"exact")?, ctx.pipeline(layout, module, c"droop")?, ctx.pipeline(layout, module, c"table_fill")?];
-        Ok(Known { ctx, set, layout, exact, droop, fill, found, samples, want: Default::default() })
+        Ok(Known { ctx, set, layout, exact, droop, fill, found, samples, want: Default::default(), sent: 0 })
     }
 
     fn record(&self, d: &ash::Device, cmd: vk::CommandBuffer, pipeline: vk::Pipeline, slot: usize, params: [u32; 9], groups: (u32, u32)) {
@@ -128,10 +129,10 @@ impl Known {
         }
     }
 
-    /// Writes the table (`mask` + 1 words). Nothing else may be in flight.
-    pub fn fill_table(&self, mask: u32) -> Result<(), vk::Result> {
+    /// Writes the table (`mask` + 1 words) unless told to stop. Nothing else may be in flight.
+    pub fn fill_table(&self, mask: u32, until: Option<Instant>) -> Result<(), vk::Result> {
         let mut at = 0u32;
-        while at <= mask {
+        while at <= mask && halt(until).is_none() {
             let words = FILL_WORDS.min(mask - at + 1);
             self.ctx.submit(|d, cmd| self.record(d, cmd, self.fill, 0, [at, 0, 0, NO_PERTURB, NO_PERTURB, 0, words, 0, mask], (words.div_ceil(GROUP * 4), 1)))?;
             at += words;
@@ -142,7 +143,7 @@ impl Known {
     /// Submits a checked run in `slot`. `disturb` is (f32 chain only, both chains, lanes of the first).
     pub fn submit(&mut self, slot: usize, w: Work, seed: u32, disturb: (u32, u32, u32)) -> Result<(), vk::Result> {
         self.want[slot] = expected(seed, w);
-        self.found.set(ctx::word(slot, 0), 0);
+        self.found.reset_findings(slot);
         // Left at values no pass expects, so a dispatch that never ran does not look like a correct one.
         for (k, &(_, want)) in self.want[slot].iter().enumerate() {
             for at in places(k) { self.samples.set(ctx::word(slot, at), !want); }
@@ -156,7 +157,8 @@ impl Known {
     /// Submits pass `pass` of the test. The data changes every pass: nothing has to be run twice to be compared.
     pub fn pass(&mut self, pass: u64, w: Work) -> Result<(), vk::Result> {
         let seed = pass as u32 + 1;
-        let (one, both) = perturbed(pass, seed);
+        let (one, both) = perturbed(self.sent, seed);
+        self.sent += 1;
         self.submit((pass % DEPTH as u64) as usize, w, seed, (one, both, 1))
     }
 
@@ -182,7 +184,9 @@ impl Known {
             if s != t && (count as usize > first.len() || first.iter().any(|f| f[0] == word as u64)) { continue; }
             cpu.push([word as u64, want as u64, if s != want { s } else { t } as u64]);
         }
-        vec![(names.0, count, first), (names.1, cpu.len() as u32, cpu)]
+        let mut stats = ctx::ErrorStats::default();
+        for &[word, want, got] in &cpu { stats.add(word, want as u32, got as u32); }
+        vec![(names.0, count, first, self.found.error_stats(slot)), (names.1, cpu.len() as u32, cpu, stats)]
     }
 }
 
@@ -200,7 +204,7 @@ impl Exact {
 
 impl Load for Exact {
     fn ready(&mut self, seed: u32, log: &mut Log) -> Result<Option<Halt>, vk::Result> {
-        let Some((n, _)) = calibrate(self.n, |n| self.known.timed(Work::steps(n), seed, EXACT, log))? else { return Ok(Some(Halt::TooSlow)) };
+        let Some((n, _)) = calibrate(self.n, log.until, |n| self.known.timed(Work::steps(n), seed, EXACT, log))? else { return Ok(Some(Halt::TooSlow)) };
         self.n = n;
         Ok(None)
     }
@@ -224,7 +228,7 @@ fn piece(k: u32) -> (u32, u64) {
 
 impl Load for Step {
     fn ready(&mut self, seed: u32, log: &mut Log) -> Result<Option<Halt>, vk::Result> {
-        let Some((n, _)) = calibrate(self.n, |n| self.known.timed(Work::steps(n), seed, STEP, log))? else { return Ok(Some(Halt::TooSlow)) };
+        let Some((n, _)) = calibrate(self.n, log.until, |n| self.known.timed(Work::steps(n), seed, STEP, log))? else { return Ok(Some(Halt::TooSlow)) };
         self.n = n;
         Ok(None)
     }
@@ -283,7 +287,7 @@ mod tests {
         const NONE: (u32, u32, u32) = (NO_PERTURB, NO_PERTURB, 0);
         for (slot, n, seed) in [(2, 1, 1), (0, 2, 5), (1, 333, 70_001), (2, 64, u32::MAX)] {
             run(&mut rig, slot, n, seed, NONE);
-            for (pattern, count, first) in rig.findings(slot, EXACT) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
+            for (pattern, count, first, _) in rig.findings(slot, EXACT) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
             rig.want[slot] = expected(seed, Work::steps(n + 1));
             assert_eq!(rig.findings(slot, EXACT)[1].1, SAMPLES * 4);
         }
@@ -319,7 +323,7 @@ mod tests {
         const MASK: u32 = (1 << 16) - 1;
         let table = ctx.buffer((MASK as u64 + 1) * 4, vk::BufferUsageFlags::STORAGE_BUFFER, Mem::Host).unwrap();
         let mut rig = Known::new(ctx, Some(&table)).unwrap();
-        rig.fill_table(MASK).unwrap();
+        rig.fill_table(MASK, None).unwrap();
         // One cycle through every word, so no chain of reads ends in a short loop.
         let mut at = 0;
         for k in 0..=MASK {

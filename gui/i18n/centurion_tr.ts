@@ -127,6 +127,10 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
     </context>
     <context>
         <name>BatteryPage</name>
+        <message><source>&lt;span style=&apos;color:%1&apos;&gt;One sample per day the app runs; the trend shows after the second day.&lt;/span&gt;</source><translation>&lt;span style=&apos;color:%1&apos;&gt;Uygulamanın çalıştığı her gün için bir örnek alınır; eğilim ikinci günden sonra görünür.&lt;/span&gt;</translation></message>
+        <message><source>full in ~&lt;b&gt;%1&lt;/b&gt;</source><translation>~&lt;b&gt;%1&lt;/b&gt; sonra dolu</translation></message>
+        <message><source>~&lt;b&gt;%1&lt;/b&gt; left at this draw</source><translation>bu tüketimle ~&lt;b&gt;%1&lt;/b&gt; kaldı</translation></message>
+        <message><source>Now: </source><translation>Şimdi: </translation></message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="103"/>
             <source>&lt;b&gt;Charger Use&lt;/b&gt;</source>
@@ -884,6 +888,38 @@ Silmek, kayıtların kapladığı EFI değişkenlerini serbest bırakır. Arşiv
             <source>Export</source>
             <translation>Dışa aktar</translation>
         </message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>Without shutdown</source><translation>Kapanmadan biten</translation></message>
+        <message><source>With a curve</source><translation>Eğrisi olan</translation></message>
+        <message><source>Boots to show</source><translation>Gösterilecek açılışlar</translation></message>
+        <message><source>Boots recorded</source><translation>Kayıtlı açılış</translation></message>
+        <message><source>Shut down normally</source><translation>Normal kapandı</translation></message>
+        <message><source>Ended without shutdown</source><translation>Kapanmadan bitti</translation></message>
+        <message><source>Average session</source><translation>Ortalama oturum</translation></message>
+        <message><source>Longest session</source><translation>En uzun oturum</translation></message>
+        <message><source>Crash records</source><translation>Çökme kayıtları</translation></message>
+        <message><source>No boots recorded yet. The first entry appears after the next start.</source><translation>Henüz kayıtlı açılış yok. İlk kayıt bir sonraki başlatmadan sonra görünür.</translation></message>
+        <message><source>Recorded boots</source><translation>Kayıtlı açılışlar</translation></message>
+        <message><source>No boots match.</source><translation>Uyan açılış yok.</translation></message>
+        <message><source>since %1</source><translation>%1 tarihinden beri</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>last: %1</source><translation>son: %1</translation></message>
+        <message><source>kept by the firmware</source><translation>firmware saklıyor</translation></message>
+        <message><source>Records the kernel left in the firmware&apos;s memory (pstore) when it crashed.</source><translation>Çekirdeğin çökerken firmware belleğine (pstore) bıraktığı kayıtlar.</translation></message>
+        <message><source>All  %1</source><translation>Tümü  %1</translation></message>
+        <message><source>Without shutdown  %1</source><translation>Kapanmadan biten  %1</translation></message>
+        <message><source>With kernel events  %1</source><translation>Çekirdek olayı olan  %1</translation></message>
+        <message><source>With a curve  %1</source><translation>Eğrisi olan  %1</translation></message>
+        <message><source>The boots below are from an earlier reading.</source><translation>Aşağıdaki açılışlar önceki bir okumadan.</translation></message>
+        <message><source>Show these boots</source><translation>Bu açılışları göster</translation></message>
+        <message><source>Choose a boot to see what happened in it.</source><translation>Neler olduğunu görmek için bir açılış seçin.</translation></message>
+        <message><source>No kernel messages of this boot were saved.</source><translation>Bu açılışın çekirdek iletisi saklanmamış.</translation></message>
+        <message><source>Only differences</source><translation>Yalnızca farklar</translation></message>
+        <message><source>not seen in the saved log</source><translation>kayıtlı günlükte görülmedi</translation></message>
+        <message><source>Saved kernel messages</source><translation>Kayıtlı çekirdek iletileri</translation></message>
+        <message><source>%1 difference(s).</source><translation>%1 fark.</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>Only the newest part of the saved kernel log was compared.</source><translation>Kayıtlı çekirdek günlüğünün yalnızca en yeni bölümü karşılaştırıldı.</translation></message>
     </context>
     <context>
         <name>BootLogoDialog</name>
@@ -1082,6 +1118,14 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     </context>
     <context>
         <name>CoolingPage</name>
+        <message>
+            <source>Set as Baseline</source>
+            <translation>Referans Yap</translation>
+        </message>
+        <message>
+            <source>Forget Results</source>
+            <translation>Sonuçları Unut</translation>
+        </message>
         <message>
             <source>The fan sensors changed or could not be read. No reference was stored.</source>
             <translation>Fan sensörleri değişti veya okunamadı. Referans kaydedilmedi.</translation>
@@ -1585,6 +1629,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
         <message>
             <source>The fans did not reach their maximum target within %1 s (a write was delayed or refused). No reference was stored.</source>
             <translation>Fanlar %1 sn içinde azami hedeflerine ulaşmadı (bir yazma gecikti veya reddedildi). Referans kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>The previous fan targets could not be verified; the fan test was not started.</source>
+            <translation>Önceki fan hedefleri doğrulanamadı; fan testi başlatılmadı.</translation>
         </message>
     </context>
     <context>
@@ -4582,6 +4630,10 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Pastel temalar</translation>
         </message>
         <message>
+            <source>Futuristic themes</source>
+            <translation>Fütüristik temalar</translation>
+        </message>
+        <message>
             <source>Compact controls</source>
             <translation>Kompakt kontroller</translation>
         </message>
@@ -4900,9 +4952,194 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Battery and graphics</source>
             <translation>Pil ve grafik</translation>
         </message>
+        <message><source>Give each page icon in the top bar its own color. Off: one neutral color.</source><translation>Üst çubuktaki her sayfa simgesine kendi rengini verir. Kapalıyken hepsi tek nötr renktedir.</translation></message>
+        <message><source>Profile driver</source><translation>Profil sürücüsü</translation></message>
+        <message><source>Mode</source><translation>Kip</translation></message>
+        <message><source>Hybrid</source><translation>Hibrit</translation></message>
+        <message><source>dGPU</source><translation>dGPU</translation></message>
+        <message><source>iGPU + NVIDIA</source><translation>iGPU + NVIDIA</translation></message>
+        <message><source>MUX · iGPU off</source><translation>MUX · iGPU kapalı</translation></message>
+        <message><source>Dimmed controls need the administrator unlock</source><translation>Soluk denetimler için yönetici kilidini açın</translation></message>
+    <message>
+        <source>Pairs checked</source>
+        <translation>Denetlenen çift</translation>
+    </message>
+    <message>
+        <source>Lowest contrast</source>
+        <translation>En düşük kontrast</translation>
+    </message>
+    <message>
+        <source>Show all pairs</source>
+        <translation>Bütün çiftleri göster</translation>
+    </message>
+    <message>
+        <source>Every pair of every palette meets its target.</source>
+        <translation>Bütün paletlerdeki bütün çiftler hedefini karşılıyor.</translation>
+    </message>
+    <message>
+        <source>Every pair of %1 meets its target.</source>
+        <translation>%1 paletindeki bütün çiftler hedefini karşılıyor.</translation>
+    </message>
+    <message>
+        <source>Fonts</source>
+        <translation>Yazı Tipleri</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Önizleme</translation>
+    </message>
+    <message>
+        <source>The new fonts are used after a restart of Centurion.</source>
+        <translation>Yeni yazı tipleri Centurion yeniden başlatılınca kullanılır.</translation>
+    </message>
+    <message>
+        <source>Lowest, mean and highest reading of the shown range.</source>
+        <translation>Gösterilen aralıktaki en düşük, ortalama ve en yüksek değer.</translation>
+    </message>
+    <message>
+        <source>CPU now</source>
+        <translation>CPU şu an</translation>
+    </message>
+    <message>
+        <source>GPU now</source>
+        <translation>GPU şu an</translation>
+    </message>
+    <message>
+        <source>CPU low · mean · high</source>
+        <translation>CPU düşük · ortalama · yüksek</translation>
+    </message>
+    <message>
+        <source>GPU low · mean · high</source>
+        <translation>GPU düşük · ortalama · yüksek</translation>
+    </message>
+    <message>
+        <source>The EC&apos;s reading while the graphics processor is awake. It is not woken for this chart.</source>
+        <translation>Ekran kartı uyanıkken EC’nin okuduğu değer. Kart bu grafik için uyandırılmaz.</translation>
+    </message>
+    <message>
+        <source>Temperatures</source>
+        <translation>Sıcaklıklar</translation>
+    </message>
+    <message>
+        <source>Edit the Custom-mode fan curve the EC follows (all fans, 10 temperature steps).</source>
+        <translation>EC’nin izlediği Özel kip fan eğrisini düzenler (bütün fanlar, 10 sıcaklık adımı).</translation>
+    </message>
+        <message><source>Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics.</source><translation>Ana sayfa, hızlı panel, Sistem Bilgisi, fan eğrisi penceresi ve Tanılama içindeki canlı ölçümlerin okumaları ve grafikleri.</translation></message>
+        <message>
+            <source>%1 reached %2 °C with a fixed fan speed; requesting Auto recovery.</source>
+            <translation>Sabit fan hızı ayarlıyken %1 %2 °C'ye ulaştı; fanlar Otomatik'e alınıyor.</translation>
+        </message>
+        <message>
+            <source>%1: firmware kept a different state.</source>
+            <translation>%1: firmware farklı bir durumda kaldı.</translation>
+        </message>
+        <message>
+            <source>%1: requested %2; effective state is unknown</source>
+            <translation>%1: %2 istendi; geçerli durum bilinmiyor</translation>
+        </message>
+        <message>
+            <source>%1: state unknown — %2</source>
+            <translation>%1: durum bilinmiyor — %2</translation>
+        </message>
+        <message>
+            <source>&lt;span style='color:%1'&gt;Fans are near maximum with Auto targets. EC Full Speed is possible, but the firmware flag could not be verified; the normal thermal curve can produce the same readings.&lt;/span&gt;</source>
+            <translation>&lt;span style='color:%1'&gt;Hedefler Otomatik'te olduğu halde fanlar azamiye yakın. EC Tam Hız açık olabilir, ancak firmware bayrağı doğrulanamadı; normal sıcaklık eğrisi de aynı değerleri verebilir.&lt;/span&gt;</translation>
+        </message>
+        <message>
+            <source>A required temperature is unavailable with a fixed fan speed; requesting Auto recovery.</source>
+            <translation>Sabit fan hızı ayarlıyken gerekli bir sıcaklık okunamıyor; fanlar Otomatik'e alınıyor.</translation>
+        </message>
+        <message>
+            <source>All fan targets verified as Auto; EC Full Speed flag is not available.</source>
+            <translation>Tüm fan hedeflerinin Otomatik olduğu doğrulandı; EC Tam Hız bayrağı okunamıyor.</translation>
+        </message>
+        <message>
+            <source>All fan targets verified as Auto; EC Full Speed stays on.</source>
+            <translation>Tüm fan hedeflerinin Otomatik olduğu doğrulandı; EC Tam Hız açık kalıyor.</translation>
+        </message>
+        <message>
+            <source>All fans back to Auto — verified by firmware read-back.</source>
+            <translation>Tüm fanlar Otomatik'e döndü — firmware'den okunarak doğrulandı.</translation>
+        </message>
+        <message>
+            <source>Auto recovery is unverified. Fixed fan speed requests remain blocked.</source>
+            <translation>Otomatik'e dönüş doğrulanmadı. Sabit fan hızı istekleri engelli kalıyor.</translation>
+        </message>
+        <message>
+            <source>Auto requested; the fan may keep its last speed until every fan is on Auto (EC behaviour).</source>
+            <translation>Otomatik istendi; fanların hepsi Otomatik olana kadar bu fan son hızında kalabilir (EC davranışı).</translation>
+        </message>
+        <message>
+            <source>Available readings are below their firmware targets; other limits may be unknown.</source>
+            <translation>Okunabilen değerler firmware hedeflerinin altında; diğer sınırlar bilinmiyor olabilir.</translation>
+        </message>
+        <message>
+            <source>Fan Auto recovery is not verified. Check fan targets; manual writes remain blocked.</source>
+            <translation>Fanların Otomatik'e döndüğü doğrulanmadı. Fan hedeflerini kontrol edin; elle ayar engelli kalıyor.</translation>
+        </message>
+        <message>
+            <source>Fan Auto targets verified</source>
+            <translation>Fanların Otomatik olduğu doğrulandı</translation>
+        </message>
+        <message>
+            <source>Fan maximum unavailable.</source>
+            <translation>Fanın azami hızı okunamıyor.</translation>
+        </message>
+        <message>
+            <source>Fan maximum unavailable; fixed speed not requested.</source>
+            <translation>Fanın azami hızı okunamıyor; sabit hız istenmedi.</translation>
+        </message>
+        <message>
+            <source>Fan recovery is not yet verified; manual request blocked.</source>
+            <translation>Otomatik'e dönüş henüz doğrulanmadı; elle ayar isteği engellendi.</translation>
+        </message>
+        <message>
+            <source>Fan recovery requested</source>
+            <translation>Fanlar Otomatik'e alınıyor</translation>
+        </message>
+        <message>
+            <source>Fan recovery unverified</source>
+            <translation>Otomatik'e dönüş doğrulanmadı</translation>
+        </message>
+        <message>
+            <source>GPU mode not supported or not readable.</source>
+            <translation>GPU modu desteklenmiyor veya okunamıyor.</translation>
+        </message>
+        <message>
+            <source>GPU mode requested — reboot to switch.</source>
+            <translation>GPU modu istendi — geçiş için yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>GPU mode unavailable</source>
+            <translation>GPU modu kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Near or above measured firmware targets: %1 (not a throttling diagnosis)</source>
+            <translation>Ölçülen firmware hedeflerine yakın veya üzerinde: %1 (kısılma teşhisi değildir)</translation>
+        </message>
+        <message>
+            <source>Requested %1, but the final profile read-back is unknown.</source>
+            <translation>%1 istendi, ancak son profil okunamadı.</translation>
+        </message>
+        <message>
+            <source>Requesting all fans to Auto; waiting for firmware verification.</source>
+            <translation>Tüm fanlar için Otomatik istendi; firmware doğrulaması bekleniyor.</translation>
+        </message>
+        <message>
+            <source>Retry Auto</source>
+            <translation>Otomatik'i yeniden dene</translation>
+        </message>
+        <message>
+            <source>Unknown — awaiting firmware read-back</source>
+            <translation>Bilinmiyor — firmware'den okunması bekleniyor</translation>
+        </message>
+        <message><source>off / unavailable</source><translation>kapalı / erişilemiyor</translation></message>
+        <message><source>Power rail: %1 (not total system power)</source><translation>Güç hattı: %1 (sistemin toplam gücü değil)</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
+        <message><source>Capturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).</source><translation>Sürekli kaydediliyor (yalnızca çekirdek bir uyarı, hata ya da tanınan bir donanım arızası yazdığında taranır).</translation></message>
+        <message><source>Kernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, not in the background. sysctl kernel.dmesg_restrict=0 enables continuous capture.</source><translation>Çekirdek günlüğü kısıtlı (kernel.dmesg_restrict=1): bu sayfa açıldığında ya da Yenile ile pkexec üzerinden alınır, arka planda alınmaz. sysctl kernel.dmesg_restrict=0 sürekli kaydı açar.</translation></message>
         <message>
             <source>Could not clear all saved log files.</source>
             <translation>Kayıtlı günlük dosyalarının tümü temizlenemedi.</translation>
@@ -5312,6 +5549,9 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Set up backups, scenes, game launch and health alerts.</source>
             <translation>Yedekleri, sahneleri, oyun başlatmayı ve sağlık uyarılarını ayarlayın.</translation>
         </message>
+        <message><source>Resume automatic scenes</source><translation>Otomatik sahneleri sürdür</translation></message>
+        <message><source>Automatic scenes paused</source><translation>Otomatik sahneler duraklatıldı</translation></message>
+        <message><source>&lt;b&gt;Automatic scenes paused&lt;/b&gt; — %1.</source><translation>&lt;b&gt;Otomatik sahneler duraklatıldı&lt;/b&gt;: %1.</translation></message>
     </context>
     <context>
         <name>LineChart</name>
@@ -5921,6 +6161,13 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <source>Effect, brightness and four zone colours</source>
         <translation>Efekt, parlaklık ve dört bölge rengi</translation>
     </message>
+        <message><source>Set or change the PIN: press and hold, or right-click.</source><translation>PIN belirlemek veya değiştirmek için basılı tutun ya da sağ tıklayın.</translation></message>
+        <message><source>Show page names</source><translation>Sayfa adlarını göster</translation></message>
+        <message><source>Problem found</source><translation>Sorun bulundu</translation></message>
+        <message><source>Needs a look</source><translation>Göz atın</translation></message>
+        <message><source>All clear</source><translation>Sorun yok</translation></message>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Active scene</source><translation>Etkin sahne</translation></message>
         <message>
             <source>The approved copies of the presets could not be checked.</source>
             <translation>Ön ayarların onaylı kopyaları denetlenemedi.</translation>
@@ -5949,9 +6196,149 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <source>Not approved with these values: %1</source>
             <translation>Bu değerlerle onaylanmadı: %1</translation>
         </message>
+        <message>
+            <source>Fan recovery before exiting</source>
+            <translation>Çıkmadan önce fanlar</translation>
+        </message>
+        <message>
+            <source>A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?</source>
+            <translation>Azaminin altında sabit bir fan hedefi veya doğrulanmamış bir Otomatik'e dönüş var. Çıkmadan önce fanlar Otomatik'e alınsın mı?</translation>
+        </message>
+        <message>
+            <source>Exit anyway</source>
+            <translation>Yine de çık</translation>
+        </message>
 </context>
     <context>
         <name>NetPage</name>
+        <message>
+            <source>All users (root)</source>
+            <translation>Tüm kullanıcılar (root)</translation>
+        </message>
+        <message>
+            <source>IP info</source>
+            <translation>IP bilgisi</translation>
+        </message>
+        <message>
+            <source>Details</source>
+            <translation>Ayrıntılar</translation>
+        </message>
+        <message>
+            <source>Whitelist program</source>
+            <translation>Programı beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Kill connection</source>
+            <translation>Bağlantıyı kes</translation>
+        </message>
+        <message>
+            <source>Blacklist IP</source>
+            <translation>IP’yi kara listeye al</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Dışa aktar…</translation>
+        </message>
+        <message>
+            <source>Local</source>
+            <translation>Yerel</translation>
+        </message>
+        <message>
+            <source>Remote</source>
+            <translation>Uzak</translation>
+        </message>
+        <message>
+            <source>State</source>
+            <translation>Durum</translation>
+        </message>
+        <message>
+            <source>Whitelist folder</source>
+            <translation>Klasörü beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Clear log</source>
+            <translation>Kaydı temizle</translation>
+        </message>
+        <message>
+            <source>Last seen</source>
+            <translation>Son görülme</translation>
+        </message>
+        <message>
+            <source>Destination</source>
+            <translation>Hedef</translation>
+        </message>
+        <message>
+            <source>DNS name</source>
+            <translation>DNS adı</translation>
+        </message>
+        <message>
+            <source>Hits</source>
+            <translation>Sayı</translation>
+        </message>
+        <message>
+            <source>Blocked</source>
+            <translation>Engellenenler</translation>
+        </message>
+        <message>
+            <source>Blocked (%1)</source>
+            <translation>Engellenenler (%1)</translation>
+        </message>
+        <message>
+            <source>Time</source>
+            <translation>Zaman</translation>
+        </message>
+        <message>
+            <source>Dir</source>
+            <translation>Yön</translation>
+        </message>
+        <message>
+            <source>Remote Address</source>
+            <translation>Uzak adres</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>Not</translation>
+        </message>
+        <message>
+            <source>Log</source>
+            <translation>Kayıt</translation>
+        </message>
+        <message>
+            <source>Whitelist — Windows programs allowed online</source>
+            <translation>Beyaz liste — çevrimiçi olabilen Windows programları</translation>
+        </message>
+        <message>
+            <source>Browse…</source>
+            <translation>Gözat…</translation>
+        </message>
+        <message>
+            <source>Blocked Linux programs — kept off the internet</source>
+            <translation>Engelli Linux programları — internete çıkamaz</translation>
+        </message>
+        <message>
+            <source>Blacklist — addresses blocked for every program</source>
+            <translation>Kara liste — her programa kapalı adresler</translation>
+        </message>
+        <message>
+            <source>Add many…</source>
+            <translation>Toplu ekle…</translation>
+        </message>
+        <message>
+            <source>Subscriptions…</source>
+            <translation>Abonelikler…</translation>
+        </message>
+        <message>
+            <source>Rules</source>
+            <translation>Kurallar</translation>
+        </message>
+        <message>
+            <source>Reading</source>
+            <translation>Okuma</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Değer</translation>
+        </message>
         <message><source>Only observations within 60 s</source><translation>Yalnızca son 60 saniyedeki gözlemler</translation></message>
         <message>
             <source>Adapter: %1 · Cached scan received: %2. Ages are lower bounds at dialog opening. Width is unknown; markers do not establish channel overlap.</source>
@@ -8458,6 +8845,26 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message>
+            <source>%1 Scene '%2' changed on disk. Your draft is kept; copy it to a new scene before saving.</source>
+            <translation>%1 '%2' sahnesi diskte değişti. Taslağınız korundu. Kaydetmeden önce yeni bir sahneye kopyalayın.</translation>
+        </message>
+        <message>
+            <source>Could not restore automatic switching: %1</source>
+            <translation>Otomatik geçiş ayarları geri yüklenemedi: %1</translation>
+        </message>
+        <message>
+            <source>Automatic switching changed meanwhile. Review the scene and try deleting again.</source>
+            <translation>Bu sırada otomatik geçiş ayarları değişti. Sahneyi gözden geçirip silmeyi yeniden deneyin.</translation>
+        </message>
+        <message>
+            <source>Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.</source>
+            <translation>'%1' sahnesi diskte değişti. Düzenlemelerinizi yeni bir sahneye kopyalayın veya kaydetmeden önce yeniden yükleyin.</translation>
+        </message>
+        <message><source>Rejected or unconfirmed options</source><translation>Reddedilen veya doğrulanmayan seçenekler</translation></message>
+        <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
+        <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
+        <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
         <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
         <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
         <message><source>Locked</source><translation>Kilitli</translation></message>
@@ -9529,13 +9936,26 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>Nothing has been applied since Centurion started. The result of each step appears here.</source>
             <translation>Centurion açıldığından beri bir şey uygulanmadı. Her adımın sonucu burada görünür.</translation>
         </message>
-        <message><source>Rejected or unconfirmed options</source><translation>Reddedilen veya doğrulanmayan seçenekler</translation></message>
-        <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
-        <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
-        <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
+        <message><source>Active now</source><translation>Şu an etkin</translation></message>
+        <message><source>Previous scene</source><translation>Önceki sahne</translation></message>
+        <message><source>Next scene</source><translation>Sonraki sahne</translation></message>
+        <message><source>Switch with the power source</source><translation>Güç kaynağına göre değiştir</translation></message>
+        <message><source>Reapply after suspend</source><translation>Uykudan sonra yeniden uygula</translation></message>
+        <message><source>App and game rules…</source><translation>Uygulama ve oyun kuralları…</translation></message>
+        <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
+        <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
+        <message><source>On AC power, applies a scene while an app or game runs and the scene before it when the app closes.</source><translation>Adaptördeyken bir uygulama ya da oyun çalışınca bir sahne uygular, kapanınca önceki sahneye döner.</translation></message>
+        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır. GameMode, Feral GameMode isteyen oyunlarla eşleşir. Bir satırı taşımak ya da kaldırmak için numarasından seçin.</translation></message>
+        <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
+        <message><source>%1 (%2, not available here)</source><translation>%1 (%2, burada yok)</translation></message>
+        <message><source>Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>Kural %1 için kayıtlı bir sahne ve gerekiyorsa en çok 15 UTF-8 baytlık tam bir işlem adı gerekir.</translation></message>
+        <message><source>cooling: %1 for now</source><translation>soğutma: şimdilik %1</translation></message>
+        <message><source>Apply a scene while an app or game runs.</source><translation>Bir uygulama ya da oyun çalışırken sahne uygulayın.</translation></message>
+        <message><source>Rule %1 · %2</source><translation>Kural %1 · %2</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
+        <message><source>Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. Keep the lid (LID*) and the power button enabled.</source><translation>Bir aygıtın makineyi uyandırmasını önlemek için işaretini kaldırın (ör. çantadaki dizüstünü faresiyle uyandıran bir USB denetleyicisi ya da uykuyu hemen bitiren bir PCIe bağlantı noktası). Seçim hatırlanır ve açılışta centurion-tune hizmetiyle geri yüklenir. Kapağı (LID*) ve güç düğmesini etkin bırakın.</translation></message>
         <message>
             <source>%1 records in selected mode; unavailable measurements are omitted.</source>
             <translation>Seçili modda %1 kayıt; alınamayan ölçümler gösterilmez.</translation>
@@ -9842,6 +10262,19 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Turn lights off</source><translation>Işıkları söndür</translation></message>
+        <message><source>Turn lights on</source><translation>Işıkları aç</translation></message>
+        <message><source>Lights on / off</source><translation>Işıkları aç / söndür</translation></message>
+        <message><source>Keyboard not read — try again</source><translation>Klavye okunamadı — yeniden dene</translation></message>
+        <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
+        <message><source>not applied</source><translation>uygulanmadı</translation></message>
+        <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
+        <message><source>Resetting the curve…</source><translation>Eğri sıfırlanıyor…</translation></message>
+        <message><source>The curve is back to stock.</source><translation>Eğri stok değerlere döndü.</translation></message>
+        <message><source>The curve was not reset: %1</source><translation>Eğri sıfırlanamadı: %1</translation></message>
+        <message><source>see the GPU Curve page</source><translation>GPU Eğrisi sayfasına bakın</translation></message>
+        <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
+        <message><source>Max</source><translation>Azami</translation></message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
         <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
         <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
@@ -10182,11 +10615,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
             <translation>Klavye Aydınlatması</translation>
         </message>
         <message>
-            <location filename="work/gui/src/tray.cpp" line="348"/>
-            <source>(keyboard not read — see the Lighting tab)</source>
-            <translation>(klavye okunamadı — Aydınlatma sekmesine bakın)</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/tray.cpp" line="351"/>
             <source>Profile %1</source>
             <translation>Profil %1</translation>
@@ -10200,11 +10628,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
             <location filename="work/gui/src/tray.cpp" line="355"/>
             <source>The Lighting tab has changes not applied yet — apply or revert them first.</source>
             <translation>Aydınlatma sekmesinde henüz uygulanmamış değişiklikler var — önce uygulayın ya da geri alın.</translation>
-        </message>
-        <message>
-            <location filename="work/gui/src/tray.cpp" line="360"/>
-            <source>Lights off</source>
-            <translation>Işıklar kapalı</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="364"/>
@@ -10382,19 +10805,22 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <source>Safe mode</source>
             <translation>Güvenli Mod</translation>
         </message>
-        <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
-        <message><source>Max</source><translation>Azami</translation></message>
-        <message><source>Turn lights off</source><translation>Işıkları söndür</translation></message>
-        <message><source>Turn lights on</source><translation>Işıkları aç</translation></message>
-        <message><source>Lights on / off</source><translation>Işıkları aç / söndür</translation></message>
-        <message><source>Keyboard not read — try again</source><translation>Klavye okunamadı — yeniden dene</translation></message>
-        <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
-        <message><source>not applied</source><translation>uygulanmadı</translation></message>
-        <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
-        <message><source>Resetting the curve…</source><translation>Eğri sıfırlanıyor…</translation></message>
-        <message><source>The curve is back to stock.</source><translation>Eğri stok değerlere döndü.</translation></message>
-        <message><source>The curve was not reset: %1</source><translation>Eğri sıfırlanamadı: %1</translation></message>
-        <message><source>see the GPU Curve page</source><translation>GPU Eğrisi sayfasına bakın</translation></message>
+        <message>
+            <source>%1: %2 RPM requested</source>
+            <translation>%1: %2 RPM istendi</translation>
+        </message>
+        <message>
+            <source>%1: Auto requested</source>
+            <translation>%1: Otomatik istendi</translation>
+        </message>
+        <message>
+            <source>Maximum fan speed requested…</source>
+            <translation>Azami fan hızı istendi…</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
     </context>
     <context>
         <name>prewrite</name>
@@ -12517,7 +12943,16 @@ Devam etmek için RESTORE yazın:</translation>
             <source>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;This backup comes from another model (%2).&lt;/b&gt; Firmware limits, curves and calibration from it may not suit this machine.&lt;/span&gt;</source>
             <translation>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;Bu yedek başka bir modele (%2) ait.&lt;/b&gt; Yedekteki donanım yazılımı sınırları, eğriler ve kalibrasyon bu bilgisayara uygun olmayabilir.&lt;/span&gt;</translation>
         </message>
-</context>
+    <message><source>The places it came from. The system profile is kept for reference only.</source><translation>Yedeğin alındığı yerler. Sistem profili yalnızca başvuru için saklanır.</translation></message>
+        <message><source>Reminder</source><translation>Hatırlatma</translation></message>
+        <message><source>Included</source><translation>Yedeğe girenler</translation></message>
+        <message><source>Scenes and presets</source><translation>Sahneler ve ön ayarlar</translation></message>
+        <message><source>CPU and GPU curves</source><translation>CPU ve GPU eğrileri</translation></message>
+        <message><source>Lighting</source><translation>Aydınlatma</translation></message>
+        <message><source>Boot profiles</source><translation>Önyükleme profilleri</translation></message>
+        <message><source>Network-guard rules</source><translation>Ağ koruması kuralları</translation></message>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
+    </context>
     <context>
         <name>blocklistsubs</name>
         <message>
@@ -13117,6 +13552,106 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
     <context>
         <name>GpuStressBox</name>
         <message>
+            <source>Compare power runs</source>
+            <translation>Güç testlerini karşılaştır</translation>
+        </message>
+        <message>
+            <source>Confirm that the recent power profiles were measured under the same AC, power profile, cooling and background load conditions. No GPU settings will be changed.</source>
+            <translation>Son güç profillerinin aynı adaptör, güç profili, soğutma ve arka plan yükü koşullarında ölçüldüğünü onaylayın. GPU ayarları değiştirilmeyecek.</translation>
+        </message>
+        <message>
+            <source>Highest repeatable measured power: %1. This is not a stability verdict.</source>
+            <translation>Tekrarlanabilir en yüksek ölçülen güç: %1. Bu bir kararlılık kararı değildir.</translation>
+        </message>
+        <message>
+            <source>No clear winner. Two valid comparable runs of each power profile are required.</source>
+            <translation>Belirgin bir kazanan yok. Her güç profili için iki geçerli karşılaştırılabilir test gerekiyor.</translation>
+        </message>
+        <message>
+            <source>Cache and shared memory</source>
+            <translation>Önbellek ve paylaşılan bellek</translation>
+        </message>
+        <message>
+            <source>Branch and control flow</source>
+            <translation>Dallanma ve denetim akışı</translation>
+        </message>
+        <message>
+            <source>Scattered addresses</source>
+            <translation>Dağınık adresler</translation>
+        </message>
+        <message>
+            <source>Retention · heated (30 s hold)</source>
+            <translation>Veri tutma · ısıtmalı (30 sn bekleme)</translation>
+        </message>
+        <message>
+            <source>Checked compute passes: %1</source>
+            <translation>Doğrulanmış hesaplama turu: %1</translation>
+        </message>
+        <message>
+            <source>VRAM · %1</source>
+            <translation>VRAM · %1</translation>
+        </message>
+        <message>
+            <source>Combined profiles reserve memory for compute and interleave checked GPU work with VRAM passes. They may allocate less VRAM.</source>
+            <translation>Birleşik profiller hesaplama için bellek ayırır ve doğrulanan GPU işlerini VRAM turlarıyla dönüşümlü yürütür. Daha az VRAM ayırabilirler.</translation>
+        </message>
+        <message>
+            <source>Combined · Droop-FMA</source>
+            <translation>Birleşik · Droop-FMA</translation>
+        </message>
+        <message>
+            <source>Combined · Power</source>
+            <translation>Birleşik · Güç</translation>
+        </message>
+        <message>
+            <source>Verify and invert</source>
+            <translation>Doğrula ve tersle</translation>
+        </message>
+        <message>
+            <source>Patterns (default)</source>
+            <translation>Desenler (varsayılan)</translation>
+        </message>
+        <message>
+            <source>VRAM load</source>
+            <translation>VRAM yükü</translation>
+        </message>
+        <message>
+            <source>VRAM throughput is %1% below the previous comparable run. This is a warning, not a test failure.</source>
+            <translation>VRAM işlem hızı önceki karşılaştırılabilir testten %1% düşük. Bu bir uyarıdır, test hatası değildir.</translation>
+        </message>
+        <message>
+            <source>VRAM payload: %1 GB/s</source>
+            <translation>VRAM test verisi: %1 GB/s</translation>
+        </message>
+        <message>
+            <source>Active window: %1</source>
+            <translation>Etkin ölçüm aralığı: %1</translation>
+        </message>
+        <message>
+            <source>Core · %1</source>
+            <translation>Çekirdek · %1</translation>
+        </message>
+        <message>
+            <source>Insufficient power samples for profile comparison.</source>
+            <translation>Profil karşılaştırması için yetersiz güç örneği.</translation>
+        </message>
+        <message>
+            <source>Active window average: %1 W</source>
+            <translation>Etkin ölçüm aralığı ortalaması: %1 W</translation>
+        </message>
+        <message>
+            <source>Power and Droop-FMA are experimental single-load profiles. Their results do not validate the entire mix.</source>
+            <translation>Power ve Droop-FMA, deneysel tek yük profilleridir. Sonuçları karma testin tamamını doğrulamaz.</translation>
+        </message>
+        <message>
+            <source>Mix (default)</source>
+            <translation>Karma (varsayılan)</translation>
+        </message>
+        <message>
+            <source>Core load</source>
+            <translation>Çekirdek yükü</translation>
+        </message>
+        <message>
             <location filename="../src/gpustressbox.cpp" line="42"/>
             <source>GPU Test</source>
             <translation>GPU testi</translation>
@@ -13442,7 +13977,7 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
         <message><source>Logging live-monitor samples to %1</source><translation>Canlı izleme örnekleri %1 dosyasına kaydediliyor</translation></message>
         <message><source> (tick Live monitor to start sampling)</source><translation> (örneklemeyi başlatmak için Canlı izleme'yi işaretleyin)</translation></message>
-        <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Apply'a basana kadar hiçbir şey yazılmaz.</translation></message>
+        <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Uygula'ya basana kadar hiçbir şey yazılmaz.</translation></message>
         <message><source>Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).</source><translation>Profilde %1 hwphint kuralı var; burada yalnızca ilki düzenlenebilir (hepsi dosyada tutulur).</translation></message>
         <message><source>Nothing to apply</source><translation>Uygulanacak bir şey yok</translation></message>
         <message><source>Tick at least one value to write.</source><translation>Yazılacak en az bir değeri işaretleyin.</translation></message>
@@ -14197,6 +14732,18 @@ ve son okumadaki değer yan yana.</translation>
         <source>untouched (now %1)</source>
         <translation>değiştirilmez (şimdi %1)</translation>
     </message>
+        <message>
+            <source>ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV</source>
+            <translation>ThrottleStop %1: %2 mV burada izin verilen aralığın dışında, %3 mV olarak girildi</translation>
+        </message>
+        <message>
+            <source>The boot service leaves these values alone until you store a boot profile again or restart the computer.</source>
+            <translation>Açılış servisi, yeniden bir açılış profili kaydedene ya da bilgisayarı yeniden başlatana kadar bu değerlere dokunmaz.</translation>
+        </message>
+        <message>
+            <source>A boot/resume profile is stored: its service can write its own values over these. Store these as the boot profile to keep them.</source>
+            <translation>Kayıtlı bir açılış/uyanma profili var: servisi bu değerlerin üzerine kendi değerlerini yazabilir. Kalıcı olmaları için bunları açılış profili olarak kaydedin.</translation>
+        </message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -14625,6 +15172,16 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>Uygulama zaman aşımına uğradı: yeni eğri etkin olabilir. Kontrol etmek için eğriyi okuyun.</translation>
     </message>
     <message>
+        <source>VRAM offset in MHz of memory clock. NVIDIA&apos;s own tools count the transfer rate, which is twice
+the clock: 1500 here is 3000 there. It is written once.</source>
+        <translation>Bellek saati MHz&apos;i olarak VRAM ofseti. NVIDIA&apos;nın kendi araçları aktarım hızını sayar; bu, saatin
+iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</translation>
+    </message>
+    <message>
+        <source>A scene changed the GPU curve. Your unsaved edits are kept; Read Curve shows the values in use.</source>
+        <translation>Bir sahne GPU eğrisini değiştirdi. Kaydedilmemiş düzenlemeleriniz duruyor; Eğriyi Oku geçerli değerleri gösterir.</translation>
+    </message>
+    <message>
         <source>Trial over: requesting GPU curve reset.</source>
         <translation>Deneme bitti: GPU eğrisinin sıfırlanması isteniyor.</translation>
     </message>
@@ -14991,8 +15548,8 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>testte kaldı</translation>
         </message>
         <message>
-            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
-            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+            <source>That was an older version of the core test. Run it again: the test has changed since.</source>
+            <translation>Bu, çekirdek testinin eski bir sürümüydü. Yeniden çalıştırın: test o zamandan beri değişti.</translation>
         </message>
         <message>
             <source>Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.</source>
@@ -15009,6 +15566,18 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>UndervoltDialog</name>
+        <message>
+            <source>The curve in use has only weak test evidence.</source>
+            <translation>Kullanımdaki eğri için yalnız zayıf test kanıtı var.</translation>
+        </message>
+        <message>
+            <source>Weak pass (%1 min)</source>
+            <translation>Zayıf geçiş (%1 dk)</translation>
+        </message>
+        <message>
+            <source>This pass has insufficient verified duration, coverage or observation. It is history only; run the complete Mix before lowering voltage.</source>
+            <translation>Bu geçişin doğrulanmış süresi, kapsamı veya gözlemi yetersiz. Yalnız geçmiş kaydıdır; gerilimi düşürmeden önce tam karma testi çalıştırın.</translation>
+        </message>
         <message>
             <source>Undervolt planner</source>
             <translation>Undervolt planlayıcı</translation>
@@ -15196,8 +15765,12 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Bunu seç</translation>
         </message>
         <message>
-            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
-            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+            <source>That was an older version of the core test. Run it again: the test has changed since.</source>
+            <translation>Bu, çekirdek testinin eski bir sürümüydü. Yeniden çalıştırın: test o zamandan beri değişti.</translation>
+        </message>
+        <message>
+            <source>A core test did not finish its work in time, %1. The curve may be the cause, but so may the driver or another program.</source>
+            <translation>Bir çekirdek testi işini zamanında bitirmedi, %1. Nedeni eğri olabilir, ama sürücü veya başka bir program da olabilir.</translation>
         </message>
         <message>
             <source>The curve in use now passed only an older core test.</source>
@@ -15340,9 +15913,6 @@ Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her s
         <message><source>✓ found</source><translation>✓ bulundu</translation></message>
         <message><source>✗ missing</source><translation>✗ yok</translation></message>
         <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
-        <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
-        <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
-        <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
         <message><source>&quot;%1&quot; has no recorded goal. Which goal should the measurement be judged by (with that goal&apos;s default weights)?</source><translation>&quot;%1&quot; için kayıtlı hedef yok. Ölçüm hangi hedefe göre (o hedefin varsayılan ağırlıklarıyla) değerlendirilsin?</translation></message>
         <message><source>Against the boot value: %1</source><translation>Açılış değerine göre: %1</translation></message>
         <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
@@ -17900,6 +18470,18 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>NPU size  %1 columns × %2 rows</source>
             <translation>NPU boyutu  %1 sütun × %2 satır</translation>
         </message>
+        <message><source>Select changed</source><translation>Değişenleri seç</translation></message>
+        <message><source>Select none</source><translation>Seçimi kaldır</translation></message>
+        <message><source>Find a setting in every group</source><translation>Bütün gruplarda ayar ara</translation></message>
+        <message><source>Keep Wi-Fi and Bluetooth power management off</source><translation>Wi-Fi ve Bluetooth güç yönetimini kapalı tut</translation></message>
+        <message><source>Apply 1 setting</source><translation>1 ayarı uygula</translation></message>
+        <message><source>Apply %1 settings</source><translation>%1 ayarı uygula</translation></message>
+        <message><source>Limits</source><translation>Sınırlar</translation></message>
+        <message><source>1 conflict</source><translation>1 çakışma</translation></message>
+        <message><source>%1 conflicts</source><translation>%1 çakışma</translation></message>
+        <message><source>Use</source><translation>Kullan</translation></message>
+        <message><source>%1 is active</source><translation>%1 etkin</translation></message>
+        <message><source>%1 settings changed</source><translation>%1 ayar değiştirildi</translation></message>
         <message>
             <source>Waiting for approval…</source>
             <translation>Onay bekleyenler…</translation>
@@ -18029,6 +18611,63 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Another optimization operation is running. Try again when it has finished.</source>
             <translation>Başka bir optimizasyon işlemi sürüyor. Bitince yeniden deneyin.</translation>
         </message>
+        <message><source>Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.</source><translation>Hızlı sonuç: diğer dengeler ve sınırda kararlar atlandı. Önerinin yanındaki “Seçenekleri incele…” onları hesaplar.</translation></message>
+        <message><source>%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3</source><translation>%1 önerilen değer; %2 tanesi şu ankinden farklı ya da okunamadı. Uygula'dan önce hiçbir şey yazılmaz.%3</translation></message>
+        <message><source>Mixed · one by one</source><translation>Karma · tek tek</translation></message>
+        <message><source>Stock · each its own</source><translation>Stok · kendi değeri</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>This preset is no longer available.</source><translation>Bu ön ayar artık yok.</translation></message>
+        <message><source>Approval check finished. Review the status of the selected preset.</source><translation>Onay denetimi bitti. Seçili ön ayarın durumuna bak.</translation></message>
+        <message><source>Some approvals could not be checked. Try again.</source><translation>Bazı onaylar denetlenemedi. Yeniden dene.</translation></message>
+        <message><source>No setting of this page has a value that can be written at boot.</source><translation>Bu sayfada açılışta yazılabilecek değeri olan ayar yok.</translation></message>
+        <message><source>Cancelled</source><translation>İptal edildi</translation></message>
+        <message><source>Autotune was cancelled. Nothing was changed.</source><translation>Otomatik ayar iptal edildi. Hiçbir şey değişmedi.</translation></message>
+        <message><source>Weights · %1</source><translation>Ağırlıklar · %1</translation></message>
+        <message><source>How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only.</source><translation>Otomatik ayar iki değer arasında seçim yaparken bunların her biri ne kadar önemli olsun? 0 hesaba katmaz, 1 normaldir, daha yükseği daha önemlidir. Sayılar yalnızca bu hedef için saklanır.</translation></message>
+        <message><source>Steady frames and quick reactions.</source><translation>Düzenli kareler ve hızlı tepki.</translation></message>
+        <message><source>Work done per second: builds, encodes, averages.</source><translation>Saniyede yapılan iş: derleme, video kodlama, ortalama hız.</translation></message>
+        <message><source>Less power drawn, less heat and noise, longer battery life.</source><translation>Daha az güç, daha az ısı ve ses, daha uzun pil ömrü.</translation></message>
+        <message><source>More memory left free for programs.</source><translation>Programlara daha çok boş bellek kalır.</translation></message>
+        <message><source>Fewer risky values. It cannot go below 0.5.</source><translation>Daha az riskli değer. 0,5 altına inmez.</translation></message>
+        <message><source>Speed and power of the drives, as far as they were measured.</source><translation>Ölçüldüğü kadarıyla disklerin hızı ve gücü.</translation></message>
+        <message><source>0 trusts the measurements of the quiet computer, 1 those taken under load with little free memory.</source><translation>0 boştaki bilgisayarın ölçümlerine, 1 yük altında ve az boş bellekle yapılanlara güvenir.</translation></message>
+        <message><source>0 trusts the measurements of the cool computer, 1 those taken after it had warmed up.</source><translation>0 serin bilgisayarın ölçümlerine, 1 ısındıktan sonra yapılanlara güvenir.</translation></message>
+        <message><source>For games: power the processor saves counts as speed of the graphics card (NVIDIA Dynamic Boost).</source><translation>Oyunlar için: işlemcinin tasarruf ettiği güç, ekran kartı hızı sayılır (NVIDIA Dynamic Boost).</translation></message>
+        <message><source>Left at %1, the history of this computer makes it %2.</source><translation>%1 olarak bırakılırsa bu bilgisayarın geçmişi onu %2 yapar.</translation></message>
+        <message><source>Previous preset: %1</source><translation>Önceki ön ayar: %1</translation></message>
+        <message><source>Requested preset: %1</source><translation>İstenen ön ayar: %1</translation></message>
+        <message><source>The new preset leaves out settings changed earlier. Centurion could not restore all their original values, so it stopped before applying the new preset.</source><translation>Yeni ön ayar, daha önce değiştirilen bazı ayarları içermiyor. Centurion bunların hepsinin asıl değerini geri yazamadı, bu yüzden yeni ön ayarı uygulamadan durdu.</translation></message>
+        <message><source>Centurion could not restore all selected settings before applying the changes.</source><translation>Centurion, değişiklikleri uygulamadan önce seçilen ayarların hepsini geri alamadı.</translation></message>
+        <message><source>Partial trial. Close this report and choose Keep before the countdown ends to retain the applied values.</source><translation>Kısmi deneme. Uygulanan değerlerin kalması için bu raporu kapat ve geri sayım bitmeden “Tut” düğmesine bas.</translation></message>
+        <message><source>Applied as far as this computer allows. The settings below were skipped or are incomplete, the others stay.</source><translation>Bu bilgisayarın izin verdiği kadarı uygulandı. Aşağıdaki ayarlar atlandı ya da eksik kaldı, diğerleri kalıyor.</translation></message>
+        <message><source>Changes rolled back.</source><translation>Değişiklikler geri alındı.</translation></message>
+        <message><source>Rollback incomplete. Check the current values.</source><translation>Geri alma tamamlanmadı. Geçerli değerleri kontrol et.</translation></message>
+        <message><source>Last read: %1</source><translation>Son okunan: %1</translation></message>
+        <message><source>Range: %1…%2</source><translation>Aralık: %1…%2</translation></message>
+        <message><source>Allowed: 0, 1</source><translation>İzin verilen: 0, 1</translation></message>
+        <message><source>Allowed: %1</source><translation>İzin verilen: %1</translation></message>
+        <message><source>Deferred targets: %1. This helper did not identify the settings.</source><translation>Ertelenen hedef: %1. Yardımcı program hangi ayarlar olduğunu bildirmedi.</translation></message>
+        <message><source>Restoring original settings</source><translation>Asıl ayarlar geri yazılırken</translation></message>
+        <message><source>IRQ affinity: %1 targets refused the change. This alone does not cause rollback.</source><translation>IRQ dağılımı: %1 hedef değişikliği kabul etmedi. Bu tek başına geri almaya yol açmaz.</translation></message>
+        <message><source>Rolling back the attempted change</source><translation>Denenen değişiklik geri alınırken</translation></message>
+        <message><source>After resolving the issue, retry Apply. To discard all current tuning instead, use Back to stock → Everything Centurion changed. Check the restore result before trying another preset.</source><translation>Sorunu giderdikten sonra Uygula&apos;yı yeniden dene. Tüm ayarlardan vazgeçmek için Stoka dön → Centurion&apos;un değiştirdiği her şey yolunu kullan. Başka bir ön ayar denemeden önce geri alma sonucuna bak.</translation></message>
+        <message><source>Excluded from approval: %1</source><translation>Onayın dışında kalan: %1</translation></message>
+        <message><source>Excluded from the approved copy or storage target check.</source><translation>Onaylı kopyanın ya da disk denetiminin dışında kaldı.</translation></message>
+        <message><source>The helper did not report a reason.</source><translation>Yardımcı program neden bildirmedi.</translation></message>
+        <message><source>Another PIN operation is in progress. Try again when it finishes.</source><translation>Başka bir PIN işlemi sürüyor. Bitince yeniden dene.</translation></message>
+        <message><source>The unlock session ended. Remaining presets were not approved: %1</source><translation>Kilit yeniden kapandı. Kalan ön ayarlar onaylanmadı: %1</translation></message>
+        <message><source>“%1” holds values this computer refuses. Approve it without them?</source><translation>“%1” bu bilgisayarın kabul etmediği değerler içeriyor. Onlar olmadan onaylansın mı?</translation></message>
+        <message><source>Approve without them</source><translation>Onlar olmadan onayla</translation></message>
+        <message><source> · original settings blocked the switch</source><translation> · asıl ayarlar geçişi engelledi</translation></message>
+        <message><source> · rolled back</source><translation> · geri alındı</translation></message>
+        <message><source> · rollback incomplete</source><translation> · geri alma tamamlanmadı</translation></message>
+        <message><source>Approved with exclusions.</source><translation>Bazı değerler dışarıda bırakılarak onaylandı.</translation></message>
+        <message><source>Approval failed.</source><translation>Onaylanamadı.</translation></message>
+        <message><source>Show</source><translation>Göster</translation></message>
+        <message><source>%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.</source><translation>%2 kesmeden %1 tanesi taşınabilir. Kalan %3 kesmenin yerini çekirdek kendisi belirler; bu bir hata değildir.</translation></message>
+        <message><source>None of the %1 interrupts can be moved: the kernel places them itself.</source><translation>%1 kesmenin hiçbiri taşınamaz: yerlerini çekirdek kendisi belirler.</translation></message>
+        <message><source>They belong to the disk queues and answer on the core that asked for the data.</source><translation>Bunlar disk kuyruklarına aittir ve veriyi isteyen çekirdekte yanıt verir.</translation></message>
+        <message><source>&lt;br&gt;&lt;i&gt;The current value can only be read by root.&lt;/i&gt;</source><translation>&lt;br&gt;&lt;i&gt;Şu anki değeri yalnızca root okuyabilir.&lt;/i&gt;</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -18981,6 +19620,21 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Fixed SMU slot layout: a slot number is the hardware&apos;s own, not the OS core number.</source>
             <translation>Sabit SMU yuva düzeni: yuva numarası donanımın kendi numarasıdır, işletim sisteminin çekirdek numarası değildir.</translation>
         </message>
+        <message><source>CCD0 only</source><translation>Yalnızca CCD0</translation></message>
+        <message><source>All CCDs</source><translation>Bütün CCD’ler</translation></message>
+        <message><source>Apply to all</source><translation>Hepsine uygula</translation></message>
+        <message><source>The values written at boot wait here now. Press Apply to write them.</source><translation>Açılışta yazılan değerler şimdi burada bekliyor. Yazmak için Uygula'ya bas.</translation></message>
+        <message><source>This page already has the values written at boot.</source><translation>Bu sayfadaki değerler zaten açılışta yazılanlarla aynı.</translation></message>
+        <message><source>Also at boot</source><translation>Açılışta da</translation></message>
+        <message><source>Write the changed settings of this page at every start of the system too? The rest of what is written at boot stays as it is.</source><translation>Bu sayfanın değişen ayarları sistemin her açılışında da yazılsın mı? Açılışta yazılan diğer değerler olduğu gibi kalır.</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer, sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu arada güç profili değişti, öneri artık uymuyor. Yeniden hesaplat.</translation></message>
+        <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
+        <message>
+            <source>This trial had already ended. Check the live values.</source>
+            <translation>Bu deneme zaten sona ermişti. Canlı değerleri kontrol edin.</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -19481,8 +20135,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>amd-pstate active modunda bu ayar esas olarak EPP'nin çalışıp çalışmayacağını belirler: 'performance', aşağıdaki EPP ayarından bağımsız olarak EPP'yi 0'a sabitler; 'powersave' EPP'nin karar vermesine izin verir. Oyun için burada 'powersave' bırakıp davranışı EPP ile yönetin: EPP daha ince basamaklara sahiptir (2 yerine 5 seviye) ve daha hızlı değişir. 'performance' yalnızca sabit, en kötü durum alt sınırı gerektiğinde (ör. Competitive profili) veya çekirdek/firmware EPP'yi yok sayıyorsa kullanın. İki veya daha fazla CCD'li yongalarda bu satır gizlenir; Governor · CCD0 ve · CCD1 üzerinden ayarlayın (tüm yongada tek yönetici istiyorsanız ikisine de aynı değeri verin). Tek CCD'li yongada CCD satırları bulunmadığı için tek ayar yeri burasıdır.</translation>
         </message>
         <message>
-            <source>EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -&gt; performance; general gaming on AC -&gt; balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -&gt; balance_power; power -&gt; power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it.</source>
-            <translation>CPPC firmware'ine gönderilen EPP tercihi (active modunda); en agresiften en verimliye beş kademedir. Etkili olması için frekans yöneticisi 'powersave' olmalıdır. Kullanıma göre seçin: rekabetçi/gecikmeye duyarlı kullanım → performance; AC'de genel oyun → balance_performance (genellikle FPS farkı yoktur, ancak belirgin biçimde daha serin/sessizdir); pilde veya hafif masaüstü işleri → balance_power; power → güç tasarrufu önceliği ve daha düşük sürekli frekans. Yük değişiminden hemen sonra kare süreleri dalgalanıyorsa başka ayarlara dokunmadan balance_performance deneyin; bu dalgalanma çoğu kez EPP'nin Boost için fazla temkinli davranmasından kaynaklanır. 2+ CCD'li yongada bu satır gizlenir; EPP · CCD0 ve · CCD1 kullanılır. Tek CCD'li yongada CCD satırları olmadığından tek ayar yeri burasıdır.</translation>
+            <source>EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -&gt; performance; general gaming on AC -&gt; balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -&gt; balance_power; power -&gt; power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it. Kernels that accept raw values (amd-pstate since 7.1, intel_pstate with HWP) also offer steps in between, from 0 = performance to 255 = power.</source>
+            <translation>CPPC firmware'ine gönderilen EPP tercihi (active modunda); en agresiften en verimliye beş kademedir. Etkili olması için frekans yöneticisi 'powersave' olmalıdır. Kullanıma göre seçin: rekabetçi/gecikmeye duyarlı kullanım → performance; AC'de genel oyun → balance_performance (genellikle FPS farkı yoktur, ancak belirgin biçimde daha serin/sessizdir); pilde veya hafif masaüstü işleri → balance_power; power → güç tasarrufu önceliği ve daha düşük sürekli frekans. Yük değişiminden hemen sonra kare süreleri dalgalanıyorsa başka ayarlara dokunmadan balance_performance deneyin; bu dalgalanma çoğu kez EPP'nin Boost için fazla temkinli davranmasından kaynaklanır. 2+ CCD'li yongada bu satır gizlenir; EPP · CCD0 ve · CCD1 kullanılır. Tek CCD'li yongada CCD satırları olmadığından tek ayar yeri burasıdır. Sayısal değer kabul eden çekirdekler (7.1'den beri amd-pstate, HWP'li intel_pstate) ara kademeler de sunar: 0 = performance, 255 = power.</translation>
         </message>
         <message>
             <source>Per-core EPP boost (amd_pstate.epp_boost, global; the patch series has no per-policy knob). Only on kernels with the (not upstream) epp_boost patch; the row shows n/a otherwise. While it is on, the driver samples every core's busy share (at most every 10 ms) and gives a core that is at least half busy the performance EPP for as long as it stays busy, whatever EPP its policy has; idle and lightly used cores keep the policy's efficient EPP. That is what a game's main thread needs when the package power is shared with the GPU: better 1 % lows without raising the whole package. Autotune turns it on for the Gaming and Throughput goals as a fixed part of the goal (no benchmark overrides it) and the Gaming / Competitive / Compile throughput presets carry it; off for power saving.</source>
@@ -19901,8 +20555,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Cache duyarlı zamanlama koruması: tercih edilen LLC'nin bu kullanım yüzdesinin üzerinde kümelenme gevşetilir; iş parçacıkları yeniden diğer LLC'ye yayılır. Sonraki bazı sürümlerde dosya adı llc_overaggr_pct'dir; hangisi varsa o kullanılır. CONFIG_SCHED_CACHE gerekir.</translation>
         </message>
         <message>
-            <source>Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years and was switched on in the scheduler tree in Nov 2025 (kernels after that have it on already - the row shows the live value). On for interactive and game loads; leave at kernel default for pure throughput.</source>
-            <translation>Uyanma ön alma buddy mekanizması: bir görev diğerini uyandırdığında, ikisinin cache'te sıcak veri paylaştığı varsayımıyla uyananı sıradaki görev olarak tercih eder (oyunun ana iş parçacığının render/ses iş parçacığına iş vermesi, pipe veya futex devri). Çekirdek kaynağı bunu daha iyi cache yakınlığı olarak açıklar. Yıllarca varsayılan kapalıydı; Kasım 2025'te zamanlayıcı ağacında açıldı (sonraki çekirdeklerde zaten açıktır; satır canlı değeri gösterir). Etkileşimli/oyun yüklerinde açık, salt iş hacminde çekirdek varsayılanında bırakın.</translation>
+            <source>Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years. It was switched on in the scheduler tree in Nov 2025 and off again in Jan 2026, because databases and Java servers became slower; releases ship with it off. Try it for a game only when a measurement on this machine shows a gain.</source>
+            <translation>Uyanma ön alma buddy mekanizması: bir görev diğerini uyandırdığında, ikisinin cache'te sıcak veri paylaştığı varsayımıyla uyananı sıradaki görev olarak tercih eder (oyunun ana iş parçacığının render/ses iş parçacığına iş vermesi, pipe veya futex devri). Çekirdek kaynağı bunu daha iyi cache yakınlığı olarak açıklar. Yıllarca varsayılan kapalıydı. Kasım 2025'te zamanlayıcı ağacında açıldı, veritabanları ve Java sunucuları yavaşladığı için Ocak 2026'da yeniden kapatıldı; yayımlanan sürümlerde kapalıdır. Oyun için yalnızca bu makinedeki bir ölçüm kazanç gösteriyorsa deneyin.</translation>
         </message>
         <message>
             <source>Wakeup preemption is inhibited until the running task has reached its zero-lag point or used up its slice (default on); tasks with a shorter slice may still cancel it (PREEMPT_SHORT). On = fewer preemptions and context switches, better throughput; off = every eligible wakeup may preempt at once, lower worst-case wake-up latency, more switches. Leave on unless you are chasing a specific latency spike.</source>
@@ -20221,16 +20875,16 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Zamanlama alanı PKG: tüm paketi, yani önbellek alanları (CCD'ler) arası dengelemeyi kapsar. CPU meşgulken dengeleme aralığının kaç kat uzatıldığı. Standart 16. Düşük = meşgul CPU'lar daha sık dengelenir, yüksek = meşgul bir CPU daha uzun süre rahat bırakılır. Her CPU'nun PKG alanına uygulanır; çekirdek, CPU hot-plug ve cpuset değişikliklerinde alanları yeniden kurar ve bu değeri sıfırlar. Yalnız o seviye varsa görünür.</translation>
         </message>
         <message>
-            <source>Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.</source>
-            <translation>Çekirdek 6.6+: bağımsız workqueue işinin onu kuyruğa alan CPU'dan ne kadar uzağa taşınabileceği. cache (varsayılan) = aynı L3 içinde; iki CCD'li Ryzen'de iş istendiği yongada kalır, CCD'ler arası cache trafiği yoktur. smt / cpu = daha dar alan (daha iyi yerellik, daha zayıf iş dağılımı); numa / system = her yere gidebilir (ağır işi dağıtmak için en iyi, yerellik için en kötü). Bunu 'Unbound workqueue CPUs' ile birlikte kullanın: o katı CPU maskesidir, bu satır yalnızca maskenin içindeki yerellik tercihidir.</translation>
+            <source>Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock before 7.1) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; cache_shard (stock since 7.1) = groups of at most cache_shard_size cores inside one L3, which keeps large L3 domains from sharing one worker pool lock; on a CCD with 8 cores it equals cache; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.</source>
+            <translation>Çekirdek 6.6+: bağımsız workqueue işinin onu kuyruğa alan CPU'dan ne kadar uzağa taşınabileceği. cache (7.1 öncesinde varsayılan) = aynı L3 içinde; iki CCD'li Ryzen'de iş istendiği yongada kalır, CCD'ler arası cache trafiği yoktur. cache_shard (7.1'den beri varsayılan) = bir L3 içinde en çok cache_shard_size çekirdeklik gruplar; büyük L3 alanlarının tek bir işçi havuzu kilidini paylaşmasını önler, 8 çekirdekli CCD'de cache ile aynıdır. smt / cpu = daha dar alan (daha iyi yerellik, daha zayıf iş dağılımı); numa / system = her yere gidebilir (ağır işi dağıtmak için en iyi, yerellik için en kötü). Bunu 'Unbound workqueue CPUs' ile birlikte kullanın: o katı CPU maskesidir, bu satır yalnızca maskenin içindeki yerellik tercihidir.</translation>
         </message>
         <message>
             <source>Confines every unbound kernel workqueue (writeback, crypto, most filesystem background work) to the CPUs of one CCD, keeping that background work off whichever CCD the game runs on. Typical use: set this to 'frequency' (or whichever CCD is NOT hosting the game) while the Game launch tab's affinity points the game at 'cache'/the V-Cache CCD - filesystem/crypto work then physically cannot preempt or share L2/L3 with the game's threads. Pick 'all' to undo (kernel default spreads across every CPU). Only offered with 2+ CCDs; a single-CCD chip has nothing to confine work away from.</source>
             <translation>Bütün bağımsız çekirdek workqueue'larını (writeback, kripto ve çoğu dosya sistemi arka plan işi) bir CCD'nin CPU'larıyla sınırlar; oyunun çalıştığı CCD'den arka plan işini uzaklaştırır. Tipik kullanım: Game launch sekmesinin CPU yakınlığı 'cache'/V-Cache CCD'yi seçerken bunu 'frequency' (veya oyunun bulunmadığı CCD) yapın. Böylece dosya sistemi/kripto işi oyunun iş parçacıklarını fiziksel olarak ön alamaz, L2/L3'ünü paylaşamaz. Geri almak için 'all' seçin (çekirdek varsayılanı bütün CPU'lara yayar). Yalnızca 2+ CCD'de sunulur; tek CCD'de uzaklaştırılacak ayrı alan yoktur.</translation>
         </message>
         <message>
-            <source>Sets smp_affinity_list for every IRQ to one CCD's CPUs, so device interrupts (network, USB, most peripherals) fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Best-effort by design - multi-queue NVMe/network IRQs are often kernel-managed and refuse a manual affinity change (reported as 'refused', not a failure); single-CPU-only IRQs (per-CPU timers) are skipped since they say nothing about policy either way. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).</source>
-            <translation>Her IRQ için smp_affinity_list değerini bir CCD'nin CPU'larına ayarlar; böylece aygıt kesmeleri (ağ, USB, çoğu çevre birimi) oyunun kullanmadığı çekirdeklerde çalışır. Workqueue CPU'larıyla aynı mantık: oyun dışı CCD'yi seçin. Bilerek en iyi çaba esaslıdır: çok kuyruklu NVMe/ağ IRQ'ları çoğunlukla çekirdek kontrolündedir ve elle yakınlık değişimini reddeder ('refused' gösterilir, hata sayılmaz). CPU başına sabit kesmeler (CPU zamanlayıcıları) politika açısından anlam taşımadığı için atlanır. 'all' çekirdeğin varsayılan dağılımını geri yükler. Çalışan irqbalance hizmeti ayarı saniyeler içinde bozacağı için bir CCD seçildiğinde durdurulur; geri yüklemede veya 'all' seçildiğinde yeniden başlatılır (yalnızca Centurion durdurduysa).</translation>
+            <source>Chooses the CPUs that handle device interrupts (network, USB, sound, GPU and most others), so they fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Interrupts the kernel places itself are left out: above all the disk queues of NVMe drives, which always answer on the core that asked for the data. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).</source>
+            <translation>Aygıt kesmelerini (ağ, USB, ses, ekran kartı ve diğerlerinin çoğu) hangi CPU'ların karşılayacağını seçer; böylece kesmeler oyunun kullanmadığı çekirdeklere gider. Yukarıdaki workqueue CPU'larıyla aynı mantık: oyunun çalışmadığı CCD'yi seçin. Yerini çekirdeğin kendisinin belirlediği kesmeler dışarıda bırakılır; bunların başında NVMe disk kuyrukları gelir, onlar her zaman veriyi isteyen çekirdekte yanıt verir. 'all' çekirdeğin varsayılan dağılımını geri getirir. Çalışan bir irqbalance hizmeti ayarı saniyeler içinde bozardı: bir CCD seçiliyken durdurulur, geri alındığında ya da 'all' seçildiğinde yeniden başlatılır (yalnız Centurion durdurduysa).</translation>
         </message>
         <message>
             <source>I/O scheduler for every whole disk (nvme*, sd*, mmcblk*, vd*) that supports the option. none = no reordering/merging, lowest per-request latency - right for a fast NVMe SSD doing mostly single-queue-depth reads, which is what game loading usually looks like; all the gaming presets here set this. mq-deadline = bounds worst-case latency while still merging/reordering some, a reasonable default for a spinning disk or mixed workloads. kyber = tries to hit explicit latency targets, tunable but more complex. bfq = fairness-focused, best when several processes compete hard for the same disk (e.g. downloading while playing) at some cost to raw throughput.</source>
@@ -20521,12 +21175,12 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Çalışan zram aygıtı için kullanılabilecek fiziksel RAM bütçesini bayt cinsinden sınırlar. 0 bellek sınırı yok demektir. Bu değer zram sanal disk boyutu değildir; etkin swap aygıtının sıkıştırma algoritmasını değiştirmez. Çok düşük bir sınır bellek baskısında swap yazmalarının başarısız olmasına yol açabilir.</translation>
         </message>
         <message>
-            <source>Only interrupts associated with NVMe PCI controllers. Place on the non-game CCD; managed MSI-X interrupts can reject changes. irqbalance must not fight a pinned value.</source>
-            <translation>Yalnızca NVMe PCI denetleyicilerine bağlı MSI/MSI-X kesmelerinin CPU yakınlığını ayarlar. Oyun dışı CCD tercih edilebilir. Çekirdeğin yönettiği bazı MSI-X kesmeleri bu değişikliği reddedebilir. irqbalance yeniden yazmayı önlemek için durdurulur ve geri alma işleminde durumu denetlenir.</translation>
+            <source>Which CPUs handle the interrupts of all NVMe drives, as far as they can be moved. The kernel places the interrupts of the disk queues itself: each one answers on the core that asked for the data, so disk work of one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small.</source>
+            <translation>Tüm NVMe disklerin kesmelerini, taşınabildikleri kadarıyla, hangi CPU'ların karşılayacağını seçer. Disk kuyruklarının kesmelerini çekirdek kendisi yerleştirir: her biri veriyi isteyen çekirdekte yanıt verir, bu yüzden bir CCD'nin disk işi diğerini rahatsız etmez. Taşınabilen, çoğunlukla disk başına tek bir denetim kesmesidir ve etkisi küçüktür.</translation>
         </message>
         <message>
-            <source>Only interrupts of physical PCI network controllers. Best effort; apply separately from the global IRQ setting.</source>
-            <translation>Yalnızca fiziksel PCI ağ denetleyicilerine ait kesmelerin CPU yakınlığını değiştirir. Global IRQ ayarından bağımsız olarak uygulanır. Çok kuyruklu aygıtlar veya çekirdeğin yönettiği IRQ hatları değişikliği reddedebilir; sonuçları oyun gecikmesi ve ağ performansıyla ölçün.</translation>
+            <source>Which CPUs handle the interrupts of the network adapters (Wi-Fi and Ethernet on PCI Express). Useful for online games: point it at the CCD the game does not use.</source>
+            <translation>Ağ bağdaştırıcılarının (PCI Express üzerindeki Wi-Fi ve Ethernet) kesmelerini hangi CPU'ların karşılayacağını seçer. Çevrim içi oyunlarda işe yarar: oyunun kullanmadığı CCD'yi seçin.</translation>
         </message>
         <message>
             <source>Only NVIDIA display-controller MSI interrupts, not all PCI devices in the GPU tree. May be kernel-managed; do not change for a GPU experiencing Xid errors.</source>
@@ -20580,6 +21234,248 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Asks the firmware of an AMD Ryzen AI NPU (amdxdna driver) for one of its power modes. &apos;default&apos; lets the firmware pick the clock from the load. &apos;low&apos; and &apos;medium&apos; save power, &apos;high&apos; and &apos;turbo&apos; hold higher clocks for local AI work and cost power and heat, shared with the CPU cores. Games do not use the NPU. The driver offers no clock or voltage control. The row is hidden on CPUs without this NPU. Hover the live value for the NPU&apos;s firmware, size, clocks and power.</source>
             <translation>AMD Ryzen AI NPU&apos;sunun (amdxdna sürücüsü) donanım yazılımından güç modlarından birini ister. &apos;default&apos; saati yüke göre donanım yazılımına bırakır. &apos;low&apos; ve &apos;medium&apos; güç tasarrufu sağlar; &apos;high&apos; ve &apos;turbo&apos; yerel yapay zekâ işleri için daha yüksek saatleri korur, işlemci çekirdekleriyle paylaşılan güç ve ısı bütçesinden harcar. Oyunlar NPU&apos;yu kullanmaz. Sürücü saat veya voltaj denetimi sunmaz. Bu NPU&apos;su olmayan işlemcilerde satır gizlidir. NPU&apos;nun donanım yazılımı, boyutu, saatleri ve gücü için canlı değerin üzerinde bekleyin.</translation>
         </message>
+        <message>
+            <source>64 KB folios for shared memory (memfd, Wine/Proton shared sections, some graphics buffers). within_size = only where the whole 64 KB lies inside the file, so almost no memory is wasted; advise = only where the program asks; always = everywhere, can waste memory in sparse files; inherit = follow THP shmem above; never = kernel default. Existing files keep their pages until they are written again.</source>
+            <translation>Paylaşılan bellek için 64 KB sayfalar (memfd, Wine/Proton paylaşılan bölümleri, bazı grafik arabellekleri). boyut sınırında (within_size) = yalnızca 64 KB'ın tamamı dosyanın içindeyse, bu yüzden neredeyse hiç bellek boşa gitmez; isteğe göre (advise) = yalnızca program isterse; her zaman (always) = her yerde, seyrek dosyalarda bellek israf edebilir; devral (inherit) = yukarıdaki THP shmem satırına uyar; asla (never) = çekirdek varsayılanı. Var olan dosyalar yeniden yazılana kadar eski sayfalarını korur.</translation>
+        </message>
+        <message>
+            <source>All mounted F2FS volumes: how long changes to the file system's own records may wait before a periodic checkpoint writes them (stock 60 s). Longer = fewer background writes and longer NVMe sleep; after a crash or power cut more recent work that no program synced can be lost. Programs that call fsync are not affected.</source>
+            <translation>Bağlı bütün F2FS bölümleri: dosya sisteminin kendi kayıtlarındaki değişikliklerin, düzenli denetim noktası onları yazana kadar ne kadar bekleyebileceği (varsayılan 60 s). Uzun aralık = daha az arka plan yazması ve daha uzun NVMe uykusu; çökme veya elektrik kesintisinde hiçbir programın diske eşitlemediği daha fazla yeni iş kaybolabilir. fsync çağıran programlar etkilenmez.</translation>
+        </message>
+        <message>
+            <source>All mounted F2FS volumes, kernel 7.4+: how often a background thread writes cached metadata back (stock 5000 ms). Longer = fewer wake-ups on battery; more cached metadata stays in memory.</source>
+            <translation>Bağlı bütün F2FS bölümleri, çekirdek 7.4+: bir arka plan iş parçacığının önbellekteki üst veriyi ne sıklıkla diske yazdığı (varsayılan 5000 ms). Uzun aralık = pilde daha az uyanma; bellekte daha çok üst veri bekler.</translation>
+        </message>
+        <message>
+            <source>1 = kernel work that waits for RCU (module loading, network and cgroup changes) finishes sooner, by interrupting every busy CPU; this can raise CPU use, real-time latency and power draw. 0 = kernel default. Set at boot by rcupdate.rcu_expedited=1. Has no effect while the row below is 1.</source>
+            <translation>1 = RCU bekleyen çekirdek işleri (modül yükleme, ağ ve cgroup değişiklikleri) meşgul olan her CPU kesilerek daha erken biter; bu, CPU kullanımını, gerçek zamanlı gecikmeyi ve güç tüketimini artırabilir. 0 = çekirdek varsayılanı. Önyüklemede rcupdate.rcu_expedited=1 ile açılır. Alttaki satır 1 iken etkisi yoktur.</translation>
+        </message>
+        <message>
+            <source>1 = every wait for RCU takes the normal, quieter path, even where the kernel asks for the fast one: fewer interruptions, but module loading, network and cgroup changes can take noticeably longer. 0 = kernel default. Wins over the row above.</source>
+            <translation>1 = çekirdek hızlı yolu istese bile her RCU beklemesi normal, daha sessiz yolu kullanır: daha az kesinti olur, ancak modül yükleme, ağ ve cgroup değişiklikleri belirgin biçimde uzayabilir. 0 = çekirdek varsayılanı. Üstteki satıra göre önceliklidir.</translation>
+        </message>
+        <message><source>Which CPUs handle this drive's interrupts, as far as they can be moved. The kernel places the interrupts of the drive's queues itself: each one answers on the core that asked for the data, so a drive used from one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small. A drive keeps its number until another one is added or removed (order of the serial numbers).</source><translation>Bu diskin kesmelerini, taşınabildikleri kadarıyla, hangi CPU'ların karşılayacağını seçer. Diskin kuyruk kesmelerini çekirdek kendisi yerleştirir: her biri veriyi isteyen çekirdekte yanıt verir, bu yüzden bir CCD'den kullanılan disk diğerini rahatsız etmez. Taşınabilen, çoğunlukla disk başına tek bir denetim kesmesidir ve etkisi küçüktür. Disk, başka bir disk takılıp çıkarılana kadar numarasını korur (seri numarası sırası).</translation></message>
+        <message><source>Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, bu diskin PCIe bağlantısının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Takılan, kopan ya da bağlantı hatası veren bir disk için off seçin; diğerleri uyumaya devam edebilir. 'performance' ilkesinde hiçbir bağlantı uyumaz. Disk, başka bir disk takılıp çıkarılana kadar numarasını korur (seri numarası sırası).</translation></message>
+        <message><source>Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, Wi-Fi ve Ethernet bağdaştırıcılarının PCIe bağlantılarının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Bağlantı kopuyorsa ya da boşta ping sıçrıyorsa off seçin. 'performance' ilkesinde hiçbir bağlantı uyumaz. Wi-Fi/Bluetooth güç yönetimi kilidi bu ayarın önüne geçer.</translation></message>
+        <message><source>Temperature at which this drive reports a warning to the system (hwmon temp1_max); drives often leave the factory with different limits. It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.</source><translation>Bu diskin sisteme uyarı bildirdiği sıcaklık (hwmon temp1_max); diskler fabrikadan çoğu zaman farklı sınırlarla çıkar. Yalnızca alarmı değiştirir: diskin kendi ısıl kısma ve kapanma sınırları değişmez. Diskler değeri tam kelvine yuvarlar ve güç kesilince unutur.</translation></message>
+        <message><source>Receive buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı alım tamponu. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Send buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı gönderim tamponu. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Memory per socket for options and zero-copy bookkeeping. Only programs that send without copying use much of it.</source><translation>Soket başına seçenekler ve kopyasız gönderim kayıtları için bellek. Çoğunu yalnızca kopyalamadan gönderen programlar kullanır.</translation></message>
+        <message><source>Builds packets from single pages instead of 32 KB blocks.</source><translation>Paketleri 32 KB'lık bloklar yerine tek sayfalarla kurar.</translation></message>
+        <message><source>Pages each CPU may charge for sockets before touching the shared counter. Matters most on processors with many cores.</source><translation>Her çekirdeğin ortak sayaca dokunmadan soketlere yazabileceği sayfa sayısı. En çok, çok çekirdekli işlemcilerde önemlidir.</translation></message>
+        <message><source>Takes the receive time before the packet is spread to another CPU. Only matters while RPS spreads packets over CPUs.</source><translation>Alım zamanını paket başka çekirdeğe dağıtılmadan önce alır. Yalnızca RPS paketleri işlemcilere dağıtırken önemlidir.</translation></message>
+        <message><source>TCP picks a new flow hash when a connection stalls, which can route around a bad path. Only helps where the network has several paths.</source><translation>TCP bağlantı takılınca yeni akış özeti seçer; bozuk yolun çevresinden dolaşabilir. Yalnızca ağda birden çok yol varsa işe yarar.</translation></message>
+        <message><source>How often a busy connection may move to the send queue of the CPU it runs on now. Only matters with a network card that has several send queues.</source><translation>Yoğun bir bağlantının, şu an çalıştığı çekirdeğin gönderim kuyruğuna ne sıklıkla geçebileceği. Yalnızca birden çok gönderim kuyruğu olan ağ kartında önemlidir.</translation></message>
+        <message><source>Packets that may wait in front of the queue discipline before they are dropped. Only matters when many CPUs send through one card at once.</source><translation>Kuyruk disiplininin önünde, atılmadan bekleyebilecek paket sayısı. Yalnızca birçok işlemci aynı anda tek karttan gönderirken önemlidir.</translation></message>
+        <message><source>Receive memory every UDP socket keeps even when memory is short. Only matters while network memory is short.</source><translation>Bellek darken bile her UDP soketinin koruduğu alım belleği. Yalnızca ağ belleği daraldığında önemlidir.</translation></message>
+        <message><source>Messages a local datagram socket holds before the sender waits. Counts for sockets opened after the change.</source><translation>Yerel datagram soketinin, gönderen beklemeden önce tuttuğu ileti sayısı. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Upper limit for the data the kernel hands to the card at once. Wired cards only; most Wi-Fi drivers do not use it. Lower it only on a slow link: on a fast one it costs speed.</source><translation>Çekirdeğin karta tek seferde verdiği veri için üst sınır. Yalnızca kablolu kartlar; Wi-Fi sürücülerinin çoğu kullanmaz. Yalnızca yavaş hatta düşürün: hızlı hatta hız kaybettirir.</translation></message>
+        <message><source>Sends packets that only cross a bridge through iptables too. Shown only while the br_netfilter module is loaded, usually by Docker or Kubernetes.</source><translation>Yalnızca köprüden geçen paketleri de iptables'tan geçirir. Yalnızca br_netfilter modülü yüklüyken görünür; genellikle Docker veya Kubernetes yükler.</translation></message>
+        <message><source>Finished connections that may wait until a server program accepts them. Only for a computer that others connect to. Counts for sockets opened after the change.</source><translation>Sunucu programı kabul edene dek bekleyebilecek hazır bağlantı sayısı. Yalnızca başkalarının bağlandığı bilgisayar için. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Connections a server keeps while the handshake is not finished. Only for a computer that others connect to. Counts for sockets opened after the change. The kernel picks the stock value from the amount of memory.</source><translation>El sıkışma bitmeden sunucunun tuttuğu bağlantı sayısı. Yalnızca başkalarının bağlandığı bilgisayar için. Değişiklikten sonra açılan soketler için geçerlidir. Çekirdek varsayılan değeri bellek miktarına göre seçer.</translation></message>
+        <message><source>How often a server repeats its answer to a client that went silent. Only for a computer that others connect to.</source><translation>Sunucunun, susan istemciye yanıtını kaç kez yinelediği. Yalnızca başkalarının bağlandığı bilgisayar için.</translation></message>
+        <message><source>Lets TCP measure delay exactly and recognise old packets; 2 leaves out the random offset. Counts for connections opened after the change.</source><translation>TCP'nin gecikmeyi tam ölçmesini ve eski paketleri tanımasını sağlar; 2 rastgele kaymayı kaldırır. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Tells the sender which packets are missing, so only those are sent again. Counts for connections opened after the change.</source><translation>Göndericiye hangi paketlerin eksik olduğunu söyler; yalnızca onlar yinelenir. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Tells the sender about packets that arrived twice, so it can undo a needless slow-down. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>İki kez gelen paketleri göndericiye bildirir; o da gereksiz yavaşlamayı geri alır. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Sends the end of a transfer again soon instead of waiting for the long timeout. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Aktarımın sonunu uzun zaman aşımını beklemeden erken yineler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>How TCP tells lost packets from reordered ones; 3 keeps the reordering window fixed, 5 ignores duplicate acknowledgements. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>TCP'nin kayıp paketi sırası karışmış paketten ayırma yolu; 3 yeniden sıralama penceresini sabit tutar, 5 yinelenen onayları saymaz. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Notices when a timeout came from a short delay and not from a loss. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Zaman aşımının kayıptan değil kısa bir gecikmeden geldiğini fark eder. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Connections with little traffic, such as games and SSH, repeat a lost packet at a steady pace six times. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Oyun ve SSH gibi az trafikli bağlantılar kayıp paketi altı kez sabit aralıkla yineler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>First attempts of a new connection that come one second apart before the wait doubles. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Yeni bağlantının, bekleme ikiye katlanmadan önce birer saniye arayla yaptığı denemeler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>How often a new connection is tried before the program gets an error.</source><translation>Program hata almadan önce yeni bağlantının kaç kez denendiği.</translation></message>
+        <message><source>How often data is repeated before an open connection is given up, about 15 minutes with 15.</source><translation>Açık bağlantı bırakılmadan verinin kaç kez yinelendiği; 15 ile yaklaşık 15 dakika.</translation></message>
+        <message><source>Limits how long TCP waits before the next attempt while the link is down. Counts for connections opened after the change. Needs Linux 6.15 or newer. A shorter wait also means the attempts run out sooner; the connection is still kept as long as the patience setting says.</source><translation>Hat yokken TCP'nin bir sonraki denemeden önce ne kadar bekleyeceğini sınırlar. Değişiklikten sonra açılan bağlantılar için geçerlidir. Linux 6.15 veya yenisi gerekir. Bekleme kısalınca denemeler de erken biter; bağlantı yine sabır ayarının belirlediği süre kadar tutulur.</translation></message>
+        <message><source>Packets that may arrive out of order before TCP assumes a loss. Only matters where packets arrive out of order.</source><translation>TCP kayıp saymadan önce sırası karışabilecek paket sayısı. Yalnızca paketlerin sırası karışıyorsa önemlidir.</translation></message>
+        <message><source>How far TCP may raise the reordering limit by itself. Only matters where packets arrive out of order.</source><translation>TCP'nin sıra karışması sınırını kendi başına ne kadar yükseltebileceği. Yalnızca paketlerin sırası karışıyorsa önemlidir.</translation></message>
+        <message><source>Seconds the lowest delay of a connection counts as its base value. Matters mostly when the same computer moves between networks.</source><translation>Bağlantının en düşük gecikmesinin temel değer sayıldığı saniye. En çok, bilgisayar ağdan ağa geçtiğinde önemlidir.</translation></message>
+        <message><source>Takes back receive space already promised when memory runs short. Only matters while network memory is short.</source><translation>Bellek azalınca söz verilmiş alım alanını geri alır. Yalnızca ağ belleği daraldığında önemlidir.</translation></message>
+        <message><source>Starts every connection fresh instead of using what the last one to that address learned. Matters mostly when the same computer moves between networks.</source><translation>Her bağlantıyı, aynı adrese giden öncekinin öğrendiklerini kullanmadan başlatır. En çok, bilgisayar ağdan ağa geçtiğinde önemlidir.</translation></message>
+        <message><source>Does not carry the slow-start limit of an old connection over to a new one.</source><translation>Eski bağlantının hızlı başlangıç sınırını yenisine taşımaz.</translation></message>
+        <message><source>Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer. Only matters with thousands of short connections.</source><translation>Yeni giden bağlantının, kapanıştan sonra bekleyen portu almasına izin verir; 2 yalnızca bu bilgisayarın içinde. Yalnızca binlerce kısa bağlantıda önemlidir.</translation></message>
+        <message><source>Joins small packets when they have to be sent again. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Yeniden gönderilen küçük paketleri birleştirir. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Seconds Fast Open stays off after a network seems to swallow its packets. Only matters while TCP Fast Open is on.</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye. Yalnızca TCP Fast Open açıkken önemlidir.</translation></message>
+        <message><source>Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1).</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener. Yalnızca ECN istenirken (tcp_ecn 1) önemlidir.</translation></message>
+        <message><source>Packet size path probing starts from. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının başladığı paket boyutu. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
+        <message><source>Seconds until path probing tries a larger packet again. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının daha büyük paketi yeniden denemesine kadar geçen saniye. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
+        <message><source>Finds the socket of an incoming packet before the route, which saves one lookup. Switching it off only pays on a router.</source><translation>Gelen paketin soketini yönlendirmeden önce bulur, bir aramadan kazandırır. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>The early lookup for TCP only. Switching it off only pays on a router.</source><translation>Erken aramanın yalnızca TCP kısmı. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>The early lookup for UDP only. Switching it off only pays on a router.</source><translation>Erken aramanın yalnızca UDP kısmı. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>Leaves the fast start phase before the first loss when delay rises. Only for connections that use CUBIC congestion control.</source><translation>Gecikme artınca hızlı başlangıç aşamasını ilk kayıptan önce bırakır. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>A connection that loses packets again backs off further, so new ones get their share sooner. Only for connections that use CUBIC congestion control.</source><translation>Yeniden paket kaybeden bağlantı daha çok geri çekilir; yeniler payını daha erken alır. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>Never grows slower than classic TCP on short lines. Only for connections that use CUBIC congestion control.</source><translation>Kısa hatlarda klasik TCP'den yavaş büyümez. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>Keeps packet and byte counters for every tracked connection. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>İzlenen her bağlantı için paket ve bayt sayacı tutar. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Stores when each tracked connection began and ended. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>İzlenen her bağlantının başlangıç ve bitiş zamanını tutar. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Reports new and closed connections to programs that listen; 2 only while one listens. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>Açılan ve kapanan bağlantıları dinleyen programlara bildirir; 2 yalnızca dinleyen varken. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Verifies the checksum so that damaged packets do not change a connection's state. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Bozuk paketler bağlantı durumunu değiştirmesin diye sağlama toplamını doğrular. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a quiet open connection stays in the table. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Sessiz ama açık bağlantının tabloda kaldığı saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a UDP exchange with one answer stays in the table. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Tek yanıtlı UDP görüşmesinin tabloda kaldığı saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a steady UDP stream such as a game or a call may pause before it is forgotten. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Oyun veya görüşme gibi sürekli UDP akışının unutulmadan ara verebileceği saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>New connections are dropped when the table is full. Shown only while connection tracking is loaded, for example by a firewall. The kernel picks the stock value from the amount of memory.</source><translation>Tablo dolunca yeni bağlantılar düşer. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Çekirdek varsayılan değeri bellek miktarına göre seçer.</translation></message>
+        <message><source>Access point signals that may be missed in a row before the link is checked. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Bağlantı denetlenmeden önce art arda kaçabilecek erişim noktası işareti. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>How long an answer to a link check may take. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Bağlantı denetimine yanıtın ne kadar sürebileceği. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>Unanswered checks before Wi-Fi disconnects and looks for another access point. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Wi-Fi kopup başka erişim noktası aramadan önceki yanıtsız denetim sayısı. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 5 kartlarını en derin uykudan uzak tutar. Yalnızca Realtek rtw88 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar. Yalnızca Realtek rtw89 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
+        <message><source>Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.</source><translation>U-APSD kullanamayacak bağlantı türleri: 1 erişim noktası, 2 doğrudan bağlantı, 3 ikisi. Yalnızca Intel Wi-Fi kartları. Sonraki Wi-Fi bağlantısından itibaren geçerlidir.</translation></message>
+        <message><source>Sends packets one by one on Marvell cards. Marvell mwifiex cards only.</source><translation>Marvell kartlarda paketleri tek tek gönderir. Yalnızca Marvell mwifiex kartları.</translation></message>
+        <message><source>Seconds a task may wait without a sign before the kernel reports it.</source><translation>Çekirdek bildirmeden önce bir görevin hiç ses vermeden bekleyebileceği saniye.</translation></message>
+        <message><source>How often all tasks are looked at; 0 uses the report time above.</source><translation>Tüm görevlere ne sıklıkla bakılacağı; 0 yukarıdaki bildirim süresini kullanır.</translation></message>
+        <message><source>Reports a CPU that ran kernel code for too long without a break. Has no effect while the watchdog as a whole (kernel.watchdog) is off.</source><translation>Çekirdek kodunu çok uzun süre aralıksız çalıştıran işlemciyi bildirir. Bekçinin tümü (kernel.watchdog) kapalıyken etkisizdir.</translation></message>
+        <message><source>Records how long each task waited for the disk, memory and CPU. Counts for tasks started after the change.</source><translation>Her görevin disk, bellek ve işlemci için ne kadar beklediğini kaydeder. Değişiklikten sonra başlayan görevler için geçerlidir.</translation></message>
+        <message><source>Measures how long every BPF program runs.</source><translation>Her BPF programının ne kadar çalıştığını ölçer.</translation></message>
+        <message><source>Length of the period in which real-time tasks may use their share. Must not be shorter than the real-time run time; set that row first when you lower it.</source><translation>Gerçek zamanlı görevlerin payını kullanabildiği dönemin uzunluğu. Gerçek zaman çalışma süresinden kısa olamaz; düşürürken önce o satırı ayarlayın.</translation></message>
+        <message><source>Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.</source><translation>Çekirdeğin, bellek temizleme turu için boştaki işlemcilere ilk sormasından önceki zamanlayıcı vuruşu. Bir vuruş çekirdeğe göre 1 ile 10 ms arasıdır; varsayılan değer buna ve işlemci sayısına bağlıdır. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>Timer ticks between the later checks of the same round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.</source><translation>Aynı turun sonraki denetimleri arasındaki zamanlayıcı vuruşu. Bir vuruş çekirdeğe göre 1 ile 10 ms arasıdır; varsayılan değer buna ve işlemci sayısına bağlıdır. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>The thread that ends a clean-up round wakes the waiting tasks itself. Stock is on since Linux 6.18; older kernels decide themselves. Matters little while expedited RCU is on.</source><translation>Temizleme turunu bitiren iş parçacığı bekleyen görevleri kendisi uyandırır. Linux 6.18'den beri açıktır; eski çekirdekler kendileri karar verir. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>A kernel job that runs longer than this no longer holds up the other jobs of its CPU.</source><translation>Bundan uzun süren çekirdek işi, aynı işlemcinin diğer işlerini artık bekletmez.</translation></message>
+        <message><source>Nice value of the threads that write cached data to disk.</source><translation>Önbellekteki veriyi diske yazan iş parçacıklarının nice değeri.</translation></message>
+        <message><source>Writeback threads may not leave the cores that share a cache with the writer. Only differs on processors with more than one last level cache.</source><translation>Yazma iş parçacıkları, yazanla önbellek paylaşan çekirdeklerin dışına çıkamaz. Yalnızca birden çok son düzey önbelleği olan işlemcilerde fark eder.</translation></message>
+        <message><source>A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock. Only matters for real-time tasks, such as audio servers. Matters most on processors with many cores.</source><translation>Boş işlemci, bekleyen gerçek zamanlı görevi kilidi almak yerine dolu işlemciden kesmeyle ister. Yalnızca ses sunucusu gibi gerçek zamanlı görevler için önemlidir. En çok, çok çekirdekli işlemcilerde önemlidir.</translation></message>
+        <message><source>A CPU may borrow unused real-time share from the others. Only matters for real-time tasks, such as audio servers.</source><translation>İşlemci, diğerlerinin kullanmadığı gerçek zaman payını ödünç alabilir. Yalnızca ses sunucusu gibi gerçek zamanlı görevler için önemlidir.</translation></message>
+        <message><source>Lets programs that wait with UMWAIT use the deeper C0.2 state. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).</source><translation>UMWAIT ile bekleyen programların daha derin C0.2 durumunu kullanmasına izin verir. Yalnızca WAITPKG bulunan Intel işlemciler (12. nesil, Atom Tremont ve yenileri).</translation></message>
+        <message><source>Clock ticks a program may sleep with UMWAIT at once. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).</source><translation>Bir programın UMWAIT ile tek seferde uyuyabileceği saat vuruşu. Yalnızca WAITPKG bulunan Intel işlemciler (12. nesil, Atom Tremont ve yenileri).</translation></message>
+        <message><source>The CPU holds back turbo when it expects little gain. Only on some Intel desktop processors with hardware P-states.</source><translation>İşlemci az kazanç beklediğinde turboyu kısar. Yalnızca donanım P-durumlu bazı Intel masaüstü işlemcilerinde.</translation></message>
+        <message><source>The CPU chooses C1 instead of a deeper state when it is woken often. Only on Intel processors where the kernel offers it. Needs a recent kernel.</source><translation>İşlemci sık uyandırıldığında derin durum yerine C1'i seçer. Yalnızca çekirdeğin sunduğu Intel işlemcilerde. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Sleep must last this many times the wake-up time before a deep state is chosen. Only for processors that use the ACPI idle driver. Read when the idle states are set up, for example at the next change of the power source.</source><translation>Derin durum seçilmeden önce uykunun, uyanma süresinin kaç katı sürmesi gerektiği. Yalnızca ACPI boşta sürücüsünü kullanan işlemciler için. Boşta durumları kurulurken, örneğin güç kaynağı değişince okunur.</translation></message>
+        <message><source>Load in percent at which the governor jumps to the highest clock. Shown only while this governor is in use.</source><translation>Yöneticinin en yüksek hıza sıçradığı yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Microseconds between two looks at the load. Shown only while this governor is in use.</source><translation>Yüke iki bakış arasındaki mikrosaniye. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Looks that are skipped while the clock is at its highest. Shown only while this governor is in use.</source><translation>En yüksek hızdayken atlanan bakış sayısı. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Time spent waiting for the disk raises the clock too. Shown only while this governor is in use.</source><translation>Diski bekleyerek geçen süre de hızı yükseltir. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Lowers every chosen clock by this many tenths of a percent. Shown only while this governor is in use.</source><translation>Seçilen her hızı bu kadar binde düşürür. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Load in percent above which the clock climbs one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.</source><translation>Hızın bir basamak çıktığı yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür. Yavaşlama yükü, hızlanma yükünün altında kalmalıdır.</translation></message>
+        <message><source>Load in percent below which the clock drops one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.</source><translation>Hızın bir basamak indiği yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür. Yavaşlama yükü, hızlanma yükünün altında kalmalıdır.</translation></message>
+        <message><source>How much of the highest clock one step is, in percent. Shown only while this governor is in use.</source><translation>Bir basamağın en yüksek hızın yüzde kaçı olduğu. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Nanoseconds a CPU keeps looking for new work after a virtual machine goes idle. Only for a computer that runs KVM virtual machines. Counts for virtual machines started after the change.</source><translation>Sanal makine boşa düşünce işlemcinin yeni iş için baktığı nanosaniye. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için. Değişiklikten sonra başlayan sanal makineler için geçerlidir.</translation></message>
+        <message><source>Length of the first awake wait, which then grows. Only for a computer that runs KVM virtual machines.</source><translation>Uzayarak devam eden uyanık beklemenin ilk süresi. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için.</translation></message>
+        <message><source>Divides the awake wait by this number when it did not pay off. Only for a computer that runs KVM virtual machines.</source><translation>Uyanık bekleme işe yaramayınca süreyi bu sayıya böler. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için.</translation></message>
+        <message><source>Nanoseconds this virtual machine keeps looking for work before it gives the CPU back. Only inside a virtual machine that uses the haltpoll governor.</source><translation>Bu sanal makinenin işlemciyi geri vermeden önce iş aradığı nanosaniye. Yalnızca haltpoll yöneticisini kullanan sanal makinenin içinde.</translation></message>
+        <message><source>Writes every task to the kernel log when a program is killed for memory.</source><translation>Bellek için bir program kapatıldığında tüm görevleri çekirdek günlüğüne yazar.</translation></message>
+        <message><source>The number the file name cache pressure is divided by; larger allows values below one percent. Works together with vm.vfs_cache_pressure: the pressure is that number divided by this one.</source><translation>Dosya adı önbelleği baskısının bölündüğü sayı; büyüğü yüzde birin altına inmeyi sağlar. vm.vfs_cache_pressure ile birlikte çalışır: baskı, o sayının buna bölümüdür.</translation></message>
+        <message><source>2 MB pages programs may take beyond the reserved ones, returned after use. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.</source><translation>Programların ayrılanların üstünde alıp sonra geri verebileceği 2 MB sayfalar. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler.</translation></message>
+        <message><source>Takes whole gigabytes out of normal use for programs that ask for 1 GB pages. Only programs that ask for reserved huge pages use it, such as databases and virtual machines. Works best right after start; later there may be no free gigabyte in one piece.</source><translation>1 GB sayfa isteyen programlar için bütün gigabaytları normal kullanımdan ayırır. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler. En iyi açılıştan hemen sonra çalışır; sonra tek parça boş gigabayt kalmayabilir.</translation></message>
+        <message><source>Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.</source><translation>Ayrılmış büyük sayfaların kayıtlarının çoğunu bırakır, GB başına yaklaşık 16 MB. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler.</translation></message>
+        <message><source>Drops a file name from the cache as soon as the file is deleted.</source><translation>Dosya silinince adını önbellekten hemen atar.</translation></message>
+        <message><source>Pages one user's pipes may hold before new ones get a single page.</source><translation>Bir kullanıcının borularının, yenileri tek sayfaya düşmeden önce tutabileceği sayfa.</translation></message>
+        <message><source>Size a program may ask for when it connects two programs. Only programs that ask for a larger pipe use it.</source><translation>İki programı bağlayan borunun istenebilecek en büyük boyu. Yalnızca daha büyük boru isteyen programlar kullanır.</translation></message>
+        <message><source>Under pressure pages move to slower memory before anything is swapped out. Only with memory of different speeds, for example CXL memory.</source><translation>Bellek daralınca sayfalar takasa gitmeden önce yavaş belleğe taşınır. Yalnızca farklı hızda bellek varken, örneğin CXL belleği.</translation></message>
+        <message><source>Spreads pages over the memory nodes by their measured speed. Only with more than one memory node, usually servers with several processors. Only programs that use the weighted interleave policy notice it.</source><translation>Sayfaları bellek düğümlerine ölçülen hızlarına göre dağıtır. Yalnızca birden çok bellek düğümü varken; genellikle çok işlemcili sunucular. Yalnızca ağırlıklı dağıtım kuralını kullanan programlar fark eder.</translation></message>
+        <message><source>Page size for memory programs share, such as window contents. "advise" helps only programs that ask for it; "always" can waste much memory.</source><translation>Pencere içeriği gibi programların paylaştığı bellek için sayfa boyu. "advise" yalnızca isteyen programlara yarar; "always" çok bellek harcayabilir.</translation></message>
+        <message><source>How many places may share one merged page. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist.</source><translation>Birleştirilmiş tek sayfayı kaç yerin paylaşabileceği. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Birleştirilmiş sayfa varken çekirdek değişikliği reddeder.</translation></message>
+        <message><source>Merges equal pages also when they sit on different memory nodes. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist. Only with more than one memory node, usually servers with several processors.</source><translation>Eşit sayfaları farklı bellek düğümlerinde olsalar da birleştirir. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Birleştirilmiş sayfa varken çekirdek değişikliği reddeder. Yalnızca birden çok bellek düğümü varken; genellikle çok işlemcili sunucular.</translation></message>
+        <message><source>How often lists of merged pages are checked for leftovers. Only matters while KSM page merging is on.</source><translation>Birleştirilmiş sayfa listelerinin artıklar için ne sıklıkla tarandığı. Yalnızca KSM sayfa birleştirme açıkken önemlidir.</translation></message>
+        <message><source>Percent of one CPU that merging may use while the adviser is on. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışman açıkken birleştirmenin kullanabileceği tek işlemci yüzdesi. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Seconds in which all candidate pages should be scanned once. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Tüm aday sayfaların bir kez taranması istenen saniye. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Smallest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışmanın tur başına taradığı en az sayfa. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Largest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışmanın tur başına taradığı en çok sayfa. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Microseconds memory must stay unused before early reclaim takes it. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Belleğin erken geri kazanılmadan önce kullanılmadan kalması gereken mikrosaniye. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Most memory early reclaim may take back each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Erken geri kazanımın saniyede alabileceği en çok bellek. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Milliseconds of CPU time early reclaim may use each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Erken geri kazanımın saniyede kullanabileceği işlemci süresi, milisaniye. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Leaves program memory alone and takes back only file cache. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Program belleğine dokunmaz, yalnızca dosya önbelleğini geri alır. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Free memory in tenths of a percent below which early reclaim starts. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change. Must stay between the lower limit (200) and the upper limit (500).</source><translation>Erken geri kazanımın başladığı boş bellek, binde olarak. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın. Alt sınır (200) ile üst sınır (500) arasında kalmalıdır.</translation></message>
+        <message><source>Marks hot and cold memory ahead of time, so the right pages leave when memory runs short. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on. Cannot run together with early reclaim (mm.damon_reclaim).</source><translation>Sıcak ve soğuk belleği önceden işaretler; bellek daralınca doğru sayfalar çıkar. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur. Erken geri kazanım (mm.damon_reclaim) ile birlikte çalışamaz.</translation></message>
+        <message><source>Access rate in tenths of a percent above which memory counts as hot. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Belleğin sıcak sayıldığı erişim sıklığı, binde olarak. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Microseconds without use after which memory counts as cold. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Belleğin soğuk sayılması için kullanılmadan geçen mikrosaniye. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Milliseconds of CPU time sorting may use each second. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Sıralamanın saniyede kullanabileceği işlemci süresi, milisaniye. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Pages moved to the backing disk in parallel. Only with a backing disk set up for zram.</source><translation>Arka diske aynı anda taşınan sayfa sayısı. Yalnızca zram için arka disk kuruluysa.</translation></message>
+        <message><source>Writes to the backing disk stop when the budget in writeback_limit is used up. Only with a backing disk set up for zram. The budget starts at 0, so writing stops at once unless a program fills writeback_limit.</source><translation>writeback_limit içindeki bütçe bitince arka diske yazma durur. Yalnızca zram için arka disk kuruluysa. Bütçe 0'dan başlar; bir program writeback_limit'i doldurmazsa yazma hemen durur.</translation></message>
+        <message><source>Holds each disk to its own share of unwritten data, so a slow USB stick cannot fill memory.</source><translation>Her diski yazılmamış verideki kendi payında tutar; yavaş bir USB bellek belleği dolduramaz.</translation></message>
+        <message><source>Percent of the allowance for unwritten data one disk may use. Only binding when unwritten data nears the limit or the strict limit is on.</source><translation>Yazılmamış veri payının, tek diskin kullanabileceği yüzdesi. Yalnızca yazılmamış veri sınıra yaklaşınca veya katı sınır açıkken bağlayıcıdır.</translation></message>
+        <message><source>Checks whether a new request fits in front of a waiting one. Only while the disk uses mq-deadline.</source><translation>Yeni isteğin, bekleyen isteğin önüne eklenip eklenemeyeceğine bakar. Yalnızca disk mq-deadline kullanırken.</translation></message>
+        <message><source>Milliseconds a low priority request waits before it goes ahead of high ones. Only while the disk uses mq-deadline.</source><translation>Düşük öncelikli isteğin, yükseklerin önüne geçmeden beklediği milisaniye. Yalnızca disk mq-deadline kullanırken.</translation></message>
+        <message><source>KB the head may go back when BFQ picks the next request. Only while the disk uses BFQ. Only matters for hard disks with moving heads.</source><translation>BFQ sonraki isteği seçerken kafanın geri gidebileceği KB. Yalnızca disk BFQ kullanırken. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>How many times dearer a step back counts than a step forward. Only while the disk uses BFQ. Only matters for hard disks with moving heads.</source><translation>Geri adımın ileri adımdan kaç kat pahalı sayıldığı. Yalnızca disk BFQ kullanırken. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>Milliseconds until a waiting read goes first. Only while the disk uses BFQ.</source><translation>Bekleyen okumanın öne alınmasına kadar geçen milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Milliseconds until a waiting background write goes first. Only while the disk uses BFQ.</source><translation>Bekleyen arka plan yazmasının öne alınmasına kadar geçen milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Milliseconds one program may keep the disk to itself. Only while the disk uses BFQ.</source><translation>Bir programın diski tek başına tutabileceği milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Sectors one program may read or write per turn; 0 lets BFQ measure the disk. Only while the disk uses BFQ.</source><translation>Bir programın sıra başına aktarabileceği sektör; 0 ile BFQ diski kendi ölçer. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Always waits for the next request of the same program and sends one at a time. Only while the disk uses BFQ.</source><translation>Hep aynı programın sonraki isteğini bekler ve istekleri tek tek yollar. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Includes commands that programs send straight to the drive in the statistics. Needs a recent kernel.</source><translation>Programların sürücüye doğrudan yolladığı komutları da istatistiğe katar. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Commands the drive may work on at the same time. SATA, SAS and USB (UAS) disks only. SATA drives take at most 32.</source><translation>Sürücünün aynı anda işleyebileceği komut sayısı. Yalnızca SATA, SAS ve USB (UAS) diskler. SATA sürücüler en çok 32 alır.</translation></message>
+        <message><source>Milliseconds before the queue grows again after the drive said it was full. SATA, SAS and USB (UAS) disks only.</source><translation>Sürücü dolu dedikten sonra kuyruğun yeniden büyümesine kadar geçen milisaniye. Yalnızca SATA, SAS ve USB (UAS) diskler.</translation></message>
+        <message><source>Seconds each recovery command may take when a drive stops answering. SATA, SAS and USB (UAS) disks only.</source><translation>Sürücü yanıt vermeyince her kurtarma komutunun sürebileceği saniye. Yalnızca SATA, SAS ve USB (UAS) diskler.</translation></message>
+        <message><source>Tells the drive which requests come from high priority programs. Only for SATA drives with NCQ priority; others refuse it.</source><translation>Hangi isteklerin yüksek öncelikli programlardan geldiğini sürücüye söyler. Yalnızca NCQ önceliği olan SATA sürücüler; diğerleri reddeder.</translation></message>
+        <message><source>Milliseconds a drive must be idle before it may enter device sleep. Only for SATA drives with device sleep. Read when the link sleep policy is set, so set the SATA link power row after it.</source><translation>Sürücünün aygıt uykusuna girmeden önce boşta kalması gereken milisaniye. Yalnızca aygıt uykusu olan SATA sürücüler için. Bağlantı uyku kuralı kurulurken okunur; SATA bağlantı gücü satırını sonra ayarlayın.</translation></message>
+        <message><source>Idle milliseconds before the drive enters its first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>Sürücünün ilk uyku durumuna girmeden önce boşta geçen milisaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>İlk uyku durumu için izin verilen en yavaş uyanma, mikrosaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Idle milliseconds before the drive enters its deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>Sürücünün en derin uyku durumuna girmeden önce boşta geçen milisaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>En derin uyku durumu için izin verilen en yavaş uyanma, mikrosaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Queues without interrupts for programs that ask for polling. Read when the controller starts; it counts after the next restart of the drive. Only programs that poll, such as fio with hipri, gain.</source><translation>Yoklama isteyen programlar için kesmesiz kuyruklar. Denetleyici başlarken okunur; sürücünün sonraki başlatılışından sonra geçerlidir. Yalnızca yoklama yapan programlar kazanır; örneğin hipri ile fio.</translation></message>
+        <message><source>Separates writes from reads, so a big copy does not hold reads up. Read when the controller starts; it counts after the next restart of the drive.</source><translation>Yazmaları okumalardan ayırır; büyük kopyalama okumaları bekletmez. Denetleyici başlarken okunur; sürücünün sonraki başlatılışından sonra geçerlidir.</translation></message>
+        <message><source>Request pieces of this average size and up are described by one entry instead of one per page. Whether this is quicker depends on the drive.</source><translation>Ortalama parça boyu bunu geçince istek, sayfa başına değil tek kayıtla tarif edilir. Bunun daha hızlı olup olmadığı sürücüye bağlıdır.</translation></message>
+        <message><source>How requests spread over several paths to the same drive. Only for drives reached over several paths.</source><translation>Aynı sürücüye giden birden çok yola isteklerin nasıl dağıldığı. Yalnızca birden çok yoldan erişilen sürücüler için.</translation></message>
+        <message><source>Stripes kept in memory while writes are gathered; memory is this × 4 KB × disks. Only for Linux software RAID 4, 5 and 6.</source><translation>Yazmalar toplanırken bellekte tutulan şerit; bellek bu sayı × 4 KB × disk kadardır. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>Threads per CPU group that calculate parity. Only for Linux software RAID 4, 5 and 6.</source><translation>Eşlik hesaplayan, işlemci grubu başına iş parçacığı. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>How often a full stripe may overtake one that needs reading first. Only for Linux software RAID 4, 5 and 6.</source><translation>Tam şeridin, önce okuma isteyen şeridi kaç kez geçebileceği. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>Writes full pages straight from the program's cache. Only for Linux software RAID 4, 5 and 6.</source><translation>Tam sayfaları doğrudan önbellekten yazar. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>KB/s per disk a rebuild keeps even while programs use the array. Only for Linux software RAID.</source><translation>Programlar diziyi kullanırken bile onarımın koruduğu disk başına KB/s. Yalnızca Linux yazılım RAID'i için.</translation></message>
+        <message><source>KB/s per disk a rebuild may reach while the array is idle. Only for Linux software RAID.</source><translation>Dizi boştayken onarımın ulaşabileceği disk başına KB/s. Yalnızca Linux yazılım RAID'i için.</translation></message>
+        <message><source>Bytes above which an encrypted read is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).</source><translation>Şifreli okumanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir. Yalnızca dm-crypt (LUKS) ile şifrelenmiş diskler için.</translation></message>
+        <message><source>Bytes above which an encrypted write is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).</source><translation>Şifreli yazmanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir. Yalnızca dm-crypt (LUKS) ile şifrelenmiş diskler için.</translation></message>
+        <message><source>Blocks of file records read together with the one asked for. ext4 volumes only.</source><translation>İstenenle birlikte okunan dosya kaydı blokları. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Files below this many blocks are packed close together. ext4 volumes only.</source><translation>Bu kadar bloktan küçük dosyalar yan yana dizilir. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Blocks reserved per CPU for small files. ext4 volumes only.</source><translation>Küçük dosyalar için işlemci başına ayrılan blok. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Free areas looked at before ext4 takes the best one. ext4 volumes only.</source><translation>ext4'ün en iyisini almadan önce baktığı boş alan. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Free areas ext4 looks at even after it found a fitting one. ext4 volumes only.</source><translation>ext4'ün uygun yer bulsa bile baktığı boş alan. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Block groups tried one after another before ext4 jumps to the best one. ext4 volumes only. Only matters for hard disks with moving heads.</source><translation>ext4 en iyisine atlamadan önce sırayla denenen blok grubu. Yalnızca ext4 bölümler. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>Block groups whose maps are read in advance while searching for space. ext4 volumes only.</source><translation>Yer ararken haritası önden okunan blok grubu. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Gaps up to this size are written as zeros instead of splitting the file's map. ext4 volumes only.</source><translation>Bu boya kadarki boşluklar, dosya haritası bölünmek yerine sıfırla doldurulur. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Seconds between writes of the volume statistics. ext4 volumes only. Needs a recent kernel.</source><translation>Bölüm istatistiklerinin yazılması arasındaki saniye. Yalnızca ext4 bölümler. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Hundredths of a second between background writes of file records. XFS volumes only.</source><translation>Dosya kayıtlarının arka planda yazılması arasındaki süre, saniyenin yüzde biri. Yalnızca XFS bölümler.</translation></message>
+        <message><source>Seconds space set aside behind growing files is kept. XFS volumes only.</source><translation>Büyüyen dosyaların arkasına ayrılan yerin tutulduğu saniye. Yalnızca XFS bölümler.</translation></message>
+        <message><source>Percent of use below which a data area is moved together in the background. btrfs volumes only. The kernel refuses a value while "tidy only when needed" is on.</source><translation>Veri alanının arka planda toplandığı doluluk yüzdesi. Yalnızca btrfs bölümler. "Gerekince topla" açıkken çekirdek değeri reddeder.</translation></message>
+        <message><source>btrfs picks the limit itself and tidies only when free space runs short. btrfs volumes only. Needs Linux 6.11 or newer.</source><translation>btrfs sınırı kendi seçer ve yalnızca boş yer azalınca toplar. Yalnızca btrfs bölümler. Linux 6.11 veya yenisi gerekir.</translation></message>
+        <message><source>Tidies during regular background work instead of when files are deleted. btrfs volumes only. Needs Linux 6.11 or newer.</source><translation>Dosya silinirken değil, düzenli arka plan işinde toplar. Yalnızca btrfs bölümler. Linux 6.11 veya yenisi gerekir.</translation></message>
+        <message><source>How reads spread over the disks of a mirrored volume. btrfs volumes only. More than "pid" is offered only by kernels with experimental btrfs features.</source><translation>Aynalı bölümde okumaların disklere nasıl dağıldığı. Yalnızca btrfs bölümler. "pid" dışındaki seçenekleri yalnızca deneysel btrfs özellikli çekirdekler sunar.</translation></message>
+        <message><source>Bytes per second a scrub may read from each disk. btrfs volumes only. Only matters while a scrub runs.</source><translation>Denetimin her diskten saniyede okuyabileceği bayt. Yalnızca btrfs bölümler. Yalnızca denetim (scrub) sürerken önemlidir.</translation></message>
+        <message><source>Share of memory F2FS may use for file and block records. F2FS volumes only.</source><translation>F2FS'nin dosya ve blok kayıtları için kullanabileceği bellek payı. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Percent of changed block records that starts a write. F2FS volumes only.</source><translation>Yazmayı başlatan değişmiş blok kaydı yüzdesi. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>A save with at most this many blocks overwrites them where they are. F2FS volumes only. Only while the volume writes in place on fsync, which is the stock mode.</source><translation>En çok bu kadar bloklu kayıt, blokların bulunduğu yere yazılır. Yalnızca F2FS bölümler. Yalnızca bölüm fsync'te yerinde yazarken; varsayılan kip budur.</translation></message>
+        <message><source>Areas compared before one is chosen to be cleaned. F2FS volumes only.</source><translation>Temizlenecek alan seçilmeden önce karşılaştırılan alan sayısı. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Quiet seconds before F2FS starts housekeeping. F2FS volumes only.</source><translation>F2FS'nin bakıma başlamasından önceki sessiz saniye. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Milliseconds the cleaner sleeps when there is nothing to clean. F2FS volumes only.</source><translation>Temizlenecek bir şey yokken temizleyicinin uyuduğu milisaniye. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Discard commands sent in one round. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bir turda yollanan discard komutu. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Free areas below this many 4 KB blocks are not reported to the drive. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bu kadar 4 KB bloktan küçük boş alanlar sürücüye bildirilmez. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Holds discards back while programs read or write. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Programlar okurken veya yazarken discard'ı bekletir. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds between rounds while discards wait. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bekleyen discard varken turlar arası milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds until the next try when the disk was busy. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Disk doluyken sonraki denemeye kadar geçen milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds between looks when nothing waits. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bekleyen yokken bakışlar arası milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Percent of use above which discards go out without waiting. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Discard'ın beklemeden yollandığı doluluk yüzdesi. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Seconds shutdown may wait for remaining discards. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Kapanışın kalan discard'lar için bekleyebileceği saniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Read-ahead is multiplied by this for files a program reads from start to end. F2FS volumes only. Only for programs that announce sequential reading.</source><translation>Baştan sona okunacağı bildirilen dosyalarda önden okuma bu sayıyla çarpılır. Yalnızca F2FS bölümler. Yalnızca ardışık okuyacağını bildiren programlar için.</translation></message>
+        <message><source>Changed metadata pages that start a background write. F2FS volumes only. Needs Linux 7.4 or newer.</source><translation>Arka planda yazmayı başlatan değişmiş üst veri sayfası. Yalnızca F2FS bölümler. Linux 7.4 veya yenisi gerekir.</translation></message>
+        <message><source>Requests a FUSE file system such as sshfs or ntfs-3g may have under way. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.</source><translation>sshfs veya ntfs-3g gibi FUSE dosya sisteminin aynı anda yürütebileceği istek. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Background requests at which the kernel holds back new writes. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.</source><translation>Çekirdeğin yeni yazmaları geri tuttuğu arka plan isteği sayısı. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Lets FUSE programs that support it talk to the kernel over io_uring. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change. Needs Linux 6.14 or newer.</source><translation>Destekleyen FUSE programlarının çekirdekle io_uring üzerinden konuşmasını sağlar. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir. Linux 6.14 veya yenisi gerekir.</translation></message>
+        <message><source>Seconds a folder of a network share is kept in memory. Only for Windows or Samba shares.</source><translation>Ağ paylaşımındaki klasörün bellekte tutulduğu saniye. Yalnızca Windows veya Samba paylaşımları için.</translation></message>
+        <message><source>Lets this computer keep files of a share in memory while nobody else changes them. Only for Windows or Samba shares. Counts for shares and file systems mounted after the change.</source><translation>Başkası değiştirmedikçe paylaşımdaki dosyaları bellekte tutmayı sağlar. Yalnızca Windows veya Samba paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>KB of writes that may be under way before NFS holds programs back. Only for NFS shares.</source><translation>NFS programları bekletmeden önce yolda olabilecek yazma, KB. Yalnızca NFS paylaşımları için.</translation></message>
+        <message><source>Requests one NFS 4.1 connection may have under way. Only for NFS shares. Counts for shares and file systems mounted after the change.</source><translation>Bir NFS 4.1 bağlantısının aynı anda yürütebileceği istek. Yalnızca NFS paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Files the server may leave in this computer's care. Only for NFS shares.</source><translation>Sunucunun bu bilgisayara bırakabileceği dosya sayısı. Yalnızca NFS paylaşımları için.</translation></message>
+        <message><source>Requests one NFS connection may have under way at most. Only for NFS shares. Counts for shares and file systems mounted after the change.</source><translation>Bir NFS bağlantısının en çok yürütebileceği istek. Yalnızca NFS paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Which sleep states an idle USB 3 link may use. USB 3 devices only. A device that is plugged in later starts with the stock value.</source><translation>Boştaki USB 3 bağlantısının kullanabileceği uyku durumları. Yalnızca USB 3 aygıtlar. Sonradan takılan aygıt varsayılan değerle başlar.</translation></message>
+        <message><source>How often the mouse is asked for movement; 0 follows the mouse, 1 is 1000 times a second. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.</source><translation>Fareye hareketin ne sıklıkla sorulduğu; 0 farenin istediği, 1 saniyede 1000 kez. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar.</translation></message>
+        <message><source>How often USB game controllers are asked; 0 follows the controller. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for. Xbox-style controllers use another driver and are not affected.</source><translation>USB oyun kollarına ne sıklıkla sorulduğu; 0 kolun istediği. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar. Xbox tarzı kollar başka sürücü kullanır ve etkilenmez.</translation></message>
+        <message><source>How often USB keyboards are asked; 0 follows the keyboard. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.</source><translation>USB klavyelere ne sıklıkla sorulduğu; 0 klavyenin istediği. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar.</translation></message>
+        <message><source>MB for programs that talk to USB devices directly, such as camera and radio software.</source><translation>Kamera ve radyo yazılımı gibi USB aygıtıyla doğrudan konuşan programlar için MB.</translation></message>
+        <message><source>Seconds to wait after a USB disk is plugged in. USB disks without UAS only.</source><translation>USB disk takıldıktan sonra beklenen saniye. Yalnızca UAS kullanmayan USB diskler.</translation></message>
+        <message><source>Lets idle links switch their clock off. Only for links that support clock power management.</source><translation>Boştaki bağlantıların saatini kapatmasını sağlar. Yalnızca saat güç yönetimini destekleyen bağlantılar.</translation></message>
+        <message><source>Milliseconds the screen refresh interrupt stays on after its last use. Many current drivers switch the interrupt off at once and ignore this. Read when the screen mode is set.</source><translation>Ekran yenileme kesmesinin son kullanımdan sonra açık kaldığı milisaniye. Güncel sürücülerin çoğu kesmeyi hemen kapatır ve bunu dikkate almaz. Ekran kipi ayarlanırken okunur.</translation></message>
+        <message><source>Checks outputs that cannot report a plugged-in screen themselves. Only for outputs without plug detection, such as VGA.</source><translation>Takılan ekranı kendisi bildiremeyen çıkışları yoklar. Yalnızca takılmayı algılamayan çıkışlar için, örneğin VGA.</translation></message>
+        <message><source>Milliseconds between checks whether the GPU still answers. Intel graphics with the i915 driver only.</source><translation>GPU'nun yanıt verip vermediğine bakışlar arası milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Milliseconds a job has to make room for a more important one before it is reset. Intel graphics with the i915 driver only. Raise it for long compute jobs only.</source><translation>İşin, daha önemlisine yer açması için sıfırlanmadan önceki milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler. Yalnızca uzun hesaplama işleri için yükseltin.</translation></message>
+        <message><source>Milliseconds each program gets on the GPU when several want it. Intel graphics with the i915 driver only.</source><translation>Birden çok program isterken her birinin GPU'da aldığı milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Nanoseconds the CPU watches for the GPU before it sleeps. Intel graphics with the i915 driver only.</source><translation>İşlemcinin uyumadan önce GPU'yu izlediği nanosaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Lets the GPU clock drop below its most efficient point. Intel graphics with the i915 driver only.</source><translation>GPU hızının en verimli noktanın altına inmesine izin verir. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Clock used when a program is waiting for a frame. Intel graphics with the i915 driver only. The stock value is the highest clock of the chip.</source><translation>Bir program kare beklerken kullanılan hız. Yalnızca i915 sürücüsünü kullanan Intel grafikler. Varsayılan değer yonganın en yüksek hızıdır.</translation></message>
+        <message><source>Microseconds each program gets on the GPU when several want it. Intel graphics with the xe driver only.</source><translation>Birden çok program isterken her birinin GPU'da aldığı mikrosaniye. Yalnızca xe sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Microseconds a job has to make room before it is stopped. Intel graphics with the xe driver only. Raise it for long compute jobs only.</source><translation>İşin durdurulmadan önce yer açması için tanınan mikrosaniye. Yalnızca xe sürücüsünü kullanan Intel grafikler. Yalnızca uzun hesaplama işleri için yükseltin.</translation></message>
+        <message><source>The idle card is switched off fully when it uses less memory than this, in MB. Intel Arc graphics cards only.</source><translation>Boştaki kart bundan az bellek kullanıyorsa tümüyle kapatılır, MB. Yalnızca Intel Arc ekran kartları.</translation></message>
+        <message><source>Shifts the shared power budget: positive to the graphics card, negative to the processor. Laptops with an AMD processor and an AMD graphics card with SmartShift only.</source><translation>Ortak güç bütçesini kaydırır: artı ekran kartına, eksi işlemciye. Yalnızca SmartShift'li, AMD işlemcili ve AMD ekran kartlı laptoplar.</translation></message>
+        <message><source>MB/s of buffers that may move into graphics memory at each submission; -1 picks 8. Only matters when graphics memory is nearly full.</source><translation>Her gönderimde ekran belleğine taşınabilecek tampon, MB/s; -1, 8 seçer. Yalnızca ekran belleği dolmaya yakınken önemlidir.</translation></message>
+        <message><source>Milliseconds a battery reading is reused before the firmware is asked again. Computers with a battery only.</source><translation>Pil okumasının, yazılıma yeniden sorulmadan kullanıldığı milisaniye. Yalnızca pilli bilgisayarlar.</translation></message>
+        <message><source>Milliseconds between looks at power and temperature for automatic power modes. AMD laptops whose maker uses the AMD platform framework only.</source><translation>Otomatik güç kipleri için güç ve sıcaklığa bakışlar arası milisaniye. Yalnızca üreticisi AMD platform çatısını kullanan AMD laptoplar.</translation></message>
+        <message><source>Milliseconds between decisions of the Smart PC power policy. AMD laptops whose maker uses the AMD platform framework only.</source><translation>Smart PC güç kuralının kararları arasındaki milisaniye. Yalnızca üreticisi AMD platform çatısını kullanan AMD laptoplar.</translation></message>
+        <message><source>Switches the audio helper chip off between recordings. AMD Renoir laptops only. Read when the audio driver starts.</source><translation>Kayıtlar arasında ses yardımcı yongasını kapatır. Yalnızca AMD Renoir laptoplar. Ses sürücüsü başlarken okunur.</translation></message>
     </context>
     <context>
         <name>OptimizationLabels</name>
@@ -22011,6 +22907,256 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>NPU power mode (amdxdna)</source>
             <translation>NPU güç modu (amdxdna)</translation>
         </message>
+        <message>
+            <source>mTHP 64 KB shmem</source>
+            <translation>mTHP 64 KB paylaşılan bellek</translation>
+        </message>
+        <message>
+            <source>F2FS · Checkpoint interval (s)</source>
+            <translation>F2FS · Denetim noktası aralığı (s)</translation>
+        </message>
+        <message>
+            <source>F2FS · Metadata cache writeback (ms)</source>
+            <translation>F2FS · Üst veri önbelleğini yazma (ms)</translation>
+        </message>
+        <message>
+            <source>RCU expedited grace periods</source>
+            <translation>RCU hızlandırılmış bekleme süreleri</translation>
+        </message>
+        <message>
+            <source>RCU normal grace periods only</source>
+            <translation>RCU yalnızca normal bekleme süreleri</translation>
+        </message>
+        <message><source>NVMe 1 · IRQ CPU affinity</source><translation>NVMe 1 · IRQ CPU yakınlığı</translation></message>
+        <message><source>NVMe 1 · PCIe ASPM</source><translation>NVMe 1 · PCIe ASPM</translation></message>
+        <message><source>NVMe 1 · Temperature warning (°C)</source><translation>NVMe 1 · Sıcaklık uyarısı (°C)</translation></message>
+        <message><source>NVMe 2 · IRQ CPU affinity</source><translation>NVMe 2 · IRQ CPU yakınlığı</translation></message>
+        <message><source>NVMe 2 · PCIe ASPM</source><translation>NVMe 2 · PCIe ASPM</translation></message>
+        <message><source>NVMe 2 · Temperature warning (°C)</source><translation>NVMe 2 · Sıcaklık uyarısı (°C)</translation></message>
+        <message><source>Network · PCIe ASPM</source><translation>Ağ · PCIe ASPM</translation></message>
+        <message><source>Default receive buffer</source><translation>Varsayılan alım tamponu</translation></message>
+        <message><source>Default send buffer</source><translation>Varsayılan gönderim tamponu</translation></message>
+        <message><source>Socket option memory</source><translation>Soket seçenek belleği</translation></message>
+        <message><source>Small network pages only</source><translation>Yalnızca küçük ağ sayfaları</translation></message>
+        <message><source>Per-CPU network memory reserve</source><translation>Çekirdek başına ağ belleği payı</translation></message>
+        <message><source>Stamp packets on arrival</source><translation>Paketleri gelişte damgala</translation></message>
+        <message><source>New path after a timeout</source><translation>Zaman aşımında yeni yol</translation></message>
+        <message><source>Send queue change interval</source><translation>Gönderim kuyruğu değiştirme aralığı</translation></message>
+        <message><source>Packets waiting for the queue</source><translation>Kuyruğa girmeyi bekleyen paket</translation></message>
+        <message><source>Guaranteed UDP receive buffer</source><translation>Güvenceli UDP alım tamponu</translation></message>
+        <message><source>Local message queue</source><translation>Yerel ileti kuyruğu</translation></message>
+        <message><source>Bytes queued in the network card</source><translation>Ağ kartında bekleyen bayt</translation></message>
+        <message><source>Firewall on bridged traffic</source><translation>Köprü trafiğinde güvenlik duvarı</translation></message>
+        <message><source>Accept queue limit</source><translation>Kabul kuyruğu sınırı</translation></message>
+        <message><source>Half-open connection queue</source><translation>Yarı açık bağlantı kuyruğu</translation></message>
+        <message><source>Answers to a new connection</source><translation>Yeni bağlantıya yanıt denemesi</translation></message>
+        <message><source>TCP timestamps</source><translation>TCP zaman damgaları</translation></message>
+        <message><source>Selective acknowledgements</source><translation>Seçmeli onaylar</translation></message>
+        <message><source>Duplicate reports</source><translation>Yinelenen paket bildirimi</translation></message>
+        <message><source>Early repeat of the last packet</source><translation>Son paketin erken yinelenmesi</translation></message>
+        <message><source>Loss detection mode</source><translation>Kayıp algılama kipi</translation></message>
+        <message><source>False timeout detection</source><translation>Sahte zaman aşımını tanıma</translation></message>
+        <message><source>Quick repeats for small streams</source><translation>Küçük akışlarda hızlı yineleme</translation></message>
+        <message><source>Quick connection attempts</source><translation>Hızlı bağlantı denemeleri</translation></message>
+        <message><source>Connection attempts</source><translation>Bağlantı denemesi sayısı</translation></message>
+        <message><source>Patience with a dead connection</source><translation>Kopan bağlantıya sabır</translation></message>
+        <message><source>Longest wait between repeats</source><translation>Yinelemeler arası en uzun bekleme</translation></message>
+        <message><source>Allowed reordering at start</source><translation>Başta izin verilen sıra karışması</translation></message>
+        <message><source>Allowed reordering at most</source><translation>İzin verilen en çok sıra karışması</translation></message>
+        <message><source>Memory of the lowest delay</source><translation>En düşük gecikmenin hatırlanması</translation></message>
+        <message><source>Allow window to shrink</source><translation>Pencerenin küçülmesine izin</translation></message>
+        <message><source>Forget old connection speed</source><translation>Eski bağlantı hızını unut</translation></message>
+        <message><source>Forget the old speed limit</source><translation>Eski hız sınırını unut</translation></message>
+        <message><source>Reuse closed ports</source><translation>Kapanan portları yeniden kullan</translation></message>
+        <message><source>Merge repeated packets</source><translation>Yinelenen paketleri birleştir</translation></message>
+        <message><source>Fast Open pause after trouble</source><translation>Fast Open sorun molası</translation></message>
+        <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
+        <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
+        <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
+        <message><source>Early socket lookup</source><translation>Erken soket bulma</translation></message>
+        <message><source>Early socket lookup · TCP</source><translation>Erken soket bulma · TCP</translation></message>
+        <message><source>Early socket lookup · UDP</source><translation>Erken soket bulma · UDP</translation></message>
+        <message><source>CUBIC: careful start</source><translation>CUBIC: dikkatli başlangıç</translation></message>
+        <message><source>CUBIC: give way to others</source><translation>CUBIC: başkalarına yer ver</translation></message>
+        <message><source>CUBIC: at least classic speed</source><translation>CUBIC: en az klasik hız</translation></message>
+        <message><source>Count bytes per connection</source><translation>Bağlantı başına bayt say</translation></message>
+        <message><source>Note connection times</source><translation>Bağlantı zamanlarını kaydet</translation></message>
+        <message><source>Connection events</source><translation>Bağlantı olayları</translation></message>
+        <message><source>Check packets before tracking</source><translation>İzlemeden önce paketi doğrula</translation></message>
+        <message><source>Quiet TCP connection timeout</source><translation>Sessiz TCP bağlantısı süresi</translation></message>
+        <message><source>UDP entry timeout</source><translation>UDP kaydı süresi</translation></message>
+        <message><source>UDP stream timeout</source><translation>UDP akışı süresi</translation></message>
+        <message><source>Most tracked connections</source><translation>En çok izlenen bağlantı</translation></message>
+        <message><source>Missed beacons allowed</source><translation>İzin verilen kayıp işaret</translation></message>
+        <message><source>Wait for the access point</source><translation>Erişim noktasını bekleme</translation></message>
+        <message><source>Link checks before giving up</source><translation>Bırakmadan önceki denetim</translation></message>
+        <message><source>Realtek: no deep sleep (rtw88)</source><translation>Realtek: derin uyku yok (rtw88)</translation></message>
+        <message><source>Realtek: no low power (rtw89)</source><translation>Realtek: düşük güç yok (rtw89)</translation></message>
+        <message><source>Intel: U-APSD power saving off</source><translation>Intel: U-APSD güç tasarrufu kapalı</translation></message>
+        <message><source>Marvell: do not join packets</source><translation>Marvell: paket birleştirme yok</translation></message>
+        <message><source>Stuck task report</source><translation>Takılan görev bildirimi</translation></message>
+        <message><source>Stuck task check interval</source><translation>Takılan görev denetim aralığı</translation></message>
+        <message><source>Soft lockup watchdog</source><translation>Yazılım kilitlenme bekçisi</translation></message>
+        <message><source>Per-task wait accounting</source><translation>Görev başına bekleme kaydı</translation></message>
+        <message><source>BPF run time counters</source><translation>BPF çalışma süresi sayaçları</translation></message>
+        <message><source>Real-time period</source><translation>Gerçek zaman dönemi</translation></message>
+        <message><source>RCU: first check</source><translation>RCU: ilk denetim</translation></message>
+        <message><source>RCU: later checks</source><translation>RCU: sonraki denetimler</translation></message>
+        <message><source>RCU: wake waiters directly</source><translation>RCU: bekleyeni doğrudan uyandır</translation></message>
+        <message><source>Long kernel jobs step aside</source><translation>Uzun çekirdek işleri kenara</translation></message>
+        <message><source>Priority of disk writeback</source><translation>Diske yazmanın önceliği</translation></message>
+        <message><source>Keep writeback in its cache group</source><translation>Yazmayı kendi önbellek grubunda tut</translation></message>
+        <message><source>Real-time tasks: ask by interrupt</source><translation>Gerçek zaman: kesmeyle iste</translation></message>
+        <message><source>Real-time tasks: borrow time</source><translation>Gerçek zaman: süre ödünç al</translation></message>
+        <message><source>Light sleep for waiting programs</source><translation>Bekleyen programlar için hafif uyku</translation></message>
+        <message><source>Longest light sleep</source><translation>En uzun hafif uyku</translation></message>
+        <message><source>Thrifty turbo</source><translation>Tutumlu turbo</translation></message>
+        <message><source>Prefer the light idle state</source><translation>Hafif boşta durumu yeğle</translation></message>
+        <message><source>How long idle must last</source><translation>Boşta kalma eşiği</translation></message>
+        <message><source>ondemand: load for full clock</source><translation>ondemand: tam hız için yük</translation></message>
+        <message><source>ondemand: look interval</source><translation>ondemand: bakma aralığı</translation></message>
+        <message><source>ondemand: stay at full clock</source><translation>ondemand: tam hızda kal</translation></message>
+        <message><source>ondemand: disk waits count as load</source><translation>ondemand: disk bekleme yük sayılsın</translation></message>
+        <message><source>ondemand: lean to saving</source><translation>ondemand: tasarrufa yaslan</translation></message>
+        <message><source>conservative: load to speed up</source><translation>conservative: hızlanma yükü</translation></message>
+        <message><source>conservative: load to slow down</source><translation>conservative: yavaşlama yükü</translation></message>
+        <message><source>conservative: size of a step</source><translation>conservative: basamak boyu</translation></message>
+        <message><source>Virtual machines: wait awake</source><translation>Sanal makineler: uyanık bekle</translation></message>
+        <message><source>Virtual machines: first wait</source><translation>Sanal makineler: ilk bekleme</translation></message>
+        <message><source>Virtual machines: shorten the wait</source><translation>Sanal makineler: beklemeyi kısalt</translation></message>
+        <message><source>Inside a virtual machine: wait awake</source><translation>Sanal makine içinde: uyanık bekle</translation></message>
+        <message><source>List tasks when memory runs out</source><translation>Bellek bitince görevleri listele</translation></message>
+        <message><source>Fine scale for file name cache</source><translation>Dosya adı önbelleği ince ölçeği</translation></message>
+        <message><source>Extra huge pages on demand</source><translation>İstendikçe ek büyük sayfa</translation></message>
+        <message><source>Reserved 1 GB pages</source><translation>Ayrılmış 1 GB sayfalar</translation></message>
+        <message><source>Shrink huge page records</source><translation>Büyük sayfa kayıtlarını küçült</translation></message>
+        <message><source>Forget names of deleted files</source><translation>Silinen dosya adlarını unut</translation></message>
+        <message><source>Pipe memory per user</source><translation>Kullanıcı başına boru belleği</translation></message>
+        <message><source>Largest pipe</source><translation>En büyük boru</translation></message>
+        <message><source>Move cold pages to slow memory</source><translation>Soğuk sayfaları yavaş belleğe taşı</translation></message>
+        <message><source>Memory weights by bandwidth</source><translation>Bant genişliğine göre bellek payı</translation></message>
+        <message><source>Shared memory in 16 KB pages</source><translation>Paylaşılan bellekte 16 KB sayfa</translation></message>
+        <message><source>Shared memory in 32 KB pages</source><translation>Paylaşılan bellekte 32 KB sayfa</translation></message>
+        <message><source>Shared memory in 128 KB pages</source><translation>Paylaşılan bellekte 128 KB sayfa</translation></message>
+        <message><source>Shared memory in 256 KB pages</source><translation>Paylaşılan bellekte 256 KB sayfa</translation></message>
+        <message><source>Shared memory in 512 KB pages</source><translation>Paylaşılan bellekte 512 KB sayfa</translation></message>
+        <message><source>Shared memory in 1 MB pages</source><translation>Paylaşılan bellekte 1 MB sayfa</translation></message>
+        <message><source>KSM: owners per page</source><translation>KSM: sayfa başına ortak</translation></message>
+        <message><source>KSM: merge across memory nodes</source><translation>KSM: düğümler arası birleştir</translation></message>
+        <message><source>KSM: clean-up interval</source><translation>KSM: temizlik aralığı</translation></message>
+        <message><source>KSM adviser: most CPU</source><translation>KSM danışmanı: en çok işlemci</translation></message>
+        <message><source>KSM adviser: time per scan</source><translation>KSM danışmanı: tarama süresi</translation></message>
+        <message><source>KSM adviser: fewest pages</source><translation>KSM danışmanı: en az sayfa</translation></message>
+        <message><source>KSM adviser: most pages</source><translation>KSM danışmanı: en çok sayfa</translation></message>
+        <message><source>Early reclaim: cold after</source><translation>Erken geri kazanım: soğuma süresi</translation></message>
+        <message><source>Early reclaim: bytes per second</source><translation>Erken geri kazanım: saniyede bayt</translation></message>
+        <message><source>Early reclaim: time per second</source><translation>Erken geri kazanım: saniyede süre</translation></message>
+        <message><source>Early reclaim: files only</source><translation>Erken geri kazanım: yalnızca dosya</translation></message>
+        <message><source>Early reclaim: start below</source><translation>Erken geri kazanım: başlama eşiği</translation></message>
+        <message><source>Sort memory by use</source><translation>Belleği kullanıma göre sırala</translation></message>
+        <message><source>Memory sorting: hot above</source><translation>Bellek sıralama: sıcak eşiği</translation></message>
+        <message><source>Memory sorting: cold after</source><translation>Bellek sıralama: soğuma süresi</translation></message>
+        <message><source>Memory sorting: time per second</source><translation>Bellek sıralama: saniyede süre</translation></message>
+        <message><source>zram: pages written at once</source><translation>zram: tek seferde yazılan sayfa</translation></message>
+        <message><source>zram: limit writes to disk</source><translation>zram: diske yazmayı sınırla</translation></message>
+        <message><source>Dirty limit per disk at once</source><translation>Disk başına anında kirli sınır</translation></message>
+        <message><source>Most dirty data per disk</source><translation>Disk başına en çok kirli veri</translation></message>
+        <message><source>mq-deadline: join in front</source><translation>mq-deadline: öne ekle</translation></message>
+        <message><source>mq-deadline: patience of low priority</source><translation>mq-deadline: düşük önceliğin sabrı</translation></message>
+        <message><source>BFQ: largest step back</source><translation>BFQ: en büyük geri adım</translation></message>
+        <message><source>BFQ: price of a step back</source><translation>BFQ: geri adımın bedeli</translation></message>
+        <message><source>BFQ: longest wait for reads</source><translation>BFQ: okumanın en uzun beklemesi</translation></message>
+        <message><source>BFQ: longest wait for writes</source><translation>BFQ: yazmanın en uzun beklemesi</translation></message>
+        <message><source>BFQ: longest turn</source><translation>BFQ: en uzun sıra</translation></message>
+        <message><source>BFQ: data per turn</source><translation>BFQ: sıra başına veri</translation></message>
+        <message><source>BFQ: strict shares</source><translation>BFQ: kesin paylar</translation></message>
+        <message><source>Count direct commands too</source><translation>Doğrudan komutları da say</translation></message>
+        <message><source>SATA and SCSI queue depth</source><translation>SATA ve SCSI kuyruk derinliği</translation></message>
+        <message><source>Queue recovery time</source><translation>Kuyruğun toparlanma süresi</translation></message>
+        <message><source>Wait for each repair step</source><translation>Her onarım adımında bekleme</translation></message>
+        <message><source>SATA priority commands</source><translation>SATA öncelikli komutlar</translation></message>
+        <message><source>SATA deep sleep after</source><translation>SATA derin uykuya geçiş</translation></message>
+        <message><source>NVMe light sleep after</source><translation>NVMe hafif uykuya geçiş</translation></message>
+        <message><source>NVMe light sleep: wake-up limit</source><translation>NVMe hafif uyku: uyanma sınırı</translation></message>
+        <message><source>NVMe deep sleep after</source><translation>NVMe derin uykuya geçiş</translation></message>
+        <message><source>NVMe deep sleep: wake-up limit</source><translation>NVMe derin uyku: uyanma sınırı</translation></message>
+        <message><source>NVMe polling queues</source><translation>NVMe yoklama kuyrukları</translation></message>
+        <message><source>NVMe queues for writes only</source><translation>Yalnızca yazma için NVMe kuyrukları</translation></message>
+        <message><source>NVMe scatter list from</source><translation>NVMe dağınık liste eşiği</translation></message>
+        <message><source>NVMe path choice</source><translation>NVMe yol seçimi</translation></message>
+        <message><source>RAID 5/6 stripe cache</source><translation>RAID 5/6 şerit önbelleği</translation></message>
+        <message><source>RAID 5/6 worker threads</source><translation>RAID 5/6 iş parçacıkları</translation></message>
+        <message><source>RAID 5/6: full stripes first</source><translation>RAID 5/6: önce tam şeritler</translation></message>
+        <message><source>RAID 5/6: write without copying</source><translation>RAID 5/6: kopyalamadan yaz</translation></message>
+        <message><source>RAID rebuild: least speed</source><translation>RAID onarımı: en az hız</translation></message>
+        <message><source>RAID rebuild: most speed</source><translation>RAID onarımı: en çok hız</translation></message>
+        <message><source>Encryption: largest read</source><translation>Şifreleme: en büyük okuma</translation></message>
+        <message><source>Encryption: largest write</source><translation>Şifreleme: en büyük yazma</translation></message>
+        <message><source>ext4: file records read ahead</source><translation>ext4: önden okunan dosya kaydı</translation></message>
+        <message><source>ext4: small file limit</source><translation>ext4: küçük dosya sınırı</translation></message>
+        <message><source>ext4: space set aside for small files</source><translation>ext4: küçük dosyalara ayrılan yer</translation></message>
+        <message><source>ext4: longest search for space</source><translation>ext4: en uzun yer araması</translation></message>
+        <message><source>ext4: shortest search for space</source><translation>ext4: en kısa yer araması</translation></message>
+        <message><source>ext4: groups searched in order</source><translation>ext4: sırayla aranan grup</translation></message>
+        <message><source>ext4: free space maps read ahead</source><translation>ext4: önden okunan boş alan haritası</translation></message>
+        <message><source>ext4: fill gaps with zeros</source><translation>ext4: boşlukları sıfırla doldur</translation></message>
+        <message><source>ext4: statistics write interval</source><translation>ext4: istatistik yazma aralığı</translation></message>
+        <message><source>XFS: metadata write interval</source><translation>XFS: üst veri yazma aralığı</translation></message>
+        <message><source>XFS: keep spare space</source><translation>XFS: yedek yeri tut</translation></message>
+        <message><source>btrfs: tidy half-empty areas</source><translation>btrfs: yarı boş alanları topla</translation></message>
+        <message><source>btrfs: tidy only when needed</source><translation>btrfs: gerekince topla</translation></message>
+        <message><source>btrfs: tidy on a schedule</source><translation>btrfs: düzenli topla</translation></message>
+        <message><source>btrfs: which copy is read</source><translation>btrfs: hangi kopya okunur</translation></message>
+        <message><source>btrfs: check speed limit</source><translation>btrfs: denetim hız sınırı</translation></message>
+        <message><source>F2FS: memory for records</source><translation>F2FS: kayıtlar için bellek</translation></message>
+        <message><source>F2FS: unsaved block records</source><translation>F2FS: yazılmamış blok kaydı</translation></message>
+        <message><source>F2FS: small saves in place</source><translation>F2FS: küçük kayıt yerinde</translation></message>
+        <message><source>F2FS: search before cleaning</source><translation>F2FS: temizlik öncesi arama</translation></message>
+        <message><source>F2FS: idle after</source><translation>F2FS: boşta sayılma süresi</translation></message>
+        <message><source>F2FS: rest when clean</source><translation>F2FS: temizken dinlenme</translation></message>
+        <message><source>F2FS: discards per round</source><translation>F2FS: tur başına discard</translation></message>
+        <message><source>F2FS: smallest discard</source><translation>F2FS: en küçük discard</translation></message>
+        <message><source>F2FS: discard only when quiet</source><translation>F2FS: yalnızca sakinken discard</translation></message>
+        <message><source>F2FS: shortest discard pause</source><translation>F2FS: en kısa discard arası</translation></message>
+        <message><source>F2FS: pause while busy</source><translation>F2FS: yoğunken ara</translation></message>
+        <message><source>F2FS: longest discard pause</source><translation>F2FS: en uzun discard arası</translation></message>
+        <message><source>F2FS: hurry when full</source><translation>F2FS: dolunca acele et</translation></message>
+        <message><source>F2FS: discards at shutdown</source><translation>F2FS: kapanışta discard</translation></message>
+        <message><source>F2FS: read-ahead for streams</source><translation>F2FS: ardışık dosyada önden okuma</translation></message>
+        <message><source>F2FS: metadata write limit</source><translation>F2FS: üst veri yazma eşiği</translation></message>
+        <message><source>FUSE: background requests</source><translation>FUSE: arka plan istekleri</translation></message>
+        <message><source>FUSE: slow down from</source><translation>FUSE: yavaşlama eşiği</translation></message>
+        <message><source>FUSE: io_uring link</source><translation>FUSE: io_uring bağlantısı</translation></message>
+        <message><source>SMB: folder list cache</source><translation>SMB: klasör listesi önbelleği</translation></message>
+        <message><source>SMB: cache open files</source><translation>SMB: açık dosyaları önbellekle</translation></message>
+        <message><source>NFS: data on the way</source><translation>NFS: yoldaki veri</translation></message>
+        <message><source>NFS 4: requests at once</source><translation>NFS 4: aynı anda istek</translation></message>
+        <message><source>NFS 4: files kept locally</source><translation>NFS 4: yerelde tutulan dosya</translation></message>
+        <message><source>NFS 3: requests at once</source><translation>NFS 3: aynı anda istek</translation></message>
+        <message><source>USB 3 link sleep</source><translation>USB 3 bağlantı uykusu</translation></message>
+        <message><source>Mouse polling interval</source><translation>Fare yoklama aralığı</translation></message>
+        <message><source>Controller polling interval</source><translation>Oyun kolu yoklama aralığı</translation></message>
+        <message><source>Keyboard polling interval</source><translation>Klavye yoklama aralığı</translation></message>
+        <message><source>Memory for USB programs</source><translation>USB programları için bellek</translation></message>
+        <message><source>USB disk settling time</source><translation>USB diskin hazırlanma süresi</translation></message>
+        <message><source>PCIe clock sleep</source><translation>PCIe saat uykusu</translation></message>
+        <message><source>Screen interrupt timeout</source><translation>Ekran kesmesi süresi</translation></message>
+        <message><source>Look for screens every 10 s</source><translation>10 saniyede bir ekran ara</translation></message>
+        <message><source>Intel graphics: health check</source><translation>Intel grafik: sağlık denetimi</translation></message>
+        <message><source>Intel graphics: time to give way</source><translation>Intel grafik: yol verme süresi</translation></message>
+        <message><source>Intel graphics: turn length</source><translation>Intel grafik: sıra süresi</translation></message>
+        <message><source>Intel graphics: wait awake</source><translation>Intel grafik: uyanık bekle</translation></message>
+        <message><source>Intel graphics: below best efficiency</source><translation>Intel grafik: verimli hızın altı</translation></message>
+        <message><source>Intel graphics: boost clock</source><translation>Intel grafik: hızlandırma hızı</translation></message>
+        <message><source>Intel graphics (xe): turn length</source><translation>Intel grafik (xe): sıra süresi</translation></message>
+        <message><source>Intel graphics (xe): time to give way</source><translation>Intel grafik (xe): yol verme süresi</translation></message>
+        <message><source>Intel graphics card: full power-off</source><translation>Intel ekran kartı: tam kapanma</translation></message>
+        <message><source>AMD SmartShift: who gets the power</source><translation>AMD SmartShift: güç kime</translation></message>
+        <message><source>AMD graphics: memory move limit</source><translation>AMD grafik: bellek taşıma sınırı</translation></message>
+        <message><source>Battery reading kept for</source><translation>Pil okumasının saklanması</translation></message>
+        <message><source>AMD platform: sample interval</source><translation>AMD platform: örnekleme aralığı</translation></message>
+        <message><source>AMD Smart PC: decision interval</source><translation>AMD Smart PC: karar aralığı</translation></message>
+        <message><source>AMD microphone: power off when idle</source><translation>AMD mikrofon: boştayken kapat</translation></message>
     </context>
     <context>
         <name>OptimizationGroups</name>
@@ -22167,7 +23313,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>madvise</source>
-            <translation>uygulama isteğine göre (madvise)</translation>
+            <translation>isteğe göre (madvise)</translation>
         </message>
         <message>
             <source>advise</source>
@@ -22187,7 +23333,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>cache</source>
-            <translation>önbellek (V-Cache)</translation>
+            <translation>önbellek (cache)</translation>
         </message>
         <message>
             <source>frequency</source>
@@ -22199,11 +23345,11 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>lowest_nonlinear</source>
-            <translation>en düşük doğrusal olmayan frekans</translation>
+            <translation>düşük, doğrusal olmayan</translation>
         </message>
         <message>
             <source>cpuinfo_min</source>
-            <translation>donanımın en düşük frekansı</translation>
+            <translation>donanımın en düşüğü</translation>
         </message>
         <message>
             <source>schedutil</source>
@@ -22289,6 +23435,37 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>not set</source>
             <translation>ayarlanmadı</translation>
         </message>
+        <message><source>mixed</source><translation>karma</translation></message>
+        <message><source>custom</source><translation>özel</translation></message>
+        <message><source>stock (per driver)</source><translation>stok (sürücüye göre)</translation></message>
+        <message>
+            <source>cache_shard</source>
+            <translation>önbellek parçası</translation>
+        </message>
+        <message>
+            <source>inherit</source>
+            <translation>devral (inherit)</translation>
+        </message>
+        <message>
+            <source>64 (close to performance)</source>
+            <translation>64 (performansa yakın)</translation>
+        </message>
+        <message>
+            <source>96 (close to balance_performance)</source>
+            <translation>96 (dengeli performansa yakın)</translation>
+        </message>
+        <message>
+            <source>160 (between balance_performance and balance_power)</source>
+            <translation>160 (dengeli performans ile dengeli güç arası)</translation>
+        </message>
+        <message><source>all CPUs (stock)</source><translation>tüm CPU'lar (stok)</translation></message>
+        <message><source>all CPUs</source><translation>tüm CPU'lar</translation></message>
+        <message><source>round-robin</source><translation>sırayla (round-robin)</translation></message>
+        <message><source>queue-depth</source><translation>kuyruğu en kısa olan (queue-depth)</translation></message>
+        <message><source>pid</source><translation>işleme göre (pid)</translation></message>
+        <message><source>u1</source><translation>yalnızca U1</translation></message>
+        <message><source>u2</source><translation>yalnızca U2</translation></message>
+        <message><source>u1_u2</source><translation>U1 ve U2</translation></message>
     </context>
     <context>
         <name>privileged</name>
@@ -22507,6 +23684,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>No curve loaded — press “Read Current Curve”.</source>
             <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
         </message>
+        <message><source>%1 mV · %2 MHz</source><translation>%1 mV · %2 MHz</translation></message>
     </context>
     <context>
         <name>KeyboardView</name>
@@ -22550,7 +23728,35 @@ Düzen: %1 · harfler: %2</translation>
             <source>Fan curve editor</source>
             <translation>Fan eğrisi düzenleyici</translation>
         </message>
-    </context>
+        <message>
+        <source>temperature step →</source>
+        <translation>sıcaklık adımı →</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>Seviye %1</translation>
+    </message>
+    <message>
+        <source>Level</source>
+        <translation>Seviye</translation>
+    </message>
+    <message>
+        <source>RPM</source>
+        <translation>dev/dk</translation>
+    </message>
+    <message>
+        <source>Step %1</source>
+        <translation>Adım %1</translation>
+    </message>
+    <message>
+        <source>%1 °C</source>
+        <translation>%1 °C</translation>
+    </message>
+    <message>
+        <source>CPU %1 °C now</source>
+        <translation>CPU şu an %1 °C</translation>
+    </message>
+</context>
     <context>
         <name>QObject</name>
         <message>
@@ -22962,6 +24168,13 @@ Düzen: %1 · harfler: %2</translation>
             <source>Temperature over the last 10 minutes</source>
             <translation>Son 10 dakikanın sıcaklığı</translation>
         </message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 to %2 °C</source><translation>%1 – %2 °C</translation></message>
+        <message><source>limit %1</source><translation>sınır %1</translation></message>
+        <message><source>peak %1</source><translation>en yüksek %1</translation></message>
+        <message><source>More</source><translation>Diğer</translation></message>
+        <message><source>More pages</source><translation>Diğer sayfalar</translation></message>
   </context>
     <context>
         <name>distroprofile</name>
@@ -25147,6 +26360,132 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     <context>
         <name>CoSearchDialog</name>
         <message>
+            <source>Verification tests</source>
+            <translation>Doğrulama testleri</translation>
+        </message>
+        <message>
+            <source>Verification tests:</source>
+            <translation>Doğrulama testleri:</translation>
+        </message>
+        <message>
+            <source>Verification:</source>
+            <translation>Doğrulama:</translation>
+        </message>
+        <message>
+            <source>Built-in (30 min)</source>
+            <translation>Yerleşik (30 dk)</translation>
+        </message>
+        <message>
+            <source>Single cores with boost / idle changes, all cores at the power limit, and one thread jumping between the cores.</source>
+            <translation>Boost / boşta geçişleriyle tek çekirdekler, güç sınırında tüm çekirdekler ve çekirdekler arasında atlayan tek bir iş parçacığı.</translation>
+        </message>
+        <message>
+            <source>%1, %2: %3 min</source>
+            <translation>%1, %2: %3 dk</translation>
+        </message>
+        <message>
+            <source>per core</source>
+            <translation>çekirdek başına</translation>
+        </message>
+        <message>
+            <source>all cores</source>
+            <translation>tüm çekirdekler</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n round(s)</source>
+            <translation>
+                <numerusform>%n tur</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The tests that prove the whole curve, at the end of a search and for Verify a profile. Put your own set together under Health → Curve Stability → CO Search Presets.</source>
+            <translation>Tüm eğriyi sınayan testler: aramanın sonunda ve Profil doğrula… ile çalışır. Kendi setinizi Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın.</translation>
+        </message>
+        <message>
+            <source>The test preset &apos;%1&apos; no longer exists: the built-in verification is chosen.</source>
+            <translation>&apos;%1&apos; test ön ayarı artık yok: yerleşik doğrulama seçildi.</translation>
+        </message>
+        <message>
+            <source>The test preset &apos;%1&apos; could not be read. Choose another one.</source>
+            <translation>&apos;%1&apos; test ön ayarı okunamadı. Başka birini seçin.</translation>
+        </message>
+        <message>
+            <source>This CPU cannot run these tests of the preset &apos;%1&apos;: %2. Remove them from the preset, or choose another one.</source>
+            <translation>Bu işlemci &apos;%1&apos; ön ayarındaki şu testleri çalıştıramıyor: %2. Bunları ön ayardan kaldırın ya da başka bir ön ayar seçin.</translation>
+        </message>
+        <message>
+            <source>Power profile: %1</source>
+            <translation>Güç profili: %1</translation>
+        </message>
+        <message>
+            <source>Optimizations preset: %1 (boost and every idle state on, machine checks read every 10 s)</source>
+            <translation>Optimizasyon ön ayarı: %1 (boost ve tüm boşta durumları açık, makine denetimi hataları 10 saniyede bir okunur)</translation>
+        </message>
+        <message>
+            <source>%1 (read-only)</source>
+            <translation>%1 (salt okunur)</translation>
+        </message>
+        <message>
+            <source>Made for testing offsets; it cannot be changed. The power profile and the optimizations from before the search come back afterwards.</source>
+            <translation>Ofsetleri test etmek için hazırlandı; değiştirilemez. Aramadan önceki güç profili ve optimizasyonlar sonrasında geri gelir.</translation>
+        </message>
+        <message>
+            <source>This scene cannot be loaded.</source>
+            <translation>Bu sahne yüklenemiyor.</translation>
+        </message>
+        <message>
+            <source>Not usable here: it applies a CPU curve, which would replace the values under test.</source>
+            <translation>Burada kullanılamaz: test edilen değerlerin yerine geçecek bir işlemci eğrisi uyguluyor.</translation>
+        </message>
+        <message>
+            <source>Not usable here: it has Scene options (display mode, effects, commands or automatic actions) that a search cannot run.</source>
+            <translation>Burada kullanılamaz: aramanın çalıştıramayacağı sahne seçenekleri var (ekran modu, efektler, komutlar veya otomatik eylemler).</translation>
+        </message>
+        <message>
+            <source>verification: %1</source>
+            <translation>doğrulama: %1</translation>
+        </message>
+        <message>
+            <source>Optimizations are in effect that belong to no approved preset: after the search they go back to their original values.</source>
+            <translation>Onaylı bir ön ayara ait olmayan optimizasyonlar etkin: aramadan sonra özgün değerlerine dönerler.</translation>
+        </message>
+        <message>
+            <source>The Custom power profile comes back after the search. Check its limits then: the firmware may not keep values that no scene holds.</source>
+            <translation>Özel güç profili aramadan sonra geri gelir. O zaman sınırlarını denetleyin: donanım yazılımı, hiçbir sahnede kayıtlı olmayan değerleri korumayabilir.</translation>
+        </message>
+        <message>
+            <source>Verification tests: %1 (%2)</source>
+            <translation>Doğrulama testleri: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>Putting the power profile and the optimizations from before the search back.</source>
+            <translation>Aramadan önceki güç profili ve optimizasyonlar geri getiriliyor.</translation>
+        </message>
+        <message>
+            <source>What the search does is listed here.</source>
+            <translation>Aramanın yaptıkları burada listelenir.</translation>
+        </message>
+        <message>
+            <source>Repeat confirmation until unchecked</source>
+            <translation>İşaret kaldırılana kadar doğrulamayı yinele</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>Arama</translation>
+        </message>
+        <message>
+            <source>Mode</source>
+            <translation>Kip</translation>
+        </message>
+        <message>
+            <source>Search Controls</source>
+            <translation>Arama Denetimleri</translation>
+        </message>
+        <message>
+            <source>Conditions</source>
+            <translation>Koşullar</translation>
+        </message>
+        <message>
             <source>Refine by 1</source>
             <translation>1 adım hassaslaştır</translation>
         </message>
@@ -26055,16 +27394,16 @@ Saklanan denemeler: %4 · çıkarılan: %5
         <translation>Kalan süre bilinmiyor: stok değerlere sıfırlama doğrulanmadı.</translation>
     </message>
         <message>
-            <source>Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that core&apos;s Start (typed in the table, or taken from a saved preset), going more negative by your step; the first failure ends that core and keeps its last passing value, and nothing as negative as the failed value is tried on it again. If a core&apos;s Start fails, it climbs back towards stock by the step. A value that crashed the machine is never tried on that core again, in any later search either. Untick a core to leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it.</source>
-            <translation>FFT / tamsayı iş yükü ve boost/boşta geçişleriyle negatif Curve Optimizer ofsetlerini bulur. Tüm çekirdek modu, her çekirdek için tek bir ofset bulmak üzere kendi Başlangıç değerinden 60 saniyelik döngüler (40 s sabit + 20 s geçiş) çalıştırır. Çekirdek bazlı mod her seferinde tek çekirdeği (diğerleri stokta) o çekirdeğin Başlangıç değerinden (tabloya yazılan ya da kayıtlı bir ön ayardan alınan) test eder ve adımınız kadar daha negatife iner; ilk başarısızlık o çekirdeği bitirir ve son geçen değeri tutar, başarısız değer kadar negatif hiçbir değer o çekirdekte bir daha denenmez. Bir çekirdeğin Başlangıç değeri başarısız olursa adım adım stoka doğru geri çıkar. Makineyi çökerten bir değer o çekirdekte, sonraki aramalarda da, bir daha asla denenmez. Bir çekirdeği stokta bırakmak için işaretini kaldırın. Son çekirdek bazlı set ardından tüm eğri uygulanmış halde 30 dakika doğrulanır; tek çekirdek yükleri güç sınırına kadar tüm çekirdek yükleriyle dönüşümlü çalışır ve tek bir iş parçacığı çekirdekten çekirdeğe atlar. Arama bittiğinde eğri stoka sıfırlanır; sonuç uygulanmaz, bir Ryzen Eğrisi profili olarak kaydedilir. Geçmek uzun vadeli kararlılığın kanıtı DEĞİLDİR. Tam bir donma yine yeniden başlatma gerektirebilir: arama sonrasında devam edebilir.</translation>
+            <source>Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that core&apos;s Start (typed in the table, or taken from a saved preset), going more negative by your step; the first failure ends that core and keeps its last passing value, and nothing as negative as the failed value is tried on it again. If a core&apos;s Start fails, it climbs back towards stock by the step. A value that crashed the machine is never tried on that core again, in any later search either. Untick a core to leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. Your own set of tests, as long as you like, can take the place of those 30 minutes: put it together under Health → Curve Stability → CO Search Presets and choose it under Verification. The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it.</source>
+            <translation>FFT / tamsayı iş yükü ve boost/boşta geçişleriyle negatif Curve Optimizer ofsetlerini bulur. Tüm çekirdek modu, her çekirdek için tek bir ofset bulmak üzere kendi Başlangıç değerinden 60 saniyelik döngüler (40 s sabit + 20 s geçiş) çalıştırır. Çekirdek bazlı mod her seferinde tek çekirdeği (diğerleri stokta) o çekirdeğin Başlangıç değerinden (tabloya yazılan ya da kayıtlı bir ön ayardan alınan) test eder ve adımınız kadar daha negatife iner; ilk başarısızlık o çekirdeği bitirir ve son geçen değeri tutar, başarısız değer kadar negatif hiçbir değer o çekirdekte bir daha denenmez. Bir çekirdeğin Başlangıç değeri başarısız olursa adım adım stoka doğru geri çıkar. Makineyi çökerten bir değer o çekirdekte, sonraki aramalarda da, bir daha asla denenmez. Bir çekirdeği stokta bırakmak için işaretini kaldırın. Son çekirdek bazlı set ardından tüm eğri uygulanmış halde 30 dakika doğrulanır; tek çekirdek yükleri güç sınırına kadar tüm çekirdek yükleriyle dönüşümlü çalışır ve tek bir iş parçacığı çekirdekten çekirdeğe atlar. Bu 30 dakikanın yerini, istediğiniz uzunlukta kendi test setiniz alabilir: Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın ve Doğrulama satırında seçin. Arama bittiğinde eğri stoka sıfırlanır; sonuç uygulanmaz, bir Ryzen Eğrisi profili olarak kaydedilir. Geçmek uzun vadeli kararlılığın kanıtı DEĞİLDİR. Tam bir donma yine yeniden başlatma gerektirebilir: arama sonrasında devam edebilir.</translation>
         </message>
         <message>
-            <source>Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then a 30-minute verification of the whole set at every level.
+            <source>Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.
 Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.
-All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core and 1 / 2 / 5 all-core cycles.</source>
-            <translation>Çekirdek bazlı: 24 saniyelik yoklamalar (12 s sabit + 10 boost/boşta deseninin tamamı), ardından her seviyede tüm setin 30 dakikalık doğrulaması.
+All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core and 1 / 2 / 5 all-core cycles, or the test preset.</source>
+            <translation>Çekirdek bazlı: 24 saniyelik yoklamalar (12 s sabit + 10 boost/boşta deseninin tamamı), ardından her seviyede tüm setin doğrulaması: 30 dakika ya da Doğrulama satırında seçilen test ön ayarı.
 Hızlı: 1 yoklama döngüsü. Orta: 2 yoklama döngüsü. Uzun: 3 yoklama döngüsü.
-Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirdek başına 1 / 2 / 3 döngü ve 1 / 2 / 5 tüm çekirdek döngüsüdür.</translation>
+Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirdek başına 1 / 2 / 3 döngü ve 1 / 2 / 5 tüm çekirdek döngüsü ya da test ön ayarıdır.</translation>
         </message>
         <message>
             <source>Most negative offset to try. The CPU&apos;s own allowed range (ryzen-co-helper) still applies.</source>
@@ -26072,19 +27411,21 @@ Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirde
         </message>
         <message>
             <source>Scene applied for the search: set it to the power level you will use every day, since the
-offsets a CPU holds depend on the clocks and temperatures that level gives. Scenes that apply
-a CPU curve profile are not offered. The previous scene is applied again afterwards.</source>
-            <translation>Arama için uygulanan sahne: bunu her gün kullanacağınız güç seviyesine ayarlayın, çünkü
-bir işlemcinin tutabildiği ofsetler o seviyenin verdiği saat hızlarına ve sıcaklıklara bağlıdır. İşlemci
-eğri profili uygulayan sahneler sunulmaz. Önceki sahne sonrasında yeniden uygulanır.</translation>
+offsets a CPU holds depend on the clocks and temperatures that level gives. The read-only scene
+CO Verification is always there: Performance and the &quot;CO validation&quot; preset. Greyed-out scenes
+cannot be used for a search; their tooltip says why. The previous scene is applied again afterwards.</source>
+            <translation>Arama için uygulanan sahne: bunu her gün kullanacağınız güç seviyesine ayarlayın, çünkü bir işlemcinin
+tutabildiği ofsetler o seviyenin verdiği saat hızlarına ve sıcaklıklara bağlıdır. Salt okunur
+CO Verification sahnesi her zaman listededir: Performans ve &quot;CO validation&quot; ön ayarı. Soluk görünen
+sahneler aramada kullanılamaz; nedeni ipucunda yazar. Önceki sahne sonrasında yeniden uygulanır.</translation>
         </message>
         <message>
             <source>Verify a profile…</source>
             <translation>Profil doğrula…</translation>
         </message>
         <message>
-            <source>Run only the 30-minute verification (per-core profile) or the confirmation (all-core) on a saved Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. A failing core backs off as in a search; the result is saved as a new profile.</source>
-            <translation>Kayıtlı bir Ryzen Eğrisi profilinde arama yapmadan yalnızca 30 dakikalık doğrulamayı (çekirdek bazlı profil) veya onayı (tüm çekirdek) çalıştırır: bir BIOS güncellemesinden sonra ya da havalar ısındığında. Başarısız olan çekirdek aramadaki gibi geri çekilir; sonuç yeni bir profil olarak kaydedilir.</translation>
+            <source>Run only the verification (the test preset chosen under Verification, or the built-in tests) on a saved Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. A failing core backs off as in a search; the result is saved as a new profile.</source>
+            <translation>Kayıtlı bir Ryzen Eğrisi profilinde arama yapmadan yalnızca doğrulamayı çalıştırır (Doğrulama satırında seçilen test ön ayarı ya da yerleşik testler): bir BIOS güncellemesinden sonra ya da havalar ısındığında. Başarısız olan çekirdek aramadaki gibi geri çekilir; sonuç yeni bir profil olarak kaydedilir.</translation>
         </message>
         <message>
             <source>Crash guards…</source>
@@ -26820,134 +28161,6 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
         <message>
             <source>error-free for %1 h %2 min</source>
             <translation>%1 sa %2 dk hatasız</translation>
-        </message>
-        <message>
-            <source>Verification tests</source>
-            <translation>Doğrulama testleri</translation>
-        </message>
-        <message>
-            <source>Verification tests:</source>
-            <translation>Doğrulama testleri:</translation>
-        </message>
-        <message>
-            <source>Verification:</source>
-            <translation>Doğrulama:</translation>
-        </message>
-        <message>
-            <source>Built-in (30 min)</source>
-            <translation>Yerleşik (30 dk)</translation>
-        </message>
-        <message>
-            <source>Single cores with boost / idle changes, all cores at the power limit, and one thread jumping between the cores.</source>
-            <translation>Boost / boşta geçişleriyle tek çekirdekler, güç sınırında tüm çekirdekler ve çekirdekler arasında atlayan tek bir iş parçacığı.</translation>
-        </message>
-        <message>
-            <source>%1, %2: %3 min</source>
-            <translation>%1, %2: %3 dk</translation>
-        </message>
-        <message>
-            <source>per core</source>
-            <translation>çekirdek başına</translation>
-        </message>
-        <message>
-            <source>all cores</source>
-            <translation>tüm çekirdekler</translation>
-        </message>
-        <message numerus="yes">
-            <source>%n round(s)</source>
-            <translation>
-                <numerusform>%n tur</numerusform>
-            </translation>
-        </message>
-        <message>
-            <source>The tests that prove the whole curve, at the end of a search and for Verify a profile. Put your own set together under Health → Curve Stability → CO Search Presets.</source>
-            <translation>Tüm eğriyi sınayan testler: aramanın sonunda ve Profil doğrula… ile çalışır. Kendi setinizi Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın.</translation>
-        </message>
-        <message>
-            <source>The test preset &apos;%1&apos; no longer exists: the built-in verification is chosen.</source>
-            <translation>&apos;%1&apos; test ön ayarı artık yok: yerleşik doğrulama seçildi.</translation>
-        </message>
-        <message>
-            <source>The test preset &apos;%1&apos; could not be read. Choose another one.</source>
-            <translation>&apos;%1&apos; test ön ayarı okunamadı. Başka birini seçin.</translation>
-        </message>
-        <message>
-            <source>This CPU cannot run these tests of the preset &apos;%1&apos;: %2. Remove them from the preset, or choose another one.</source>
-            <translation>Bu işlemci &apos;%1&apos; ön ayarındaki şu testleri çalıştıramıyor: %2. Bunları ön ayardan kaldırın ya da başka bir ön ayar seçin.</translation>
-        </message>
-        <message>
-            <source>Power profile: %1</source>
-            <translation>Güç profili: %1</translation>
-        </message>
-        <message>
-            <source>Optimizations preset: %1 (boost and every idle state on, machine checks read every 10 s)</source>
-            <translation>Optimizasyon ön ayarı: %1 (boost ve tüm boşta durumları açık, makine denetimi hataları 10 saniyede bir okunur)</translation>
-        </message>
-        <message>
-            <source>%1 (read-only)</source>
-            <translation>%1 (salt okunur)</translation>
-        </message>
-        <message>
-            <source>Made for testing offsets; it cannot be changed. The power profile and the optimizations from before the search come back afterwards.</source>
-            <translation>Ofsetleri test etmek için hazırlandı; değiştirilemez. Aramadan önceki güç profili ve optimizasyonlar sonrasında geri gelir.</translation>
-        </message>
-        <message>
-            <source>This scene cannot be loaded.</source>
-            <translation>Bu sahne yüklenemiyor.</translation>
-        </message>
-        <message>
-            <source>Not usable here: it applies a CPU curve, which would replace the values under test.</source>
-            <translation>Burada kullanılamaz: test edilen değerlerin yerine geçecek bir işlemci eğrisi uyguluyor.</translation>
-        </message>
-        <message>
-            <source>Not usable here: it has Scene options (display mode, effects, commands or automatic actions) that a search cannot run.</source>
-            <translation>Burada kullanılamaz: aramanın çalıştıramayacağı sahne seçenekleri var (ekran modu, efektler, komutlar veya otomatik eylemler).</translation>
-        </message>
-        <message>
-            <source>verification: %1</source>
-            <translation>doğrulama: %1</translation>
-        </message>
-        <message>
-            <source>Optimizations are in effect that belong to no approved preset: after the search they go back to their original values.</source>
-            <translation>Onaylı bir ön ayara ait olmayan optimizasyonlar etkin: aramadan sonra özgün değerlerine dönerler.</translation>
-        </message>
-        <message>
-            <source>The Custom power profile comes back after the search. Check its limits then: the firmware may not keep values that no scene holds.</source>
-            <translation>Özel güç profili aramadan sonra geri gelir. O zaman sınırlarını denetleyin: donanım yazılımı, hiçbir sahnede kayıtlı olmayan değerleri korumayabilir.</translation>
-        </message>
-        <message>
-            <source>Verification tests: %1 (%2)</source>
-            <translation>Doğrulama testleri: %1 (%2)</translation>
-        </message>
-        <message>
-            <source>Putting the power profile and the optimizations from before the search back.</source>
-            <translation>Aramadan önceki güç profili ve optimizasyonlar geri getiriliyor.</translation>
-        </message>
-        <message>
-            <source>Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that core&apos;s Start (typed in the table, or taken from a saved preset), going more negative by your step; the first failure ends that core and keeps its last passing value, and nothing as negative as the failed value is tried on it again. If a core&apos;s Start fails, it climbs back towards stock by the step. A value that crashed the machine is never tried on that core again, in any later search either. Untick a core to leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. Your own set of tests, as long as you like, can take the place of those 30 minutes: put it together under Health → Curve Stability → CO Search Presets and choose it under Verification. The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it.</source>
-            <translation>FFT / tamsayı iş yükü ve boost/boşta geçişleriyle negatif Curve Optimizer ofsetlerini bulur. Tüm çekirdek modu, her çekirdek için tek bir ofset bulmak üzere kendi Başlangıç değerinden 60 saniyelik döngüler (40 s sabit + 20 s geçiş) çalıştırır. Çekirdek bazlı mod her seferinde tek çekirdeği (diğerleri stokta) o çekirdeğin Başlangıç değerinden (tabloya yazılan ya da kayıtlı bir ön ayardan alınan) test eder ve adımınız kadar daha negatife iner; ilk başarısızlık o çekirdeği bitirir ve son geçen değeri tutar, başarısız değer kadar negatif hiçbir değer o çekirdekte bir daha denenmez. Bir çekirdeğin Başlangıç değeri başarısız olursa adım adım stoka doğru geri çıkar. Makineyi çökerten bir değer o çekirdekte, sonraki aramalarda da, bir daha asla denenmez. Bir çekirdeği stokta bırakmak için işaretini kaldırın. Son çekirdek bazlı set ardından tüm eğri uygulanmış halde 30 dakika doğrulanır; tek çekirdek yükleri güç sınırına kadar tüm çekirdek yükleriyle dönüşümlü çalışır ve tek bir iş parçacığı çekirdekten çekirdeğe atlar. Bu 30 dakikanın yerini, istediğiniz uzunlukta kendi test setiniz alabilir: Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın ve Doğrulama satırında seçin. Arama bittiğinde eğri stoka sıfırlanır; sonuç uygulanmaz, bir Ryzen Eğrisi profili olarak kaydedilir. Geçmek uzun vadeli kararlılığın kanıtı DEĞİLDİR. Tam bir donma yine yeniden başlatma gerektirebilir: arama sonrasında devam edebilir.</translation>
-        </message>
-        <message>
-            <source>Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.
-Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.
-All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core and 1 / 2 / 5 all-core cycles, or the test preset.</source>
-            <translation>Çekirdek bazlı: 24 saniyelik yoklamalar (12 s sabit + 10 boost/boşta deseninin tamamı), ardından her seviyede tüm setin doğrulaması: 30 dakika ya da Doğrulama satırında seçilen test ön ayarı.
-Hızlı: 1 yoklama döngüsü. Orta: 2 yoklama döngüsü. Uzun: 3 yoklama döngüsü.
-Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirdek başına 1 / 2 / 3 döngü ve 1 / 2 / 5 tüm çekirdek döngüsü ya da test ön ayarıdır.</translation>
-        </message>
-        <message>
-            <source>Scene applied for the search: set it to the power level you will use every day, since the
-offsets a CPU holds depend on the clocks and temperatures that level gives. The read-only scene
-CO Verification is always there: Performance and the &quot;CO validation&quot; preset. Greyed-out scenes
-cannot be used for a search; their tooltip says why. The previous scene is applied again afterwards.</source>
-            <translation>Arama için uygulanan sahne: bunu her gün kullanacağınız güç seviyesine ayarlayın, çünkü bir işlemcinin
-tutabildiği ofsetler o seviyenin verdiği saat hızlarına ve sıcaklıklara bağlıdır. Salt okunur
-CO Verification sahnesi her zaman listededir: Performans ve &quot;CO validation&quot; ön ayarı. Soluk görünen
-sahneler aramada kullanılamaz; nedeni ipucunda yazar. Önceki sahne sonrasında yeniden uygulanır.</translation>
-        </message>
-        <message>
-            <source>Run only the verification (the test preset chosen under Verification, or the built-in tests) on a saved Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. A failing core backs off as in a search; the result is saved as a new profile.</source>
-            <translation>Kayıtlı bir Ryzen Eğrisi profilinde arama yapmadan yalnızca doğrulamayı çalıştırır (Doğrulama satırında seçilen test ön ayarı ya da yerleşik testler): bir BIOS güncellemesinden sonra ya da havalar ısındığında. Başarısız olan çekirdek aramadaki gibi geri çekilir; sonuç yeni bir profil olarak kaydedilir.</translation>
         </message>
     </context>
     <context>
@@ -32851,6 +34064,7 @@ sahneler aramada kullanılamaz; nedeni ipucunda yazar. Önceki sahne sonrasında
 </context>
     <context>
         <name>DiagReportView</name>
+        <message><source>The report has no readings of this kind.</source><translation>Raporda bu türden okuma yok.</translation></message>
         <message><source>Module Changes</source><translation>Modül değişiklikleri</translation></message>
         <message><source>Devices &amp; WMI</source><translation>Aygıtlar ve WMI</translation></message>
         <message><source>Kernel Events</source><translation>Çekirdek olayları</translation></message>
@@ -35096,6 +36310,7 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>Power profile is currently &quot;%1&quot;, not Custom. The firmware only accepts changes to these attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.</source><translation>Güç profili şu an &quot;%1&quot;, Özel değil. Firmware bu özniteliklerdeki değişiklikleri yalnızca Özel modda kabul eder; bu yüzden düzenleme burada kapalı. Açmak için Ana sayfada Özel profiline geçin.</translation></message>
         <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
         <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
         <message><source>%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.</source><translation>%1 için geri yüklenebilir özgün değer yok. Kendi Uygula düğmesini kullanın ve geri alma uyarısını okuyun. Toplu yazma gönderilmedi.</translation></message>
@@ -35527,6 +36742,16 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>The kernel gives no range for these three. They are written with acpi_call and read back after each write.</source>
             <translation>Çekirdek bu üçü için aralık vermiyor. acpi_call ile yazılır ve her yazmadan sonra geri okunurlar.</translation>
         </message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Put every row back to the value the firmware has now. Nothing is written.</source><translation>Bütün satırları firmware’in şu anki değerine döndürür. Hiçbir şey yazılmaz.</translation></message>
+        <message><source>No changes waiting</source><translation>Bekleyen değişiklik yok</translation></message>
+        <message><source>changes not applied</source><translation>uygulanmamış değişiklik</translation></message>
+        <message><source>of %1 W</source><translation>/ %1 W</translation></message>
+        <message><source>Power budget</source><translation>Güç bütçesi</translation></message>
+        <message><source>What the firmware allows now</source><translation>Firmware’in şu an izin verdiği</translation></message>
+        <message><source>sustained</source><translation>sürekli</translation></message>
+        <message><source>slow / boost</source><translation>yavaş / artış</translation></message>
+        <message><source>thermal</source><translation>termal</translation></message>
 </context>
     <context>
         <name>FanCurveDialog</name>
@@ -35548,11 +36773,11 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         </message>
         <message>
             <source>, response at %1 s</source>
-            <translation>, tepki süresi %1 sn</translation>
+            <translation>, tepki %1 sn</translation>
         </message>
         <message>
             <source>, stable %1–%2 RPM</source>
-            <translation>, kararlı hız %1–%2 dev/dk</translation>
+            <translation>, kararlı %1–%2 dev/dk</translation>
         </message>
         <message>
             <source>Measured after apply (%1 s)
@@ -35560,6 +36785,9 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Uygulama sonrası ölçüm (%1 sn)
 %2</translation>
         </message>
+        <message><source>Fan response after Apply</source><translation>Uygulama sonrası fan tepkisi</translation></message>
+        <message><source>Nothing measured yet.</source><translation>Henüz ölçüm yok.</translation></message>
+        <message><source>Apply a curve to see how the fans and the CPU react in the first 60 seconds.</source><translation>Bir eğri uyguladığınızda fanların ve işlemcinin ilk 60 saniyedeki tepkisi burada görünür.</translation></message>
         <message>
             <source>Fan response sensors unavailable.</source>
             <translation>Fan tepkisini ölçen sensörler kullanılamıyor.</translation>
@@ -35592,7 +36820,301 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Assistant…</source>
             <translation>Yardımcı…</translation>
         </message>
-    </context>
+        <message>
+        <source>Fan Curve (Custom Mode)</source>
+        <translation>Fan Eğrisi (Özel Kip)</translation>
+    </message>
+    <message>
+        <source>Read the table the EC holds now.</source>
+        <translation>EC&apos;deki geçerli tabloyu okur.</translation>
+    </message>
+    <message>
+        <source>Propose a curve for a noise level and set the firmware&apos;s temperature limits with it.</source>
+        <translation>Seçtiğiniz gürültü seviyesine göre bir eğri önerir ve donanım yazılımının sıcaklık sınırlarını buna göre ayarlar.</translation>
+    </message>
+    <message>
+        <source>Put the factory table in the editor (press Apply to write it).</source>
+        <translation>Fabrika tablosunu düzenleyiciye koyar (yazmak için Uygula düğmesine basın).</translation>
+    </message>
+    <message>
+        <source>Switch to Custom</source>
+        <translation>Özel profile geç</translation>
+    </message>
+    <message>
+        <source>Custom is on</source>
+        <translation>Özel profil açık</translation>
+    </message>
+    <message>
+        <source>The Custom profile is on. The EC follows the stored curve.</source>
+        <translation>Özel profil açık. EC kayıtlı eğriyi izliyor.</translation>
+    </message>
+    <message>
+        <source>Changes the power profile. The EC follows this curve only there.</source>
+        <translation>Güç profilini değiştirir. EC bu eğriyi yalnızca o profilde izler.</translation>
+    </message>
+    <message>
+        <source>Stock</source>
+        <translation>Varsayılan</translation>
+    </message>
+    <message>
+        <source>Levels %1. Nothing is written until you press Apply.</source>
+        <translation>Seviyeler: %1. Uygula düğmesine basana kadar hiçbir şey yazılmaz.</translation>
+    </message>
+    <message>
+        <source>%1 is in the editor. Press Apply to write it.</source>
+        <translation>%1 düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>Quieter</source>
+        <translation>Daha sessiz</translation>
+    </message>
+    <message>
+        <source>The whole curve one level down (Page Down). The three hottest steps keep their floor.</source>
+        <translation>Bütün eğriyi bir seviye düşürür (Page Down). En sıcak üç adım kendi alt sınırının altına inmez.</translation>
+    </message>
+    <message>
+        <source>Cooler</source>
+        <translation>Daha serin</translation>
+    </message>
+    <message>
+        <source>The whole curve one level up (Page Up).</source>
+        <translation>Bütün eğriyi bir seviye yükseltir (Page Up).</translation>
+    </message>
+    <message>
+        <source>My curves</source>
+        <translation>Eğrilerim</translation>
+    </message>
+    <message>
+        <source>Keep curves under a name, or copy one as text to share it.</source>
+        <translation>Eğrileri adıyla saklayın ya da paylaşmak için metin olarak kopyalayın.</translation>
+    </message>
+    <message>
+        <source>Level at Each Temperature Step</source>
+        <translation>Her Sıcaklık Adımındaki Seviye</translation>
+    </message>
+    <message>
+        <source>Speed and temperature of every fan at every step</source>
+        <translation>Her adımda bütün fanların hızı ve sıcaklığı</translation>
+    </message>
+    <message>
+        <source>Drag a point or use the arrow keys. Dashed: what the EC holds. Dotted: the CPU now. Shaded: too low, not allowed. Click a fan to see its temperatures.</source>
+        <translation>Bir noktayı sürükleyin veya ok tuşlarını kullanın. Kesik çizgi: EC’deki eğri. Noktalı çizgi: CPU’nun şu anki sıcaklığı. Taralı alan: izin verilmeyecek kadar düşük. Sıcaklıklarını görmek için bir fana tıklayın.</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Geri al</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Yinele</translation>
+    </message>
+    <message>
+        <source>Revert</source>
+        <translation>Değişiklikleri bırak</translation>
+    </message>
+    <message>
+        <source>Back to the curve the EC holds.</source>
+        <translation>EC’deki eğriye döner.</translation>
+    </message>
+    <message>
+        <source>The curve in the editor was not applied. Apply it before closing?</source>
+        <translation>Düzenleyicideki eğri uygulanmadı. Kapatmadan önce uygulansın mı?</translation>
+    </message>
+    <message>
+        <source>The %1 profile is on. The curve is stored, but takes effect only in Custom.</source>
+        <translation>%1 profili açık. Eğri saklanır ama yalnızca Özel profilde etkili olur.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n step(s) differ from the EC. Press Apply to write them.</source>
+        <translation>
+            <numerusform>%n adım EC’dekinden farklı. Yazmak için Uygula düğmesine basın.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The same curve the EC holds.</source>
+        <translation>EC’deki eğrinin aynısı.</translation>
+    </message>
+    <message>
+        <source>The assistant&apos;s curve is in the editor. Press Apply to write it.</source>
+        <translation>Yardımcının eğrisi düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>No saved curve yet</source>
+        <translation>Henüz kayıtlı eğri yok</translation>
+    </message>
+    <message>
+        <source>Save this curve as…</source>
+        <translation>Bu eğriyi farklı kaydet…</translation>
+    </message>
+    <message>
+        <source>Save Curve</source>
+        <translation>Eğriyi Kaydet</translation>
+    </message>
+    <message>
+        <source>Name of the curve:</source>
+        <translation>Eğrinin adı:</translation>
+    </message>
+    <message>
+        <source>Replace the saved curve &quot;%1&quot;?</source>
+        <translation>Kayıtlı &quot;%1&quot; eğrisinin yerine geçsin mi?</translation>
+    </message>
+    <message>
+        <source>Saved as %1.</source>
+        <translation>%1 adıyla kaydedildi.</translation>
+    </message>
+    <message>
+        <source>The curve could not be saved.</source>
+        <translation>Eğri kaydedilemedi.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Sil</translation>
+    </message>
+    <message>
+        <source>%1 deleted.</source>
+        <translation>%1 silindi.</translation>
+    </message>
+    <message>
+        <source>Copy as text</source>
+        <translation>Metin olarak kopyala</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Kopyalandı: %1</translation>
+    </message>
+    <message>
+        <source>Paste from text</source>
+        <translation>Metinden yapıştır</translation>
+    </message>
+    <message>
+        <source>The clipboard holds no curve: ten levels from 1 to 10 that never go down, the last three at least 3, 5 and 7.</source>
+        <translation>Panoda eğri yok. Eğri, 1 ile 10 arasında hiç azalmayan on seviyedir; son üçü en az 3, 5 ve 7 olmalıdır.</translation>
+    </message>
+    <message>
+        <source>The pasted curve is in the editor. Press Apply to write it.</source>
+        <translation>Yapıştırılan eğri düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>Unlock to Edit</source>
+        <translation>Düzenlemek için kilidi aç</translation>
+    </message>
+    <message>
+        <source>Write this curve to the EC.</source>
+        <translation>Bu eğriyi EC’ye yazar.</translation>
+    </message>
+    <message>
+        <source>The curve can be changed after you enter your PIN.</source>
+        <translation>Eğri, PIN’inizi girdikten sonra değiştirilebilir.</translation>
+    </message>
+    <message>
+        <source>CPU now</source>
+        <translation>CPU şu an</translation>
+    </message>
+    <message>
+        <source>The CPU&apos;s own sensor. The EC may read a different one, so its step can be one away.</source>
+        <translation>CPU’nun kendi sensörü. EC başka bir sensör okuyor olabilir, bu yüzden adımı bir kayabilir.</translation>
+    </message>
+    <message>
+        <source>Fan %1 now</source>
+        <translation>Fan %1 şu an</translation>
+    </message>
+    <message>
+        <source>Reading the EC fan table…</source>
+        <translation>EC fan tablosu okunuyor…</translation>
+    </message>
+    <message>
+        <source>Table read; per-fan data unavailable: %1</source>
+        <translation>Tablo okundu, fanlara özel veriler alınamadı: %1</translation>
+    </message>
+    <message>
+        <source>Read from the EC.</source>
+        <translation>EC’den okundu.</translation>
+    </message>
+    <message>
+        <source>Read failed: %1</source>
+        <translation>Okunamadı: %1</translation>
+    </message>
+    <message>
+        <source>%1 °C</source>
+        <translation>%1 °C</translation>
+    </message>
+    <message>
+        <source>%1 RPM</source>
+        <translation>%1 dev/dk</translation>
+    </message>
+    <message>
+        <source>Writing the fan table…</source>
+        <translation>Fan tablosu yazılıyor…</translation>
+    </message>
+    <message>
+        <source>Written and verified. The EC follows it now.</source>
+        <translation>Yazıldı ve doğrulandı. EC artık bu eğriyi izliyor.</translation>
+    </message>
+    <message>
+        <source>Written and verified. The EC follows it in the Custom profile.</source>
+        <translation>Yazıldı ve doğrulandı. EC bu eğriyi Özel profilde izler.</translation>
+    </message>
+    <message>
+        <source>Write failed: %1</source>
+        <translation>Yazılamadı: %1</translation>
+    </message>
+    <message>
+        <source>Sensor %1</source>
+        <translation>Sensör %1</translation>
+    </message>
+    <message>
+        <source>%1 RPM is outside the firmware&apos;s range for this fan (%2–%3 RPM): the table data may not match this machine.</source>
+        <translation>%1 dev/dk, donanım yazılımının bu fan için verdiği aralığın (%2–%3 dev/dk) dışında: tablo verileri bu bilgisayara uymuyor olabilir.</translation>
+    </message>
+    <message>
+        <source>This fan&apos;s sensor never reaches this step (127 °C).</source>
+        <translation>Bu fanın sensörü bu adıma hiç ulaşmaz (127 °C).</translation>
+    </message>
+    <message>
+        <source>Level</source>
+        <translation>Seviye</translation>
+    </message>
+    <message>
+        <source>RPM range</source>
+        <translation>Hız aralığı</translation>
+    </message>
+    <message>
+        <source>What the firmware allows for this fan.</source>
+        <translation>Donanım yazılımının bu fan için izin verdiği aralık.</translation>
+    </message>
+    <message>
+        <source>Its temperatures stand under the chart.</source>
+        <translation>Sıcaklıkları grafiğin altında gösteriliyor.</translation>
+    </message>
+    <message>
+        <source>Click to put this fan&apos;s temperatures under the chart.</source>
+        <translation>Bu fanın sıcaklıklarını grafiğin altında göstermek için tıklayın.</translation>
+    </message>
+    <message>
+        <source>Fan %1</source>
+        <translation>Fan %1</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Adım</translation>
+    </message>
+    <message>
+        <source>Fan %1 (sensor %2)</source>
+        <translation>Fan %1 (sensör %2)</translation>
+    </message>
+    <message>
+        <source>%1–%2 RPM</source>
+        <translation>%1–%2 dev/dk</translation>
+    </message>
+    <message>
+        <source>The firmware&apos;s RPM range for this fan (WMI fan limits): the EC table&apos;s lowest and highest level should stay inside it.</source>
+        <translation>Donanım yazılımının bu fan için hız aralığı (WMI fan sınırları): EC tablosunun en düşük ve en yüksek seviyesi bu aralıkta kalmalıdır.</translation>
+    </message>
+    <message>
+        <source>%1 RPM @ %2</source>
+        <translation>%1 dev/dk @ %2</translation>
+    </message>
+</context>
     <context>
         <name>LightingAccess</name>
         <message><source>Unlock keyboard lighting before making changes.</source><translation>Değişiklik yapmak için klavye aydınlatmasının kilidini açın.</translation></message>
@@ -35636,6 +37158,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>lighting-helper invalid reply or unsuccessful exit (%1)</source>
             <translation>lighting-helper geçersiz yanıt verdi veya hatayla kapandı (%1)</translation>
         </message>
+        <message><source>Release rights</source><translation>Yetkiyi bırak</translation></message>
     </context>
     <context>
         <name>LightingTab</name>
@@ -35746,8 +37269,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <translation>Taslak önizlemesini canlandır</translation>
     </message>
     <message>
-        <source>Approximate software animation only. Reactive and host effects remain static; no keyboard commands are sent.</source>
-        <translation>Yalnızca yaklaşık yazılım animasyonu. Tepkisel ve ana sistem efektleri sabit kalır; klavyeye komut gönderilmez.</translation>
+        <source>Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard.</source>
+        <translation>Efektlerin klavyede yaklaşık olarak ne yaptığını gösterir. Halka dalga ve Yazarken ışık klavyede tuşlara basınca çalışır; burada örnek tuş vuruşları gösterilir. Ses ve Aurora efektleri sabit kalır. Klavyeye hiçbir şey gönderilmez.</translation>
     </message>
     <message>
         <source>Speed: %1</source>
@@ -35770,8 +37293,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <translation>Ana sistem efekti — değiştirilmeden korunur; yazılım animasyonu kullanılamıyor.</translation>
     </message>
     <message>
-        <source>Reactive effect — static preview only.</source>
-        <translation>Tepkisel efekt — yalnızca sabit önizleme.</translation>
+        <source>Lights up when you press a key; the animation makes up some typing.</source>
+        <translation>Tuşa basınca yanar; animasyon örnek tuş vuruşları gösterir.</translation>
     </message>
     <message>
         <source>Profile %1 sent (%2 / %3 bytes); independent readback not verified.</source>
@@ -36305,14 +37828,17 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Unknown (%1)</source>
             <translation>Bilinmeyen (%1)</translation>
         </message>
-    <message>
-        <source>Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard.</source>
-        <translation>Efektlerin klavyede yaklaşık olarak ne yaptığını gösterir. Halka dalga ve Yazarken ışık klavyede tuşlara basınca çalışır; burada örnek tuş vuruşları gösterilir. Ses ve Aurora efektleri sabit kalır. Klavyeye hiçbir şey gönderilmez.</translation>
-    </message>
-    <message>
-        <source>Lights up when you press a key; the animation makes up some typing.</source>
-        <translation>Tuşa basınca yanar; animasyon örnek tuş vuruşları gösterir.</translation>
-    </message>
+        <message><source>Fit</source><translation>Sığdır</translation></message>
+        <message><source>Effects</source><translation>Efektler</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Legends</source><translation>Tuş yazıları</translation></message>
+        <message><source>Keyboard memory</source><translation>Klavye belleği</translation></message>
+        <message><source>Animate</source><translation>Canlandır</translation></message>
+        <message><source>Apply to keyboard</source><translation>Klavyeye uygula</translation></message>
+        <message><source>%1 of %2 bytes</source><translation>%1 / %2 bayt</translation></message>
+        <message><source>Not applied yet</source><translation>Henüz uygulanmadı</translation></message>
+        <message><source>As on the keyboard</source><translation>Klavyedekiyle aynı</translation></message>
 </context>
     <context>
         <name>sceneicons</name>
@@ -36492,6 +38018,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message>
+            <source>Another live lighting selection replaced it</source>
+            <translation>Başka bir canlı aydınlatma seçimi bunun yerini aldı</translation>
+        </message>
+        <message>
+            <source>&apos;%1&apos; is a read-only scene of Centurion. Choose another name.</source>
+            <translation>&apos;%1&apos;, Centurion&apos;un salt okunur sahnesidir. Başka bir ad seçin.</translation>
+        </message>
         <message><source>cannot create %1</source><translation>%1 oluşturulamıyor</translation></message>
         <message><source>invalid scene name</source><translation>geçersiz sahne adı</translation></message>
         <message><source>Unlock this scene before saving.</source><translation>Kaydetmeden önce bu sahnenin kilidini açın.</translation></message>
@@ -37027,6 +38561,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>atlandı (NVIDIA sekmesi meşgul)</translation>
         </message>
         <message>
+            <source>skipped (you kept the GPU settings under trial)</source>
+            <translation>atlandı (denediğiniz GPU ayarlarını tuttunuz)</translation>
+        </message>
+        <message>
             <source>skipped (a GPU trial apply is still running)</source>
             <translation>atlandı (bir GPU deneme uygulaması hâlâ çalışıyor)</translation>
         </message>
@@ -37098,9 +38636,30 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>skipped (the NVIDIA tab is still busy after waiting)</source>
             <translation>atlandı (NVIDIA sekmesi beklemeden sonra hâlâ meşgul)</translation>
         </message>
+        <message><source>Rules are off</source><translation>Kurallar kapalı</translation></message>
+        <message><source>Scenes are paused</source><translation>Sahneler duraklatıldı</translation></message>
+        <message><source>Waiting for AC power</source><translation>Adaptörün takılması bekleniyor</translation></message>
+        <message><source>Waiting for a stable power source</source><translation>Güç kaynağının sabitlenmesi bekleniyor</translation></message>
+        <message><source>Waiting for the login scene to prove stable</source><translation>Oturum açılış sahnesinin kararlı olduğunun anlaşılması bekleniyor</translation></message>
+        <message><source>Waiting for the calibration to end</source><translation>Kalibrasyonun bitmesi bekleniyor</translation></message>
+        <message><source>Game Launch manages the scene of this game</source><translation>Bu oyunun sahnesini Oyun başlatma yönetiyor</translation></message>
+        <message><source>Held after a crash · resume on Overview</source><translation>Çökmeden sonra bekletiliyor · Genel Bakış&apos;tan sürdürün</translation></message>
+        <message><source>Waiting for the machine to cool down</source><translation>Makinenin soğuması bekleniyor</translation></message>
+        <message><source>Waiting for the high load scene to end</source><translation>Yüksek yük sahnesinin bitmesi bekleniyor</translation></message>
+        <message><source>Apply a scene first, so there is one to return to</source><translation>Önce bir sahne uygulayın, dönülecek sahne yok</translation></message>
+        <message><source>You chose another scene · the rule waits until the app closes</source><translation>Başka bir sahne seçtiniz · kural, uygulama kapanana kadar bekler</translation></message>
+        <message><source>%1 cannot be applied: %2</source><translation>%1 uygulanamıyor: %2</translation></message>
+        <message><source>%1 could not be applied · see Execution Log</source><translation>%1 uygulanamadı · Yürütme günlüğüne bakın</translation></message>
+        <message><source>Rule active: %1 · returns to %2</source><translation>Kural etkin: %1 · sonra %2</translation></message>
+        <message><source>Watching · no rule matches</source><translation>İzleniyor · eşleşen kural yok</translation></message>
+        <message><source>the scene no longer exists</source><translation>sahne artık yok</translation></message>
+        <message><source>The app rule ended, but scene &apos;%1&apos; is missing or unusable and there is no AC scene. &apos;%2&apos; stays active.</source><translation>Uygulama kuralı bitti, ancak &apos;%1&apos; sahnesi yok ya da kullanılamıyor ve adaptör sahnesi seçilmemiş. &apos;%2&apos; etkin kalıyor.</translation></message>
+        <message><source>a CPU trial is running</source><translation>bir CPU denemesi sürüyor</translation></message>
+        <message><source>The app rule ended, but scene &apos;%1&apos; could not be applied. Apply it by hand; &apos;%2&apos; stays recorded as active.</source><translation>Uygulama kuralı bitti, ancak &apos;%1&apos; sahnesi uygulanamadı. Elle uygulayın; &apos;%2&apos; etkin olarak kayıtlı kalıyor.</translation></message>
+        <message><source>the crash guard could not be armed</source><translation>çökme koruması kurulamadı</translation></message>
         <message>
-            <source>&apos;%1&apos; is a read-only scene of Centurion. Choose another name.</source>
-            <translation>&apos;%1&apos;, Centurion&apos;un salt okunur sahnesidir. Başka bir ad seçin.</translation>
+            <source>a trial apply is still running: keep or revert it first</source>
+            <translation>bir deneme uygulaması hâlâ sürüyor: önce onu koruyun ya da geri alın</translation>
         </message>
     </context>
 <context>
@@ -37311,8 +38870,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Her CPU'nun zamanlayıcı tikini kaydırır; hepsi aynı anda tetiklenip aynı çekirdek kilitleri için çekişmez: çok çekirdekli CPU'larda daha düzgün titreşim. Biraz güç harcar (CPU'lar farklı anlarda uyanır).</translation>
         </message>
         <message>
-            <source>Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost.</source>
-            <translation>RCU grace period'larını hızlandırır: RCU bekleyen çekirdek işlemleri (modül yükleme, ağ ve cgroup değişiklikleri, bazı sürücü yolları) çok daha çabuk biter. Daha fazla IPI gönderir; güç maliyeti küçüktür.</translation>
+            <source>Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost. Kernel documentation warns that it can raise real-time latency and power draw. Optimize → Scheduler changes it without a reboot.</source>
+            <translation>RCU grace period'larını hızlandırır: RCU bekleyen çekirdek işlemleri (modül yükleme, ağ ve cgroup değişiklikleri, bazı sürücü yolları) çok daha çabuk biter. Daha fazla IPI gönderir; güç maliyeti küçüktür. Çekirdek belgeleri bunun gerçek zamanlı gecikmeyi ve güç tüketimini artırabileceği konusunda uyarır. Optimize → Zamanlayıcı bunu yeniden başlatmadan değiştirir.</translation>
         </message>
         <message>
             <source>Boot with the teo idle governor (CPU tab switches it at runtime): better C-state choices on CPUs with few idle states, like Zen.</source>
@@ -37574,6 +39133,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <source>Power Saving</source>
         <translation>Güç Tasarrufu</translation>
     </message>
+        <message><source>Stability and recovery</source><translation>Kararlılık ve kurtarma</translation></message>
 </context>
   <context>
     <name>BootServiceInspector</name>
@@ -39441,6 +41001,10 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <source>The two PINs differ.</source>
             <translation>İki PIN birbirinden farklı.</translation>
         </message>
+    <message>
+        <source>Writing new values (undervolt, curves, power limits, kernel tunables) needs an unlock PIN. The administrator password is asked once to store it.</source>
+        <translation>Yeni değerler (undervolt, eğriler, güç sınırları, çekirdek ayarları) yazmak için kilit PIN’i gerekir. PIN’i kaydetmek için yönetici parolası bir kez sorulur.</translation>
+    </message>
 </context>
     <context>
         <name>DiagnosticsPage</name>
@@ -40673,20 +42237,156 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Sahne perdesi</translation>
     </message>
     <message>
-        <source>Ink contour</source>
-        <translation>Kontur mürekkebi</translation>
+        <source>Neon contour</source>
+        <translation>Neon hatlar</translation>
     </message>
     <message>
         <source>Shadow theatre</source>
         <translation>Gölge tiyatrosu</translation>
     </message>
     <message>
+        <source>Color river</source>
+        <translation>Renk nehri</translation>
+    </message>
+    <message>
+        <source>Motion comet</source>
+        <translation>Kuyruklu yıldız</translation>
+    </message>
+    <message>
+        <source>Paint splash</source>
+        <translation>Boya sıçraması</translation>
+    </message>
+    <message>
+        <source>Rising bubbles</source>
+        <translation>Yükselen baloncuklar</translation>
+    </message>
+    <message>
+        <source>Flip mosaic</source>
+        <translation>Yapraklı pano</translation>
+    </message>
+    <message>
+        <source>Radar sweep</source>
+        <translation>Radar taraması</translation>
+    </message>
+    <message>
+        <source>Prism</source>
+        <translation>Prizma</translation>
+    </message>
+    <message>
+        <source>Heat camera</source>
+        <translation>Isı kamerası</translation>
+    </message>
+    <message>
+        <source>Water tank</source>
+        <translation>Su tankı</translation>
+    </message>
+    <message>
+        <source>Plasma ball</source>
+        <translation>Plazma küresi</translation>
+    </message>
+    <message>
+        <source>Fireflies</source>
+        <translation>Ateş böcekleri</translation>
+    </message>
+    <message>
+        <source>Color vortex</source>
+        <translation>Renk girdabı</translation>
+    </message>
+    <message>
+        <source>Pop art</source>
+        <translation>Pop art</translation>
+    </message>
+    <message>
+        <source>Screen bars</source>
+        <translation>Ekran çubukları</translation>
+    </message>
+    <message>
+        <source>Screen shockwave</source>
+        <translation>Ekran şok dalgası</translation>
+    </message>
+    <message>
+        <source>Falling blocks</source>
+        <translation>Düşen bloklar</translation>
+    </message>
+    <message>
+        <source>Koi pond</source>
+        <translation>Koi havuzu</translation>
+    </message>
+    <message>
+        <source>The four main colors of the picture as streams that wind along the keyboard. Movement makes the river run.</source>
+        <translation>Görüntünün dört ana rengi klavye boyunca kıvrılan akıntılar olur. Hareket nehri hızlandırır.</translation>
+    </message>
+    <message>
+        <source>A comet hunts whatever moves on the screen, circles it and drags a rainbow tail.</source>
+        <translation>Bir kuyruklu yıldız ekranda ne kıpırdarsa onu avlar, etrafında döner ve gökkuşağı renginde bir kuyruk sürükler.</translation>
+    </message>
+    <message>
+        <source>Every change throws a splash of loud paint on the keys. It runs down and dries slowly.</source>
+        <translation>Her değişim tuşlara çarpıcı renkte boya fırlatır. Boya aşağı akar ve yavaşça kurur.</translation>
+    </message>
+    <message>
+        <source>Hollow soap bubbles in the picture&apos;s colors rise through dark water, swell and burst at the hinge.</source>
+        <translation>Görüntünün renklerinde içi boş sabun köpükleri karanlık suda yükselir, büyür ve menteşede patlar.</translation>
+    </message>
+    <message>
+        <source>A split-flap board of large tiles. When the picture changes, they flip over one after the other to the opposite colors.</source>
+        <translation>Eski havaalanlarındaki gibi iri yapraklı bir pano. Görüntü değişince yapraklar sırayla karşıt renklere döner.</translation>
+    </message>
+    <message>
+        <source>A green radar scope. The beam goes round and finds what is on the screen: amber echoes, red for what moves.</source>
+        <translation>Yeşil bir radar ekranı. Işın döner ve ekrandakileri bulur: yankılar kehribar, hareket edenler kırmızıdır.</translation>
+    </message>
+    <message>
+        <source>White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture.</source>
+        <translation>Beyaz ışık cam prizmaya girer ve gökkuşağı olarak çıkar. Her renk şeridi, o renk görüntüde ne kadar güçlüyse o kadar parlaktır.</translation>
+    </message>
+    <message>
+        <source>A thermal camera: dark is cold and blue, bright is hot, from green and yellow to red. The hottest key blinks white.</source>
+        <translation>Termal kamera: karanlık soğuk ve mavi, parlak sıcaktır; yeşil ve sarıdan kırmızıya çıkar. En sıcak tuş beyaz yanıp söner.</translation>
+    </message>
+    <message>
+        <source>A tank of water that a bright picture fills and a dark one drains. Movement makes waves that slosh from wall to wall.</source>
+        <translation>Parlak görüntüyle dolan, karanlık görüntüyle boşalan bir su tankı. Hareket, duvardan duvara çalkalanan dalgalar yapar.</translation>
+    </message>
+    <message>
+        <source>A plasma ball: violet arcs reach for the bright and moving parts of the picture, and a flash on the screen lets them all strike.</source>
+        <translation>Bir plazma küresi: mor arklar görüntünün parlak ve hareketli yerlerine uzanır, ekranda bir flaş çakınca hepsi birden çarpar.</translation>
+    </message>
+    <message>
+        <source>Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors.</source>
+        <translation>Ateş böcekleri karanlık çimenlerin üstünde uçuşur, görüntünün ışıklarında toplanır ve onun renklerinde yanıp söner.</translation>
+    </message>
+    <message>
+        <source>A black hole in the middle swallows the main colors of the picture in long spiral arms. Movement spins it up.</source>
+        <translation>Ortadaki kara delik görüntünün ana renklerini uzun sarmal kollar halinde yutar. Hareket onu hızlandırır.</translation>
+    </message>
+    <message>
+        <source>Three prints of the picture side by side in loud, wrong colors. Every beat of the sound prints them anew.</source>
+        <translation>Görüntünün yan yana üç baskısı, çarpıcı ve yanlış renklerde. Sesin her vuruşu onları yeniden basar.</translation>
+    </message>
+    <message>
+        <source>Sound bars that open from the middle row, painted in the picture&apos;s colors, bass in the center.</source>
+        <translation>Orta sıradan açılan, görüntünün renklerine boyanmış ses çubukları; bas ortada.</translation>
+    </message>
+    <message>
+        <source>Every beat sends a ring from the most colorful spot of the picture across the dark keys.</source>
+        <translation>Her vuruş, görüntünün en renkli noktasından karanlık tuşlara bir halka yollar.</translation>
+    </message>
+    <message>
+        <source>Blocks in the picture&apos;s colors fall and pile up. A full row flashes and is gone; movement makes them fall faster.</source>
+        <translation>Görüntünün renklerinde bloklar düşer ve yığılır. Dolan sıra parlar ve kaybolur; hareket blokları hızlandırır.</translation>
+    </message>
+    <message>
+        <source>Three koi swim in a dark pond. They come to where something moves, and every movement leaves a ring in the water.</source>
+        <translation>Karanlık bir havuzda üç koi yüzer. Hareketin olduğu yere gelirler, her hareket suda bir halka bırakır.</translation>
+    </message>
+    <message>
         <source>Rain glass</source>
         <translation>Yağmur camı</translation>
     </message>
     <message>
-        <source>Drops in the picture's colors run down the keys; movement makes it rain harder.</source>
-        <translation>Görüntünün renklerindeki damlalar tuşlardan aşağı süzülür; hareket arttıkça yağmur hızlanır.</translation>
+        <source>A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again.</source>
+        <translation>Buğulu bir pencere: yağmur damlaları camda temiz izler açar, görüntü oralardan görünür ve cam yeniden buğulanır.</translation>
     </message>
     <message>
         <source>Resource Reactive</source>
@@ -40933,16 +42633,16 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Son etkin efekt açılışta devam eder.</translation>
         </message>
         <message>
-            <source>The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.</source>
-            <translation>Görüntünün alt kısmı menteşeyi aydınlatır. Renk değişimleri boşluk tuşuna doğru bir dalga gönderir.</translation>
+            <source>The bottom of the picture pours over the hinge and runs to the front in waves. Every change of color is a bright crest.</source>
+            <translation>Görüntünün alt kenarı menteşeden dökülür ve dalgalar halinde öne akar. Her renk değişimi parlak bir dalga sırtıdır.</translation>
         </message>
         <message>
-            <source>Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.</source>
-            <translation>Ekran renkleri dikey kıvrımlar oluşturur. Sahne değişiminde parlak taraftan altın bir dikiş süpürür.</translation>
+            <source>The picture plays on a stage between red velvet curtains with gold hems. They fall at every cut and open on the new scene.</source>
+            <translation>Görüntü, altın kenarlı kırmızı kadife perdelerin arasındaki sahnede oynar. Her kesmede perde kapanır ve yeni sahneye açılır.</translation>
         </message>
         <message>
-            <source>Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.</source>
-            <translation>Parlak nesneler kehribar renginde parlar. Tuş başına aydınlatmalı klavyelerde turkuaz konturlar siluetlerin karanlık tarafını izler.</translation>
+            <source>The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it.</source>
+            <translation>Görüntünün aydınlık yerleri kehribar rengi fener ışığıdır, karanlık olan her şey önünde siyah bir siluet olur.</translation>
         </message>
         <message>
             <source>Live lighting is disabled in simulation or training.</source>
@@ -41077,32 +42777,52 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Her vuruşun parçaladığı bir televizyon test ekranı.</translation>
     </message>
     <message>
-        <source>The keys take the colors of the picture.</source>
-        <translation>Tuşlar görüntünün renklerini alır.</translation>
+        <source>The keys take the colors of the picture, and nothing else.</source>
+        <translation>Tuşlar görüntünün renklerini alır, başka hiçbir şey eklemez.</translation>
     </message>
     <message>
-        <source>Movement on the screen glows and cools.</source>
-        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
+        <source>A fire that burns movement: whatever moves on the screen goes up in flames, and a still picture leaves a bed of coals.</source>
+        <translation>Hareketle yanan bir ateş: ekranda ne kıpırdarsa alev alır, durgun görüntüden geriye kor yatağı kalır.</translation>
     </message>
     <message>
-        <source>Screen colors become panes of glass.</source>
-        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
+        <source>A church window in the picture&apos;s colors, with dark lead between the panes and a sunbeam that wanders over them.</source>
+        <translation>Görüntünün renklerinde bir kilise penceresi: camların arasında koyu kurşun, üzerlerinde gezinen bir güneş huzmesi.</translation>
     </message>
     <message>
-        <source>Camera pans send colored bands across the keys.</source>
-        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
+        <source>A compass needle swings at rest. When the camera pans, colored arrows march the same way, one color for every direction.</source>
+        <translation>Pusula iğnesi dururken salınır. Kamera kayınca renkli oklar aynı yöne yürür, her yönün kendi rengi vardır.</translation>
     </message>
     <message>
-        <source>Edges in the picture are drawn in two inks.</source>
-        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
+        <source>The outlines of the picture as neon tubes in the dark: upright lines in cyan, level ones in pink.</source>
+        <translation>Görüntünün hatları karanlıkta neon tüpler gibi yanar: dik çizgiler camgöbeği, yatay çizgiler pembe.</translation>
     </message>
     <message>
-        <source>The sharpest part of the picture stays in focus.</source>
-        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
+        <source>A round lens shows the true colors where something happens; around it the picture melts into dark blue.</source>
+        <translation>Yuvarlak bir mercek hareketin olduğu yerin gerçek renklerini gösterir; çevresinde görüntü koyu maviye karışır.</translation>
     </message>
     <message>
         <source>Restarting the live effect after sleep…</source>
         <translation>Uykudan sonra canlı efekt yeniden başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Sığdır</translation>
+    </message>
+    <message>
+        <source>Zoom out (Ctrl+wheel)</source>
+        <translation>Uzaklaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Zoom in (Ctrl+wheel)</source>
+        <translation>Yakınlaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Show the whole keyboard (double click beside the keys)</source>
+        <translation>Klavyenin tamamını göster (tuşların yanına çift tıklayın)</translation>
+    </message>
+    <message>
+        <source>The keyboard as the running effect lights it</source>
+        <translation>Çalışan efektin klavyedeki görüntüsü</translation>
     </message>
 </context>
 <context>
@@ -41528,6 +43248,32 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>An earlier session ended unexpectedly while Misc changes were in effect. The restart reset them.</source><translation>Misc sayfasındaki değişiklikler etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
         <message><source>The Misc tools have changed nothing that is still in effect.</source><translation>Misc sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
         <message><source>Unlock Centurion with your PIN to use the Misc tools.</source><translation>Misc araçlarını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
+        <message><source>Links</source><translation>Bağlantılar</translation></message>
+        <message><source>Power State</source><translation>Güç Durumu</translation></message>
+        <message><source>Ports</source><translation>Bağlantı Noktaları</translation></message>
+        <message><source>The speed, width and error counters of every PCIe device. Reading changes nothing.</source><translation>Her PCIe aygıtının hızı, genişliği ve hata sayaçları. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>The power state of every PCIe device, and whether it may switch off completely (D3cold). Reading changes nothing.</source><translation>Her PCIe aygıtının güç durumu ve tamamen kapanmasına (D3cold) izin verilip verilmediği. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>The port every device hangs on: what both ends can do, and the link they run now. Reading changes nothing.</source><translation>Her aygıtın bağlı olduğu bağlantı noktası: iki ucun yapabildiği ve şu an kullandığı bağlantı. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>PCIe Power State</source><translation>PCIe Güç Durumu</translation></message>
+        <message><source>PCIe Ports</source><translation>PCIe Bağlantı Noktaları</translation></message>
+        <message><source>Charts</source><translation>Grafikler</translation></message>
+        <message><source>Readings</source><translation>Okumalar</translation></message>
+        <message><source>Watched Runs</source><translation>İzlenen Koşular</translation></message>
+        <message><source>The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload.</source><translation>Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı o sırada gösterir. Sıcaklığı izle yük başlatmaz: kendi iş yükünüz için kullanın.</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Bir kez boştayken, bir kez de aynı depolama iş yükünden sonra okuyun. Sıcaklık payını ve yeni kısma geçişlerini karşılaştırın. HCTM ayarını değiştirirseniz iş yükünü yeni eşiklerle yineleyin.</translation></message>
+        <message><source>The runs of Watch temperatures, to compare HCTM or APST values over several of them.</source><translation>Sıcaklığı izle koşuları: HCTM veya APST değerlerini birkaç koşu üzerinden karşılaştırmak için.</translation></message>
+        <message><source>Summary</source><translation>Özet</translation></message>
+        <message><source>Limits</source><translation>Limitler</translation></message>
+        <message><source>Timeline</source><translation>Zaman Çizelgesi</translation></message>
+        <message><source>Start an observation to fill this page.</source><translation>Bu sayfayı doldurmak için bir gözlem başlatın.</translation></message>
+        <message><source>Every change of a limit and what happened near it, the range of each limit, and who can set them.</source><translation>Her limit değişikliği ve o sırada olanlar, her limitin aralığı ve limitleri değiştirebilen arayüzler.</translation></message>
+        <message><source>What happened in which order, with the profile, power source and Scene at that time and the conditions at both ends.</source><translation>Neyin hangi sırayla olduğu; o andaki profil, güç kaynağı ve Sahne ile başlangıç ve bitişteki koşullar.</translation></message>
+        <message><source>Power and temperatures during the observation. With a marked load also the fans, the memory modules and the GPU&apos;s link.</source><translation>Gözlem sırasındaki güç ve sıcaklıklar. Yük işaretlendiyse fanlar, bellek modülleri ve GPU bağlantısı da burada.</translation></message>
+        <message><source>%1 °C</source><translation>%1 °C</translation></message>
+        <message><source>highest %1 °C</source><translation>en yüksek %1 °C</translation></message>
+        <message><source>limit %1 °C (dashed)</source><translation>sınır %1 °C (kesikli)</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/sn</translation></message>
+        <message><source>lowest %1 MB/s</source><translation>en düşük %1 MB/sn</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -42512,6 +44258,10 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     <context>
         <name>CurvePage</name>
         <message>
+            <source>CO Search Presets</source>
+            <translation>CO Arama Ön Ayarları</translation>
+        </message>
+        <message>
             <source>CPU Test</source>
             <translation>CPU testi</translation>
         </message>
@@ -42743,10 +44493,50 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>%1 passes</source>
         <translation>%1 geçiş</translation>
     </message>
-        <message>
-            <source>CO Search Presets</source>
-            <translation>CO Arama Ön Ayarları</translation>
-        </message>
+        <message><source>GPU curve back to stock after an Xid</source><translation>Xid sonrası GPU eğrisini varsayılana al</translation></message>
+        <message><source>CPU curve back to stock after a machine check</source><translation>Donanım hatası sonrası CPU eğrisini varsayılana al</translation></message>
+    <message>
+        <source>unsaved edits (Apply in the tab)</source>
+        <translation>kaydedilmemiş düzenleme (sekmede Uygula ile)</translation>
+    </message>
+    <message>
+        <source>stock</source>
+        <translation>varsayılan</translation>
+    </message>
+    <message>
+        <source>Recorded Curves</source>
+        <translation>Kayıtlı Eğriler</translation>
+    </message>
+    <message>
+        <source>Off: such an error only raises a notification naming the curve.</source>
+        <translation>Kapalı: böyle bir hata yalnızca eğrinin adını veren bir bildirim gösterir.</translation>
+    </message>
+    <message>
+        <source>GPU (NVIDIA)</source>
+        <translation>GPU (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>CPU (undervolt)</source>
+        <translation>CPU (undervolt)</translation>
+    </message>
+    <message>
+        <source>CPU (Curve Optimizer)</source>
+        <translation>CPU (Curve Optimizer)</translation>
+    </message>
+    <message>
+        <source>%1 · in effect now</source>
+        <translation>%1 · şu an etkin</translation>
+    </message>
+    <message>
+        <source>Now: GPU curve %1 · CPU curve %2</source>
+        <translation>Şu an: GPU eğrisi %1 · CPU eğrisi %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n older error(s) outside the recorded curve history</source>
+        <translation>
+            <numerusform>kayıtlı eğri geçmişinin dışında %n eski hata</numerusform>
+        </translation>
+    </message>
 </context>
     <context>
         <name>FanAssistDialog</name>
@@ -42766,7 +44556,91 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <source>Cancel</source>
             <translation>İptal</translation>
         </message>
-    </context>
+        <message>
+        <source>Quiet</source>
+        <translation>Sessiz</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>Dengeli</translation>
+    </message>
+    <message>
+        <source>Performance</source>
+        <translation>Performans</translation>
+    </message>
+    <message>
+        <source>Max</source>
+        <translation>Azami</translation>
+    </message>
+    <message>
+        <source>CPU limit</source>
+        <translation>CPU sınırı</translation>
+    </message>
+    <message>
+        <source>GPU limit</source>
+        <translation>GPU sınırı</translation>
+    </message>
+    <message>
+        <source>not exposed by the firmware</source>
+        <translation>donanım yazılımı sunmuyor</translation>
+    </message>
+    <message>
+        <source>%1 — fan level %2 at the CPU limit, CPU %3–%4 °C</source>
+        <translation>%1: CPU sınırında fan seviyesi %2, CPU %3–%4 °C</translation>
+    </message>
+    <message>
+        <source>%1, CPU %2–%3 °C</source>
+        <translation>%1, CPU %2–%3 °C</translation>
+    </message>
+    <message>
+        <source>Fan noise</source>
+        <translation>Fan gürültüsü</translation>
+    </message>
+    <message>
+        <source>Limits and Noise</source>
+        <translation>Sınırlar ve Gürültü</translation>
+    </message>
+    <message>
+        <source>Proposed Curve</source>
+        <translation>Önerilen Eğri</translation>
+    </message>
+    <message>
+        <source>Proposed fan curve</source>
+        <translation>Önerilen fan eğrisi</translation>
+    </message>
+    <message>
+        <source>Presets: %1 — edit it and reopen the assistant.</source>
+        <translation>Hazır eğriler: %1. Dosyayı düzenleyip yardımcıyı yeniden açın.</translation>
+    </message>
+    <message>
+        <source>Built-in presets. To use your own, create %1.</source>
+        <translation>Yerleşik hazır eğriler. Kendi eğrileriniz için %1 dosyasını oluşturun.</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:%1&apos;&gt;%2: %3 — using the built-in presets.&lt;/span&gt;</source>
+        <translation>&lt;span style=&apos;color:%1&apos;&gt;%2: %3. Yerleşik hazır eğriler kullanılıyor.&lt;/span&gt;</translation>
+    </message>
+    <message>
+        <source>Proposed curve: &lt;b&gt;%1&lt;/b&gt;</source>
+        <translation>Önerilen eğri: &lt;b&gt;%1&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>%1 (on the steps of fan %2, sensor %3)</source>
+        <translation>%1 (fan %2, sensör %3 adımlarına göre)</translation>
+    </message>
+    <message>
+        <source>%1 (no per-fan temperature steps from the EC: generic spacing)</source>
+        <translation>%1 (EC fanlara özel sıcaklık adımı vermiyor: genel aralıklar kullanıldı)</translation>
+    </message>
+    <message>
+        <source>Switch to the Custom power profile first: the firmware takes these limits only there.</source>
+        <translation>Önce Özel güç profiline geçin: donanım yazılımı bu sınırları yalnızca orada kabul eder.</translation>
+    </message>
+    <message>
+        <source>Could not set the limits: %1</source>
+        <translation>Sınırlar ayarlanamadı: %1</translation>
+    </message>
+</context>
     <context>
         <name>MemoryDialog</name>
         <message>
@@ -42913,7 +44787,259 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <source>Refresh mode</source>
             <translation>Yenileme modu</translation>
         </message>
-    </context>
+        <message>
+        <source>Memory Timings</source>
+        <translation>Bellek Zamanlamaları</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;SPD&lt;/b&gt;: the JEDEC timings each module is rated for (stored on the module, never changed by BIOS tuning). &lt;b&gt;Running&lt;/b&gt;: what the memory controller actually uses now, read from the AMD UMC through ryzen_smu. The timing table is read-only. Recovery writes a saved BIOS backup.</source>
+        <translation>&lt;b&gt;SPD&lt;/b&gt;: her modülün üretici değeri olan JEDEC zamanlamaları (modülde saklanır, BIOS ayarları değiştirmez). &lt;b&gt;Çalışan&lt;/b&gt;: bellek denetleyicisinin şu anda kullandığı değerler, ryzen_smu ile AMD UMC’den okunur. Zamanlama tablosu salt okunurdur. Kurtarma, kayıtlı bir BIOS yedeğini yazar.</translation>
+    </message>
+    <message>
+        <source>Running at</source>
+        <translation>Çalışma hızı</translation>
+    </message>
+    <message>
+        <source>Memory clock</source>
+        <translation>Bellek hızı</translation>
+    </message>
+    <message>
+        <source>FCLK · UCLK</source>
+        <translation>FCLK · UCLK</translation>
+    </message>
+    <message>
+        <source>Infinity Fabric and memory controller clocks, as the SMU reports them.</source>
+        <translation>SMU’nun bildirdiği Infinity Fabric ve bellek denetleyicisi hızları.</translation>
+    </message>
+    <message>
+        <source>Modules</source>
+        <translation>Modüller</translation>
+    </message>
+    <message>
+        <source>Timings</source>
+        <translation>Zamanlamalar</translation>
+    </message>
+    <message>
+        <source>Item</source>
+        <translation>Öğe</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Değer</translation>
+    </message>
+    <message>
+        <source>BIOS &amp;&amp; Clocks</source>
+        <translation>BIOS ve Hızlar</translation>
+    </message>
+    <message>
+        <source>Change BIOS memory timings (Legion Pro 7 16AFR10H only). Applied on next boot.</source>
+        <translation>BIOS bellek zamanlamalarını değiştirir (yalnızca Legion Pro 7 16AFR10H). Sonraki açılışta uygulanır.</translation>
+    </message>
+    <message>
+        <source>Part</source>
+        <translation>Parça</translation>
+    </message>
+    <message>
+        <source>Module maker</source>
+        <translation>Modül üreticisi</translation>
+    </message>
+    <message>
+        <source>DRAM maker</source>
+        <translation>DRAM üreticisi</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Tür</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Hız</translation>
+    </message>
+    <message>
+        <source>SPD base CRC</source>
+        <translation>SPD temel CRC</translation>
+    </message>
+    <message>
+        <source>DDR4 organization</source>
+        <translation>DDR4 düzeni</translation>
+    </message>
+    <message>
+        <source>Supported CAS</source>
+        <translation>Desteklenen CAS</translation>
+    </message>
+    <message>
+        <source>Profiles (CL / RCD / RP)</source>
+        <translation>Profiller (CL / RCD / RP)</translation>
+    </message>
+    <message>
+        <source>Profile timings (cycles)</source>
+        <translation>Profil zamanlamaları (çevrim)</translation>
+    </message>
+    <message>
+        <source>XMP header</source>
+        <translation>XMP başlığı</translation>
+    </message>
+    <message>
+        <source>EXPO profile</source>
+        <translation>EXPO profili</translation>
+    </message>
+    <message>
+        <source>present</source>
+        <translation>var</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>yok</translation>
+    </message>
+    <message>
+        <source>SPD %1</source>
+        <translation>SPD %1</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Çalışan</translation>
+    </message>
+    <message>
+        <source>SPD: %1</source>
+        <translation>SPD: %1</translation>
+    </message>
+    <message>
+        <source>Running: %1</source>
+        <translation>Çalışan: %1</translation>
+    </message>
+    <message>
+        <source>Channel 1 runs different timings from channel 0 (showing channel 0).</source>
+        <translation>Kanal 1, kanal 0’dan farklı zamanlamalarla çalışıyor (kanal 0 gösteriliyor).</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n module(s) read, live timings from the memory controller.</source>
+        <translation>
+            <numerusform>%n modül okundu, çalışan zamanlamalar bellek denetleyicisinden alındı.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>In this colour: tighter than the module&apos;s JEDEC profile.</source>
+        <translation>Bu renkteki değerler modülün JEDEC profilinden daha sıkı.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n module(s) read.</source>
+        <translation>
+            <numerusform>%n modül okundu.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Edit Timings</source>
+        <translation>Zamanlamaları Düzenle</translation>
+    </message>
+    <message>
+        <source>Editing is not available here:
+
+%1</source>
+        <translation>Burada düzenleme yapılamıyor:
+
+%1</translation>
+    </message>
+    <message>
+        <source>Edit Memory Timings</source>
+        <translation>Bellek Zamanlamalarını Düzenle</translation>
+    </message>
+    <message>
+        <source>Currently Auto in BIOS; setting it makes it Manual.</source>
+        <translation>BIOS’ta şu anda Otomatik. Değer girilirse Elle olur.</translation>
+    </message>
+    <message>
+        <source>Safe minimum: %1 (from the modules&apos; SPD at this speed, or the value running now). Lower values are possible but may not train; they ask for a separate confirmation.</source>
+        <translation>Güvenli alt sınır: %1 (modüllerin bu hızdaki SPD değeri ya da şu an çalışan değer). Daha düşük değerler girilebilir ama bellek eğitimi başarısız olabilir. Bunlar için ayrıca onay istenir.</translation>
+    </message>
+    <message>
+        <source>Timings in Clock Cycles</source>
+        <translation>Saat Çevrimi Olarak Zamanlamalar</translation>
+    </message>
+    <message>
+        <source>Reset changes</source>
+        <translation>Değişiklikleri sıfırla</translation>
+    </message>
+    <message>
+        <source>Every field back to the value stored now.</source>
+        <translation>Bütün alanları şu an kayıtlı değere döndürür.</translation>
+    </message>
+    <message>
+        <source>AMD Variable Protection is on: the firmware would refuse the write.</source>
+        <translation>AMD Variable Protection açık: donanım yazılımı yazmayı reddeder.</translation>
+    </message>
+    <message>
+        <source>Write back the variable as it was before the last change (%1).
+The current state is backed up first. Takes effect on the next boot.</source>
+        <translation>Değişkeni son değişiklikten (%1) önceki hâline döndürür.
+Önce şu anki durum yedeklenir. Sonraki açılışta etkili olur.</translation>
+    </message>
+    <message>
+        <source>Restore Timings</source>
+        <translation>Zamanlamaları Geri Yükle</translation>
+    </message>
+    <message>
+        <source>Write back the BIOS timing variable saved in
+%1
+
+It takes effect on the next boot.</source>
+        <translation>Şu dosyada saklanan BIOS zamanlama değişkeni geri yazılsın mı?
+%1
+
+Sonraki açılışta etkili olur.</translation>
+    </message>
+    <message>
+        <source>Restored. Reboot to apply.</source>
+        <translation>Geri yüklendi. Uygulanması için bilgisayarı yeniden başlatın.</translation>
+    </message>
+    <message>
+        <source>The variable already matches that backup — nothing changed.</source>
+        <translation>Değişken zaten bu yedekle aynı. Hiçbir şey değişmedi.</translation>
+    </message>
+    <message>
+        <source>Nothing changed yet.</source>
+        <translation>Henüz bir değişiklik yok.</translation>
+    </message>
+    <message>
+        <source>To be written: %1</source>
+        <translation>Yazılacak: %1</translation>
+    </message>
+    <message>
+        <source>%1: %2  (safe minimum %3)</source>
+        <translation>%1: %2  (güvenli alt sınır %3)</translation>
+    </message>
+    <message>
+        <source>Below the Safe Minimum</source>
+        <translation>Güvenli Alt Sınırın Altında</translation>
+    </message>
+    <message>
+        <source>These values are tighter than the installed memory modules declare in their SPD and than what the machine runs now:
+
+%1
+
+Memory training can fail with them: the machine may not start at all on the next boot (recovery: hold the power button 8–15 s to reset the overclocking settings).
+
+Write them anyway?</source>
+        <translation>Bu değerler hem takılı bellek modüllerinin SPD’de bildirdiğinden hem de bilgisayarın şu an kullandığından daha sıkı:
+
+%1
+
+Bellek eğitimi bu değerlerle başarısız olabilir ve bilgisayar sonraki açılışta hiç başlamayabilir (kurtarma: hız aşırtma ayarlarını sıfırlamak için güç düğmesini 8–15 sn basılı tutun).
+
+Yine de yazılsın mı?</translation>
+    </message>
+    <message>
+        <source>Written. Reboot to apply, then check the Running column.
+
+Backup: %1</source>
+        <translation>Yazıldı. Uygulanması için bilgisayarı yeniden başlatın, ardından Çalışan sütununu denetleyin.
+
+Yedek: %1</translation>
+    </message>
+    <message>
+        <source>Nothing changed.</source>
+        <translation>Hiçbir şey değişmedi.</translation>
+    </message>
+</context>
     <context>
         <name>DeviceInfoDialog</name>
         <message>
@@ -43653,9 +45779,30 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>Every row of keys and every light strip fills symmetrically from its middle.</source>
         <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
+        <message><source>Key groups</source><translation>Tuş grupları</translation></message>
+    <message>
+        <source>Click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order.</source>
+        <translation>Eklemek veya çıkarmak için tuşlara ya da şerit ışıklarına tıklayın veya birkaçının üzerinden sürükleyin. Sayılar dolma sırasını gösterir.</translation>
+    </message>
+</context>
+<context>
+    <name>TrayMenu</name>
+        <message><source>Back</source><translation>Geri</translation></message>
 </context>
 <context>
     <name>QuickPanel</name>
+        <message>
+            <source>Allow…</source>
+            <translation>İzin ver…</translation>
+        </message>
+        <message>
+            <source>About 80 %</source>
+            <translation>Yaklaşık yüzde 80</translation>
+        </message>
+        <message>
+            <source>Battery conservation</source>
+            <translation>Pil koruma</translation>
+        </message>
         <message>
             <source>Centurion Quick Settings</source>
             <translation>Centurion Hızlı Ayarlar</translation>
@@ -48430,6 +50577,65 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>This record holds averages only, without the ranges a drawing needs. They stand in the table below.</source><translation>Bu kayıtta yalnızca ortalamalar var, çizim için gereken aralıklar yok. Ortalamalar aşağıdaki tabloda.</translation></message>
+        <message><source>session %1</source><translation>oturum %1</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>Name</source><translation>Ad</translation></message>
+        <message><source>Can the predictions be trusted?
+Bar: how much of the difference in a session the model never saw it can explain. Longer is better. The white mark is the easier test, a single run it never saw.
+Dot: how often the measured value was inside the range the model gave. The green zone around 90 % is right. Left of it the model is too sure of itself.
+Measure again: another session is predicted no better than by its average. More sessions of this phase help.</source><translation>Tahminlere güvenilebilir mi?
+Çubuk: modelin hiç görmediği bir oturumdaki farkın ne kadarını açıklayabildiği. Uzun olması iyidir. Beyaz çizgi daha kolay sınavdır: hiç görmediği tek bir koşu.
+Nokta: ölçülen değerin, modelin verdiği aralığın içinde kalma sıklığı. % 90 çevresindeki yeşil bölge doğru olandır. Solunda kalıyorsa model kendinden fazla emindir.
+Yeniden ölçün: başka bir oturum, ortalamasından daha iyi tahmin edilemiyor. Bu fazda daha çok oturum işe yarar.</translation></message>
+        <message><source>Chart</source><translation>Grafik</translation></message>
+        <message><source>How well the calibration predicts a session it has not seen, by phase and objective.</source><translation>Kalibrasyonun görmediği bir oturumu ne kadar iyi tahmin ettiği, faza ve hedefe göre.</translation></message>
+        <message><source>Table</source><translation>Tablo</translation></message>
+        <message><source>LOO leaves out one run, LOSO an entire session. Missing values are not zero.</source><translation>LOO bir koşuyu, LOSO bütün bir oturumu dışarıda bırakır. Eksik değerler sıfır demek değildir.</translation></message>
+        <message><source>Details</source><translation>Ayrıntılar</translation></message>
+        <message><source>What the report is made of.</source><translation>Raporun nelerden oluştuğu.</translation></message>
+        <message><source>Combinations</source><translation>Birleşimler</translation></message>
+        <message><source>What does a setting change?
+Every row is one value of a setting, compared with the reference value before the arrow.
+Dot: the most likely change. Bar: the true change is inside it with 90 % probability.
+Green is better, red is worse. Grey reaches both sides of zero: not decided yet, so more measurements are needed.
+The clearest effects come first. Percentages are the model&apos;s estimate for the chosen objective, not FPS.</source><translation>Bir ayar neyi değiştiriyor?
+Her satır bir ayarın bir değeridir ve oktan önceki referans değerle karşılaştırılır.
+Nokta: en olası değişim. Çubuk: gerçek değişim % 90 olasılıkla bunun içindedir.
+Yeşil daha iyi, kırmızı daha kötü. Gri, sıfırın iki yanına da uzanır: henüz belli değil, daha çok ölçüm gerekir.
+En net etkiler en üsttedir. Yüzdeler, seçilen hedef için modelin tahminidir; FPS değildir.</translation></message>
+        <message><source>Change against the reference value. Green helps, red hurts, grey is not decided.</source><translation>Referans değere göre değişim. Yeşil iyileştirir, kırmızı kötüleştirir, gri henüz belli değil.</translation></message>
+        <message><source>The same values as model log ratios (+ is better), with the check against noise and known unsafe values.</source><translation>Aynı değerler model log oranı olarak (+ daha iyi); gürültü sınaması ve bilinen güvensiz değerlerle birlikte.</translation></message>
+        <message><source>Settings that act differently together than alone: the strongest pairs and triples of all phases.</source><translation>Birlikteyken tek başlarına olduğundan farklı davranan ayarlar: bütün fazların en güçlü ikili ve üçlüleri.</translation></message>
+        <message><source>Reference result</source><translation>Referans sonucu</translation></message>
+        <message><source>Session history</source><translation>Oturum geçmişi</translation></message>
+        <message><source>Did the machine stay the same between sessions?
+Reference result: the same unchanged settings measured in every session. A flat line is good. A step means that something else changed, such as a kernel, a driver or the temperature. The soft band is the usual spread.
+Run noise: how much repeated runs differ. Lower is better. A noisy session counts less.</source><translation>Makine oturumlar arasında aynı kaldı mı?
+Referans sonucu: her oturumda ölçülen, değiştirilmemiş aynı ayarlar. Düz çizgi iyidir. Bir basamak, çekirdek, sürücü veya sıcaklık gibi başka bir şeyin değiştiğini gösterir. Yumuşak bant olağan yayılımdır.
+Koşu gürültüsü: tekrarlanan koşuların birbirinden ne kadar ayrıldığı. Düşük olması iyidir. Gürültülü oturum daha az sayılır.</translation></message>
+        <message><source>Reference runs by session: a flat line and little noise are good.</source><translation>Oturumlara göre referans koşuları: düz çizgi ve az gürültü iyidir.</translation></message>
+        <message><source>Reference-run median per session in the metric&apos;s own unit, with its robust SD.</source><translation>Oturum başına referans koşularının medyanı, ölçütün kendi biriminde ve dayanıklı standart sapmasıyla.</translation></message>
+        <message><source>Sessions</source><translation>Oturumlar</translation></message>
+        <message><source>Every calibration session and how many of its runs count. Select one for its record.</source><translation>Bütün kalibrasyon oturumları ve kaç koşularının sayıldığı. Kaydını görmek için birini seçin.</translation></message>
+        <message><source>Verification</source><translation>Doğrulama</translation></message>
+        <message><source>Did a preset really help?
+Verification runs a preset and the reference in turns and compares them. Select a run in the table: its result stands below, one bar per objective.
+A bar that stays right of zero is a measured gain. A bar over zero is no proof in either direction.
+A passed test is a record of the past. It does not allow or apply anything.</source><translation>Ön ayar gerçekten işe yaradı mı?
+Doğrulama, ön ayarı ve referansı sırayla çalıştırıp karşılaştırır. Tablodan bir çalıştırma seçin: sonucu altında, hedef başına bir çubukla durur.
+Bütünüyle sıfırın sağında kalan çubuk ölçülmüş bir kazançtır. Sıfırın üstüne gelen çubuk hiçbir yönde kanıt değildir.
+Geçilen sınav geçmişin kaydıdır. Hiçbir şeye izin vermez ve hiçbir şey uygulamaz.</translation></message>
+        <message><source>Preset tests</source><translation>Ön ayar sınavları</translation></message>
+        <message><source>Historical measurements only. Intervals are in model utility units, not FPS.</source><translation>Yalnızca geçmiş ölçümler. Aralıklar model fayda birimindedir, FPS değildir.</translation></message>
+        <message><source>Bar: what the model expected, with its 90% range. Diamond: what was measured. The newest checks come first.</source><translation>Çubuk: modelin beklediği değer ve % 90 aralığı. Baklava: ölçülen değer. En yeni sınamalar en üsttedir.</translation></message>
+        <message><source>What would the next calibration measure?
+One row per setting, with the values it would try and the time that takes. Reading the plan starts nothing.</source><translation>Sonraki kalibrasyon neyi ölçer?
+Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak hiçbir şey başlatmaz.</translation></message>
+        <message><source>What the next calibration would measure and how long it takes.</source><translation>Sonraki kalibrasyonun neyi ölçeceği ve ne kadar süreceği.</translation></message>
         <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
         <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
         <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
@@ -48497,7 +50703,7 @@ Now: %2</source>
         <message><source>Filter setting or value</source><translation>Ayarı veya değeri filtrele</translation></message>
         <message><source>Fitted rows</source><translation>Modele giren satırlar</translation></message>
         <message><source>Fitting calibration models in background…</source><translation>Kalibrasyon modelleri arka planda hesaplanıyor…</translation></message>
-        <message><source>Gain / SE</source><translation>Kazanç / standart hata</translation></message>
+        <message><source>Gain / SE</source><translation>Kazanç / SH</translation></message>
         <message><source>Goal</source><translation>Hedef</translation></message>
         <message><source>Historical calibration, phase reference context; LOO leaves out a run, LOSO leaves out an entire session. Missing values are not zero.</source><translation>Geçmiş kalibrasyon, fazın referans bağlamı; LOO bir koşuyu, LOSO bir oturumun tamamını dışarıda bırakır. Eksik değerler sıfır değildir.</translation></message>
         <message><source>Historical estimates only</source><translation>Yalnızca geçmiş tahminler</translation></message>
@@ -50137,6 +52343,89 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <message><source>Delete “%1”? The settings in effect now do not change.</source><translation>“%1” silinsin mi? Şu anda etkin olan ayarlar değişmez.</translation></message>
         <message><source>“%1” is deleted.</source><translation>“%1” silindi.</translation></message>
     </context>
+<context>
+    <name>pindialog</name>
+    <message>
+        <source>Set unlock PIN</source>
+        <translation>Kilit PIN&apos;ini belirle</translation>
+    </message>
+    <message>
+        <source>Unlock Centurion</source>
+        <translation>Centurion kilidini aç</translation>
+    </message>
+    <message>
+        <source>Choose a PIN or passphrase</source>
+        <translation>PIN veya Parola Seçin</translation>
+    </message>
+    <message>
+        <source>Enter Your PIN or passphrase</source>
+        <translation>PIN’inizi veya Parolanızı Girin</translation>
+    </message>
+    <message>
+        <source>The administrator password is asked once to store it.</source>
+        <translation>PIN’i kaydetmek için yönetici parolası bir kez sorulur.</translation>
+    </message>
+    <message>
+        <source>Unlocks writing until you lock Centurion or leave it idle.</source>
+        <translation>Centurion’u kilitleyene veya boşta bırakana kadar yazmanın kilidini açar.</translation>
+    </message>
+    <message>
+        <source>New PIN (6–12 digits):</source>
+        <translation>Yeni PIN (6–12 hane):</translation>
+    </message>
+    <message>
+        <source>PIN (4 or 6–12 digits):</source>
+        <translation>PIN (4 veya 6–12 hane):</translation>
+    </message>
+    <message>
+        <source>The same PIN again</source>
+        <translation>Aynı PIN, bir kez daha</translation>
+    </message>
+    <message>
+        <source>The same PIN again:</source>
+        <translation>Aynı PIN tekrar:</translation>
+    </message>
+    <message>
+        <source>Save PIN</source>
+        <translation>PIN’i kaydet</translation>
+    </message>
+    <message>
+        <source>Unlock</source>
+        <translation>Kilidi aç</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <source>The two PINs differ. Type the second one again.</source>
+        <translation>İki PIN farklı. İkincisini yeniden yazın.</translation>
+    </message>
+    <message>
+        <source>This PIN is easy to guess. You can use it, but another one is safer.</source>
+        <translation>Bu PIN kolay tahmin edilir. Kullanabilirsiniz ama başka bir PIN daha güvenli olur.</translation>
+    </message>
+    <message>
+        <source>Use a passphrase</source>
+        <translation>Parola kullan</translation>
+    </message>
+    <message>
+        <source>Passphrase (12–64 ASCII characters):</source>
+        <translation>Parola (12–64 ASCII karakter):</translation>
+    </message>
+    <message>
+        <source>Enter the same value again</source>
+        <translation>Aynı değeri tekrar girin</translation>
+    </message>
+    <message>
+        <source>The same passphrase again:</source>
+        <translation>Aynı parola tekrar:</translation>
+    </message>
+    <message>
+        <source>The two values differ.</source>
+        <translation>İki değer farklı.</translation>
+    </message>
+</context>
     <context>
         <name>SystemInfoPage</name>
         <message>
@@ -50491,8 +52780,2068 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <translation>Şarj döngüsü</translation>
         </message>
     </context>
-<context>
-    <name>CoTestPresetPage</name>
+    <context>
+        <name>calibrationcharts::ScoreChart</name>
+        <message><source>Model quality</source><translation>Model kalitesi</translation></message>
+        <message><source>No fitted model yet. Run a calibration first.</source><translation>Henüz uydurulmuş model yok. Önce bir kalibrasyon çalıştırın.</translation></message>
+        <message><source>Predicts an unseen session</source><translation>Görülmemiş oturumu tahmini</translation></message>
+        <message><source>90% range holds the result</source><translation>% 90 aralığının isabeti</translation></message>
+        <message><source>Verdict</source><translation>Sonuç</translation></message>
+        <message><source>Reliable</source><translation>Güvenilir</translation></message>
+        <message><source>Usable</source><translation>Kullanılabilir</translation></message>
+        <message><source>Weak</source><translation>Zayıf</translation></message>
+        <message><source>Measure again</source><translation>Yeniden ölçün</translation></message>
+        <message><source>Not known</source><translation>Bilinmiyor</translation></message>
+    </context>
+    <context>
+        <name>ForestChart</name>
+        <message><source>Worse</source><translation>Daha kötü</translation></message>
+        <message><source>Better</source><translation>Daha iyi</translation></message>
+        <message><source>90% range</source><translation>% 90 aralığı</translation></message>
+        <message><source>Nothing to show for this choice.</source><translation>Bu seçim için gösterilecek bir şey yok.</translation></message>
+    </context>
+    <context>
+        <name>SceneOptionsDialog</name>
+        <message><source>No shell is used, so signs such as ~ | ; $ &apos; are passed on as text. For a shell write: sh -c &quot;…&quot;</source><translation>Kabuk kullanılmaz, bu yüzden ~ | ; $ &apos; gibi işaretler metin olarak iletilir. Kabuk için şöyle yazın: sh -c &quot;…&quot;</translation></message>
+        <message><source>Program not found: %1</source><translation>Program bulunamadı: %1</translation></message>
+        <message><source>Scene options · %1</source><translation>Sahne seçenekleri · %1</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>OK</source><translation>Tamam</translation></message>
+        <message><source>Stored when you press Save on the Scenes page.</source><translation>Sahneler sayfasında Kaydet&apos;e bastığınızda saklanır.</translation></message>
+        <message><source>This scene is locked. Unlock it on the Scenes page to change it.</source><translation>Bu sahne kilitli. Değiştirmek için Sahneler sayfasında kilidini açın.</translation></message>
+        <message><source>Unchanged</source><translation>Değiştirme</translation></message>
+        <message><source>%1 (missing)</source><translation>%1 (bulunamadı)</translation></message>
+        <message><source>Card</source><translation>Kart</translation></message>
+        <message><source>How the scene looks in the list, in the tray and in its overlay.</source><translation>Sahnenin listede, tepside ve ekran bildiriminde nasıl göründüğü.</translation></message>
+        <message><source>Own color…</source><translation>Kendi renginiz…</translation></message>
+        <message><source>Own color</source><translation>Kendi renginiz</translation></message>
+        <message><source>Show an overlay when the scene is applied</source><translation>Sahne uygulanınca ekranda bildirim göster</translation></message>
+        <message><source> s</source><translation> sn</translation></message>
+        <message><source>Overlay duration (s)</source><translation>Ekran bildirimi süresi (sn)</translation></message>
+        <message><source>Show example</source><translation>Örnek göster</translation></message>
+        <message><source>Layers</source><translation>Katmanlar</translation></message>
+        <message><source>Build this scene on others: a later scene wins over an earlier one, and this scene wins over all.
+Commands, shortcut, card and rules are never taken over.</source><translation>Bu sahneyi başkalarının üzerine kurun: sonraki sahne öncekini, bu sahne hepsini geçersiz kılar.
+Komutlar, kısayol, kart ve kurallar hiçbir zaman alınmaz.</translation></message>
+        <message><source>Applied in this order</source><translation>Uygulama sırası</translation></message>
+        <message><source>Add scene</source><translation>Sahne ekle</translation></message>
+        <message><source>This scene ends up with</source><translation>Bu sahnenin sonucu</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>From</source><translation>Kaynak</translation></message>
+        <message><source>No other scene can be added</source><translation>Eklenebilecek başka sahne yok</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Remove</source><translation>Kaldır</translation></message>
+        <message><source>This scene</source><translation>Bu sahne</translation></message>
+        <message><source>Nothing yet</source><translation>Henüz bir şey yok</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>What the scene sets on the screen and the keyboard besides the choices of the Scenes page.</source><translation>Sahnenin, Sahneler sayfasındaki seçimlerin yanında ekranda ve klavyede ayarladıkları.</translation></message>
+        <message><source>%1 (now)</source><translation>%1 (şu an)</translation></message>
+        <message><source>%1 (not offered now)</source><translation>%1 (şu an sunulmuyor)</translation></message>
+        <message><source>Resolution and Hz</source><translation>Çözünürlük ve Hz</translation></message>
+        <message><source>Scale</source><translation>Ölçek</translation></message>
+        <message><source>On</source><translation>Açık</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>This screen or desktop does not offer HDR.</source><translation>Bu ekran ya da masaüstü HDR sunmuyor.</translation></message>
+        <message><source>Panel (EDID)</source><translation>Panel (EDID)</translation></message>
+        <message><source>Color source</source><translation>Renk kaynağı</translation></message>
+        <message><source>This screen or desktop does not offer a color source.</source><translation>Bu ekran ya da masaüstü renk kaynağı seçimi sunmuyor.</translation></message>
+        <message><source>Reacts to sound</source><translation>Sese tepki verenler</translation></message>
+        <message><source>Reacts to the screen</source><translation>Ekrana tepki verenler</translation></message>
+        <message><source>Reacts to the computer</source><translation>Bilgisayara tepki verenler</translation></message>
+        <message><source>Live effect</source><translation>Canlı efekt</translation></message>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>Needs Apply by hand, and a confirmation on the AMD GPU page.</source><translation>Elle uygulamayı ve AMD GPU sayfasında onayı gerektirir.</translation></message>
+        <message><source>Actions</source><translation>Eylemler</translation></message>
+        <message><source>Commands in the order they run. They run as your user, and each one has to be approved once by applying the scene by hand.</source><translation>Komutlar çalıştıkları sırayla durur. Kendi kullanıcınızla çalışırlar ve her biri, sahne bir kez elle uygulanarak onaylanmalıdır.</translation></message>
+        <message><source>Program and its arguments</source><translation>Program ve argümanları</translation></message>
+        <message><source>Before the settings</source><translation>Ayarlardan önce</translation></message>
+        <message><source>None. It is set on the Scenes page.</source><translation>Yok. Sahneler sayfasında ayarlanır.</translation></message>
+        <message><source>This one is set on the Scenes page.</source><translation>Bu komut Sahneler sayfasında ayarlanır.</translation></message>
+        <message><source>Run command</source><translation>Komut çalıştır</translation></message>
+        <message><source>After success</source><translation>Başarıdan sonra</translation></message>
+        <message><source>If a step fails</source><translation>Bir adım başarısız olursa</translation></message>
+        <message><source>When another scene replaces it</source><translation>Yerine başka sahne geçince</translation></message>
+        <message><source>When returning to it</source><translation>Bu sahneye dönülünce</translation></message>
+        <message><source>If a step fails, restore the power profile and the screen brightness</source><translation>Bir adım başarısız olursa güç profilini ve ekran parlaklığını geri yükle</translation></message>
+        <message><source>Adaptive</source><translation>Uyarlanabilir</translation></message>
+        <message><source>On AC, steps down to Balanced after 6 s above either limit and back after 60 s at 6 °C below both.
+Pausing the automatic scenes pauses this too.</source><translation>Adaptördeyken sınırlardan biri 6 sn aşılınca Dengeli&apos;ye iner, ikisinin de 6 °C altında 60 sn kalınca geri döner.
+Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
+        <message><source>Step down when it gets hot</source><translation>Isınınca profili düşür</translation></message>
+        <message><source>Temperature control</source><translation>Sıcaklık denetimi</translation></message>
+        <message><source>CPU limit</source><translation>CPU sınırı</translation></message>
+        <message><source>GPU limit</source><translation>GPU sınırı</translation></message>
+        <message><source>High load scene</source><translation>Yüksek yük sahnesi</translation></message>
+        <message><source>On AC with the battery above 20 %: enters after 15 s above 65 % GPU load, returns after 60 s below 20 %. Both scenes need a power profile.</source><translation>Adaptörde ve pil yüzde 20 üzerindeyken: GPU yükü 15 sn yüzde 65 üzerinde kalınca geçer, 60 sn yüzde 20 altında kalınca döner. İki sahnenin de güç profili olmalıdır.</translation></message>
+        <message><source>Has no effect here: no GPU on this machine reports its load.</source><translation>Burada etkisi yok: bu makinede yükünü bildiren bir GPU yok.</translation></message>
+        <message><source>any game</source><translation>herhangi bir oyun</translation></message>
+        <message><source>rule %1 (%2)</source><translation>kural %1 (%2)</translation></message>
+        <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
+        <message><source>battery scene</source><translation>Pil sahnesi</translation></message>
+        <message><source>high load scene of %1</source><translation>%1 için yüksek yük sahnesi</translation></message>
+        <message><source>layers of %1</source><translation>%1 katmanları</translation></message>
+        <message><source>Nothing: it is only applied by hand.</source><translation>Hiçbir şey: yalnız elle uygulanır.</translation></message>
+        <message><source>Used by</source><translation>Kullananlar</translation></message>
+        <message><source>Now %1 °C</source><translation>Şu an %1 °C</translation></message>
+        <message><source>Highest in the last hour %1 °C</source><translation>Son bir saatin en yükseği %1 °C</translation></message>
+        <message><source>No reading yet</source><translation>Henüz ölçüm yok</translation></message>
+        <message><source>Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.</source><translation>GENİŞLİKxYÜKSEKLİK@HZ biçimini kullanın, örneğin 1920x1080@60.</translation></message>
+        <message><source>Used instead of the refresh rate on the Scenes page (%1 Hz).</source><translation>Sahneler sayfasındaki yenileme hızının (%1 Hz) yerine kullanılır.</translation></message>
+        <message><source>Works with this scene (%1).</source><translation>Bu sahnede çalışır (%1).</translation></message>
+        <message><source>Has no effect: this scene sets no power profile.</source><translation>Etkisi yok: bu sahne güç profili ayarlamıyor.</translation></message>
+        <message><source>Has no effect: this scene uses %1.</source><translation>Etkisi yok: bu sahnenin güç profili %1.</translation></message>
+        <message><source>Only Performance and Balanced Performance are stepped down.</source><translation>Yalnız Performans ve Dengeli Performans düşürülür.</translation></message>
+        <message><source>In Custom, set the CPU and GPU temperature in the firmware limits instead.</source><translation>Özel profilde bunun yerine donanım yazılımı sınırlarındaki CPU ve GPU sıcaklığını ayarlayın.</translation></message>
+        <message><source>Something here has to be corrected</source><translation>Burada düzeltilmesi gereken bir şey var</translation></message>
+        <message><source>Has settings</source><translation>Ayarı var</translation></message>
+    </context>
+    <context>
+        <name>SceneRulesDialog</name>
+        <message><source>Automatic app and game rules</source><translation>Otomatik uygulama ve oyun kuralları</translation></message>
+        <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
+        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır.</translation></message>
+        <message><source>No rules yet. A rule applies one of your scenes while an app or a game runs.</source><translation>Henüz kural yok. Kural, bir uygulama ya da oyun çalışırken sahnelerinizden birini uygular.</translation></message>
+        <message><source>Add rule</source><translation>Kural ekle</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>Save</source><translation>Kaydet</translation></message>
+        <message><source>Any game</source><translation>Her oyun</translation></message>
+        <message><source>App</source><translation>Uygulama</translation></message>
+        <message><source>One game</source><translation>Bir oyun</translation></message>
+        <message><source>Games are the ones that GameMode reports.</source><translation>Oyunlar, GameMode&apos;un bildirdikleridir.</translation></message>
+        <message><source>Pick a running app, or type its process name. Upper and lower case count.</source><translation>Çalışan bir uygulama seçin ya da işlem adını yazın. Büyük ve küçük harf ayrımı vardır.</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
+        <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
+        <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
+        <message><source>%1 (missing)</source><translation>%1 (bulunamadı)</translation></message>
+        <message><source>Every game</source><translation>Bütün oyunlar</translation></message>
+        <message><source>App or process name</source><translation>Uygulama ya da işlem adı</translation></message>
+        <message><source>Shortened to 15 bytes: Linux keeps no more of a process name.</source><translation>15 bayta kısaltıldı: Linux işlem adının fazlasını tutmaz.</translation></message>
+        <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+        <message><source>Start the app once to pick it here</source><translation>Burada seçmek için uygulamayı bir kez açın</translation></message>
+        <message><source>Not running</source><translation>Çalışmıyor</translation></message>
+        <message><source>Matches · rule %1 wins</source><translation>Eşleşti · önce kural %1</translation></message>
+        <message><source>Active</source><translation>Etkin</translation></message>
+        <message><source>Matches</source><translation>Eşleşti</translation></message>
+        <message><source>Could not save rules: %1</source><translation>Kurallar kaydedilemedi: %1</translation></message>
+    </context>
+    <context>
+        <name>scenechecks</name>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Fan curve</source><translation>Fan eğrisi</translation></message>
+        <message><source>Fan boost</source><translation>Fan artırımı</translation></message>
+        <message><source>CPU curve</source><translation>CPU eğrisi</translation></message>
+        <message><source>GPU curve</source><translation>GPU eğrisi</translation></message>
+        <message><source>Optimizations</source><translation>Optimizasyonlar</translation></message>
+        <message><source>Keyboard lighting</source><translation>Klavye aydınlatması</translation></message>
+        <message><source>Lighting brightness</source><translation>Aydınlatma parlaklığı</translation></message>
+        <message><source>4-zone lighting</source><translation>4 bölge aydınlatma</translation></message>
+        <message><source>Keyboard backlight</source><translation>Klavye arka ışığı</translation></message>
+        <message><source>Live effect</source><translation>Canlı efekt</translation></message>
+        <message><source>Screen brightness</source><translation>Ekran parlaklığı</translation></message>
+        <message><source>Refresh rate</source><translation>Yenileme hızı</translation></message>
+        <message><source>Resolution and Hz</source><translation>Çözünürlük ve Hz</translation></message>
+        <message><source>Scale</source><translation>Ölçek</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>Color source</source><translation>Renk kaynağı</translation></message>
+        <message><source>Panel Over Drive</source><translation>Panel tepki süresi hızlandırma</translation></message>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>Command</source><translation>Komut</translation></message>
+        <message><source>Restore originals</source><translation>Orijinalleri geri yükle</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>On</source><translation>Açık</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>Auto</source><translation>Otomatik</translation></message>
+        <message><source>Panel (EDID)</source><translation>Panel (EDID)</translation></message>
+        <message><source>Rule %1 needs an app.</source><translation>Kural %1 için bir uygulama seçin.</translation></message>
+        <message><source>Rule %1 never acts: rule %2 already covers it. Move it above that rule or remove it.</source><translation>Kural %1 hiç çalışmaz: kural %2 onu zaten kapsıyor. O kuralın üstüne taşıyın ya da kaldırın.</translation></message>
+        <message><source>GameMode (gamemoded) is not installed, so this never matches.</source><translation>GameMode (gamemoded) kurulu değil, bu yüzden hiç eşleşmez.</translation></message>
+        <message><source>Rule %1 needs a scene.</source><translation>Kural %1 için bir sahne seçin.</translation></message>
+        <message><source>Rule %1: scene %2 no longer exists.</source><translation>Kural %1: %2 sahnesi artık yok.</translation></message>
+        <message><source>Rule %1: scene %2 cannot be used (%3).</source><translation>Kural %1: %2 sahnesi kullanılamıyor (%3).</translation></message>
+        <message><source>The power profile %1 is not available here.</source><translation>%1 güç profili bu makinede yok.</translation></message>
+        <message><source>Apply %1 once by hand: a rule never approves new limits, curves or commands.</source><translation>%1 sahnesini bir kez elle uygulayın: kural yeni sınırları, eğrileri ya da komutları onaylamaz.</translation></message>
+        <message><source>The AMD GPU trial is left out: it needs Apply by hand.</source><translation>AMD GPU denemesi atlanır: elle uygulanması gerekir.</translation></message>
+        <message><source>Stays after the app closes, because %1 does not set it: %2.</source><translation>%1 bunları ayarlamadığı için uygulama kapandıktan sonra kalır: %2.</translation></message>
+        <message><source>Its commands run each time and are not undone.</source><translation>Komutları her seferinde çalışır ve geri alınmaz.</translation></message>
+    </context>
+    <context>
+        <name>CoreGrid</name>
+        <message><source>Processor cores</source><translation>İşlemci çekirdekleri</translation></message>
+    </context>
+    <context>
+        <name>bootmodel</name>
+        <message><source>Stock</source><translation>Fabrika ayarı</translation></message>
+        <message><source>Unsaved edits</source><translation>Kaydedilmemiş değişiklikler</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>Search running</source><translation>Arama sürüyor</translation></message>
+        <message><source>All cores %1</source><translation>Tüm çekirdekler %1</translation></message>
+        <message><source>CPU</source><translation>CPU</translation></message>
+        <message><source>CPU voltage</source><translation>CPU gerilimi</translation></message>
+        <message><source>GPU</source><translation>GPU</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 h %2 min</source><translation>%1 sa %2 dk</translation></message>
+        <message><source>%1 d %2 h</source><translation>%1 g %2 sa</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>shut down normally</source><translation>normal kapandı</translation></message>
+        <message><source>ended without a shutdown</source><translation>kapanmadan bitti</translation></message>
+        <message><source>running now</source><translation>şu an çalışıyor</translation></message>
+        <message><source>end not known</source><translation>sonu bilinmiyor</translation></message>
+        <message><source>Shut down normally.</source><translation>Normal kapandı.</translation></message>
+        <message><source>Shut down normally after %1.</source><translation>%1 sonra normal kapandı.</translation></message>
+        <message><source>The computer stopped without shutting down: a crash, a hang or a power loss.</source><translation>Bilgisayar kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
+        <message><source>The computer stopped without shutting down after %1: a crash, a hang or a power loss.</source><translation>Bilgisayar %1 sonra kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
+        <message><source>Running since %1.</source><translation>Başlangıç %1, hâlâ çalışıyor.</translation></message>
+        <message><source>How this boot ended was not recorded.</source><translation>Bu açılışın nasıl bittiği kaydedilmemiş.</translation></message>
+        <message><source>running for %1</source><translation>%1 süredir çalışıyor</translation></message>
+        <message><source>no shutdown</source><translation>kapanmadı</translation></message>
+        <message><source>%1, no shutdown</source><translation>%1, kapanmadı</translation></message>
+        <message><source>length not known</source><translation>süresi bilinmiyor</translation></message>
+        <message><source>%1+ changes</source><translation>%1+ değişim</translation></message>
+        <message><source>1 change</source><translation>1 değişim</translation></message>
+        <message><source>%1 changes</source><translation>%1 değişim</translation></message>
+        <message><source>%1 kernel event(s)</source><translation>%1 çekirdek olayı</translation></message>
+        <message><source>%1 of %2 boots without any curve ended without a shutdown.</source><translation>Eğrisiz %2 açılışın %1 tanesi kapanmadan bitti.</translation></message>
+        <message><source>So a curve is not the cause; look at the crash records and the hardware.</source><translation>Yani neden bir eğri değil; çökme kayıtlarına ve donanıma bakın.</translation></message>
+        <message><source>“%1” ended in a crash, hang or power loss %2 out of %3 times.</source><translation>“%1” ile geçen %3 açılışın %2 tanesi çökme, donma ya da elektrik kesintisiyle bitti.</translation></message>
+        <message><source>This offset may be too low for some of your cores.</source><translation>Bu değer bazı çekirdekleriniz için fazla düşük olabilir.</translation></message>
+        <message><source>+%1 more</source><translation>+%1 tane daha</translation></message>
+        <message><source>Record without readable text</source><translation>Okunabilir metni olmayan kayıt</translation></message>
+        <message><source>Kernel</source><translation>Çekirdek</translation></message>
+        <message><source>BIOS</source><translation>BIOS</translation></message>
+        <message><source>Microcode</source><translation>Mikrokod</translation></message>
+        <message><source>NVIDIA driver</source><translation>NVIDIA sürücüsü</translation></message>
+        <message><source>not recorded</source><translation>kaydedilmedi</translation></message>
+        <message><source>How it ended</source><translation>Nasıl bitti</translation></message>
+        <message><source>End</source><translation>Bitiş</translation></message>
+        <message><source>Length</source><translation>Süre</translation></message>
+        <message><source>Session</source><translation>Oturum</translation></message>
+        <message><source>Firmware start</source><translation>Firmware başlangıcı</translation></message>
+        <message><source>Boot loader</source><translation>Önyükleyici</translation></message>
+        <message><source>none applied</source><translation>uygulanmadı</translation></message>
+        <message><source>Curves</source><translation>Eğriler</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>counted only at a normal shutdown</source><translation>yalnızca normal kapanışta sayılır</translation></message>
+        <message><source>Versions</source><translation>Sürümler</translation></message>
+    </context>
+    <context>
+        <name>bootwidgets</name>
+        <message><source>%1 events</source><translation>%1 olay</translation></message>
+        <message><source>in effect now</source><translation>şu an etkin</translation></message>
+        <message><source>in effect at the end</source><translation>bittiğinde etkin</translation></message>
+        <message><source>Only the first %1 of %2 lines are shown.</source><translation>%2 satırın yalnızca ilk %1 satırı gösteriliyor.</translation></message>
+        <message><source>−%1 s</source><translation>−%1 sn</translation></message>
+        <message><source>−%1 min</source><translation>−%1 dk</translation></message>
+        <message><source>stopped</source><translation>durdu</translation></message>
+        <message><source>end</source><translation>son</translation></message>
+        <message><source>Show %1 more</source><translation>%1 tane daha göster</translation></message>
+        <message><source>Crash records without a boot</source><translation>Açılışı bilinmeyen çökme kayıtları</translation></message>
+        <message><source>The firmware kept these records, but no recorded boot was running when they were written.</source><translation>Firmware bu kayıtları saklamış, ama yazıldıklarında kayıtlı hiçbir açılış çalışmıyordu.</translation></message>
+        <message><source>Firmware %1 s</source><translation>Firmware %1 sn</translation></message>
+        <message><source>boot loader %1 s</source><translation>önyükleyici %1 sn</translation></message>
+        <message><source>Boot %1</source><translation>Açılış %1</translation></message>
+        <message><source>Click to copy it.</source><translation>Kopyalamak için tıklayın.</translation></message>
+        <message><source>Copied</source><translation>Kopyalandı</translation></message>
+        <message><source>Curves during this boot</source><translation>Bu açılıştaki eğriler</translation></message>
+        <message><source>point %1</source><translation>nokta %1</translation></message>
+        <message><source>Offsets of the GPU curve</source><translation>GPU eğrisinin kaydırmaları</translation></message>
+        <message><source>Offset at each point of the GPU curve</source><translation>GPU eğrisinin her noktasındaki kaydırma</translation></message>
+        <message><source>The last %1 minutes before it stopped</source><translation>Durmadan önceki son %1 dakika</translation></message>
+        <message><source>The last %1 minutes</source><translation>Son %1 dakika</translation></message>
+        <message><source>CPU temperature</source><translation>CPU sıcaklığı</translation></message>
+        <message><source>CPU power</source><translation>CPU gücü</translation></message>
+        <message><source>Clock</source><translation>Saat hızı</translation></message>
+        <message><source>Fans</source><translation>Fanlar</translation></message>
+        <message><source>GPU temperature</source><translation>GPU sıcaklığı</translation></message>
+        <message><source>The graphics card was asleep.</source><translation>Ekran kartı uykudaydı.</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>Crash records (%1)</source><translation>Çökme kayıtları (%1)</translation></message>
+        <message><source>Changed since the boot before</source><translation>Önceki açılıştan beri değişenler</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>Last kernel messages</source><translation>Son çekirdek iletileri</translation></message>
+        <message><source>Details as text</source><translation>Metin olarak ayrıntılar</translation></message>
+    </context>
+    <context>
+        <name>bootwidgets::Calendar</name>
+        <message><source>Your sessions, day by day</source><translation>Gün gün oturumlarınız</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>The next start found that this one was never closed: a crash, a hang or a forced power-off. Kernel events are recorded when a boot ends normally, so such a boot has none; its last saved kernel messages and its crash records are shown instead.</source><translation>Bir sonraki başlatma, bu açılışın hiç kapatılmadığını gördü: çökme, donma ya da zorla kapatma. Çekirdek olayları açılış normal bittiğinde kaydedilir, bu yüzden böyle bir açılışta yoktur; onun yerine son kayıtlı çekirdek iletileri ve çökme kayıtları gösterilir.</translation></message>
+        <message><source>Earlier days</source><translation>Önceki günler</translation></message>
+        <message><source>Later days</source><translation>Sonraki günler</translation></message>
+        <message><source>Back to today</source><translation>Bugüne dön</translation></message>
+        <message><source>Started</source><translation>Başladı</translation></message>
+        <message><source>How it ended</source><translation>Nasıl bitti</translation></message>
+        <message><source>Curves at the end</source><translation>Bittiğindeki eğriler</translation></message>
+        <message><source>Seconds</source><translation>Saniye</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+    </context>
+    <context>
+        <name>measurements</name>
+        <message><source>All cores are busy.</source><translation>Bütün çekirdekler meşgul.</translation></message>
+        <message><source>The processor is %1% used; the work is spread over all of it.</source><translation>İşlemcinin %%1 kadarı kullanılıyor; iş hepsine dağılmış.</translation></message>
+        <message><source>%1 others</source><translation>%1 tane daha</translation></message>
+        <message><source>%1 TB</source><translation>%1 TB</translation></message>
+        <message><source>%1 GB</source><translation>%1 GB</translation></message>
+        <message><source>%1 MB</source><translation>%1 MB</translation></message>
+        <message><source>%1 kB</source><translation>%1 kB</translation></message>
+        <message><source>Group %1</source><translation>Grup %1</translation></message>
+        <message><source>kworker (write-back)</source><translation>kworker (geri yazma)</translation></message>
+        <message><source>No drive could be read.</source><translation>Hiçbir sürücü okunamadı.</translation></message>
+        <message><source>Programs are held up by the drives.</source><translation>Programlar sürücüler yüzünden bekliyor.</translation></message>
+        <message><source>They waited %1% of the last ten seconds for a drive.</source><translation>Son on saniyenin %%1 kadarında bir sürücüyü beklediler.</translation></message>
+        <message><source>Programs wait for the drives now and then.</source><translation>Programlar ara sıra sürücüleri bekliyor.</translation></message>
+        <message><source>They waited %1% of the last ten seconds.</source><translation>Son on saniyenin %%1 kadarında beklediler.</translation></message>
+        <message><source>%1 answers slowly.</source><translation>%1 yavaş yanıt veriyor.</translation></message>
+        <message><source>A read takes %1 ms on average.</source><translation>Bir okuma ortalama %1 ms sürüyor.</translation></message>
+        <message><source>A write takes %1 ms on average.</source><translation>Bir yazma ortalama %1 ms sürüyor.</translation></message>
+        <message><source>The drives are fast, but %1 is fragmented.</source><translation>Sürücüler hızlı, ama %1 parçalanmış.</translation></message>
+        <message><source>Only %1% of its space is still in whole free blocks; new files are written in pieces. Freeing some space helps most.</source><translation>Alanının yalnızca %%1 kadarı bütün boş bloklarda; yeni dosyalar parça parça yazılıyor. En çok yer açmak işe yarar.</translation></message>
+        <message><source>How long programs waited is not known: this kernel has no I/O pressure readings (CONFIG_PSI).</source><translation>Programların ne kadar beklediği bilinmiyor: bu çekirdekte G/Ç baskısı okumaları (CONFIG_PSI) yok.</translation></message>
+        <message><source>Measure once more.</source><translation>Bir kez daha ölçün.</translation></message>
+        <message><source>Speeds follow from two readings.</source><translation>Hızlar iki okumadan hesaplanır.</translation></message>
+        <message><source>The drives are idle.</source><translation>Sürücüler boşta.</translation></message>
+        <message><source>Nothing was read or written in the last %1 s.</source><translation>Son %1 saniyede hiçbir şey okunmadı ya da yazılmadı.</translation></message>
+        <message><source>The drives keep up.</source><translation>Sürücüler işe yetişiyor.</translation></message>
+        <message><source>A request takes %1 ms on average.</source><translation>Bir istek ortalama %1 ms sürüyor.</translation></message>
+        <message><source>The processor cores could not be read.</source><translation>İşlemci çekirdekleri okunamadı.</translation></message>
+        <message><source>Loads follow from two readings.</source><translation>Yükler iki okumadan hesaplanır.</translation></message>
+        <message><source>Core %1 is full while the others have room.</source><translation>Çekirdek %1 dolu, diğerlerinde yer var.</translation></message>
+        <message><source>A program that uses one core only sets the pace. All cores together: %1%.</source><translation>Hızı tek çekirdek kullanan bir program belirliyor. Bütün çekirdekler birlikte: %%1.</translation></message>
+        <message><source>One processor thread takes most interrupts.</source><translation>Kesmelerin çoğunu tek bir işlemci iş parçacığı alıyor.</translation></message>
+        <message><source>CPU %1 handles %2% of %3 interrupts a second.</source><translation>Saniyedeki %3 kesmenin %%2 kadarını CPU %1 karşılıyor.</translation></message>
+        <message><source>The work is spread well.</source><translation>İş iyi dağılmış.</translation></message>
+        <message><source>The cores are %1% busy and no core is the bottleneck.</source><translation>Çekirdekler %%1 meşgul ve hiçbiri darboğaz değil.</translation></message>
+        <message><source>Lid switch</source><translation>Kapak anahtarı</translation></message>
+        <message><source>Power button</source><translation>Güç düğmesi</translation></message>
+        <message><source>Sleep button</source><translation>Uyku düğmesi</translation></message>
+        <message><source>Power adapter</source><translation>Güç adaptörü</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>Embedded controller</source><translation>Gömülü denetleyici</translation></message>
+        <message><source>Clock alarm</source><translation>Saat alarmı</translation></message>
+        <message><source>Built-in keyboard</source><translation>Yerleşik klavye</translation></message>
+        <message><source>USB device at port %1</source><translation>%1 portundaki USB aygıtı</translation></message>
+        <message><source>USB controller</source><translation>USB denetleyicisi</translation></message>
+        <message><source>Waiting times follow from two readings.</source><translation>Bekleme süreleri iki okumadan hesaplanır.</translation></message>
+        <message><source>The kernel does not say how long programs wait.</source><translation>Çekirdek, programların ne kadar beklediğini söylemiyor.</translation></message>
+        <message><source>It has no scheduler statistics (CONFIG_SCHEDSTATS).</source><translation>Zamanlayıcı istatistikleri (CONFIG_SCHEDSTATS) yok.</translation></message>
+        <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
+        <message><source>On core %1 they waited %2 ms on average.</source><translation>Çekirdek %1 üzerinde ortalama %2 ms beklediler.</translation></message>
+        <message><source>Programs waited for a free core %1% of the last ten seconds.</source><translation>Programlar son on saniyenin %%1 kadarında boş çekirdek bekledi.</translation></message>
+        <message><source>Programs start late; this can be felt.</source><translation>Programlar geç başlıyor; bu hissedilir.</translation></message>
+        <message><source>The processor has too much to do.</source><translation>İşlemcinin işi başından aşkın.</translation></message>
+        <message><source>Programs sometimes start late.</source><translation>Programlar bazen geç başlıyor.</translation></message>
+        <message><source>Programs share the processor cores.</source><translation>Programlar işlemci çekirdeklerini paylaşıyor.</translation></message>
+        <message><source>Programs start running almost at once.</source><translation>Programlar neredeyse hemen çalışmaya başlıyor.</translation></message>
+        <message><source>They waited %1 µs on average; anything below 1 ms cannot be felt. Core %2 is the slowest.</source><translation>Ortalama %1 µs beklediler; 1 ms altı hissedilmez. En yavaşı çekirdek %2.</translation></message>
+        <message><source>Module: %1</source><translation>Modül: %1</translation></message>
+        <message><source>Sensor: %1, %2</source><translation>Sensör: %1, %2</translation></message>
+        <message><source>Schedulers as programs (sched_ext)</source><translation>Program olarak zamanlayıcılar (sched_ext)</translation></message>
+        <message><source>Processor clock driver (amd_pstate)</source><translation>İşlemci saat hızı sürücüsü (amd_pstate)</translation></message>
+        <message><source>Power modes of the laptop (platform_profile)</source><translation>Dizüstünün güç modları (platform_profile)</translation></message>
+        <message><source>Scheduler statistics</source><translation>Zamanlayıcı istatistikleri</translation></message>
+        <message><source>I/O pressure readings</source><translation>G/Ç baskısı okumaları</translation></message>
+        <message><source>Firmware setting: %1</source><translation>Firmware ayarı: %1</translation></message>
+        <message><source>There is nothing to compare with yet.</source><translation>Henüz karşılaştırılacak bir şey yok.</translation></message>
+        <message><source>Save the present kernel as the baseline, change kernels, then measure again.</source><translation>Şimdiki çekirdeği referans olarak kaydedin, çekirdeği değiştirin, sonra yeniden ölçün.</translation></message>
+        <message><source>One feature is gone since the baseline.</source><translation>Referanstan bu yana bir özellik kayboldu.</translation></message>
+        <message><source>%1 features are gone since the baseline.</source><translation>Referanstan bu yana %1 özellik kayboldu.</translation></message>
+        <message><source>The kernel is the same, so a driver may not be loaded or a device may be switched off.</source><translation>Çekirdek aynı; bir sürücü yüklenmemiş ya da bir aygıt kapatılmış olabilir.</translation></message>
+        <message><source>Check whether you need them before you keep this kernel.</source><translation>Bu çekirdekte kalmadan önce onlara ihtiyacınız olup olmadığına bakın.</translation></message>
+        <message><source>Nothing is missing.</source><translation>Eksik bir şey yok.</translation></message>
+        <message><source>This kernel has everything the baseline had, and more.</source><translation>Bu çekirdekte referanstaki her şey ve fazlası var.</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>This kernel offers the same features as the baseline.</source><translation>Bu çekirdek referansla aynı özellikleri sunuyor.</translation></message>
+        <message><source>disconnected</source><translation>bağlantı koptu</translation></message>
+        <message><source>reset</source><translation>sıfırlandı</translation></message>
+        <message><source>error</source><translation>hata</translation></message>
+        <message><source>sleep or wake</source><translation>uyku ya da uyanma</translation></message>
+        <message><source>connected</source><translation>bağlandı</translation></message>
+        <message><source>%1 (port %2)</source><translation>%1 (port %2)</translation></message>
+        <message><source>The device at port %1</source><translation>%1 portundaki aygıt</translation></message>
+        <message><source>A USB device did not answer in the last day.</source><translation>Son bir günde bir USB aygıtı yanıt vermedi.</translation></message>
+        <message><source>The cable, the socket or the device itself is likely faulty. Try another socket first.</source><translation>Büyük olasılıkla kablo, soket ya da aygıtın kendisi arızalı. Önce başka bir soket deneyin.</translation></message>
+        <message><source>%1 dropped out %2 times in the last day.</source><translation>%1 son bir günde %2 kez koptu.</translation></message>
+        <message><source>Unplugging it yourself counts too. Otherwise try another cable or socket.</source><translation>Kendiniz çıkardıysanız o da sayılır. Değilse başka bir kablo ya da soket deneyin.</translation></message>
+        <message><source>No USB problems.</source><translation>USB sorunu yok.</translation></message>
+        <message><source>The saved kernel log has no disconnects, resets or errors.</source><translation>Kayıtlı çekirdek günlüğünde kopma, sıfırlama ya da hata yok.</translation></message>
+        <message><source>The USB devices work steadily.</source><translation>USB aygıtları kararlı çalışıyor.</translation></message>
+        <message><source>No port had trouble again and again in the last day.</source><translation>Son bir günde hiçbir portta yinelenen sorun olmadı.</translation></message>
+        <message><source>No Wi-Fi device was found.</source><translation>Wi-Fi aygıtı bulunamadı.</translation></message>
+        <message><source>It may be switched off or not have a driver.</source><translation>Kapalı olabilir ya da sürücüsü olmayabilir.</translation></message>
+        <message><source>Wi-Fi is not connected.</source><translation>Wi-Fi bağlı değil.</translation></message>
+        <message><source>The signal is very weak.</source><translation>Sinyal çok zayıf.</translation></message>
+        <message><source>%1 dBm: the connection can break at any time. Move closer to the access point.</source><translation>%1 dBm: bağlantı her an kopabilir. Erişim noktasına yaklaşın.</translation></message>
+        <message><source>Packets get lost.</source><translation>Paketler kayboluyor.</translation></message>
+        <message><source>%1% of the test packets had no answer.</source><translation>Test paketlerinin %%1 kadarı yanıtsız kaldı.</translation></message>
+        <message><source>The signal is weak.</source><translation>Sinyal zayıf.</translation></message>
+        <message><source>%1 dBm: speeds drop and delays grow. Good is −60 dBm or better.</source><translation>%1 dBm: hız düşer, gecikme artar. −60 dBm ve üstü iyidir.</translation></message>
+        <message><source>A few packets get lost.</source><translation>Birkaç paket kayboluyor.</translation></message>
+        <message><source>Many packets are sent twice.</source><translation>Birçok paket iki kez gönderiliyor.</translation></message>
+        <message><source>%1% were repeated: other networks on the channel or walls get in the way.</source><translation>%%1 kadarı yinelendi: kanaldaki başka ağlar ya da duvarlar engel oluyor.</translation></message>
+        <message><source>The signal could not be read.</source><translation>Sinyal okunamadı.</translation></message>
+        <message><source>The connection is good.</source><translation>Bağlantı iyi.</translation></message>
+        <message><source>Signal %1 dBm.</source><translation>Sinyal %1 dBm.</translation></message>
+        <message><source>PipeWire did not report any streams.</source><translation>PipeWire hiçbir akış bildirmedi.</translation></message>
+        <message><source>Measure again during playback to see new dropouts.</source><translation>Yeni kesintileri görmek için ses çalarken yeniden ölçün.</translation></message>
+        <message><source>One new dropout in the last %1 s.</source><translation>Son %1 saniyede bir yeni kesinti.</translation></message>
+        <message><source>%1 new dropouts in the last %2 s.</source><translation>Son %2 saniyede %1 yeni kesinti.</translation></message>
+        <message><source>The sound breaks up.</source><translation>Ses kesiliyor.</translation></message>
+        <message><source>The sound dropped out.</source><translation>Seste kesinti oldu.</translation></message>
+        <message><source>Nothing is playing.</source><translation>Hiçbir şey çalmıyor.</translation></message>
+        <message><source>The sound plays without dropouts.</source><translation>Ses kesintisiz çalıyor.</translation></message>
+        <message><source>None in the last %1 s.</source><translation>Son %1 saniyede hiç yok.</translation></message>
+        <message><source>For every 1 GB you wrote, the drive wrote %1 GB.</source><translation>Yazdığınız her 1 GB için sürücü %1 GB yazdı.</translation></message>
+    </context>
+    <context>
+        <name>measurementviews</name>
+        <message><source>This kernel does not count how long programs wait.</source><translation>Bu çekirdek programların ne kadar beklediğini saymıyor.</translation></message>
+        <message><source>Press Measure now.</source><translation>“Şimdi ölç”e basın.</translation></message>
+        <message><source>Turn on “Every %1 s” to see it over time.</source><translation>Zaman içinde görmek için “Her %1 saniyede bir”i açın.</translation></message>
+        <message><source>Free blocks %1%, partly filled %2%, full %3%.
+F2FS writes fastest into whole free blocks (2 MiB each).</source><translation>Boş bloklar %%1, kısmen dolu %%2, dolu %%3.
+F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></message>
+        <message><source>%1 GiB</source><translation>%1 GiB</translation></message>
+        <message><source>not readable</source><translation>okunamıyor</translation></message>
+        <message><source>fragmented</source><translation>parçalanmış</translation></message>
+        <message><source>in order</source><translation>düzenli</translation></message>
+        <message><source>%1 GiB in whole free blocks</source><translation>bütün boş bloklarda %1 GiB</translation></message>
+        <message><source>%1 GiB written since it was made</source><translation>oluşturulduğundan beri %1 GiB yazıldı</translation></message>
+        <message><source>%1 went to sleep %2 times</source><translation>%1 %2 kez uykuya geçti</translation></message>
+        <message><source>%1 ms</source><translation>%1 ms</translation></message>
+        <message><source>lost</source><translation>kayıp</translation></message>
+        <message><source>Core %1</source><translation>Çekirdek %1</translation></message>
+        <message><source>Processor threads %1</source><translation>İşlemci iş parçacıkları %1</translation></message>
+        <message><source>Reading</source><translation>Okuma</translation></message>
+        <message><source>Writing</source><translation>Yazma</translation></message>
+        <message><source>Busiest drive</source><translation>En meşgul sürücü</translation></message>
+        <message><source>The ring shows how much of the time the drive had something to do.</source><translation>Halka, sürücünün zamanın ne kadarında iş yaptığını gösterir.</translation></message>
+        <message><source>Mean wait</source><translation>Ortalama bekleme</translation></message>
+        <message><source>From the request to the answer of the drive, on average.</source><translation>İstekten sürücünün yanıtına kadar geçen ortalama süre.</translation></message>
+        <message><source>Waiting requests</source><translation>Bekleyen istekler</translation></message>
+        <message><source>Programs held up</source><translation>Bekleyen program</translation></message>
+        <message><source>How much of the last ten seconds at least one program stood still because of a drive.</source><translation>Son on saniyenin ne kadarında en az bir programın sürücü yüzünden durduğu.</translation></message>
+        <message><source>Read and write over time</source><translation>Zaman içinde okuma ve yazma</translation></message>
+        <message><source>reading</source><translation>okuma</translation></message>
+        <message><source>writing</source><translation>yazma</translation></message>
+        <message><source>Who is writing</source><translation>Kim yazıyor</translation></message>
+        <message><source>since the last reading</source><translation>son okumadan beri</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/s</translation></message>
+        <message><source>%1 kB/s</source><translation>%1 kB/s</translation></message>
+        <message><source>Bytes that programs sent to the drives, for all drives together. “Trace writes” in More actions names the exact thread.</source><translation>Programların bütün sürücülere birlikte gönderdiği veri. “Diğer işlemler” içindeki “Yazmaları izle” yazan iş parçacığını tam olarak gösterir.</translation></message>
+        <message><source>Drives</source><translation>Sürücüler</translation></message>
+        <message><source>Read wait</source><translation>Okuma beklemesi</translation></message>
+        <message><source>Write wait</source><translation>Yazma beklemesi</translation></message>
+        <message><source>Queue</source><translation>Kuyruk</translation></message>
+        <message><source>Virtual devices</source><translation>Sanal aygıtlar</translation></message>
+        <message><source>Space on F2FS volumes</source><translation>F2FS birimlerindeki alan</translation></message>
+        <message><source>free blocks</source><translation>boş bloklar</translation></message>
+        <message><source>partly filled</source><translation>kısmen dolu</translation></message>
+        <message><source>full</source><translation>dolu</translation></message>
+        <message><source>What the SSD really wrote</source><translation>SSD’nin gerçekte yazdığı</translation></message>
+        <message><source>Threads that wrote</source><translation>Yazan iş parçacıkları</translation></message>
+        <message><source>in the trace</source><translation>izleme sırasında</translation></message>
+        <message><source>Threads that left data to write later</source><translation>Sonra yazılacak veri bırakan iş parçacıkları</translation></message>
+        <message><source>%1 times</source><translation>%1 kez</translation></message>
+        <message><source>ms per request</source><translation>ms, istek başına</translation></message>
+        <message><source>Nothing was read or written.</source><translation>Hiçbir şey okunmadı ya da yazılmadı.</translation></message>
+        <message><source>in flight</source><translation>işlemde</translation></message>
+        <message><source>% of the time</source><translation>% süre</translation></message>
+        <message><source>I/O pressure is not available in this kernel (CONFIG_PSI).</source><translation>Bu çekirdekte G/Ç baskısı okunamıyor (CONFIG_PSI).</translation></message>
+        <message><source>Nobody wrote to the drives.</source><translation>Sürücülere yazan olmadı.</translation></message>
+        <message><source>Busy %1% of the time</source><translation>Zamanın %%1 kadarında meşgul</translation></message>
+        <message><source>No drives found.</source><translation>Sürücü bulunamadı.</translation></message>
+        <message><source>Virtual devices (%1)</source><translation>Sanal aygıtlar (%1)</translation></message>
+        <message><source>From the computer</source><translation>Bilgisayardan</translation></message>
+        <message><source>Into the flash</source><translation>Belleğe</translation></message>
+        <message><source>None seen in the trace.</source><translation>İzleme sırasında görülmedi.</translation></message>
+        <message><source>CPU load</source><translation>CPU yükü</translation></message>
+        <message><source>Busiest core</source><translation>En meşgul çekirdek</translation></message>
+        <message><source>Interrupts</source><translation>Kesmeler</translation></message>
+        <message><source>Busiest interrupt</source><translation>En yoğun kesme</translation></message>
+        <message><source>A service that spreads interrupts over the cores. It can overwrite a manual choice.</source><translation>Kesmeleri çekirdeklere dağıtan bir hizmet. Elle yapılan seçimin üzerine yazabilir.</translation></message>
+        <message><source>Scheduler</source><translation>Zamanlayıcı</translation></message>
+        <message><source>Load of each core</source><translation>Her çekirdeğin yükü</translation></message>
+        <message><source>Stronger colour = more to do. The busier thread of a core counts.</source><translation>Belirgin renk = daha çok iş. Çekirdeğin daha meşgul iş parçacığı sayılır.</translation></message>
+        <message><source>Busiest interrupts</source><translation>En yoğun kesmeler</translation></message>
+        <message><source>%1 per second</source><translation>saniyede %1</translation></message>
+        <message><source>Where interrupts run</source><translation>Kesmeler nerede çalışıyor</translation></message>
+        <message><source>Handled by</source><translation>Karşılayan</translation></message>
+        <message><source>Would fit better</source><translation>Daha uygun olan</translation></message>
+        <message><source>Scheduler of this kernel</source><translation>Bu çekirdeğin zamanlayıcısı</translation></message>
+        <message><source>Kernel options</source><translation>Çekirdek seçenekleri</translation></message>
+        <message><source>% on core %1</source><translation>%, çekirdek %1</translation></message>
+        <message><source>per second</source><translation>/ saniye</translation></message>
+        <message><source>running</source><translation>çalışıyor</translation></message>
+        <message><source>not running</source><translation>çalışmıyor</translation></message>
+        <message><source>No interrupts were counted.</source><translation>Hiç kesme sayılmadı.</translation></message>
+        <message><source>all cores</source><translation>tüm çekirdekler</translation></message>
+        <message><source>fine</source><translation>uygun</translation></message>
+        <message><source>CPU %1</source><translation>CPU %1</translation></message>
+        <message><source>No device interrupts were counted.</source><translation>Hiç aygıt kesmesi sayılmadı.</translation></message>
+        <message><source>The suggestion follows from where the device is connected and which cores had the least to do.</source><translation>Öneri, aygıtın bağlı olduğu yere ve en az işi olan çekirdeklere göre yapılır.</translation></message>
+        <message><source>irqbalance is running and can overwrite a manual choice.</source><translation>irqbalance çalışıyor ve elle yapılan seçimin üzerine yazabilir.</translation></message>
+        <message><source>Not confirmed</source><translation>Doğrulanamadı</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>module</source><translation>modül</translation></message>
+        <message><source>Kernel options (%1)</source><translation>Çekirdek seçenekleri (%1)</translation></message>
+        <message><source>How long a program that is ready to run waits for a core, on average.</source><translation>Çalışmaya hazır bir programın ortalama ne kadar çekirdek beklediği.</translation></message>
+        <message><source>Slowest core</source><translation>En yavaş çekirdek</translation></message>
+        <message><source>How much of the last ten seconds at least one program waited for a free core.</source><translation>Son on saniyenin ne kadarında en az bir programın boş çekirdek beklediği.</translation></message>
+        <message><source>Timer ticks</source><translation>Zamanlayıcı vuruşu</translation></message>
+        <message><source>Wake-ups</source><translation>Uyandırmalar</translation></message>
+        <message><source>Signals of devices that can wake the computer.</source><translation>Bilgisayarı uyandırabilen aygıtların sinyalleri.</translation></message>
+        <message><source>Busiest softirq</source><translation>En yoğun softirq</translation></message>
+        <message><source>Background work of the kernel: network, timers, drives.</source><translation>Çekirdeğin arka plan işi: ağ, zamanlayıcılar, sürücüler.</translation></message>
+        <message><source>Wait before running, over time</source><translation>Zaman içinde çalışmadan önceki bekleme</translation></message>
+        <message><source>slowest core</source><translation>en yavaş çekirdek</translation></message>
+        <message><source>Wait on each core</source><translation>Her çekirdekteki bekleme</translation></message>
+        <message><source>Stronger colour = longer wait. Good: below %1 µs. You notice it from about %2 µs: stutter, crackling sound.</source><translation>Belirgin renk = daha uzun bekleme. İyi: %1 µs altı. Yaklaşık %2 µs’den sonra fark edilir: takılma, cızırtılı ses.</translation></message>
+        <message><source>These are averages, not the worst case. “Trace latency” in More actions shows the worst waits.</source><translation>Bunlar ortalama, en kötü durum değil. “Diğer işlemler” içindeki gecikme izlemesi en uzun beklemeleri gösterir.</translation></message>
+        <message><source>Programs that waited the most</source><translation>En çok bekleyen programlar</translation></message>
+        <message><source>What woke the computer’s devices</source><translation>Bilgisayarın aygıtlarını ne uyandırdı</translation></message>
+        <message><source>once</source><translation>bir kez</translation></message>
+        <message><source>Background work of the kernel</source><translation>Çekirdeğin arka plan işi</translation></message>
+        <message><source>%1 µs</source><translation>%1 µs</translation></message>
+        <message><source>Longest waits</source><translation>En uzun beklemeler</translation></message>
+        <message><source>worst observed in the trace</source><translation>izlemede görülen en kötü</translation></message>
+        <message><source>Longest work of the kernel</source><translation>Çekirdeğin en uzun işleri</translation></message>
+        <message><source>on core %1</source><translation>çekirdek %1</translation></message>
+        <message><source>CPU pressure is not available in this kernel (CONFIG_PSI).</source><translation>Bu çekirdekte CPU baskısı okunamıyor (CONFIG_PSI).</translation></message>
+        <message><source>No program had to wait.</source><translation>Hiçbir program beklemedi.</translation></message>
+        <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
+        <message><source>No device gave a wake signal.</source><translation>Hiçbir aygıt uyandırma sinyali vermedi.</translation></message>
+        <message><source>None counted.</source><translation>Hiç sayılmadı.</translation></message>
+        <message><source>Kernel work</source><translation>Çekirdek işi</translation></message>
+        <message><source>Running kernel</source><translation>Çalışan çekirdek</translation></message>
+        <message><source>Baseline kernel</source><translation>Referans çekirdek</translation></message>
+        <message><source>Baseline saved</source><translation>Referans kaydı</translation></message>
+        <message><source>Missing</source><translation>Kayıp</translation></message>
+        <message><source>New</source><translation>Yeni</translation></message>
+        <message><source>Unchanged</source><translation>Değişmeyen</translation></message>
+        <message><source>No longer there</source><translation>Artık olmayanlar</translation></message>
+        <message><source>New since the baseline</source><translation>Referanstan sonra gelenler</translation></message>
+        <message><source>Modules and sensors can also come and go with the power mode, with devices you plug in and with drivers that load later.</source><translation>Modüller ve sensörler güç moduna, takılan aygıtlara ve sonradan yüklenen sürücülere göre de değişebilir.</translation></message>
+        <message><source>Save the present kernel as the baseline, change kernels, then measure again.</source><translation>Şimdiki çekirdeği referans olarak kaydedin, çekirdeği değiştirin, sonra yeniden ölçün.</translation></message>
+        <message><source>Nothing is missing.</source><translation>Eksik bir şey yok.</translation></message>
+        <message><source>Nothing new.</source><translation>Yeni bir şey yok.</translation></message>
+        <message><source>awake</source><translation>uyanık</translation></message>
+        <message><source>asleep</source><translation>uykuda</translation></message>
+        <message><source>Connected devices</source><translation>Bağlı aygıtlar</translation></message>
+        <message><source>Problems logged</source><translation>Kayıtlı sorunlar</translation></message>
+        <message><source>Disconnects</source><translation>Kopmalar</translation></message>
+        <message><source>Resets</source><translation>Sıfırlamalar</translation></message>
+        <message><source>Errors</source><translation>Hatalar</translation></message>
+        <message><source>Last event</source><translation>Son olay</translation></message>
+        <message><source>Events day by day</source><translation>Gün gün olaylar</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>Port</source><translation>Port</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>May sleep</source><translation>Uyuyabilir</translation></message>
+        <message><source>Events</source><translation>Olaylar</translation></message>
+        <message><source>USB controllers</source><translation>USB denetleyicileri</translation></message>
+        <message><source>Port numbers can be reused after reconnecting or rebooting.</source><translation>Port numaraları yeniden takma veya yeniden başlatmadan sonra yeniden kullanılabilir.</translation></message>
+        <message><source>Show all days</source><translation>Tüm günleri göster</translation></message>
+        <message><source>USB power captures</source><translation>USB güç kayıtları</translation></message>
+        <message><source>Boot %1</source><translation>Açılış %1</translation></message>
+        <message><source>newest first</source><translation>önce en yeni</translation></message>
+        <message><source>The saved kernel log has no USB events.</source><translation>Kayıtlı çekirdek günlüğünde USB olayı yok.</translation></message>
+        <message><source>in the saved log</source><translation>kayıtlı günlükte</translation></message>
+        <message><source>Unnamed device</source><translation>Adsız aygıt</translation></message>
+        <message><source>yes</source><translation>evet</translation></message>
+        <message><source>no</source><translation>hayır</translation></message>
+        <message><source>No USB devices are connected.</source><translation>Bağlı USB aygıtı yok.</translation></message>
+        <message><source>USB controllers (%1)</source><translation>USB denetleyicileri (%1)</translation></message>
+        <message><source>No USB runtime power events observed during the capture.</source><translation>Yakalama sırasında USB çalışma zamanı güç olayı görülmedi.</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>Signal</source><translation>Sinyal</translation></message>
+        <message><source>−50 dBm or better is full, −90 dBm is none.</source><translation>−50 dBm ve üstü tam, −90 dBm sıfır sayılır.</translation></message>
+        <message><source>Receive rate</source><translation>Alma hızı</translation></message>
+        <message><source>Send rate</source><translation>Gönderme hızı</translation></message>
+        <message><source>Repeated packets</source><translation>Yinelenen paketler</translation></message>
+        <message><source>Packets that had to be sent again since the last reading.</source><translation>Son okumadan beri yeniden gönderilmesi gereken paketler.</translation></message>
+        <message><source>Failed</source><translation>Başarısız</translation></message>
+        <message><source>Packets that never got through, since the connection began.</source><translation>Bağlantı kurulduğundan beri hiç ulaşamayan paketler.</translation></message>
+        <message><source>Network</source><translation>Ağ</translation></message>
+        <message><source>Signal over time</source><translation>Zaman içinde sinyal</translation></message>
+        <message><source>signal</source><translation>sinyal</translation></message>
+        <message><source>good from here</source><translation>buradan yukarısı iyi</translation></message>
+        <message><source>weak from here</source><translation>buradan aşağısı zayıf</translation></message>
+        <message><source>Speed of the link over time</source><translation>Zaman içinde bağlantı hızı</translation></message>
+        <message><source>receiving</source><translation>alma</translation></message>
+        <message><source>sending</source><translation>gönderme</translation></message>
+        <message><source>Connection</source><translation>Bağlantı</translation></message>
+        <message><source>Test packets</source><translation>Test paketleri</translation></message>
+        <message><source>“Measure Wi-Fi packet loss” in More actions sends five test packets and shows which come back.</source><translation>“Diğer işlemler” içindeki Wi-Fi paket kaybı ölçümü beş test paketi gönderir ve hangilerinin geri döndüğünü gösterir.</translation></message>
+        <message><source>% of what was sent</source><translation>%, gönderilenin</translation></message>
+        <message><source>+%1 since the last reading</source><translation>son okumadan beri +%1</translation></message>
+        <message><source>connected</source><translation>bağlı</translation></message>
+        <message><source>none</source><translation>yok</translation></message>
+        <message><source>Device</source><translation>Aygıt</translation></message>
+        <message><source>not connected</source><translation>bağlı değil</translation></message>
+        <message><source>Network name</source><translation>Ağ adı</translation></message>
+        <message><source>Band</source><translation>Bant</translation></message>
+        <message><source>Channel</source><translation>Kanal</translation></message>
+        <message><source>%1 MHz</source><translation>%1 MHz</translation></message>
+        <message><source>Channel width</source><translation>Kanal genişliği</translation></message>
+        <message><source>Packets sent</source><translation>Gönderilen paket</translation></message>
+        <message><source>No Wi-Fi device was found.</source><translation>Wi-Fi aygıtı bulunamadı.</translation></message>
+        <message><source>To %1 through %2.</source><translation>%2 üzerinden %1 adresine.</translation></message>
+        <message><source>Fastest %1 ms, average %2 ms, slowest %3 ms.</source><translation>En hızlı %1 ms, ortalama %2 ms, en yavaş %3 ms.</translation></message>
+        <message><source>ICMP filtering can also cause missing replies.</source><translation>ICMP filtreleme de yanıtların eksik kalmasına yol açabilir.</translation></message>
+        <message><source>New dropouts</source><translation>Yeni kesintiler</translation></message>
+        <message><source>Gaps in the sound since the last reading (XRUNs).</source><translation>Son okumadan beri seste oluşan boşluklar (XRUN).</translation></message>
+        <message><source>Since PipeWire started</source><translation>PipeWire başlayalı</translation></message>
+        <message><source>Running streams</source><translation>Çalışan akışlar</translation></message>
+        <message><source>Delay</source><translation>Gecikme</translation></message>
+        <message><source>The time one round of sound lasts: the quantum divided by the rate.</source><translation>Bir ses turunun süresi: quantum bölü örnekleme hızı.</translation></message>
+        <message><source>Busiest node</source><translation>En meşgul düğüm</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>How much of each round is used for work. Close to 100% the sound breaks up.</source><translation>Her turun ne kadarının işle geçtiği. Yüzde yüze yaklaşınca ses kesilir.</translation></message>
+        <message><source>New dropouts over time</source><translation>Zaman içinde yeni kesintiler</translation></message>
+        <message><source>new dropouts</source><translation>yeni kesintiler</translation></message>
+        <message><source>Streams</source><translation>Akışlar</translation></message>
+        <message><source>what is playing or recording</source><translation>çalan ya da kaydeden</translation></message>
+        <message><source>Dropouts</source><translation>Kesintiler</translation></message>
+        <message><source>Not running</source><translation>Çalışmayan</translation></message>
+        <message><source>in %1 s</source><translation>%1 sn içinde</translation></message>
+        <message><source>dropout</source><translation>kesinti</translation></message>
+        <message><source>dropouts</source><translation>kesinti</translation></message>
+        <message><source>%1 at rest</source><translation>%1 beklemede</translation></message>
+        <message><source>Node %1</source><translation>Düğüm %1</translation></message>
+        <message><source>error</source><translation>hata</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
+        <message><source>Nothing is playing.</source><translation>Hiçbir şey çalmıyor.</translation></message>
+        <message><source>Not running (%1)</source><translation>Çalışmayan (%1)</translation></message>
+    </context>
+    <context>
+        <name>Knobs</name>
+        <message><source>CPU driver mode</source><translation>İşlemci sürücü modu</translation></message>
+        <message><source>Who picks the clock: the CPU itself or the kernel</source><translation>Saati kim seçer: işlemcinin kendisi mi, çekirdek mi</translation></message>
+        <message><source>Kernel-managed EPP</source><translation>EPP'yi çekirdek yönetsin</translation></message>
+        <message><source>The kernel changes EPP with the power source and overrides the rows below</source><translation>Çekirdek EPP'yi güç kaynağına göre değiştirir, alttaki satırları ezer</translation></message>
+        <message><source>Frequency governor</source><translation>Frekans yöneticisi</translation></message>
+        <message><source>With amd-pstate or intel_pstate, powersave still reaches full clock</source><translation>amd-pstate ve intel_pstate ile powersave de tam hıza çıkar</translation></message>
+        <message><source>Speed or power (EPP)</source><translation>Hız mı, tasarruf mu (EPP)</translation></message>
+        <message><source>How eagerly the cores raise their clock</source><translation>Çekirdeklerin saati yükseltmeye ne kadar istekli olduğu</translation></message>
+        <message><source>EPP boost for busy cores</source><translation>Meşgul çekirdeğe EPP desteği</translation></message>
+        <message><source>A busy core leans to speed for a moment (patched kernels only)</source><translation>Meşgul çekirdek bir süre hıza yönelir (yalnız yamalı çekirdekte)</translation></message>
+        <message><source>Turbo boost</source><translation>Turbo</translation></message>
+        <message><source>Lets cores go above their base clock; more speed, more heat</source><translation>Çekirdekler taban saatin üstüne çıkar: daha hızlı, daha sıcak</translation></message>
+        <message><source>Boost after disk waits</source><translation>Disk beklemesinden sonra hızlanma</translation></message>
+        <message><source>A thread that waited for the disk gets a short clock boost</source><translation>Diski bekleyen iş parçacığı kısa süre daha hızlı çalışır</translation></message>
+        <message><source>Energy bias (EPB)</source><translation>Enerji eğilimi (EPB)</translation></message>
+        <message><source>Older speed-or-power hint, next to EPP</source><translation>EPP'nin yanındaki eski hız ya da tasarruf ipucu</translation></message>
+        <message><source>Lowest clock</source><translation>En düşük saat</translation></message>
+        <message><source>A higher floor answers faster and uses a little more power at idle</source><translation>Yüksek taban daha çabuk tepki verir, boşta biraz daha çok harcar</translation></message>
+        <message><source>Floor under a power limit</source><translation>Güç sınırında taban saat</translation></message>
+        <message><source>How low a core may drop when the power limit is reached</source><translation>Güç sınırına gelince çekirdek en fazla ne kadar yavaşlar</translation></message>
+        <message><source>Governor · CCD0</source><translation>Frekans yöneticisi · CCD0</translation></message>
+        <message><source>The governor for the first group of cores only</source><translation>Yalnız ilk çekirdek grubunun frekans yöneticisi</translation></message>
+        <message><source>Governor · CCD1</source><translation>Frekans yöneticisi · CCD1</translation></message>
+        <message><source>The governor for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubunun frekans yöneticisi</translation></message>
+        <message><source>EPP · CCD0</source><translation>EPP · CCD0</translation></message>
+        <message><source>Speed or power for the first group of cores only</source><translation>Yalnız ilk çekirdek grubu için hız ya da tasarruf</translation></message>
+        <message><source>EPP · CCD1</source><translation>EPP · CCD1</translation></message>
+        <message><source>Speed or power for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubu için hız ya da tasarruf</translation></message>
+        <message><source>EPP · P-cores</source><translation>EPP · P çekirdekleri</translation></message>
+        <message><source>Speed or power for the fast cores only</source><translation>Yalnız hızlı çekirdekler için hız ya da tasarruf</translation></message>
+        <message><source>EPP · E-cores</source><translation>EPP · E çekirdekleri</translation></message>
+        <message><source>Speed or power for the efficient cores only</source><translation>Yalnız verimli çekirdekler için hız ya da tasarruf</translation></message>
+        <message><source>Turbo · CCD0</source><translation>Turbo · CCD0</translation></message>
+        <message><source>Turbo for the first group of cores only</source><translation>Yalnız ilk çekirdek grubunda turbo</translation></message>
+        <message><source>Turbo · CCD1</source><translation>Turbo · CCD1</translation></message>
+        <message><source>Turbo for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubunda turbo</translation></message>
+        <message><source>Highest clock · CCD0</source><translation>En yüksek saat · CCD0</translation></message>
+        <message><source>Caps the first group of cores; lower is cooler</source><translation>İlk çekirdek grubunu sınırlar; düşük değer daha serindir</translation></message>
+        <message><source>Highest clock · CCD1</source><translation>En yüksek saat · CCD1</translation></message>
+        <message><source>Caps the second group of cores; lower is cooler</source><translation>İkinci çekirdek grubunu sınırlar; düşük değer daha serindir</translation></message>
+        <message><source>Lowest uncore clock</source><translation>En düşük uncore saati</translation></message>
+        <message><source>A higher floor lowers memory latency and raises idle power</source><translation>Yüksek taban bellek gecikmesini düşürür, boşta gücü artırır</translation></message>
+        <message><source>Highest uncore clock</source><translation>En yüksek uncore saati</translation></message>
+        <message><source>Caps the shared part of the chip; leaves power to the cores</source><translation>Yonganın ortak kısmını sınırlar, gücü çekirdeklere bırakır</translation></message>
+        <message><source>X3D: which cores first</source><translation>X3D: önce hangi çekirdekler</translation></message>
+        <message><source>New work goes to the V-Cache cores or to the fast-clock cores first</source><translation>Yeni iş önce V-Cache tarafına mı, yüksek saatli tarafa mı gitsin</translation></message>
+        <message><source>Idle state chooser</source><translation>Uyku seviyesi seçici</translation></message>
+        <message><source>How the kernel guesses the depth of a core's next sleep</source><translation>Çekirdek uykusunun ne kadar derin olacağını nasıl tahmin eder</translation></message>
+        <message><source>Deepest CPU sleep</source><translation>En derin işlemci uykusu</translation></message>
+        <message><source>Shallower wakes faster but costs power and heat at idle</source><translation>Sığ uyku çabuk uyanır ama boşta güç ve ısı artar</translation></message>
+        <message><source>Longest wake-up allowed</source><translation>İzin verilen en uzun uyanma</translation></message>
+        <message><source>Skips sleep states that take longer than this to leave (µs)</source><translation>Uyanması bundan uzun süren uyku seviyeleri atlanır (µs)</translation></message>
+        <message><source>SMT threads</source><translation>SMT iş parçacıkları</translation></message>
+        <message><source>Two threads per core. Off frees each core's cache but halves the threads</source><translation>Çekirdek başına iki iş parçacığı. Kapalıyken iş parçacığı yarıya iner</translation></message>
+        <message><source>Park a group of cores</source><translation>Çekirdek grubunu kapat</translation></message>
+        <message><source>Takes half of the cores offline; a test tool, not a daily setting</source><translation>Çekirdeklerin yarısını kapatır; günlük değil, deneme amaçlı</translation></message>
+        <message><source>schedutil update pause</source><translation>schedutil güncelleme arası</translation></message>
+        <message><source>Shortest time between two clock changes (schedutil only)</source><translation>İki saat değişikliği arasındaki en kısa süre (yalnız schedutil)</translation></message>
+        <message><source>System clock source</source><translation>Sistem saat kaynağı</translation></message>
+        <message><source>tsc is the fastest; hpet and acpi_pm slow every time query</source><translation>En hızlısı tsc; hpet ve acpi_pm her saat okumasını yavaşlatır</translation></message>
+        <message><source>Swap tendency</source><translation>Takasa taşıma isteği</translation></message>
+        <message><source>How readily programs move to swap when memory gets tight</source><translation>Bellek daralınca programların takasa ne kadar kolay taşındığı</translation></message>
+        <message><source>Swap read-ahead</source><translation>Takas ön okuması</translation></message>
+        <message><source>Pages read from swap at once (power of two); 0 suits zram and SSD</source><translation>Takastan bir kerede okunan sayfa (ikinin kuvveti); zram ve SSD için 0</translation></message>
+        <message><source>Keep the file cache</source><translation>Dosya önbelleğini koru</translation></message>
+        <message><source>Below 100 keeps folder and file lookups in memory longer</source><translation>100'ün altı klasör ve dosya bilgilerini bellekte daha uzun tutar</translation></message>
+        <message><source>Multi-generation LRU</source><translation>Çok kuşaklı LRU</translation></message>
+        <message><source>Newer, cheaper way to decide which memory to give up</source><translation>Hangi belleğin bırakılacağına daha ucuza karar veren yeni yöntem</translation></message>
+        <message><source>Protect recent memory</source><translation>Yeni belleği koru</translation></message>
+        <message><source>Memory used within this time is not pushed out (ms)</source><translation>Bu süre içinde kullanılan bellek dışarı atılmaz (ms)</translation></message>
+        <message><source>Free memory reserve</source><translation>Boş bellek payı</translation></message>
+        <message><source>RAM the kernel always keeps ready; too much is wasted (KiB)</source><translation>Çekirdeğin hep hazır tuttuğu RAM; fazlası boşa gider (KiB)</translation></message>
+        <message><source>Start reclaim earlier</source><translation>Bellek boşaltmaya erken başla</translation></message>
+        <message><source>Higher starts freeing memory in the background sooner</source><translation>Yüksek değer belleği arka planda daha erken boşaltır</translation></message>
+        <message><source>Extra reclaim on fragmentation</source><translation>Parçalanınca ek boşaltma</translation></message>
+        <message><source>Frees extra cache when free memory is in small pieces; 0 turns it off</source><translation>Boş bellek parçalanınca fazladan önbellek boşaltır; 0 kapatır</translation></message>
+        <message><source>Reclaim from the nearest node</source><translation>Yakın düğümden boşalt</translation></message>
+        <message><source>Only matters with several memory nodes; 0 here</source><translation>Yalnız birden çok bellek düğümünde önemli; burada 0</translation></message>
+        <message><source>zswap</source><translation>zswap</translation></message>
+        <message><source>Compressed store in RAM in front of a disk swap; not with zram</source><translation>Disk takasının önünde sıkıştırılmış RAM alanı; zram ile birlikte değil</translation></message>
+        <message><source>zswap compressor</source><translation>zswap sıkıştırıcısı</translation></message>
+        <message><source>lz4 is quicker, zstd fits more</source><translation>lz4 daha hızlı, zstd daha çok sığdırır</translation></message>
+        <message><source>zswap size limit</source><translation>zswap boyut sınırı</translation></message>
+        <message><source>Largest share of RAM the compressed store may take (%)</source><translation>Sıkıştırılmış alanın RAM'den alabileceği en büyük pay (%)</translation></message>
+        <message><source>zswap writes cold pages out</source><translation>zswap soğuk sayfaları yazsın</translation></message>
+        <message><source>Sends unused compressed pages to the disk before the store is full</source><translation>Kullanılmayan sıkıştırılmış sayfaları alan dolmadan diske yazar</translation></message>
+        <message><source>Huge pages (THP)</source><translation>Büyük sayfalar (THP)</translation></message>
+        <message><source>2 MB pages everywhere, only where asked for, or never</source><translation>2 MB sayfalar: her yerde, yalnız isteyene ya da hiç</translation></message>
+        <message><source>Wait for a huge page</source><translation>Büyük sayfayı bekle</translation></message>
+        <message><source>Whether a program stops until memory is tidied for a huge page</source><translation>Büyük sayfa için bellek toparlanırken program bekletilir mi</translation></message>
+        <message><source>Huge pages in shared memory</source><translation>Paylaşılan bellekte büyük sayfa</translation></message>
+        <message><source>The same choice for memory shared between programs</source><translation>Programların paylaştığı bellek için aynı seçim</translation></message>
+        <message><source>Background merging</source><translation>Arka planda birleştirme</translation></message>
+        <message><source>Builds huge pages in the background; costs a little CPU now and then</source><translation>Arka planda büyük sayfa üretir; ara sıra biraz işlemci harcar</translation></message>
+        <message><source>Merge half-empty ranges</source><translation>Yarı boş alanları birleştir</translation></message>
+        <message><source>How empty a range may be and still become a huge page</source><translation>Bir alan ne kadar boş olsa da büyük sayfaya çevrilsin</translation></message>
+        <message><source>Merge swapped ranges</source><translation>Takastaki alanları birleştir</translation></message>
+        <message><source>How many pages may be read back from swap for one huge page</source><translation>Bir büyük sayfa için takastan en çok kaç sayfa okunur</translation></message>
+        <message><source>Pages per merge pass</source><translation>Bir turda taranan sayfa</translation></message>
+        <message><source>Lower is gentler, higher builds huge pages sooner</source><translation>Düşük değer daha sakin, yüksek değer daha çabuk birleştirir</translation></message>
+        <message><source>Pause between merge passes</source><translation>Birleştirme turları arası</translation></message>
+        <message><source>Longer pauses mean less background work (ms)</source><translation>Uzun ara daha az arka plan işi demek (ms)</translation></message>
+        <message><source>16 KB pages</source><translation>16 KB sayfalar</translation></message>
+        <message><source>Middle size: fewer page faults, little waste</source><translation>Ara boy: daha az sayfa hatası, az israf</translation></message>
+        <message><source>32 KB pages</source><translation>32 KB sayfalar</translation></message>
+        <message><source>64 KB pages</source><translation>64 KB sayfalar</translation></message>
+        <message><source>Middle size: faster large programs, more memory used</source><translation>Ara boy: büyük programlar hızlanır, bellek kullanımı artar</translation></message>
+        <message><source>Tidy memory ahead</source><translation>Belleği önceden toparla</translation></message>
+        <message><source>Background work that keeps large free blocks ready</source><translation>Büyük boş blokları hazır tutan arka plan işi</translation></message>
+        <message><source>Tidy or free first</source><translation>Önce toparla mı, boşalt mı</translation></message>
+        <message><source>Below this fragmentation the kernel frees memory instead of tidying it</source><translation>Parçalanma bunun altındaysa toparlamak yerine boşaltılır</translation></message>
+        <message><source>Unwritten data limit</source><translation>Yazılmamış veri sınırı</translation></message>
+        <message><source>Above this a writing program has to wait for the disk</source><translation>Bunun üstünde yazan program diski beklemek zorunda kalır</translation></message>
+        <message><source>Start writing in the background</source><translation>Arka planda yazmaya başla</translation></message>
+        <message><source>Unwritten data that starts the background writer</source><translation>Bu kadar veri birikince arka planda diske yazma başlar</translation></message>
+        <message><source>Memory maps per program</source><translation>Program başına bellek eşlemesi</translation></message>
+        <message><source>Some Proton games crash below 1048576</source><translation>Bazı Proton oyunları 1048576'nın altında çöker</translation></message>
+        <message><source>Merge identical pages (KSM)</source><translation>Aynı sayfaları birleştir (KSM)</translation></message>
+        <message><source>Saves RAM with virtual machines, wastes CPU without</source><translation>Sanal makinelerde RAM kazandırır, yoksa işlemciyi yorar</translation></message>
+        <message><source>Page lock fairness</source><translation>Sayfa kilidi sırası</translation></message>
+        <message><source>How often a waiting thread may be overtaken; rarely matters</source><translation>Bekleyen iş parçacığının önüne kaç kez geçilebilir; nadiren önemli</translation></message>
+        <message><source>Memory statistics interval</source><translation>Bellek sayaçları aralığı</translation></message>
+        <message><source>Longer means fewer periodic wake-ups (s)</source><translation>Uzun aralık daha az periyodik uyanma demek (sn)</translation></message>
+        <message><source>Free pages kept per CPU</source><translation>İşlemci başına boş sayfa</translation></message>
+        <message><source>Lower numbers keep more free pages close to each CPU; 0 lets the kernel choose</source><translation>Küçük sayı her işlemciye daha çok boş sayfa ayırır; 0'da çekirdek seçer</translation></message>
+        <message><source>Interrupt running kernel work</source><translation>Çekirdek işini bölme</translation></message>
+        <message><source>full answers fastest, lazy and voluntary finish more work</source><translation>full en çabuk tepki verir, lazy ve voluntary daha çok iş bitirir</translation></message>
+        <message><source>Time slice</source><translation>Zaman dilimi</translation></message>
+        <message><source>Shorter: smoother with many programs. Longer: faster long jobs (ns)</source><translation>Kısa: çok program varken daha akıcı. Uzun: uzun işler daha hızlı (ns)</translation></message>
+        <message><source>Shortest time slice (BORE)</source><translation>En kısa zaman dilimi (BORE)</translation></message>
+        <message><source>The time slice row of BORE kernels, such as CachyOS (ns)</source><translation>CachyOS gibi BORE çekirdeklerin zaman dilimi (ns)</translation></message>
+        <message><source>Replacement scheduler (sched_ext)</source><translation>Yedek zamanlayıcı (sched_ext)</translation></message>
+        <message><source>Hands scheduling to a scx program while it runs</source><translation>Çalıştığı sürece zamanlamayı bir scx programına bırakır</translation></message>
+        <message><source>Group tasks by session</source><translation>İşleri oturuma göre grupla</translation></message>
+        <message><source>A build in a terminal does not slow the desktop</source><translation>Uçbirimdeki derleme masaüstünü yavaşlatmaz</translation></message>
+        <message><source>Split-lock penalty</source><translation>Bölünmüş kilit cezası</translation></message>
+        <message><source>The kernel slows programs that lock badly; some Windows games suffer</source><translation>Çekirdek kötü kilitleyen programı yavaşlatır; bazı Windows oyunları etkilenir</translation></message>
+        <message><source>Run the woken task next</source><translation>Uyandırılan iş sıraya girsin</translation></message>
+        <message><source>Helps programs that hand work to each other</source><translation>Birbirine iş devreden programlara yarar</translation></message>
+        <message><source>Let a task use its slice</source><translation>İş dilimini bitirsin</translation></message>
+        <message><source>On: more work done. Off: quicker reactions</source><translation>Açık: daha çok iş. Kapalı: daha çabuk tepki</translation></message>
+        <message><source>Boost for audio and other real-time work</source><translation>Ses gibi gerçek zamanlı işe hız</translation></message>
+        <message><source>Stock asks for full clock whenever real-time work runs (schedutil)</source><translation>Stokta gerçek zamanlı iş çalışınca tam saat istenir (schedutil)</translation></message>
+        <message><source>Moving a task</source><translation>İşi çekirdek değiştirme</translation></message>
+        <message><source>Lower moves waiting work to a free core sooner (ns)</source><translation>Düşük değer bekleyen işi boş çekirdeğe daha çabuk taşır (ns)</translation></message>
+        <message><source>Tasks moved at once</source><translation>Bir seferde taşınan iş</translation></message>
+        <message><source>How many tasks one balancing pass may move</source><translation>Bir dengeleme turunda en çok kaç iş taşınır</translation></message>
+        <message><source>Best cores first</source><translation>Önce en iyi çekirdekler</translation></message>
+        <message><source>Light work goes to the cores that clock highest</source><translation>Hafif işler en yüksek saate çıkan çekirdeklere gider</translation></message>
+        <message><source>Keep a program on one cache</source><translation>Programı tek önbellekte tut</translation></message>
+        <message><source>Threads of one program share an L3 cache (Linux 7.2)</source><translation>Bir programın iş parçacıkları aynı L3 önbelleği paylaşır (Linux 7.2)</translation></message>
+        <message><source>Cores for kernel jobs</source><translation>Çekirdek işleri nerede</translation></message>
+        <message><source>Keeps kernel background jobs off the game's cores</source><translation>Çekirdeğin arka plan işlerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>How far kernel jobs may move</source><translation>Çekirdek işleri ne kadar uzağa gider</translation></message>
+        <message><source>cache and cache_shard keep them near the program that asked</source><translation>cache ve cache_shard, işi isteyen programın yakınında tutar</translation></message>
+        <message><source>Cores for device interrupts</source><translation>Aygıt kesmeleri nerede</translation></message>
+        <message><source>Keeps device interrupts off the game's cores</source><translation>Aygıt kesmelerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>Lock-up detector</source><translation>Kilitlenme algılayıcı</translation></message>
+        <message><source>Reports a hung CPU; off saves a small timer per core</source><translation>Takılan işlemciyi bildirir; kapatmak çekirdek başına bir zamanlayıcı kazandırır</translation></message>
+        <message><source>Hard lock-up detector</source><translation>Sert kilitlenme algılayıcı</translation></message>
+        <message><source>The same for total lock-ups; uses one performance counter</source><translation>Tam kilitlenmeler için aynısı; bir performans sayacı kullanır</translation></message>
+        <message><source>Move memory between nodes</source><translation>Belleği düğümler arasında taşı</translation></message>
+        <message><source>Useless on a laptop with one memory node</source><translation>Tek bellek düğümlü dizüstünde yararsız</translation></message>
+        <message><source>Move timers to awake cores</source><translation>Zamanlayıcıyı uyanık çekirdeğe ver</translation></message>
+        <message><source>On saves battery; off is more regular for tests</source><translation>Açıkken pil kazandırır; kapalıyken ölçümler daha düzenli olur</translation></message>
+        <message><source>Scheduler statistics</source><translation>Zamanlayıcı istatistikleri</translation></message>
+        <message><source>Only for measuring tools; keep off</source><translation>Yalnız ölçüm araçları için; kapalı kalsın</translation></message>
+        <message><source>Energy-aware placement</source><translation>Enerjiye duyarlı yerleştirme</translation></message>
+        <message><source>Only on chips with cores of different sizes</source><translation>Yalnız farklı boyda çekirdekleri olan yongalarda</translation></message>
+        <message><source>CPU quota slice</source><translation>İşlemci kotası dilimi</translation></message>
+        <message><source>Only matters for containers with a CPU quota (µs)</source><translation>Yalnız işlemci kotası olan kapsayıcılarda önemli (µs)</translation></message>
+        <message><source>Disk queue order</source><translation>Disk sırası</translation></message>
+        <message><source>none suits NVMe; bfq and kyber favour small reads during big writes</source><translation>NVMe için none; bfq ve kyber büyük yazmada küçük okumaları öne alır</translation></message>
+        <message><source>Slow background writes</source><translation>Arka plan yazmayı yavaşlat</translation></message>
+        <message><source>Holds writes back when reads take longer than this (µs); 0 is off</source><translation>Okuma bundan uzun sürerse yazmayı geri tutar (µs); 0 kapalı</translation></message>
+        <message><source>Read ahead</source><translation>Ön okuma</translation></message>
+        <message><source>Reads more of a file than asked; helps large files (KiB)</source><translation>Dosyanın istenenden fazlasını okur; büyük dosyada işe yarar (KiB)</translation></message>
+        <message><source>Requests in the queue</source><translation>Sıradaki istek sayısı</translation></message>
+        <message><source>Longer queues finish more, shorter ones answer sooner</source><translation>Uzun sıra daha çok iş bitirir, kısa sıra daha çabuk yanıt verir</translation></message>
+        <message><source>Where a request ends</source><translation>İsteğin bittiği çekirdek</translation></message>
+        <message><source>2 finishes on the core that asked</source><translation>2 seçilirse isteyen çekirdekte biter</translation></message>
+        <message><source>Merge small requests</source><translation>Küçük istekleri birleştirme</translation></message>
+        <message><source>Not merging saves a little CPU on NVMe</source><translation>NVMe'de birleştirmemek biraz işlemci kazandırır</translation></message>
+        <message><source>Largest request</source><translation>En büyük istek</translation></message>
+        <message><source>Smaller requests let reads slip in between (KiB)</source><translation>Küçük istekler araya okuma girmesine izin verir (KiB)</translation></message>
+        <message><source>Disk statistics</source><translation>Disk istatistikleri</translation></message>
+        <message><source>Needed by monitors; off saves very little</source><translation>İzleyiciler için gerekli; kapatmak çok az kazandırır</translation></message>
+        <message><source>Disk timing as randomness</source><translation>Disk zamanlamasından rastgelelik</translation></message>
+        <message><source>Not needed on current kernels</source><translation>Güncel çekirdeklerde gerekmez</translation></message>
+        <message><source>Upload and download pacing (TCP)</source><translation>Aktarım hızı yöntemi (TCP)</translation></message>
+        <message><source>bbr holds speed on lossy links, cubic is the standard</source><translation>bbr kayıplı bağlantıda hızı korur, standart olan cubic'tir</translation></message>
+        <message><source>Packet queue</source><translation>Paket sırası</translation></message>
+        <message><source>fq and fq_codel keep ping low while something downloads</source><translation>fq ve fq_codel indirme sürerken ping'i düşük tutar</translation></message>
+        <message><source>Wi-Fi power saving</source><translation>Wi-Fi güç tasarrufu</translation></message>
+        <message><source>Off gives a steadier ping, on saves battery</source><translation>Kapalıyken ping daha düzenli, açıkken pil kazanılır</translation></message>
+        <message><source>PCIe link sleep</source><translation>PCIe bağlantı uykusu</translation></message>
+        <message><source>Lets idle links sleep; saves power, wakes a little later</source><translation>Boştaki bağlantılar uyur; güç kazandırır, biraz geç uyanır</translation></message>
+        <message><source>PCIe link sleep, each link</source><translation>PCIe uykusu, bağlantı başına</translation></message>
+        <message><source>Also for links a driver switched off; test your devices after</source><translation>Sürücünün kapattığı bağlantılarda da; sonra aygıtları deneyin</translation></message>
+        <message><source>PCI latency timers</source><translation>PCI gecikme zamanlayıcıları</translation></message>
+        <message><source>A legacy register; no effect is known on PCIe devices</source><translation>Eski bir yazmaç; PCIe aygıtlarda bilinen etkisi yok</translation></message>
+        <message><source>Sound chip sleep</source><translation>Ses yongası uykusu</translation></message>
+        <message><source>Seconds until it sleeps; 0 avoids pops and late sound</source><translation>Kaç saniyede uyur; 0'da çıt sesi ve geç başlayan ses olmaz</translation></message>
+        <message><source>Sound controller sleep</source><translation>Ses denetleyicisi uykusu</translation></message>
+        <message><source>Also lets the controller sleep, not only the chip</source><translation>Yongayla birlikte denetleyici de uyur</translation></message>
+        <message><source>USB sleep for new devices</source><translation>Yeni takılan USB uykusu</translation></message>
+        <message><source>Seconds until a newly connected device sleeps; -1 is never</source><translation>Yeni takılan aygıt kaç saniyede uyur; -1 hiç</translation></message>
+        <message><source>USB sleep for connected devices</source><translation>Takılı USB uykusu</translation></message>
+        <message><source>The same for devices connected now (ms); -1 is never</source><translation>Şu an takılı aygıtlar için aynısı (ms); -1 hiç</translation></message>
+        <message><source>Integrated GPU clock</source><translation>Dahili GPU saati</translation></message>
+        <message><source>low leaves power to the CPU while the discrete GPU plays</source><translation>low, harici GPU çalışırken gücü işlemciye bırakır</translation></message>
+        <message><source>Panel power saving</source><translation>Panel güç tasarrufu</translation></message>
+        <message><source>Dims the backlight and raises contrast; colours shift</source><translation>Arka ışığı kısar, karşıtlığı artırır; renkler değişir</translation></message>
+        <message><source>Integrated GPU profile</source><translation>Dahili GPU profili</translation></message>
+        <message><source>Speed or power for the Intel GPU</source><translation>Intel GPU için hız ya da tasarruf</translation></message>
+        <message><source>Suspend type</source><translation>Askıya alma türü</translation></message>
+        <message><source>deep uses less power where the firmware supports it</source><translation>Donanım yazılımı destekliyorsa deep daha az harcar</translation></message>
+        <message><source>Wake over the network</source><translation>Ağdan uyandırma</translation></message>
+        <message><source>Off saves power while suspended</source><translation>Kapalıyken uykuda güç kazandırır</translation></message>
+        <message><source>SATA disk sleep after</source><translation>SATA diski uyutma süresi</translation></message>
+        <message><source>Idle time before a SATA disk sleeps (ms)</source><translation>SATA disk ne kadar boş kalınca uyur (ms)</translation></message>
+        <message><source>SATA disk sleep</source><translation>SATA disk uykusu</translation></message>
+        <message><source>auto lets idle SATA disks sleep</source><translation>auto, boştaki SATA diskleri uyutur</translation></message>
+        <message><source>SATA port sleep</source><translation>SATA kapı uykusu</translation></message>
+        <message><source>auto lets idle SATA ports sleep</source><translation>auto, boştaki SATA kapılarını uyutur</translation></message>
+        <message><source>Sleep for idle PCI devices</source><translation>Boştaki PCI aygıtları uyusun</translation></message>
+        <message><source>auto saves power; a few devices wake badly</source><translation>auto güç kazandırır; bazı aygıtlar kötü uyanır</translation></message>
+        <message><source>Sleep for idle USB devices</source><translation>Boştaki USB aygıtları uyusun</translation></message>
+        <message><source>Webcam, fingerprint reader and hubs sleep; mouse and keyboard do not</source><translation>Kamera, parmak izi okuyucu ve çoklayıcı uyur; fare ve klavye uyumaz</translation></message>
+        <message><source>SATA link saving</source><translation>SATA bağlantı tasarrufu</translation></message>
+        <message><source>med_power_with_dipm is the safe saving choice</source><translation>Güvenli tasarruf seçeneği med_power_with_dipm</translation></message>
+        <message><source>NVMe sleep depth</source><translation>NVMe uyku derinliği</translation></message>
+        <message><source>0 keeps the drive awake; costs about 0.5 to 1 W at idle</source><translation>0'da disk hep uyanık kalır; boşta yaklaşık 0,5–1 W harcar</translation></message>
+        <message><source>Hardware error check</source><translation>Donanım hatası denetimi</translation></message>
+        <message><source>Seconds between checks; short while testing an undervolt</source><translation>Denetimler arası saniye; undervolt denerken kısa tutun</translation></message>
+        <message><source>Speed and power</source><translation>Hız ve güç</translation></message>
+        <message><source>Sleep and cores</source><translation>Uyku ve çekirdekler</translation></message>
+        <message><source>Swap and reclaim</source><translation>Takas ve geri kazanım</translation></message>
+        <message><source>Huge pages</source><translation>Büyük sayfalar</translation></message>
+        <message><source>Writing to disk</source><translation>Diske yazma</translation></message>
+        <message><source>Other</source><translation>Diğer</translation></message>
+        <message><source>Who runs, and for how long</source><translation>Sıra kimde, ne kadar sürer</translation></message>
+        <message><source>Which core</source><translation>Hangi çekirdekte</translation></message>
+        <message><source>Kernel housekeeping</source><translation>Çekirdeğin kendi işleri</translation></message>
+        <message><source>Disk queue</source><translation>Disk sırası</translation></message>
+        <message><source>Connection</source><translation>Bağlantı</translation></message>
+        <message><source>PCIe</source><translation>PCIe</translation></message>
+        <message><source>Sound and USB</source><translation>Ses ve USB</translation></message>
+        <message><source>Graphics</source><translation>Grafik</translation></message>
+        <message><source>Suspend</source><translation>Uyku</translation></message>
+        <message><source>Sleep while idle</source><translation>Boştayken uyku</translation></message>
+        <message><source>Hardware errors</source><translation>Donanım hataları</translation></message>
+        <message><source>Other settings</source><translation>Diğer ayarlar</translation></message>
+        <message><source>File systems</source><translation>Dosya sistemleri</translation></message>
+        <message><source>Each drive</source><translation>Sürücü başına</translation></message>
+        <message><source>Fine tuning</source><translation>İnce ayar</translation></message>
+        <message><source>64 KB pages in shared memory</source><translation>Paylaşılan bellekte 64 KB sayfalar</translation></message>
+        <message><source>Medium-size pages for memory shared between programs</source><translation>Programların paylaştığı bellek için orta boy sayfalar</translation></message>
+        <message><source>Wi-Fi adapter sleep</source><translation>Wi-Fi kartının uykusu</translation></message>
+        <message><source>Wi-Fi deep sleep</source><translation>Wi-Fi derin uykusu</translation></message>
+        <message><source>Lowest idle power, slower first packet</source><translation>En düşük boşta güç, ilk paket daha yavaş</translation></message>
+        <message><source>Wait before Wi-Fi sleeps</source><translation>Wi-Fi uyumadan önceki bekleme</translation></message>
+        <message><source>Only matters while adapter sleep is on</source><translation>Yalnızca kart uykusu açıkken etkili</translation></message>
+        <message><source>F2FS checkpoint interval</source><translation>F2FS denetim noktası aralığı</translation></message>
+        <message><source>Longer saves battery but risks more unsaved work</source><translation>Uzun aralık pili korur, çökmede kayıp riski artar</translation></message>
+        <message><source>F2FS metadata writeback</source><translation>F2FS üst veri yazma aralığı</translation></message>
+        <message><source>How often cached file records are written</source><translation>Önbellekteki dosya kayıtlarının yazılma sıklığı</translation></message>
+        <message><source>Fast RCU waits</source><translation>Hızlı RCU beklemesi</translation></message>
+        <message><source>Some kernel jobs finish sooner, at a power cost</source><translation>Bazı kernel işleri erken biter, güç harcar</translation></message>
+        <message><source>Quiet RCU waits only</source><translation>Yalnızca sessiz RCU beklemesi</translation></message>
+        <message><source>Fewer interruptions, slower kernel changes</source><translation>Daha az kesinti, daha yavaş kernel işlemleri</translation></message>
+        <message><source>Cores for NVMe interrupts</source><translation>NVMe kesmeleri nerede</translation></message>
+        <message><source>Only a little can be moved: the disk queues follow the program that reads</source><translation>Çok azı taşınabilir: disk kuyrukları okuyan programı izler</translation></message>
+        <message><source>Cores for network interrupts</source><translation>Ağ kesmeleri nerede</translation></message>
+        <message><source>Keeps Wi-Fi and Ethernet interrupts off the game's cores</source><translation>Wi-Fi ve Ethernet kesmelerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>Cores for NVIDIA interrupts</source><translation>NVIDIA kesmeleri nerede</translation></message>
+        <message><source>Where the graphics card reports finished work</source><translation>Ekran kartının biten işi bildirdiği çekirdekler</translation></message>
+        <message><source>PCIe link sleep, network adapters</source><translation>PCIe uykusu, ağ bağdaştırıcıları</translation></message>
+        <message><source>Switch it off if the connection drops or the ping jumps while idle</source><translation>Bağlantı kopuyor ya da boşta ping sıçrıyorsa kapatın</translation></message>
+        <message><source>NVMe temperature alarm</source><translation>NVMe sıcaklık alarmı</translation></message>
+        <message><source>Only moves the warning, not the drive's own protection (°C)</source><translation>Yalnız uyarıyı değiştirir, diskin kendi korumasını değil (°C)</translation></message>
+        <message><source>Default receive buffer</source><translation>Varsayılan alım tamponu</translation></message>
+        <message><source>Receive buffer a UDP or raw socket gets when the program sets none</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı alım tamponu</translation></message>
+        <message><source>Default send buffer</source><translation>Varsayılan gönderim tamponu</translation></message>
+        <message><source>Send buffer a UDP or raw socket gets when the program sets none</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı gönderim tamponu</translation></message>
+        <message><source>Socket option memory</source><translation>Soket seçenek belleği</translation></message>
+        <message><source>Memory per socket for options and zero-copy bookkeeping</source><translation>Soket başına seçenekler ve kopyasız gönderim kayıtları için bellek</translation></message>
+        <message><source>Small network pages only</source><translation>Yalnızca küçük ağ sayfaları</translation></message>
+        <message><source>Builds packets from single pages instead of 32 KB blocks</source><translation>Paketleri 32 KB'lık bloklar yerine tek sayfalarla kurar</translation></message>
+        <message><source>Per-CPU network memory reserve</source><translation>Çekirdek başına ağ belleği payı</translation></message>
+        <message><source>Pages each CPU may charge for sockets before touching the shared counter</source><translation>Her çekirdeğin ortak sayaca dokunmadan soketlere yazabileceği sayfa sayısı</translation></message>
+        <message><source>Stamp packets on arrival</source><translation>Paketleri gelişte damgala</translation></message>
+        <message><source>Takes the receive time before the packet is spread to another CPU</source><translation>Alım zamanını paket başka çekirdeğe dağıtılmadan önce alır</translation></message>
+        <message><source>New path after a timeout</source><translation>Zaman aşımında yeni yol</translation></message>
+        <message><source>TCP picks a new flow hash when a connection stalls, which can route around a bad path</source><translation>TCP bağlantı takılınca yeni akış özeti seçer; bozuk yolun çevresinden dolaşabilir</translation></message>
+        <message><source>Send queue change interval</source><translation>Gönderim kuyruğu değiştirme aralığı</translation></message>
+        <message><source>How often a busy connection may move to the send queue of the CPU it runs on now</source><translation>Yoğun bir bağlantının, şu an çalıştığı çekirdeğin gönderim kuyruğuna ne sıklıkla geçebileceği</translation></message>
+        <message><source>Packets waiting for the queue</source><translation>Kuyruğa girmeyi bekleyen paket</translation></message>
+        <message><source>Packets that may wait in front of the queue discipline before they are dropped</source><translation>Kuyruk disiplininin önünde, atılmadan bekleyebilecek paket sayısı</translation></message>
+        <message><source>Guaranteed UDP receive buffer</source><translation>Güvenceli UDP alım tamponu</translation></message>
+        <message><source>Receive memory every UDP socket keeps even when memory is short</source><translation>Bellek darken bile her UDP soketinin koruduğu alım belleği</translation></message>
+        <message><source>Local message queue</source><translation>Yerel ileti kuyruğu</translation></message>
+        <message><source>Messages a local datagram socket holds before the sender waits</source><translation>Yerel datagram soketinin, gönderen beklemeden önce tuttuğu ileti sayısı</translation></message>
+        <message><source>Bytes queued in the network card</source><translation>Ağ kartında bekleyen bayt</translation></message>
+        <message><source>Upper limit for the data the kernel hands to the card at once</source><translation>Çekirdeğin karta tek seferde verdiği veri için üst sınır</translation></message>
+        <message><source>Firewall on bridged traffic</source><translation>Köprü trafiğinde güvenlik duvarı</translation></message>
+        <message><source>Sends packets that only cross a bridge through iptables too</source><translation>Yalnızca köprüden geçen paketleri de iptables'tan geçirir</translation></message>
+        <message><source>Accept queue limit</source><translation>Kabul kuyruğu sınırı</translation></message>
+        <message><source>Finished connections that may wait until a server program accepts them</source><translation>Sunucu programı kabul edene dek bekleyebilecek hazır bağlantı sayısı</translation></message>
+        <message><source>Half-open connection queue</source><translation>Yarı açık bağlantı kuyruğu</translation></message>
+        <message><source>Connections a server keeps while the handshake is not finished</source><translation>El sıkışma bitmeden sunucunun tuttuğu bağlantı sayısı</translation></message>
+        <message><source>Answers to a new connection</source><translation>Yeni bağlantıya yanıt denemesi</translation></message>
+        <message><source>How often a server repeats its answer to a client that went silent</source><translation>Sunucunun, susan istemciye yanıtını kaç kez yinelediği</translation></message>
+        <message><source>TCP timestamps</source><translation>TCP zaman damgaları</translation></message>
+        <message><source>Lets TCP measure delay exactly and recognise old packets; 2 leaves out the random offset</source><translation>TCP'nin gecikmeyi tam ölçmesini ve eski paketleri tanımasını sağlar; 2 rastgele kaymayı kaldırır</translation></message>
+        <message><source>Selective acknowledgements</source><translation>Seçmeli onaylar</translation></message>
+        <message><source>Tells the sender which packets are missing, so only those are sent again</source><translation>Göndericiye hangi paketlerin eksik olduğunu söyler; yalnızca onlar yinelenir</translation></message>
+        <message><source>Duplicate reports</source><translation>Yinelenen paket bildirimi</translation></message>
+        <message><source>Tells the sender about packets that arrived twice, so it can undo a needless slow-down</source><translation>İki kez gelen paketleri göndericiye bildirir; o da gereksiz yavaşlamayı geri alır</translation></message>
+        <message><source>Early repeat of the last packet</source><translation>Son paketin erken yinelenmesi</translation></message>
+        <message><source>Sends the end of a transfer again soon instead of waiting for the long timeout</source><translation>Aktarımın sonunu uzun zaman aşımını beklemeden erken yineler</translation></message>
+        <message><source>Loss detection mode</source><translation>Kayıp algılama kipi</translation></message>
+        <message><source>How TCP tells lost packets from reordered ones; 3 keeps the reordering window fixed, 5 ignores duplicate acknowledgements</source><translation>TCP'nin kayıp paketi sırası karışmış paketten ayırma yolu; 3 yeniden sıralama penceresini sabit tutar, 5 yinelenen onayları saymaz</translation></message>
+        <message><source>False timeout detection</source><translation>Sahte zaman aşımını tanıma</translation></message>
+        <message><source>Notices when a timeout came from a short delay and not from a loss</source><translation>Zaman aşımının kayıptan değil kısa bir gecikmeden geldiğini fark eder</translation></message>
+        <message><source>Quick repeats for small streams</source><translation>Küçük akışlarda hızlı yineleme</translation></message>
+        <message><source>Connections with little traffic, such as games and SSH, repeat a lost packet at a steady pace six times</source><translation>Oyun ve SSH gibi az trafikli bağlantılar kayıp paketi altı kez sabit aralıkla yineler</translation></message>
+        <message><source>Quick connection attempts</source><translation>Hızlı bağlantı denemeleri</translation></message>
+        <message><source>First attempts of a new connection that come one second apart before the wait doubles</source><translation>Yeni bağlantının, bekleme ikiye katlanmadan önce birer saniye arayla yaptığı denemeler</translation></message>
+        <message><source>Connection attempts</source><translation>Bağlantı denemesi sayısı</translation></message>
+        <message><source>How often a new connection is tried before the program gets an error</source><translation>Program hata almadan önce yeni bağlantının kaç kez denendiği</translation></message>
+        <message><source>Patience with a dead connection</source><translation>Kopan bağlantıya sabır</translation></message>
+        <message><source>How often data is repeated before an open connection is given up, about 15 minutes with 15</source><translation>Açık bağlantı bırakılmadan verinin kaç kez yinelendiği; 15 ile yaklaşık 15 dakika</translation></message>
+        <message><source>Longest wait between repeats</source><translation>Yinelemeler arası en uzun bekleme</translation></message>
+        <message><source>Limits how long TCP waits before the next attempt while the link is down</source><translation>Hat yokken TCP'nin bir sonraki denemeden önce ne kadar bekleyeceğini sınırlar</translation></message>
+        <message><source>Allowed reordering at start</source><translation>Başta izin verilen sıra karışması</translation></message>
+        <message><source>Packets that may arrive out of order before TCP assumes a loss</source><translation>TCP kayıp saymadan önce sırası karışabilecek paket sayısı</translation></message>
+        <message><source>Allowed reordering at most</source><translation>İzin verilen en çok sıra karışması</translation></message>
+        <message><source>How far TCP may raise the reordering limit by itself</source><translation>TCP'nin sıra karışması sınırını kendi başına ne kadar yükseltebileceği</translation></message>
+        <message><source>Memory of the lowest delay</source><translation>En düşük gecikmenin hatırlanması</translation></message>
+        <message><source>Seconds the lowest delay of a connection counts as its base value</source><translation>Bağlantının en düşük gecikmesinin temel değer sayıldığı saniye</translation></message>
+        <message><source>Allow window to shrink</source><translation>Pencerenin küçülmesine izin</translation></message>
+        <message><source>Takes back receive space already promised when memory runs short</source><translation>Bellek azalınca söz verilmiş alım alanını geri alır</translation></message>
+        <message><source>Forget old connection speed</source><translation>Eski bağlantı hızını unut</translation></message>
+        <message><source>Starts every connection fresh instead of using what the last one to that address learned</source><translation>Her bağlantıyı, aynı adrese giden öncekinin öğrendiklerini kullanmadan başlatır</translation></message>
+        <message><source>Forget the old speed limit</source><translation>Eski hız sınırını unut</translation></message>
+        <message><source>Does not carry the slow-start limit of an old connection over to a new one</source><translation>Eski bağlantının hızlı başlangıç sınırını yenisine taşımaz</translation></message>
+        <message><source>Reuse closed ports</source><translation>Kapanan portları yeniden kullan</translation></message>
+        <message><source>Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer</source><translation>Yeni giden bağlantının, kapanıştan sonra bekleyen portu almasına izin verir; 2 yalnızca bu bilgisayarın içinde</translation></message>
+        <message><source>Merge repeated packets</source><translation>Yinelenen paketleri birleştir</translation></message>
+        <message><source>Joins small packets when they have to be sent again</source><translation>Yeniden gönderilen küçük paketleri birleştirir</translation></message>
+        <message><source>Fast Open pause after trouble</source><translation>Fast Open sorun molası</translation></message>
+        <message><source>Seconds Fast Open stays off after a network seems to swallow its packets</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye</translation></message>
+        <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
+        <message><source>Tries again without ECN when a network drops the first packets</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener</translation></message>
+        <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
+        <message><source>Packet size path probing starts from</source><translation>Yol yoklamasının başladığı paket boyutu</translation></message>
+        <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
+        <message><source>Seconds until path probing tries a larger packet again</source><translation>Yol yoklamasının daha büyük paketi yeniden denemesine kadar geçen saniye</translation></message>
+        <message><source>Early socket lookup</source><translation>Erken soket bulma</translation></message>
+        <message><source>Finds the socket of an incoming packet before the route, which saves one lookup</source><translation>Gelen paketin soketini yönlendirmeden önce bulur, bir aramadan kazandırır</translation></message>
+        <message><source>Early socket lookup · TCP</source><translation>Erken soket bulma · TCP</translation></message>
+        <message><source>The early lookup for TCP only</source><translation>Erken aramanın yalnızca TCP kısmı</translation></message>
+        <message><source>Early socket lookup · UDP</source><translation>Erken soket bulma · UDP</translation></message>
+        <message><source>The early lookup for UDP only</source><translation>Erken aramanın yalnızca UDP kısmı</translation></message>
+        <message><source>CUBIC: careful start</source><translation>CUBIC: dikkatli başlangıç</translation></message>
+        <message><source>Leaves the fast start phase before the first loss when delay rises</source><translation>Gecikme artınca hızlı başlangıç aşamasını ilk kayıptan önce bırakır</translation></message>
+        <message><source>CUBIC: give way to others</source><translation>CUBIC: başkalarına yer ver</translation></message>
+        <message><source>A connection that loses packets again backs off further, so new ones get their share sooner</source><translation>Yeniden paket kaybeden bağlantı daha çok geri çekilir; yeniler payını daha erken alır</translation></message>
+        <message><source>CUBIC: at least classic speed</source><translation>CUBIC: en az klasik hız</translation></message>
+        <message><source>Never grows slower than classic TCP on short lines</source><translation>Kısa hatlarda klasik TCP'den yavaş büyümez</translation></message>
+        <message><source>Count bytes per connection</source><translation>Bağlantı başına bayt say</translation></message>
+        <message><source>Keeps packet and byte counters for every tracked connection</source><translation>İzlenen her bağlantı için paket ve bayt sayacı tutar</translation></message>
+        <message><source>Note connection times</source><translation>Bağlantı zamanlarını kaydet</translation></message>
+        <message><source>Stores when each tracked connection began and ended</source><translation>İzlenen her bağlantının başlangıç ve bitiş zamanını tutar</translation></message>
+        <message><source>Connection events</source><translation>Bağlantı olayları</translation></message>
+        <message><source>Reports new and closed connections to programs that listen; 2 only while one listens</source><translation>Açılan ve kapanan bağlantıları dinleyen programlara bildirir; 2 yalnızca dinleyen varken</translation></message>
+        <message><source>Check packets before tracking</source><translation>İzlemeden önce paketi doğrula</translation></message>
+        <message><source>Verifies the checksum so that damaged packets do not change a connection's state</source><translation>Bozuk paketler bağlantı durumunu değiştirmesin diye sağlama toplamını doğrular</translation></message>
+        <message><source>Quiet TCP connection timeout</source><translation>Sessiz TCP bağlantısı süresi</translation></message>
+        <message><source>Seconds a quiet open connection stays in the table</source><translation>Sessiz ama açık bağlantının tabloda kaldığı saniye</translation></message>
+        <message><source>UDP entry timeout</source><translation>UDP kaydı süresi</translation></message>
+        <message><source>Seconds a UDP exchange with one answer stays in the table</source><translation>Tek yanıtlı UDP görüşmesinin tabloda kaldığı saniye</translation></message>
+        <message><source>UDP stream timeout</source><translation>UDP akışı süresi</translation></message>
+        <message><source>Seconds a steady UDP stream such as a game or a call may pause before it is forgotten</source><translation>Oyun veya görüşme gibi sürekli UDP akışının unutulmadan ara verebileceği saniye</translation></message>
+        <message><source>Most tracked connections</source><translation>En çok izlenen bağlantı</translation></message>
+        <message><source>New connections are dropped when the table is full</source><translation>Tablo dolunca yeni bağlantılar düşer</translation></message>
+        <message><source>Missed beacons allowed</source><translation>İzin verilen kayıp işaret</translation></message>
+        <message><source>Access point signals that may be missed in a row before the link is checked</source><translation>Bağlantı denetlenmeden önce art arda kaçabilecek erişim noktası işareti</translation></message>
+        <message><source>Wait for the access point</source><translation>Erişim noktasını bekleme</translation></message>
+        <message><source>How long an answer to a link check may take</source><translation>Bağlantı denetimine yanıtın ne kadar sürebileceği</translation></message>
+        <message><source>Link checks before giving up</source><translation>Bırakmadan önceki denetim</translation></message>
+        <message><source>Unanswered checks before Wi-Fi disconnects and looks for another access point</source><translation>Wi-Fi kopup başka erişim noktası aramadan önceki yanıtsız denetim sayısı</translation></message>
+        <message><source>Realtek: no deep sleep (rtw88)</source><translation>Realtek: derin uyku yok (rtw88)</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 5 cards out of their deepest sleep</source><translation>Realtek Wi-Fi 5 kartlarını en derin uykudan uzak tutar</translation></message>
+        <message><source>Realtek: no low power (rtw89)</source><translation>Realtek: düşük güç yok (rtw89)</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar</translation></message>
+        <message><source>Intel: U-APSD power saving off</source><translation>Intel: U-APSD güç tasarrufu kapalı</translation></message>
+        <message><source>Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both</source><translation>U-APSD kullanamayacak bağlantı türleri: 1 erişim noktası, 2 doğrudan bağlantı, 3 ikisi</translation></message>
+        <message><source>Marvell: do not join packets</source><translation>Marvell: paket birleştirme yok</translation></message>
+        <message><source>Sends packets one by one on Marvell cards</source><translation>Marvell kartlarda paketleri tek tek gönderir</translation></message>
+        <message><source>Stuck task report</source><translation>Takılan görev bildirimi</translation></message>
+        <message><source>Seconds a task may wait without a sign before the kernel reports it</source><translation>Çekirdek bildirmeden önce bir görevin hiç ses vermeden bekleyebileceği saniye</translation></message>
+        <message><source>Stuck task check interval</source><translation>Takılan görev denetim aralığı</translation></message>
+        <message><source>How often all tasks are looked at; 0 uses the report time above</source><translation>Tüm görevlere ne sıklıkla bakılacağı; 0 yukarıdaki bildirim süresini kullanır</translation></message>
+        <message><source>Soft lockup watchdog</source><translation>Yazılım kilitlenme bekçisi</translation></message>
+        <message><source>Reports a CPU that ran kernel code for too long without a break</source><translation>Çekirdek kodunu çok uzun süre aralıksız çalıştıran işlemciyi bildirir</translation></message>
+        <message><source>Per-task wait accounting</source><translation>Görev başına bekleme kaydı</translation></message>
+        <message><source>Records how long each task waited for the disk, memory and CPU</source><translation>Her görevin disk, bellek ve işlemci için ne kadar beklediğini kaydeder</translation></message>
+        <message><source>BPF run time counters</source><translation>BPF çalışma süresi sayaçları</translation></message>
+        <message><source>Measures how long every BPF program runs</source><translation>Her BPF programının ne kadar çalıştığını ölçer</translation></message>
+        <message><source>Real-time period</source><translation>Gerçek zaman dönemi</translation></message>
+        <message><source>Length of the period in which real-time tasks may use their share</source><translation>Gerçek zamanlı görevlerin payını kullanabildiği dönemin uzunluğu</translation></message>
+        <message><source>RCU: first check</source><translation>RCU: ilk denetim</translation></message>
+        <message><source>Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round</source><translation>Çekirdeğin, bellek temizleme turu için boştaki işlemcilere ilk sormasından önceki zamanlayıcı vuruşu</translation></message>
+        <message><source>RCU: later checks</source><translation>RCU: sonraki denetimler</translation></message>
+        <message><source>Timer ticks between the later checks of the same round</source><translation>Aynı turun sonraki denetimleri arasındaki zamanlayıcı vuruşu</translation></message>
+        <message><source>RCU: wake waiters directly</source><translation>RCU: bekleyeni doğrudan uyandır</translation></message>
+        <message><source>The thread that ends a clean-up round wakes the waiting tasks itself</source><translation>Temizleme turunu bitiren iş parçacığı bekleyen görevleri kendisi uyandırır</translation></message>
+        <message><source>Long kernel jobs step aside</source><translation>Uzun çekirdek işleri kenara</translation></message>
+        <message><source>A kernel job that runs longer than this no longer holds up the other jobs of its CPU</source><translation>Bundan uzun süren çekirdek işi, aynı işlemcinin diğer işlerini artık bekletmez</translation></message>
+        <message><source>Priority of disk writeback</source><translation>Diske yazmanın önceliği</translation></message>
+        <message><source>Nice value of the threads that write cached data to disk</source><translation>Önbellekteki veriyi diske yazan iş parçacıklarının nice değeri</translation></message>
+        <message><source>Keep writeback in its cache group</source><translation>Yazmayı kendi önbellek grubunda tut</translation></message>
+        <message><source>Writeback threads may not leave the cores that share a cache with the writer</source><translation>Yazma iş parçacıkları, yazanla önbellek paylaşan çekirdeklerin dışına çıkamaz</translation></message>
+        <message><source>Real-time tasks: ask by interrupt</source><translation>Gerçek zaman: kesmeyle iste</translation></message>
+        <message><source>A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock</source><translation>Boş işlemci, bekleyen gerçek zamanlı görevi kilidi almak yerine dolu işlemciden kesmeyle ister</translation></message>
+        <message><source>Real-time tasks: borrow time</source><translation>Gerçek zaman: süre ödünç al</translation></message>
+        <message><source>A CPU may borrow unused real-time share from the others</source><translation>İşlemci, diğerlerinin kullanmadığı gerçek zaman payını ödünç alabilir</translation></message>
+        <message><source>Light sleep for waiting programs</source><translation>Bekleyen programlar için hafif uyku</translation></message>
+        <message><source>Lets programs that wait with UMWAIT use the deeper C0.2 state</source><translation>UMWAIT ile bekleyen programların daha derin C0.2 durumunu kullanmasına izin verir</translation></message>
+        <message><source>Longest light sleep</source><translation>En uzun hafif uyku</translation></message>
+        <message><source>Clock ticks a program may sleep with UMWAIT at once</source><translation>Bir programın UMWAIT ile tek seferde uyuyabileceği saat vuruşu</translation></message>
+        <message><source>Thrifty turbo</source><translation>Tutumlu turbo</translation></message>
+        <message><source>The CPU holds back turbo when it expects little gain</source><translation>İşlemci az kazanç beklediğinde turboyu kısar</translation></message>
+        <message><source>Prefer the light idle state</source><translation>Hafif boşta durumu yeğle</translation></message>
+        <message><source>The CPU chooses C1 instead of a deeper state when it is woken often</source><translation>İşlemci sık uyandırıldığında derin durum yerine C1'i seçer</translation></message>
+        <message><source>How long idle must last</source><translation>Boşta kalma eşiği</translation></message>
+        <message><source>Sleep must last this many times the wake-up time before a deep state is chosen</source><translation>Derin durum seçilmeden önce uykunun, uyanma süresinin kaç katı sürmesi gerektiği</translation></message>
+        <message><source>ondemand: load for full clock</source><translation>ondemand: tam hız için yük</translation></message>
+        <message><source>Load in percent at which the governor jumps to the highest clock</source><translation>Yöneticinin en yüksek hıza sıçradığı yük yüzdesi</translation></message>
+        <message><source>ondemand: look interval</source><translation>ondemand: bakma aralığı</translation></message>
+        <message><source>Microseconds between two looks at the load</source><translation>Yüke iki bakış arasındaki mikrosaniye</translation></message>
+        <message><source>ondemand: stay at full clock</source><translation>ondemand: tam hızda kal</translation></message>
+        <message><source>Looks that are skipped while the clock is at its highest</source><translation>En yüksek hızdayken atlanan bakış sayısı</translation></message>
+        <message><source>ondemand: disk waits count as load</source><translation>ondemand: disk bekleme yük sayılsın</translation></message>
+        <message><source>Time spent waiting for the disk raises the clock too</source><translation>Diski bekleyerek geçen süre de hızı yükseltir</translation></message>
+        <message><source>ondemand: lean to saving</source><translation>ondemand: tasarrufa yaslan</translation></message>
+        <message><source>Lowers every chosen clock by this many tenths of a percent</source><translation>Seçilen her hızı bu kadar binde düşürür</translation></message>
+        <message><source>conservative: load to speed up</source><translation>conservative: hızlanma yükü</translation></message>
+        <message><source>Load in percent above which the clock climbs one step</source><translation>Hızın bir basamak çıktığı yük yüzdesi</translation></message>
+        <message><source>conservative: load to slow down</source><translation>conservative: yavaşlama yükü</translation></message>
+        <message><source>Load in percent below which the clock drops one step</source><translation>Hızın bir basamak indiği yük yüzdesi</translation></message>
+        <message><source>conservative: size of a step</source><translation>conservative: basamak boyu</translation></message>
+        <message><source>How much of the highest clock one step is, in percent</source><translation>Bir basamağın en yüksek hızın yüzde kaçı olduğu</translation></message>
+        <message><source>Virtual machines: wait awake</source><translation>Sanal makineler: uyanık bekle</translation></message>
+        <message><source>Nanoseconds a CPU keeps looking for new work after a virtual machine goes idle</source><translation>Sanal makine boşa düşünce işlemcinin yeni iş için baktığı nanosaniye</translation></message>
+        <message><source>Virtual machines: first wait</source><translation>Sanal makineler: ilk bekleme</translation></message>
+        <message><source>Length of the first awake wait, which then grows</source><translation>Uzayarak devam eden uyanık beklemenin ilk süresi</translation></message>
+        <message><source>Virtual machines: shorten the wait</source><translation>Sanal makineler: beklemeyi kısalt</translation></message>
+        <message><source>Divides the awake wait by this number when it did not pay off</source><translation>Uyanık bekleme işe yaramayınca süreyi bu sayıya böler</translation></message>
+        <message><source>Inside a virtual machine: wait awake</source><translation>Sanal makine içinde: uyanık bekle</translation></message>
+        <message><source>Nanoseconds this virtual machine keeps looking for work before it gives the CPU back</source><translation>Bu sanal makinenin işlemciyi geri vermeden önce iş aradığı nanosaniye</translation></message>
+        <message><source>List tasks when memory runs out</source><translation>Bellek bitince görevleri listele</translation></message>
+        <message><source>Writes every task to the kernel log when a program is killed for memory</source><translation>Bellek için bir program kapatıldığında tüm görevleri çekirdek günlüğüne yazar</translation></message>
+        <message><source>Fine scale for file name cache</source><translation>Dosya adı önbelleği ince ölçeği</translation></message>
+        <message><source>The number the file name cache pressure is divided by; larger allows values below one percent</source><translation>Dosya adı önbelleği baskısının bölündüğü sayı; büyüğü yüzde birin altına inmeyi sağlar</translation></message>
+        <message><source>Extra huge pages on demand</source><translation>İstendikçe ek büyük sayfa</translation></message>
+        <message><source>2 MB pages programs may take beyond the reserved ones, returned after use</source><translation>Programların ayrılanların üstünde alıp sonra geri verebileceği 2 MB sayfalar</translation></message>
+        <message><source>Reserved 1 GB pages</source><translation>Ayrılmış 1 GB sayfalar</translation></message>
+        <message><source>Takes whole gigabytes out of normal use for programs that ask for 1 GB pages</source><translation>1 GB sayfa isteyen programlar için bütün gigabaytları normal kullanımdan ayırır</translation></message>
+        <message><source>Shrink huge page records</source><translation>Büyük sayfa kayıtlarını küçült</translation></message>
+        <message><source>Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB</source><translation>Ayrılmış büyük sayfaların kayıtlarının çoğunu bırakır, GB başına yaklaşık 16 MB</translation></message>
+        <message><source>Forget names of deleted files</source><translation>Silinen dosya adlarını unut</translation></message>
+        <message><source>Drops a file name from the cache as soon as the file is deleted</source><translation>Dosya silinince adını önbellekten hemen atar</translation></message>
+        <message><source>Pipe memory per user</source><translation>Kullanıcı başına boru belleği</translation></message>
+        <message><source>Pages one user's pipes may hold before new ones get a single page</source><translation>Bir kullanıcının borularının, yenileri tek sayfaya düşmeden önce tutabileceği sayfa</translation></message>
+        <message><source>Largest pipe</source><translation>En büyük boru</translation></message>
+        <message><source>Size a program may ask for when it connects two programs</source><translation>İki programı bağlayan borunun istenebilecek en büyük boyu</translation></message>
+        <message><source>Move cold pages to slow memory</source><translation>Soğuk sayfaları yavaş belleğe taşı</translation></message>
+        <message><source>Under pressure pages move to slower memory before anything is swapped out</source><translation>Bellek daralınca sayfalar takasa gitmeden önce yavaş belleğe taşınır</translation></message>
+        <message><source>Memory weights by bandwidth</source><translation>Bant genişliğine göre bellek payı</translation></message>
+        <message><source>Spreads pages over the memory nodes by their measured speed</source><translation>Sayfaları bellek düğümlerine ölçülen hızlarına göre dağıtır</translation></message>
+        <message><source>Shared memory in 16 KB pages</source><translation>Paylaşılan bellekte 16 KB sayfa</translation></message>
+        <message><source>Page size for memory programs share, such as window contents</source><translation>Pencere içeriği gibi programların paylaştığı bellek için sayfa boyu</translation></message>
+        <message><source>Shared memory in 32 KB pages</source><translation>Paylaşılan bellekte 32 KB sayfa</translation></message>
+        <message><source>Shared memory in 128 KB pages</source><translation>Paylaşılan bellekte 128 KB sayfa</translation></message>
+        <message><source>Shared memory in 256 KB pages</source><translation>Paylaşılan bellekte 256 KB sayfa</translation></message>
+        <message><source>Shared memory in 512 KB pages</source><translation>Paylaşılan bellekte 512 KB sayfa</translation></message>
+        <message><source>Shared memory in 1 MB pages</source><translation>Paylaşılan bellekte 1 MB sayfa</translation></message>
+        <message><source>KSM: owners per page</source><translation>KSM: sayfa başına ortak</translation></message>
+        <message><source>How many places may share one merged page</source><translation>Birleştirilmiş tek sayfayı kaç yerin paylaşabileceği</translation></message>
+        <message><source>KSM: merge across memory nodes</source><translation>KSM: düğümler arası birleştir</translation></message>
+        <message><source>Merges equal pages also when they sit on different memory nodes</source><translation>Eşit sayfaları farklı bellek düğümlerinde olsalar da birleştirir</translation></message>
+        <message><source>KSM: clean-up interval</source><translation>KSM: temizlik aralığı</translation></message>
+        <message><source>How often lists of merged pages are checked for leftovers</source><translation>Birleştirilmiş sayfa listelerinin artıklar için ne sıklıkla tarandığı</translation></message>
+        <message><source>KSM adviser: most CPU</source><translation>KSM danışmanı: en çok işlemci</translation></message>
+        <message><source>Percent of one CPU that merging may use while the adviser is on</source><translation>Danışman açıkken birleştirmenin kullanabileceği tek işlemci yüzdesi</translation></message>
+        <message><source>KSM adviser: time per scan</source><translation>KSM danışmanı: tarama süresi</translation></message>
+        <message><source>Seconds in which all candidate pages should be scanned once</source><translation>Tüm aday sayfaların bir kez taranması istenen saniye</translation></message>
+        <message><source>KSM adviser: fewest pages</source><translation>KSM danışmanı: en az sayfa</translation></message>
+        <message><source>Smallest number of pages the adviser scans per round</source><translation>Danışmanın tur başına taradığı en az sayfa</translation></message>
+        <message><source>KSM adviser: most pages</source><translation>KSM danışmanı: en çok sayfa</translation></message>
+        <message><source>Largest number of pages the adviser scans per round</source><translation>Danışmanın tur başına taradığı en çok sayfa</translation></message>
+        <message><source>Early reclaim: cold after</source><translation>Erken geri kazanım: soğuma süresi</translation></message>
+        <message><source>Microseconds memory must stay unused before early reclaim takes it</source><translation>Belleğin erken geri kazanılmadan önce kullanılmadan kalması gereken mikrosaniye</translation></message>
+        <message><source>Early reclaim: bytes per second</source><translation>Erken geri kazanım: saniyede bayt</translation></message>
+        <message><source>Most memory early reclaim may take back each second</source><translation>Erken geri kazanımın saniyede alabileceği en çok bellek</translation></message>
+        <message><source>Early reclaim: time per second</source><translation>Erken geri kazanım: saniyede süre</translation></message>
+        <message><source>Milliseconds of CPU time early reclaim may use each second</source><translation>Erken geri kazanımın saniyede kullanabileceği işlemci süresi, milisaniye</translation></message>
+        <message><source>Early reclaim: files only</source><translation>Erken geri kazanım: yalnızca dosya</translation></message>
+        <message><source>Leaves program memory alone and takes back only file cache</source><translation>Program belleğine dokunmaz, yalnızca dosya önbelleğini geri alır</translation></message>
+        <message><source>Early reclaim: start below</source><translation>Erken geri kazanım: başlama eşiği</translation></message>
+        <message><source>Free memory in tenths of a percent below which early reclaim starts</source><translation>Erken geri kazanımın başladığı boş bellek, binde olarak</translation></message>
+        <message><source>Sort memory by use</source><translation>Belleği kullanıma göre sırala</translation></message>
+        <message><source>Marks hot and cold memory ahead of time, so the right pages leave when memory runs short</source><translation>Sıcak ve soğuk belleği önceden işaretler; bellek daralınca doğru sayfalar çıkar</translation></message>
+        <message><source>Memory sorting: hot above</source><translation>Bellek sıralama: sıcak eşiği</translation></message>
+        <message><source>Access rate in tenths of a percent above which memory counts as hot</source><translation>Belleğin sıcak sayıldığı erişim sıklığı, binde olarak</translation></message>
+        <message><source>Memory sorting: cold after</source><translation>Bellek sıralama: soğuma süresi</translation></message>
+        <message><source>Microseconds without use after which memory counts as cold</source><translation>Belleğin soğuk sayılması için kullanılmadan geçen mikrosaniye</translation></message>
+        <message><source>Memory sorting: time per second</source><translation>Bellek sıralama: saniyede süre</translation></message>
+        <message><source>Milliseconds of CPU time sorting may use each second</source><translation>Sıralamanın saniyede kullanabileceği işlemci süresi, milisaniye</translation></message>
+        <message><source>zram: pages written at once</source><translation>zram: tek seferde yazılan sayfa</translation></message>
+        <message><source>Pages moved to the backing disk in parallel</source><translation>Arka diske aynı anda taşınan sayfa sayısı</translation></message>
+        <message><source>zram: limit writes to disk</source><translation>zram: diske yazmayı sınırla</translation></message>
+        <message><source>Writes to the backing disk stop when the budget in writeback_limit is used up</source><translation>writeback_limit içindeki bütçe bitince arka diske yazma durur</translation></message>
+        <message><source>Dirty limit per disk at once</source><translation>Disk başına anında kirli sınır</translation></message>
+        <message><source>Holds each disk to its own share of unwritten data, so a slow USB stick cannot fill memory</source><translation>Her diski yazılmamış verideki kendi payında tutar; yavaş bir USB bellek belleği dolduramaz</translation></message>
+        <message><source>Most dirty data per disk</source><translation>Disk başına en çok kirli veri</translation></message>
+        <message><source>Percent of the allowance for unwritten data one disk may use</source><translation>Yazılmamış veri payının, tek diskin kullanabileceği yüzdesi</translation></message>
+        <message><source>mq-deadline: join in front</source><translation>mq-deadline: öne ekle</translation></message>
+        <message><source>Checks whether a new request fits in front of a waiting one</source><translation>Yeni isteğin, bekleyen isteğin önüne eklenip eklenemeyeceğine bakar</translation></message>
+        <message><source>mq-deadline: patience of low priority</source><translation>mq-deadline: düşük önceliğin sabrı</translation></message>
+        <message><source>Milliseconds a low priority request waits before it goes ahead of high ones</source><translation>Düşük öncelikli isteğin, yükseklerin önüne geçmeden beklediği milisaniye</translation></message>
+        <message><source>BFQ: largest step back</source><translation>BFQ: en büyük geri adım</translation></message>
+        <message><source>KB the head may go back when BFQ picks the next request</source><translation>BFQ sonraki isteği seçerken kafanın geri gidebileceği KB</translation></message>
+        <message><source>BFQ: price of a step back</source><translation>BFQ: geri adımın bedeli</translation></message>
+        <message><source>How many times dearer a step back counts than a step forward</source><translation>Geri adımın ileri adımdan kaç kat pahalı sayıldığı</translation></message>
+        <message><source>BFQ: longest wait for reads</source><translation>BFQ: okumanın en uzun beklemesi</translation></message>
+        <message><source>Milliseconds until a waiting read goes first</source><translation>Bekleyen okumanın öne alınmasına kadar geçen milisaniye</translation></message>
+        <message><source>BFQ: longest wait for writes</source><translation>BFQ: yazmanın en uzun beklemesi</translation></message>
+        <message><source>Milliseconds until a waiting background write goes first</source><translation>Bekleyen arka plan yazmasının öne alınmasına kadar geçen milisaniye</translation></message>
+        <message><source>BFQ: longest turn</source><translation>BFQ: en uzun sıra</translation></message>
+        <message><source>Milliseconds one program may keep the disk to itself</source><translation>Bir programın diski tek başına tutabileceği milisaniye</translation></message>
+        <message><source>BFQ: data per turn</source><translation>BFQ: sıra başına veri</translation></message>
+        <message><source>Sectors one program may read or write per turn; 0 lets BFQ measure the disk</source><translation>Bir programın sıra başına aktarabileceği sektör; 0 ile BFQ diski kendi ölçer</translation></message>
+        <message><source>BFQ: strict shares</source><translation>BFQ: kesin paylar</translation></message>
+        <message><source>Always waits for the next request of the same program and sends one at a time</source><translation>Hep aynı programın sonraki isteğini bekler ve istekleri tek tek yollar</translation></message>
+        <message><source>Count direct commands too</source><translation>Doğrudan komutları da say</translation></message>
+        <message><source>Includes commands that programs send straight to the drive in the statistics</source><translation>Programların sürücüye doğrudan yolladığı komutları da istatistiğe katar</translation></message>
+        <message><source>SATA and SCSI queue depth</source><translation>SATA ve SCSI kuyruk derinliği</translation></message>
+        <message><source>Commands the drive may work on at the same time</source><translation>Sürücünün aynı anda işleyebileceği komut sayısı</translation></message>
+        <message><source>Queue recovery time</source><translation>Kuyruğun toparlanma süresi</translation></message>
+        <message><source>Milliseconds before the queue grows again after the drive said it was full</source><translation>Sürücü dolu dedikten sonra kuyruğun yeniden büyümesine kadar geçen milisaniye</translation></message>
+        <message><source>Wait for each repair step</source><translation>Her onarım adımında bekleme</translation></message>
+        <message><source>Seconds each recovery command may take when a drive stops answering</source><translation>Sürücü yanıt vermeyince her kurtarma komutunun sürebileceği saniye</translation></message>
+        <message><source>SATA priority commands</source><translation>SATA öncelikli komutlar</translation></message>
+        <message><source>Tells the drive which requests come from high priority programs</source><translation>Hangi isteklerin yüksek öncelikli programlardan geldiğini sürücüye söyler</translation></message>
+        <message><source>SATA deep sleep after</source><translation>SATA derin uykuya geçiş</translation></message>
+        <message><source>Milliseconds a drive must be idle before it may enter device sleep</source><translation>Sürücünün aygıt uykusuna girmeden önce boşta kalması gereken milisaniye</translation></message>
+        <message><source>NVMe light sleep after</source><translation>NVMe hafif uykuya geçiş</translation></message>
+        <message><source>Idle milliseconds before the drive enters its first sleep state</source><translation>Sürücünün ilk uyku durumuna girmeden önce boşta geçen milisaniye</translation></message>
+        <message><source>NVMe light sleep: wake-up limit</source><translation>NVMe hafif uyku: uyanma sınırı</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the first sleep state</source><translation>İlk uyku durumu için izin verilen en yavaş uyanma, mikrosaniye</translation></message>
+        <message><source>NVMe deep sleep after</source><translation>NVMe derin uykuya geçiş</translation></message>
+        <message><source>Idle milliseconds before the drive enters its deepest sleep state</source><translation>Sürücünün en derin uyku durumuna girmeden önce boşta geçen milisaniye</translation></message>
+        <message><source>NVMe deep sleep: wake-up limit</source><translation>NVMe derin uyku: uyanma sınırı</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the deepest sleep state</source><translation>En derin uyku durumu için izin verilen en yavaş uyanma, mikrosaniye</translation></message>
+        <message><source>NVMe polling queues</source><translation>NVMe yoklama kuyrukları</translation></message>
+        <message><source>Queues without interrupts for programs that ask for polling</source><translation>Yoklama isteyen programlar için kesmesiz kuyruklar</translation></message>
+        <message><source>NVMe queues for writes only</source><translation>Yalnızca yazma için NVMe kuyrukları</translation></message>
+        <message><source>Separates writes from reads, so a big copy does not hold reads up</source><translation>Yazmaları okumalardan ayırır; büyük kopyalama okumaları bekletmez</translation></message>
+        <message><source>NVMe scatter list from</source><translation>NVMe dağınık liste eşiği</translation></message>
+        <message><source>Request pieces of this average size and up are described by one entry instead of one per page</source><translation>Ortalama parça boyu bunu geçince istek, sayfa başına değil tek kayıtla tarif edilir</translation></message>
+        <message><source>NVMe path choice</source><translation>NVMe yol seçimi</translation></message>
+        <message><source>How requests spread over several paths to the same drive</source><translation>Aynı sürücüye giden birden çok yola isteklerin nasıl dağıldığı</translation></message>
+        <message><source>RAID 5/6 stripe cache</source><translation>RAID 5/6 şerit önbelleği</translation></message>
+        <message><source>Stripes kept in memory while writes are gathered; memory is this × 4 KB × disks</source><translation>Yazmalar toplanırken bellekte tutulan şerit; bellek bu sayı × 4 KB × disk kadardır</translation></message>
+        <message><source>RAID 5/6 worker threads</source><translation>RAID 5/6 iş parçacıkları</translation></message>
+        <message><source>Threads per CPU group that calculate parity</source><translation>Eşlik hesaplayan, işlemci grubu başına iş parçacığı</translation></message>
+        <message><source>RAID 5/6: full stripes first</source><translation>RAID 5/6: önce tam şeritler</translation></message>
+        <message><source>How often a full stripe may overtake one that needs reading first</source><translation>Tam şeridin, önce okuma isteyen şeridi kaç kez geçebileceği</translation></message>
+        <message><source>RAID 5/6: write without copying</source><translation>RAID 5/6: kopyalamadan yaz</translation></message>
+        <message><source>Writes full pages straight from the program's cache</source><translation>Tam sayfaları doğrudan önbellekten yazar</translation></message>
+        <message><source>RAID rebuild: least speed</source><translation>RAID onarımı: en az hız</translation></message>
+        <message><source>KB/s per disk a rebuild keeps even while programs use the array</source><translation>Programlar diziyi kullanırken bile onarımın koruduğu disk başına KB/s</translation></message>
+        <message><source>RAID rebuild: most speed</source><translation>RAID onarımı: en çok hız</translation></message>
+        <message><source>KB/s per disk a rebuild may reach while the array is idle</source><translation>Dizi boştayken onarımın ulaşabileceği disk başına KB/s</translation></message>
+        <message><source>Encryption: largest read</source><translation>Şifreleme: en büyük okuma</translation></message>
+        <message><source>Bytes above which an encrypted read is split over the CPUs; 0 means 128 KB</source><translation>Şifreli okumanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir</translation></message>
+        <message><source>Encryption: largest write</source><translation>Şifreleme: en büyük yazma</translation></message>
+        <message><source>Bytes above which an encrypted write is split over the CPUs; 0 means 128 KB</source><translation>Şifreli yazmanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir</translation></message>
+        <message><source>ext4: file records read ahead</source><translation>ext4: önden okunan dosya kaydı</translation></message>
+        <message><source>Blocks of file records read together with the one asked for</source><translation>İstenenle birlikte okunan dosya kaydı blokları</translation></message>
+        <message><source>ext4: small file limit</source><translation>ext4: küçük dosya sınırı</translation></message>
+        <message><source>Files below this many blocks are packed close together</source><translation>Bu kadar bloktan küçük dosyalar yan yana dizilir</translation></message>
+        <message><source>ext4: space set aside for small files</source><translation>ext4: küçük dosyalara ayrılan yer</translation></message>
+        <message><source>Blocks reserved per CPU for small files</source><translation>Küçük dosyalar için işlemci başına ayrılan blok</translation></message>
+        <message><source>ext4: longest search for space</source><translation>ext4: en uzun yer araması</translation></message>
+        <message><source>Free areas looked at before ext4 takes the best one</source><translation>ext4'ün en iyisini almadan önce baktığı boş alan</translation></message>
+        <message><source>ext4: shortest search for space</source><translation>ext4: en kısa yer araması</translation></message>
+        <message><source>Free areas ext4 looks at even after it found a fitting one</source><translation>ext4'ün uygun yer bulsa bile baktığı boş alan</translation></message>
+        <message><source>ext4: groups searched in order</source><translation>ext4: sırayla aranan grup</translation></message>
+        <message><source>Block groups tried one after another before ext4 jumps to the best one</source><translation>ext4 en iyisine atlamadan önce sırayla denenen blok grubu</translation></message>
+        <message><source>ext4: free space maps read ahead</source><translation>ext4: önden okunan boş alan haritası</translation></message>
+        <message><source>Block groups whose maps are read in advance while searching for space</source><translation>Yer ararken haritası önden okunan blok grubu</translation></message>
+        <message><source>ext4: fill gaps with zeros</source><translation>ext4: boşlukları sıfırla doldur</translation></message>
+        <message><source>Gaps up to this size are written as zeros instead of splitting the file's map</source><translation>Bu boya kadarki boşluklar, dosya haritası bölünmek yerine sıfırla doldurulur</translation></message>
+        <message><source>ext4: statistics write interval</source><translation>ext4: istatistik yazma aralığı</translation></message>
+        <message><source>Seconds between writes of the volume statistics</source><translation>Bölüm istatistiklerinin yazılması arasındaki saniye</translation></message>
+        <message><source>XFS: metadata write interval</source><translation>XFS: üst veri yazma aralığı</translation></message>
+        <message><source>Hundredths of a second between background writes of file records</source><translation>Dosya kayıtlarının arka planda yazılması arasındaki süre, saniyenin yüzde biri</translation></message>
+        <message><source>XFS: keep spare space</source><translation>XFS: yedek yeri tut</translation></message>
+        <message><source>Seconds space set aside behind growing files is kept</source><translation>Büyüyen dosyaların arkasına ayrılan yerin tutulduğu saniye</translation></message>
+        <message><source>btrfs: tidy half-empty areas</source><translation>btrfs: yarı boş alanları topla</translation></message>
+        <message><source>Percent of use below which a data area is moved together in the background</source><translation>Veri alanının arka planda toplandığı doluluk yüzdesi</translation></message>
+        <message><source>btrfs: tidy only when needed</source><translation>btrfs: gerekince topla</translation></message>
+        <message><source>btrfs picks the limit itself and tidies only when free space runs short</source><translation>btrfs sınırı kendi seçer ve yalnızca boş yer azalınca toplar</translation></message>
+        <message><source>btrfs: tidy on a schedule</source><translation>btrfs: düzenli topla</translation></message>
+        <message><source>Tidies during regular background work instead of when files are deleted</source><translation>Dosya silinirken değil, düzenli arka plan işinde toplar</translation></message>
+        <message><source>btrfs: which copy is read</source><translation>btrfs: hangi kopya okunur</translation></message>
+        <message><source>How reads spread over the disks of a mirrored volume</source><translation>Aynalı bölümde okumaların disklere nasıl dağıldığı</translation></message>
+        <message><source>btrfs: check speed limit</source><translation>btrfs: denetim hız sınırı</translation></message>
+        <message><source>Bytes per second a scrub may read from each disk</source><translation>Denetimin her diskten saniyede okuyabileceği bayt</translation></message>
+        <message><source>F2FS: memory for records</source><translation>F2FS: kayıtlar için bellek</translation></message>
+        <message><source>Share of memory F2FS may use for file and block records</source><translation>F2FS'nin dosya ve blok kayıtları için kullanabileceği bellek payı</translation></message>
+        <message><source>F2FS: unsaved block records</source><translation>F2FS: yazılmamış blok kaydı</translation></message>
+        <message><source>Percent of changed block records that starts a write</source><translation>Yazmayı başlatan değişmiş blok kaydı yüzdesi</translation></message>
+        <message><source>F2FS: small saves in place</source><translation>F2FS: küçük kayıt yerinde</translation></message>
+        <message><source>A save with at most this many blocks overwrites them where they are</source><translation>En çok bu kadar bloklu kayıt, blokların bulunduğu yere yazılır</translation></message>
+        <message><source>F2FS: search before cleaning</source><translation>F2FS: temizlik öncesi arama</translation></message>
+        <message><source>Areas compared before one is chosen to be cleaned</source><translation>Temizlenecek alan seçilmeden önce karşılaştırılan alan sayısı</translation></message>
+        <message><source>F2FS: idle after</source><translation>F2FS: boşta sayılma süresi</translation></message>
+        <message><source>Quiet seconds before F2FS starts housekeeping</source><translation>F2FS'nin bakıma başlamasından önceki sessiz saniye</translation></message>
+        <message><source>F2FS: rest when clean</source><translation>F2FS: temizken dinlenme</translation></message>
+        <message><source>Milliseconds the cleaner sleeps when there is nothing to clean</source><translation>Temizlenecek bir şey yokken temizleyicinin uyuduğu milisaniye</translation></message>
+        <message><source>F2FS: discards per round</source><translation>F2FS: tur başına discard</translation></message>
+        <message><source>Discard commands sent in one round</source><translation>Bir turda yollanan discard komutu</translation></message>
+        <message><source>F2FS: smallest discard</source><translation>F2FS: en küçük discard</translation></message>
+        <message><source>Free areas below this many 4 KB blocks are not reported to the drive</source><translation>Bu kadar 4 KB bloktan küçük boş alanlar sürücüye bildirilmez</translation></message>
+        <message><source>F2FS: discard only when quiet</source><translation>F2FS: yalnızca sakinken discard</translation></message>
+        <message><source>Holds discards back while programs read or write</source><translation>Programlar okurken veya yazarken discard'ı bekletir</translation></message>
+        <message><source>F2FS: shortest discard pause</source><translation>F2FS: en kısa discard arası</translation></message>
+        <message><source>Milliseconds between rounds while discards wait</source><translation>Bekleyen discard varken turlar arası milisaniye</translation></message>
+        <message><source>F2FS: pause while busy</source><translation>F2FS: yoğunken ara</translation></message>
+        <message><source>Milliseconds until the next try when the disk was busy</source><translation>Disk doluyken sonraki denemeye kadar geçen milisaniye</translation></message>
+        <message><source>F2FS: longest discard pause</source><translation>F2FS: en uzun discard arası</translation></message>
+        <message><source>Milliseconds between looks when nothing waits</source><translation>Bekleyen yokken bakışlar arası milisaniye</translation></message>
+        <message><source>F2FS: hurry when full</source><translation>F2FS: dolunca acele et</translation></message>
+        <message><source>Percent of use above which discards go out without waiting</source><translation>Discard'ın beklemeden yollandığı doluluk yüzdesi</translation></message>
+        <message><source>F2FS: discards at shutdown</source><translation>F2FS: kapanışta discard</translation></message>
+        <message><source>Seconds shutdown may wait for remaining discards</source><translation>Kapanışın kalan discard'lar için bekleyebileceği saniye</translation></message>
+        <message><source>F2FS: read-ahead for streams</source><translation>F2FS: ardışık dosyada önden okuma</translation></message>
+        <message><source>Read-ahead is multiplied by this for files a program reads from start to end</source><translation>Baştan sona okunacağı bildirilen dosyalarda önden okuma bu sayıyla çarpılır</translation></message>
+        <message><source>F2FS: metadata write limit</source><translation>F2FS: üst veri yazma eşiği</translation></message>
+        <message><source>Changed metadata pages that start a background write</source><translation>Arka planda yazmayı başlatan değişmiş üst veri sayfası</translation></message>
+        <message><source>FUSE: background requests</source><translation>FUSE: arka plan istekleri</translation></message>
+        <message><source>Requests a FUSE file system such as sshfs or ntfs-3g may have under way</source><translation>sshfs veya ntfs-3g gibi FUSE dosya sisteminin aynı anda yürütebileceği istek</translation></message>
+        <message><source>FUSE: slow down from</source><translation>FUSE: yavaşlama eşiği</translation></message>
+        <message><source>Background requests at which the kernel holds back new writes</source><translation>Çekirdeğin yeni yazmaları geri tuttuğu arka plan isteği sayısı</translation></message>
+        <message><source>FUSE: io_uring link</source><translation>FUSE: io_uring bağlantısı</translation></message>
+        <message><source>Lets FUSE programs that support it talk to the kernel over io_uring</source><translation>Destekleyen FUSE programlarının çekirdekle io_uring üzerinden konuşmasını sağlar</translation></message>
+        <message><source>SMB: folder list cache</source><translation>SMB: klasör listesi önbelleği</translation></message>
+        <message><source>Seconds a folder of a network share is kept in memory</source><translation>Ağ paylaşımındaki klasörün bellekte tutulduğu saniye</translation></message>
+        <message><source>SMB: cache open files</source><translation>SMB: açık dosyaları önbellekle</translation></message>
+        <message><source>Lets this computer keep files of a share in memory while nobody else changes them</source><translation>Başkası değiştirmedikçe paylaşımdaki dosyaları bellekte tutmayı sağlar</translation></message>
+        <message><source>NFS: data on the way</source><translation>NFS: yoldaki veri</translation></message>
+        <message><source>KB of writes that may be under way before NFS holds programs back</source><translation>NFS programları bekletmeden önce yolda olabilecek yazma, KB</translation></message>
+        <message><source>NFS 4: requests at once</source><translation>NFS 4: aynı anda istek</translation></message>
+        <message><source>Requests one NFS 4.1 connection may have under way</source><translation>Bir NFS 4.1 bağlantısının aynı anda yürütebileceği istek</translation></message>
+        <message><source>NFS 4: files kept locally</source><translation>NFS 4: yerelde tutulan dosya</translation></message>
+        <message><source>Files the server may leave in this computer's care</source><translation>Sunucunun bu bilgisayara bırakabileceği dosya sayısı</translation></message>
+        <message><source>NFS 3: requests at once</source><translation>NFS 3: aynı anda istek</translation></message>
+        <message><source>Requests one NFS connection may have under way at most</source><translation>Bir NFS bağlantısının en çok yürütebileceği istek</translation></message>
+        <message><source>USB 3 link sleep</source><translation>USB 3 bağlantı uykusu</translation></message>
+        <message><source>Which sleep states an idle USB 3 link may use</source><translation>Boştaki USB 3 bağlantısının kullanabileceği uyku durumları</translation></message>
+        <message><source>Mouse polling interval</source><translation>Fare yoklama aralığı</translation></message>
+        <message><source>How often the mouse is asked for movement; 0 follows the mouse, 1 is 1000 times a second</source><translation>Fareye hareketin ne sıklıkla sorulduğu; 0 farenin istediği, 1 saniyede 1000 kez</translation></message>
+        <message><source>Controller polling interval</source><translation>Oyun kolu yoklama aralığı</translation></message>
+        <message><source>How often USB game controllers are asked; 0 follows the controller</source><translation>USB oyun kollarına ne sıklıkla sorulduğu; 0 kolun istediği</translation></message>
+        <message><source>Keyboard polling interval</source><translation>Klavye yoklama aralığı</translation></message>
+        <message><source>How often USB keyboards are asked; 0 follows the keyboard</source><translation>USB klavyelere ne sıklıkla sorulduğu; 0 klavyenin istediği</translation></message>
+        <message><source>Memory for USB programs</source><translation>USB programları için bellek</translation></message>
+        <message><source>MB for programs that talk to USB devices directly, such as camera and radio software</source><translation>Kamera ve radyo yazılımı gibi USB aygıtıyla doğrudan konuşan programlar için MB</translation></message>
+        <message><source>USB disk settling time</source><translation>USB diskin hazırlanma süresi</translation></message>
+        <message><source>Seconds to wait after a USB disk is plugged in</source><translation>USB disk takıldıktan sonra beklenen saniye</translation></message>
+        <message><source>PCIe clock sleep</source><translation>PCIe saat uykusu</translation></message>
+        <message><source>Lets idle links switch their clock off</source><translation>Boştaki bağlantıların saatini kapatmasını sağlar</translation></message>
+        <message><source>Screen interrupt timeout</source><translation>Ekran kesmesi süresi</translation></message>
+        <message><source>Milliseconds the screen refresh interrupt stays on after its last use</source><translation>Ekran yenileme kesmesinin son kullanımdan sonra açık kaldığı milisaniye</translation></message>
+        <message><source>Look for screens every 10 s</source><translation>10 saniyede bir ekran ara</translation></message>
+        <message><source>Checks outputs that cannot report a plugged-in screen themselves</source><translation>Takılan ekranı kendisi bildiremeyen çıkışları yoklar</translation></message>
+        <message><source>Intel graphics: health check</source><translation>Intel grafik: sağlık denetimi</translation></message>
+        <message><source>Milliseconds between checks whether the GPU still answers</source><translation>GPU'nun yanıt verip vermediğine bakışlar arası milisaniye</translation></message>
+        <message><source>Intel graphics: time to give way</source><translation>Intel grafik: yol verme süresi</translation></message>
+        <message><source>Milliseconds a job has to make room for a more important one before it is reset</source><translation>İşin, daha önemlisine yer açması için sıfırlanmadan önceki milisaniye</translation></message>
+        <message><source>Intel graphics: turn length</source><translation>Intel grafik: sıra süresi</translation></message>
+        <message><source>Milliseconds each program gets on the GPU when several want it</source><translation>Birden çok program isterken her birinin GPU'da aldığı milisaniye</translation></message>
+        <message><source>Intel graphics: wait awake</source><translation>Intel grafik: uyanık bekle</translation></message>
+        <message><source>Nanoseconds the CPU watches for the GPU before it sleeps</source><translation>İşlemcinin uyumadan önce GPU'yu izlediği nanosaniye</translation></message>
+        <message><source>Intel graphics: below best efficiency</source><translation>Intel grafik: verimli hızın altı</translation></message>
+        <message><source>Lets the GPU clock drop below its most efficient point</source><translation>GPU hızının en verimli noktanın altına inmesine izin verir</translation></message>
+        <message><source>Intel graphics: boost clock</source><translation>Intel grafik: hızlandırma hızı</translation></message>
+        <message><source>Clock used when a program is waiting for a frame</source><translation>Bir program kare beklerken kullanılan hız</translation></message>
+        <message><source>Intel graphics (xe): turn length</source><translation>Intel grafik (xe): sıra süresi</translation></message>
+        <message><source>Microseconds each program gets on the GPU when several want it</source><translation>Birden çok program isterken her birinin GPU'da aldığı mikrosaniye</translation></message>
+        <message><source>Intel graphics (xe): time to give way</source><translation>Intel grafik (xe): yol verme süresi</translation></message>
+        <message><source>Microseconds a job has to make room before it is stopped</source><translation>İşin durdurulmadan önce yer açması için tanınan mikrosaniye</translation></message>
+        <message><source>Intel graphics card: full power-off</source><translation>Intel ekran kartı: tam kapanma</translation></message>
+        <message><source>The idle card is switched off fully when it uses less memory than this, in MB</source><translation>Boştaki kart bundan az bellek kullanıyorsa tümüyle kapatılır, MB</translation></message>
+        <message><source>AMD SmartShift: who gets the power</source><translation>AMD SmartShift: güç kime</translation></message>
+        <message><source>Shifts the shared power budget: positive to the graphics card, negative to the processor</source><translation>Ortak güç bütçesini kaydırır: artı ekran kartına, eksi işlemciye</translation></message>
+        <message><source>AMD graphics: memory move limit</source><translation>AMD grafik: bellek taşıma sınırı</translation></message>
+        <message><source>MB/s of buffers that may move into graphics memory at each submission; -1 picks 8</source><translation>Her gönderimde ekran belleğine taşınabilecek tampon, MB/s; -1, 8 seçer</translation></message>
+        <message><source>Battery reading kept for</source><translation>Pil okumasının saklanması</translation></message>
+        <message><source>Milliseconds a battery reading is reused before the firmware is asked again</source><translation>Pil okumasının, yazılıma yeniden sorulmadan kullanıldığı milisaniye</translation></message>
+        <message><source>AMD platform: sample interval</source><translation>AMD platform: örnekleme aralığı</translation></message>
+        <message><source>Milliseconds between looks at power and temperature for automatic power modes</source><translation>Otomatik güç kipleri için güç ve sıcaklığa bakışlar arası milisaniye</translation></message>
+        <message><source>AMD Smart PC: decision interval</source><translation>AMD Smart PC: karar aralığı</translation></message>
+        <message><source>Milliseconds between decisions of the Smart PC power policy</source><translation>Smart PC güç kuralının kararları arasındaki milisaniye</translation></message>
+        <message><source>AMD microphone: power off when idle</source><translation>AMD mikrofon: boştayken kapat</translation></message>
+        <message><source>Switches the audio helper chip off between recordings</source><translation>Kayıtlar arasında ses yardımcı yongasını kapatır</translation></message>
+        <message><source>TCP</source><translation>TCP</translation></message>
+        <message><source>Connection tracking</source><translation>Bağlantı izleme</translation></message>
+        <message><source>RAID and encryption</source><translation>RAID ve şifreleme</translation></message>
+        <message><source>Virtual machines</source><translation>Sanal makineler</translation></message>
+    </context>
+    <context>
+        <name>WeightGraph</name>
+        <message><source>Stability</source><translation>Kararlılık</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Good: less risk of errors, stalls or lost data.</source><translation>İyi: hata, takılma ya da veri kaybı riski azalır.</translation></message>
+        <message><source>Good: the drives answer sooner, do more or use less power.</source><translation>İyi: diskler daha çabuk yanıt verir, daha çok iş yapar ya da daha az güç çeker.</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+        <message><source>measured</source><translation>ölçüm</translation></message>
+        <message><source>estimate</source><translation>tahmin</translation></message>
+        <message><source>waiting</source><translation>bekleyen</translation></message>
+    </context>
+    <context>
+        <name>EffectWords</name>
+        <message><source>Latency</source><translation>Gecikme</translation></message>
+        <message><source>Throughput</source><translation>İş hacmi</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Memory</source><translation>Bellek</translation></message>
+        <message><source>Good: the computer answers sooner, with fewer long waits.</source><translation>İyi: bilgisayar daha çabuk yanıt verir, uzun beklemeler azalır.</translation></message>
+        <message><source>Good: more work is finished in the same time.</source><translation>İyi: aynı sürede daha çok iş biter.</translation></message>
+        <message><source>Good: less power is used, so less heat and a longer battery life.</source><translation>İyi: daha az güç harcanır, yani daha az ısı ve daha uzun pil ömrü.</translation></message>
+        <message><source>Good: less memory is used.</source><translation>İyi: daha az bellek kullanılır.</translation></message>
+        <message><source>slightly good</source><translation>biraz iyi</translation></message>
+        <message><source>good</source><translation>iyi</translation></message>
+        <message><source>very good</source><translation>çok iyi</translation></message>
+        <message><source>slightly bad</source><translation>biraz kötü</translation></message>
+        <message><source>bad</source><translation>kötü</translation></message>
+        <message><source>very bad</source><translation>çok kötü</translation></message>
+        <message><source>unclear</source><translation>belirsiz</translation></message>
+        <message><source>same</source><translation>aynı</translation></message>
+        <message><source>no measurable difference expected</source><translation>ölçülebilir bir fark beklenmiyor</translation></message>
+        <message><source>latency improves a little</source><translation>gecikme biraz iyileşir</translation></message>
+        <message><source>latency improves</source><translation>gecikme iyileşir</translation></message>
+        <message><source>latency improves a lot</source><translation>gecikme çok iyileşir</translation></message>
+        <message><source>throughput improves a little</source><translation>iş hacmi biraz artar</translation></message>
+        <message><source>throughput improves</source><translation>iş hacmi artar</translation></message>
+        <message><source>throughput improves a lot</source><translation>iş hacmi çok artar</translation></message>
+        <message><source>power use falls a little</source><translation>güç harcaması biraz azalır</translation></message>
+        <message><source>power use falls</source><translation>güç harcaması azalır</translation></message>
+        <message><source>power use falls a lot</source><translation>güç harcaması çok azalır</translation></message>
+        <message><source>memory use falls a little</source><translation>bellek kullanımı biraz azalır</translation></message>
+        <message><source>memory use falls</source><translation>bellek kullanımı azalır</translation></message>
+        <message><source>memory use falls a lot</source><translation>bellek kullanımı çok azalır</translation></message>
+        <message><source>latency gets a little worse</source><translation>gecikme biraz kötüleşir</translation></message>
+        <message><source>latency gets worse</source><translation>gecikme kötüleşir</translation></message>
+        <message><source>latency gets much worse</source><translation>gecikme çok kötüleşir</translation></message>
+        <message><source>throughput drops a little</source><translation>iş hacmi biraz düşer</translation></message>
+        <message><source>throughput drops</source><translation>iş hacmi düşer</translation></message>
+        <message><source>throughput drops a lot</source><translation>iş hacmi çok düşer</translation></message>
+        <message><source>power use rises a little</source><translation>güç harcaması biraz artar</translation></message>
+        <message><source>power use rises</source><translation>güç harcaması artar</translation></message>
+        <message><source>power use rises a lot</source><translation>güç harcaması çok artar</translation></message>
+        <message><source>memory use rises a little</source><translation>bellek kullanımı biraz artar</translation></message>
+        <message><source>memory use rises</source><translation>bellek kullanımı artar</translation></message>
+        <message><source>memory use rises a lot</source><translation>bellek kullanımı çok artar</translation></message>
+        <message><source>Close to stock</source><translation>Stoka yakın</translation></message>
+        <message><source>%1 %2</source><translation>%1 %2</translation></message>
+    </context>
+    <context>
+        <name>knobs</name>
+        <message><source>Measured as a group</source><translation>Grup olarak ölçüldü</translation></message>
+        <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
+    </context>
+    <context>
+        <name>knobs::ChangeRow</name>
+        <message><source>%1 to %2</source><translation>%1, yeni değer %2</translation></message>
+    </context>
+    <context>
+        <name>knobs::Heads</name>
+        <message><source>Effects were not measured on this computer.</source><translation>Etkiler bu bilgisayarda ölçülmedi.</translation></message>
+        <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Take</source><translation>Al</translation></message>
+        <message><source>Now → proposed</source><translation>Şimdi → önerilen</translation></message>
+        <message><source>Now → then</source><translation>Şimdi → sonra</translation></message>
+        <message><source>Why</source><translation>Neden</translation></message>
+        <message><source>What it does</source><translation>Ne yapar</translation></message>
+        <message><source>Based on</source><translation>Dayanağı</translation></message>
+        <message><source>Option</source><translation>Seçenek</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Add</source><translation>Ekle</translation></message>
+        <message><source>Time</source><translation>Saat</translation></message>
+        <message><source>What happened</source><translation>Ne oldu</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Game</source><translation>Oyun</translation></message>
+        <message><source>Frame time shorter by</source><translation>Kare süresi kısalması</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş karelerde kısalma</translation></message>
+        <message><source>Steadier by</source><translation>Düzgünlük artışı</translation></message>
+    </context>
+    <context>
+        <name>knobs::Row</name>
+        <message><source>Take the waiting change back</source><translation>Bekleyen değişiklikten vazgeç</translation></message>
+        <message><source>Put the stock value in the editor</source><translation>Stok değeri kutuya yaz</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
+        <message><source>Stock: %1
+Now: %2</source><translation>Stok: %1
+Şimdi: %2</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+    </context>
+    <context>
+        <name>optimizestudio::Page</name>
+        <message><source>Nobody has described the stock value of this computer: the estimates count from the kernel's default.</source><translation>Bu bilgisayarın stok değeri tanımlanmamış: tahminler çekirdeğin varsayılanından sayılır.</translation></message>
+        <message><source>not in the bar: %1</source><translation>çubukta yok: %1</translation></message>
+        <message><source>Measured settings: %1</source><translation>Ölçülmüş ayarlar: %1</translation></message>
+        <message><source>Source</source><translation>Kaynak</translation></message>
+        <message><source>Effect on the weights</source><translation>Ağırlıklara etkisi</translation></message>
+        <message><source>Weights of “%1”: nothing is known to add up.</source><translation>“%1” ağırlıkları: toplanacak bilinen bir etki yok.</translation></message>
+        <message><source>Weights of “%1”: the change makes hardly a difference (%2).</source><translation>“%1” ağırlıkları: değişiklik neredeyse hiç fark etmiyor (%2).</translation></message>
+        <message><source>Weights of “%1”: hardly a difference to stock (%2).</source><translation>“%1” ağırlıkları: stoktan neredeyse farksız (%2).</translation></message>
+        <message><source>Weights of “%1”: the change is for the better (%2).</source><translation>“%1” ağırlıkları: değişiklik iyi yönde (%2).</translation></message>
+        <message><source>Weights of “%1”: better than stock (%2).</source><translation>“%1” ağırlıkları: stoktan daha iyi (%2).</translation></message>
+        <message><source>Weights of “%1”: the change is for the worse (%2).</source><translation>“%1” ağırlıkları: değişiklik kötü yönde (%2).</translation></message>
+        <message><source>Weights of “%1”: worse than stock (%2).</source><translation>“%1” ağırlıkları: stoktan daha kötü (%2).</translation></message>
+        <message><source>Not every bar could be counted.</source><translation>Her çubuk hesaba katılamadı.</translation></message>
+        <message><source>Load share %1, heat share %2 and CPU→GPU budget %3 are no effects of a setting: they decide how measurements count.</source><translation>Yük payı %1, ısı payı %2 ve CPU→GPU bütçesi %3 bir ayarın etkisi değildir: ölçümlerin nasıl sayılacağını belirler.</translation></message>
+        <message numerus="yes"><source>%n waiting change(s) together</source><translation><numerusform>Bekleyen %n değişiklik birlikte</numerusform></translation></message>
+        <message><source>Strongest estimates: %1.</source><translation>En güçlü tahminler: %1.</translation></message>
+        <message><source>≈ both ways</source><translation>≈ iki yönlü</translation></message>
+        <message><source>Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting.</source><translation>Tahminler toplanmaz. Her taralı çubuk, ayarının adıyla en güçlü tek etkidir.</translation></message>
+        <message><source>Effect unknown: %1</source><translation>Etkisi bilinmiyor: %1</translation></message>
+        <message><source>Nothing was measured on this computer yet. Press to calibrate.</source><translation>Bu bilgisayarda henüz ölçüm yok. Kalibre etmek için bas.</translation></message>
+        <message><source>The bar compares the running settings with the stock ones, the white line shows where the waiting changes lead. It is the calibration's model of your computer, not FPS and not percent.</source><translation>Çubuk çalışan ayarları stok ayarlarla karşılaştırır, beyaz çizgi bekleyen değişikliklerin nereye götürdüğünü gösterir. Bu, kalibrasyonun bilgisayarın için kurduğu modeldir; FPS ya da yüzde değildir.</translation></message>
+        <message><source>Undo last change</source><translation>Son değişikliği geri al</translation></message>
+        <message><source>Back to stock</source><translation>Stoka dön</translation></message>
+        <message><source>Everything Centurion changed</source><translation>Centurion'un değiştirdiği her şey</translation></message>
+        <message><source>Write every setting as it was at boot…</source><translation>Her ayarı açılıştaki haline getir…</translation></message>
+        <message><source>Writes back the value every changed setting had before Centurion touched it.</source><translation>Değişen her ayarın Centurion dokunmadan önceki değerini geri yazar.</translation></message>
+        <message><source>The ways back to the values this computer started with.</source><translation>Bu bilgisayarın açıldığı değerlere dönmenin yolları.</translation></message>
+        <message><source>Settings</source><translation>Ayarlar</translation></message>
+        <message><source>Autotune</source><translation>Otomatik ayar</translation></message>
+        <message><source>Presets</source><translation>Ön ayarlar</translation></message>
+        <message><source>History</source><translation>Geçmiş</translation></message>
+        <message><source>Essential</source><translation>Önemli</translation></message>
+        <message><source>Changed</source><translation>Değişen</translation></message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>Essential: the settings most people need, and those that matter on this computer.
+Changed: waiting and away from stock, in every group.
+All: everything this computer offers.</source><translation>Önemli: çoğu kişiye gereken ve bu bilgisayarda fark yaratan ayarlar.
+Değişen: bütün gruplarda bekleyenler ve stoktan farklı olanlar.
+Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
+        <message><source>Details</source><translation>Ayrıntılar</translation></message>
+        <message><source>Find a preset</source><translation>Ön ayar ara</translation></message>
+        <message><source>Find a setting in the history</source><translation>Geçmişte ayar ara</translation></message>
+        <message><source>Find a setting or a problem</source><translation>Ayar ya da sorun ara</translation></message>
+        <message><source>just now</source><translation>az önce</translation></message>
+        <message><source>%1 min ago</source><translation>%1 dk önce</translation></message>
+        <message><source>%1 h ago</source><translation>%1 saat önce</translation></message>
+        <message numerus="yes"><source>Trying: %n new setting(s)</source><translation><numerusform>Deneniyor: %n yeni ayar</numerusform></translation></message>
+        <message><source>Trying new settings</source><translation>Yeni ayarlar deneniyor</translation></message>
+        <message><source>Keep them if everything runs well. Are sound, picture and mouse smooth?</source><translation>Her şey yolundaysa tut. Ses, görüntü ve fare akıcı mı?</translation></message>
+        <message><source>The helper is not installed</source><translation>Yardımcı program kurulu değil</translation></message>
+        <message><source>Expected at %1. Run install.sh or the ebuild.</source><translation>Beklenen yer: %1. install.sh ya da ebuild'i çalıştır.</translation></message>
+        <message><source>The saved originals cannot be read</source><translation>Kaydedilen özgün değerler okunamıyor</translation></message>
+        <message><source>Do not assume that the system runs with its original values.</source><translation>Sistemin özgün değerleriyle çalıştığını varsayma.</translation></message>
+        <message><source>Game mode</source><translation>Oyun modu</translation></message>
+        <message><source>Game mode: %1</source><translation>Oyun modu: %1</translation></message>
+        <message><source>Taken back when the game closes</source><translation>Oyun kapanınca geri alınır</translation></message>
+        <message><source>Everything is at its stock value</source><translation>Her şey stok değerinde</translation></message>
+        <message><source>Centurion changes no setting</source><translation>Centurion hiçbir ayarı değiştirmiyor</translation></message>
+        <message numerus="yes"><source>%n setting(s) changed by hand</source><translation><numerusform>%n ayar elle değiştirildi</numerusform></translation></message>
+        <message><source>%1, changed by hand</source><translation>%1, elle değiştirilmiş</translation></message>
+        <message><source>%1 is active</source><translation>%1 etkin</translation></message>
+        <message numerus="yes"><source>%n setting(s) away from stock</source><translation><numerusform>%n ayar stoktan farklı</numerusform></translation></message>
+        <message><source>, all in place</source><translation>, hepsi yerinde</translation></message>
+        <message><source>by hand</source><translation>elle</translation></message>
+        <message><source>by Autotune</source><translation>Otomatik ayar ile</translation></message>
+        <message><source>by a scene</source><translation>bir sahne ile</translation></message>
+        <message><source>by game mode</source><translation>oyun modu ile</translation></message>
+        <message><source>at boot</source><translation>açılışta</translation></message>
+        <message><source>by the guard</source><translation>koruma tarafından</translation></message>
+        <message numerus="yes"><source>Another program changed %n setting(s) afterwards</source><translation><numerusform>Başka bir program sonradan %n ayarı değiştirdi</numerusform></translation></message>
+        <message><source>Show</source><translation>Göster</translation></message>
+        <message><source>Apply again</source><translation>Yeniden uygula</translation></message>
+        <message numerus="yes"><source>%n conflict(s)</source><translation><numerusform>%n çakışma</numerusform></translation></message>
+        <message><source>Running or enabled: %1</source><translation>Çalışan ya da açık: %1</translation></message>
+        <message numerus="yes"><source>%n setting(s) changed</source><translation><numerusform>%n ayar değişti</numerusform></translation></message>
+        <message><source>Nothing was changed since this boot.</source><translation>Bu açılıştan beri bir şey değiştirilmedi.</translation></message>
+        <message numerus="yes"><source>Takes back: %1 (%n setting(s)). This can be undone as well.</source><translation><numerusform>Geri alınacak: %1 (%n ayar). Bu da geri alınabilir.</numerusform></translation></message>
+        <message><source>Decided by “%1”</source><translation>“%1” belirliyor</translation></message>
+        <message><source>The stock value of this setting is not known.</source><translation>Bu ayarın stok değeri bilinmiyor.</translation></message>
+        <message><source>Writing…</source><translation>Yazılıyor…</translation></message>
+        <message><source>The helper is not installed.</source><translation>Yardımcı program kurulu değil.</translation></message>
+        <message><source>A calibration is running. Its measurements need the settings as they are.</source><translation>Kalibrasyon sürüyor. Ölçümler için ayarların olduğu gibi kalması gerekiyor.</translation></message>
+        <message><source>Risky settings can be tried when the game is closed.</source><translation>Riskli ayarlar oyun kapanınca denenebilir.</translation></message>
+        <message><source>The settings changed meanwhile. Look again, then apply.</source><translation>Bu arada ayarlar değişti. Yeniden bak, sonra uygula.</translation></message>
+        <message><source>“%1” belongs to a drive that could not be identified. Nothing was written.</source><translation>“%1” tanınamayan bir diske ait. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>Apply</source><translation>Uygula</translation></message>
+        <message><source>“%1” is in place already.</source><translation>“%1” zaten yerinde.</translation></message>
+        <message><source>Apply preset</source><translation>Ön ayarı uygula</translation></message>
+        <message><source>“%1” changes settings that can make the computer unstable: %2.</source><translation>“%1” bilgisayarı kararsız yapabilecek ayarları değiştiriyor: %2.</translation></message>
+        <message><source>The kernel or another program put a different value there.</source><translation>Çekirdek ya da başka bir program oraya farklı bir değer koydu.</translation></message>
+        <message><source>Nothing changed: %1</source><translation>Hiçbir şey değişmedi: %1</translation></message>
+        <message><source>the helper gave no reason</source><translation>yardımcı program neden bildirmedi</translation></message>
+        <message><source>Nothing changed: the kernel did not accept “%1”.</source><translation>Hiçbir şey değişmedi: çekirdek “%1” ayarını kabul etmedi.</translation></message>
+        <message><source>Not every old value could be written back. Use “Back to stock”.</source><translation>Eski değerlerin hepsi geri yazılamadı. “Stoka dön”ü kullan.</translation></message>
+        <message><source>Applying failed and not every old value could be written back. Check the values, then use “Back to stock”.</source><translation>Uygulama başarısız oldu ve eski değerlerin hepsi geri yazılamadı. Değerlere bak, sonra “Stoka dön”ü kullan.</translation></message>
+        <message numerus="yes"><source>%n setting(s) written, </source><translation><numerusform>%n ayar yazıldı, </numerusform></translation></message>
+        <message numerus="yes"><source>%n not accepted by the kernel</source><translation><numerusform>%n ayarı çekirdek kabul etmedi</numerusform></translation></message>
+        <message numerus="yes"><source>Undone: %n setting(s) as before.</source><translation><numerusform>Geri alındı: %n ayar eskisi gibi.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) written, all read back.</source><translation><numerusform>%n ayar yazıldı, hepsi okunup doğrulandı.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) written.</source><translation><numerusform>%n ayar yazıldı.</numerusform></translation></message>
+        <message><source>No answer came: the old values are back.</source><translation>Yanıt gelmedi: eski değerler geri geldi.</translation></message>
+        <message><source>Keep</source><translation>Tut</translation></message>
+        <message><source>Take back</source><translation>Geri al</translation></message>
+        <message><source>The time was over: the old values are back.</source><translation>Süre dolmuştu: eski değerler geri geldi.</translation></message>
+        <message><source>Taking it back failed: %1</source><translation>Geri alınamadı: %1</translation></message>
+        <message numerus="yes"><source>Kept: %n setting(s).</source><translation><numerusform>%n ayar kalıcı oldu.</numerusform></translation></message>
+        <message><source>The old values are back.</source><translation>Eski değerler geri geldi.</translation></message>
+        <message><source>Those values are back already.</source><translation>O değerler zaten yerinde.</translation></message>
+        <message numerus="yes"><source>Apply %n change(s)</source><translation><numerusform>%n değişikliği uygula</numerusform></translation></message>
+        <message><source>Take back now</source><translation>Şimdi geri al</translation></message>
+        <message><source>Keep these settings · %1</source><translation>Bu ayarları tut · %1</translation></message>
+        <message><source>Taking back…</source><translation>Geri alınıyor…</translation></message>
+        <message numerus="yes"><source>Without an answer the old values are written back in %n second(s)</source><translation><numerusform>Yanıt vermezsen eski değerler %n saniye sonra geri yazılır</numerusform></translation></message>
+        <message><source>The old values are being written back</source><translation>Eski değerler geri yazılıyor</translation></message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Save as preset…</source><translation>Ön ayar olarak kaydet…</translation></message>
+        <message><source>Also at boot…</source><translation>Açılışta da…</translation></message>
+        <message><source>No waiting changes</source><translation>Bekleyen değişiklik yok</translation></message>
+        <message numerus="yes"><source>%n change(s) waited here last time</source><translation><numerusform>Geçen sefer burada %n değişiklik bekliyordu</numerusform></translation></message>
+        <message><source>Bring back</source><translation>Geri getir</translation></message>
+        <message><source>Change a value: it waits here. Nothing is written before you press Apply.</source><translation>Bir değeri değiştir, burada bekler. Sen Uygula'ya basmadan hiçbir şey yazılmaz.</translation></message>
+        <message><source>Forecast: %1</source><translation>Tahmin: %1</translation></message>
+        <message><source>None of these values was measured on this computer</source><translation>Bu değerlerin hiçbiri bu bilgisayarda ölçülmedi</translation></message>
+        <message><source>tried for 20 seconds first</source><translation>önce 20 saniye denenir</translation></message>
+        <message><source>%1/%2 measured</source><translation>%1/%2 ölçülü</translation></message>
+        <message><source>Risky settings are among them: they are tried for 20 seconds first.</source><translation>Aralarında riskli ayarlar var: önce 20 saniye denenir.</translation></message>
+        <message><source>Working out what this does…</source><translation>Ne değişeceği hesaplanıyor…</translation></message>
+        <message><source>Written at once, and easy to undo.</source><translation>Hemen yazılır, geri alması kolaydır.</translation></message>
+        <message><source>Save to the preset</source><translation>Ön ayara kaydet</translation></message>
+        <message><source>These options are read once, when the system starts. Copy the line into your boot loader.</source><translation>Bu seçenekler yalnız sistem açılırken okunur. Satırı önyükleyicine kopyala.</translation></message>
+        <message><source>No preset is chosen for games</source><translation>Oyunlar için ön ayar seçilmedi</translation></message>
+        <message><source>Choose one</source><translation>Birini seç</translation></message>
+        <message><source>The launch boost is saved in “%1”</source><translation>Başlatma ayarları “%1” içinde saklanıyor</translation></message>
+        <message><source>Edit in Settings</source><translation>Ayarlar'da düzenle</translation></message>
+        <message><source>Working it out…</source><translation>Hesaplanıyor…</translation></message>
+        <message><source>Work out a proposal</source><translation>Öneri hesapla</translation></message>
+        <message><source>This only reads. Nothing is written.</source><translation>Bu yalnız okur. Hiçbir şey yazılmaz.</translation></message>
+        <message><source>Nothing to change</source><translation>Değişecek bir şey yok</translation></message>
+        <message><source>Tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Önce 20 saniye denenir. Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>This computer already runs with the proposal.</source><translation>Bilgisayar zaten önerilen ayarlarla çalışıyor.</translation></message>
+        <message><source>Save the current state…</source><translation>Şu anki durumu kaydet…</translation></message>
+        <message><source>Already in place</source><translation>Zaten yerinde</translation></message>
+        <message numerus="yes"><source>%n risky setting(s): tried for 20 seconds first</source><translation><numerusform>%n riskli ayar: önce 20 saniye denenir</numerusform></translation></message>
+        <message><source>Afterwards the system is exactly this preset: other changes go back to stock.</source><translation>Sonunda sistem tam olarak bu ön ayar olur: diğer değişiklikler stoka döner.</translation></message>
+        <message><source>These records stay on this computer.</source><translation>Bu kayıtlar bu bilgisayarda kalır.</translation></message>
+        <message numerus="yes"><source>%n change(s) already wait in Settings. Replace them?</source><translation><numerusform>Ayarlar'da zaten %n değişiklik bekliyor. Yerlerine bunlar mı gelsin?</numerusform></translation></message>
+        <message><source>Replace</source><translation>Değiştir</translation></message>
+        <message numerus="yes"><source>%n of these settings are on the pages of System tools and were left out.</source><translation><numerusform>Bu ayarların %n tanesi Sistem araçları sayfalarında, onlar alınmadı.</numerusform></translation></message>
+        <message><source>Everything is at its stock value: there is nothing to save.</source><translation>Her şey stok değerinde: kaydedilecek bir şey yok.</translation></message>
+        <message><source>Save as preset</source><translation>Ön ayar olarak kaydet</translation></message>
+        <message><source>Name (letters, digits, space, _ - .):</source><translation>Ad (harf, rakam, boşluk, _ - .):</translation></message>
+        <message><source>This name cannot be used for a preset.</source><translation>Bu ad ön ayar için kullanılamaz.</translation></message>
+        <message><source>“%1” exists already. Overwrite it?</source><translation>“%1” zaten var. Üzerine yazılsın mı?</translation></message>
+        <message><source>Overwrite</source><translation>Üzerine yaz</translation></message>
+        <message><source>Could not save: %1</source><translation>Kaydedilemedi: %1</translation></message>
+        <message numerus="yes"><source>“%1” saved with %n setting(s).</source><translation><numerusform>“%1” %n ayarla kaydedildi.</numerusform></translation></message>
+        <message><source>not measured</source><translation>ölçülmedi</translation></message>
+        <message><source>not worked out</source><translation>hesaplanamadı</translation></message>
+        <message><source>working out…</source><translation>hesaplanıyor…</translation></message>
+        <message><source>How fast the cores run and how deeply they sleep. More speed costs heat, noise and battery life.</source><translation>Çekirdeklerin ne kadar hızlı çalıştığı ve ne kadar derin uyuduğu. Daha çok hız ısı, gürültü ve pil ömrüne mal olur.</translation></message>
+        <message><source>When memory is given up, compressed or written to disk. Most short freezes under load start here.</source><translation>Belleğin ne zaman bırakılacağı, sıkıştırılacağı ya da diske yazılacağı. Yük altındaki kısa donmaların çoğu burada başlar.</translation></message>
+        <message><source>Which program runs next, on which core and for how long. This decides how quickly the computer answers while it is busy.</source><translation>Sırada hangi programın, hangi çekirdekte ve ne kadar çalışacağı. Bilgisayar meşgulken ne kadar çabuk yanıt vereceğini belirler.</translation></message>
+        <message><source>How requests to the drives are ordered and bundled. NVMe drives need little help, slow drives need more.</source><translation>Disk isteklerinin nasıl sıralanıp birleştirildiği. NVMe diskler az, yavaş diskler çok yardım ister.</translation></message>
+        <message><source>How packets are queued and sent. Matters for ping and Wi-Fi, hardly for download speed.</source><translation>Paketlerin nasıl sıraya konup gönderildiği. Ping ve Wi-Fi için önemlidir, indirme hızını pek etkilemez.</translation></message>
+        <message><source>How PCIe, USB, sound and graphics devices save power. Too much saving causes crackling and slow wake-ups.</source><translation>PCIe, USB, ses ve grafik aygıtlarının nasıl güç tasarrufu yaptığı. Fazla tasarruf cızırtıya ve yavaş uyanmaya yol açar.</translation></message>
+        <message><source>Which devices may sleep while they are idle.</source><translation>Boştayken hangi aygıtların uyuyabileceği.</translation></message>
+        <message><source>How often the kernel looks for hardware errors. Useful while an undervolt is being tested.</source><translation>Çekirdeğin donanım hatalarına ne sıklıkla baktığı. Voltaj düşürme denenirken işe yarar.</translation></message>
+        <message><source>Keep Wi-Fi and Bluetooth power management off</source><translation>Wi-Fi ve Bluetooth güç yönetimi kapalı kalsın</translation></message>
+        <message><source>applied at once, before every preset and scene</source><translation>hemen uygulanır, her ön ayar ve sahneden önce gelir</translation></message>
+        <message><source>Game Launch</source><translation>Oyun başlatma</translation></message>
+        <message><source>Boot Options</source><translation>Açılış seçenekleri</translation></message>
+        <message><source>Waiting for Apply</source><translation>Uygulanmayı bekleyenler</translation></message>
+        <message><source>Changed by another program afterwards</source><translation>Sonradan başka bir programın değiştirdikleri</translation></message>
+        <message><source>Away from stock</source><translation>Stoktan farklı olanlar</translation></message>
+        <message><source>Nothing was found. You can also type a problem, such as “stutter”, “battery” or “sound”.</source><translation>Bir şey bulunamadı. “Takılma”, “pil” ya da “ses” gibi bir sorun da yazabilirsin.</translation></message>
+        <message><source>Every setting of this page is at its stock value, and nothing is waiting.</source><translation>Bu sayfadaki her ayar stok değerinde, bekleyen bir şey de yok.</translation></message>
+        <message numerus="yes"><source>%n more changed setting(s) on the pages of System tools.</source><translation><numerusform>Sistem araçları sayfalarında %n değişen ayar daha var.</numerusform></translation></message>
+        <message numerus="yes"><source>%n more setting(s) for experts in %1.</source><translation><numerusform>%1 içinde %n uzman ayarı daha var.</numerusform></translation></message>
+        <message><source>Show all</source><translation>Tümünü göster</translation></message>
+        <message numerus="yes"><source>%n more setting(s) do not exist on this kernel or hardware.</source><translation><numerusform>%n ayar daha bu çekirdekte ya da donanımda yok.</numerusform></translation></message>
+        <message><source>Also offered by this kernel, unknown to Centurion and shown only: %1</source><translation>Bu çekirdeğin sunduğu ama Centurion'un tanımadığı, yalnız gösterilenler: %1</translation></message>
+        <message><source>Conflicts</source><translation>Çakışmalar</translation></message>
+        <message><source>Limits set by the firmware</source><translation>Aygıt yazılımının koyduğu sınırlar</translation></message>
+        <message><source>Swap, in the order of use</source><translation>Takas alanları, kullanım sırasıyla</translation></message>
+        <message><source>Press a setting to see what it does, what was measured here and where its value comes from.</source><translation>Ne yaptığını, burada ne ölçüldüğünü ve değerinin nereden geldiğini görmek için bir ayara bas.</translation></message>
+        <message><source>More</source><translation>Devamı</translation></message>
+        <message><source>The last write failed: %1</source><translation>Son yazma başarısız: %1</translation></message>
+        <message><source>“%1” decides over this setting while it waits.</source><translation>“%1” beklerken bu ayarı o belirler.</translation></message>
+        <message><source>Can cost stability, heat or idle power. It is tried for 20 seconds first.</source><translation>Kararlılığa, ısıya ya da boştaki güce mal olabilir. Önce 20 saniye denenir.</translation></message>
+        <message><source>On this computer</source><translation>Bu bilgisayarda</translation></message>
+        <message numerus="yes"><source>Measured against stock · %n run(s) · Linux %1</source><translation><numerusform>Stoka göre ölçüldü · %n koşu · Linux %1</numerusform></translation></message>
+        <message><source>Measured only together with: %1</source><translation>Yalnız bununla birlikte ölçüldü: %1</translation></message>
+        <message><source>This value was not measured.</source><translation>Bu değer ölçülmedi.</translation></message>
+        <message><source>Not measured.</source><translation>Ölçülmedi.</translation></message>
+        <message><source>Nothing was measured on this computer yet.</source><translation>Bu bilgisayarda henüz ölçüm yok.</translation></message>
+        <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
+        <message><source>Measured values · press to use one</source><translation>Ölçülen değerler · seçmek için bas</translation></message>
+        <message><source>(stock)</source><translation>(stok)</translation></message>
+        <message><source>Where the value comes from</source><translation>Değer nereden geliyor</translation></message>
+        <message><source>Not present on this kernel or hardware.</source><translation>Bu çekirdekte ya da donanımda yok.</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
+        <message><source>readable by root only</source><translation>yalnız root okuyabilir</translation></message>
+        <message><source>Written at boot</source><translation>Açılışta yazılan</translation></message>
+        <message><source>Waiting</source><translation>Bekleyen</translation></message>
+        <message><source>Written to</source><translation>Yazılan yer</translation></message>
+        <message><source>Copy the path</source><translation>Yolu kopyala</translation></message>
+        <message numerus="yes"><source>%n file(s)</source><translation><numerusform>%n dosya</numerusform></translation></message>
+        <message><source>The drive behind this setting could not be identified, so it is not written.</source><translation>Bu ayarın diski tanınamadı, bu yüzden yazılmaz.</translation></message>
+        <message><source>The drive is known for this boot only. A preset asks again after a restart.</source><translation>Disk yalnız bu açılış için tanınıyor. Yeniden başlatınca ön ayar tekrar sorar.</translation></message>
+        <message><source>Bound to this very drive, also after a restart.</source><translation>Yeniden başlatsan da tam bu diske bağlı kalır.</translation></message>
+        <message><source>At its stock value</source><translation>Stok değerinde</translation></message>
+        <message><source>Saved in “%1”. The next game start uses it.</source><translation>“%1” içine kaydedildi. Bir sonraki oyun başlangıcı bunu kullanır.</translation></message>
+        <message><source>Gaming</source><translation>Oyun</translation></message>
+        <message><source>steady frames, quick input</source><translation>düzgün kareler, çabuk girdi</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>quick and cool every day</source><translation>her gün çevik ve serin</translation></message>
+        <message><source>Throughput</source><translation>İş hacmi</translation></message>
+        <message><source>compiling, encoding, computing</source><translation>derleme, kodlama, hesaplama</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>long battery life, little heat</source><translation>uzun pil ömrü, az ısı</translation></message>
+        <message><source>What should get better?</source><translation>Ne iyileşsin?</translation></message>
+        <message><source>What the proposal rests on</source><translation>Öneri neye dayanıyor</translation></message>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
+        <message><source>measured on this computer</source><translation>bu bilgisayarda ölçüldü</translation></message>
+        <message><source>Game measurements</source><translation>Oyun ölçümleri</translation></message>
+        <message><source>frame times of your games</source><translation>oyunlarının kare süreleri</translation></message>
+        <message><source>How it is worked out</source><translation>Nasıl hesaplansın</translation></message>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Depth of the search</source><translation>Arama derinliği</translation></message>
+        <message><source>A benchmark is not a game. With this comparison every other start of a game skips the game preset, so your own games show whether the preset helps. Autotune then trusts the settings more that also helped here.</source><translation>Kıyaslama programı oyun değildir. Bu karşılaştırma açıkken bir oyunun her ikinci başlangıcı oyun ön ayarını atlar; ön ayarın işe yarayıp yaramadığını kendi oyunların gösterir. Otomatik ayar da burada işe yarayan ayarlara daha çok güvenir.</translation></message>
+        <message><source>Read recorded frame times…</source><translation>Kaydedilen kare sürelerini oku…</translation></message>
+        <message><source>Work out again</source><translation>Yeniden hesapla</translation></message>
+        <message><source>not measured yet</source><translation>henüz ölçülmedi</translation></message>
+        <message numerus="yes"><source>%n session(s)</source><translation><numerusform>%n oturum</numerusform></translation></message>
+        <message numerus="yes"><source>%n run(s)</source><translation><numerusform>%n koşu</numerusform></translation></message>
+        <message numerus="yes"><source>%n game(s) compared</source><translation><numerusform>%n oyun karşılaştırıldı</numerusform></translation></message>
+        <message><source>no game compared yet</source><translation>henüz oyun karşılaştırılmadı</translation></message>
+        <message><source>The best of the values measured on this computer for this goal.</source><translation>Bu bilgisayarda ölçülen değerler arasında bu amaca en uygunu.</translation></message>
+        <message><source>Working out a proposal for %1…</source><translation>%1 için öneri hesaplanıyor…</translation></message>
+        <message><source>No proposal for %1 yet</source><translation>%1 için henüz öneri yok</translation></message>
+        <message><source>The measurements of this computer and the rules for its hardware are weighed. This takes from a second to a few minutes.</source><translation>Bu bilgisayarın ölçümleri ve donanımının kuralları tartılıyor. Bir saniye ile birkaç dakika arası sürer.</translation></message>
+        <message><source>%1: nothing to change</source><translation>%1: değişecek bir şey yok</translation></message>
+        <message numerus="yes"><source>%n change(s) proposed for %1</source><translation><numerusform>%1 için %n değişiklik öneriliyor</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) are right already.</source><translation><numerusform>%n ayar zaten doğru.</numerusform></translation></message>
+        <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına dayanıyor.</translation></message>
+        <message><source>worked out %1</source><translation>hesaplandı: %1</translation></message>
+        <message><source>You can go on working meanwhile.</source><translation>Bu sırada çalışmaya devam edebilirsin.</translation></message>
+        <message><source>Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. You see each one with its reason and decide. Nothing is written before you press Apply, and the result is tried for 20 seconds first.</source><translation>Otomatik ayar işlemcine, belleğine, disklerine ve kalibrasyonun ölçtüklerine bakar, sonra yalnız bu amaç için değiştirmeye değer ayarları önerir. Her birini nedeniyle görür, kararı sen verirsin. Sen Uygula'ya basmadan hiçbir şey yazılmaz, sonuç da önce 20 saniye denenir.</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+        <message><source>stock</source><translation>stok</translation></message>
+        <message><source>Not part of this proposal, so it goes back.</source><translation>Bu öneride yok, o yüzden eskiye döner.</translation></message>
+        <message><source>Measured</source><translation>Ölçüm</translation></message>
+        <message><source>Rule</source><translation>Kural</translation></message>
+        <message><source>Going back to stock</source><translation>Stoka dönüyor</translation></message>
+        <message><source>Every setting of this proposal is in place already.</source><translation>Bu önerideki her ayar zaten yerinde.</translation></message>
+        <message><source>In place already</source><translation>Zaten yerinde</translation></message>
+        <message><source>Not possible here, and why</source><translation>Burada olmayanlar ve nedeni</translation></message>
+        <message><source>What will happen</source><translation>Ne olacak</translation></message>
+        <message><source>1. The proposal is worked out. This only reads.
+2. You look at the changes and switch off what you do not want.
+3. Apply writes them for 20 seconds. Without your answer the old values come back.</source><translation>1. Öneri hesaplanır. Bu yalnız okur.
+2. Değişikliklere bakar, istemediğini kapatırsın.
+3. Uygula onları 20 saniyeliğine yazar. Yanıt vermezsen eski değerler geri gelir.</translation></message>
+        <message><source>Would you like another balance?</source><translation>Başka bir denge ister misin?</translation></message>
+        <message numerus="yes"><source>%n different</source><translation><numerusform>%n farklı</numerusform></translation></message>
+        <message><source>memory</source><translation>bellek</translation></message>
+        <message><source>The proposal</source><translation>Öneri</translation></message>
+        <message><source>More performance</source><translation>Daha çok performans</translation></message>
+        <message><source>Less memory</source><translation>Daha az bellek</translation></message>
+        <message><source>Cooler and quieter</source><translation>Daha serin ve sessiz</translation></message>
+        <message><source>No other balance was worked out. A deeper search finds them.</source><translation>Başka denge hesaplanmadı. Daha derin bir arama bulur.</translation></message>
+        <message><source>Nothing was measured on this computer, so everything here rests on rules.</source><translation>Bu bilgisayarda ölçüm yok, buradaki her şey kurallara dayanıyor.</translation></message>
+        <message><source>There is little data for: %1.</source><translation>Az veri olan: %1.</translation></message>
+        <message><source>%1 and %2</source><translation>%1 ve %2</translation></message>
+        <message numerus="yes"><source>One more session could put measurements in the place of %n rule(s).</source><translation><numerusform>Bir oturum daha ölçülürse %n kuralın yerini ölçüm alabilir.</numerusform></translation></message>
+        <message><source>Results</source><translation>Sonuçlar</translation></message>
+        <message><source>No game was compared yet. It takes at least two starts without and one with the preset, and their recorded frame times.</source><translation>Henüz oyun karşılaştırılmadı. Ön ayarsız en az iki, ön ayarlı bir başlangıç ve kaydedilmiş kare süreleri gerekir.</translation></message>
+        <message><source>%1 starts without, %2 with the preset. Shorter frame times are better.</source><translation>Ön ayarsız %1, ön ayarlı %2 başlangıç. Kısa kare süresi daha iyidir.</translation></message>
+        <message><source>Frame time shorter by</source><translation>Kare süresi şu kadar kısaldı</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş yüzde bir şu kadar kısaldı</translation></message>
+        <message><source>Steadier by</source><translation>Şu kadar düzgünleşti</translation></message>
+        <message><source>Against now</source><translation>Şimdiye göre</translation></message>
+        <message><source>Against stock</source><translation>Stoka göre</translation></message>
+        <message numerus="yes"><source>%n setting(s)</source><translation><numerusform>%n ayar</numerusform></translation></message>
+        <message><source>active</source><translation>etkin</translation></message>
+        <message><source>Mine</source><translation>Benimkiler</translation></message>
+        <message><source>Ready-made</source><translation>Hazır olanlar</translation></message>
+        <message><source>Waiting for approval</source><translation>Onay bekliyor</translation></message>
+        <message><source>No preset</source><translation>Ön ayar yok</translation></message>
+        <message><source>No preset has this name.</source><translation>Bu adda ön ayar yok.</translation></message>
+        <message numerus="yes"><source>%n setting(s) differ from now</source><translation><numerusform>%n ayar şimdikinden farklı</numerusform></translation></message>
+        <message><source>This is how the computer runs now</source><translation>Bilgisayar şimdi zaten böyle çalışıyor</translation></message>
+        <message><source>Not in this preset, so back to stock</source><translation>Bu ön ayarda yok, stoka döner</translation></message>
+        <message numerus="yes"><source>%n more setting(s) of this preset have the stock value.</source><translation><numerusform>Bu ön ayarın %n ayarı daha stok değerinde.</numerusform></translation></message>
+        <message numerus="yes"><source>%n more setting(s) already have the value of this preset.</source><translation><numerusform>%n ayar daha zaten bu ön ayarın değerinde.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) of this preset are decided by another one in it.</source><translation><numerusform>Bu ön ayarın %n ayarını yine içindeki başka bir ayar belirliyor.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) of this preset do not exist on this computer.</source><translation><numerusform>Bu ön ayarın %n ayarı bu bilgisayarda yok.</numerusform></translation></message>
+        <message><source>Not finished</source><translation>Bitmedi</translation></message>
+        <message><source>The last measurement (%1) did not finish.</source><translation>Son ölçüm (%1) bitmedi.</translation></message>
+        <message><source>Proven</source><translation>Kanıtlandı</translation></message>
+        <message><source>Better than stock for %1, measured %2.</source><translation>%1 için stoktan iyi, ölçüm: %2.</translation></message>
+        <message><source>Made it worse</source><translation>Kötüleştirdi</translation></message>
+        <message><source>Worse than stock for %1, measured %2.</source><translation>%1 için stoktan kötü, ölçüm: %2.</translation></message>
+        <message><source>No difference found</source><translation>Fark bulunamadı</translation></message>
+        <message><source>Measured %1 for %2: no difference from stock that can be relied on.</source><translation>Ölçüm: %1, amaç: %2. Stoktan güvenilir bir farkı yok.</translation></message>
+        <message><source>Not measured yet</source><translation>Henüz ölçülmedi</translation></message>
+        <message><source>Four rounds of stock and preset in turn show whether it helps.</source><translation>Stok ve ön ayar sırayla dört tur ölçülünce işe yarayıp yaramadığı görülür.</translation></message>
+        <message><source>Where it is used</source><translation>Nerede kullanılıyor</translation></message>
+        <message><source>Written at every boot</source><translation>Her açılışta yazılır</translation></message>
+        <message><source>Stored for the start of the system. Asks for the administrator password.</source><translation>Sistemin açılışı için saklanır. Yönetici parolasını sorar.</translation></message>
+        <message><source>When a game starts</source><translation>Oyun başlayınca</translation></message>
+        <message><source>Applied when the first game starts, and taken back when the last one closes.</source><translation>İlk oyun başlayınca uygulanır, sonuncusu kapanınca geri alınır.</translation></message>
+        <message><source>No scene uses it.</source><translation>Hiçbir sahne kullanmıyor.</translation></message>
+        <message><source>Open</source><translation>Aç</translation></message>
+        <message><source>Does it help?</source><translation>İşe yarıyor mu?</translation></message>
+        <message><source>Measure…</source><translation>Ölç…</translation></message>
+        <message><source>Measure again…</source><translation>Yeniden ölç…</translation></message>
+        <message><source>Only an approved preset can be measured.</source><translation>Yalnız onaylı ön ayar ölçülebilir.</translation></message>
+        <message><source>Approval</source><translation>Onay</translation></message>
+        <message><source>Approved: it can be applied without the PIN, by scenes and by game mode.</source><translation>Onaylı: PIN istemeden, sahneler ve oyun modu tarafından uygulanabilir.</translation></message>
+        <message><source>Not approved yet. Scenes and game mode apply approved presets only.</source><translation>Henüz onaylı değil. Sahneler ve oyun modu yalnız onaylı ön ayarları uygular.</translation></message>
+        <message><source>Changed since it was approved.</source><translation>Onaylandıktan sonra değişti.</translation></message>
+        <message><source>Approve…</source><translation>Onayla…</translation></message>
+        <message><source>“%1” is approved.</source><translation>“%1” onaylandı.</translation></message>
+        <message><source>Check the approvals again</source><translation>Onayları yeniden denetle</translation></message>
+        <message><source>Copy…</source><translation>Kopyala…</translation></message>
+        <message><source>Delete</source><translation>Sil</translation></message>
+        <message><source>Ready-made presets cannot be deleted.</source><translation>Hazır ön ayarlar silinemez.</translation></message>
+        <message><source>Copy preset</source><translation>Ön ayarı kopyala</translation></message>
+        <message><source>This name is taken or cannot be used.</source><translation>Bu ad kullanılıyor ya da uygun değil.</translation></message>
+        <message><source>“%1” was made. It needs approval before it can be applied.</source><translation>“%1” oluşturuldu. Uygulanabilmesi için onay gerekiyor.</translation></message>
+        <message><source>“%1” is then written early at every start of the system.</source><translation>Böylece “%1” sistemin her açılışında erkenden yazılır.</translation></message>
+        <message><source>It takes the place of “%1”.</source><translation>“%1” yerine geçer.</translation></message>
+        <message><source>unnamed</source><translation>adsız</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer, sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>Not stored: %1</source><translation>Saklanmadı: %1</translation></message>
+        <message><source>Stored without %1: the safety check refused them.</source><translation>Şunlar olmadan saklandı: %1. Güvenlik denetimi onları reddetti.</translation></message>
+        <message><source>“%1” is written at every boot.</source><translation>“%1” her açılışta yazılacak.</translation></message>
+        <message><source>Nothing is written at boot any more.</source><translation>Artık açılışta hiçbir şey yazılmıyor.</translation></message>
+        <message><source>Everything</source><translation>Hepsi</translation></message>
+        <message><source>You</source><translation>Sen</translation></message>
+        <message><source>Scenes</source><translation>Sahneler</translation></message>
+        <message><source>Boot</source><translation>Açılış</translation></message>
+        <message><source>Taken back by itself</source><translation>Kendiliğinden geri alınan</translation></message>
+        <message><source>Who changed it?</source><translation>Kim değiştirdi?</translation></message>
+        <message><source>Trial taken back</source><translation>Deneme geri alındı</translation></message>
+        <message><source>Trial ran out</source><translation>Denemenin süresi doldu</translation></message>
+        <message><source>“%1” compared with stock</source><translation>“%1” stokla karşılaştırıldı</translation></message>
+        <message><source>The guard took values back</source><translation>Koruma değerleri geri aldı</translation></message>
+        <message><source>Undone</source><translation>Geri alındı</translation></message>
+        <message><source>Written as at boot</source><translation>Açılıştaki haline getirildi</translation></message>
+        <message><source>Everything back to stock</source><translation>Her şey stoka döndü</translation></message>
+        <message><source>“%1” written at boot</source><translation>“%1” açılışta yazıldı</translation></message>
+        <message><source>Game mode ended</source><translation>Oyun modu bitti</translation></message>
+        <message><source>Game mode started</source><translation>Oyun modu başladı</translation></message>
+        <message><source>Game mode started with “%1”</source><translation>Oyun modu “%1” ile başladı</translation></message>
+        <message><source>A scene took the settings back</source><translation>Bir sahne ayarları geri aldı</translation></message>
+        <message><source>A scene applied “%1”</source><translation>Bir sahne “%1” uyguladı</translation></message>
+        <message><source>Autotune applied</source><translation>Otomatik ayar uygulandı</translation></message>
+        <message><source>Changed by hand</source><translation>Elle değiştirildi</translation></message>
+        <message><source>“%1” applied</source><translation>“%1” uygulandı</translation></message>
+        <message><source>Taken back</source><translation>Geri alındı</translation></message>
+        <message><source>No answer</source><translation>Onay gelmedi</translation></message>
+        <message><source>Taken back automatically</source><translation>Otomatik geri alındı</translation></message>
+        <message><source>Measured for %1</source><translation>%1 için ölçüldü</translation></message>
+        <message><source>Rounds measured</source><translation>Ölçülen tur</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>Nobody confirmed the new values within the time of the trial, so the old ones were written back.</source><translation>Deneme süresi içinde yeni değerler onaylanmadı, bu yüzden eskileri geri yazıldı.</translation></message>
+        <message><source>Stock and the preset ran in turn. Afterwards the settings were put back as they were.</source><translation>Stok ve ön ayar sırayla çalıştırıldı. Ardından ayarlar eski haline getirildi.</translation></message>
+        <message numerus="yes"><source>%n not accepted</source><translation><numerusform>%n kabul edilmedi</numerusform></translation></message>
+        <message><source>Done</source><translation>Tamam</translation></message>
+        <message><source>Tried</source><translation>Denendi</translation></message>
+        <message><source>Incomplete</source><translation>Eksik</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>Yesterday</source><translation>Dün</translation></message>
+        <message><source>nothing changed</source><translation>hiçbir şey değişmedi</translation></message>
+        <message numerus="yes"><source>%n setting(s): %1</source><translation><numerusform>%n ayar: %1</numerusform></translation></message>
+        <message><source>Nothing was changed yet. Every change of these settings is noted here, whoever makes it.</source><translation>Henüz bir şey değiştirilmedi. Bu ayarlardaki her değişiklik, kim yaparsa yapsın, buraya yazılır.</translation></message>
+        <message><source>Nothing here for this choice.</source><translation>Bu seçim için kayıt yok.</translation></message>
+        <message><source>The new values were tried and not kept, so the old ones were written back.</source><translation>Yeni değerler denendi ama tutulmadı, eskileri geri yazıldı.</translation></message>
+        <message><source>Every program had to wait too long after the change, so the values were taken back.</source><translation>Değişiklikten sonra bütün programlar çok uzun bekledi, bu yüzden değerler geri alındı.</translation></message>
+        <message><source>Not accepted by the kernel: %1</source><translation>Çekirdeğin kabul etmedikleri: %1</translation></message>
+        <message><source>What changed</source><translation>Ne değişti</translation></message>
+        <message numerus="yes"><source>and %n more</source><translation><numerusform>ve %n tane daha</numerusform></translation></message>
+        <message><source>Autotune remembers that this had to be taken back and is more careful with these settings.</source><translation>Otomatik ayar bunun geri alındığını hatırlar ve bu ayarlarda daha dikkatli olur.</translation></message>
+        <message><source>Press an entry to see what it changed.</source><translation>Neyi değiştirdiğini görmek için bir kayda bas.</translation></message>
+        <message><source>Technical details</source><translation>Teknik ayrıntılar</translation></message>
+        <message><source>Transaction journal…</source><translation>İşlem günlüğü…</translation></message>
+        <message><source>Sources and conflicts…</source><translation>Kaynaklar ve çakışmalar…</translation></message>
+        <message><source>Compare two saved states…</source><translation>Kayıtlı iki durumu karşılaştır…</translation></message>
+        <message><source>Go back to before this</source><translation>Bunun öncesine dön</translation></message>
+        <message><source>Open the old values</source><translation>Eski değerleri aç</translation></message>
+        <message><source>The values from before are put into Settings. Nothing is written before you press Apply there.</source><translation>Önceki değerler Ayarlar'a konur. Orada Uygula'ya basmadan hiçbir şey yazılmaz.</translation></message>
+        <message><source>This computer offers none of these settings.</source><translation>Bu bilgisayar bu ayarların hiçbirini sunmuyor.</translation></message>
+        <message><source>Everything in this preset is the stock value.</source><translation>Bu ön ayardaki her şey stok değerinde.</translation></message>
+        <message><source>Every value of this preset is in place.</source><translation>Bu ön ayarın bütün değerleri yerinde.</translation></message>
+        <message numerus="yes"><source>%n go(es) back to stock.</source><translation><numerusform>%n tanesi stoka dönüyor.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) found on the tuning pages of System tools.</source><translation><numerusform>Sistem araçlarının ayar sayfalarında %n ayar bulundu.</numerusform></translation></message>
+        <message><source>Allowed</source><translation>İzin verilen</translation></message>
+        <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
+        <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
+        <message><source>Find a setting in the proposal</source><translation>Öneride ayar ara</translation></message>
+        <message><source>Copied. Add it to the command line of your boot loader and restart.</source><translation>Kopyalandı. Önyükleyicinin komut satırına ekle ve yeniden başlat.</translation></message>
+        <message><source>Copy the line</source><translation>Satırı kopyala</translation></message>
+        <message><source>Nothing to add</source><translation>Eklenecek bir şey yok</translation></message>
+        <message><source>What do you want to set?</source><translation>Neyi ayarlamak istiyorsun?</translation></message>
+        <message><source>When a game or the system starts</source><translation>Oyun veya sistem başlarken</translation></message>
+        <message><source>Search</source><translation>Arama</translation></message>
+        <message numerus="yes"><source>%n setting(s) found</source><translation><numerusform>%n ayar bulundu</numerusform></translation></message>
+        <message><source>Every group is searched, by name and by problem: try “stutter”, “battery” or “sound”.</source><translation>Bütün gruplarda ada ve soruna göre aranır: “takılma”, “pil” ya da “ses” yazmayı dene.</translation></message>
+        <message numerus="yes"><source>%n away from stock</source><translation><numerusform>%n tanesi stoktan farklı</numerusform></translation></message>
+        <message><source>all at stock</source><translation>hepsi stokta</translation></message>
+        <message numerus="yes"><source>%n waiting</source><translation><numerusform>%n bekliyor</numerusform></translation></message>
+        <message><source>Changed settings</source><translation>Değişen ayarlar</translation></message>
+        <message><source>What waits for Apply and what differs from stock, from every group.</source><translation>Bütün gruplardan, uygulanmayı bekleyenler ve stoktan farklı olanlar.</translation></message>
+        <message><source>Compare game starts</source><translation>Oyun başlangıçlarını karşılaştır</translation></message>
+        <message><source>Record frame times</source><translation>Kare sürelerini kaydet</translation></message>
+        <message><source>Which priority, cores and memory a game gets, and what the computer does when one starts.</source><translation>Bir oyunun hangi önceliği, çekirdekleri ve belleği alacağı ve oyun başlayınca bilgisayarın ne yapacağı.</translation></message>
+        <message><source>Preset for games</source><translation>Oyunların ön ayarı</translation></message>
+        <message><source>The cores of this processor</source><translation>Bu işlemcinin çekirdekleri</translation></message>
+        <message><source>Press a setting to see what it does.</source><translation>Ne yaptığını görmek için bir ayara bas.</translation></message>
+        <message><source>Options the kernel reads only while the system starts. Switch on what you want: the line under the list grows with it.</source><translation>Çekirdeğin yalnızca sistem açılırken okuduğu seçenekler. İstediğini aç: listenin altındaki satır onunla uzar.</translation></message>
+        <message><source>Use with caution: test it alone and keep a boot entry that works.</source><translation>Dikkatle kullan: tek başına dene ve çalışan bir açılış kaydını sakla.</translation></message>
+        <message><source>Test one change at a time and keep a boot entry that works. Options with a warning sign need the most care.</source><translation>Her seferinde tek değişiklik dene ve çalışan bir açılış kaydını sakla. En çok dikkat isteyenler uyarı işaretli olanlardır.</translation></message>
+        <message><source>Where the line goes</source><translation>Satır nereye yazılır</translation></message>
+        <message><source>GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.
+systemd-boot or UKI: /etc/kernel/cmdline, then install the kernel again.
+Built in: CONFIG_CMDLINE.</source><translation>GRUB: /etc/default/grub içinde GRUB_CMDLINE_LINUX_DEFAULT, ardından grub-mkconfig -o /boot/grub/grub.cfg.
+systemd-boot veya UKI: /etc/kernel/cmdline, ardından çekirdeği yeniden kur.
+Gömülü: CONFIG_CMDLINE.</translation></message>
+        <message><source>Running now</source><translation>Şu an çalışan</translation></message>
+        <message><source>Copy this line</source><translation>Bu satırı kopyala</translation></message>
+        <message><source>Boot service…</source><translation>Açılış hizmeti…</translation></message>
+        <message><source>How it is measured</source><translation>Nasıl ölçülür</translation></message>
+        <message><source>Read recordings…</source><translation>Kayıtları oku…</translation></message>
+        <message><source>Working out a proposal…</source><translation>Öneri hesaplanıyor…</translation></message>
+        <message><source>No proposal yet</source><translation>Henüz öneri yok</translation></message>
+        <message numerus="yes"><source>%n change(s) proposed</source><translation><numerusform>%n değişiklik önerildi</numerusform></translation></message>
+        <message><source>No proposed change has this name.</source><translation>Bu adla önerilen bir değişiklik yok.</translation></message>
+        <message><source>%1 starts without, %2 with the preset</source><translation>Ön ayarsız %1, ön ayarla %2 başlatma</translation></message>
+        <message><source>Shorter frame times are better: a number above zero means that the preset helps.</source><translation>Kare süresinin kısalması iyidir: sıfırın üstündeki sayı ön ayarın işe yaradığını gösterir.</translation></message>
+        <message><source>Is this what you want?</source><translation>İstediğin bu mu?</translation></message>
+        <message><source>Leave it and hide the notice</source><translation>Böyle kalsın, uyarıyı gizle</translation></message>
+        <message><source>Not on this kernel or hardware</source><translation>Bu çekirdekte veya donanımda yok</translation></message>
+        <message><source>Show them</source><translation>Göster</translation></message>
+        <message><source>Hide them</source><translation>Gizle</translation></message>
+        <message><source>Read the values again</source><translation>Değerleri yeniden oku</translation></message>
+        <message><source>Asks the kernel for every value again, also for those that only root can read (F5).</source><translation>Her değeri çekirdekten yeniden sorar; yalnız root'un okuyabildiklerini de (F5).</translation></message>
+        <message><source>less %1: %2</source><translation>daha az %1: %2</translation></message>
+        <message><source>more %1: %2</source><translation>daha çok %1: %2</translation></message>
+        <message><source>left alone</source><translation>dokunulmaz</translation></message>
+        <message><source>priority (nice) %1</source><translation>öncelik (nice) %1</translation></message>
+        <message><source>cores: %1</source><translation>çekirdekler: %1</translation></message>
+        <message><source>precise timers</source><translation>hassas zamanlayıcılar</translation></message>
+        <message><source>time slice %1 µs</source><translation>zaman dilimi %1 µs</translation></message>
+        <message><source>A weight that is 30 % lower or higher would decide these differently:</source><translation>Ağırlıklardan biri % 30 az ya da çok olsaydı bunlarda karar değişirdi:</translation></message>
+        <message><source>Not tried: the weights of %1.</source><translation>Denenmeyen ağırlıklar: %1.</translation></message>
+        <message><source>For games it also proposes a launch boost: %1. It is saved with the preset.</source><translation>Oyunlar için bir başlatma desteği de öneriyor: %1. Ön ayarla birlikte kaydedilir.</translation></message>
+        <message><source>Close calls</source><translation>Sınırda kararlar</translation></message>
+        <message><source>The quick search left the other balances out.</source><translation>Hızlı arama diğer dengeleri atladı.</translation></message>
+        <message><source>Explore…</source><translation>Seçenekleri incele…</translation></message>
+        <message><source>Works out the other balances and the close calls for this proposal. This only reads.</source><translation>Bu öneri için diğer dengeleri ve sınırda kararları hesaplar. Bu yalnız okur.</translation></message>
+        <message><source>Use these weights</source><translation>Bu ağırlıkları kullan</translation></message>
+        <message><source>Full report…</source><translation>Tam rapor…</translation></message>
+        <message><source>Evidence, notes and limits, confidence, scores of every value, risks and predictions.</source><translation>Kanıtlar, notlar ve sınırlar, güven, her değerin puanı, riskler ve tahminler.</translation></message>
+        <message><source>“%1” is written at every boot and is no preset of this list. Press to stop it.</source><translation>“%1” her açılışta yazılıyor ama bu listede bir ön ayar değil. Durdurmak için bas.</translation></message>
+        <message><source>“%1” is written at every start of the system. Stop writing it? The values that run now stay.</source><translation>“%1” sistemin her açılışında yazılıyor. Yazılması dursun mu? Şu an çalışan değerler kalır.</translation></message>
+        <message><source>Stop writing at boot</source><translation>Açılışta yazmayı durdur</translation></message>
+        <message><source>Use for games</source><translation>Oyunlar için kullan</translation></message>
+        <message><source>Set one by one, by the settings of each CCD or device</source><translation>Tek tek ayarlanır: her CCD ya da aygıtın kendi ayarıyla</translation></message>
+        <message><source>Finish the current trial first.</source><translation>Önce süren denemeyi bitir.</translation></message>
+        <message><source>Another PIN operation is in progress. Try again when it finishes.</source><translation>Başka bir PIN işlemi sürüyor. Bitince yeniden dene.</translation></message>
+        <message><source>Preset changed during unlock. Review it before approving.</source><translation>Kilit açılırken ön ayar değişti. Onaylamadan önce gözden geçir.</translation></message>
+        <message><source>The preset or approval changed. Review it before applying.</source><translation>Ön ayar ya da onayı değişti. Uygulamadan önce gözden geçir.</translation></message>
+        <message><source>No applicable values. Review the preset and its approval.</source><translation>Uygulanabilecek değer yok. Ön ayara ve onayına bak.</translation></message>
+        <message><source>Apply anyway</source><translation>Yine de uygula</translation></message>
+        <message><source>Apply “%1” as far as this computer allows? A setting that is refused is skipped and named afterwards; all the others are written and stay. You can take it back with “Undo last change”.</source><translation>“%1” bu bilgisayarın izin verdiği kadarıyla uygulansın mı? Kabul edilmeyen ayar atlanır ve sonunda adı söylenir, diğerlerinin hepsi yazılır ve kalır. “Son değişikliği geri al” ile geri alabilirsin.</translation></message>
+        <message><source>Risky settings are among them: they are tried for %1 seconds first.</source><translation>Aralarında riskli ayarlar var: önce %1 saniye denenirler.</translation></message>
+        <message><source>Settings changed. Review the preset before retrying.</source><translation>Ayarlar değişti. Yeniden denemeden önce ön ayarı gözden geçir.</translation></message>
+        <message><source>Approve without them</source><translation>Onlar olmadan onayla</translation></message>
+        <message><source>Excluded from this operation</source><translation>Bu işlemin dışında kaldı</translation></message>
+        <message><source>Rollback incomplete. Check the values and use “Back to stock”.</source><translation>Geri alma tamamlanmadı. Değerlere bak ve “Stoka dön”ü kullan.</translation></message>
+        <message><source>Could not restore previous settings. The new values were not applied.</source><translation>Önceki ayarlar geri yazılamadı. Yeni değerler uygulanmadı.</translation></message>
+        <message><source>Apply failed. Changes rolled back.</source><translation>Uygulanamadı. Değişiklikler geri alındı.</translation></message>
+        <message><source>Apply failed. Check the results before retrying.</source><translation>Uygulanamadı. Yeniden denemeden önce sonuçlara bak.</translation></message>
+        <message numerus="yes"><source>%n setting(s) skipped, incomplete or unverified</source><translation><numerusform>%n ayar atlandı, eksik kaldı ya da doğrulanamadı</numerusform></translation></message>
+        <message><source>Trial expired. Check the current values.</source><translation>Denemenin süresi doldu. Geçerli değerlere bak.</translation></message>
+        <message><source>Check the current values.</source><translation>Geçerli değerlere bak.</translation></message>
+        <message><source>Keeping the trial failed: %1</source><translation>Deneme kalıcı yapılamadı: %1</translation></message>
+        <message><source>Kept the applied settings.</source><translation>Uygulanan ayarlar kaldı.</translation></message>
+        <message><source>No recent change is available to undo.</source><translation>Geri alınacak yeni bir değişiklik yok.</translation></message>
+        <message><source>Settings changed. Review them before undoing.</source><translation>Ayarlar değişti. Geri almadan önce gözden geçir.</translation></message>
+        <message><source>Some settings were skipped or incomplete. </source><translation>Bazı ayarlar atlandı ya da eksik kaldı. </translation></message>
+        <message><source> · Reverting in %1 s</source><translation> · %1 sn sonra geri alınacak</translation></message>
+        <message><source>The proposal for “%1” is being worked out first.</source><translation>Önce “%1” için öneri hesaplanıyor.</translation></message>
+        <message><source>Review excluded settings in the proposal.</source><translation>Öneride dışarıda kalan ayarlara bak.</translation></message>
+        <message><source>No selected changes to apply.</source><translation>Uygulanacak seçili değişiklik yok.</translation></message>
+        <message><source>No applicable values</source><translation>Uygulanabilecek değer yok</translation></message>
+        <message><source>Some settings unavailable</source><translation>Bazı ayarlar yok</translation></message>
+        <message><source>Unavailable here</source><translation>Burada yok</translation></message>
+        <message><source>Invalid value for this editor</source><translation>Bu alan için geçersiz değer</translation></message>
+        <message><source>Settings left out of the editor</source><translation>Alanlara konmayan ayarlar</translation></message>
+        <message><source>Not in it, because their devices differ: %1.</source><translation>Aygıtları farklı olduğu için içinde olmayanlar: %1.</translation></message>
+        <message><source>Optimization conflicts</source><translation>Ayar çakışmaları</translation></message>
+        <message><source>No current conflicts.</source><translation>Şu anda çakışma yok.</translation></message>
+        <message><source>Last optimization issues</source><translation>Son ayar sorunları</translation></message>
+        <message><source>No issues reported in this session.</source><translation>Bu oturumda sorun bildirilmedi.</translation></message>
+        <message><source>each device its own</source><translation>her aygıtın kendisininki</translation></message>
+        <message><source>One by one</source><translation>Tek tek</translation></message>
+        <message><source>These set a part of it each. A value here is for all of them; “Mixed” leaves it to them.</source><translation>Bunların her biri bir bölümünü ayarlar. Buradaki değer hepsi içindir; “Karma” seçimi onlara bırakır.</translation></message>
+        <message><source>Weights…</source><translation>Ağırlıklar…</translation></message>
+        <message><source>What counts how much for this goal: latency, throughput, power, memory and more.</source><translation>Bu hedef için neyin ne kadar önemli olduğu: gecikme, iş hacmi, güç, bellek ve diğerleri.</translation></message>
+        <message><source>Manual switch</source><translation>Elle açılan anahtar</translation></message>
+        <message><source>Managed in System tools</source><translation>Sistem araçlarında ayarlanır</translation></message>
+        <message><source>Invalid value for this setting</source><translation>Bu ayar için geçersiz değer</translation></message>
+        <message><source>Unknown setting</source><translation>Bilinmeyen ayar</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>Stops the search. It only reads, so nothing has to be put back.</source><translation>Aramayı durdurur. Yalnızca okuduğu için geri alınacak bir şey yoktur.</translation></message>
+        <message><source>The usual weights of this goal</source><translation>Bu hedefin olağan ağırlıkları</translation></message>
+        <message><source>Yours: %1</source><translation>Seninkiler: %1</translation></message>
+        <message><source>Changed since this proposal.</source><translation>Bu öneriden sonra değişti.</translation></message>
+        <message numerus="yes"><source>%n setting(s) excluded. See details below.</source><translation><numerusform>%n ayar dışarıda kaldı. Ayrıntılar aşağıda.</numerusform></translation></message>
+        <message><source>Show excluded values and reasons (%1)</source><translation>Dışarıda kalan değerleri ve nedenlerini göster (%1)</translation></message>
+        <message><source>Excluded from Autotune</source><translation>Otomatik ayarın dışında kalanlar</translation></message>
+        <message><source>Saves the weights of this balance for the goal and works the proposal out again. “Weights” changes them back.</source><translation>Bu dengenin ağırlıklarını hedef için kaydeder ve öneriyi yeniden hesaplar. “Ağırlıklar” ile geri değiştirebilirsin.</translation></message>
+        <message><source>Check the saved preset and its approval.</source><translation>Kayıtlı ön ayara ve onayına bak.</translation></message>
+        <message><source>Unavailable: %1</source><translation>Burada yok: %1</translation></message>
+        <message><source>Some settings are unavailable</source><translation>Bazı ayarlar burada yok</translation></message>
+        <message><source>Wait for the current operation to finish.</source><translation>Süren işlemin bitmesini bekle.</translation></message>
+        <message><source>The selected preset changed. Review it and try again.</source><translation>Seçili ön ayar değişti. Gözden geçirip yeniden dene.</translation></message>
+        <message><source>The preset is no longer available.</source><translation>Bu ön ayar artık yok.</translation></message>
+        <message><source>Apply anyway…</source><translation>Yine de uygula…</translation></message>
+        <message><source>Writes every setting of this preset that this computer takes, skips the rest and keeps the result. The usual Apply takes the whole preset back when one setting is refused.</source><translation>Bu ön ayarın bilgisayarın kabul ettiği her ayarını yazar, kalanı atlar ve sonucu korur. Olağan Uygula ise tek bir ayar kabul edilmezse ön ayarın tamamını geri alır.</translation></message>
+        <message><source>Measurement requires an approved preset without exclusions.</source><translation>Ölçüm için, dışarıda değer kalmadan onaylanmış bir ön ayar gerekir.</translation></message>
+        <message><source>Excluded from the approved copy: %1</source><translation>Onaylı kopyanın dışında kalan: %1</translation></message>
+        <message><source>Checking preset approvals…</source><translation>Ön ayar onayları denetleniyor…</translation></message>
+        <message><source>The preset or system state changed. Review the startup settings again.</source><translation>Ön ayar ya da sistemin durumu değişti. Açılış ayarlarını yeniden gözden geçir.</translation></message>
+        <message><source>“%1” holds values this computer refuses: %2. Store it without them?</source><translation>“%1” bu bilgisayarın kabul etmediği değerler içeriyor: %2. Onlar olmadan kaydedilsin mi?</translation></message>
+        <message><source>Store without them</source><translation>Onlar olmadan kaydet</translation></message>
+        <message><source>Last optimization issues…</source><translation>Son ayar sorunları…</translation></message>
+        <message><source>Settings changed. Review them before applying.</source><translation>Ayarlar değişti. Uygulamadan önce gözden geçir.</translation></message>
+        <message><source>Drive</source><translation>Disk</translation></message>
+        <message><source>Device</source><translation>Aygıt</translation></message>
+        <message><source>You can try by hand</source><translation>Elle deneyebileceklerin</translation></message>
+        <message><source>These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.</source><translation>Bunlar kaynaktan çıkarılmış tahminlerdir, ölçülmedi. Autotune bunları kendisi yazmaz. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
+    </context>
+    <context>
+        <name>TuneReasons</name>
+        <message><source>64 KB folios off (kernel default): no partially used large folios.</source><translation>64 KB sayfa öbekleri kapalı (çekirdek varsayılanı): yarım kullanılan büyük öbek kalmaz.</translation></message>
+        <message><source>APST off: an idle NVMe never needs to wake from a deep state; ~0.5-1 W more at idle.</source><translation>APST kapalı: boştaki NVMe derin uykudan uyanmak zorunda kalmaz; boşta 0,5-1 W fazla harcar.</translation></message>
+        <message><source>All C-states enabled: sleeping cores give their share of the power budget to the busy ones (boost headroom).</source><translation>Bütün uyku düzeyleri açık: uyuyan çekirdekler güç paylarını meşgul olanlara bırakır.</translation></message>
+        <message><source>Arch/Fedora value: some Proton games exceed the old 65530 mapping limit; only a per-process count, no memory is reserved.</source><translation>Arch ve Fedora'nın değeri: bazı Proton oyunları eski 65530 sınırını aşar. Yalnız bir sayaç sınırıdır, bellek ayırmaz.</translation></message>
+        <message><source>BBR models bandwidth/RTT instead of reacting to loss: steadier latency on Wi-Fi and long routes.</source><translation>BBR paket kaybına tepki vermek yerine hattı modeller: Wi-Fi'de ve uzak sunucularda gecikme daha düzgün olur.</translation></message>
+        <message><source>CCD0 carries the 3D V-Cache and hosts the game (see launch affinity): most aggressive boost.</source><translation>3D V-Cache CCD0'da ve oyun orada çalışıyor: en istekli hızlanma.</translation></message>
+        <message><source>CCD1 is the frequency die: during a game it only runs IRQs, kernel work and background tasks, so it gets an efficient EPP and leaves package power to the V-Cache die.</source><translation>CCD1 yüksek saatli taraf: oyun sırasında yalnız kesmeleri ve arka plan işlerini yürütür. Verimli EPP alır, gücü V-Cache tarafına bırakır.</translation></message>
+        <message><source>Classic load balancing: spread for performance instead of packing on efficient cores.</source><translation>Klasik yük dağıtımı: işleri verimli çekirdeklere yığmak yerine performans için yayar.</translation></message>
+        <message><source>Codec always powered: no pop, no wake delay.</source><translation>Ses çipi hep açık: pat sesi ve uyanma gecikmesi olmaz.</translation></message>
+        <message><source>Controller follows the codec's power saving.</source><translation>Ses denetleyicisi çipin güç tasarrufunu izler.</translation></message>
+        <message><source>Device interrupts land on the frequency die, not on the game's cores.</source><translation>Aygıt kesmeleri oyunun çekirdeklerine değil, yüksek saatli tarafa gider.</translation></message>
+        <message><source>Driver-managed iGPU clocks ('low' is not stable on this iGPU).</source><translation>Tümleşik GPU saatlerini sürücü yönetir ('low' bu GPU'da kararlı değil).</translation></message>
+        <message><source>EPP boost: cores leave the efficient EPP point the moment a frame's work arrives - shorter ramp, steadier frame times.</source><translation>EPP desteği: çekirdekler kare işi gelir gelmez verimli noktadan çıkar. Daha çabuk hızlanır, kare süreleri daha düzgün olur.</translation></message>
+        <message><source>Efficient floor: frequencies below lowest_nonlinear cost wake-up latency for almost no saving.</source><translation>Verimli taban: bunun altındaki saatler neredeyse hiç tasarruf etmeden uyanma gecikmesi getirir.</translation></message>
+        <message><source>Flash only: no reordering, lowest per-request latency and CPU cost.</source><translation>Yalnız flash disk var: sıralama yapılmaz, istek başına gecikme ve işlemci yükü en düşük olur.</translation></message>
+        <message><source>Full preemption: a woken game/audio/input thread runs almost immediately.</source><translation>Tam kesinti: uyanan oyun, ses ya da girdi iş parçacığı neredeyse anında çalışır.</translation></message>
+        <message><source>Games have large working sets: new threads prefer the V-Cache die.</source><translation>Oyunlar çok veriyle çalışır: yeni iş parçacıkları V-Cache tarafını yeğler.</translation></message>
+        <message><source>Governor 'powersave' hands the decision to EPP (performance would pin EPP to 0 and make the EPP row moot).</source><translation>'powersave' kararı EPP'ye bırakır ('performance' EPP'yi sıfıra sabitler ve ayarını boşa çıkarır).</translation></message>
+        <message><source>Huge pages only where a program asks (madvise): no silent RSS growth at idle; Proton/DXVK, JVMs and databases already opt in.</source><translation>Büyük sayfa yalnız isteyen programa: boşta bellek sessizce büyümez. Proton/DXVK, Java ve veritabanları zaten ister.</translation></message>
+        <message><source>Kernel default: khugepaged collapses opted-in ranges even when mostly empty (bounded here because THP is madvise-only).</source><translation>Çekirdek varsayılanı: isteyen programların alanları çoğu boşken bile birleştirilir (THP yalnız isteyene olduğu için sınırlı kalır).</translation></message>
+        <message><source>Laptop: no wake-latency cap - capping deep idle would steal boost headroom from the game's cores and add heat.</source><translation>Dizüstü: uyanma gecikmesine sınır yok. Derin uykuyu kısıtlamak oyunun çekirdeklerinden hız payı çalar ve ısı ekler.</translation></message>
+        <message><source>No 1000x throttle for split-lock accesses (some Windows games and emulators trigger it).</source><translation>Bölünmüş kilit erişimleri binlerce kat yavaşlatılmaz (bazı Windows oyunları ve emülatörler bunu yapar).</translation></message>
+        <message><source>Per-session scheduling groups: a background build cannot starve the desktop/game.</source><translation>Oturum başına zamanlama grubu: arka plandaki bir derleme masaüstünü ya da oyunu aç bırakamaz.</translation></message>
+        <message><source>Preferred cores first: light loads run on the best-binned cores.</source><translation>Önce en iyi çekirdekler: hafif yükler en hızlı çekirdeklerde çalışır.</translation></message>
+        <message><source>Producer/consumer thread hand-offs (game &lt;-&gt; render/audio, compositor &lt;-&gt; client) run back-to-back on warm caches; the kernel commit enabling it gives exactly this reason. Not measured on X3D by this tool.</source><translation>Birbirine iş veren iş parçacıkları (oyun ile çizim ya da ses) art arda, sıcak önbellekte çalışır. X3D üzerinde bu araçla ölçülmedi.</translation></message>
+        <message><source>Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more.</source><translation>Wi-Fi iki sinyal arasında uyuklamaz: güç tasarrufu yüzünden ping sıçramaz; yaklaşık 0,5 W fazla harcar.</translation></message>
+        <message><source>Single NUMA node: balancing would only sample page faults for nothing.</source><translation>Tek bellek düğümü var: dengeleme boşuna iş çıkarır.</translation></message>
+        <message><source>This goal sets EPP explicitly; with dynamic EPP on the kernel would refuse or override it.</source><translation>Bu amaç EPP'yi kendisi belirler; dinamik EPP açıkken çekirdek bunu reddeder ya da ezer.</translation></message>
+        <message><source>Timers of idle CPUs move to awake ones: idle cores stay in deep C-states (their headroom feeds boost).</source><translation>Boştaki çekirdeklerin zamanlayıcıları uyanık olanlara geçer: boştakiler derin uykuda kalır.</translation></message>
+        <message><source>Turbo on: full single- and multi-thread clock range.</source><translation>Turbo açık: tek ve çok iş parçacığında tam saat aralığı.</translation></message>
+        <message><source>Unbound kernel work (writeback, crypto, fs) runs on the frequency die, not beside the game.</source><translation>Çekirdeğin arka plan işleri (yazma, şifreleme, dosya sistemi) oyunun yanında değil, yüksek saatli tarafta çalışır.</translation></message>
+        <message><source>Under a power or thermal limit firmware sheds boost first and holds the nominal clock (kernel default): sustained games and builds keep their base performance instead of collapsing to the idle floor.</source><translation>Güç ya da ısı sınırında önce turbo bırakılır, taban saat korunur: uzun oyunlar ve derlemeler en düşük saate çakılmaz.</translation></message>
+        <message><source>amd-pstate active (EPP): CPPC firmware picks the clock per core in µs; every goal below is expressed through EPP.</source><translation>amd-pstate etkin (EPP): saati her çekirdek için aygıt yazılımı mikrosaniyeler içinde seçer; hedefler EPP ile bildirilir.</translation></message>
+        <message><source>fq pacing, the qdisc BBR was designed for.</source><translation>fq paket aralığını ayarlar; BBR bunun için tasarlandı.</translation></message>
+        <message><source>khugepaged at the kernel's pace (4096 pages every 10 s).</source><translation>khugepaged çekirdeğin hızında çalışır (10 saniyede 4096 sayfa).</translation></message>
+        <message><source>s2idle (modern standby): resumes in about a second, the suspend path current laptops and their drivers are validated on; drains more overnight than S3.</source><translation>s2idle (modern bekleme): bir saniyede uyanır, güncel dizüstüler bununla sınanır. Gece boyunca S3'ten çok pil harcar.</translation></message>
+        <message><source>teo (timer events oriented) picks the right C-state more often on CPUs with few states: fewer too-deep entries under light load, fewer too-shallow ones at idle.</source><translation>teo, az uyku düzeyi olan işlemcilerde doğru düzeyi daha sık seçer: ne gereksiz derin ne de fazla sığ uyku.</translation></message>
+        <message><source>zram is the swap device: zswap in front of it would compress twice.</source><translation>Takas alanı zram: önüne zswap koymak iki kez sıkıştırır.</translation></message>
+    </context>
+    <context>
+        <name>CoTestPresetPage</name>
         <message>
             <source>Preset</source>
             <translation>Ön ayar</translation>
@@ -50653,9 +55002,9 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <source>No preset yet. New preset starts with the built-in tests, 30 minutes; change them as you like.</source>
             <translation>Henüz ön ayar yok. Yeni ön ayar, 30 dakikalık yerleşik testlerle başlar; dilediğiniz gibi değiştirin.</translation>
         </message>
-</context>
-<context>
-    <name>cotest</name>
+    </context>
+    <context>
+        <name>cotest</name>
         <message>
             <source>%1 min</source>
             <translation>%1 dk</translation>
@@ -50664,9 +55013,160 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <source>%1 h %2 min</source>
             <translation>%1 sa %2 dk</translation>
         </message>
-</context>
-<context>
-    <name>TrayMenu</name>
-        <message><source>Back</source><translation>Geri</translation></message>
-</context>
+    </context>
+    <context>
+        <name>tuneissues</name>
+        <message><source>Targets refused: %1</source><translation>Kabul etmeyen hedef: %1</translation></message>
+        <message><source>Incomplete readback</source><translation>Değerler eksik geri okundu</translation></message>
+        <message><source>No successful result reported</source><translation>Başarılı sonuç bildirilmedi</translation></message>
+        <message><source>The Wi-Fi/Bluetooth power management lock prevents this restore. Review the lock before retrying.</source><translation>Wi-Fi/Bluetooth güç yönetimi kilidi bu geri almayı engelliyor. Yeniden denemeden önce kilide bak.</translation></message>
+        <message><source>Deferred targets: %1. Their original values are still saved.</source><translation>Ertelenen hedef: %1. Asıl değerleri hâlâ saklı.</translation></message>
+        <message><source>PCI device %1 · runtime status: %2</source><translation>PCI aygıtı %1 · çalışma durumu: %2</translation></message>
+        <message><source>Play sound through the affected audio device and retry while playback continues.</source><translation>İlgili ses aygıtından ses çal ve ses sürerken yeniden dene.</translation></message>
+        <message><source>PCI configuration access was deferred. Retry when the device is active. Protected GPU devices are skipped.</source><translation>PCI yapılandırmasına erişim ertelendi. Aygıt etkinken yeniden dene. Korunan ekran kartları atlanır.</translation></message>
+        <message><source>Retry when the device is available. The kernel may manage this setting.</source><translation>Aygıt hazır olunca yeniden dene. Bu ayarı çekirdek yönetiyor olabilir.</translation></message>
+        <message><source>The restored value did not stick. Check for competing power profiles or services.</source><translation>Geri yazılan değer kalmadı. Aynı ayarı değiştiren bir güç profili ya da hizmet olup olmadığına bak.</translation></message>
+        <message><source>Some original values could not be verified. Refresh the readings before retrying.</source><translation>Bazı asıl değerler doğrulanamadı. Yeniden denemeden önce değerleri yeniden oku.</translation></message>
+    </context>
+    <context>
+        <name>KnobEffects</name>
+        <message><source>from documentation or source code</source><translation>belgeden ya da kaynak koddan</translation></message>
+        <message><source>from a measurement published for another computer</source><translation>başka bir bilgisayar için yayımlanmış ölçümden</translation></message>
+        <message><source>Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.</source><translation>Paketler yine 32 KB blok kullanır: bayt başına iş azalır ama büyük boş blok gerekir.</translation></message>
+        <message><source>Time is taken after spreading: a busy receiving CPU gets relief, time stamps get later.</source><translation>Zaman dağıtımdan sonra alınır: yoğun alıcı çekirdek rahatlar, zaman damgaları gecikir.</translation></message>
+        <message><source>A stalled connection stays on the same network path.</source><translation>Takılan bağlantı aynı ağ yolunda kalır.</translation></message>
+        <message><source>A busy flow does not change its queue again.</source><translation>Yoğun akış kuyruğunu bir daha değiştirmez.</translation></message>
+        <message><source>Bridged packets skip the firewall. Faster, but Docker and Kubernetes network rules can stop working.</source><translation>Köprü paketleri güvenlik duvarını atlar. Daha hızlıdır ama Docker ve Kubernetes ağ kuralları çalışmayabilir.</translation></message>
+        <message><source>12 bytes per packet are saved, but delay is measured poorly and very fast links can mix up old packets.</source><translation>Paket başına 12 bayt kazanılır ama gecikme kötü ölçülür, çok hızlı hatlarda eski paketler karışabilir.</translation></message>
+        <message><source>After a loss much more is sent again; Wi-Fi and mobile links suffer most.</source><translation>Kayıptan sonra çok daha fazla veri yinelenir; en çok Wi-Fi ve mobil hatlar etkilenir.</translation></message>
+        <message><source>The sender no longer notices needless repeats and stays slower after them.</source><translation>Gönderici gereksiz yinelemeyi fark etmez, sonrasında daha yavaş kalır.</translation></message>
+        <message><source>A lost last packet costs a full timeout, 200 ms or more.</source><translation>Kaybolan son paket tam bir zaman aşımına, 200 ms veya fazlasına mal olur.</translation></message>
+        <message><source>Speed drops after every timeout, also when nothing was lost; Wi-Fi feels it most.</source><translation>Hiçbir şey kaybolmasa da her zaman aşımında hız düşer; en çok Wi-Fi etkilenir.</translation></message>
+        <message><source>Every further attempt waits twice as long, also for small streams.</source><translation>Küçük akışlarda da her deneme bir öncekinin iki katı bekler.</translation></message>
+        <message><source>The wait doubles from the first attempt on.</source><translation>Bekleme ilk denemeden itibaren ikiye katlanır.</translation></message>
+        <message><source>Every sample counts as the lowest one, so loss detection becomes jumpy.</source><translation>Her ölçüm en düşük sayılır, kayıp algılama kararsızlaşır.</translation></message>
+        <message><source>Promised space is kept, as the standard asks.</source><translation>Standardın istediği gibi söz verilen alan korunur.</translation></message>
+        <message><source>New connections start with the delay and limits remembered from the last one.</source><translation>Yeni bağlantılar bir öncekinden hatırlanan gecikme ve sınırlarla başlar.</translation></message>
+        <message><source>One bad connection can make the next ones to that address start slowly.</source><translation>Tek bir kötü bağlantı, aynı adrese sonrakileri yavaş başlatabilir.</translation></message>
+        <message><source>A closed port always waits a minute; programs with very many short connections can run out of ports.</source><translation>Kapanan port hep bir dakika bekler; çok sayıda kısa bağlantı açan programlar portsuz kalabilir.</translation></message>
+        <message><source>Small packets are repeated one by one.</source><translation>Küçük paketler tek tek yinelenir.</translation></message>
+        <message><source>Fast Open is not paused; on a network that blocks it each connection start is slow.</source><translation>Fast Open'a ara verilmez; onu engelleyen ağda her bağlantı yavaş başlar.</translation></message>
+        <message><source>On a network that blocks ECN connections fail instead of falling back.</source><translation>ECN'yi engelleyen ağda bağlantılar yedeğe geçmek yerine başarısız olur.</translation></message>
+        <message><source>Every packet needs a route lookup. Only a machine that mostly forwards packets gains.</source><translation>Her paket için yönlendirme araması gerekir. Yalnızca çoğunlukla paket ileten makine kazanır.</translation></message>
+        <message><source>TCP packets need a route lookup each.</source><translation>Her TCP paketi yönlendirme araması gerektirir.</translation></message>
+        <message><source>UDP packets of connected sockets, such as games and QUIC, need a route lookup each.</source><translation>Oyun ve QUIC gibi bağlı soketlerin her UDP paketi yönlendirme araması gerektirir.</translation></message>
+        <message><source>The start runs until packets are lost: quicker on long clean lines, more queueing for everyone else.</source><translation>Başlangıç paket kaybına dek sürer: uzun ve temiz hatlarda hızlı, herkes için daha uzun kuyruk.</translation></message>
+        <message><source>One long download holds its share longer, others wait.</source><translation>Uzun bir indirme payını daha uzun tutar, diğerleri bekler.</translation></message>
+        <message><source>On short lines a transfer recovers more slowly after a loss.</source><translation>Kısa hatlarda aktarım kayıptan sonra daha yavaş toparlanır.</translation></message>
+        <message><source>No counters; tools that show traffic per connection stay empty.</source><translation>Sayaç tutulmaz; bağlantı başına trafik gösteren araçlar boş kalır.</translation></message>
+        <message><source>Start and end times are not stored.</source><translation>Başlangıç ve bitiş zamanı tutulmaz.</translation></message>
+        <message><source>Programs that follow connections, such as conntrackd, see nothing.</source><translation>conntrackd gibi bağlantıları izleyen programlar hiçbir şey görmez.</translation></message>
+        <message><source>Damaged packets can enter the table. Little is saved when the card checks them anyway.</source><translation>Bozuk paketler tabloya girebilir. Kart zaten doğruluyorsa kazanç çok azdır.</translation></message>
+        <message><source>The card may use its deepest sleep: longer battery life, some units lose the link.</source><translation>Kart en derin uykuyu kullanır: pil uzar, bazı kartlarda bağlantı kopar.</translation></message>
+        <message><source>The card may use low power mode between packets.</source><translation>Kart paketler arasında düşük güç kipini kullanır.</translation></message>
+        <message><source>Intel cards may sleep between voice packets; some access points handle it badly.</source><translation>Intel kartlar ses paketleri arasında uyuyabilir; bazı erişim noktaları bunu kötü işler.</translation></message>
+        <message><source>Small packets are joined into larger frames again.</source><translation>Küçük paketler yine büyük çerçevelerde birleşir.</translation></message>
+        <message><source>Stuck tasks are not reported; the Health page loses these findings.</source><translation>Takılan görevler bildirilmez; Sağlık sayfası bu bulguları kaybeder.</translation></message>
+        <message><source>The report time is used as the interval.</source><translation>Aralık olarak bildirim süresi kullanılır.</translation></message>
+        <message><source>A blocked CPU is no longer reported, so the cause of a freeze is harder to find.</source><translation>Kilitlenen işlemci bildirilmez; donmanın nedeni zor bulunur.</translation></message>
+        <message><source>Tools such as iotop cannot show the share of time spent waiting.</source><translation>iotop gibi araçlar bekleme payını gösteremez.</translation></message>
+        <message><source>No counters; bpftool shows no run time.</source><translation>Sayaç tutulmaz; bpftool çalışma süresi göstermez.</translation></message>
+        <message><source>Waiting tasks are woken one by one through callbacks, which is slower.</source><translation>Bekleyen görevler geri çağrılarla tek tek uyandırılır; daha yavaştır.</translation></message>
+        <message><source>A long kernel job blocks the jobs behind it, and is not reported.</source><translation>Uzun çekirdek işi arkasındakileri bekletir ve bildirilmez.</translation></message>
+        <message><source>The scheduler may move writeback to a free core elsewhere.</source><translation>Zamanlayıcı yazma işini başka boş çekirdeğe taşıyabilir.</translation></message>
+        <message><source>The free CPU takes the busy one's run queue lock itself.</source><translation>Boş işlemci, dolu işlemcinin kilidini kendisi alır.</translation></message>
+        <message><source>Each CPU keeps its own share, so a runaway real-time task cannot take all of one.</source><translation>Her işlemci kendi payında kalır; kontrolden çıkan gerçek zamanlı görev bir işlemciyi tümüyle alamaz.</translation></message>
+        <message><source>Waiting programs use only the lighter C0.1 state and wake a little sooner.</source><translation>Bekleyen programlar yalnızca hafif C0.1 durumunu kullanır, biraz erken uyanır.</translation></message>
+        <message><source>0 removes the limit: a program may stay in light sleep until something wakes it.</source><translation>0 sınırı kaldırır: program bir şey uyandırana dek hafif uykuda kalabilir.</translation></message>
+        <message><source>Turbo is used in full whenever temperature and power allow.</source><translation>Sıcaklık ve güç izin verdikçe turbo tam kullanılır.</translation></message>
+        <message><source>The CPU goes into the state the kernel asked for: less power, slower wake-up under many interrupts.</source><translation>İşlemci çekirdeğin istediği duruma girer: az güç, çok kesmede yavaş uyanış.</translation></message>
+        <message><source>Waiting for the disk counts as idle, so the clock drops during file work.</source><translation>Disk beklemek boşta sayılır, dosya işlerinde hız düşer.</translation></message>
+        <message><source>The governor uses the clock it calculated.</source><translation>Yönetici hesapladığı hızı kullanır.</translation></message>
+        <message><source>The CPU sleeps at once when a virtual machine is idle: less power, slower answers.</source><translation>Sanal makine boşken işlemci hemen uyur: az güç, yavaş yanıt.</translation></message>
+        <message><source>A wait that did not pay off falls back to zero at once.</source><translation>İşe yaramayan bekleme hemen sıfıra döner.</translation></message>
+        <message><source>The virtual machine gives the CPU back at once.</source><translation>Sanal makine işlemciyi hemen geri verir.</translation></message>
+        <message><source>The log no longer says what filled the memory; recovery is a little quicker with thousands of tasks.</source><translation>Günlük belleği neyin doldurduğunu söylemez; binlerce görev varken toparlanma biraz hızlanır.</translation></message>
+        <message><source>Only reserved huge pages can be used.</source><translation>Yalnızca ayrılmış büyük sayfalar kullanılabilir.</translation></message>
+        <message><source>No memory is set aside.</source><translation>Bellek ayrılmaz.</translation></message>
+        <message><source>Bookkeeping stays in full; reserving and returning huge pages is quicker.</source><translation>Kayıtlar tam kalır; büyük sayfa ayırmak ve geri vermek daha hızlıdır.</translation></message>
+        <message><source>Deleted names stay cached, which makes asking for them again quick.</source><translation>Silinen adlar önbellekte kalır, yeniden sorulduğunda yanıt hızlıdır.</translation></message>
+        <message><source>0 removes the limit: any program can fill memory with pipes.</source><translation>0 sınırı kaldırır: herhangi bir program belleği borularla doldurabilir.</translation></message>
+        <message><source>Cold pages are swapped out or dropped although slower memory is free.</source><translation>Yavaş bellek boşken bile soğuk sayfalar takasa gider veya atılır.</translation></message>
+        <message><source>The weights stay as they are and no longer follow the measured speed.</source><translation>Paylar olduğu gibi kalır, ölçülen hızı izlemez.</translation></message>
+        <message><source>Shared memory uses 4 KB pages at this size.</source><translation>Bu boyda paylaşılan bellek 4 KB sayfa kullanır.</translation></message>
+        <message><source>Shared memory uses smaller pages.</source><translation>Paylaşılan bellek daha küçük sayfa kullanır.</translation></message>
+        <message><source>Pages stay on the node of their program: quicker access, less memory saved.</source><translation>Sayfalar programın kendi düğümünde kalır: erişim hızlanır, daha az bellek kazanılır.</translation></message>
+        <message><source>0 removes the size limit; only the time limit remains.</source><translation>0 boyut sınırını kaldırır; yalnızca süre sınırı kalır.</translation></message>
+        <message><source>0 removes the time limit; only the size limit remains.</source><translation>0 süre sınırını kaldırır; yalnızca boyut sınırı kalır.</translation></message>
+        <message><source>Cold program memory is swapped out too.</source><translation>Soğuk program belleği de takasa gider.</translation></message>
+        <message><source>The kernel sorts pages only when memory is already short.</source><translation>Çekirdek sayfaları yalnızca bellek daralınca sıralar.</translation></message>
+        <message><source>0 removes the time limit.</source><translation>0 süre sınırını kaldırır.</translation></message>
+        <message><source>Nothing limits how much zram writes to the disk.</source><translation>zram'in diske ne kadar yazdığı sınırlanmaz.</translation></message>
+        <message><source>A slow disk may use the whole allowance and make other programs wait.</source><translation>Yavaş disk tüm payı kullanıp diğer programları bekletebilir.</translation></message>
+        <message><source>The check is skipped; only patterns that write backwards lose.</source><translation>Denetim atlanır; yalnızca geriye doğru yazan düzenler kaybeder.</translation></message>
+        <message><source>The head only moves forward.</source><translation>Kafa yalnızca ileri gider.</translation></message>
+        <message><source>BFQ picks the size from the speed of the disk.</source><translation>BFQ boyu diskin hızına göre seçer.</translation></message>
+        <message><source>BFQ relaxes its rules when that brings more speed.</source><translation>BFQ daha çok hız getirince kurallarını gevşetir.</translation></message>
+        <message><source>Direct commands do not show up in iostat.</source><translation>Doğrudan komutlar iostat'ta görünmez.</translation></message>
+        <message><source>1 switches command queuing (NCQ) off. It works around drives with faulty firmware.</source><translation>1 komut kuyruğunu (NCQ) kapatır. Hatalı yazılımlı sürücüler için çözümdür.</translation></message>
+        <message><source>The drive treats all requests alike.</source><translation>Sürücü tüm istekleri eşit görür.</translation></message>
+        <message><source>The first sleep state is not used.</source><translation>İlk uyku durumu kullanılmaz.</translation></message>
+        <message><source>The deepest sleep state is not used. It works around drives that vanish after idling.</source><translation>En derin uyku kullanılmaz. Boşta kaldıktan sonra kaybolan sürücüler için çözümdür.</translation></message>
+        <message><source>All queues use interrupts; polled requests are handled like normal ones.</source><translation>Tüm kuyruklar kesme kullanır; yoklamalı istekler normal işlenir.</translation></message>
+        <message><source>Reads and writes share the queues.</source><translation>Okuma ve yazma aynı kuyrukları paylaşır.</translation></message>
+        <message><source>Requests are always described page by page, which every drive supports.</source><translation>İstekler hep sayfa sayfa tarif edilir; her sürücü bunu destekler.</translation></message>
+        <message><source>One thread does all the work, which limits fast SSD arrays.</source><translation>Tüm işi tek iş parçacığı yapar; hızlı SSD dizilerini sınırlar.</translation></message>
+        <message><source>0 lets full stripes always go first.</source><translation>0 ile tam şeritler her zaman öne geçer.</translation></message>
+        <message><source>Each page is copied first, so changes during the write cannot hurt.</source><translation>Her sayfa önce kopyalanır; yazma sırasındaki değişiklik zarar vermez.</translation></message>
+        <message><source>The built-in limit of 128 KB is used.</source><translation>Yerleşik 128 KB sınırı kullanılır.</translation></message>
+        <message><source>Only the block asked for is read; listing big folders gets slow, most of all on a hard disk.</source><translation>Yalnızca istenen blok okunur; büyük klasörleri listelemek yavaşlar, en çok sabit diskte.</translation></message>
+        <message><source>ext4 jumps to the best group at once, which costs long head movements on a hard disk.</source><translation>ext4 hemen en iyi gruba atlar; sabit diskte uzun kafa hareketine mal olur.</translation></message>
+        <message><source>The first large writes after mounting wait for each map.</source><translation>Bağlandıktan sonraki ilk büyük yazmalar her haritayı bekler.</translation></message>
+        <message><source>Gaps are never filled; files written at random places get longer maps.</source><translation>Boşluklar doldurulmaz; rastgele yazılan dosyaların haritası uzar.</translation></message>
+        <message><source>Half-empty areas stay until a manual balance.</source><translation>Yarı boş alanlar elle dengeleme yapılana dek kalır.</translation></message>
+        <message><source>btrfs does not tidy by itself; a volume can report full too early.</source><translation>btrfs kendi toplamaz; bölüm erken dolu görünebilir.</translation></message>
+        <message><source>Tidying starts only when enough data is deleted.</source><translation>Toplama yalnızca yeterince veri silinince başlar.</translation></message>
+        <message><source>A scrub reads as fast as it can.</source><translation>Denetim olabildiğince hızlı okur.</translation></message>
+        <message><source>Discards go out also while programs use the disk.</source><translation>Discard, programlar diski kullanırken de yollanır.</translation></message>
+        <message><source>The number of pages no longer starts a write, only the interval does.</source><translation>Yazmayı sayfa sayısı değil yalnızca süre başlatır.</translation></message>
+        <message><source>FUSE programs use the older /dev/fuse way.</source><translation>FUSE programları eski /dev/fuse yolunu kullanır.</translation></message>
+        <message><source>Every folder listing asks the server again.</source><translation>Her klasör listelemesi sunucuya yeniden sorar.</translation></message>
+        <message><source>Every read and write goes to the server; helps programs that several people write to at once.</source><translation>Her okuma ve yazma sunucuya gider; aynı anda birkaç kişinin yazdığı programlara yarar.</translation></message>
+        <message><source>USB 3 links stay awake. It works around disks and docks that drop out.</source><translation>USB 3 bağlantıları uyanık kalır. Kopan disk ve yuvalar için çözümdür.</translation></message>
+        <message><source>The interval the mouse itself asks for is used.</source><translation>Farenin kendi istediği aralık kullanılır.</translation></message>
+        <message><source>The interval the controller itself asks for is used.</source><translation>Kolun kendi istediği aralık kullanılır.</translation></message>
+        <message><source>The interval the keyboard itself asks for is used.</source><translation>Klavyenin kendi istediği aralık kullanılır.</translation></message>
+        <message><source>0 removes the limit.</source><translation>0 sınırı kaldırır.</translation></message>
+        <message><source>The disk is used at once; old or slow ones may not answer yet.</source><translation>Disk hemen kullanılır; eski veya yavaş olanlar henüz yanıt vermeyebilir.</translation></message>
+        <message><source>The clock always runs. It works around cards that drop out after idling.</source><translation>Saat hep çalışır. Boşta kaldıktan sonra kopan kartlar için çözümdür.</translation></message>
+        <message><source>0 keeps the interrupt on all the time.</source><translation>0 ile kesme hep açık kalır.</translation></message>
+        <message><source>Screens on such outputs are found only when you ask. It cures regular short hitches.</source><translation>Bu çıkışlardaki ekranlar yalnızca istenince bulunur. Düzenli kısa takılmaları giderir.</translation></message>
+        <message><source>A hung GPU is found late or never; the screen can freeze.</source><translation>Takılan GPU geç bulunur veya hiç bulunmaz; ekran donabilir.</translation></message>
+        <message><source>A long job is never pushed aside; the desktop waits for it.</source><translation>Uzun iş hiç kenara itilmez; masaüstü onu bekler.</translation></message>
+        <message><source>Programs run one after the other without turns.</source><translation>Programlar sıra değişmeden art arda çalışır.</translation></message>
+        <message><source>The CPU sleeps at once and is woken by an interrupt.</source><translation>İşlemci hemen uyur ve kesmeyle uyandırılır.</translation></message>
+        <message><source>The clock stays at or above the most efficient point.</source><translation>Hız en verimli noktada veya üstünde kalır.</translation></message>
+        <message><source>The card never switches off fully and wakes sooner.</source><translation>Kart hiç tümüyle kapanmaz ve daha erken uyanır.</translation></message>
+        <message><source>0 lets the firmware divide the power.</source><translation>0 ile gücü yazılım kendi böler.</translation></message>
+        <message><source>Every program that looks at the battery asks the firmware, which can cause short hitches.</source><translation>Pile bakan her program yazılıma sorar; kısa takılmalara yol açabilir.</translation></message>
+        <message><source>The chip stays on.</source><translation>Yonga açık kalır.</translation></message>
+        <message><source>If you change it</source><translation>Değiştirirsen</translation></message>
+        <message><source>estimate, not measured</source><translation>tahmin, ölçülmedi</translation></message>
+        <message><source>a little better</source><translation>biraz iyi</translation></message>
+        <message><source>better</source><translation>iyi</translation></message>
+        <message><source>much better</source><translation>çok iyi</translation></message>
+        <message><source>a little worse</source><translation>biraz kötü</translation></message>
+        <message><source>worse</source><translation>kötü</translation></message>
+        <message><source>much worse</source><translation>çok kötü</translation></message>
+        <message><source>Raise to %1</source><translation>%1 değerine çıkarırsan</translation></message>
+        <message><source>Lower to %1</source><translation>%1 değerine düşürürsen</translation></message>
+        <message><source>Switch it on</source><translation>Açarsan</translation></message>
+        <message><source>Switch it off</source><translation>Kapatırsan</translation></message>
+        <message><source>Set to %1</source><translation>%1 yaparsan</translation></message>
+        <message><source>%1 %2</source><translation>%1 %2</translation></message>
+        <message><source>compared with the kernel's default</source><translation>çekirdek varsayılanına göre</translation></message>
+        <message><source>This setting has no off position.</source><translation>Bu ayarın kapalı hâli yok.</translation></message>
+        <message><source>When off: %1</source><translation>Kapalıyken: %1</translation></message>
+        <message><source>Now: %1, the kernel's default is %2</source><translation>Şu an: %1, çekirdek varsayılanı: %2</translation></message>
+    </context>
 </TS>

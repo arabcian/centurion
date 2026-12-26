@@ -24,7 +24,9 @@ def sc17_cpu_and_gpu_limits_are_separate_requests():
 
 
 def sc20_late_live_effect_failure_is_recorded():
-    assert 'if (!running) saveDeferred(id, liveScene_, QStringLiteral("Reactive")' in body(scenes, 'void SceneEngine::endLiveWatch(')
+    watch = body(scenes, 'void SceneEngine::endLiveWatch(')
+    assert re.search(r'if \(!running\) \{\s*saveDeferred\(id, liveScene_, QStringLiteral\("Reactive"\)', watch)
+    assert 'markPublishedScenePartial(id)' in watch
     assert 'startsWith(QLatin1String("deferred_"))' in tab
 
 

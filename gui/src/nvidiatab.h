@@ -47,6 +47,12 @@ public:
     QString defaultProfileName() const;
     bool busy() const { return busy_; }
     bool trialActive() const;
+    /// The last trial apply ended with Keep.
+    bool trialKept() const;
+    /// Keep was pressed at `ms` (TrialBar::nowMs()) or later, and what was kept is still the last write of this page.
+    bool trialKeptSince(qint64 ms) const;
+    /// A scene wrote or reset the GPU curve: show it, unless the editor holds unsaved changes.
+    void curveWrittenByScene();
     /// Tray quick-apply: apply a saved profile by name (no JSON rewrite).
     /// `done` gets the outcome for a caller that does not see this page (the tray).
     using Told = std::function<void(bool ok, const QString &error)>;
@@ -65,6 +71,8 @@ protected:
 private:
     void closeStats();
     onscreen::PollPause *pause_ = nullptr;
+    void showUsage(const QString &gpu, const QString &memory);
+    void showState(const QString &state);
     using Done = std::function<void(bool ok, const QJsonObject &reply)>;
     bool runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done = {});
     void setBusy(bool b);
@@ -73,6 +81,7 @@ private:
     // model
     struct CurveDraft {
         QHash<int, int> offsets;
+        QHash<int, qint64> exact;
         int core, flatFrom, flatMhz, cap;
         bool modified;
         bool operator==(const CurveDraft &) const = default;
@@ -109,6 +118,8 @@ private:
 
     // actions
     void readCurve();
+    void readCurveIfUntouched();
+    bool gpuAwake() const;
     void applyOffsets();
     QJsonObject draftProfileData() const;
     QJsonValue sentComp() const;
@@ -121,7 +132,8 @@ private:
     void showProfileCap(const QJsonObject &profile);
     void refreshProfiles();
     void onProfileSelected();
-    void applyProfileToUi(const QJsonObject &data, const QString &name);
+    bool applyProfileToUi(const QJsonObject &data, const QString &name);
+    QString selectedProfile_;
     void toggleDefault();
     void deleteProfile();
     void pollStats();
@@ -143,6 +155,8 @@ private:
     void planUndervolt();
     QVector<uvplan::Evidence> evidence() const;
     void markTestedProfiles();
+    quint64 evidenceGeneration_=0;
+    bool evidenceJobRunning_=false;
     curvehistory::Sources evidenceSources_;
     QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
     int voltageFailures_ = 0;
@@ -153,6 +167,8 @@ private:
     QLabel *usage_, *state_, *probeResult_;
     QPushButton *probeBtn_;
     void stopLive();
+    void pauseLive();
+    void resumeLive();
     void showCoverageHistory();
     QLabel *temp_, *power_, *clock_, *memClock_, *hotspot_, *vram_, *throttle_;
     QComboBox *powerMizer_ = nullptr;
@@ -170,7 +186,11 @@ private:
     QThread *statusThread_ = nullptr;
     NvidiaStatusWorker *statusWorker_ = nullptr;
     quint64 statusGeneration_ = 0, voltageToken_ = 0;
+    QElapsedTimer statsBackoff_;
     bool statsPending_ = false, pmRefreshPending_ = false, pmQueryInFlight_ = false;
+    bool statusClosing_ = false, statusTimedOut_ = false;
+    QElapsedTimer sampleAge_, tempsAge_;
+    QProcess *retiringSensorStream_ = nullptr;
     QString gpuUuid_;
     unsigned clockMHz_ = 0;
     double pendingVoltageMv_ = 0;
@@ -182,6 +202,10 @@ private:
     QVector<QPointF> base_;          // (mV, base MHz) of GPU-domain points
     QHash<int, int> pointOffsets_;   // per-point MHz, on top of coreOffset_
     QHash<int, int> readOffsets_;
+    QHash<int,qint64> readExactKhz_, draftExactKhz_;
+    QJsonObject evidenceReadback_;
+    QJsonObject exactDeltas() const;
+    QJsonArray voltageLayout() const;
     QString readSnapshotTime_;
     QVector<int> pointIds_;
     QVector<qint64> pointVoltages_;
@@ -204,6 +228,7 @@ private:
     bool curveModified_ = false;
     bool busy_ = false;
     bool firstShow_ = true;
+    bool memReadbackKnown_ = false;
     int readMem_ = 0;                // memory offset last reported by NVML
     QSet<int> flattenSel_;           // selection the Flatten box was last filled from
     // Pending flatten (LACT "Flatten right"): sent with Apply / saved with the profile, so the helper
@@ -212,8 +237,12 @@ private:
     void touchFlatten(int i) { if (flatFrom_ >= 0 && i >= flatFrom_) flatFrom_ = -1; }
     bool flattenPending() const { return flatFrom_ >= 0 && flatFrom_ < base_.size(); }
     TrialBar *trial_ = nullptr;  // "Trial apply": auto-revert unless kept
-    void startTrial();
+    void startTrial(const QString &requestId = {});
+    QString trialRequestId_;
     void revertTrial(quint64 id);
+    void checkTrialResult(quint64 id, int attempt = 0);
+    bool managedTrialKept_ = false;
+    qint64 keepPressedAt_ = 0;  // TrialBar::nowMs()
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
     void resetCurveImpl(bool fromTrial, const Told &done = {});

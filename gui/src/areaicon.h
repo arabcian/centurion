@@ -39,7 +39,7 @@ protected:
         tile.setColorAt(0, wash(58));
         tile.setColorAt(1, wash(22));
         p.setPen(QPen(wash(80), 1));
-        p.setBrush(tile);
+        p.setBrush(theme::shade(tile));
         p.drawRoundedRect(QRectF(0.5, 0.5, 43, 43), 11, 11);
 
         const QPen line(ink, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);

@@ -18,6 +18,7 @@
 
 namespace {
 QString pendingOp;
+bool pendingHold = false;
 privileged::Callback pendingReply;
 void reply(privileged::Result r) { std::exchange(pendingReply, {})(r); }
 }
@@ -31,6 +32,7 @@ bool resourceActive(const QString &) { return false; }
 bool coSearchActive() { return false; }
 void run(const QString &, const QJsonObject &payload, QObject *, Callback cb, int) {
     pendingOp = payload.value(QStringLiteral("op")).toString();
+    pendingHold = payload.value(QStringLiteral("hold")).toBool();
     pendingReply = std::move(cb);
 }
 void run(const QString &, const QByteArray &payload, QObject *context, Callback cb, int timeout) {
@@ -51,6 +53,10 @@ struct IntelTabTestAccess {
     IntelTab &t;
     void apply() { t.runOp({{"op", "apply"}}); }
     TrialBar *trial() { return t.trial_; }
+    void read() { t.readStatus(); }
+    void tick() { t.tjOn_->setChecked(true); t.pl1_.on->setChecked(true); }
+    void load(const QJsonObject &p) { t.setProfile(p); }
+    QJsonObject profile() { return t.currentProfile(); }
     void revertNow() { t.trial_->findChildren<QPushButton *>().last()->click(); }
 };
 
@@ -67,9 +73,25 @@ int main(int argc, char **argv) {
 
     // Without a trial, a failed manual reset starts none.
     tab.applyReset();
+    CHECK(pendingHold);  // the boot service must not write its profile over a reset the user asked for
     reply(failed);
     if (pendingReply) reply(ok);  // status read
     CHECK(!tab.trialActive());
+
+    // A read that fails keeps the values being edited.
+    a.load({{"tjoffset", 5}, {"power", QJsonObject{{"pl1", QJsonObject{{"watts", 40}, {"seconds", 28}}}}}});
+    const QJsonObject edited = a.profile();
+    a.read();
+    reply(failed);
+    CHECK(a.profile() == edited);
+    // Limits that are not ticked follow the CPU, so ticking one changes nothing by itself.
+    a.load({});
+    a.read();
+    reply({true, {{"ok", true}, {"temp", QJsonObject{{"tjmax", 100}, {"offset", 7}, {"max_offset", 63}}},
+                  {"power", QJsonObject{{"pl1", QJsonObject{{"watts", 65}, {"seconds", 28}, {"enabled", true}}}}}}, {}});
+    a.tick();
+    CHECK(a.profile().value("tjoffset").toInt() == 7);
+    CHECK(a.profile().value("power").toObject().value("pl1").toObject().value("watts").toDouble() == 65);
 
     a.trial()->findChild<QCheckBox *>()->setChecked(true);
     a.apply();
@@ -77,7 +99,7 @@ int main(int argc, char **argv) {
     CHECK(tab.trialActive());
     // A cancelled password prompt, then a refused reset: the trial stays armed.
     a.revertNow();
-    CHECK(pendingOp == QStringLiteral("reset") && !tab.trialActive());
+    CHECK(pendingOp == QStringLiteral("reset") && !pendingHold && !tab.trialActive());
     reply(cancelled);
     CHECK(tab.trialActive());
     a.revertNow();

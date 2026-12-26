@@ -1,5 +1,16 @@
 name: CI
-on: [push, pull_request]
+# A branch with an open pull request runs once, for the pull request; other branches: "Run workflow" on the Actions page.
+on:
+  push:
+    branches: [main, experimental]
+  pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request stops its older run. On main and experimental a started run finishes, and of the
+# waiting ones only the newest stays, so a series of merges does not fill the queue.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -10,10 +21,27 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # cargo test runs the GPU stress tool too, on Mesa lavapipe (see gpustress).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - run: cargo test --workspace --locked
+      # As root in a private mount namespace: the real helper, its rollback timer and its state files.
+      - name: Optimize trial goes back on its own
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
+          CENTURION_REQUIRE_NAMESPACE: 1
+        run: cargo test --locked -p centurion-helpers --test tune_trial
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: python3 tests/nvcurve_safety_static_test.py
+      - run: python3 tests/test_llt_model_sync_static.py
+      - run: python3 tests/test_legion_session.py
+
+  gpustress:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # Mesa lavapipe: a Vulkan device on the CPU, so the GPU stress tool's shaders really run.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 spirv-tools
-      - run: cargo test --workspace --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: GPU stress tool on lavapipe, normal and with injected faults
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
@@ -24,8 +52,6 @@ jobs:
           find target/release/build -path '*centurion-gpustress*' -name '*.spv' -print0 > /tmp/spv
           test "$(tr -cd '\0' < /tmp/spv | wc -c)" -ge 3
           for v in vulkan1.1 vulkan1.2; do xargs -0 -n1 spirv-val --target-env $v < /tmp/spv; done
-      - run: python3 tests/nvcurve_safety_static_test.py
-      - run: python3 tests/test_llt_model_sync_static.py
 
   deny:
     runs-on: ubuntu-24.04
@@ -39,14 +65,28 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       ASAN_OPTIONS: detect_leaks=0  # Qt keeps process-lifetime allocations
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends
-             qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus
+             qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus ccache
+      # Pull requests start from the newest cache of experimental or main; only pushes there store one.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .ccache
+          key: ccache-gui-${{ github.run_id }}
+          restore-keys: ccache-gui-
       - run: cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
              -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF
-      - run: cmake --build build --parallel 2
-      - run: ctest --test-dir build --output-on-failure
+             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: ccache --zero-stats && cmake --build build --parallel "$(nproc)" && ccache --show-stats
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: github.event_name == 'push'
+        with:
+          path: .ccache
+          key: ccache-gui-${{ github.run_id }}
+      - run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
       - run: python3 gui/tests/translation_tr_test.py
       - run: python3 gui/tests/console_watch_static_test.py
       - run: python3 gui/tests/review_98a6bee_static_test.py

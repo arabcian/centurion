@@ -159,6 +159,8 @@ fn lib() -> Result<&'static Lib, NvError> {
 
 /// Resolves a function pointer by id. Ok(None) = driver does not export it.
 pub fn query_interface(id: u32) -> Result<Option<usize>, NvError> {
+    #[cfg(test)]
+    if crate::sim::installed() { return Ok(crate::sim::nvapi(id)); }
     let l = lib()?;
     let mut cache = l.cache.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(&p) = cache.get(&id) { return Ok(Some(p)); }

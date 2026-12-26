@@ -31,15 +31,19 @@ def f02_a_scene_never_ends_or_overwrites_a_running_trial():
 
 
 def f03_a_stale_revert_never_resets_a_newer_write():
-    for tab, cls in ((nvidia, 'NvidiaTab'), (intel, 'IntelTab')):
-        revert = body(tab, f'void {cls}::revertTrial(quint64 id)', '\n}\n')
-        assert revert.index('id != trialId_') < revert.index('busy_')
-        assert '[this, id] { revertTrial(id); }' in revert
+    revert = body(intel, 'void IntelTab::revertTrial(quint64 id)', '\n}\n')
+    assert revert.index('id != trialId_') < revert.index('busy_')
+    assert '[this, id] { revertTrial(id); }' in revert
+    # NVIDIA: the root worker reverts; the tab only reads the result of its own trial (audit NV-01/39).
+    revert = body(nvidia, 'void NvidiaTab::revertTrial(quint64 id)', '\n}\n')
+    assert 'if (id == trialId_) checkTrialResult(id);' in revert and 'resetCurve' not in revert
+    helper = (src.parents[1] / 'crates/nvcurve/src/trial.rs').read_text()
+    assert 'if v["request_id"]!=id || v["owner"]!=caller()?' in helper
     # A reset keeps the trial until it is confirmed (a cancelled password prompt or a failure keeps the revert).
     reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial', 'void NvidiaTab::vramLock()')
     assert reset.index('if (!ok) {') < reset.index('trial_->cancel()')
     failed = body(reset, 'if (!ok) {', '\n        }\n')
-    assert 'trial_->arm(' in failed and failed.rstrip().endswith('return;')
+    assert 'trial_->arm(' not in failed and failed.rstrip().endswith('return;')  # no blind retry
     run_op = body(intel, 'void IntelTab::runOp(', 'void IntelTab::readStatus()')
     assert 'if (op == QLatin1String("reset")) trial_->cancel();\n    setBusy(true);' not in run_op
     assert 'r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }' in run_op

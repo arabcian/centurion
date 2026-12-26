@@ -76,6 +76,7 @@ struct Auto {
     bool rulesEnabled = false;     // the app and game rules act (on AC power); independent of `enabled`
     QList<Rule> rules;             // any saved scene; first match wins
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
+    bool operator==(const Auto &) const = default;
 };
 
 /// A request of a scene step that root runs only once the user has approved its exact values (unlock.rs).
@@ -87,7 +88,10 @@ struct ApprovalRequest {
 
 QString dir();
 bool locked(const QString &name);
-std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr);
+/// The scene with everything it inherits. `origin`: which scene each of settings() comes from.
+std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr, QMap<QString, QString> *origin = nullptr);
+/// What a scene sets, one entry per value: "platform_profile", "firmware/ppt_pl1_spl", "display/brightness", "studio/scale", …
+QMap<QString, QJsonValue> settings(const Scene &s);
 /// What a tracked apply (CO search) can run of a resolved scene: its classic components and the cosmetic
 /// Studio keys (icon, color, exactColor, osd, seconds). Studio actions, policies, display modes, live effects, layers and
 /// AMD trials need a normal apply.
@@ -123,12 +127,16 @@ void dropStaleLock(const QString &name);
 bool gpuLoadReadable();
 /// centurion-display (internal-panel refresh rate and brightness; runs as the user).
 QString displayTool();
+/// The overlay of a scene with these options, whether they switch it on or not. Applies nothing.
+void showOverlayExample(const QString &name, QJsonObject studio);
 QString outcomeLabel(const QString &state);
 /// How a step name reads on screen. The name itself stays English: the Execution Log and the policy compare it.
 QString stepLabel(const QString &step);
 Auto loadAuto();
 bool saveAuto(const Auto &a, QString *err = nullptr);
 QStringList runningRuleProcesses();
+/// The process names of the registered Feral GameMode clients; nullopt = unknown (not "no games").
+void queryGameModeClients(QObject *context, std::function<void(std::optional<QSet<QString>>)> done);
 
 /// true = on mains (barrel or USB-C PD), false = on battery,
 /// nullopt = cannot tell: the machine reports no power supplies, or a sysfs read
@@ -337,7 +345,7 @@ private:
     void watchLiveEffect(const QString &id);
     void endLiveWatch(const QString &state, const QString &detail);
     QString liveTransaction_, liveScene_, liveEffect_;  // the Reactive step waiting for its stream
-    QMetaObject::Connection liveStarted_, liveFailed_;
+    QMetaObject::Connection liveStarted_, liveFailed_, liveChanged_;
     void helper(const QString &name, const QJsonObject &req, Done done,
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);
 
@@ -385,7 +393,8 @@ private:
     QString gpuDeferBlocker_;                                   // first unsafe prerequisite, not every partial component
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
-    int gpuDeferBusyRetries_ = 0;
+    int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0, gpuDeferSleepWaits_ = 0;
+    qint64 gpuDeferSince_ = 0;  // TrialBar::nowMs() when the curve was put off
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
 

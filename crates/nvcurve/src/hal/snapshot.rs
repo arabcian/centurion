@@ -7,7 +7,7 @@ use crate::safety::validate_write;
 use crate::nvapi::MAX_DELTA_KHZ;
 use crate::nvapi::*;
 use crate::timefmt;
-use crate::types::SnapshotInfo;
+use crate::types::{Domain, SnapshotInfo};
 use log::{error, info};
 use serde_json::json;
 use std::io::Read;
@@ -121,7 +121,10 @@ pub fn resolve_restore_path(dir: &str, filepath: Option<&str>) -> Result<PathBuf
 /// A snapshot contains driver-private words that must never be replayed as a
 /// raw NvAPI request. Restore ONLY checked per-point signed frequency deltas
 /// into a freshly acquired live table, preserving driver-owned fields.
-pub fn restore(gpu: Gpu, dir: &str, filepath: Option<&str>) -> Result<(), String> {
+///
+/// Only core points: a memory point shows the NVML memory offset of that moment. Written back it would set a
+/// VRAM offset (on drivers that take it from there) or add a hidden one to NVML's. Returns what was left out.
+pub fn restore(gpu: Gpu, dir: &str, filepath: Option<&str>) -> Result<Vec<String>, String> {
     let path = resolve_restore_path(dir, filepath)?;
     if !path.is_file() { return Err(format!("Snapshot file not found: {}", path.display())); }
     let mut raw = Vec::with_capacity(CT_SIZE + 1);
@@ -177,9 +180,6 @@ pub fn restore(gpu: Gpu, dir: &str, filepath: Option<&str>) -> Result<(), String
         }
         if active { deltas.insert(i as i64, i64::from(d)); }
     }
-    let errors = validate_write(&deltas, MAX_DELTA_KHZ);
-    if !errors.is_empty() { return Err(format!("Snapshot offset safety validation: {}", errors.join("; "))); }
-    if deltas.is_empty() { return Err("Snapshot has no active V/F points".into()); }
     if let Some(saved) = meta["offsets_kHz"].as_array() {
         if saved.len() != CT_POINTS || saved.iter().enumerate().any(|(i, x)| x.as_i64() !=
             Some(i64::from(read_i32(&raw, CT_BASE + i * CT_STRIDE + CT_DELTA_OFF)))) {
@@ -187,7 +187,16 @@ pub fn restore(gpu: Gpu, dir: &str, filepath: Option<&str>) -> Result<(), String
         }
     } else { return Err("Snapshot metadata has no offset array".into()); }
 
-    let live = read_clock_table_raw(gpu)?;
+    let (state, live) = vfcurve::read_curve_with_raw_ct(gpu, "")?;
+    let mut notes = vec!["the core cap is not part of a snapshot and stays as it is".to_owned()];
+    let core = |p: &i64| state.points.iter().any(|q| q.index as i64 == *p && q.domain == Domain::Gpu);
+    if deltas.iter().any(|(p, &d)| d != 0 && !core(p)) {
+        notes.push("the memory points in it were left out: the VRAM offset is set with a profile".into());
+    }
+    deltas.retain(|p, _| core(p));
+    if deltas.is_empty() { return Err("Snapshot has no active core V/F points".into()); }
+    let errors = validate_write(&deltas, MAX_DELTA_KHZ);
+    if !errors.is_empty() { return Err(format!("Snapshot offset safety validation: {}", errors.join("; "))); }
     let old_offsets: vfcurve::PointDeltas = deltas.keys()
         .map(|&i| (i, i64::from(read_i32(live.bytes(), CT_BASE + i as usize * CT_STRIDE + CT_DELTA_OFF)))).collect();
     info!("Restoring validated offsets (not raw driver fields) from {}", path.display());
@@ -204,7 +213,7 @@ pub fn restore(gpu: Gpu, dir: &str, filepath: Option<&str>) -> Result<(), String
         let rollback = vfcurve::restore_offsets_verified(gpu, &old_offsets);
         return Err(format!("Snapshot read-back failed: {observed}; rollback attempt: {rollback:?}"));
     }
-    Ok(())
+    Ok(notes)
 }
 
 pub fn list_snapshots(dir: &str) -> Vec<SnapshotInfo> {

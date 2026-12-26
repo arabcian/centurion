@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 pub const MAX_MEM_CLOCK_MHZ: i64 = 30_000;
 
 /// Highest memory clock a lock may name: the driver's top supported clock when NVML reports one,
-/// otherwise the plausibility bound.
+/// otherwise no non-zero clock lock is considered validated.
 pub fn mem_clock_ceiling(gpu_index: u32) -> i64 {
-    get_max_mem_clock(gpu_index).map_or(MAX_MEM_CLOCK_MHZ, i64::from).min(MAX_MEM_CLOCK_MHZ)
+    get_max_mem_clock(gpu_index).map_or(0, i64::from).min(MAX_MEM_CLOCK_MHZ)
 }
 
 fn mhz(khz: i64) -> f64 { khz as f64 / 1000.0 }

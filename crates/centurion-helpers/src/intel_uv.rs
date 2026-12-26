@@ -2157,28 +2157,36 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
     for (f, old) in files { undo.push((f.display().to_string(), Undo::File(f, old))); }
 
     if all || !rollback { return json!({"ok": all, "results": results}); }
-    // Put back what was written, newest first; report each undo.
+    // Put back what was written, newest first; report each undo. A register that still holds its old value (the
+    // write was refused: locked by the firmware) is not written again: that would be refused too, and a CPU
+    // nothing was changed on would be reported as being in an unknown state.
     let mut rolled = Vec::new();
     for (what, u) in undo.into_iter().rev() {
         let r: Result<String, String> = match u {
-            Undo::Volt(idx, cur) => match msr.mailbox_rmw(uv_read_cmd(idx), |c| Some(uv_write_cmd_keep(idx, offset_ticks(cur), c))).map_err(|e| err_str(&e)) {
+            Undo::Volt(idx, cur) => match msr.mailbox_rmw(uv_read_cmd(idx), |c| (c & 0xFFFF_FFFF != cur & 0xFFFF_FFFF).then(|| uv_write_cmd_keep(idx, offset_ticks(cur), c))).map_err(|e| err_str(&e)) {
+                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} mV unchanged", decode_mv(cur))),
                 Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & 0xFFFF_FFFF == cur & 0xFFFF_FFFF => Ok(format!("{:.2} mV restored", decode_mv(cur))),
                 Ok(Rmw::Done { back, .. }) => Err(format!("readback {:.2} mV, wanted {:.2} mV", decode_mv(back), decode_mv(cur))),
                 Ok(_) => Err("mailbox refused the undo".into()),
                 Err(e) => Err(e),
             },
-            Undo::Icc(idx, cur) => match msr.mailbox_rmw(icc_read_cmd(idx), |_| Some(icc_write_cmd(idx, cur) | (cur & ICC_UNLIMITED))).map_err(|e| err_str(&e)) {
+            Undo::Icc(idx, cur) => match msr.mailbox_rmw(icc_read_cmd(idx), |c| ((c ^ cur) & (ICC_MAX_FIELD | ICC_UNLIMITED) != 0).then(|| icc_write_cmd(idx, cur) | (cur & ICC_UNLIMITED))).map_err(|e| err_str(&e)) {
+                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} A unchanged", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
                 Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & (ICC_MAX_FIELD | ICC_UNLIMITED) == cur & (ICC_MAX_FIELD | ICC_UNLIMITED) => Ok(format!("{:.2} A restored", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
                 Ok(_) => Err("readback differs after undo".into()),
                 Err(e) => Err(e),
             },
+            Undo::Msr(reg, val) if msr.read(reg).is_ok_and(|v| v == val) => Ok(format!("{reg:#x} unchanged")),
             Undo::Msr(reg, val) => msr.write(reg, val).map_err(|e| err_str(&e))
                 .and_then(|_| if msr.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("{reg:#x} restored")) } else { Err(format!("{reg:#x}: readback differs (locked?)")) }),
             Undo::Mchbar(val) => mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))
                 .and_then(|m| { m.write64(val); if m.read64() == val { Ok("MCHBAR restored".into()) } else { Err("MCHBAR readback differs".into()) } }),
             Undo::MsrCpu(cpu, reg, val) => Msr::open_cpu(cpu, true).map_err(|e| err_str(&e))
-                .and_then(|m| { m.write(reg, val).map_err(|e| err_str(&e))?;
+                .and_then(|m| {
+                    if m.read(reg).is_ok_and(|v| v == val) { return Ok(format!("cpu{cpu} {reg:#x} unchanged")); }
+                    m.write(reg, val).map_err(|e| err_str(&e))?;
                     if m.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("cpu{cpu} {reg:#x} restored")) } else { Err(format!("cpu{cpu} {reg:#x}: readback differs")) } }),
+            Undo::File(f, old) if read_trim(&f).is_ok_and(|v| v == old) => Ok(format!("{old} unchanged")),
             Undo::File(f, old) => crate::sysfs_write(&f, old.as_bytes()).map_err(|e| format!("{}: {e}", f.display()))
                 .and_then(|_| if read_trim(&f)? == old { Ok(format!("{old} restored")) } else { Err("readback differs".into()) }),
         };

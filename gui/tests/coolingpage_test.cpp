@@ -160,16 +160,28 @@ int main(int argc, char **argv) {
     // ── fan max test (finding 08): no reference unless every fan is confirmed at maximum ──
     {
         const QString log = dir.filePath(QStringLiteral("fanmax.log"));
-        struct Fake { bool grant = true, reach = false, requested = false; } fake;
+        struct Fake {
+            bool grant = true, reach = false, requested = false, stuck = false, gone = false;
+            QList<QPair<QString, int>> targets{{QStringLiteral("fan1_target"), 0}};
+            QStringList set;
+        } fake;
         int maxRequests = 0;
         FanControls fc{
-            [] { return QList<QPair<QString, int>>{{QStringLiteral("fan1_target"), 0}}; },
+            [&] { return fake.targets; },
             [&] { return fake.requested && fake.reach; },
             [] { return false; },
             [&] { ++maxRequests; if (!fake.grant) return false; fake.requested = true; return true; },
             [&] { return fake.requested && fake.reach; },
-            [&] { fake.requested = false; },
-            [](const QString &, int) {},
+            [&] {
+                fake.requested = false;
+                for (auto &t : fake.targets) t.second = 0;
+                if (fake.stuck) fake.targets.last().second = 5000;
+                if (fake.gone) fake.targets.removeLast();
+            },
+            [&](const QString &key, int rpm) {
+                fake.set << key + QLatin1Char('=') + QString::number(rpm);
+                for (auto &t : fake.targets) if (t.first == key) t.second = rpm;
+            },
         };
         CoolingPage fanPage;
         fanPage.show();
@@ -228,6 +240,26 @@ int main(int argc, char **argv) {
             CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("Maximum fan target was lost")); }));
             CHECK(logSize() == before);
 
+            // What was set before could not be read: the test does not start, there would be nothing to go back to.
+            const int requestsBefore = maxRequests;
+            fake = {}; fake.reach = true; fake.targets = {{QStringLiteral("fan1_target"), -1}};
+            CHECK(runFanTest(10000));
+            CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("previous fan targets could not be verified")); }));
+            CHECK(maxRequests == requestsBefore);
+            // Fixed targets return only after every fan reads back as Auto.
+            fake = {}; fake.reach = true; fake.targets = {{QStringLiteral("fan1_target"), 1500}, {QStringLiteral("fan2_target"), 0}};
+            CHECK(runFanTest(60000));
+            CHECK(fake.set == QStringList{QStringLiteral("fan1_target=1500")});
+            // One never does, or a fan is gone: no fixed target is written on top, and the page says so.
+            for (const bool gone : {false, true}) {
+                fake = {}; fake.reach = true; fake.targets = {{QStringLiteral("fan1_target"), 1500}, {QStringLiteral("fan2_target"), 1500}};
+                fake.stuck = !gone; fake.gone = gone;
+                CHECK(runFanTest(60000));
+                CHECK(fake.set.isEmpty());
+                CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("could not be confirmed back")); }));
+            }
+
+            const qint64 stored = logSize();
             // The fan sensors differ from the ones the status reported: no reference.
             QFile fansJson(dir.filePath(QStringLiteral("fans.json")));
             CHECK(fansJson.open(QIODevice::WriteOnly));
@@ -236,7 +268,7 @@ int main(int argc, char **argv) {
             fake = {}; fake.reach = true;
             CHECK(runFanTest(30000));
             CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("fan sensors changed")); }));
-            CHECK(logSize() == before);
+            CHECK(logSize() == stored);
             QFile::remove(fansJson.fileName());
         }
     }

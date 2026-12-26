@@ -1,7 +1,7 @@
-//! The `droop` load of the core test (docs/GPUSTRESS.md §5b): bursts of arithmetic broken off by reads that miss every
-//! cache, the whole workgroup stopping and starting together. The sudden change of current makes the voltage sag, which a
+//! The `droop` load of the core test (docs/GPUSTRESS.md §5b): bursts of arithmetic broken off by reads that mostly
+//! miss the caches, the whole workgroup stopping and starting together. The sudden change of current makes the voltage sag, which a
 //! steady load never does. How long bursts and stalls have to be differs from card to card, so both are swept.
-use crate::cores::{calibrate, Halt, Load, Log, Wrong};
+use crate::cores::{calibrate, halt, Halt, Load, Log, Wrong, MAX_S};
 use crate::ctx::{Buf, Ctx, Mem, DEPTH};
 use crate::exact::{Known, Names, Work};
 use ash::vk;
@@ -11,7 +11,8 @@ const NAMES: Names = ("droop", "droop_cpu");
 const BURSTS: u32 = 10;  // 16, 32, ... 8192 steps
 const READS: u32 = 4;    // 1, 2, 4, 8
 const TARGET_S: f64 = 0.1;
-/// Bigger than any GPU's last cache; smaller only where a quarter of the free memory is less.
+/// Bigger than the last cache of the GPUs known today; smaller only where a quarter of the free memory is less, and then it
+/// may fit one, so the size is reported.
 const TABLE_MAX: u64 = 256 << 20;
 const TABLE_MIN: u64 = 16 << 20;
 
@@ -31,12 +32,14 @@ impl Cost {
         self.one + (self.all - self.one).max(0.0) * (reads - 1) as f64 / (self.most - 1).max(1) as f64
     }
 
-    /// How many cycles of this shape take TARGET_S. A burst too long for this GPU is cut to one that fits.
-    fn work(&self, (burst, reads): (u32, u32), mask: u32) -> Work {
-        let burst = (burst as f64).min(TARGET_S / self.step).max(1.0) as u32;
-        let reads = reads.min(self.most);
+    /// How many cycles of this shape take `target` seconds. Where not even one fits, there are fewer reads (until a stall
+    /// is at most half of it), then a shorter burst.
+    fn work(&self, (burst, reads): (u32, u32), mask: u32, target: f64) -> Work {
+        let mut reads = reads.min(self.most);
+        while reads > 1 && self.stall(reads) > target / 2.0 { reads /= 2; }
         let stall = self.stall(reads);
-        let n = (TARGET_S / (burst as f64 * self.step + stall)).clamp(1.0, (1 << 20) as f64) as u32;
+        let burst = (burst as f64).min((target - stall) / self.step).max(1.0) as u32;
+        let n = (target / (burst as f64 * self.step + stall)).clamp(1.0, (1 << 20) as f64) as u32;
         Work { n, burst, reads, mask }
     }
 }
@@ -60,17 +63,20 @@ impl Droop {
 
 impl Load for Droop {
     fn ready(&mut self, seed: u32, log: &mut Log) -> Result<Option<Halt>, vk::Result> {
-        self.known.fill_table(self.mask)?;  // written anew: a word that went bad is reported once, not for the rest of the test
-        let (known, mask) = (&mut self.known, self.mask);
-        let Some((n, t)) = calibrate(1024, |n| known.timed(Work::steps(n), seed, NAMES, log))? else { return Ok(Some(Halt::TooSlow)) };
+        self.known.ctx.phase("table");
+        self.known.fill_table(self.mask, log.until)?;  // written anew: a word that went bad is reported once, not for the rest of the test
+        self.known.ctx.phase("calibration");
+        let (known, mask, until) = (&mut self.known, self.mask, log.until);
+        let Some((n, t)) = calibrate(1024, until, |n| known.timed(Work::steps(n), seed, NAMES, log))? else { return Ok(Some(Halt::TooSlow)) };
         let step = t / n as f64;
         let mut stall = |reads| -> Result<Option<f64>, vk::Result> {
-            let timed = calibrate(1, |n| known.timed(Work { n, burst: 16, reads, mask }, seed, NAMES, log))?;
+            let timed = calibrate(1, until, |n| known.timed(Work { n, burst: 16, reads, mask }, seed, NAMES, log))?;
             Ok(timed.map(|(n, t)| (t / n as f64 - 16.0 * step).max(0.0)))
         };
         let Some(one) = stall(1)? else { return Ok(Some(Halt::TooSlow)) };
         (self.cost, self.shrink) = (Cost { step, one, all: one, most: 1 }, 1.0);
         for most in [8, 4, 2] {
+            if let Some(h) = halt(until) { return Ok(Some(h)); }
             if let Some(all) = stall(most)? {
                 self.cost = Cost { step, one, all, most };
                 break;
@@ -80,16 +86,21 @@ impl Load for Droop {
     }
 
     fn send(&mut self, pass: u64) -> Result<(), vk::Result> {
-        let mut w = self.cost.work(shape(self.sent), self.mask);
-        w.n = ((w.n as f64 * self.shrink) as u32).max(1);
+        let w = self.cost.work(shape(self.sent), self.mask, TARGET_S * self.shrink);
         self.sent = self.sent.wrapping_add(1);
         self.known.pass(pass, w)
     }
 
+    fn info(&self) -> Option<(&'static str, serde_json::Value)> { Some(("droop_table_mib", (((self.mask as u64 + 1) * 4) >> 20).into())) }
+
     fn wrong(&self, pass: u64) -> Vec<Wrong> { self.known.findings((pass % DEPTH as u64) as usize, NAMES) }
 
-    /// The cost of a shape is worked out, not timed: when one was far off, all get smaller until the next calibration.
-    fn took(&mut self, seconds: f64) { if seconds > crate::cores::MAX_S { self.shrink /= 2.0; } }
+    /// The cost of a shape is worked out, not timed, and a new calibration would work it out the same way: when one was far
+    /// off, all get smaller until the next one that is due. When that does not help either, it is due now.
+    fn took(&mut self, seconds: f64) -> bool {
+        if seconds > MAX_S { self.shrink /= 2.0; }
+        self.shrink < 0.1
+    }
 }
 
 #[cfg(test)]
@@ -110,12 +121,26 @@ mod tests {
         for (step, one, all, most) in [(5e-6, 1e-5, 4e-5, 8), (1e-4, 1e-3, 5e-3, 8), (1e-9, 1e-9, 1e-9, 8), (5e-6, 1e-2, 5e-3, 8), (0.05, 0.1, 0.1, 2), (1e-4, 0.2, 0.2, 1)] {
             let c = Cost { step, one, all, most };
             for k in 0..40 {
-                let w = c.work(shape(k), 0xffff);
+                let w = c.work(shape(k), 0xffff, TARGET_S);
                 let stall = c.stall(w.reads);
                 let t = w.n as f64 * (w.burst as f64 * step + stall);
                 assert!(w.n >= 1 && w.burst >= 1 && w.reads <= most && t <= TARGET_S + stall + step, "{c:?} {w:?}: {t}");
             }
         }
+    }
+
+    /// One cycle of the longest shape would take 282 ms here: with n = 1 only the shape itself can get smaller.
+    #[test]
+    fn a_shape_that_does_not_fit_gets_smaller() {
+        let c = Cost { step: 1e-5, one: 1e-3, all: 0.2, most: 8 };
+        let mut last = f64::MAX;
+        for target in [TARGET_S, TARGET_S / 2.0, TARGET_S / 4.0] {
+            let w = c.work((8192, 8), 0xffff, target);
+            let t = w.n as f64 * (w.burst as f64 * c.step + c.stall(w.reads));
+            assert!(t <= target * 1.01 && t < last && w.burst > 100, "{w:?}: {t}");
+            last = t;
+        }
+        assert_eq!(c.work((16, 1), 0xffff, TARGET_S).reads, 1);
     }
 
     #[test]
