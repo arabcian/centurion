@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA Curve: core tests count again, and one profile is one row in the history
+- **Test results reach the profile marks and the undervolt planner** when no VRAM lock was written since boot. That state was taken for unknown and
+  the result left out. A lock write that failed is still unknown. Results recorded before this change without a lock record still do not count:
+  test the curve again.
+- **A profile no longer gets a new row in Curve stability each time it is applied.** The clocks read back were part of its fingerprint, and they move
+  with the temperature. Another offset, memory offset, power limit, lock or driver is still another row. Rows written before stay as they are.
+- The curve journal keeps the values of a curve with all its points read back, up to 16 KiB instead of 8.
+
 ### Development: shorter CI, and the same checks on your own computer
 - CI ran twice for every commit of an open pull request, and once more when a branch and `experimental` got the same commit. It now runs for pull
   requests and for pushes to `main` and `experimental`. The GUI job builds and tests on all cores and reuses compiled files between runs.
@@ -91,6 +99,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Fixed: a frame held back by the limit of three whole-keyboard flashes a second came out brighter than it was drawn.
 
 ### Build
+- `tools/legion_session.py` records a hardware acceptance session: GPU offsets before and after, and how a GPU trial ends when Centurion or its
+  helper is killed. It writes no hardware setting.
 - No more "loop not unrolled" warnings from `ld.lld` in a build with PGO and LTO.
 
 ### CO Search

@@ -161,3 +161,28 @@ fn nv09_a_profile_of_another_card_or_layout_is_refused() {
         assert_eq!(sim::card(|c| c.writes.is_empty()), !ok);
     }
 }
+
+#[test]
+fn nv35_a_vram_lock_never_written_is_no_lock_but_a_failed_write_is_unknown() {
+    sim::install(Card::new(RTX5080));
+    assert_eq!((limits::recorded_lock("mem_lock", 0), limits::mem_lock_state(0)), (None, Some(None)));
+    limits::set_mem_locked_clocks(14001, 14001, 0).unwrap();
+    assert_eq!(limits::mem_lock_state(0), Some(Some((14001, 14001))));
+    limits::reset_mem_locked_clocks(0).unwrap();
+    assert_eq!(limits::mem_lock_state(0), Some(None));
+    // A write that failed on the way may or may not have reached the card.
+    let mut failed = 0;
+    for at in 1..20 {
+        sim::install(Card::new(RTX5080));
+        sim::card(|c| c.fault = Some((at, Fault::Refused, false)));
+        if limits::set_mem_locked_clocks(14001, 14001, 0).is_ok() { continue; }
+        if sim::card(|c| c.unknown_records.contains("mem_lock")) {
+            failed += 1;
+            assert_eq!((limits::recorded_lock("mem_lock", 0), limits::mem_lock_state(0)), (None, None), "call {at}");
+            sim::card(|c| c.fault = None);
+            limits::reset_mem_locked_clocks(0).unwrap();
+            assert_eq!(limits::mem_lock_state(0), Some(None), "call {at}");
+        }
+    }
+    assert!(failed > 0, "the lock setter was never hit");
+}
