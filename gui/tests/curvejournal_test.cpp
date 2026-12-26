@@ -8,7 +8,7 @@ int main(int argc,char **argv) {
     QJsonObject point{{"domain","gpu"},{"index",3},{"volt_uV",600000},{"freq_kHz",1200000},{"freq_offset_kHz",-120000}};
     QJsonObject reply{{"request_id","new"},{"gpu","GPU A"},{"device_identity",device},{"vf_curve",QJsonArray{point}},{"mem_offset_mhz",0}};
     QJsonObject data{{"curve_deltas",QJsonObject{{"3",-120000}}},{"mem_offset_mhz",0}};
-    QJsonObject req{{"op","apply_gpu_offsets"},{"request_id","new"},{"expected_gpu","GPU A"},{"expected_device",device},{"expected_points",QJsonArray{QJsonArray{3,600000}}},{"profile_data",data}};
+    QJsonObject req{{"op","apply_gpu_offsets"},{"request_id","new"},{"expected_gpu","GPU A"},{"expected_device",device},{"expected_points",QJsonArray{QJsonValue(QJsonArray{3,600000})}},{"profile_data",data}};
     auto status=[&](bool reached=true,bool ok=true){return curvejournal::inspect(req,reply,reached,ok).value("status").toString();};
     CHECK(curvereadback::verifiedDevice(device)); CHECK(status()==QStringLiteral("point_match_only"));
     CHECK(status(false)==QStringLiteral("unknown")); CHECK(status(true,false)==QStringLiteral("helper_failed"));
