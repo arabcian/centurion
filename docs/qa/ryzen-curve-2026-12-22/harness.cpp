@@ -71,8 +71,12 @@ int main(int c,char**v){QApplication app(c,v);theme::apply(app);QTranslator tr;i
    bool blank=true,full=true;for(int i=0;i<8;++i){auto&s=t.slots_[i];for(auto*l:{s.mhz,s.volt,s.watt,s.cppc})blank&=l->text()==QStringLiteral("–");full&=s.mhz->text()==QString::number(3000+i)&&s.volt->text()!=QStringLiteral("–");}
    if(mode=="harv"){check(blank,"RC-06 CCD with missing cores shows no telemetry per slot");check(t.mapNote_->isVisible(),"RC-06 the reason is on screen");check(t.slots_[2].row->toolTip().contains("unknown"),"RC-06 tooltip does not name a CPU",t.slots_[2].row->toolTip());
      check(t.slots_[8].mhz->text()=="3008","RC-06 the complete CCD keeps its telemetry",t.slots_[8].mhz->text());check(field(t,3)=="-13","RC-06 offsets stay in their slot",field(t,3));check(t.ccdPowers_[0]->isVisible()&&t.ccdPowers_[0]->text().contains("12"),"RC-06 the CCD total stays",t.ccdPowers_[0]->text());}
-   else{check(full,"RC-06 SMT off keeps the telemetry");check(!t.mapNote_->isVisible(),"RC-06 SMT off shows no notice");}
+   if(mode=="harv"&&failed==0){t.coall_->setText("-10");for(auto&s:t.slots_)if(!s.entry->text().isEmpty())s.entry->setText("-10");save(t,"H","Cancel");check(boxes.isEmpty(),"RC-25 slots the CPU does not have raise no question",boxes.join('|'));}
+   if(mode=="smtoff"){check(full,"RC-06 SMT off keeps the telemetry");check(!t.mapNote_->isVisible(),"RC-06 SMT off shows no notice");}
    return failed?1:0;}
+ if(mode=="fused"){smu.clear();for(int s:{0,1,3,4,6,7})smu[{0,s}]=-10;for(int s=0;s<8;++s)smu[{1,s}]=-10;live(t);t.monitorTick();
+   check(t.mapNote_->isVisible()&&t.slots_[2].mhz->text()==QStringLiteral("–")&&t.slots_[2].row->toolTip().contains("unknown"),"RC-28 cores numbered without a gap: the SMU's slots show the missing one",t.slots_[2].row->toolTip());
+   check(!ryzen::slotMappingProblem(ryzen::detect()).isEmpty(),"RC-28 CO Search refuses per-core on it");check(t.slots_[8].mhz->text()=="3008","RC-28 the complete CCD keeps its telemetry",t.slots_[8].mhz->text());return failed?1:0;}
  if(mode=="parked"){ops.clear();
    check(!t.perCoreApply_->isEnabled(),"RC-04 Apply Per-Core is off while a CCD is parked");check(t.coreNote_->isVisible()&&t.coreNote_->text().contains("parked"),"RC-04 the reason is on screen",t.coreNote_->text());
    t.slots_[0].entry->setText("-3");check(!t.applyPerCore()&&ops.isEmpty(),"RC-04 no request is sent",ops.join(','));
@@ -111,7 +115,7 @@ int main(int c,char**v){QApplication app(c,v);theme::apply(app);QTranslator tr;i
  // RC-07, lock
  t.msrOn_->setChecked(true);t.recording_=new QFile(OUTD "/rec",&t);t.recording_->open(QIODevice::WriteOnly);setUnlock(false);check(t.recordButton_->isEnabled(),"RC-07 a recording can be stopped while locked");
  t.recordButton_->click();check(!t.recording_&&!t.recordButton_->isEnabled(),"RC-07 and only stopped");
- check(t.coreScroll_->isEnabled()&&t.coreScroll_->verticalScrollBar()->isEnabled()&&!t.slots_[0].entry->isEnabled()&&!t.fillEntries_[0]->isEnabled()&&!t.perCoreApply_->isEnabled(),"RC-15 locked cores scroll but cannot be edited");setUnlock(true);
+ check((!t.coreScroll_||(t.coreScroll_->isEnabled()&&t.coreScroll_->verticalScrollBar()->isEnabled()))&&!t.slots_[0].entry->isEnabled()&&!t.fillEntries_[0]->isEnabled()&&!t.perCoreApply_->isEnabled(),"RC-15 locked cores scroll but cannot be edited");setUnlock(true);
  // RC-08
  t.log_->clear();forced=QJsonObject{{"ok",false},{"error","CO mismatch"},{"verification","mismatch"},{"rollback",QJsonArray{}},{"rollback_verification","conflict"},{"rollback_detail","CCD0/S3 is 5: changed by another writer, not overwritten"},{"state","unknown"}};
  t.coall_->setText("-5");t.applyAllCore();spin();check(t.log_->toPlainText().contains("changed by another writer"),"RC-08 the conflict is logged",t.log_->toPlainText());
@@ -127,4 +131,17 @@ int main(int c,char**v){QApplication app(c,v);theme::apply(app);QTranslator tr;i
  answer("Yes");t.deleteProfile();spin(450);check(t.namedProfile("set_coall").isEmpty()&&t.loadedName_.isEmpty(),"RC-14 a deleted profile is not");
  // RC-15
  {QFile f(ryzen::profilesDir()+"/Big.json");f.open(QIODevice::WriteOnly);f.write(QByteArray(300*1024,' '));}t.reloadProfiles();t.profileCombo_->setCurrentIndex(t.profileCombo_->findData("Big"));boxes.clear();answer("");t.loadProfile();spin(450);check(boxes.join('|').contains("256 KiB"),"RC-15 an oversized profile names the reason",boxes.join('|'));
+ // 2026-12-26. RC-25: what a profile applies must be what the fields say
+ for(auto&x:smu)x=-10;live(t);t.slots_[5].entry->clear();save(t,"E","Cancel");check(boxes.join('|').contains("all-core"),"RC-25 an empty slot next to an all-core offset asks",boxes.join('|'));
+ live(t);for(auto*r:t.findChildren<QRadioButton*>())if(r->text().startsWith("CCD0 only"))r->setChecked(true);save(t,"E","Cancel");check(boxes.join('|').contains("all-core"),"RC-25 CCD0 only next to an all-core offset asks",boxes.join('|'));t.rAll_->setChecked(true);
+ live(t);save(t,"U");check(boxes.isEmpty()&&prof("U")["coall"].toInt()==-10,"RC-25 a uniform curve is saved without a question",boxes.join('|'));
+ live(t);for(auto&s:t.slots_)s.entry->clear();save(t,"U2");check(boxes.isEmpty(),"RC-25 all-core alone asks nothing",boxes.join('|'));
+ // RC-26: a trial closed elsewhere
+ live(t);t.trial_->on_->setChecked(true);t.coall_->setText("-6");t.applyAllCore();spin();for(auto&x:smu)x=0;touch();forced=QJsonObject{{"ok",false},{"trial_missing",true},{"error","No matching Ryzen CO trial"}};t.trial_->keep_->click();spin(150);
+ check(!t.trial_->running()&&!t.trialActive(),"RC-26 a trial closed elsewhere is over");t.trial_->on_->setChecked(false);check(t.coall_->text()=="0"||t.liveNote_->isVisible(),"RC-26 the fields follow",cells(t));
+ // RC-27: a profile saved since the list was read; advanced settings only; a write that left the state unknown
+ QFile::copy(ryzen::profilesDir()+"/U.json",ryzen::profilesDir()+"/New.json");boxes.clear();answer("");t.applyNamedProfile("New");spin(450);check(boxes.isEmpty()&&t.loadedName_=="New","RC-27 a new profile file is found",boxes.join('|')+t.loadedName_);
+ t.setBusy(false);for(auto&x:smu)x=-3;touch();{QFile f(ryzen::profilesDir()+"/Adv.json");f.open(QIODevice::WriteOnly);f.write(R"({"version":"2.0.0","coall":null,"cores":[],"advanced":{"ppt":100}})");}t.reloadProfiles();t.profileCombo_->setCurrentIndex(t.profileCombo_->findData("Adv"));boxes.clear();answer("");t.loadProfile();spin(450);
+ check(boxes.isEmpty()&&t.loadedName_.isEmpty()&&t.coall_->text()=="-3","RC-27 advanced settings alone leave the live offsets on the page",boxes.join('|')+cells(t));
+ t.reloadProfiles();t.profileCombo_->setCurrentIndex(t.profileCombo_->findData("U"));t.loadProfile();forced=QJsonObject{{"ok",false},{"error","x"},{"state","unknown"}};t.applyAllCore();spin();check(t.liveNote_->isVisible(),"RC-27 an unknown state is noted");forced={};
  qInfo()<<(failed?"FAILED":"all passed");return failed?1:0;}

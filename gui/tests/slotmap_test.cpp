@@ -12,5 +12,11 @@ int main() {
     // Out of order, or an unreadable id.
     CHECK(!slotmap::problem({CoreIds{1,0,2}}, {}).empty());
     CHECK(!slotmap::problem({CoreIds{0, std::nullopt, 2}}, {}).empty());
+    // Core 2 fused off, but Linux numbers the remaining ones 0..6: only the SMU's own slots show it.
+    CHECK(slotmap::problem({CoreIds{0,1,2,3,4,5,6}}, {}).empty());
+    CHECK(!slotmap::problem({CoreIds{0,1,2,3,4,5,6}}, {}, {{0,1,3,4,5,6,7}}).empty());
+    CHECK(!slotmap::problem({CoreIds{0,1}, CoreIds{8,9}}, {}, {{0,1}, {1,2}}).empty());
+    // The last slots are the missing ones, or the slots were never read.
+    CHECK(slotmap::problem({CoreIds{0,1,2,3,4,5}, CoreIds{8,9}}, {}, {{0,1,2,3,4,5}, {}}).empty());
     return 0;
 }

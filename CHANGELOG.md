@@ -39,6 +39,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **After a failed Apply** the previous curve comes back together with its core cap when that cap was last set or released in Centurion.
   Before, it always ended at stock.
 
+### Curve Optimizer and Intel undervolt: second review
+- **Curve Optimizer:** the page says when a fused-off core makes the core numbers unsafe to use (seen only from the slots the CPU answers for),
+  a trial the helper had already ended no longer comes back as a countdown, a failed write whose result is unknown makes the page read the
+  live values again, and saving a per-core profile asks when it would leave cores at 0 that an all-core offset covers now.
+- **Intel, reset stays:** after Reset (page, tray) or the crash guard, the boot service no longer writes its own limits back within seconds and
+  its voltages at the next plug change or resume. Store a boot profile again, or restart, to hand the CPU back to it.
+- **Intel, resume without the service:** the values of a scene come back, not the boot profile.
+- **Intel, locked by the BIOS:** a refused voltage write is reported as "nothing changed", not as an unknown state.
+- **Intel page:** ticking PL1, PL2 or the TCC offset starts from the live value instead of a fixed one, a failed read keeps what is on the page,
+  a profile from the tray waits for a running trial, and the ThrottleStop import says when it had to limit a value.
+- **Simulated Intel CPUs** (`docs/qa/intel-uv-2026-12-26/run.sh`) run the real helper, service, search tool and page without the hardware.
+
 ### Changed
 - **Home, Processor card (Experimental look):** the dial, the curve and the CCD temperatures are Ryzen red on an AMD processor; on Intel they
   stay blue. The red adapts to the theme. With it, the zone past the temperature limit is amber, and the disc lights up at the limit.
