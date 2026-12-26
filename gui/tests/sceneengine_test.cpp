@@ -43,6 +43,7 @@ extern QString fwattrTestWmiDevices;
 static QString root;
 // The window's Overview page refreshes itself in a longer test: no GPU, no helper (hometab_test.cpp).
 extern std::function<bool()> testOverviewGpu;
+extern std::optional<QString> testNvidiaPci;
 extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 
 static void put(const QString &path, const QByteArray &data) {
@@ -196,6 +197,15 @@ int sceneEngineTest(int argc, char **argv) {
     put(root + "/power/ACAD/type", "Mains");
     put(root + "/power/ACAD/online", "1");
     sysinfo::testPower = root + "/power";
+
+    // The scenarios are about a machine without an NVIDIA card or a backlight, on no particular desktop. This one may
+    // have all of it, and a scene here must not reach its screen.
+    testNvidiaPci = QString();
+    qunsetenv("XDG_CURRENT_DESKTOP");
+    put(root + "/bin/centurion-display", "#!/bin/sh\nexit 1\n");
+    CHECK(QFile::setPermissions(root + "/bin/centurion-display", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    qputenv("PATH", (root + "/bin:").toUtf8() + qgetenv("PATH"));
+    CHECK(scenes::displayTool() == root + "/bin/centurion-display");
 
     testOverviewGpu = [] { return false; };
     testOverviewHelper = [](const QJsonObject &, const userhelper::Callback &) {};

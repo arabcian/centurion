@@ -450,8 +450,10 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
     add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp tests/homeguard_test.cpp ${CENTURION_GUI_SOURCES})
     target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
+    # Its own helper directory: the installed helpers must not answer when Centurion is installed on this machine.
     target_compile_definitions(centurion-hometab-test PRIVATE
-        $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
+        $<FILTER:$<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS>,EXCLUDE,^CENTURION_HELPER_DIR=>
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp tests/homeguard_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals stress gputrial)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
