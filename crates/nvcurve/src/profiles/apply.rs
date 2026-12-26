@@ -58,31 +58,6 @@ fn checked_limits(idx: u32, p: &ProfileData) -> Result<(), String> {
     Ok(())
 }
 
-/// Non-P0 memory offsets from LACT/other tools must not silently survive a
-/// profile switch. Do not clear third-party P-state settings without asking.
-pub fn nonzero_other_memory_pstates(idx: u32) -> Result<Vec<String>, String> {
-    let nv = crate::nvml::ready()?;
-    let h = nv.handle(idx)?;
-    if !nv.has("nvmlDeviceGetClockOffsets") { return Ok(Vec::new()); }
-    let states = match nv.supported_pstates(h) {
-        Ok(states) => states,
-        Err(e) if crate::nvml::unsupported(&e) => return Ok(Vec::new()),
-        Err(e) => return Err(format!("cannot inspect memory P-states before profile apply: {e}")),
-    };
-    let mut stale = Vec::new();
-    for s in states.into_iter().filter(|&s| s != 0) {
-        match nv.get_clock_offset(h, crate::nvml::CLOCK_MEM, s) {
-            Ok(o) if o.offset_mhz != 0 => stale.push(format!("P{s}: {:+} raw MHz", o.offset_mhz)),
-            Ok(_) => {},
-            // A P-state without offset support cannot hold one. Any other read
-            // failure is no evidence of a clean GPU state.
-            Err(e) if crate::nvml::unsupported(&e) => {},
-            Err(e) => return Err(format!("cannot verify P{s} memory offset: {e}")),
-        }
-    }
-    Ok(stale)
-}
-
 /// Build one full *logical* clock-table request from the currently active
 /// point mask. This clears stale CT memory deltas and every unmentioned core
 /// point, without a separate reset phase. Never send unknown indices.
@@ -176,13 +151,6 @@ fn changed_points(deltas: &vfcurve::PointDeltas, old: &[i32]) -> vfcurve::PointD
 fn memory_points(state: &CurveState, deltas: &vfcurve::PointDeltas) -> vfcurve::PointDeltas {
     deltas.iter().filter(|&(&i, _)| state.points.iter().any(|pt| pt.index as i64 == i && pt.domain == Domain::Memory))
         .map(|(&i, &d)| (i, d)).collect()
-}
-
-/// Is this CT memory delta exactly the NVML offset (effective MHz) as the driver shows it, in the
-/// effective or in NVML's doubled unit? Anything else is a leftover of its own and gets cleared.
-fn mirrors_memory_offset(ct_khz: i64, effective_mhz: i32) -> bool {
-    let khz = i64::from(effective_mhz) * 1000;
-    ct_khz != 0 && (ct_khz == khz || ct_khz == 2 * khz)
 }
 
 /// Memory points after the NVML write: 0 (the driver keeps the offset elsewhere) or the requested offset,
@@ -329,9 +297,11 @@ fn preflight_profile(gpu_index: usize, p: &ProfileData, cfg: &Config,
     if !p.gpu_name.is_empty() && p.gpu_name != gname {
         return Err(format!("profile GPU {:?} differs from actual GPU {:?}", p.gpu_name, gname));
     }
-    let stale = nonzero_other_memory_pstates(idx)?;
-    if !stale.is_empty() {
-        return Err(format!("nonzero memory offsets in other P-states ({}); reset them explicitly before applying", stale.join(", ")));
+    // An offset one P-state has on its own (another tool, a reset that failed halfway) must not survive a profile
+    // switch unnoticed, nor be cleared without asking. The one set here for the whole card is replaced below.
+    let foreign = limits::foreign_memory_offsets(idx)?;
+    if !foreign.is_empty() {
+        return Err(format!("some P-states have a memory offset of their own ({foreign}), from another tool or an incomplete reset; clear it with Reset All, then apply again"));
     }
     if let Some((_, _, device)) = expected {
         if &gpu::curve_device_identity(gpu_index,g,&gname)? != device { return Err("GPU device identity changed; read the curve again".into()); }
@@ -447,7 +417,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let core: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !memory.contains_key(i)).map(|(&i, &d)| (i, d)).collect();
     // Memory points that show the active NVML offset are NVML's to change: writing 0 there would drop it.
     let mirrored = |i: &i64| memory.contains_key(i) && usize::try_from(*i).ok().and_then(|i| previous_offsets.get(i))
-        .is_some_and(|&ct| mirrors_memory_offset(i64::from(ct), old_mem.unwrap_or(0)));
+        .is_some_and(|&ct| limits::mirrors_memory_offset(i64::from(ct), old_mem.unwrap_or(0)));
     let own: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !mirrored(i)).map(|(&i, &d)| (i, d)).collect();
     let mut changes = changed_points(&deltas, &previous_offsets);
     changes.retain(|i, _| !mirrored(i));
@@ -470,10 +440,12 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     // The core cap goes in BEFORE the curve it belongs to: a curve that relies on its cap (flatten, high
     // points raised) must never run, even for a moment, under the old cap or none. The cap of the curve
     // being replaced is unreadable, so a failure from here on returns to stock (see revert_profile).
-    // A profile without a cap releases the old one at the end instead: the new curve then runs under the
-    // old, tighter limit until then.
+    // The curve being replaced relies on its cap just as much: where that one is known to be lower, it stays
+    // until the new curve is in, and only then the cap goes up. A profile without a cap releases the old one
+    // at the end likewise: the new curve then runs under the old, tighter limit until then.
     let cap = p.gpu_clock_cap_mhz.map(|v| (v + p.gpu_clock_comp_mhz.unwrap_or(0)) as u32);
-    if let Some(max) = cap {
+    let first_cap = cap.map(|new| old_cap.flatten().map_or(new, |(_, old)| old.min(new)));
+    if let Some(max) = first_cap {
         changed_locks.core_lock = true; // setter can partially succeed
         if let Err(e) = limits::set_gpu_locked_clocks(0, max, idx) {
             // The curve has not been touched: when its own cap is certain to hold, leave it running.
@@ -546,13 +518,16 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
                 limits::set_power_limit(wanted, idx)?;
             }
         }
-        // A profile with a cap set it before the curve (above); one without releases the old cap last.
+        // Last: the cap goes up to the profile's own, or away when it has none.
         if cap.is_none() {
+            changed_locks.core_lock = true; // can fail and still have released it
             match limits::reset_gpu_locked_clocks(idx) {
-                Ok(()) => changed_locks.core_lock = true,
-                Err(e) if e.contains("Not Supported") || e.contains("not found") => {},
+                Ok(()) => {},
+                Err(e) if crate::nvml::unsupported(&e) => changed_locks.core_lock = false,
                 Err(e) => return Err(format!("reset GPU lock: {e}")),
             }
+        } else if let Some(max) = cap.filter(|_| cap != first_cap) {
+            limits::set_gpu_locked_clocks(0, max, idx).map_err(|e| format!("core clock cap: {e}"))?;
         }
         Ok(())
     })();
@@ -576,7 +551,12 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let final_error = final_error.or_else(|| {
         let wanted = p.mem_offset_mhz.unwrap_or(0) as i32;
         let got = limits::get_clock_offsets(idx).mem_offset_mhz;
-        (got != Some(wanted)).then(|| format!("NVML memory offset mismatch: requested {wanted}, read {got:?}"))
+        if got != Some(wanted) { return Some(format!("NVML memory offset mismatch: requested {wanted}, read {got:?}")); }
+        match limits::foreign_memory_offsets(idx) {
+            Ok(left) if left.is_empty() => None,
+            Ok(left) => Some(format!("memory offsets left in other P-states ({left})")),
+            Err(e) => Some(e),
+        }
     });
     let final_error = final_error.or_else(|| {
         let wanted = p.power_limit_w.map(|w| w as u32);
@@ -807,6 +787,7 @@ mod tests {
         assert!(!ok(1_500_000, 500) && !ok(-500_000, 500) && !ok(500_000, 0));
         assert!(!verify_memory_points(&mem, &[0, 0], 500).is_empty());
         // A leftover delta is not taken for the active NVML offset and gets cleared.
+        use limits::mirrors_memory_offset;
         assert!(mirrors_memory_offset(500_000, 500) && mirrors_memory_offset(500_000, 250));
         assert!(!mirrors_memory_offset(400_000, 500) && !mirrors_memory_offset(500_000, 0) && !mirrors_memory_offset(0, 0));
     }

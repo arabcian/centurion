@@ -146,10 +146,16 @@ pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::
     let (state, raw) = vfcurve::read_curve_with_raw_ct(g, "")?;
     let mask = vfcurve::get_boost_mask(g)?;
     let old = vfcurve::parse_ct_entries(raw.bytes());
+    // Memory points that only show the NVML offset are NVML's to change: it is reset there, or kept. When it
+    // cannot be read they go to 0 with the rest: a reset ends at stock rather than not at all.
+    let nvml_mem = if domain.is_none() && gpu::require_single_profile_target(gpu_index).is_ok() {
+        limits::get_clock_offsets(gpu_index as u32).mem_offset_mhz.unwrap_or(0)
+    } else { 0 };
     let mut zero = vfcurve::PointDeltas::new();
     for (i, &(d, _)) in old.iter().enumerate() {
         let active = mask[i / 8] & (1u8 << (i % 8)) != 0;
         let old_domain = state.points.iter().find(|p| p.index == i).map(|p| p.domain);
+        if old_domain == Some(Domain::Memory) && limits::mirrors_memory_offset(i64::from(d), nvml_mem) { continue; }
         let wanted = domain.is_none() || domain == old_domain;
         if active && wanted { zero.insert(i as i64, 0); }
         else if d != 0 && !active && domain.is_none() {
@@ -213,7 +219,7 @@ struct Nv(usize);
 impl ResetHw for Nv {
     fn identity(&self) -> Result<(), String> { gpu::require_single_profile_target(self.0) }
     fn curve(&self) -> Result<String, String> { reset_gpu_curve_verified(self.0) }
-    fn mem_offset(&self) -> Option<i32> { limits::get_clock_offsets(self.0 as u32).mem_offset_mhz }
+    fn mem_offset(&self) -> Option<i32> { limits::active_memory_offset(self.0 as u32) }
     fn set_mem_offset_zero(&self) -> Result<(), String> { limits::set_clock_offsets(None, Some(0), self.0 as u32) }
     fn all_clock_offsets(&self) -> Result<Vec<String>, String> { limits::reset_all_clock_offsets(self.0 as u32) }
     fn release_mem_lock(&self) -> Result<(), String> { limits::reset_mem_locked_clocks(self.0 as u32) }
@@ -264,10 +270,14 @@ fn reset_power_limit(hw: &dyn ResetHw, r: &mut ResetReport) {
     }
 }
 
-/// What a profile changes besides the curve and the core cap, put back: the NVML memory offset (P0, what
-/// profiles set), the VRAM clock lock and the power limit (to NVML's default). Every step is attempted.
-/// PowerMizer and the other P-states are not a profile's doing and stay.
-fn reset_profile_extras(hw: &dyn ResetHw, r: &mut ResetReport) {
+fn reset_curve(hw: &dyn ResetHw, r: &mut ResetReport) {
+    match hw.curve() {
+        Ok(m) => { r.done.push(m); r.set("curve", "verified"); }
+        Err(e) => { r.errs.push(e); r.set("curve", "failed"); }
+    }
+}
+
+fn reset_mem_offset(hw: &dyn ResetHw, r: &mut ResetReport) {
     match hw.mem_offset() {
         Some(0) => r.set("mem_offset", "unchanged"),
         Some(cur) => match hw.set_mem_offset_zero() {
@@ -279,6 +289,13 @@ fn reset_profile_extras(hw: &dyn ResetHw, r: &mut ResetReport) {
         },
         None => { r.errs.push("memory offset could not be read; not reset".into()); r.set("mem_offset", "unreadable"); }
     }
+}
+
+/// What a profile changes besides the curve and the core cap, put back: the NVML memory offset, the VRAM
+/// clock lock and the power limit (to NVML's default). Every step is attempted. PowerMizer is not a
+/// profile's doing and stays.
+fn reset_profile_extras(hw: &dyn ResetHw, r: &mut ResetReport) {
+    reset_mem_offset(hw, r);
     reset_mem_lock(hw, r);
     reset_power_limit(hw, r);
 }
@@ -292,13 +309,27 @@ pub fn reset_trial_with(hw: &dyn ResetHw) -> ResetReport {
         for k in ["curve", "mem_offset", "mem_lock", "power_limit"] { r.set(k, "skipped"); }
         return r;
     }
-    match hw.curve() {
-        Ok(m) => { r.done.push(m); r.set("curve", "verified"); }
-        Err(e) => { r.errs.push(e); r.set("curve", "failed"); }
-    }
+    reset_curve(hw, &mut r);
     reset_profile_extras(hw, &mut r);
     r
 }
+
+/// A scene whose GPU curve is "Reset": curve, core cap and memory offset go to stock, so an offset typed in
+/// before does not outlive the scene switch. The VRAM lock stays, as with a scene's curve profile, and so does
+/// the power limit, which the scene's firmware step may just have set.
+pub fn reset_scene_with(hw: &dyn ResetHw) -> ResetReport {
+    let mut r = ResetReport::default();
+    if let Err(e) = hw.identity() {
+        r.errs.push(e);
+        for k in ["curve", "mem_offset"] { r.set(k, "skipped"); }
+        return r;
+    }
+    reset_curve(hw, &mut r);
+    reset_mem_offset(hw, &mut r);
+    r
+}
+
+pub fn reset_scene_verified(gpu_index: usize) -> ResetReport { reset_scene_with(&Nv(gpu_index)) }
 
 pub fn reset_trial_verified(gpu_index: usize) -> ResetReport { reset_trial_with(&Nv(gpu_index)) }
 

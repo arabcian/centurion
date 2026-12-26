@@ -215,10 +215,10 @@ fn report_result(r: ops::ResetReport) -> OpResult {
 }
 
 fn op_reset_gpu_curve(p: &Obj) -> OpResult {
-    let result = if p.get("origin").and_then(Value::as_str) == Some("trial") {
-        report_result(ops::reset_trial_verified(0))
-    } else {
-        ops::reset_gpu_curve_verified(0)
+    let result = match p.get("origin").and_then(Value::as_str) {
+        Some("trial") => report_result(ops::reset_trial_verified(0)),
+        Some("scene") => report_result(ops::reset_scene_verified(0)),
+        _ => ops::reset_gpu_curve_verified(0),
     };
     refresh_result(RESET_RESULT, p);
     result
