@@ -84,8 +84,8 @@ TopBar::TopBar(QWidget *parent)
     nav_->setObjectName(QStringLiteral("expNav"));
     navRow_->setContentsMargins(4, 4, 4, 4);
     navRow_->setSpacing(3);
-    overflow_->setText(tr("More"));
-    overflow_->setAccessibleName(tr("More pages"));
+    overflow_->setText(QObject::tr("More"));
+    overflow_->setAccessibleName(QObject::tr("More pages"));
     overflow_->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(overflow_);
     overflow_->setMenu(menu);

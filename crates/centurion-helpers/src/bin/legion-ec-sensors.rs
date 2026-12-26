@@ -32,7 +32,7 @@ const INTERVAL: Duration = Duration::from_secs(2);
 fn clock_ms(id: libc::clockid_t) -> Option<i64> {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     if unsafe { libc::clock_gettime(id, &mut t) } != 0 { return None; }
-    Some(t.tv_sec as i64 * 1000 + t.tv_nsec as i64 / 1_000_000)
+    Some(t.tv_sec * 1000 + t.tv_nsec / 1_000_000)
 }
 
 fn main() {

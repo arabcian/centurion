@@ -87,7 +87,10 @@ QSize Sparkline::sizeHint() const { return {60, minimumSizeHint().height()}; }
 void Sparkline::push(std::optional<double> value, std::optional<qint64> capturedMs) {
     const qint64 now = sampleClock();
     const qint64 at = capturedMs.value_or(now);
-    if (!value || !std::isfinite(*value)) gap_ = true;
+    const QList<double> before = values_;
+    const QList<bool> breaks = breaks_;
+    const bool missing = !value || !std::isfinite(*value), gap = gap_;
+    if (missing) gap_ = true;
     else if (at > latestAt_ && at <= now) {
         breaks_.append(gap_ || (!times_.isEmpty() && at - times_.last() > std::max(5000, 3 * step_)));
         times_.append(at);
@@ -95,10 +98,14 @@ void Sparkline::push(std::optional<double> value, std::optional<qint64> captured
         latestAt_ = at;
         gap_ = false;
     }
-    while (!times_.isEmpty() && (times_.first() < now - qint64(history_) * 2000 || times_.size() > 8192)) {
+    while (!times_.isEmpty() && (times_.first() <= now - qint64(history_) * 2000 || times_.size() > 8192)) {
         times_.removeFirst(); values_.removeFirst(); breaks_.removeFirst();
     }
-    update();
+    // The place is taken once there is something to draw, and given back when the last reading has left the time axis.
+    if (values_.isEmpty()) { if (!isHidden()) hide(); return; }
+    if (isHidden() && parentWidget()) show();
+    // A reading that never moved leaves a full trace as it was.
+    if (missing || gap != gap_ || values_ != before || breaks_ != breaks) update();
 }
 
 void Sparkline::paintEvent(QPaintEvent *) {

@@ -43,3 +43,10 @@
 | E9 | Tray target stale/unknown, async read ardından yeniden açılış, stale max flag; Cooling doğrudan verified readback korunur, max/auto command semantics doğru. |
 
 Üretime hazır kabul etmeden önce mock regresyon + derleme gerekli. Kullanıcı testi Claude'a ayırmıştır; bu paket için remote push/merge izni verilmedi.
+
+## Claude incelemesi sonrası (2026-12-26)
+Bu iki tur güncel `experimental` üzerine alındı, aşağıdakiler değiştirildi. Yukarıdaki tablolar yamanın ilk halini anlatır.
+
+- Düzeltildi: kutucuk grafikleri hiç görünmüyordu; tepsi, Home kapalıyken fanları "Bilinmiyor" gösteriyordu; EC ve kamera yardımcıları reddedilince veya desteklenmeyince sonsuz yeniden deneniyor, parolasız erişimi olmayan kullanıcıya yeniden parola sorulabiliyordu; sınır bilgisi 15 saniyede bir kaybolabiliyordu; clippy hatası; eksik Türkçe metinler.
+- Geri alındı: boyutlandırma sırasındaki LayoutRequest döngüsünün silinmesi (OV-22), Tccd için ayrı satırlar (OV-11; eski değer temizliği kaldı), topoloji etiketleri (OV-12), watt listesinin kaldırılması (OV-19; pending/generation kaldı), fan ve güç kaynağı seçimi (OV-13; sayısal grafikler kaldı).
+- Testler: `homeguard-streams` ve `hometab` içindeki `deviceReads` yeni; `Sparkline` testleri zaman damgalı sözleşmeye çevrildi. Gerçek donanımda denenmedi.

@@ -88,11 +88,11 @@ std::optional<QString> testNvidiaPci;     // unset = this machine's; empty = no 
 std::function<QHash<QString, int>()> testFirmware;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 
-static void until(auto ready) {
+static void until(auto ready, int line = __builtin_LINE()) {
     QElapsedTimer timer;
     timer.start();
     while (!ready()) {
-        CHECK(timer.elapsed() < 4000);
+        if (timer.elapsed() >= 4000) { std::fprintf(stderr, "FAIL %d: still waiting\n", line); std::abort(); }
         QApplication::processEvents();
         QThread::msleep(1);
     }
@@ -806,7 +806,7 @@ struct HomeTabTest {
             auto *caption = new QLabel(i == 7 ? QStringLiteral("CCD başına CPU güç ayarları") : QStringLiteral("Sensor %1").arg(i + 1));
             caption->setWordWrap(true);
             sparks.append(grid.add(caption, value));
-            if (i != 7 && i != 8) for (double v : {40., 42., 45.}) sparks.last()->push(v);  // CCD, USB-C: text only
+            if (i != 7 && i != 8) for (double v : {40., 42., 45.}) { sysinfo::testClock += telemetry::Tick(2000); sparks.last()->push(v); }  // CCD, USB-C: text only
         }
         grid.show();
         auto settled = [&](int width, int height) {
@@ -876,20 +876,27 @@ struct HomeTabTest {
         }
         CHECK(widest < narrowest);
 
-        // A missing reading hides the trace (no stale endpoint); a new one brings it back.
+        // A missing reading keeps the trace without its end point; the next one starts a new piece of it.
         sparks.first()->push(std::nullopt);
-        CHECK(sparks.first()->isHidden() && sparks.first()->values_.size() == 3);
-        sparks.first()->push(46.);
-        CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
-        for (int i = 0; i < 70; ++i) sparks.first()->push(i);
+        CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 3 && sparks.first()->gap_);
+        sysinfo::testClock += telemetry::Tick(2000); sparks.first()->push(46.);
+        CHECK(sparks.first()->values_.size() == 4 && !sparks.first()->gap_ && sparks.first()->breaks_.last());
+        sparks.first()->push(47., sysinfo::testClock.count());  // the same acquisition again
+        CHECK(sparks.first()->values_.size() == 4);
+        for (int i = 0; i < 70; ++i) { sysinfo::testClock += telemetry::Tick(2000); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
         // The trace covers the same time at every refresh interval.
         sparks.first()->setStep(500);
-        for (int i = 0; i < 300; ++i) sparks.first()->push(i);
+        for (int i = 0; i < 300; ++i) { sysinfo::testClock += telemetry::Tick(500); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 240);
         sparks.first()->setStep(10000);
-        for (int i = 0; i < 20; ++i) sparks.first()->push(i);
+        for (int i = 0; i < 20; ++i) { sysinfo::testClock += telemetry::Tick(10000); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 12);
+        sysinfo::testClock += telemetry::Tick(121000);  // everything left the time axis: the tile gives the place back
+        sparks.first()->push(std::nullopt);
+        CHECK(sparks.first()->values_.isEmpty() && sparks.first()->isHidden());
+        sparks.first()->push(40.);
+        CHECK(!sparks.first()->isHidden());
 
         // The dial repaints when its picture changes (a tick, the colour, the peak or the limit), not on every reading.
         struct Paints final : QObject {
@@ -1248,6 +1255,7 @@ struct HomeTabTest {
         CHECK(home.liveRows_.last().value->text() == "package 10.0 W");
         CHECK(home.limiterText().contains("PL1"));
 
+        sysinfo::testClock += telemetry::Tick(2000);
         home.refreshLive();
         panel.refreshLive();
         until([&] { return cpu == 2 && battery == 2 && package == 2; });
@@ -1345,10 +1353,6 @@ struct HomeTabTest {
             ++firmwareReads;
             return QHash<QString, int>{{"cpu_temp", 90}};
         };
-        auto *combo = home.charge_ = new QComboBox(&home);
-        combo->addItem("Standard", "Standard");
-        combo->addItem("Fast", "Fast");
-        combo->setCurrentIndex(1);
         QSemaphore telemetryGate, deviceGate;
         std::atomic<int> calls{}, scans{}, active{}, peak{};
         sysinfo::PresentationReading sample;
@@ -1363,14 +1367,16 @@ struct HomeTabTest {
             CHECK(telemetryGate.tryAcquire(1, 5000));
             return sample;
         };
-        testCharge = [&] {
-            int n = ++active;
+        // The second stage of a sweep: a row without a metric, read on the worker.
+        auto *second = new QLabel(&home);
+        home.liveRows_.append({new QLabel(&home), second, [&] {
+            const int n = ++active;
             peak = std::max(n, peak.load());
             ++scans;
             CHECK(deviceGate.tryAcquire(1, 5000));
             --active;
-            return QStringLiteral("[Standard] Fast");
-        };
+            return QStringLiteral("second");
+        }, {}, nullptr, {}, false});
         auto idle = [&] { return home.livePhase_ == Phase::Idle; };
         home.show();
         until([&] { return calls == 1; });
@@ -1392,27 +1398,20 @@ struct HomeTabTest {
         }
         deviceGate.release();
         until([&] { return calls == 2; });
-        CHECK(combo->currentIndex() == 1 && plot->samples_.isEmpty() && value->text().isEmpty());
+        CHECK(plot->samples_.isEmpty() && value->text().isEmpty());
         telemetryGate.release(20);
         until([&] { return scans == 2; });
-        ++home.deviceGen_;
-        ++home.devicePending_;
-        --home.devicePending_;
-        ++home.deviceGen_;
         deviceGate.release();
         until(idle);
-        CHECK(peak == 1 && scans == 2 && combo->currentIndex() == 1);
+        CHECK(peak == 1 && scans == 2);
         CHECK(firmwareReads == 1); // hidden during the first device call
         CHECK(plot->samples_.size() == 1 && plot->samples_.last().cpu == 94);
         CHECK(spark->values_ == QList<double>{94} && home.limiterTone_ == "warn");
         home.refreshLive();
         until([&] { return scans == 3; });
-        ++home.devicePending_;
         sysinfo::testClock += sample.ttl;
         deviceGate.release(4);
         until(idle);
-        CHECK(combo->currentIndex() == 1);
-        --home.devicePending_;
         auto missing = [&] {
             CHECK(!plot->samples_.last().cpu && spark->values_.size() == 1);
             CHECK(home.limiterText_.isEmpty());
@@ -1423,7 +1422,6 @@ struct HomeTabTest {
         home.refreshLive();
         until(idle);
         missing();
-        CHECK(combo->currentIndex() == 0);
         sample.values["cpu_temp_c"] = std::numeric_limits<double>::quiet_NaN();
         home.refreshLive();
         until(idle);
@@ -1459,12 +1457,10 @@ struct HomeTabTest {
         });
         home.hide();
         home.liveRows_.clear();
-        ++home.devicePending_;
         home.show();
         telemetryGate.release();
         until([&] { return deliveries == 2 && idle(); });
         CHECK(value->text() == oldText && calls == 8 && scans == 7);
-        --home.devicePending_;
 
         // Hold the only pool thread until after hide. Exercise each source
         // without requesting telemetry, so only the second stage is queued.
@@ -1480,22 +1476,71 @@ struct HomeTabTest {
         QSemaphore busy, unblock;
         pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 5000)); });
         CHECK(busy.tryAcquire(1, 3000));
-        int before = scans;
         home.show();
         until([&] { return home.livePhase_ == Phase::ReadingDevices; });
         home.hide();
         unblock.release();
         until(idle);
-        CHECK(scans == before && getters == 0 && firmwareReads == 1);
+        CHECK(getters == 0 && firmwareReads == 1);
         home.show();
         until(idle);
-        CHECK(scans == before + 1 && getters == 1 && firmwareReads == 2);
+        CHECK(getters == 1 && firmwareReads == 2);
         CHECK(value->text() == "local");
         home.hide();
         pool->waitForDone();
-        testCharge = {};
         testFirmware = {};
         sysinfo::testReader = {};
+        deviceReads();
+    }
+
+    // The device rows are read beside the sweep: one read at a time, one more for any number of requests meanwhile,
+    // and an answer older than a write, a direct read or a suspend is not shown.
+    static void deviceReads() {
+        HomeTab home(HomeTab::Isolated{});
+        auto *combo = home.charge_ = new QComboBox(&home);
+        combo->addItem("Standard", "Standard");
+        combo->addItem("Fast", "Fast");
+        combo->setCurrentIndex(1);
+        QSemaphore gate;
+        std::atomic<int> reads{}, active{}, peak{};
+        std::atomic<bool> readable{true};
+        testCharge = [&] {
+            const int n = ++active;
+            peak = std::max(n, peak.load());
+            ++reads;
+            CHECK(gate.tryAcquire(1, 5000));
+            --active;
+            return readable ? QStringLiteral("[Standard] Fast") : QString();
+        };
+        const auto done = [&] { return !home.deviceReadBusy_; };
+        const auto begin = [&] {
+            const int n = reads;
+            combo->setCurrentIndex(1);
+            home.refreshDeviceAsync();
+            until([&] { return reads == n + 1; });
+        };
+        for (int i = 0; i < 100; ++i) home.refreshDeviceAsync();
+        until([&] { return reads == 1; });
+        CHECK(home.deviceReadBusy_ && combo->currentIndex() == 1);
+        gate.release(10);
+        until(done);
+        CHECK(reads == 2 && peak == 1 && combo->currentIndex() == 0);
+        CHECK(gate.tryAcquire(gate.available()));
+
+        begin(); ++home.deviceGen_; gate.release(); until(done);          // a write since
+        CHECK(combo->currentIndex() == 1);
+        begin(); ++home.deviceReadEpoch_; gate.release(); until(done);    // a direct read since
+        CHECK(combo->currentIndex() == 1);
+        begin(); sysinfo::testSuspend += 500000000; gate.release(); until(done);
+        CHECK(combo->currentIndex() == 1);
+        begin(); sysinfo::testClock += telemetry::Tick(7000); gate.release(); until(done);
+        CHECK(combo->currentIndex() == 1);
+        begin(); gate.release(); until(done);
+        CHECK(combo->currentIndex() == 0);
+        readable = false;                                                 // unreadable is not the last known mode
+        begin(); gate.release(); until(done);
+        CHECK(combo->currentIndex() == -1);
+        testCharge = {};
     }
 };
 

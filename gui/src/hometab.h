@@ -60,8 +60,8 @@ public:
 
     // Fan control for the tray menu (same sysfs writes / EC rules as the Home tab rows).
     struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto, -1 = unknown; max 0 = unknown
+    /// `cached`: what the page read in the last seconds, where it did; saves the blocking read while Home is open.
     QList<FanInfo> fanInfo(bool cached = false) const;
-    void refreshFanInfo(); // one nonblocking refresh for an open tray menu
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
     bool fanRecoveryPending() const { return fanRecovery_; }
@@ -237,6 +237,9 @@ private:
     int ecFailures_ = 0;
     qint64 ecStartedAt_ = 0, ecLastValidAt_ = 0;
     bool ecClosing_ = false;
+    bool ecWorked_ = false;            // gave a reading at least once
+    bool ecGaveUp_ = false;            // unsupported firmware / not authorized: don't retry
+    void ecStreamFailed(bool error);
     void checkEcStream();
     bool sleeping_ = false;
     qint64 ecSuspendNs_ = -1;
@@ -273,6 +276,7 @@ private:
     void updateCameraDemand();
     std::optional<bool> cameraBaseline_;
     qint64 cameraRetryAt_ = 0;
+    int cameraFailures_ = 0;
     QTimer *monitorTimer_ = nullptr;
     bool monitorVisible() const;
     QHash<QString, QCheckBox *> toggles_;

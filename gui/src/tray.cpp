@@ -950,11 +950,10 @@ void Tray::rebuild() {
     addLightingMenu();
 
     // Fans: all to max / Auto, or one fan at a fixed RPM (multiples of 100).
-    home->refreshFanInfo();
     const QList<HomeTab::FanInfo> fans = home->fanInfo(true);
     if (!fans.isEmpty()) {
         QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
-        const bool maxMode = home->fansMaxMode() && std::all_of(fans.cbegin(), fans.cend(), [](const auto &f) { return f.target >= 0; });
+        const bool maxMode = home->fansMaxMode();
         fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
                                                                               ? QString() : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target < 0; }) ? tr("Unknown") : tr("Auto"));
         // A speed of the user's own needs the unlock PIN, and closing the window locks it. Auto always works.
