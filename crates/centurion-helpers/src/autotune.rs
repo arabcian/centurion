@@ -659,6 +659,8 @@ pub struct Profile {
     pub amd_igpu: bool,
     pub intel_igpu: bool,
     pub wifi: bool,
+    /// The Wi-Fi/Bluetooth power-management master switch holds power save off: nothing to decide there.
+    pub wireless_pm_locked: bool,
     /// Wi-Fi adapters present (`bench::wifi_adapter`): a probe of another adapter does not count.
     pub wifi_adapters: Vec<String>,
     pub kernel: (u32, u32),
@@ -827,6 +829,7 @@ impl Profile {
             amd_igpu: amd_i,
             intel_igpu: intel_i,
             wifi,
+            wireless_pm_locked: tune::wireless_pm_locked(),
             wifi_adapters: crate::bench::wifi_adapters(),
             kernel: kernel_release(),
             numa_nodes,
@@ -2140,7 +2143,7 @@ fn io_rules(r: &mut Rules) {
         r.set_live("net.tcp_congestion", "bbr", "BBR models bandwidth/RTT instead of reacting to loss: steadier latency on Wi-Fi and long routes.");
         r.set_live("net.default_qdisc", "fq", "fq pacing, the qdisc BBR was designed for.");
     }
-    if p.wifi && !tune::wireless_pm_locked() {
+    if p.wifi && !p.wireless_pm_locked {
         // A probe on this adapter replaces the estimated latency; the radio's power stays an estimate.
         let (off, on, seen) = match p.wifi_probe() {
             Some(w) => {
@@ -3676,7 +3679,7 @@ mod tests {
             cstates: vec![CState { name: "POLL".into(), latency_us: 0 }, CState { name: "C1".into(), latency_us: 1 },
                           CState { name: "C2".into(), latency_us: 18 }, CState { name: "C3".into(), latency_us: 350 }],
             ram_kb: 32_166_484, swap: SwapKind::Zram, nvme: true, rotational: false, sata_hosts: false,
-            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true, wifi_adapters: vec!["mt7925e 14c3:7925".into()],
+            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true, wireless_pm_locked: false, wifi_adapters: vec!["mt7925e 14c3:7925".into()],
             kernel: (7, 2), mglru_ttl_step_ms: 1, numa_nodes: 1, scx: vec!["lavd".into()], project_c: false, dynamic_epp: true, uncore: None,
             clocksources: vec!["tsc".into(), "hpet".into(), "acpi_pm".into()],
             evidence: Evidence::default(),
@@ -4116,6 +4119,12 @@ mod tests {
         let mut wired = legion();
         wired.wifi = false;
         for g in Goal::ALL { assert_eq!(sleep(&wired, g), [None, None], "{g:?}"); }
+        let mut locked = legion();
+        locked.wireless_pm_locked = true;
+        for g in Goal::ALL {
+            assert_eq!(sleep(&locked, g), [None, None], "{g:?}");
+            assert!(get(&decide(g, &locked), "net.wifi_power_save").is_none(), "{g:?}");
+        }
     }
 
     #[test]

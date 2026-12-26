@@ -72,6 +72,10 @@
 #include <QThreadPool>
 #include <atomic>
 #include <cstdio>
+#include <QScopeGuard>
+#include <utility>
+
+namespace pp { extern QString testClassDir; }
 
 namespace sysinfo {
 QString testHwmon, testPower, testPowercap, testDrm;
@@ -969,7 +973,19 @@ struct HomeTabTest {
             CHECK(file.open(QIODevice::WriteOnly));
             file.write("0");
         }
+        // Five profiles, the most a Legion offers: their keys make the profile card the widest of the three.
+        const QString profiles = prefs.filePath(QStringLiteral("platform-profile"));
+        CHECK(QDir().mkpath(profiles + QStringLiteral("/platform-profile-0")));
+        for (const auto &[name, value] : {std::pair{"name", "lenovo-wmi-gamezone"}, {"profile", "balanced"},
+                                          {"choices", "low-power balanced performance max-power custom"}}) {
+            QFile file(profiles + QStringLiteral("/platform-profile-0/") + QString::fromLatin1(name));
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write(value);
+        }
+        const QString machineProfiles = std::exchange(pp::testClassDir, profiles);
+        const auto restoreProfiles = qScopeGuard([&] { pp::testClassDir = machineProfiles; });
         HomeTab home;
+        CHECK(home.buttons_.size() == 5);
         home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
@@ -1056,7 +1072,7 @@ struct HomeTabTest {
         // Just above the one-row cutoff, switch modes without issuing any hardware command.
         int required = 840;
         for (auto *card : top())
-            if (card != power) required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
+            required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
         home.resize(home.width() - host->width() + required + 20, 960);
         settle();
         wide();

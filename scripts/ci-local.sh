@@ -90,7 +90,7 @@ need() {  # need PART TOOL...
 
 part_rust() {
   need rust cargo || return
-  run cargo-test cargo test --workspace --locked
+  run cargo-test cargo test --workspace --locked --no-fail-fast
   if cargo clippy --version >/dev/null 2>&1; then run cargo-clippy cargo clippy --workspace --all-targets --locked -- -D warnings
   else report SKIPPED cargo-clippy "needs clippy"; fi
   # CI repeats this one as root; here it runs in a private namespace of your own user, or says that it was skipped.
@@ -105,8 +105,8 @@ part_gpustress() {
   [[ -n $icd ]] || { report SKIPPED gpustress "needs Mesa lavapipe (lvp_icd.json)"; return; }
   # Only the software device is visible, so no real graphics card is loaded.
   local vk=(env VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd" CENTURION_REQUIRE_LAVAPIPE=1)
-  run gpustress "${vk[@]}" cargo test --release --locked -p centurion-gpustress
-  run gpustress-faults "${vk[@]}" cargo test --release --locked -p centurion-gpustress --features fault-inject
+  run gpustress "${vk[@]}" cargo test --release --locked --no-fail-fast -p centurion-gpustress
+  run gpustress-faults "${vk[@]}" cargo test --release --locked --no-fail-fast -p centurion-gpustress --features fault-inject
   need spirv-val spirv-val || return
   run spirv-val bash -c 'set -eo pipefail
     find target/release/build -path "*centurion-gpustress*" -name "*.spv" -print0 > "$1"
