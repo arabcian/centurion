@@ -982,10 +982,20 @@ struct HomeTabTest {
             CHECK(file.open(QIODevice::WriteOnly));
             file.write(value);
         }
+        // And a sleeping NVIDIA GPU, so that there are three cards on every machine.
+        const QString gpu = prefs.filePath(QStringLiteral("gpu"));
+        CHECK(QDir().mkpath(gpu + QStringLiteral("/power")));
+        {
+            QFile file(gpu + QStringLiteral("/power/runtime_status"));
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write("suspended");
+        }
+        const auto machineGpu = std::exchange(testNvidiaPci, gpu);
+        const auto restoreGpu = qScopeGuard([&] { testNvidiaPci = machineGpu; });
         const QString machineProfiles = std::exchange(pp::testClassDir, profiles);
         const auto restoreProfiles = qScopeGuard([&] { pp::testClassDir = machineProfiles; });
         HomeTab home;
-        CHECK(home.buttons_.size() == 5);
+        CHECK(home.buttons_.size() == 5 && home.gpuCard_);
         home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
@@ -1073,7 +1083,15 @@ struct HomeTabTest {
         int required = 840;
         for (auto *card : top())
             required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
-        home.resize(home.width() - host->width() + required + 20, 960);
+        // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
+        const int around = home.width() - host->width();
+        for (int width = 800; width < required + 20; width += 20) {
+            home.resize(around + width, 960);
+            settle();
+            if (power->y() == 0) wide();
+            else CHECK(power->width() == host->width() && power->y() > home.cpuCard_->geometry().bottom());
+        }
+        home.resize(around + required + 20, 960);
         settle();
         wide();
         auto checkModes = [&] {
