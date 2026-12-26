@@ -103,6 +103,7 @@ Q_SIGNALS:
     void detectLaunchersChanged(bool on);
     void presetApprovalCheckRequested();
     void waitingApprovalsRequested();
+    void sceneRequested(const QString &name);  ///< show this scene on its page
 
 protected:
     void showEvent(QShowEvent *e) override;

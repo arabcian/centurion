@@ -38,6 +38,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextDocumentFragment>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using namespace optimizeparts;
@@ -366,9 +367,10 @@ void Page::updateBand() {
         head = preset.isEmpty() ? tr("%n setting(s) changed by hand", nullptr, count) : byHand ? tr("%1, changed by hand").arg(preset) : tr("%1 is active").arg(preset);
         sub = tr("%n setting(s) away from stock", nullptr, std::max(off, count));
         if (drift_.isEmpty() && refused_.isEmpty() && !tab_->readbackStale_) sub += tr(", all in place");
-        if (!history_.isEmpty() && history_.first().boot == diagsrc::bootId()) {
+        const auto newest = std::find_if_not(history_.cbegin(), history_.cend(), tunehistory::isVerification);
+        if (newest != history_.cend() && newest->boot == diagsrc::bootId()) {
             static const char *const WHO[] = {"", QT_TR_NOOP("by hand"), QT_TR_NOOP("by Autotune"), QT_TR_NOOP("by a scene"), QT_TR_NOOP("by game mode"), QT_TR_NOOP("at boot"), QT_TR_NOOP("by the guard")};
-            sub += QStringLiteral(" · ") + ago(history_.first().when) + QStringLiteral(", ") + tr(WHO[int(tunehistory::who(history_.first()))]);
+            sub += QStringLiteral(" · ") + ago(newest->when) + QStringLiteral(", ") + tr(WHO[int(tunehistory::who(*newest))]);
         }
     }
     sub = sub.toHtmlEscaped();
@@ -625,8 +627,10 @@ Plan Page::viewPlan() const {
     }
     return {};
 }
-Page::Shown Page::resolve(const Plan &plan) const {
+Page::Shown Page::resolve(const Plan &plan) const { return resolve(plan, plan); }
+Page::Shown Page::resolve(const Plan &plan, const Plan &deciding) const {
     Shown s{plan, {}, system(plan.kind == Plan::Replace), {}};
+    tuneplan::cover(deciding, s.system, tuneplan::shadows(tab_->shadows_));
     s.changes = tuneplan::changes(plan, s.system, &s.missing);
     return s;
 }
@@ -836,7 +840,7 @@ void Page::undoLast() {
     if (last < 0) return;
     Plan plan = tunehistory::before(history_, last, boot);
     plan.origin = Plan::Undo;
-    if (last + 1 < history_.size() && history_.at(last + 1).boot == boot) plan.preset = history_.at(last + 1).preset;
+    plan.preset = tunehistory::presetBefore(history_, last, boot);
     const Shown shown = resolve(plan);
     if (shown.changes.isEmpty()) { say(tr("Those values are back already."), theme::FG_DIM, SAID_MS); return; }
     const QByteArray wanted = identity(shown);
@@ -998,6 +1002,7 @@ void Page::save(const Shown &shown) {
     const QJsonObject edited = base.isEmpty() ? QJsonObject() : tab_->presetObject(base), old = edited.value("values").toObject();
     const QStringList oldKeys = old.keys();
     tuneplan::System now = system(false);
+    tuneplan::cover(shown.plan, now, tuneplan::shadows(tab_->shadows_));
     // A preset is a whole state: applying it takes back what it does not name, on the pages of System tools too. So what
     // Centurion changed there belongs in it. A proposal of Autotune stays the proposal.
     if (!report) for (const Row &r : std::as_const(tab_->rows_))
@@ -1079,6 +1084,7 @@ void Page::bringDraftBack() {
 void Page::link(const QString &to) {
     said_.clear();
     if (to == QLatin1String("draft")) bringDraftBack();
+    else if (to.startsWith(QLatin1String("scene:"))) Q_EMIT tab_->sceneRequested(QUrl::fromPercentEncoding(to.mid(6).toLatin1()));
     else if (to == QLatin1String("reapply")) { if (tab_->driftReapply_) tab_->driftReapply_(); setDrift({}, {}); }
     else if (to == QLatin1String("presets")) setView(View::Presets);
     else if (to.startsWith(QLatin1String("games:"))) {

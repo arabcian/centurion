@@ -1,7 +1,9 @@
 // What the four views of the Optimize page show. The frame around them is in optimizestudio.cpp.
 #include "autotunereport.h"
 #include "bootadvisor.h"
+#include "calibrationdialog.h"
 #include "calibrationreportpage.h"
+#include "consolelog.h"
 #include "diagsources.h"
 #include "i18n.h"
 #include "knobcatalog.h"
@@ -29,12 +31,14 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMenu>
+#include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 using namespace optimizeparts;
@@ -911,7 +915,8 @@ void Page::fillReport() {
     again_->setEnabled(!report_.d.isEmpty() && !tab_->autoRunning_ && !tab_->busy_);
     again_->setText(tab_->autoRunning_ ? tr("Working it out…") : tr("Work out again"));
     aboutReport();
-    const Shown all = resolve(reportPlan(true));
+    // A setting another proposed one decides over is no change, until that one is switched off.
+    const Shown all = resolve(reportPlan(true), reportPlan());
     QHash<QString, QString> source;
     for (const auto &v : report_.d.value("decisions").toArray()) source.insert(v.toObject().value("key").toString(), v.toObject().value("source").toString());
     const auto measured = [&source](const QString &key) { const QString s = source.value(key); return !s.isEmpty() && s != QLatin1String("structural"); };
@@ -925,7 +930,7 @@ void Page::fillReport() {
     const QJsonObject values = reportValues();
     QStringList placed;
     for (const Row &r : std::as_const(tab_->rows_))
-        if (r.home.isEmpty() && r.available && values.contains(r.key) && std::none_of(all.changes.cbegin(), all.changes.cend(), [&r](const Change &c) { return c.key == r.key; })) placed << r.key;
+        if (r.home.isEmpty() && r.available && values.contains(r.key) && !all.system.value(r.key).shadowed && std::none_of(all.changes.cbegin(), all.changes.cend(), [&r](const Change &c) { return c.key == r.key; })) placed << r.key;
     signature << QString::number(placed.size());
 
     for (const Goal &g : GOALS) if (goal_ == QLatin1String(g.id)) reportTile_->setGlyph(QString::fromLatin1(g.glyph));
@@ -970,7 +975,12 @@ void Page::fillReport() {
         f.known = known(c.key, text(c.to), r ? stockOf(*r) : QString());
         auto *w = new knobs::ChangeRow(f, true, reportList_->host());
         reportRows_.insert(c.key, w);
-        connect(w, &knobs::ChangeRow::taken, this, [this, key = c.key](bool on) { taken_.insert(key, on); updateBars(); forecastSoon(); });
+        connect(w, &knobs::ChangeRow::taken, this, [this, key = c.key](bool on) {
+            taken_.insert(key, on);
+            for (const auto &s : tuneplan::shadows(tab_->shadows_)) if (s.global == key) updateSoon();  // what it covers comes or goes
+            updateBars();
+            forecastSoon();
+        });
         connect(w, &QAbstractButton::clicked, this, [this, key = c.key] { reveal(key); });
         order << w;
     };
@@ -1017,9 +1027,10 @@ void Page::fillReport() {
 }
 
 void Page::aboutReport() {
+    askNeed();
     const QJsonArray others = report_.d.value("alternatives").toArray();
     const bool idle = !tab_->autoRunning_ && !tab_->busy_;
-    const QString print = QStringLiteral("%1|%2|%3|%4").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle);
+    const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle).arg(table_.isEmpty());
     if (print == reportSideSignature_) return;
     reportSideSignature_ = print;
     empty(reportAbout_);
@@ -1072,10 +1083,51 @@ void Page::aboutReport() {
         });
     }
     action(tr("Full report…"), "note", tr("Evidence, notes and limits, confidence, scores of every value, risks and predictions."), true, [this] { tab_->showAutotuneReport(report_.d, {}, true); });
-    int rules = 0;
-    for (const auto &v : report_.d.value("decisions").toArray()) rules += v.toObject().value("source").toString() == QLatin1String("structural");
     if (table_.isEmpty()) reportNote_->setText(tr("Nothing was measured on this computer, so everything here rests on rules.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
-    else if (rules) reportNote_->setText(tr("%n choice(s) rest on rules. Measuring longer can put measurements in their place.", nullptr, rules).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
+    else if (const QString note = needNote(); !note.isEmpty()) reportNote_->setText(note.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
+}
+
+void Page::askNeed() {
+    if (report_.d.isEmpty() || table_.isEmpty() || !seen() || calibrating()) return;
+    signature();
+    if (needStamp_ == signatureStamp_) return;
+    needStamp_ = signatureStamp_;
+    const QString program = CalibrationDialog::Setup().program;
+    if (!QFileInfo(program).isExecutable()) return;
+    // Judged by the model: seconds on a long log. Not a child of the page, which would wait for it when it closes.
+    auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
+    connect(p, &QProcess::finished, p, &QObject::deleteLater);
+    connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(); });
+    connect(this, &QObject::destroyed, p, [p] { p->kill(); });
+    connect(p, &QProcess::finished, this, [this, p, stamp = needStamp_](int code, QProcess::ExitStatus status) {
+        if (stamp != needStamp_) return;
+        need_ = status == QProcess::NormalExit && code == 0 ? calibrationplan::parse(p->readAllStandardOutput()) : calibrationplan::Plan{};
+        reportSideSignature_.clear();
+        updateSoon();
+    });
+    QTimer::singleShot(120000, p, [p] { p->kill(); });
+    p->start(program, {QStringLiteral("--list"), QStringLiteral("--json"), QStringLiteral("--need")});
+}
+
+/// Names the groups that lack data the most, and how many of the proposal's rules a measurement of them could replace.
+QString Page::needNote() const {
+    QList<const calibrationplan::Group *> groups;
+    for (const QString &id : calibrationplan::neediest(need_)) {
+        const auto *g = need_.find(id);
+        if (const auto lack = calibrationplan::lack(*g); lack == calibrationplan::Lack::Everything || lack == calibrationplan::Lack::Most) groups << g;
+    }
+    if (groups.isEmpty()) return {};
+    std::stable_sort(groups.begin(), groups.end(), [](const auto *a, const auto *b) { return a->need > b->need; });
+    groups = groups.mid(0, 2);
+    QSet<QString> rules;
+    for (const auto &v : report_.d.value("decisions").toArray())
+        if (const QJsonObject d = v.toObject(); d.value("source").toString() == QLatin1String("structural")) rules.insert(d.value("key").toString());
+    int replaceable = 0;
+    for (const auto *g : std::as_const(groups)) for (const auto &k : g->keys) replaceable += rules.contains(k.key);
+    const QString first = CalibrationDialog::groupName(groups.first()->id);
+    const QString note = tr("There is little data for: %1.").arg(groups.size() == 1 ? first : tr("%1 and %2").arg(first, CalibrationDialog::groupName(groups.last()->id)));
+    return replaceable ? note + QLatin1Char(' ') + tr("One more session could put measurements in the place of %n rule(s).", nullptr, replaceable) : note;
 }
 
 void Page::fillMeasurements() {
@@ -1251,13 +1303,38 @@ void Page::fillPreset() {
         connect(w, &QAbstractButton::clicked, this, [this, key = c.key] { reveal(key); });
         order << w;
     }
-    const int same = held - int(s.missing.size()) - int(std::count_if(s.changes.cbegin(), s.changes.cend(), [&named](const Change &c) { return named.contains(c.key); }));
+    int covered = 0;
+    for (const auto &t : std::as_const(s.plan.targets)) covered += s.system.value(t.key).available && s.system.value(t.key).shadowed && !s.missing.contains(t.key);
+    const int same = held - covered - int(s.missing.size()) - int(std::count_if(s.changes.cbegin(), s.changes.cend(), [&named](const Change &c) { return named.contains(c.key); }));
     QStringList rest;
     if (same > 0) rest << (stock ? tr("%n more setting(s) of this preset have the stock value.", nullptr, same) : tr("%n more setting(s) already have the value of this preset.", nullptr, same));
+    if (covered) rest << tr("%n setting(s) of this preset are decided by another one in it.", nullptr, covered);
     if (!s.missing.isEmpty()) rest << tr("%n setting(s) of this preset do not exist on this computer.", nullptr, int(s.missing.size()));
-    if (order.isEmpty() && held > 0) order << presetList_->empty(QStringLiteral("check"), stock ? tr("Everything in this preset is the stock value.") : tr("Every value of this preset is in place."), s.missing.isEmpty() ? QString() : rest.last());
+    if (order.isEmpty() && held > 0) order << presetList_->empty(QStringLiteral("check"), stock ? tr("Everything in this preset is the stock value.") : tr("Every value of this preset is in place."), covered || !s.missing.isEmpty() ? rest.mid(same > 0).join(QLatin1Char(' ')) : QString());
     else if (!rest.isEmpty()) order << presetList_->remark(QStringLiteral("rest"), rest.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
     presetList_->arrange(order);
+}
+
+/// What a comparison with stock found: in a word, then in a sentence.
+static QString found(const QJsonObject &v, const char **tone) {
+    switch (tunehistory::verdict(v)) {
+    case tunehistory::Verdict::Unfinished: *tone = theme::WARN; return Page::tr("Not finished");
+    case tunehistory::Verdict::Better: *tone = theme::OK; return Page::tr("Proven");
+    case tunehistory::Verdict::Worse: *tone = theme::DANGER; return Page::tr("Made it worse");
+    case tunehistory::Verdict::Same: break;
+    }
+    *tone = theme::FG_DIM;
+    return Page::tr("No difference found");
+}
+static QString foundIn(const QJsonObject &v, const QString &when) {
+    const QString goal = goalName(v.value("goal").toString());
+    switch (tunehistory::verdict(v)) {
+    case tunehistory::Verdict::Unfinished: return Page::tr("The last measurement (%1) did not finish.").arg(when);
+    case tunehistory::Verdict::Better: return Page::tr("Better than stock for %1, measured %2.").arg(goal, when);
+    case tunehistory::Verdict::Worse: return Page::tr("Worse than stock for %1, measured %2.").arg(goal, when);
+    case tunehistory::Verdict::Same: break;
+    }
+    return Page::tr("Measured %1 for %2: no difference from stock that can be relied on.").arg(when, goal);
 }
 
 /// The last comparison with stock that measured exactly these values.
@@ -1269,24 +1346,8 @@ QString Page::proof(const QString &name, const QJsonObject &preset, QString *tit
         const QJsonObject v = records.at(i).toObject();
         if (v.value("preset").toString() != name || !sameVerificationValues(v.value("verified_values").toObject(), values)) continue;
         const QString when = ago(qint64(v.value("t").toDouble()));
-        const QJsonArray ci = v.value("decision_ci").toArray();
-        if (!v.value("complete").toBool() || ci.size() != 2 || !ci.at(0).isDouble() || !ci.at(1).isDouble()) {
-            *title = tr("Not finished");
-            *tone = theme::WARN;
-            return tr("The last measurement (%1) did not finish.").arg(when);
-        }
-        if (v.value("passed").toBool() && ci.at(0).toDouble() > 0) {
-            *title = tr("Proven");
-            *tone = theme::OK;
-            return tr("Better than stock for %1, measured %2.").arg(goalName(v.value("goal").toString()), when);
-        }
-        if (ci.at(1).toDouble() < 0) {
-            *title = tr("Made it worse");
-            *tone = theme::DANGER;
-            return tr("Worse than stock for %1, measured %2.").arg(goalName(v.value("goal").toString()), when);
-        }
-        *title = tr("No difference found");
-        return tr("Measured %1 for %2: no difference from stock that can be relied on.").arg(when, goalName(v.value("goal").toString()));
+        *title = found(v, tone);
+        return foundIn(v, when);
     }
     *title = tr("Not measured yet");
     return tr("Four rounds of stock and preset in turn show whether it helps.");
@@ -1333,7 +1394,13 @@ void Page::aboutPreset() {
     };
     toggle(tr("Written at every boot"), atBoot, tr("Stored for the start of the system. Asks for the administrator password."), [this](bool on) { setBoot(on); });
     toggle(tr("When a game starts"), games, tr("Applied when the first game starts, and taken back when the last one closes."), [this](bool) { withPreset([this] { tab_->useForGames(); updateSoon(); }); });
-    words(presetAbout_, used.isEmpty() ? tr("No scene uses it.") : tr("Scenes: %1").arg(used.join(QStringLiteral(", "))))->setTextFormat(Qt::PlainText);
+    if (used.isEmpty()) words(presetAbout_, tr("No scene uses it."));
+    else caption(presetAbout_, tr("Scenes"));
+    for (const QString &scene : used) {
+        QLabel *l = words(presetAbout_, scene.toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("scene:") + QString::fromLatin1(QUrl::toPercentEncoding(scene)), tr("Open")));
+        l->setTextFormat(Qt::RichText);
+        connect(l, &QLabel::linkActivated, this, &Page::link);
+    }
 
     caption(presetAbout_, tr("Does it help?"));
     words(presetAbout_, QStringLiteral("<b style='color:%1'>%2</b><br>%3").arg(QLatin1String(tone), proofTitle.toHtmlEscaped(), proofText.toHtmlEscaped()))->setTextFormat(Qt::RichText);
@@ -1453,18 +1520,24 @@ QWidget *Page::buildHistory() {
 void Page::loadHistory() {
     const QFileInfo info(tunehistory::FILE);
     const qint64 stamp = info.exists() ? info.lastModified().toMSecsSinceEpoch() : 0;
-    if (stamp == historyStamp_) return;
+    // The comparisons are for the view alone: the band needs only what can be undone, and the file they are in is large.
+    const bool compared = view_ == View::History || verifyStamp_ >= 0;
+    const QJsonArray verify = compared ? signature().value("verify").toArray() : QJsonArray();
+    if (stamp == historyStamp_ && (!compared || verifyStamp_ == signatureStamp_)) return;
     historyStamp_ = stamp;
+    if (compared) verifyStamp_ = signatureStamp_;
     // The chosen record moves down when a newer one comes.
     const qint64 when = record_ >= 0 && record_ < history_.size() ? history_.at(record_).when : 0;
     history_ = tunehistory::load();
+    tunehistory::addVerifications(history_, verify);
     record_ = -1;
     if (when) for (int i = 0; i < history_.size(); ++i) if (history_.at(i).when == when) { record_ = i; break; }
 }
 
 QString Page::recordTitle(const tunehistory::Record &r) const {
     const QString op = r.op;
-    if (r.source == QLatin1String("trial")) return tr("Trial taken back");
+    if (r.source == QLatin1String("trial")) return tunehistory::declined(r) ? tr("Trial taken back") : tr("Trial ran out");
+    if (tunehistory::isVerification(r)) return tr("“%1” compared with stock").arg(r.preset);
     if (r.source == QLatin1String("guard")) return tr("The guard took values back");
     if (r.source == QLatin1String("undo")) return tr("Undone");
     if (r.source == QLatin1String("defaults") || op == QLatin1String("restore_defaults")) return tr("Written as at boot");
@@ -1477,7 +1550,9 @@ QString Page::recordTitle(const tunehistory::Record &r) const {
     return r.preset.isEmpty() ? tr("Changed by hand") : tr("“%1” applied").arg(r.preset);
 }
 QString Page::recordTag(const tunehistory::Record &r) const {
-    if (r.source == QLatin1String("trial") || r.source == QLatin1String("guard")) return tr("Taken back");
+    if (tunehistory::isVerification(r)) { const char *tone = nullptr; return found(r.measured, &tone); }
+    if (r.source == QLatin1String("trial")) return tunehistory::declined(r) ? tr("Taken back") : tr("No answer");
+    if (r.source == QLatin1String("guard")) return tr("Taken back automatically");
     if (!r.refused.isEmpty()) return tr("%n not accepted", nullptr, int(r.refused.size()));
     return r.ok ? r.trial.isEmpty() ? tr("Done") : tr("Tried") : tr("Incomplete");
 }
@@ -1491,7 +1566,7 @@ void Page::fillHistory(bool force) {
     }
     authors_->mark(QString::number(int(author_)));
     const QString query = knobcatalog::fold(search_->text().trimmed());
-    const QString print = QStringLiteral("%1|%2|%3|%4").arg(historyStamp_).arg(int(author_)).arg(query, QDate::currentDate().toString(Qt::ISODate));
+    const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(historyStamp_).arg(verifyStamp_).arg(int(author_)).arg(query, QDate::currentDate().toString(Qt::ISODate));
     if (force || print != historySignature_) {
         historySignature_ = print;
         historyList_->clear();
@@ -1516,9 +1591,14 @@ void Page::fillHistory(bool force) {
             f.glyph = QStringLiteral("sliders");
             for (const Author &a : AUTHORS) if (a.who == tunehistory::who(r)) f.glyph = QString::fromLatin1(a.glyph);
             f.title = recordTitle(r);
-            f.detail = names.isEmpty() ? tr("nothing changed") : tr("%n setting(s): %1", nullptr, int(names.size())).arg(names.mid(0, 4).join(QStringLiteral(", ")) + (names.size() > 4 ? QStringLiteral("…") : QString()));
+            f.detail = tunehistory::isVerification(r) ? tr("Measured for %1").arg(goalName(r.measured.value("goal").toString())) : names.isEmpty() ? tr("nothing changed") : tr("%n setting(s): %1", nullptr, int(names.size())).arg(names.mid(0, 4).join(QStringLiteral(", ")) + (names.size() > 4 ? QStringLiteral("…") : QString()));
             f.tag = recordTag(r);
             f.tone = !r.refused.isEmpty() || !r.ok || r.source == QLatin1String("trial") || r.source == QLatin1String("guard") ? knobs::EventFace::Warn : knobs::EventFace::Good;
+            if (tunehistory::isVerification(r)) {
+                const auto v = tunehistory::verdict(r.measured);
+                f.glyph = QStringLiteral("curve");
+                f.tone = v == tunehistory::Verdict::Better ? knobs::EventFace::Good : v == tunehistory::Verdict::Same ? knobs::EventFace::Plain : knobs::EventFace::Warn;
+            }
             auto *w = new knobs::EventRow(f, historyList_->host());
             w->setProperty("record", i);
             if (first < 0) first = i;
@@ -1543,7 +1623,7 @@ void Page::fillHistory(bool force) {
 void Page::aboutRecord() {
     const bool some = record_ >= 0 && record_ < history_.size();
     const bool idle = !tab_->busy_ && trial_.isEmpty();
-    const QString print = QStringLiteral("%1|%2|%3|%4").arg(historyStamp_).arg(record_).arg(idle).arg(tab_->rows_.size());
+    const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(historyStamp_).arg(verifyStamp_).arg(record_).arg(idle).arg(tab_->rows_.size());
     if (print == recordSignature_) return;
     recordSignature_ = print;
     empty(recordAbout_);
@@ -1551,8 +1631,18 @@ void Page::aboutRecord() {
         const auto &r = history_.at(record_);
         QString glyph = QStringLiteral("sliders");
         for (const Author &a : AUTHORS) if (a.who == tunehistory::who(r)) glyph = QString::fromLatin1(a.glyph);
+        if (tunehistory::isVerification(r)) glyph = QStringLiteral("curve");
         head(recordAbout_, glyph, recordTitle(r), QLocale(i18n::effective()).toString(QDateTime::fromSecsSinceEpoch(r.when), QStringLiteral("d MMMM yyyy HH:mm")));
-        if (r.source == QLatin1String("trial")) words(recordAbout_, tr("The new values were tried and not kept, so the old ones were written back."));
+        if (r.source == QLatin1String("trial")) words(recordAbout_, tunehistory::declined(r) ? tr("The new values were tried and not kept, so the old ones were written back.")
+                                                                      : tr("Nobody confirmed the new values within the time of the trial, so the old ones were written back."));
+        if (tunehistory::isVerification(r)) {
+            const char *tone = nullptr;
+            const QString said = found(r.measured, &tone);
+            words(recordAbout_, QStringLiteral("<b style='color:%1'>%2</b><br>%3").arg(QLatin1String(tone), said.toHtmlEscaped(), foundIn(r.measured, ago(r.when)).toHtmlEscaped()))->setTextFormat(Qt::RichText);
+            const int rounds = r.measured.value("rounds").toInt(), planned = r.measured.value("planned_rounds").toInt();
+            if (planned > 0) fact(recordAbout_, tr("Rounds measured"), tr("%1 of %2").arg(rounds).arg(planned), true);
+            words(recordAbout_, tr("Stock and the preset ran in turn. Afterwards the settings were put back as they were."), "muted");
+        }
         if (r.source == QLatin1String("guard")) words(recordAbout_, r.reason.isEmpty() ? tr("Every program had to wait too long after the change, so the values were taken back.") : r.reason)->setTextFormat(Qt::PlainText);
         if (!r.refused.isEmpty()) {
             QStringList names;

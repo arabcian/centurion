@@ -378,6 +378,11 @@ QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     // The fingerprint of what was written: a profile saved again under the same name with other offsets differs.
     if (curveRecord_.contains(QStringLiteral("fp"))) result[QStringLiteral("curve_fp")] = curveRecord_.value(QStringLiteral("fp"));
     if (curveRecord_.contains(QStringLiteral("values"))) result[QStringLiteral("curve_values")] = curveRecord_.value(QStringLiteral("values"));
+    result[QStringLiteral("requested_seconds")] = seconds_;
+    // A scene or another Centurion writer may change the curve mid-test.
+    // Such a run remains visible in history but does not establish a curve verdict.
+    result[QStringLiteral("curve_unchanged")] = CurvePage::currentCurve(QStringLiteral("gpu")) == curveRecord_;
+
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
     if (!run_state_.load.isEmpty()) result[QStringLiteral("test_load")] = run_state_.load;  // "load" is what NVML measured
     if (run_state_.suite > 0) result[QStringLiteral("suite")] = run_state_.suite;

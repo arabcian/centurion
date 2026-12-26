@@ -102,6 +102,47 @@ static void plans() {
     CHECK(kept == (QJsonObject{{"a", 8}, {"b", "5"}, {"c", "9"}, {"d", "2"}}));
 }
 
+static void shadowed() {
+    const auto table = tuneplan::shadows(QJsonArray{
+        QJsonObject{{"global", "blk.scheduler"}, {"when", QJsonValue::Null}, {"keys", QJsonArray{"blk.nvme1.scheduler", "blk.nvme2.scheduler"}}},
+        QJsonObject{{"global", "cpu.dynamic_epp"}, {"when", "enabled"}, {"keys", QJsonArray{"cpu.epp"}}}});
+    const tuneplan::System machine{{"blk.scheduler", Live{"none", "none"}}, {"blk.nvme1.scheduler", Live{"none", "none"}}, {"blk.nvme2.scheduler", Live{"none", "none"}},
+                                   {"cpu.dynamic_epp", Live{"disabled", "disabled"}}, {"cpu.epp", Live{"power", "power"}}};
+    const auto keys = [&](const Plan &plan, tuneplan::System now) {
+        tuneplan::cover(plan, now, table);
+        QStringList out;
+        for (const auto &c : tuneplan::changes(plan, now)) out << c.key;
+        return out;
+    };
+    // The helper writes one of these two.
+    Plan preset{QStringLiteral("P"), Plan::Replace, Plan::User, {{"blk.nvme1.scheduler", "kyber"}, {"blk.scheduler", "bfq"}}};
+    CHECK(keys(preset, machine) == QStringList{"blk.scheduler"});
+    // Sent whole: the wide setting decides also when it is in place already.
+    preset.targets[1].value = "none";
+    CHECK(keys(preset, machine).isEmpty());
+    // Of a partial plan only the differences are sent, so there it decides over nothing.
+    preset.kind = Plan::Partial;
+    CHECK(keys(preset, machine) == QStringList{"blk.nvme1.scheduler"});
+    preset.targets[1].value = "bfq";
+    CHECK(keys(preset, machine) == QStringList{"blk.scheduler"});
+    // One that is released is not among the values either.
+    tuneplan::System held = machine;
+    held["blk.scheduler"] = Live{"bfq", "none", true};
+    preset.targets[1] = {"blk.scheduler", {}, true};
+    CHECK(keys(preset, held) == (QStringList{"blk.nvme1.scheduler", "blk.scheduler"}));
+    // `when`: only at that value.
+    CHECK(keys({{}, Plan::Replace, Plan::User, {{"cpu.dynamic_epp", "enabled"}, {"cpu.epp", "performance"}}}, machine) == QStringList{"cpu.dynamic_epp"});
+    CHECK(keys({{}, Plan::Replace, Plan::User, {{"cpu.dynamic_epp", "disabled"}, {"cpu.epp", "performance"}}}, machine) == QStringList{"cpu.epp"});
+    // Left out of the plan and changed before: the wide setting is written over it, so it does not go back.
+    held = machine;
+    held["blk.nvme2.scheduler"] = Live{"kyber", "none", true};
+    CHECK(keys({{}, Plan::Replace, Plan::User, {{"blk.scheduler", "bfq"}}}, held) == QStringList{"blk.scheduler"});
+    // Nor is it saved in a preset beside the one that decides.
+    const Plan wide{{}, Plan::Partial, Plan::User, {{"blk.scheduler", "bfq"}}};
+    tuneplan::cover(wide, held, table);
+    CHECK(tuneplan::saved(tuneplan::changes(wide, held), held, {}) == (QJsonObject{{"blk.scheduler", "bfq"}}));
+}
+
 static void words() {
     using namespace effectwords;
     CHECK(judge({0.07, 0.005}, KNOB) == (Verdict{3, false}) && judge({-0.03, 0.005}, KNOB) == (Verdict{-2, false}) && judge({0.01, 0.002}, KNOB) == (Verdict{1, false}));
@@ -154,10 +195,30 @@ static void history() {
     CHECK(oldest.targets.size() == 2 && oldest.targets[0].key == "a" && oldest.targets[0].value == QJsonValue("1") && oldest.targets[1].key == "d");
     CHECK(before(r, 0, "now").targets.size() == 2 && before(r, 2, "now").targets.size() == 1);
     CHECK(who(r[0]) == Who::Guard && who(r[1]) == Who::You && who(r[2]) == Who::Boot);
+
+    // "Take back now" is the user's own; the deadline is not.
+    Record mine = r[0];
+    mine.op = "tune_revert";
+    CHECK(declined(mine) && who(mine) == Who::You && !declined(r[0]));
+
+    // A comparison with stock stands in its place and is nothing to take back.
+    const auto measured = [](int t, bool complete, bool passed, double lo, double hi) {
+        return QJsonObject{{"t", t}, {"preset", "P"}, {"goal", "gaming"}, {"boot_id", "now"}, {"complete", complete}, {"passed", passed}, {"decision_ci", QJsonArray{lo, hi}}};
+    };
+    CHECK(verdict(measured(1, true, true, 0.01, 0.03)) == Verdict::Better && verdict(measured(1, true, false, -0.03, -0.01)) == Verdict::Worse);
+    CHECK(verdict(measured(1, true, false, -0.01, 0.01)) == Verdict::Same && verdict(measured(1, false, false, 0.01, 0.03)) == Verdict::Unfinished);
+    CHECK(verdict(QJsonObject{{"complete", true}, {"passed", true}, {"decision_ci", QJsonValue::Null}}) == Verdict::Unfinished);
+    QList<Record> all = r;
+    addVerifications(all, {measured(5, true, true, 0.01, 0.03), measured(25, true, true, 0.01, 0.03), measured(40, true, true, 0.01, 0.03), QJsonObject{{"t", 50}}});
+    CHECK(all.size() == 6 && isVerification(all[0]) && all[1].when == 30 && isVerification(all[2]) && all[3].when == 20 && all[4].when == 10 && isVerification(all[5]));
+    CHECK(last(all, "now") == 1 && last(all, "other") == -1 && who(all[0]) == Who::You);
+    CHECK(before(all, 3, "now").targets.size() == 2 && before(all, 0, "now").targets.isEmpty());
+    CHECK(presetBefore(all, 1, "now").isEmpty() && presetBefore(all, 3, "old") == "P" && presetBefore(all, 3, "now").isEmpty());
 }
 
 int main() {
     plans();
+    shadowed();
     words();
     catalogue();
     history();

@@ -53311,7 +53311,9 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Cooler and quieter</source><translation>Daha serin ve sessiz</translation></message>
         <message><source>No other balance was worked out. A deeper search finds them.</source><translation>Başka denge hesaplanmadı. Daha derin bir arama bulur.</translation></message>
         <message><source>Nothing was measured on this computer, so everything here rests on rules.</source><translation>Bu bilgisayarda ölçüm yok, buradaki her şey kurallara dayanıyor.</translation></message>
-        <message numerus="yes"><source>%n choice(s) rest on rules. Measuring longer can put measurements in their place.</source><translation><numerusform>%n seçim kurallara dayanıyor. Daha uzun ölçüm bunların yerine ölçüm koyabilir.</numerusform></translation></message>
+        <message><source>There is little data for: %1.</source><translation>Az veri olan: %1.</translation></message>
+        <message><source>%1 and %2</source><translation>%1 ve %2</translation></message>
+        <message numerus="yes"><source>One more session could put measurements in the place of %n rule(s).</source><translation><numerusform>Bir oturum daha ölçülürse %n kuralın yerini ölçüm alabilir.</numerusform></translation></message>
         <message><source>Results</source><translation>Sonuçlar</translation></message>
         <message><source>No game was compared yet. It takes at least two starts without and one with the preset, and their recorded frame times.</source><translation>Henüz oyun karşılaştırılmadı. Ön ayarsız en az iki, ön ayarlı bir başlangıç ve kaydedilmiş kare süreleri gerekir.</translation></message>
         <message><source>%1 starts without, %2 with the preset. Shorter frame times are better.</source><translation>Ön ayarsız %1, ön ayarlı %2 başlangıç. Kısa kare süresi daha iyidir.</translation></message>
@@ -53332,6 +53334,7 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Not in this preset, so back to stock</source><translation>Bu ön ayarda yok, stoka döner</translation></message>
         <message numerus="yes"><source>%n more setting(s) of this preset have the stock value.</source><translation><numerusform>Bu ön ayarın %n ayarı daha stok değerinde.</numerusform></translation></message>
         <message numerus="yes"><source>%n more setting(s) already have the value of this preset.</source><translation><numerusform>%n ayar daha zaten bu ön ayarın değerinde.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) of this preset are decided by another one in it.</source><translation><numerusform>Bu ön ayarın %n ayarını yine içindeki başka bir ayar belirliyor.</numerusform></translation></message>
         <message numerus="yes"><source>%n setting(s) of this preset do not exist on this computer.</source><translation><numerusform>Bu ön ayarın %n ayarı bu bilgisayarda yok.</numerusform></translation></message>
         <message><source>Not finished</source><translation>Bitmedi</translation></message>
         <message><source>The last measurement (%1) did not finish.</source><translation>Son ölçüm (%1) bitmedi.</translation></message>
@@ -53349,7 +53352,7 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>When a game starts</source><translation>Oyun başlayınca</translation></message>
         <message><source>Applied when the first game starts, and taken back when the last one closes.</source><translation>İlk oyun başlayınca uygulanır, sonuncusu kapanınca geri alınır.</translation></message>
         <message><source>No scene uses it.</source><translation>Hiçbir sahne kullanmıyor.</translation></message>
-        <message><source>Scenes: %1</source><translation>Sahneler: %1</translation></message>
+        <message><source>Open</source><translation>Aç</translation></message>
         <message><source>Does it help?</source><translation>İşe yarıyor mu?</translation></message>
         <message><source>Measure…</source><translation>Ölç…</translation></message>
         <message><source>Measure again…</source><translation>Yeniden ölç…</translation></message>
@@ -53383,6 +53386,8 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Taken back by itself</source><translation>Kendiliğinden geri alınan</translation></message>
         <message><source>Who changed it?</source><translation>Kim değiştirdi?</translation></message>
         <message><source>Trial taken back</source><translation>Deneme geri alındı</translation></message>
+        <message><source>Trial ran out</source><translation>Denemenin süresi doldu</translation></message>
+        <message><source>“%1” compared with stock</source><translation>“%1” stokla karşılaştırıldı</translation></message>
         <message><source>The guard took values back</source><translation>Koruma değerleri geri aldı</translation></message>
         <message><source>Undone</source><translation>Geri alındı</translation></message>
         <message><source>Written as at boot</source><translation>Açılıştaki haline getirildi</translation></message>
@@ -53397,6 +53402,13 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Changed by hand</source><translation>Elle değiştirildi</translation></message>
         <message><source>“%1” applied</source><translation>“%1” uygulandı</translation></message>
         <message><source>Taken back</source><translation>Geri alındı</translation></message>
+        <message><source>No answer</source><translation>Onay gelmedi</translation></message>
+        <message><source>Taken back automatically</source><translation>Otomatik geri alındı</translation></message>
+        <message><source>Measured for %1</source><translation>%1 için ölçüldü</translation></message>
+        <message><source>Rounds measured</source><translation>Ölçülen tur</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>Nobody confirmed the new values within the time of the trial, so the old ones were written back.</source><translation>Deneme süresi içinde yeni değerler onaylanmadı, bu yüzden eskileri geri yazıldı.</translation></message>
+        <message><source>Stock and the preset ran in turn. Afterwards the settings were put back as they were.</source><translation>Stok ve ön ayar sırayla çalıştırıldı. Ardından ayarlar eski haline getirildi.</translation></message>
         <message numerus="yes"><source>%n not accepted</source><translation><numerusform>%n kabul edilmedi</numerusform></translation></message>
         <message><source>Done</source><translation>Tamam</translation></message>
         <message><source>Tried</source><translation>Denendi</translation></message>

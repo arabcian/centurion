@@ -41,6 +41,19 @@ pub fn get_power_limit(gpu_index: u32) -> PowerLimit {
     try_power_limit(gpu_index).unwrap_or_else(|e| { warn!("get_power_limit: {e}"); PowerLimit::default() })
 }
 
+/// Exact power baseline and restore, without integer watts truncation.
+pub fn current_power_limit_mw(gpu_index:u32)->Result<u32,String> {
+    let n=nvml::ready()?; n.power_limit_mw(n.handle(gpu_index)?)
+}
+pub fn restore_power_limit_mw(mw:u32,gpu_index:u32)->Result<(),String> {
+    let n=nvml::ready()?; let h=n.handle(gpu_index)?;
+    let (lo,hi)=n.power_limit_constraints_mw(h)?;
+    if !(lo..=hi).contains(&mw) { return Err("Previous power limit is outside live constraints".into()); }
+    n.set_power_limit_mw(h,mw)?;
+    if n.power_limit_mw(h)?!=mw { return Err("Power limit restoration readback differs".into()); }
+    Ok(())
+}
+
 const NVIDIA_SMI: &[&str] = &["/usr/bin/nvidia-smi", "/opt/bin/nvidia-smi", "/usr/sbin/nvidia-smi"];
 
 fn checked_power_mw(limit_w: u32) -> Result<u32, String> {
@@ -60,7 +73,8 @@ pub fn set_power_limit(limit_w: u32, gpu_index: u32) -> Result<(), String> {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
-    debug!("NVML set_power_limit failed: {nvml_err} — falling back to nvidia-smi");
+    if !nvml::unsupported(&nvml_err) { return Err(nvml_err); }
+    debug!("NVML set_power_limit unsupported: {nvml_err} — falling back to nvidia-smi");
 
     // Fallback with a hard timeout: a wedged driver is exactly when this fires.
     let Some(bin) = proc::find_trusted(NVIDIA_SMI) else {
@@ -138,8 +152,8 @@ pub fn set_clock_offsets(gpc_offset_mhz: Option<i32>, mem_offset_mhz: Option<i32
     if let Some(v) = gpc_offset_mhz {
         let new = if has_new { n.set_clock_offset(h, CLOCK_GRAPHICS, 0, v) } else { Err("n/a".into()) };
         if let Err(e) = new {
-            if has_new { debug!("nvmlDeviceSetClockOffsets(GRAPHICS): {e} — trying the per-domain call"); }
-            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { errs.push(format!("GPC: {e2}")); }
+            if has_new && !nvml::unsupported(&e) { return Err(format!("GPC: {e}")); }
+            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { return Err(format!("GPC: {e2}")); }
         }
     }
     if let Some(raw) = mem_raw {
@@ -186,7 +200,8 @@ fn write_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle, raw: i32, prefer_ne
         let new = || n.set_offset(h, CLOCK_MEM, 0, raw);
         let first = if prefer_new { new() } else { old() };
         first.or_else(|e| {
-            debug!("memory offset, first API: {e} — trying the other one");
+            if !nvml::unsupported(&e) { return Err(e); }
+            debug!("memory offset, first API unsupported: {e} — trying the other one");
             if prefer_new { old() } else { new() }.map_err(|e2| format!("{e}; {e2}"))
         })
     };
@@ -455,17 +470,19 @@ pub struct MemOffsetRange {
     pub max_mem_offset_mhz: i32,
 }
 
-/// Allowed memory offset range in effective MHz; falls back to the observed
-/// RTX 5090 values (-500/+1500) if NVML can't report it.
-pub fn get_mem_offset_range(gpu_index: u32) -> MemOffsetRange {
-    let mut out = MemOffsetRange { min_mem_offset_mhz: -500, max_mem_offset_mhz: 1500 };
-    if let Ok(n) = nvml::ready() {
-        if let Ok((lo, hi)) = n.handle(gpu_index).and_then(|h| n.mem_clk_min_max_vf_offset(h)) {
-            out.min_mem_offset_mhz = raw_mem_to_effective(lo);
-            out.max_mem_offset_mhz = raw_mem_to_effective(hi);
-        }
+/// Known memory range, preferably the P0 API and otherwise the legacy API.
+pub fn known_mem_offset_range(gpu_index:u32)->Option<(i32,i32)> {
+    let n=nvml::ready().ok()?; let h=n.handle(gpu_index).ok()?;
+    if let Ok(i)=n.get_clock_offset(h,CLOCK_MEM,0) {
+        // Round inward: an odd raw limit cannot be reached exactly in effective MHz.
+        return Some((i.min_mhz.div_euclid(2)+(i.min_mhz.rem_euclid(2)!=0) as i32,i.max_mhz.div_euclid(2)));
     }
-    out
+    let (lo,hi)=n.mem_clk_min_max_vf_offset(h).ok()?;
+    Some((lo.div_euclid(2)+(lo.rem_euclid(2)!=0) as i32,hi.div_euclid(2)))
+}
+pub fn get_mem_offset_range(gpu_index:u32)->MemOffsetRange {
+    let (lo,hi)=known_mem_offset_range(gpu_index).unwrap_or((0,0));
+    MemOffsetRange { min_mem_offset_mhz:lo,max_mem_offset_mhz:hi }
 }
 
 pub fn get_supported_mem_clocks(gpu_index: u32) -> Vec<u32> {
@@ -488,33 +505,43 @@ pub fn get_current_mem_clock(gpu_index: u32) -> Option<u32> {
 
 pub fn set_mem_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    if let Err(e)=n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { invalidate_lock("mem_lock",gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_mem_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_memory_locked_clocks(n.handle(gpu_index)?)?;
+    if let Err(e)=n.reset_memory_locked_clocks(n.handle(gpu_index)?) { invalidate_lock("mem_lock",gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, None);
     Ok(())
 }
 
 pub fn set_gpu_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    if let Err(e)=n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { invalidate_lock("core_cap",gpu_index); return Err(e); }
     record_lock("core_cap", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_gpu_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_gpu_locked_clocks(n.handle(gpu_index)?)?;
+    if let Err(e)=n.reset_gpu_locked_clocks(n.handle(gpu_index)?) { invalidate_lock("core_cap",gpu_index); return Err(e); }
     record_lock("core_cap", gpu_index, None);
     Ok(())
 }
 
 const LOCK_DIR: &str = "/run/nvcurve-gui";
+
+fn lock_identity(gpu_index:u32)->Option<serde_json::Value> {
+    let n=nvml::ready().ok()?; let h=n.handle(gpu_index).ok()?;
+    Some(serde_json::json!({"uuid":n.uuid(h).ok()?,"pci":n.pci_identity(h).ok()?,"driver":n.driver_version().ok()?,"vbios":n.vbios_version(h).ok()?}))
+}
+fn invalidate_lock(kind:&str,gpu_index:u32) {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| { c.records.remove(kind); }); }
+    let _=std::fs::remove_file(Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json")));
+}
 
 /// NVML can't report an active core cap or VRAM lock. Leave the last one written here for the GUI and
 /// `profile save`, so they neither release nor omit one set elsewhere. tmpfs: a reboot clears both.
@@ -522,7 +549,8 @@ fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
     #[cfg(test)]
     if crate::sim::installed() { return crate::sim::card(|c| { c.records.insert(kind.to_owned(), range); }); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
-    let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1)});
+    let Some(identity)=lock_identity(gpu_index) else { invalidate_lock(kind,gpu_index); return; };
+    let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1),"device":identity});
     if let Err(e) = ensure_dir(Path::new(LOCK_DIR), 0o755).and_then(|()| write_json(&file, &v, 0o644)) {
         warn!("{kind} record not written: {e}");
         let _ = std::fs::remove_file(&file); // no record beats a wrong one
@@ -534,7 +562,10 @@ pub fn recorded_lock(kind: &str, gpu_index: u32) -> Option<Option<(u32, u32)>> {
     #[cfg(test)]
     if crate::sim::installed() { return crate::sim::card(|c| c.records.get(kind).copied()); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
-    parse_lock(&crate::atomicio::read_regular(&file, 4096).ok()?)
+    let text=crate::atomicio::read_regular(&file,4096).ok()?;
+    let v:serde_json::Value=serde_json::from_str(&text).ok()?;
+    if v["device"]!=lock_identity(gpu_index)? { return None; }
+    parse_lock(&text)
 }
 
 fn parse_lock(text: &str) -> Option<Option<(u32, u32)>> {

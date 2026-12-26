@@ -42,6 +42,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Apply to next tests** lines up with the All-core start row.
 
 ### Fixed
+- **Optimize (Experimental look), four small gaps:**
+  - Presets and Autotune no longer count a setting that another setting in the same preset decides over; the count is what gets written.
+  - The note beside an Autotune proposal names the groups of settings with little data, and how many rules one more session could replace.
+  - Presets: every scene that uses the preset has an **Open** link.
+  - History also lists the comparisons of a preset with stock and what they found. A trial that ran out, one you took back and a step of the
+    guard have a label each.
+  - Switching a proposed change off no longer jumps to its page in Settings.
 - **Autotune and Optimize (Experimental look), options the new page had left out are back:**
   - Autotune: **Explore…** after a fast search (other balances and close calls without a new run; your switches stay), **Use these weights** for
     another balance, **Close calls** (which decision a slightly different weight would change), the launch boost of the proposal, **Full report…**

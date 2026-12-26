@@ -281,7 +281,7 @@ void ChangeRow::setChosen(bool on) { if (face_.chosen != on) { face_.chosen = on
 void ChangeRow::setTaken(bool on) { if (face_.take && *face_.take != on) { face_.take = on; update(); } }
 void ChangeRow::toggle() { if (face_.take) { setTaken(!*face_.take); Q_EMIT taken(*face_.take); } }
 void ChangeRow::mousePressEvent(QMouseEvent *e) {
-    if (e->button() == Qt::LeftButton && face_.take && e->position().x() < PAD + 40) toggle();
+    if (e->button() == Qt::LeftButton && face_.take && e->position().x() < PAD + 40) { toggle(); return; }  // the switch is no click on the row, which opens the setting
     QAbstractButton::mousePressEvent(e);
 }
 void ChangeRow::keyPressEvent(QKeyEvent *e) {
