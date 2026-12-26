@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA Curve: core tests count again, and one profile is one row in the history
+- **Test results reach the profile marks and the undervolt planner** when no VRAM lock was written since boot. That state was taken for unknown and
+  the result left out. A lock write that failed is still unknown. Results recorded before this change without a lock record still do not count:
+  test the curve again.
+- **A profile no longer gets a new row in Curve stability each time it is applied.** The clocks read back were part of its fingerprint, and they move
+  with the temperature. Another offset, memory offset, power limit, lock or driver is still another row. Rows written before stay as they are.
+- The curve journal keeps the values of a curve with all its points read back, up to 16 KiB instead of 8.
+
 ### Fine settings, and what each is expected to do
 - **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
   encryption, NVMe, network shares, memory, Intel and AMD graphics, USB, virtual machines. A setting whose file this computer lacks is not shown.

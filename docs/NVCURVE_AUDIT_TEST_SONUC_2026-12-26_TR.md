@@ -21,6 +21,8 @@ PR #58 sonrası kırmızı olan Rust testi ve clippy, PR #60 ile experimental'de
 2. **Aynı eğri geçmişte bölünüyor (NV-34).** Günlük parmak izi artık okunan frekansları da içeriyor
    (`ocjournal.rs`); bunlar sıcaklıkla değişir, aynı profil her uygulamada yeni satır olabilir.
    Ayrıca 8 KiB sınırına yakın; aşılırsa değerler günlüğe hiç yazılmaz.
+   *1 ve 2 sonradan kodda düzeltildi: hiç yazılmamış VRAM kilidi "kilit yok" sayılır (başarısız yazım hâlâ bilinmiyor),
+   parmak izi okunan frekansları içermez, sınır 16 KiB. Gerçek GPU'da denenmedi. Eski kayıtlar değişmez.*
 3. **Eski indeksli açılış profili sessizce uygulanmıyor (NV-40).** Autoload hata verir ama GUI hâlâ ★ gösterir.
 4. **NVIDIA sayfasında ölçümler (NV-25/26).** `runtime_status` olmayan masaüstünde veya iki NVIDIA kartta
    ölçüm hiç gösterilmez. Kart %0 kullanımdaysa ölçümler 10 saniyede bir yenilenir, Blackwell sıcaklık akışı durur.
@@ -68,8 +70,8 @@ PASS yalnızca adı yazılı test geçtiyse verildi; sahte sürücüdür, donan�
 | 31 | NOT RUN | |
 | 32 | NOT RUN | |
 | 33 | PASS | `gpucurve` rozet metinleri |
-| 34 | FAIL | Kimlik eşleşmesi `uvplan` testinde geçiyor; bulgu 2 |
-| 35 | FAIL | Bulgu 1 |
+| 34 | PASS | `uvplan`, `ocjournal::tests::a_warmer_card_is_the_same_curve` (düzeltmeden sonra) |
+| 35 | PASS | `uvplan`, `audit_tests::nv35_*` (düzeltmeden sonra) |
 | 36 | PASS | `uvplan` |
 | 37 | PASS | `uvplan`, `gpucurve`: zayıf geçiş karar vermiyor |
 | 38 | NOT RUN | |
