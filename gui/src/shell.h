@@ -56,6 +56,7 @@ private:
     QLabel *model_;
     QWidget *words_;
     QPushButton *health_;
+    QToolButton *overflow_;
     QList<QPushButton *> keys_, states_;
     bool names_ = true, fitting_ = false;
     int level_ = -1;

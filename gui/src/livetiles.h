@@ -36,7 +36,7 @@ public:
     void setSeries(Series series) { series_ = series; update(); }
     void setInk(const char *const &ink) { ink_ = &ink; update(); }  // a theme colour of its own, that of a chart beside it
     explicit Sparkline(QWidget *parent = nullptr);
-    void push(std::optional<double> value);
+    void push(std::optional<double> value, std::optional<qint64> capturedMs = {});
     void setLimits(double warn, double danger) { warn_ = warn; danger_ = danger; }
     // The smallest range drawn at full height, with the range written at the right edge: a change of one
     // degree must not look like a peak. 0 = no scale.
@@ -55,8 +55,10 @@ private:
     Series series_ = Series::Other;
     const char *const *ink_ = nullptr;
     QList<double> values_;
-    QList<int> steps_;  // of each reading, ms
-    qint64 covered_ = 0;  // their sum
+    QList<qint64> times_;
+    QList<bool> breaks_;
+    bool gap_ = true;
+    qint64 latestAt_ = -1;
     int step_ = 2000;
     double warn_, danger_, minSpan_ = 0;
     bool flood_ = false;

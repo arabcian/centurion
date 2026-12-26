@@ -60,7 +60,8 @@ public:
 
     // Fan control for the tray menu (same sysfs writes / EC rules as the Home tab rows).
     struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto, -1 = unknown; max 0 = unknown
-    QList<FanInfo> fanInfo() const;
+    /// `cached`: what the page read in the last seconds, where it did; saves the blocking read while Home is open.
+    QList<FanInfo> fanInfo(bool cached = false) const;
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
     bool fanRecoveryPending() const { return fanRecovery_; }
@@ -154,6 +155,7 @@ private:
     // snapshot — on the Live sweep's worker thread for the 2 s poll — and the
     // widgets are updated from it on the GUI thread.
     struct DeviceSnap {
+        qint64 capturedAt = -1, suspendOffset = -1; // acquisition start, not delivery time
         QString charge;                       // raw charge_types line ("[Standard] Fast …")
         QList<QPair<QString, std::optional<bool>>> toggles;  // absent = unreadable
         QList<QPair<int, int>> fans;          // per fans_ row: (fanN_input, target); -1 = unreadable
@@ -171,7 +173,8 @@ private:
     void addFirmwareLevels(const std::function<void(QWidget *, bool)> &place, const QJsonObject &levels);
     static DeviceSnap readDevice(const DevicePaths &p);
     bool hasDeviceRows() const { return charge_ || chargeLimit_ || chargeBehaviour_ || !toggles_.isEmpty() || !fans_.isEmpty() || fullSpeed_ || kbdBl_; }
-    void refreshDevice();                          // synchronous read + apply (after a user action)
+    void refreshDevice(); // synchronous safety/transaction readback
+    void refreshDeviceAsync(); // bounded single-flight presentation read
     void applyDevice(const DeviceSnap &snap);
     void setDevice(const QString &key, const QString &value);
 
@@ -221,20 +224,33 @@ private:
     // dGPU row: runtime-PM state from sysfs, temperature from the EC. The
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU
+    std::optional<sensorincarnation::Identity> dgpuIdentity_;
     bool dgpuProbed_ = false;
+    qint64 nextDgpuProbe_ = 0;
     void probeDgpu();
     void refreshGpuLive();
     QTimer *gpuLease_ = nullptr;       // wantGpuTemp(): stream kept while hidden until it fires
     // EC-side dGPU temperature (legion-ec-sensors root stream, while the tab is
     // visible or a wantGpuTemp() lease runs): the GPU temperature without asking the driver.
     QProcess *ecStream_ = nullptr;
-    bool ecFailed_ = false;            // unsupported firmware / not authorized: don't retry
+    qint64 ecRetryAt_ = 0;
+    int ecFailures_ = 0;
+    qint64 ecStartedAt_ = 0, ecLastValidAt_ = 0;
+    bool ecClosing_ = false;
+    bool ecWorked_ = false;            // gave a reading at least once
+    bool ecGaveUp_ = false;            // unsupported firmware / not authorized: don't retry
+    void ecStreamFailed(bool error);
+    void checkEcStream();
+    bool sleeping_ = false;
+    qint64 ecSuspendNs_ = -1;
+    bool ecFresh() const;
+    void invalidateEc();
     int ecGpuTemp_ = 0;                // °C, 0 = no reading
     qint64 ecAt_ = 0;                  // monotonic ms of the last EC reading
     void startLive();
     bool keepEcStream() const;
     void guardGpuTemperature();
-    void startEcStream();
+    void startEcStream(bool interactive = false);
     void stopEcStream();
     // Extra EC readings on the same stream (firmware capability list permitting):
     // fan speeds where no fan hwmon exists, and the "charger too weak" verdict.
@@ -256,6 +272,13 @@ private:
     QCheckBox *cameraNotify_ = nullptr;
     QProcess *cameraStream_ = nullptr;
     void startCameraStream();
+    void stopCameraStream();
+    void updateCameraDemand();
+    std::optional<bool> cameraBaseline_;
+    qint64 cameraRetryAt_ = 0;
+    int cameraFailures_ = 0;
+    QTimer *monitorTimer_ = nullptr;
+    bool monitorVisible() const;
     QHash<QString, QCheckBox *> toggles_;
     QHash<QString, QCheckBox *> firmwareToggles_;
     quint64 firmwareToggleGen_ = 0;
@@ -265,8 +288,10 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; };
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1; };
     QList<FanRow> fans_;
+    quint64 fanInfoGen_ = 0;
+    qint64 fanInfoAt_ = -1, fanInfoSuspend_ = -1;
     // EC "Full Speed" flag: separate from fanN_target and persistent across
     // reboots (e.g. switched on in Windows). fullSpeedFile_ is empty when the
     // running kernel exposes no interface for it.
@@ -320,6 +345,8 @@ private:
     bool maxModeEcFullSpeed_ = false;
     void setMaxMode(bool on, bool ecFullSpeed);
     void exitMaxMode();              // session memory: 0 ask, 1 all fans, 2 only this one
+    bool deviceReadBusy_ = false, deviceReadAgain_ = false;
+    quint64 deviceReadEpoch_ = 0;
     int devicePending_ = 0;
     quint64 deviceGen_ = 0;            // bumped when a device write starts and when it ends: a sweep started before that is stale
     QList<QPair<QString, QString>> deviceQueue_;  // writes clicked while one is in flight

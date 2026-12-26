@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 namespace pp { extern QString testClassDir; }
-namespace sysinfo { extern QString testHwmon; extern telemetry::Tick testClock; }
+namespace sysinfo { extern qint64 testSuspend; extern QString testHwmon; extern telemetry::Tick testClock; }
 extern QString testFanHwmon;
 extern std::function<QHash<QString, int>()> testFirmware;
 extern bool testDeviceReads;
@@ -124,7 +124,7 @@ static void cpuTemp(double c) {
     if (c > 0) put("hwmon/hwmon0/temp1_input", QByteArray::number(int(c * 1000)));
     else QFile::remove(root + "/hwmon/hwmon0/temp1_input");
 }
-static void gpuTemp(HomeTab &h, int c) { h.ecGpuTemp_ = c; h.ecAt_ = sysinfo::testClock.count(); }
+static void gpuTemp(HomeTab &h, int c) { h.ecGpuTemp_ = c; h.ecAt_ = sysinfo::testClock.count(); h.ecSuspendNs_ = sysinfo::testSuspend; }
 static bool idle(const HomeTab &h) { return until([&] { return h.devicePending_ == 0 && h.deviceQueue_.isEmpty(); }); }
 /// Everything as after a verified Auto.
 static void reset(HomeTab &h) {
@@ -459,7 +459,7 @@ static void limiter() {
     HomeTab h;
     h.updateLimiter(50., 40.);
     CHECK(h.limiterText_.isEmpty());  // no targets known
-    h.fwLimits_ = {{"cpu_temp", 95}};
+    h.fwLimits_ = {{"cpu_temp", 95}}; h.fwLimitsAt_ = sysinfo::testClock.count();
     h.updateLimiter({}, 40.);
     CHECK(h.limiterText_.isEmpty());  // nothing was compared
     h.updateLimiter(50., 40.);
@@ -536,6 +536,49 @@ static void window() {
     CHECK(quit("Exit anyway") == std::pair(true, true));
 }
 
+// ── C: rows, limits and the sensor stream around the guard ──────────────────
+static void streams() {
+    HomeTab h;
+    unlockGui();
+    // The tray shows what the hardware holds, also when Home has not read it for a while.
+    targets("1500", "0");
+    h.refreshDevice();
+    CHECK(h.fanInfo(true)[0].target == 1500);
+    targets("1700", "0");
+    CHECK(h.fanInfo(true)[0].target == 1500 && h.fanInfo()[0].target == 1700);
+    sysinfo::testClock += telemetry::Tick(60000);
+    CHECK(h.fanInfo(true)[0].target == 1700);
+    // The limits stay on screen until the sweep after their 15 s has read them again.
+    h.fwLimits_ = {{"cpu_temp", 80}};
+    const auto shown = [&](int age) {
+        h.fwLimitsAt_ = sysinfo::testClock.count() - age;
+        h.updateLimiter(79., {});
+        return !h.limiterText_.isEmpty();
+    };
+    CHECK(shown(0) && shown(25000) && !shown(30000));
+    // A sensor or a policy domain that is gone leaves no old value; both stand in one row per die.
+    const HomeTab::LiveRow *temps = nullptr;
+    for (const auto &row : h.liveRows_) if (row.metric == sysinfo::PresentationMetric::CpuTemp && row.show) temps = &row;
+    CHECK(temps);
+    temps->show("68 °C  ·  CCD1 62°C  ·  CCD2 55°C");
+    CHECK(h.ccdRows_.value("CCD0").temp->text() == "62 °C" && h.ccdRows_.value("CCD1").temp->text() == "55 °C");
+    temps->show("68 °C  ·  CCD1 63°C");
+    CHECK(h.ccdRows_.value("CCD0").temp->text() == "63 °C" && h.ccdRows_.value("CCD1").temp->text() == "—");
+    // Firmware that never answers is left alone; one that did is tried again. A refused password is not asked for twice.
+    h.ecStreamFailed(true); h.ecStreamFailed(true);
+    CHECK(!h.ecGaveUp_ && h.ecRetryAt_ > sysinfo::testClock.count());
+    h.ecStreamFailed(true);
+    CHECK(h.ecGaveUp_);
+    h.ecGaveUp_ = false; h.ecWorked_ = true;
+    for (int i = 0; i < 9; ++i) h.ecStreamFailed(true);
+    CHECK(!h.ecGaveUp_ && h.ecRetryAt_ <= sysinfo::testClock.count() + 120000);
+    testSilentAccess = false;
+    h.ecStreamFailed(false);
+    CHECK(!h.ecGaveUp_);
+    h.ecStreamFailed(true);
+    CHECK(h.ecGaveUp_);
+}
+
 int homeGuardTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -575,7 +618,7 @@ int homeGuardTest(int argc, char **argv) {
     theme::apply(app);
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
-        {"profile", profile}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}};
+        {"profile", profile}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;

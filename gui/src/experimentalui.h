@@ -36,6 +36,7 @@ struct HomeTabTest;
 #include <memory>
 #include <optional>
 #include <utility>
+#include <time.h>
 
 namespace experimentalui {
 /// The next titled part of a long page. Experimental: a tab of its own (`tabs` is made on the first call);
@@ -268,6 +269,20 @@ inline QToolButton *disclosure(const QString &text, QWidget *panel, bool expande
 /// Temperatures of the last hour. Filled whenever Home reads its sensors anyway, so the chart opens with its past.
 struct TemperatureLog {
     struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
+    // Keep the horizontal time axis advancing over suspend as well as idle.
+    struct BootClock {
+        QElapsedTimer fallback;
+        qint64 origin = -1;
+        static qint64 now() {
+            timespec ts{};
+            return ::clock_gettime(CLOCK_BOOTTIME, &ts) == 0 ? qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000 : -1;
+        }
+        void start() { fallback.start(); origin = now(); }
+        qint64 elapsed() const {
+            const auto at = now();
+            return origin >= 0 && at >= origin ? at - origin : fallback.elapsed();
+        }
+    };
     TemperatureLog() { clock.start(); }
     void append(std::optional<double> cpu, std::optional<double> gpu) {
         const qint64 now = clock.elapsed();
@@ -275,7 +290,7 @@ struct TemperatureLog {
         while (!samples.isEmpty() && (samples.size() > 8192 || samples.first().ms < now - 3600000)) samples.removeFirst();
     }
     QVector<Sample> samples;
-    QElapsedTimer clock;
+    BootClock clock;
 };
 
 class TemperaturePlot : public QWidget {

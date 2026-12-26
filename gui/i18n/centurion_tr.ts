@@ -5133,6 +5133,8 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Unknown — awaiting firmware read-back</source>
             <translation>Bilinmiyor — firmware'den okunması bekleniyor</translation>
         </message>
+        <message><source>off / unavailable</source><translation>kapalı / erişilemiyor</translation></message>
+        <message><source>Power rail: %1 (not total system power)</source><translation>Güç hattı: %1 (sistemin toplam gücü değil)</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -24171,6 +24173,8 @@ Düzen: %1 · harfler: %2</translation>
         <message><source>%1 to %2 °C</source><translation>%1 – %2 °C</translation></message>
         <message><source>limit %1</source><translation>sınır %1</translation></message>
         <message><source>peak %1</source><translation>en yüksek %1</translation></message>
+        <message><source>More</source><translation>Diğer</translation></message>
+        <message><source>More pages</source><translation>Diğer sayfalar</translation></message>
   </context>
     <context>
         <name>distroprofile</name>

@@ -4,6 +4,11 @@
 #include "glyphs.h"
 
 #include "theme.h"
+#ifdef CENTURION_HOME_TEST
+#include "sysinfo.h"
+#endif
+#include <time.h>
+#include <chrono>
 
 #include <QEvent>
 #include <QHash>
@@ -23,6 +28,15 @@
 #include <utility>
 
 namespace livetiles {
+static qint64 sampleClock() {
+#ifdef CENTURION_HOME_TEST
+    return sysinfo::presentationClock().count();
+#else
+    timespec ts{};
+    if (::clock_gettime(CLOCK_BOOTTIME, &ts) == 0) return qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+}
 
 QList<int> rowSizes(int count, int fit) {
     if (count <= 0) return {};
@@ -70,22 +84,28 @@ Sparkline::Sparkline(QWidget *parent)
 QSize Sparkline::minimumSizeHint() const { return {0, std::max(20, fontMetrics().height() + 4)}; }
 QSize Sparkline::sizeHint() const { return {60, minimumSizeHint().height()}; }
 
-void Sparkline::push(std::optional<double> value) {
-    // Keep the history, but never present the old endpoint as a live reading.
-    if (!value || !std::isfinite(*value)) {
-        if (!isHidden()) hide();
-        return;
-    }
-    if (isHidden() && parentWidget()) show();
+void Sparkline::push(std::optional<double> value, std::optional<qint64> capturedMs) {
+    const qint64 now = sampleClock();
+    const qint64 at = capturedMs.value_or(now);
     const QList<double> before = values_;
-    values_.append(*value);
-    steps_.append(step_);
-    covered_ += step_;
-    while (values_.size() > 2 && covered_ > qint64(history_) * 2000) {
-        values_.removeFirst();
-        covered_ -= steps_.takeFirst();
+    const QList<bool> breaks = breaks_;
+    const bool missing = !value || !std::isfinite(*value), gap = gap_;
+    if (missing) gap_ = true;
+    else if (at > latestAt_ && at <= now) {
+        breaks_.append(gap_ || (!times_.isEmpty() && at - times_.last() > std::max(5000, 3 * step_)));
+        times_.append(at);
+        values_.append(*value);
+        latestAt_ = at;
+        gap_ = false;
     }
-    if (values_ != before) update();  // a reading that never moved leaves a full trace as it was
+    while (!times_.isEmpty() && (times_.first() <= now - qint64(history_) * 2000 || times_.size() > 8192)) {
+        times_.removeFirst(); values_.removeFirst(); breaks_.removeFirst();
+    }
+    // The place is taken once there is something to draw, and given back when the last reading has left the time axis.
+    if (values_.isEmpty()) { if (!isHidden()) hide(); return; }
+    if (isHidden() && parentWidget()) show();
+    // A reading that never moved leaves a full trace as it was.
+    if (missing || gap != gap_ || values_ != before || breaks_ != breaks) update();
 }
 
 void Sparkline::paintEvent(QPaintEvent *) {
@@ -105,7 +125,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
         corners.addRoundedRect(QRectF(0, -2 * round, width(), height() + 2 * round), round, round);
         p.setClipPath(corners);
         const int line = fontMetrics().height();
-        const int seconds = int((covered_ - steps_.first()) / 1000);
+        const int seconds = int((times_.last() - times_.first()) / 1000);
         p.setPen(QColor(theme::FG_DIM));
         const QRectF caption(theme::GAP_L, 0, width() - 2 * theme::GAP_L, line);
         if (values_.size() > 1) p.drawText(caption, Qt::AlignLeft | Qt::AlignVCenter, seconds < 60 ? QObject::tr("%1 s").arg(seconds) : QObject::tr("%1 min").arg(seconds / 60));
@@ -123,24 +143,29 @@ void Sparkline::paintEvent(QPaintEvent *) {
         for (const double y : {r.top(), r.center().y(), r.bottom()}) p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
     }
     if (r.width() <= 0 || r.height() <= 0) return;
-    // How many samples fill the width: all the room of the history once there is enough of it.
-    const int room = std::max(2, int(qint64(history_) * 2000 / step_));
-    const qsizetype across = std::max<qsizetype>(values_.size(), std::min(20, room));
-    QPainterPath path;
-    for (int i = 0; i < values_.size(); ++i) {
-        const double x = r.right() - r.width() * (values_.size() - 1 - i) / (across - 1);
-        const double y = r.center().y() - (values_.at(i) - mid) / span * r.height();
-        if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+    // A fixed time axis; never join across missing readings or a polling hiatus.
+    const qint64 now = sampleClock();
+    const qint64 range = std::max<qint64>(1, qint64(history_) * 2000);
+    QList<QPainterPath> segments;
+    for (qsizetype i = 0; i < values_.size(); ++i) {
+        if (times_[i] < now - range) continue;
+        const double x = r.right() - r.width() * double(now - times_[i]) / range;
+        const double y = r.center().y() - (values_[i] - mid) / span * r.height();
+        if (segments.isEmpty() || breaks_[i]) {
+            QPainterPath segment; segment.moveTo(x, y); segments.append(segment);
+        } else segments.last().lineTo(x, y);
     }
+    if (segments.isEmpty()) return;
     const double last = values_.last();
     // Match the two temperature series in the main plot. Thermal limits
     // always take priority and palette changes are picked up at paint time.
     const char *normal = ink_ ? *ink_ : series_ == Series::Cpu ? theme::INFO : series_ == Series::Gpu ? theme::OK : theme::ACCENT;
     const QColor ink(last >= danger_ ? theme::DANGER : last >= warn_ ? theme::WARN : normal);
-    const QPointF end = path.currentPosition();
-    if (values_.size() > 1) {
+    const QPointF end = segments.last().currentPosition();
+    for (const auto &path : segments) {
+        if (path.elementCount() < 2) continue;
         QPainterPath area(path);
-        area.lineTo(end.x(), height());
+        area.lineTo(path.currentPosition().x(), height());
         area.lineTo(path.elementAt(0).x, height());
         area.closeSubpath();
         QColor tint = ink, none = ink;
@@ -156,7 +181,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
         if (theme::experimentalEnabled()) dials::glow(p, path, ink, 1.7, 0.8);
         else p.strokePath(path, QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
     }
-    if (flood_) return;  // the trace runs out at the card's edge
+    if (flood_ || gap_ || now - latestAt_ > std::max(5000, 3 * step_)) return;
     p.setPen(Qt::NoPen);
     p.setBrush(ink);
     p.drawEllipse(end, 2.4, 2.4);
