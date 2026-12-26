@@ -86,6 +86,7 @@
 
 #ifdef CENTURION_HOME_TEST
 namespace sysinfo { extern QString testPower; }
+extern std::optional<QString> testNvidiaPci;  // hometab_test.cpp; empty = a machine without the card
 #endif
 
 namespace scenes {
@@ -1906,6 +1907,9 @@ bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
 /// against it can then hang in the kernel (the helper sits in D state), so a scene
 /// skips those steps instead of trying them. Directory listing only: no GPU wake-up.
 static QString nvidiaUnavailableReason() {
+#ifdef CENTURION_HOME_TEST
+    if (testNvidiaPci && testNvidiaPci->isEmpty()) return QCoreApplication::translate("SceneEngine", "No NVIDIA GPU detected on the PCI bus");
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     bool onBus = false, bound = false, usable = false;
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
@@ -1927,6 +1931,9 @@ static QString nvidiaUnavailableReason() {
 
 // Passive-only check for a bound NVIDIA GPU in runtime suspend. Do not use nvidia-smi here.
 static bool nvidiaRuntimeSleeping() {
+#ifdef CENTURION_HOME_TEST
+    if (testNvidiaPci && testNvidiaPci->isEmpty()) return false;
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     for (const auto &e:d.entryList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::System)) {
         auto rd=[&](const char *f){QFile x(d.filePath(e)+QLatin1Char('/')+QLatin1String(f));return x.open(QIODevice::ReadOnly)?x.readAll().trimmed():QByteArray();};

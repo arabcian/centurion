@@ -969,7 +969,13 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     // do that while the app is starting hidden in the tray).
 }
 
+#ifdef CENTURION_HOME_TEST
+extern std::optional<QString> testNvidiaPci;
+#endif
 bool NvidiaTab::present() {
+#ifdef CENTURION_HOME_TEST
+    if (testNvidiaPci) return !testNvidiaPci->isEmpty();
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
         auto rd = [&](const char *f) { QFile x(d.filePath(e) + '/' + QLatin1String(f)); return x.open(QIODevice::ReadOnly) ? x.readAll().trimmed() : QByteArray(); };

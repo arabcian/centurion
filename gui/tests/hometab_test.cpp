@@ -2913,6 +2913,9 @@ int main(int argc, char **argv) {
     if (argc > 1 && QByteArray(argv[1]) == "--guard") return homeGuardTest(argc, argv);
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
+    // The settings of whoever runs this (refresh rates, theme) are not part of any test here.
+    QTemporaryDir settings;
+    CHECK(settings.isValid() && qputenv("XDG_CONFIG_HOME", settings.path().toUtf8()));
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
     else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
