@@ -82,7 +82,7 @@ private:
 
 /// A remark that always takes one line: what does not fit is cut with "…" and stands in the tooltip. For places where
 /// a text that changes must not move what is under it.
-class Line final : public QLabel {
+class Line : public QLabel {
 public:
     Line() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); setAlignment(Qt::AlignCenter); }
     QSize sizeHint() const override { ensurePolished(); return {200, fontMetrics().height() + 4}; }
@@ -90,16 +90,30 @@ public:
     bool hasHeightForWidth() const override { return false; }
 protected:
     bool event(QEvent *e) override {
-        if (e->type() == QEvent::ToolTip && toolTip().isEmpty() && fontMetrics().horizontalAdvance(plain()) > width())
+        if (e->type() == QEvent::ToolTip && toolTip().isEmpty() && fontMetrics().horizontalAdvance(plain()) > width() - lead_)
             QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), QStringLiteral("<div style='max-width:420px;'>%1</div>").arg(plain().toHtmlEscaped()), this);
         return QLabel::event(e);
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        style()->drawItemText(&p, rect(), int(alignment()), palette(), isEnabled(), fontMetrics().elidedText(plain(), Qt::ElideRight, width()), foregroundRole());
+        style()->drawItemText(&p, rect().adjusted(lead_, 0, 0, 0), int(alignment()), palette(), isEnabled(), fontMetrics().elidedText(plain(), Qt::ElideRight, width() - lead_), foregroundRole());
     }
+    int lead_ = 0;  ///< room kept free before the text
 private:
     QString plain() const { return text().simplified(); }
+};
+
+/// A reading for ActionBar::readings(): as wide as its text and the gap before it, nothing while it is empty, cut
+/// with "…" (all of it in the tooltip) where the row ends.
+class Reading final : public Line {
+public:
+    Reading() { lead_ = theme::GAP_S; setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed); setAlignment(Qt::AlignLeft | Qt::AlignVCenter); }
+    QSize sizeHint() const override {
+        ensurePolished();
+        const QString words = text().simplified();
+        return {words.isEmpty() ? 0 : fontMetrics().horizontalAdvance(words) + 4 + theme::GAP_S, fontMetrics().height() + 4};
+    }
+    QSize minimumSizeHint() const override { return {std::min(48, sizeHint().width()), sizeHint().height()}; }
 };
 
 /// Two sets of controls for one place, of which one is shown. The place is as large as the larger set, so the row
@@ -247,6 +261,15 @@ public:
         low_ = low;
         return this;
     }
+    /// Texts that change while the page is open, after the left group. They take the room that is left there and never
+    /// have a say in how the bar folds, so a longer text cannot move the page. `least` is kept free for them.
+    ActionBar *readings(std::initializer_list<QWidget *> texts, int least) {
+        readings_ = strip(texts, 0);
+        static_cast<QHBoxLayout *>(readings_->layout())->addStretch(1);
+        readings_->setParent(this);
+        least_ = theme::GAP_S + least;
+        return this;
+    }
     QSize minimumSizeHint() const override {
         int widest = 0;
         for (const QWidget *part : parts_) if (shown(part)) {
@@ -279,18 +302,24 @@ private:
         const auto put = [this](int i, int x, int y, int w, int row, const QSize &own) {
             if (shown(parts_[i])) parts_[i]->setGeometry(x, y + (row - own.height()) / 2, w, own.height());
         };
-        const int half = (wide - size[1].width()) / 2 - theme::GAP_M;
+        const auto read = [&](int y, int row, int end) {  // from the left group to what stands next in its row
+            if (!readings_) return;
+            const int x = side_ + size[0].width(), tall = std::min(row, readings_->sizeHint().height());
+            readings_->setGeometry(x, y + (row - tall) / 2, std::max(0, end - x), tall);
+        };
+        const int half = (wide - size[1].width()) / 2 - theme::GAP_M, first = size[0].width() + least_;
         int y = edge_;
-        if (size[0].width() <= half && size[2].width() <= half) {
+        if (first <= half && size[2].width() <= half) {
             const int row = std::max({size[0].height(), size[1].height(), size[2].height(), low_});
             put(0, side_, y, size[0].width(), row, size[0]);
             put(1, (width() - size[1].width()) / 2, y, size[1].width(), row, size[1]);
             put(2, width() - side_ - size[2].width(), y, size[2].width(), row, size[2]);
+            read(y, row, (width() - size[1].width()) / 2 - theme::GAP_XS);
             y += row;
         } else {
             for (int i = 0; i < 3; ++i)  // text in it wraps to the room there is
                 if (size[i].width() > wide && parts_[i]->hasHeightForWidth()) size[i] = {wide, parts_[i]->heightForWidth(wide)};
-            const bool sides = size[0].width() + size[2].width() + theme::GAP_L <= wide, single = sides && size[1].height() <= 0;
+            const bool sides = first + size[2].width() + theme::GAP_L <= wide, single = sides && size[1].height() <= 0;
             const auto line = [&](std::initializer_list<int> group) {
                 int tall = 0;
                 for (int i : group) tall = std::max(tall, size[i].height());
@@ -299,9 +328,12 @@ private:
                 if (group.size() == 2) {
                     put(0, side_, y, size[0].width(), tall, size[0]);
                     put(2, width() - side_ - size[2].width(), y, size[2].width(), tall, size[2]);
+                    read(y, tall, width() - side_ - size[2].width() - theme::GAP_M);
                 } else {
                     const int i = *group.begin(), w = std::min(size[i].width(), wide);
-                    put(i, (width() - w) / 2, y, w, tall, size[i]);
+                    const bool leads = i == 0 && readings_;
+                    put(i, leads ? side_ : (width() - w) / 2, y, w, tall, size[i]);
+                    if (leads) read(y, tall, width() - side_);
                 }
                 y += tall + theme::GAP_S;
             };
@@ -314,7 +346,8 @@ private:
         height_ = y + edge_;
         updateGeometry();
     }
-    QWidget *parts_[3];
+    QWidget *parts_[3], *readings_ = nullptr;
+    int least_ = 0;
     int side_ = 18, edge_ = 9, low_ = 38, height_ = 56;
 };
 

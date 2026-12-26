@@ -867,6 +867,16 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-widget-150 COMMAND centurion-gpucurve-test --widget)
     set_tests_properties(gpucurve-widget-150 PROPERTIES TIMEOUT 60 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5")
+    # The live readout changes its length every second: at no width may that move the graph.
+    set(_steady_env "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
+    add_test(NAME gpucurve-steady COMMAND centurion-gpucurve-test --steady)
+    set_tests_properties(gpucurve-steady PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
+    if(Qt6LinguistTools_FOUND)
+        add_dependencies(centurion-gpucurve-test centurion_lrelease)
+        add_test(NAME gpucurve-steady-tr COMMAND centurion-gpucurve-test --steady)
+        set_tests_properties(gpucurve-steady-tr PROPERTIES TIMEOUT 120 ENVIRONMENT
+            "${_steady_env};CENTURION_TEST_QM=${CMAKE_CURRENT_BINARY_DIR}/centurion_tr.qm")
+    endif()
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")

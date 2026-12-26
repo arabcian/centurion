@@ -295,8 +295,9 @@ private:
 
 // ── UI ──────────────────────────────────────────────────────────────────────
 
-static QLabel *lbl(const QString &t, const char *color, bool bold = false) {
-    auto *l = new QLabel(t);
+static QLabel *lbl(const QString &t, const char *color, bool bold = false, QLabel *l = nullptr) {
+    if (!l) l = new QLabel;
+    l->setText(t);
     theme::setLiveSheet(l, [color, bold] { return QStringLiteral("color:%1;%2").arg(QString::fromLatin1(color), bold ? " font-weight:600;" : ""); });
     return l;
 }
@@ -638,7 +639,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     if (!experimental) liveButton_->setObjectName("btnMini");
     liveButton_->setCheckable(true);
     liveButton_->setToolTip(tr("Driver voltage when available. Otherwise rings show estimated matches on the last readback."));
-    liveLabel_ = lbl(QString(), theme::OK, true);
+    // Both change while the page is open. In Experimental they stand in the room beside the keys and never move the graph.
+    const auto reading = [experimental]() -> QLabel * { return experimental ? new pageparts::Reading : nullptr; };
+    liveLabel_ = lbl(QString(), theme::OK, true, reading());
     connect(liveButton_, &QPushButton::toggled, this, [this](bool on) {
         if (!on) { pauseLive(); return; }
         liveRefused_ = false;
@@ -653,7 +656,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     });
     // Only a click changes the wish: hiding the page or a write that failed also unchecks the button.
     connect(liveButton_, &QPushButton::clicked, this, [this](bool on) { liveWanted_ = on || liveRefused_; });
-    probeResult_ = lbl(QString(), theme::INFO);
+    probeResult_ = lbl(QString(), theme::INFO, false, reading());
     probeBtn_ = new QPushButton(tr("Measure SM clock"));
     probeBtn_->setToolTip(tr("Runs a short CUDA workload. It can change boost clocks. A gap alone does not prove clock stretching."));
     connect(probeBtn_, &QPushButton::clicked, this, &NvidiaTab::probeClock);
@@ -708,8 +711,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         for (auto *key : {undoCurveBtn_, redoCurveBtn_, bRg}) key->setAccessibleName(key->text());
         cv->addWidget((new pageparts::ActionBar(layersHost, pageparts::cardTitle(tr("V/F Curve"), "curve"), pageparts::strip({planner, test, diff})))->bare());
         cv->addWidget(vf_, 1);
-        cv->addWidget((new pageparts::ActionBar(pageparts::strip({liveButton_, probeBtn_, liveLabel_, probeResult_}), zoomHost,
-                                                pageparts::strip({bAll, undoCurveBtn_, redoCurveBtn_, bRg})))->bare());
+        cv->addWidget((new pageparts::ActionBar(pageparts::strip({liveButton_, probeBtn_}), zoomHost,
+                                                pageparts::strip({bAll, undoCurveBtn_, redoCurveBtn_, bRg})))
+                          ->readings({liveLabel_, probeResult_}, 240)->bare());
     } else {
         gb->addWidget(undoCurveBtn_); gb->addWidget(redoCurveBtn_);
         cv->addLayout(gb);
