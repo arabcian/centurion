@@ -89,6 +89,12 @@ The GUI runs as your regular user. Privileged operations are separated into vali
 
 Install the appropriate kernel modules for your **running kernel**. Do not enable every optional driver or change firmware switches just to expose a menu. See the distribution recipes below for package names and [Technical reference](docs/TECHNICAL.md) for interface details.
 
+### Ready-made packages (no compiling)
+
+[Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages of the stable program for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
+
+To build one of this branch with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages/<image>`.
+
 ### From source
 
 This branch is Centurion Experimental. For the stable program use `--branch main`.

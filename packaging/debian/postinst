@@ -1,0 +1,5 @@
+#!/bin/sh
+# Nothing is enabled here: every boot service is opt-in.
+set -e
+[ -d /run/systemd/system ] && systemctl daemon-reload || true
+command -v udevadm >/dev/null 2>&1 && udevadm control --reload 2>/dev/null || true
