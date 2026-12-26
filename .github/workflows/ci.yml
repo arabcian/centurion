@@ -13,6 +13,12 @@ jobs:
       # Mesa lavapipe: a Vulkan device on the CPU, so the GPU stress tool's shaders really run.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 spirv-tools
       - run: cargo test --workspace --locked
+      # As root in a private mount namespace: the real helper, its rollback timer and its state files.
+      - name: Optimize trial goes back on its own
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
+          CENTURION_REQUIRE_NAMESPACE: 1
+        run: cargo test --locked -p centurion-helpers --test tune_trial
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: GPU stress tool on lavapipe, normal and with injected faults
         env:
