@@ -299,11 +299,41 @@ pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
     ("vm.dirty_background_bytes", None, &["vm.dirty_background_ratio"]),
 ];
 
+/// A global row and the narrower rows that refine it: they are applied after it and both may stand in one preset. While
+/// the narrower rows disagree the global one reads "mixed". Unlike SHADOWS nothing is skipped here.
+pub const REFINES: &[(&str, &[&str])] = &[
+    ("cpu.governor", &["cpu.governor_ccd0", "cpu.governor_ccd1"]),
+    ("cpu.epp", &["cpu.epp_ccd0", "cpu.epp_ccd1", "cpu.epp_pcore", "cpu.epp_ecore"]),
+    ("cpu.boost", &["cpu.boost_ccd0", "cpu.boost_ccd1"]),
+];
+
+/// The rows that set a part of what `key` sets.
+pub fn narrower(key: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let shadows = SHADOWS.iter().filter(move |(g, _, _)| *g == key).flat_map(|(_, _, k)| k.iter().copied());
+    REFINES.iter().filter(move |(g, _)| *g == key).flat_map(|(_, k)| k.iter().copied()).chain(shadows)
+}
+
+/// What `current` says about a row whose files disagree or hold no value the row offers. It describes the machine and
+/// cannot be written: in a preset it means "this row is left to the narrower ones". Presets saved from the live
+/// readback of an earlier version hold such words.
+pub fn summary_word(v: &str) -> bool {
+    matches!(v, "mixed" | "custom" | "stock (per driver)")
+        || v.strip_prefix("offline ").is_some_and(|c| c.starts_with(|c: char| c.is_ascii_digit()))
+        || v.strip_suffix(" kHz").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_summary(v: &Value) -> bool { v.as_str().is_some_and(|s| summary_word(s.trim())) }
+
+/// `values` without its summaries: what is left can be validated and written.
+pub fn without_summaries(values: &Map<String, Value>) -> Map<String, Value> {
+    values.iter().filter(|(_, v)| !is_summary(v)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
 /// (shadowed key, global key) for every key of `values` that a global key in `values` shadows.
 pub fn shadowed(values: &Map<String, Value>) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::new();
     for &(global, when, keys) in SHADOWS {
-        let Some(v) = values.get(global) else { continue };
+        let Some(v) = values.get(global).filter(|v| !is_summary(v)) else { continue };
         if when.is_some_and(|w| v.as_str() != Some(w)) { continue; }
         out.extend(keys.iter().filter(|k| values.contains_key(**k)).map(|&k| (k, global)));
     }
@@ -4549,12 +4579,15 @@ pub fn describe_with(light: bool) -> Value {
     if !light {
         m.insert("discovered".into(), Value::Array(discovered()));
         m.insert("shadows".into(), SHADOWS.iter().map(|(g, w, k)| json!({"global": g, "when": w, "keys": k})).collect());
+        m.insert("refines".into(), REFINES.iter().map(|(g, k)| json!({"global": g, "keys": k})).collect());
     }
     Value::Object(m)
 }
 
-/// Compare the exact key set using declared types. No live device reads or writes.
+/// Compare the exact key set using declared types. No live device reads or writes. Summaries are no values: a preset
+/// that says "mixed" equals its approved copy, which leaves that row out.
 pub fn same_preset_values(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    let (a, b) = (without_summaries(a), without_summaries(b));
     fn normalized(k: &str, v: &Value) -> Option<String> {
         let t = find(k)?;
         let s = match v {
@@ -4577,10 +4610,33 @@ pub fn same_preset_values(a: &Map<String, Value>, b: &Map<String, Value>) -> boo
 /// Known keys with values that validate against *this* machine; knobs this machine lacks are not stored.
 #[allow(clippy::type_complexity)]
 pub fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<Value>), Vec<Value>> {
+    let (clean, rejected, dropped) = sort_values(values);
+    if rejected.is_empty() { Ok((clean, dropped)) } else { Err(rejected) }
+}
+
+/// The same for a preset the user approves in spite of refused values: these are left out and listed. What the safety
+/// audit refuses stays out here as well. Err: nothing is left to approve.
+#[allow(clippy::type_complexity)]
+pub fn clean_values_forced(values: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<Value>), Vec<Value>> {
+    let (clean, rejected, mut dropped) = sort_values(values);
+    if clean.is_empty() && !rejected.is_empty() { return Err(rejected); }
+    dropped.extend(rejected);
+    Ok((clean, dropped))
+}
+
+/// (what can be stored, refused values, values left out without a refusal)
+fn sort_values(values: &Map<String, Value>) -> (Map<String, Value>, Vec<Value>, Vec<Value>) {
     let mut clean = Map::new();
     let mut rejected = Vec::new();
     let mut dropped = Vec::new();
     for (k, v) in values {
+        // "mixed" and the like: the narrower rows of the preset carry the values. Said only where there is none.
+        if let (true, Some(t)) = (is_summary(v), find(k)) {
+            if !narrower(k).any(|n| values.get(n).is_some_and(|v| !is_summary(v))) {
+                dropped.push(json!({"key": k, "error": format!("'{}' describes several devices and is not a value; left as it is", v.as_str().unwrap_or("").trim()), "summary": true, "label": t.label}));
+            }
+            continue;
+        }
         match find(k) {
             // Not present right now (a CCD parked, SMT off, another pstate mode, a device asleep): kept, so the
             // stored preset stays whole -- apply_values skips it while it is absent. Dropping it made a scene's
@@ -4604,19 +4660,52 @@ pub fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, 
             None => rejected.push(json!({"key": k, "error": "unknown key"})),
         }
     }
-    if !rejected.is_empty() { return Err(rejected); }
     // Values the safety audit refuses are never stored (reported, not fatal:
     // one bad legacy key must not block a whole batch of scene presets).
     for i in crate::autotune::audit(&clean, &crate::autotune::AuditCtx::live()).into_iter().filter(|i| i.reject) {
         clean.remove(&i.key);
         dropped.push(json!({"key": i.key, "error": format!("refused by the safety audit: {}", i.msg)}));
     }
-    Ok((clean, dropped))
+    (clean, rejected, dropped)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_summary_of_several_devices_is_no_value() {
+        for word in ["mixed", " mixed ", "custom", "stock (per driver)", "offline 8-15", "4000000 kHz"] { assert!(is_summary(&json!(word)), "{word}"); }
+        for word in [json!("ccd0"), json!("all"), json!("offline"), json!(" kHz"), json!("fast kHz"), json!(0), json!(true), json!("")] { assert!(!is_summary(&word), "{word}"); }
+        let m = |v: Value| v.as_object().unwrap().clone();
+        // Every global row whose files can disagree, with its narrower rows: the global one must not cover them.
+        for &(global, _, keys) in SHADOWS.iter().filter(|s| s.1.is_none()) {
+            let mut values = m(json!({global: "mixed"}));
+            for k in keys { values.insert((*k).into(), json!("1")); }
+            assert!(shadowed(&values).is_empty(), "{global}");
+            values.insert(global.into(), json!("1"));
+            assert_eq!(shadowed(&values).len(), keys.len(), "{global}");
+        }
+        for (global, keys) in REFINES {
+            assert!(find(global).is_some() && keys.iter().all(|k| find(k).is_some()), "{global}");
+            assert!(narrower(global).eq(keys.iter().copied().chain(SHADOWS.iter().filter(|s| s.0 == *global).flat_map(|s| s.2.iter().copied()))));
+        }
+        // The three rows a preset of the four-view page could hold, and nothing of them is refused or stored.
+        let auto = m(json!({"cpu.boost": "mixed", "irq.affinity": "mixed", "pci.aspm_links": "stock (per driver)", "vm.swappiness": 60, "cpu.boost_ccd1": "0"}));
+        let (clean, dropped) = clean_values(&auto).unwrap();
+        assert!(["cpu.boost", "irq.affinity", "pci.aspm_links"].iter().all(|k| !clean.contains_key(*k)));
+        assert_eq!(clean["vm.swappiness"], "60");
+        let said: Vec<&str> = dropped.iter().filter(|d| d["summary"] == true).filter_map(|d| d["key"].as_str()).collect();
+        assert_eq!(said, ["irq.affinity", "pci.aspm_links"], "the boost of a CCD stands in the preset, so nothing is lost there");
+        assert!(same_preset_values(&auto, &m(json!({"vm.swappiness": "60", "cpu.boost_ccd1": 0}))));
+        // Approved in spite of a refused value: the value is left out and named, the rest is stored.
+        let bad = m(json!({"vm.swappiness": 60, "thp.enabled": "sometimes", "vm.page_cluster": "many"}));
+        assert_eq!(clean_values(&bad).unwrap_err().len(), 2);
+        let (clean, dropped) = clean_values_forced(&bad).unwrap();
+        assert_eq!((clean.len(), dropped.len(), &clean["vm.swappiness"]), (1, 2, &json!("60")));
+        assert!(clean_values_forced(&m(json!({"thp.enabled": "sometimes"}))).is_err(), "nothing is left to approve");
+        // An unknown key is still refused, whatever it says.
+        assert!(clean_values(&m(json!({"no.such.key": "mixed"}))).is_err());
+    }
     #[test]
     fn same_preset_values_matches_integer_json_and_string() {
         let m = |v: Value| v.as_object().unwrap().clone();

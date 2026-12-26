@@ -187,3 +187,60 @@ fn keeping_a_stale_trial_comes_too_late() {
         assert!(!Path::new(TRIAL).exists());
     });
 }
+
+/// Read-only in the lab: every write to it fails.
+const REFUSED: &str = "vm.vfs_cache_pressure";
+
+#[test]
+fn a_preset_that_cannot_be_written_whole_goes_back_unless_told_to_stay() {
+    isolated("a_preset_that_cannot_be_written_whole_goes_back_unless_told_to_stay", || {
+        let kept = helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}));
+        assert_eq!(kept["ok"], true, "{kept}");
+        let saved = helper(json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10, REFUSED: 77}}));
+        assert_eq!(saved["ok"], true, "{saved}");
+        let whole = json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true});
+        let reply = helper(whole.clone());
+        assert_eq!((&reply["ok"], &reply["rolled_back"]), (&json!(false), &json!(true)), "{reply}");
+        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("60", "0"));
+
+        // "Apply anyway": what was written stays, what the preset leaves out goes back, the failure is named.
+        let mut anyway = whole;
+        anyway["allow_partial"] = json!(true);
+        let reply = helper(anyway.clone());
+        assert_eq!((&reply["ok"], &reply["partial"]), (&json!(true), &json!(true)), "{reply}");
+        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("10", "3"));
+        assert!(reply["results"].as_array().unwrap().iter().any(|r| r["key"] == REFUSED && r["ok"] == false), "{reply}");
+        assert_eq!(reply["state"]["preset"], Value::Null, "a part is not the preset");
+        assert_eq!(reply.get("trial"), None);
+        // And it can still be taken back.
+        let back = helper(json!({"op": "restore"}));
+        assert_eq!((back["ok"].as_bool(), value(SWAPPINESS).as_str()), (Some(true), "60"), "{back}");
+
+        // The same as a trial: without an answer it goes back as any other.
+        anyway["trial_ms"] = json!(TRIAL_MS);
+        let reply = helper(anyway);
+        let id = reply["trial"]["id"].as_str().unwrap_or_else(|| panic!("no trial: {reply}"));
+        assert_eq!(value(SWAPPINESS), "10");
+        assert_eq!(helper(json!({"op": "tune_revert", "id": id}))["ok"], true);
+        assert_eq!(value(SWAPPINESS), "60");
+    });
+}
+
+#[test]
+fn a_preset_is_approved_in_spite_of_refused_values() {
+    isolated("a_preset_is_approved_in_spite_of_refused_values", || {
+        let mut save = json!({"op": "preset_save", "name": "Auto Gaming", "values": {
+            "vm.swappiness": 10, "vm.page_cluster": "many", "cpu.boost": "mixed", "irq.affinity": "mixed", "pci.aspm_links": "stock (per driver)"}});
+        let reply = helper(save.clone());
+        let refused: Vec<&str> = reply["results"].as_array().unwrap().iter().filter_map(|r| r["key"].as_str()).collect();
+        assert_eq!((&reply["ok"], refused), (&json!(false), vec!["vm.page_cluster"]), "the summaries are no errors: {reply}");
+        save["force"] = json!(true);
+        let reply = helper(save);
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(reply["dropped"].as_array().unwrap().iter().any(|d| d["key"] == "vm.page_cluster"), "{reply}");
+        assert_eq!(helper(json!({"op": "preset_check"}))["presets"]["Auto Gaming"]["current"], true);
+        let reply = helper(json!({"op": "apply_preset", "mode": "manual", "preset": "Auto Gaming", "replace": true}));
+        assert_eq!((&reply["ok"], &reply["state"]["preset"]), (&json!(true), &json!("Auto Gaming")), "{reply}");
+        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("10", "3"));
+    });
+}

@@ -32,8 +32,9 @@
 //!       extra keys behind; refused while a game session holds game mode
 //!       "release":[k,..] (manual, without replace): these knobs go back to their originals under the same lock
 //!       "trial_ms":5000..60000 (manual, no game running; also on apply_preset): atomic by default.
-//!       Manual approved preset overlays may request allow_partial:true for device failures. Values stay
-//!       only if tune_keep arrives in time (src/bin/tune/trial.rs); the reply and describe carry "trial":{id,deadline_ms}
+//!       Values stay only if tune_keep arrives in time (src/bin/tune/trial.rs); the reply and describe carry "trial":{id,deadline_ms}
+//!       "allow_partial":true (approved preset by hand, with replace or trial_ms): "Apply anyway". What this computer
+//!       refuses is left out and reported, what was written stays; without it one failure takes the whole preset back
 //!       "origin":"autotune"|"undo": what the history record names as the source (centurion_helpers::tunehistory)
 //!   {"op":"tune_keep"|"tune_revert","id":ID}           end that trial: the new values stay / the old ones come back
 //!   {"op":"apply_preset","mode":"game","scene_only":true,"preset":null,"owner_pid":N}  track only
@@ -672,7 +673,11 @@ fn last_writes<'a>(checks: &'a [Readback], results: &mut [Value]) -> Vec<&'a Rea
 /// `game`: the writes belong to the game layer (see GameLayer); any other apply made while a game runs
 /// takes the files it writes out of that layer, so the game's end leaves them alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StorageReview { Live, Preset, Boot }
+enum StorageReview {
+    Live, Preset, Boot,
+    /// A preset approved or applied in spite of refusals: a drive that is gone or another one is left out.
+    Forced,
+}
 
 /// Validate selected slots against the reviewed values before any preset
 /// restoration. Skip legacy unbound rows, expired session targets and boot targets unavailable at boot.
@@ -708,7 +713,7 @@ fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: S
         };
         // A session-scoped target expires with its boot or mount by design: skip and report it like an
         // unbound row. A changed device-scoped target still stops the whole apply.
-        let expired = review == StorageReview::Preset && expected.starts_with("session-");
+        let expired = review == StorageReview::Forced || (review == StorageReview::Preset && expected.starts_with("session-"));
         if let Some((path, stamp)) = matched {
             stamps.insert(path, stamp);
         } else if review == StorageReview::Boot || expired {
@@ -742,7 +747,8 @@ fn forget_unchanged_latency(st: &mut State, written: &std::collections::HashSet<
 
 fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                         replacement: Option<&ReplaceSnapshot>, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
-    let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
+    // A boot preset or a scene of an earlier version can say "mixed" for a row: the narrower rows decide.
+    let combined = match centurion_helpers::scx::combine(&tune::without_summaries(values), centurion_helpers::scx::current().as_deref()) {
         Ok(v) => v, Err(error) => return (vec![json!({"key":"sched.ext","ok":false,"error":error})], false),
     };
     let values = &combined;
@@ -1147,8 +1153,9 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
             // Best-effort rows (IRQs, PCI/USB devices): not an error, but the
             // original stays recorded for the next restore instead of being lost.
             // Unless the kernel refuses a knob that already holds its original (a managed IRQ never moved):
-            // nothing is left to restore, and deferring it would keep a stale game record alive forever.
-            Err(_) if tune::find(key).is_some_and(|t| tune::best_effort(t) && tune::baseline_value(t, f).is_some_and(|live| tune::same_value(t, &live, orig))) => { evidence[i] = RestoreEvidence::WrittenUnknown; }
+            // nothing is left to restore, and deferring it would keep a stale game record alive forever. The same for any
+            // other row whose write was refused in the first place: one such row would block every later preset.
+            Err(_) if tune::find(key).is_some_and(|t| !tune::scoped_storage(t) && tune::baseline_value(t, f).is_some_and(|live| tune::same_value(t, &live, orig))) => { evidence[i] = RestoreEvidence::WrittenUnknown; }
             Err(_) if tune::find(key).is_some_and(tune::best_effort) => { evidence[i] = RestoreEvidence::Deferred; }
             Err(e) => { errs.push(json!({"key": key, "error": e})); }
         }
@@ -1513,6 +1520,28 @@ fn released(req: &Value, values: &Map<String, Value>, mode: &str, replace: bool)
     Ok(keys)
 }
 
+/// The preflight again without the settings `errors` name. An error that belongs to no single setting stands.
+fn preflight_without(values: &mut Map<String, Value>, errors: &[Value]) -> Result<Vec<(String, PathBuf, String)>, Vec<Value>> {
+    let named = |values: &Map<String, Value>, e: &Value| e["key"].as_str().is_some_and(|k| values.contains_key(k));
+    let general: Vec<Value> = errors.iter().filter(|e| !named(values, e)).cloned().collect();
+    if !general.is_empty() { return Err(general); }
+    for key in errors.iter().filter_map(|e| e["key"].as_str()) { values.remove(key); }
+    preflight_replace(values)
+}
+
+/// Settings of a plan whose present value cannot be saved: they could not be taken back.
+fn unreadable_rows(plan: &[(String, PathBuf, String)]) -> Vec<Value> {
+    let keys: std::collections::BTreeSet<&str> = plan.iter().map(|(k, _, _)| k.as_str()).collect();
+    keys.into_iter().filter_map(|key| {
+        let rows: Vec<_> = plan.iter().filter(|(k, _, _)| k == key).cloned().collect();
+        let error = match snapshot_replace(&State::default(), &rows).err()? {
+            ReplaceSnapshotError::Rejected(e) => e,
+            ReplaceSnapshotError::StorageIdentityUnavailable(_) => "storage target identity unavailable".into(),
+        };
+        Some(json!({"key": key, "ok": false, "error": error}))
+    }).collect()
+}
+
 // A trial may tolerate individual device refusals, never audit, identity,
 // snapshot or state errors. Require a real, independently confirmed gain.
 fn partial_trial_possible(rows: &[Value]) -> bool {
@@ -1526,7 +1555,7 @@ fn partial_trial_possible(rows: &[Value]) -> bool {
 /// Core of direct `apply` and the approved-preset operations.
 fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
               targets: &Value, review: StorageReview) -> Value {
-    let mut values = values.clone();
+    let mut values = tune::without_summaries(values);
     let (approved_storage, omitted) = match storage_preflight(&mut values, targets, review) {
         Ok(approved) => approved,
         Err(error) => return json!({"ok": false, "applied": false, "no_write_reason": "storage_target_changed", "error": error}),
@@ -1545,9 +1574,9 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
     let base = autotune::Pressure::sample();
     let verified = req["require_verified"].as_bool() == Some(true);
     let allow_partial = req["allow_partial"] == true;
-    if allow_partial && (req["op"] != "apply_preset" || scene_apply || replace || verified
-        || mode != "manual" || trial_ms.is_none() || !release.is_empty() || preset.is_none()) {
-        return json!({"ok":false,"applied":false,"error":"partial application requires a manual approved preset trial without replacement"});
+    if allow_partial && (req["op"] != "apply_preset" || scene_apply || verified || mode != "manual"
+        || !(replace || trial_ms.is_some()) || !release.is_empty() || preset.is_none()) {
+        return json!({"ok":false,"applied":false,"error":"partial application requires an approved preset applied by hand"});
     }
     let mut out = locked(|st| claim_guard((|| {
         if verified {
@@ -1563,6 +1592,9 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
         let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
             Ok(v) => v, Err(error) => return json!({"ok":false,"applied":false,"error":error}),
         };
+        let mut combined = combined;
+        let named = combined.clone();
+        let mut left_out: Vec<Value> = Vec::new();
         let values = &combined;
         let unwind_scx = replace && scene_apply && !values.contains_key("sched.ext")
             && values.keys().any(|k| centurion_helpers::scx::fair_key(k))
@@ -1601,7 +1633,19 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
         // A verified preset was measured as a whole: like a replacement, it holds entirely or not at all. So does a
         // trial, which needs the way back anyway.
         if replace || verified || trial_ms.is_some() {
-            let plan = match preflight_replace(values) {
+            let mut plan = preflight_replace(values);
+            if let (true, Err(errors)) = (allow_partial, &plan) {
+                left_out = errors.clone();
+                plan = preflight_without(&mut combined, &left_out);
+            }
+            if let (true, Ok(rows)) = (allow_partial, &plan) {
+                let unread = unreadable_rows(rows);
+                if !unread.is_empty() {
+                    plan = preflight_without(&mut combined, &unread);
+                    left_out.extend(unread);
+                }
+            }
+            let plan = match plan {
                 Ok(p) => p,
                 Err(errors) => return json!({"ok": false, "applied": false, "error": "preflight rejected values; nothing changed", "results": errors}),
             };
@@ -1615,9 +1659,10 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             }
             before = Some(st.clone());
             let preset_before_restore = st.preset.clone();
-            if replace { restored = restore_obsolete(st, values); }
+            // A setting the preset names and this computer refuses is not obsolete: it stays as it is.
+            if replace { restored = restore_obsolete(st, &named); }
             else if !release.is_empty() { restored = restore_entries(st, Some(&release)); }
-            if !obsolete_restore_ok(&restored) {
+            if !allow_partial && !obsolete_restore_ok(&restored) {
                 return rollback_replace(st, before.take().unwrap(), &saved, json!({
                     "ok": false, "applied": false, "error": "could not restore obsolete settings before replacement",
                     "failure_stage": "restore_previous", "previous_preset": preset_before_restore,
@@ -1642,23 +1687,28 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             if !replace { st.preset = preset.clone().or(st.preset.take()); }
             st.source = Some(mode.to_owned());
         }
-        let (results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
+        let values = &combined;
+        let (mut results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
         // Best-effort per-device refusals (managed IRQs, suspended PCI/USB devices) stay "refused" in
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.
         if allow_partial {
-            st.preset = None; // An overlay must never claim to be the complete preset.
+            let whole = ok && left_out.is_empty() && obsolete_restore_ok(&restored);
+            if !(replace && whole) { st.preset = None; } // A part must never claim to be the complete preset.
             if !ok { ok = partial_trial_possible(&results); }
-            else if !results.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0) {
+            else if restored["restored"].as_u64().unwrap_or(0) == 0 && !results.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0) {
+                results.extend(left_out);
                 return rollback_replace(st, before.take().unwrap(), &saved, json!({
                     "ok":false, "applied":false, "results":results,
                     "error":"Nothing was written. Values already match, were skipped or were refused."
                 }));
             }
         }
-        ok &= obsolete_restore_ok(&restored);
+        if !allow_partial { ok &= obsolete_restore_ok(&restored); }
+        let mut partial = allow_partial && ok && (!left_out.is_empty() || !obsolete_restore_ok(&restored));
+        results.extend(left_out);
         if values.is_empty() && st.baseline.is_empty() && st.refcount() == 0 { st.source = None; }
-        let partial = allow_partial && ok && results.iter().any(|r| r["ok"] != true
+        partial |= allow_partial && ok && results.iter().any(|r| r["ok"] != true
             || r.get("skipped").is_some() || r["refused"].as_u64().unwrap_or(0) > 0);
         let result = json!({"ok": ok, "applied": ok, "partial": partial, "results": results, "restored": restored,
             "error": (!ok).then_some("some settings could not be applied")});
@@ -2188,7 +2238,8 @@ fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
     };
     let stripped = strip_auto_home(&req["preset"], &mut values);
     let parked = if mode == "game" && req["soft_park"].as_bool().unwrap_or(false) { tune::soft_park_values(&mut values) } else { None };
-    let mut r = apply_with(&values, req, scene_apply, &storage_targets, StorageReview::Preset);
+    let review = if req["allow_partial"] == true { StorageReview::Forced } else { StorageReview::Preset };
+    let mut r = apply_with(&values, req, scene_apply, &storage_targets, review);
     if let (Some(role), true) = (parked, r.is_object()) { r["parked"] = json!(role); }
     let mut omitted = omitted;
     omitted.extend(r["storage_omitted_keys"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
@@ -2197,6 +2248,7 @@ fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
 }
 
 /// tune-helper only: validates and stores presets (all-or-nothing). One preset {name, values} or a batch {presets: {name: values}}.
+/// "force":true (one preset): refused values are left out and reported in "dropped" instead of refusing the preset.
 fn op_preset_save(req: &Value) -> Value {
     let mut items: Vec<(String, &Map<String, Value>)> = Vec::new();
     if let Some(ps) = req["presets"].as_object() {
@@ -2210,13 +2262,15 @@ fn op_preset_save(req: &Value) -> Value {
     } else {
         return json!({"ok": false, "error": "values must be an object (or presets an object of objects)"});
     }
+    let force = req["force"] == true;
+    if force && req["presets"].is_object() { return json!({"ok": false, "error": "only one preset at a time can be approved with force"}); }
     let mut prepared: Vec<(String, Vec<u8>)> = Vec::new();
     let mut dropped = Vec::new();
     for (n, m) in &items {
         let Some(file) = preset_file(n) else { return json!({"ok": false, "error": format!("invalid preset name '{n}'")}) };
         if m.len() > TUNABLES.len() { return json!({"ok": false, "error": format!("{n}: too many values")}); }
         let bindings = if req["presets"].is_object() { &req["preset_storage_targets"][n] } else { &req["storage_targets"] };
-        match approval_record(m, bindings) {
+        match approval_record(m, bindings, force) {
             Ok(Approval { record, dropped: d, .. }) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
                 let body = serde_json::to_vec_pretty(&record).unwrap();
@@ -2249,14 +2303,16 @@ struct Approval {
 
 /// The approval record preset_save stores for these submitted values and storage bindings, as this version
 /// builds it: validation, safety audit and storage review. Err is the refusal sent back.
-fn approval_record(submitted: &Map<String, Value>, bindings: &Value) -> Result<Approval, Value> {
-    let (mut c, d) = clean_values(submitted).map_err(|rej| json!({"ok": false, "error": "invalid values", "results": rej}))?;
-    let (_, omitted) = storage_preflight(&mut c, bindings, StorageReview::Preset)
+/// `force`: what this computer refuses is left out, as the user decided. The record says so, to be judged the same way later.
+fn approval_record(submitted: &Map<String, Value>, bindings: &Value, force: bool) -> Result<Approval, Value> {
+    let (mut c, d) = if force { tune::clean_values_forced(submitted) } else { clean_values(submitted) }.map_err(|rej| json!({"ok": false, "error": "invalid values", "results": rej}))?;
+    let (_, omitted) = storage_preflight(&mut c, bindings, if force { StorageReview::Forced } else { StorageReview::Preset })
         .map_err(|error| json!({"ok": false, "error": error}))?;
     let mut dropped: Vec<Value> = omitted.iter().map(|key| json!({"key": key, "error": "storage target needs review"})).collect();
     dropped.extend(d);
     let targets = storage_targets_for(&c, bindings);
     let mut record = json!({"values": c, "storage_targets": targets});
+    if force { record["forced"] = json!(true); }
     if record["values"].as_object() != Some(submitted) {
         record["submitted_values_json"] = json!(serde_json::to_string(submitted).unwrap());
     }
@@ -2277,7 +2333,7 @@ fn stale_approval(record: &Value) -> Result<Option<String>, &'static str> {
     };
     if submitted.len() > TUNABLES.len() { return Ok(Some("too many values".into())); }
     let stored_targets = record["storage_targets"].as_object().cloned().unwrap_or_default();
-    let now = match approval_record(&submitted, &record["storage_targets"]) {
+    let now = match approval_record(&submitted, &record["storage_targets"], record["forced"] == true) {
         Ok(now) => now,
         Err(refusal) => {
             let keys: Vec<&str> = refusal["results"].as_array().into_iter().flatten().filter_map(|r| r["key"].as_str()).collect();
@@ -3100,7 +3156,7 @@ mod tests {
         let submitted: Map<String, Value> = serde_json::from_value(json!({
             "cpu.max_freq_ccd0": "4000000", "cpu.epp_ccd0": "balance_performance"})).unwrap();
         // What preset_save stores now is current, with or without an empty target map (older records).
-        let record = approval_record(&submitted, &Value::Null).unwrap().record;
+        let record = approval_record(&submitted, &Value::Null, false).unwrap().record;
         assert_eq!(stale_approval(&record), Ok(None));
         let mut legacy = record.clone();
         legacy.as_object_mut().unwrap().remove("storage_targets");
@@ -3113,6 +3169,17 @@ mod tests {
         let mut unknown = record.clone();
         unknown["values"]["no.such.key"] = json!("1");
         assert!(stale_approval(&unknown).unwrap().unwrap().contains("no.such.key"));
+        // Approved in spite of a value this computer refuses: current as long as the same value is refused.
+        let mut refused = submitted.clone();
+        refused.insert("no.such.key".into(), json!("1"));
+        assert!(approval_record(&refused, &Value::Null, false).is_err());
+        let forced = approval_record(&refused, &Value::Null, true).unwrap();
+        assert!(forced.dropped.iter().any(|d| d["key"] == "no.such.key"));
+        assert_eq!(forced.record["values"], record["values"]);
+        assert_eq!(stale_approval(&forced.record), Ok(None));
+        let mut unforced = forced.record.clone();
+        unforced.as_object_mut().unwrap().remove("forced");
+        assert!(stale_approval(&unforced).unwrap().is_some());
         assert!(stale_approval(&json!({"storage_targets": {}})).is_err());
         assert!(stale_approval(&json!({"values": {}, "submitted_values_json": 7})).is_err());
     }
