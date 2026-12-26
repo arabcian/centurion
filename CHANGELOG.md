@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   named below it: they decide how measurements count and are no effect of a setting.
 - **Several waiting changes** are shown together. Their estimates are not added up: each bar names the setting with the strongest effect in either direction.
 
+### Safe mode from the terminal gives the fans back
+- **`centurion-safe-mode` hands a fixed fan speed back to the embedded controller.** The window's own safe mode did this already; the terminal
+  command left the fixed speed in place. Not tried on a real Legion yet.
+
 ### NVIDIA Curve: core tests count again, and one profile is one row in the history
 - **Test results reach the profile marks and the undervolt planner** when no VRAM lock was written since boot. That state was taken for unknown and
   the result left out. A lock write that failed is still unknown. Results recorded before this change without a lock record still do not count:
@@ -21,6 +25,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A profile no longer gets a new row in Curve stability each time it is applied.** The clocks read back were part of its fingerprint, and they move
   with the temperature. Another offset, memory offset, power limit, lock or driver is still another row. Rows written before stay as they are.
 - The curve journal keeps the values of a curve with all its points read back, up to 16 KiB instead of 8.
+
+### Development: shorter CI, and the same checks on your own computer
+- CI ran twice for every commit of an open pull request, and once more when a branch and `experimental` got the same commit. It now runs for pull
+  requests and for pushes to `main` and `experimental`. The GUI job builds and tests on all cores and reuses compiled files between runs.
+- **`scripts/ci-local.sh`** runs the CI checks without root. With `--prs 71 72` it merges those pull requests and tests them once, together.
 
 ### Fine settings, and what each is expected to do
 - **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
@@ -53,6 +62,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Workqueue scope** knows `cache_shard`, the kernel default since 7.1. Autotune replaced it with `cache` and called that the default.
 - Expedited RCU left on by a tool is switched off. Set on the kernel command line it is kept and only noted.
 - To save power Autotune lets F2FS write less often. After a crash up to about two minutes of work that no program synced can be lost.
+
+### Calibration: what it no longer tries, and the lowest clock
+- **Strict memory overcommit is never tried any more.** The calibration set `vm.overcommit_memory` to 2 on its own, which can stop games, browsers
+  and Wine from starting while memory is free. Eight more settings no benchmark can judge are out too, so a session has more time for the rest.
+  `--list` names each with its reason. What an older signature holds about them is no longer applied by Autotune.
+- **The lowest CPU clock is measured:** the efficient floor against the hardware minimum, by idle power, frame time and power while gaming. Autotune
+  follows the result where an effect is seen and keeps its rule otherwise.
+- **NVMe sleep is judged by its wake-up too.** On battery the calibration now measures the NVMe sleep limit: the power it saves and how long the
+  first read waits for the drive. It never lets a drive sleep deeper than it did at boot. Goals that weigh latency and storage can now pick a
+  shallower sleep instead of none.
+- **`centurion-calibrate --wifi-probe`** measures in about 3 minutes what Wi-Fi power save adds to the way to your gateway. Autotune uses it in
+  place of its estimate. No network name or address is stored.
 
 ### Calibration: scheduler settings that only root can read
 - The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value

@@ -27,6 +27,7 @@ pub mod diagreport;
 pub mod display;
 pub mod audio;
 pub mod effects;
+pub mod effects_tuned;
 pub mod fan_table;
 pub mod health;
 pub mod health_diagnostics;

@@ -78,6 +78,9 @@ const FIT_STORE_VERSION: u64 = 2;
 /// Objective scale of the cached fit scales (`fit-scales.json`): 1 = metric families (BENCH_VERSION 6).
 const HYP_CACHE_VERSION: u64 = 2;
 
+/// One frame at 60 Hz (µs): what a rare wait is measured against (`Metric::eps`, `--wifi-probe`).
+pub const FRAME_US: f64 = 16_667.0;
+
 /// One benchmark metric and its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Metric {
@@ -117,6 +120,7 @@ pub enum Metric {
     CacheTailMs,    // cache-bound game loop: frame-time tail - a thread on the wrong L3, a migration (latency, lower better)
     GameJitterUs,   // game loop: mean frame-to-frame change of the frame time, every frame counts (latency: pacing, lower better)
     GameW,          // CPU package power while the game loop delivers its fixed frames (power, lower better)
+    DevWakeUs,      // first 4 KiB read of an NVMe drive left alone for 2.5 s: what waking it costs (latency, lower better)
     BurstJobTailMs, // short processes started while every CPU is taken: start-to-exit tail - what BORE's penalty and its inheritance decide (latency, lower better)
 }
 
@@ -125,7 +129,8 @@ pub enum Objective { Lat, Thr, Pwr, Mem }
 
 /// IDLE, LOAD, IO as before; DEV = device power states (runtime PM, codec power-down, link power,
 /// panel ABM, ...), measured on battery only: their effect is whole-machine power that the CPU
-/// package counter (RAPL) never sees, so on AC they cannot be calibrated at all.
+/// package counter (RAPL) never sees, so on AC they cannot be calibrated at all. A session with the
+/// NVMe sleep limit also reads what waking the drive costs (`DevWakeUs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Phase { #[default] Idle, Load, Io, Dev }
 
@@ -148,6 +153,11 @@ pub const DEV_KEYS: &[&str] = &["snd.hda_power_save", "snd.hda_power_save_contro
     "pm.pci_runtime", "pm.nvme_latency_us", "pm.sata_alpm", "gpu.amdgpu_abm", "net.eee", "pm.ahci_runtime_timeout",
     "pm.ahci_disk_runtime", "pm.ahci_port_runtime", "disk.apm_0", "disk.apm_1", "disk.apm_2", "disk.apm_3"];
 pub fn dev_key(key: &str) -> bool { DEV_KEYS.contains(&key) }
+
+/// A number that picks from a few states instead of setting a dose: the NVMe limit only decides which sleep
+/// states of the drive are allowed. The distance between two limits says nothing about their effects, and no
+/// effect lies between two measured ones (no trust region, no interpolated or refined values).
+pub fn stepped(key: &str) -> bool { key == "pm.nvme_latency_us" }
 
 /// The phase family a knob belongs to: IO knobs only in IO, device knobs only in DEV, all others in
 /// IDLE/LOAD. Context pseudo-knobs (`ctx.*`) belong everywhere.
@@ -182,18 +192,18 @@ pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
 const MIN_PWR_ROWS: usize = 12;
 
 impl Metric {
-    pub const ALL: [Metric; 37] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
+    pub const ALL: [Metric; 38] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
         Metric::PingPongP99Us, Metric::StallsPerSec, Metric::MemBwGbs, Metric::AllocMs, Metric::WriteMbs, Metric::ReadMbs,
         Metric::ThpPct, Metric::CpuSingle, Metric::CpuMulti, Metric::IdleW, Metric::PkgW, Metric::CpuEff, Metric::ProbeRssMib,
         Metric::TlbRandNs, Metric::TlbHugeNs, Metric::ShmRandNs, Metric::FaultHugeP99Us, Metric::FrameP99Us, Metric::MixedReadP99Us,
         Metric::MmapFaultP99Us, Metric::IopsK, Metric::IoCpuUs, Metric::RaFootprintMib, Metric::FrameMedUs, Metric::GameFrameMs,
         Metric::GameTailMs, Metric::BusyFrameP99Us, Metric::JobsPerSec, Metric::CacheFrameMs, Metric::CacheTailMs, Metric::GameJitterUs,
-        Metric::GameW, Metric::BurstJobTailMs];
+        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs];
     pub fn objective(self) -> Objective {
         use Metric::*;
         match self {
             WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | StallsPerSec | FaultHugeP99Us | FrameP99Us
-            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs => Objective::Lat,
+            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs => Objective::Lat,
             MemBwGbs | AllocMs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | TlbRandNs | TlbHugeNs | ShmRandNs | IopsK
             | GameFrameMs | JobsPerSec | CacheFrameMs => Objective::Thr,
             IdleW | PkgW | CpuEff | IoCpuUs | GameW => Objective::Pwr,
@@ -213,6 +223,7 @@ impl Metric {
             FaultP99Us | FaultHugeP99Us | StallsPerSec => "lat.memory",
             FsyncP99Ms | MixedReadP99Us => "lat.io_write",
             RandReadP99Us | MmapFaultP99Us => "lat.io_read",
+            DevWakeUs => "lat.device",
             CpuSingle | CpuMulti => "thr.compute",
             GameFrameMs | CacheFrameMs => "thr.game",
             JobsPerSec | AllocMs => "thr.process",
@@ -231,10 +242,12 @@ impl Metric {
     pub fn noise_floor(self) -> f64 {
         use Metric::*;
         match self { WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | FaultHugeP99Us | FrameP99Us | MixedReadP99Us
-                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs => 0.05, _ => 0.02 }
+                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs | DevWakeUs => 0.05, _ => 0.02 }
     }
-    /// Offset that keeps log-ratios finite for counters that can be zero.
-    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, _ => 0.0 } }
+    /// Offset inside the log-ratio: keeps counters that can be zero finite, and sets the scale below which a
+    /// change does not matter. A drive's wake-up spans 0.1 to 25 ms, but it is one wait now and then: it is
+    /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse.
+    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, _ => 0.0 } }
     pub fn higher_better(self) -> bool {
         use Metric::*;
         matches!(self, MemBwGbs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | CpuEff | IopsK | JobsPerSec)
@@ -252,7 +265,7 @@ impl Metric {
             FrameMedUs => "frame typical", GameFrameMs => "game frame time", GameTailMs => "game frame tail",
             BusyFrameP99Us => "frame tail, CPUs taken", JobsPerSec => "short jobs",
             CacheFrameMs => "cache-bound frame time", CacheTailMs => "cache-bound frame tail", GameJitterUs => "game frame pacing",
-            GameW => "game-loop power", BurstJobTailMs => "short-job tail, CPUs taken",
+            GameW => "game-loop power", DevWakeUs => "drive wake-up", BurstJobTailMs => "short-job tail, CPUs taken",
         }
     }
 }
@@ -381,6 +394,9 @@ pub fn load_share(goal: &str) -> f64 {
     match goal { "throughput" => 0.7, "gaming" => 0.6, "desktop" => 0.4, _ => 0.2 }
 }
 
+/// Weights of the DEV phase's objectives: the machine's power, and the drive's wake-up as a storage latency.
+pub fn dev_weights(wts: [f64; 4], io: f64) -> [f64; 4] { [wts[0] * io, 0.0, wts[2], 0.0] }
+
 /// How a goal combines the phases: `load` = weight of the load phase against the idle one,
 /// `io` = weight of the IO phase's objectives (the storage weight; the I/O knobs are only
 /// measured there, so it scales their effects instead of blending).
@@ -502,7 +518,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.boost_ccd0", "CCD role (structural)"), ("cpu.boost_ccd1", "CCD role (structural)"),
     ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
-    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.min_freq", "floor, power only"), ("cpu.floor_freq", "floor, power only"),
+    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
     ("thp.khugepaged_defrag", "khugepaged: minutes"), ("thp.khp_max_ptes_none", "khugepaged: minutes"),
     ("thp.khp_pages_to_scan", "khugepaged: minutes"), ("thp.khp_scan_sleep_ms", "khugepaged: minutes"),
@@ -524,6 +540,15 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     // run of the session started from another EPP than the reference.
     ("cpu.dynamic_epp", "hands EPP to the kernel: rewrites every EPP row (structural)"),
     ("clock.source", "repair only (structural)"),
+    // Nothing the benchmarks do depends on these; strict overcommit (2) can also stop a game, a browser or Wine
+    // from starting while memory is free, which an unattended run must never try.
+    ("vm.overcommit_memory", "strict mode can refuse memory to running programs: never tried unattended"),
+    ("vm.overcommit_ratio", "acts only with vm.overcommit_memory = 2"), ("vm.user_reserve_kbytes", "acts only with vm.overcommit_memory = 2"),
+    ("vm.admin_reserve_kbytes", "an emergency reserve, not a cost"), ("vm.lowmem_reserve_ratio_dma32", "an emergency reserve, not a cost"),
+    ("kernel.sched_rr_timeslice_ms", "SCHED_RR programs only: none in the benchmarks"),
+    ("kernel.watchdog_thresh", "when a lockup is reported: behaviour, not performance"),
+    ("kernel.split_lock_mitigate", "no split locks in the benchmarks: unmeasurable"),
+    ("fs.fuse_max_pages_limit", "FUSE file systems mounted afterwards only"),
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
     // spinners, so the probes got the lower-ranked cores and "on" measured worse than it is.
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
@@ -641,8 +666,9 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // Devices (DEV phase, battery): the levels that matter, not halving/doubling.
         "snd.hda_power_save" => v(&[0, 1, 10].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         "usb.autosuspend_ms" => v(&[-1, 500, 2000, 10_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
-        // 0 = APST off (a mode); a tenth of the live tolerance keeps the shallow states only.
-        "pm.nvme_latency_us" => v(&[0, (r / 10).max(1000)].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
+        // 0 = APST off (a mode); a tenth of the live tolerance keeps the shallow states only. Never deeper than
+        // the live limit: a lower one may be there because this drive fails to wake from the deeper states.
+        "pm.nvme_latency_us" => v(&[0, (r / 10).max(1000)].into_iter().filter(|x| *x < r).collect::<Vec<_>>()),
         "gpu.amdgpu_abm" => v(&[0, 1, 3].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         "disk.apm_0" | "disk.apm_1" | "disk.apm_2" | "disk.apm_3" => v(&[128, 192, 254].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         "pm.ahci_runtime_timeout" => v(&[5000, 15_000, 60_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
@@ -669,12 +695,15 @@ pub fn generic_values(kind: &crate::tune::Kind, live: &str, options: &[String]) 
 pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
     let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, settle: false };
     if io_key(key) { return vec![(Phase::Io, b(false, true, false, false))]; }
-    if dev_key(key) { return vec![(Phase::Dev, b(false, false, true, false))]; }
+    // `io`: the wake-up reads, which only the drive's own limit is worth the time of.
+    if dev_key(key) { return vec![(Phase::Dev, b(false, key == "pm.nvme_latency_us", true, false))]; }
     match key {
         // THP modes change TLB reach (idle and loaded) and fault/compaction cost (loaded, fragmented).
         k if k == "thp" || k == "thp.shmem_enabled" || k.starts_with("thp.mthp_") =>
             vec![(Phase::Idle, b(true, false, false, false)), (Phase::Load, b(true, false, false, false))],
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
+        // The floor only holds while a core has little to do: under load the governor is far above it.
+        "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -998,6 +1027,8 @@ pub struct Calibration {
     pub target: RefCell<Vec<(f64, Cfg)>>,
     /// Measured CPU-to-GPU power coupling (`centurion-calibrate --gpu-coupling`).
     pub coupling: Option<Value>,
+    /// What Wi-Fi power save does to the way to the gateway (`centurion-calibrate --wifi-probe`).
+    pub wifi: Option<Value>,
     /// Reference levels of the last sessions (watts of the reference runs: "game_w", "pkg_w", "idle_w").
     pub ref_w: BTreeMap<String, f64>,
     /// Whole-preset A/B checks (`centurion-calibrate --verify`), newest last.
@@ -1143,7 +1174,9 @@ impl Calibration {
     /// the other in full); a knob of the IO phase is measured there only and its effects are
     /// scaled by the storage weight `b.io`, as the joint model weighs that phase's objectives.
     pub fn get(&self, key: &str, reference: &str, value: &str, b: Blend) -> Option<Measured> {
-        if dev_key(key) { return self.get_phase(key, reference, value, Phase::Dev); }
+        if dev_key(key) {
+            return self.get_phase(key, reference, value, Phase::Dev).map(|m| Measured { lat: m.lat.map(|v| v * b.io), ..m });
+        }
         if io_key(key) {
             if let Some(m) = self.get_phase(key, reference, value, Phase::Io) {
                 let sc = |x: Option<f64>| x.map(|v| v * b.io);
@@ -1655,13 +1688,14 @@ impl Calibration {
         Model::new(pf.set.space.clone(), pf.fits.clone(), wts)
     }
     /// Joint utility model for objective weights and a goal's phase blend, read in the target
-    /// context mixture (`target`). The devices model only measures whole-machine power: it adds with
-    /// the power weight alone.
+    /// context mixture (`target`). The devices model measures whole-machine power and what waking the
+    /// drive costs: it adds with `dev_weights`.
     pub fn joint(&self, wts: [f64; 4], b: Blend) -> Option<Joint> {
         if self.rows.is_empty() { return None; }
         let (idle, load) = (self.phase_model(Phase::Idle, wts), self.phase_model(Phase::Load, wts));
         let io = if b.io > 0.0 { self.phase_model(Phase::Io, wts.map(|w| w * b.io)) } else { None };
-        let dev = if wts[2] > 0.0 { self.phase_model(Phase::Dev, [0.0, 0.0, wts[2], 0.0]) } else { None };
+        let dw = dev_weights(wts, b.io);
+        let dev = if dw.iter().any(|w| *w > 0.0) { self.phase_model(Phase::Dev, dw) } else { None };
         (idle.is_some() || load.is_some() || io.is_some() || dev.is_some())
             .then(|| Joint { idle, load, io, dev, share: b.load, ctxs: self.target.borrow().clone() })
     }
@@ -1995,7 +2029,7 @@ impl Calibration {
     /// Every field of the signature but the two large ones, `keys` and `rows`.
     fn meta_json(&self) -> Map<String, Value> {
         let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
-               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
+               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling, "wifi": self.wifi,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
@@ -2069,6 +2103,7 @@ impl Calibration {
             if !m.is_empty() { c.ctx_ref.insert(ph.clone(), m); }
         }
         if v["coupling"].is_object() { c.coupling = Some(v["coupling"].clone()); }
+        if v["wifi"].is_object() { c.wifi = Some(v["wifi"].clone()); }
         for (k, x) in v["ref_w"].as_object().into_iter().flatten() { if let Some(f) = x.as_f64() { c.ref_w.insert(k.clone(), f); } }
         c.verify = v["verify"].as_array().cloned().unwrap_or_default();
         c.field_sessions = v["fs"].as_array().cloned().unwrap_or_default();
@@ -3726,6 +3761,68 @@ mod tests {
         assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION, "an older set never becomes the active one");
         c.rows.push(row(Phase::Idle, 2, BENCH_VERSION + 1));
         assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION + 1);
+    }
+
+    /// Settings no benchmark here can judge, one of which (strict overcommit) can stop programs from starting.
+    #[test]
+    fn settings_the_benchmarks_cannot_judge_are_never_tested() {
+        for k in ["vm.overcommit_memory", "vm.overcommit_ratio", "vm.user_reserve_kbytes", "vm.admin_reserve_kbytes", "vm.lowmem_reserve_ratio_dma32",
+                  "kernel.sched_rr_timeslice_ms", "kernel.watchdog_thresh", "kernel.split_lock_mitigate", "fs.fuse_max_pages_limit"] {
+            assert!(crate::tune::find(k).is_some(), "{k}");
+            assert!(why_excluded(k).is_some_and(|w| !w.is_empty()), "{k}");
+        }
+    }
+
+    #[test]
+    fn the_frequency_floor_is_measured_on_a_quiet_machine_only() {
+        assert_eq!(why_excluded("cpu.min_freq"), None);
+        let ph = phases_for("cpu.min_freq", "CPU");
+        assert_eq!(ph.len(), 1);
+        assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "idle power, frame time and game-loop power");
+    }
+
+    /// Device rows with a power and a drive wake-up effect per value of the NVMe sleep limit.
+    fn nvme_rows(lat: f64) -> Vec<Row> {
+        let cfgs: Vec<Cfg> = vec![vec![], vec![kv("pm.nvme_latency_us", "0")]];
+        mk_rows(Phase::Dev, 24, 12, &cfgs, |_, cf| (if cf.is_empty() { [0.0, f64::NAN, 0.0, f64::NAN] } else { [lat, f64::NAN, -0.06, f64::NAN] }, PowerSrc::Battery, String::new(), f64::NAN))
+    }
+
+    #[test]
+    fn a_drives_wake_up_counts_next_to_its_power_by_the_storage_weight() {
+        let mut c = Calibration { rows: nvme_rows(0.4), ..Default::default() };
+        c.refs.insert("pm.nvme_latency_us".into(), "100000".into());
+        let gain = |c: &Calibration, w: [f64; 4], io: f64| c.joint(w, Blend { load: 0.5, io })
+            .map(|j| j.eval_diff(&[kv("pm.nvme_latency_us", "0")], &[kv("pm.nvme_latency_us", "100000")]).0);
+        assert!(gain(&c, [1.0, 0.0, 1.0, 0.0], 1.0).unwrap() > 0.2, "a faster first read outweighs the watts");
+        assert!(gain(&c, [1.0, 0.0, 1.0, 0.0], 0.0).unwrap() < 0.0, "storage does not matter: only the watts are left");
+        assert!(gain(&c, [1.0, 0.0, 0.0, 0.0], 1.0).unwrap() > 0.2, "also for weights without power");
+        let m = |io| c.get("pm.nvme_latency_us", "100000", "0", Blend { load: 0.5, io }).unwrap();
+        assert!((m(0.5).lat.unwrap() - 0.5 * m(1.0).lat.unwrap()).abs() < 1e-9 && m(1.0).lat.unwrap() > 0.2);
+        assert_eq!(m(0.5).pwr, m(1.0).pwr);
+        // Rows of a version without the reading still give their power.
+        c.rows.iter_mut().for_each(|r| r.y[0] = f64::NAN);
+        c.invalidate();
+        assert!(gain(&c, [1.0, 0.0, 1.0, 0.0], 1.0).unwrap() < 0.0);
+    }
+
+    #[test]
+    fn unattended_nvme_doses_never_let_a_drive_sleep_deeper_than_it_booted() {
+        let v = |live: &str| override_values("pm.nvme_latency_us", live, 16 << 20).unwrap();
+        assert_eq!(v("100000"), ["0", "10000"]);
+        assert_eq!(v("500"), ["0"]);
+        assert!(v("0").is_empty(), "sleep switched off at boot may be a workaround for a drive that fails to wake");
+        assert!(v("mixed").is_empty() && v("any").is_empty());
+    }
+
+    #[test]
+    fn a_wifi_probe_is_kept_and_old_signatures_read_without_one() {
+        let old = json!({"version": 11, "coupling": {"c": 0.5}, "rows": [], "keys": {}});
+        let c = Calibration::from_json(&old);
+        assert!(c.wifi.is_none() && c.coupling.is_some());
+        let mut c = c;
+        c.wifi = Some(json!({"adapter": "mt7925e", "lat": 0.4}));
+        assert_eq!(Calibration::from_json(&c.to_json()).wifi, c.wifi);
+        assert_eq!(serde_json::from_slice::<Value>(&c.file_body().unwrap()).unwrap()["wifi"]["lat"], json!(0.4), "the file too");
     }
 
     #[test]

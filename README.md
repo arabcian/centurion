@@ -306,6 +306,9 @@ cmake --build gui/build
 ctest --test-dir gui/build --output-on-failure
 ```
 
+All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
+merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`.
+
 CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model.
 
 ## How it works

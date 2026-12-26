@@ -511,6 +511,147 @@ pub(crate) fn rand_reads(fd: i32, pages: u64, max_n: usize, until: Instant, seed
     lat
 }
 
+/// How long an NVMe drive is left alone before a wake-up read: the kernel lets a drive enter its deepest
+/// states after 2 s without I/O (nvme_core.apst_secondary_timeout_ms), the shallow ones after 0.1 s.
+const DEV_IDLE: Duration = Duration::from_millis(2500);
+
+/// Median of `want` readings, each taken after a wait in which the I/O counter stood still: any other I/O
+/// keeps the drive awake, and the read after it would report a wake-up that never happened. None when
+/// `tries` waits did not give enough of them, or a read failed.
+pub fn settled_reads(want: usize, tries: usize, ios: &mut dyn FnMut() -> Option<u64>, wait: &mut dyn FnMut(), read: &mut dyn FnMut() -> Option<f64>) -> Option<f64> {
+    let mut got = Vec::with_capacity(want);
+    for _ in 0..tries {
+        let before = ios()?;
+        wait();
+        if ios()? != before { continue; }
+        got.push(read()?);
+        if got.len() == want { return crate::calib::median(&mut got); }
+    }
+    None
+}
+
+/// I/O requests a drive has finished plus those under way; None while the kernel does not count them.
+fn io_count(dev: &str) -> Option<u64> {
+    let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{dev}/{f}")).ok();
+    counted_ios(&read("stat")?, &read("queue/iostats")?)
+}
+/// `io_count` from the text of the drive's `stat` and `queue/iostats`.
+fn counted_ios(stat: &str, iostats: &str) -> Option<u64> {
+    if iostats.trim() == "0" { return None; }
+    let v: Vec<u64> = stat.split_whitespace().map_while(|x| x.parse().ok()).collect();
+    if v.len() < 9 { return None; }
+    Some([0, 4, 8, 11, 15].iter().filter_map(|i| v.get(*i)).sum())
+}
+
+/// What the first read costs after the NVMe drives were left alone (µs; the slowest drive): one 4 KiB direct
+/// read at a random place of each, read-only. None without such a drive or without a quiet moment.
+pub fn dev_wake_us() -> Option<f64> {
+    let mut devs: Vec<String> = std::fs::read_dir("/sys/block").ok()?.flatten().filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("nvme") && std::fs::read_to_string(format!("/sys/block/{n}/hidden")).map_or(true, |h| h.trim() == "0")).collect();
+    devs.sort();
+    let drives: Vec<(std::fs::File, u64)> = devs.iter().filter_map(|d| {
+        let sectors: u64 = std::fs::read_to_string(format!("/sys/block/{d}/size")).ok()?.trim().parse().ok()?;
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECT | libc::O_CLOEXEC).open(format!("/dev/{d}")).ok()?;
+        (sectors >= 8).then_some((f, sectors / 8))
+    }).collect();
+    if drives.is_empty() || drives.len() != devs.len() { return None; }
+    settled_reads(2, 4, &mut || devs.iter().map(|d| io_count(d)).sum(), &mut || std::thread::sleep(DEV_IDLE), &mut || {
+        let mut worst = 0.0f64;
+        for (f, pages) in &drives {
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            worst = worst.max(*rand_reads(f.as_raw_fd(), *pages, 1, Instant::now() + Duration::from_secs(2), seed, None).first()?);
+        }
+        Some(worst)
+    })
+}
+
+// ── Wi-Fi power save: the way to the gateway ────────────────────────────────
+
+/// The IPv4 default gateway behind a wireless interface (/proc/net/route), the lowest metric first.
+pub fn wireless_gateway(routes: &str, wireless: &dyn Fn(&str) -> bool) -> Option<(String, std::net::Ipv4Addr)> {
+    routes.lines().skip(1).filter_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let hex = |i: usize| f.get(i).and_then(|x| u32::from_str_radix(x, 16).ok());
+        let (dest, gw, flags, mask) = (hex(1)?, hex(2)?, hex(3)?, hex(7)?);
+        let metric: u32 = f.get(6)?.parse().ok()?;
+        // RTF_UP | RTF_GATEWAY; the kernel prints addresses as the machine's own integers.
+        (dest == 0 && mask == 0 && flags & 3 == 3 && gw != 0 && wireless(f[0])).then(|| (metric, f[0].to_owned(), std::net::Ipv4Addr::from(gw.to_ne_bytes())))
+    }).min_by_key(|r| r.0).map(|(_, i, g)| (i, g))
+}
+
+pub fn is_wireless(iface: &str) -> bool {
+    let d = std::path::Path::new("/sys/class/net").join(iface);
+    d.join("wireless").is_dir() || d.join("phy80211").exists()
+}
+
+/// What tells a Wi-Fi adapter from another: its driver and, on PCI, its model. Nothing about the network.
+pub fn wifi_adapter(iface: &str) -> Option<String> {
+    let d = std::path::Path::new("/sys/class/net").join(iface).join("device");
+    let driver = std::fs::read_link(d.join("driver")).ok()?.file_name()?.to_str()?.to_owned();
+    let id = |n: &str| crate::read_trimmed(&d.join(n)).ok().map(|v| v.trim_start_matches("0x").to_owned());
+    Some(match (id("vendor"), id("device")) { (Some(v), Some(m)) => format!("{driver} {v}:{m}"), _ => driver })
+}
+
+pub fn wifi_adapters() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir("/sys/class/net").into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_wireless(n)).filter_map(|n| wifi_adapter(&n)).collect();
+    v.sort(); v.dedup();
+    v
+}
+
+fn echo_request(id: u16, seq: u16) -> [u8; 16] {
+    let mut p = [0u8; 16];
+    p[0] = 8;
+    p[4..6].copy_from_slice(&id.to_be_bytes());
+    p[6..8].copy_from_slice(&seq.to_be_bytes());
+    let mut sum: u32 = p.chunks(2).map(|c| u32::from(u16::from_be_bytes([c[0], c[1]]))).sum();
+    while sum >> 16 != 0 { sum = (sum & 0xFFFF) + (sum >> 16); }
+    p[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+    p
+}
+
+/// Whether an IPv4 packet is `from`'s answer to `echo_request(id, seq)`.
+fn is_echo_reply(p: &[u8], from: std::net::Ipv4Addr, id: u16, seq: u16) -> bool {
+    let Some(first) = p.first() else { return false };
+    let h = usize::from(first & 0x0F) * 4;
+    let Some(icmp) = p.get(h..h + 8) else { return false };
+    first >> 4 == 4 && h >= 20 && p[12..16] == from.octets() && icmp[0] == 0 && icmp[4..6] == id.to_be_bytes() && icmp[6..8] == seq.to_be_bytes()
+}
+
+/// Pings one host through one interface (needs CAP_NET_RAW).
+pub struct Pinger { fd: std::os::fd::OwnedFd, to: std::net::Ipv4Addr, id: u16, seq: u16 }
+
+impl Pinger {
+    pub fn new(iface: &str, to: std::net::Ipv4Addr) -> Result<Pinger, String> {
+        use std::os::fd::FromRawFd;
+        let err = |what: &str| format!("{what}: {}", std::io::Error::last_os_error());
+        let raw = unsafe { libc::socket(libc::AF_INET, libc::SOCK_RAW | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, libc::IPPROTO_ICMP) };
+        if raw < 0 { return Err(err("ping socket")); }
+        let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
+        if unsafe { libc::setsockopt(raw, libc::SOL_SOCKET, libc::SO_BINDTODEVICE, iface.as_ptr().cast(), iface.len() as libc::socklen_t) } != 0 { return Err(err(iface)); }
+        Ok(Pinger { fd, to, id: std::process::id() as u16, seq: 0 })
+    }
+    /// Milliseconds until the answer; None = none within `wait`.
+    pub fn ping(&mut self, wait: Duration) -> Option<f64> {
+        self.seq = self.seq.wrapping_add(1);
+        let (raw, q) = (self.fd.as_raw_fd(), echo_request(self.id, self.seq));
+        let mut to: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        to.sin_family = libc::AF_INET as libc::sa_family_t;
+        to.sin_addr.s_addr = u32::from_ne_bytes(self.to.octets());
+        let t0 = Instant::now();
+        let n = unsafe { libc::sendto(raw, q.as_ptr().cast(), q.len(), 0, (&to as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t) };
+        if n != q.len() as isize { return None; }
+        let mut buf = [0u8; 1500];
+        loop {
+            let left = wait.checked_sub(t0.elapsed())?;
+            let mut pfd = libc::pollfd { fd: raw, events: libc::POLLIN, revents: 0 };
+            if unsafe { libc::poll(&mut pfd, 1, left.as_millis() as libc::c_int + 1) } <= 0 { continue; }
+            let n = unsafe { libc::recv(raw, buf.as_mut_ptr().cast(), buf.len(), 0) };
+            if n > 0 && is_echo_reply(&buf[..n as usize], self.to, self.id, self.seq) { return Some(t0.elapsed().as_secs_f64() * 1000.0); }
+        }
+    }
+}
+
 /// Storage suite for the Storage rows and the dirty window: `size` bytes on `dir`'s disk.
 ///  * streaming buffered write + fsync, a 4 KiB fsync prober every 10 ms alongside
 ///    (WriteMbs; FsyncP99Ms = what a save waits for behind a big write);
@@ -1786,6 +1927,78 @@ mod tests {
         let mut w: Vec<f64> = (1..=8).map(|x| x as f64).collect();
         assert!((tail_mean(&mut w).unwrap() - 6.0).abs() < 1e-9);
         assert_eq!(tail(&mut w), None);
+    }
+
+    /// Other I/O during the wait kept the drive awake: that read says nothing about waking it.
+    #[test]
+    fn a_drive_whose_requests_are_not_counted_is_never_called_quiet() {
+        let stat = "10 0 80 5 20 0 160 9 1 12 14 3 0 24 0 4 2\n";
+        assert_eq!(counted_ios(stat, "1\n"), Some(38));
+        assert_eq!(counted_ios(stat, "0\n"), None);
+        assert_eq!(counted_ios("10 0", "1\n"), None);
+    }
+
+    #[test]
+    fn a_wake_reading_counts_only_after_an_undisturbed_wait() {
+        let run = |ios: &[u64], reads: &[f64]| {
+            let (mut io, mut rd) = (ios.iter().copied(), reads.iter().copied());
+            settled_reads(2, 4, &mut || io.next(), &mut || (), &mut || rd.next())
+        };
+        // I/O counter before and after each wait; the second wait is disturbed and is not read.
+        assert_eq!(run(&[5, 5, 6, 9, 9, 9], &[8000.0, 6000.0]), Some(7000.0));
+        // Never quiet, or quiet only once: no figure rather than a doubtful one.
+        assert_eq!(run(&[1, 2, 3, 4, 5, 6, 7, 8], &[1.0, 1.0]), None);
+        assert_eq!(run(&[1, 1, 2, 3, 4, 5, 6, 7], &[1.0, 1.0]), None);
+        assert_eq!(run(&[5, 5], &[]), None, "a failed read");
+    }
+
+    /// A real echo over the loopback interface, where this process may open such a socket (root).
+    #[test]
+    fn a_ping_is_answered_and_timed() {
+        let Ok(mut p) = Pinger::new("lo", std::net::Ipv4Addr::LOCALHOST) else { return };
+        for _ in 0..3 { assert!(p.ping(Duration::from_secs(1)).is_some_and(|ms| ms > 0.0 && ms < 1000.0)); }
+        let t0 = Instant::now();
+        let mut nobody = Pinger::new("lo", std::net::Ipv4Addr::new(192, 0, 2, 1)).unwrap();
+        assert_eq!(nobody.ping(Duration::from_millis(50)), None);
+        assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_gateway_is_the_one_behind_the_wireless_interface() {
+        let head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
+        let line = |i: &str, dst: &str, gw: u32, flags: &str, metric: u32| format!("{i}\t{dst}\t{gw:08X}\t{flags}\t0\t0\t{metric}\t00000000\t0\t0\t0\n");
+        let ip = |a, b, c, d| u32::from_ne_bytes([a, b, c, d]);
+        let wifi = |i: &str| i.starts_with("wl");
+        let t = format!("{head}{}{}{}{}", line("eth0", "00000000", ip(10, 0, 0, 1), "0003", 100), line("wlp4s0", "0001A8C0", 0, "0001", 600),
+                        line("wlp4s0", "00000000", ip(192, 168, 1, 254), "0003", 700), line("wlp4s0", "00000000", ip(192, 168, 1, 1), "0003", 600));
+        assert_eq!(wireless_gateway(&t, &wifi), Some(("wlp4s0".into(), std::net::Ipv4Addr::new(192, 168, 1, 1))));
+        assert_eq!(wireless_gateway(&format!("{head}{}", line("eth0", "00000000", ip(10, 0, 0, 1), "0003", 100)), &wifi), None);
+        assert_eq!(wireless_gateway("", &wifi), None);
+    }
+
+    #[test]
+    fn only_the_answer_to_this_echo_is_taken() {
+        // Request 0x1234/1: type 8, and a sum over the whole packet of 0xFFFF.
+        let q = echo_request(0x1234, 1);
+        assert_eq!(&q[..2], &[8, 0]);
+        assert_eq!(&q[4..8], &[0x12, 0x34, 0, 1]);
+        let mut sum: u32 = q.chunks(2).map(|c| u32::from(c[0]) << 8 | u32::from(c[1])).sum();
+        while sum >> 16 != 0 { sum = (sum & 0xFFFF) + (sum >> 16); }
+        assert_eq!(sum, 0xFFFF);
+        let gw = std::net::Ipv4Addr::new(192, 168, 1, 1);
+        let packet = |src: [u8; 4], kind: u8, id: [u8; 2], seq: [u8; 2]| {
+            let mut p = vec![0u8; 20]; p[0] = 0x45; p[12..16].copy_from_slice(&src);
+            p.extend([kind, 0, 0, 0, id[0], id[1], seq[0], seq[1]]); p
+        };
+        let ok = packet([192, 168, 1, 1], 0, [0x12, 0x34], [0, 1]);
+        assert!(is_echo_reply(&ok, gw, 0x1234, 1));
+        assert!(!is_echo_reply(&packet([192, 168, 1, 9], 0, [0x12, 0x34], [0, 1]), gw, 0x1234, 1), "another host");
+        assert!(!is_echo_reply(&packet([192, 168, 1, 1], 8, [0x12, 0x34], [0, 1]), gw, 0x1234, 1), "a request");
+        assert!(!is_echo_reply(&packet([192, 168, 1, 1], 0, [0x12, 0x35], [0, 1]), gw, 0x1234, 1), "another ping program");
+        assert!(!is_echo_reply(&packet([192, 168, 1, 1], 0, [0x12, 0x34], [0, 0]), gw, 0x1234, 1), "a late answer");
+        for n in 0..ok.len() { assert!(!is_echo_reply(&ok[..n], gw, 0x1234, 1), "cut at {n}"); }
+        let mut long = ok.clone(); long[0] = 0x4F;
+        assert!(!is_echo_reply(&long, gw, 0x1234, 1), "a header longer than the packet");
     }
 
     #[test]
