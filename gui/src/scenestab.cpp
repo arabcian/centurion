@@ -624,10 +624,18 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         bundle::importFrom(path, this, [this](const QString &r, bool ok) {
             if (r.isEmpty()) return;  // cancelled
             setStatus(r, ok ? theme::OK : theme::DANGER);
-            // The bundle may have replaced scenes.json: the engine switches by what it holds in memory.
-            if (QString err; !eng_->setAuto(scenes::loadAuto(), &err))
-                setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
-            loaded_ = {};
+            if (!ok) return;
+            // A bundle can be empty or partially imported. Preserve the editor,
+            // including changes made while an NVIDIA helper was running.
+            const auto importedAuto = scenes::loadAuto();
+            if (importedAuto != eng_->autoConfig()) {
+                if (QString err; !eng_->setAuto(importedAuto, &err))
+                    setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
+            }
+            if (!hasUnappliedChanges() && !loaded_.name.isEmpty()) {
+                if (const auto current = scenes::load(loaded_.name); current && *current != loaded_)
+                    setEditor(*current);
+            }
             reloadList();
             reloadAuto();
             win_->shortcuts()->sync();
@@ -2093,6 +2101,10 @@ void ScenesTab::captureFanTable(const QString &note) {
 bool ScenesTab::saveCurrent() {
     if (!unlock::Manager::instance().unlocked()) { setStatus(tr("Unlock Centurion first."), theme::WARN); return false; }
     const Scene s = fromEditor();
+    if (const auto current = scenes::load(s.name); current && *current != loaded_) {
+        setStatus(tr("Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.").arg(s.name), theme::WARN);
+        return false;
+    }
     QString err;
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return false; }
     loaded_ = s;
@@ -2187,6 +2199,15 @@ void ScenesTab::deleteScene() {
     if (QMessageBox::question(this, tr("Delete scene"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     if (!unlock::Manager::instance().canWrite(session)) return;
+    // The confirmation dialog runs an event loop. Do not overwrite a newer
+    // automatic configuration with the snapshot shown in that dialog.
+    if (a != eng_->autoConfig()) {
+        reloadAuto();
+        setStatus(tr("Automatic switching changed meanwhile. Review the scene and try deleting again."), theme::WARN);
+        return;
+    }
+    const auto original = a;
+    bool detached = false;
     // Detach automatic switching first: if that is refused, the scene stays and nothing points at a missing file.
     const auto before = a.rules.size();
     a.rules.erase(std::remove_if(a.rules.begin(), a.rules.end(), [&n](const scenes::Rule &r) { return r.scene == n; }), a.rules.end());
@@ -2197,8 +2218,20 @@ void ScenesTab::deleteScene() {
             setStatus(tr("Could not delete scene '%1': automatic switching still uses it (%2).").arg(n, err), theme::DANGER);
             return;
         }
+        detached = true;
     }
-    if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
+    if (!scenes::remove(n)) {
+        QString message = tr("Could not delete scene '%1'.").arg(n);
+        if (detached) {
+            QString err;
+            if (!eng_->setAuto(original, &err))
+                message += QLatin1Char(' ') + tr("Could not restore automatic switching: %1").arg(err);
+        }
+        reloadAuto();
+        reloadList();
+        setStatus(message, theme::DANGER);
+        return;
+    }
     QStringList kept;  // locked scenes keep their (now unused) high load reference
     for (auto it = studios.cbegin(); it != studios.cend(); ++it) {
         if (it.key() == n || it.value().value("workload").toString() != n) continue;

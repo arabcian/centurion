@@ -76,6 +76,7 @@ struct Auto {
     bool rulesEnabled = false;     // the app and game rules act (on AC power); independent of `enabled`
     QList<Rule> rules;             // any saved scene; first match wins
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
+    bool operator==(const Auto &) const = default;
 };
 
 /// A request of a scene step that root runs only once the user has approved its exact values (unlock.rs).
