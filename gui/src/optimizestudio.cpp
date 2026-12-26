@@ -16,6 +16,7 @@
 #include "tunerail.h"
 #include "tuneoutcome.h"
 #include "tuneissues.h"
+#include <unistd.h>
 #include "unlock.h"
 
 #include <QCheckBox>
@@ -419,7 +420,11 @@ QString Page::text(const QJsonValue &v) {
 QJsonValue Page::typed(const Row &r, const QString &raw) const {
     if (raw.isEmpty()) return QJsonValue::Null;
     bool ok = false;
-    const qint64 n = r.kind == QLatin1String("int") ? raw.toLongLong(&ok) : 0;
+    qint64 n = r.kind == QLatin1String("int") ? raw.toLongLong(&ok) : 0;
+    if (ok && n >= 0 && r.key.startsWith("blk.") && r.key.endsWith(".read_ahead_kb")) {
+        const auto step = sysconf(_SC_PAGESIZE) / 1024;
+        if (step > 0) n -= n % step;
+    }
     return ok ? QJsonValue(n) : QJsonValue(raw);
 }
 
@@ -703,6 +708,40 @@ void Page::act() {
     whenUnlocked([this, still, trial] { still([&](const Shown &s) { write(s, trial); }); });
 }
 
+void Page::applyAnyway() {
+    const auto name = preset_;
+    QByteArray record;
+    if (!OptimizeTab::storeFresh(name, tab_->presetObject(name), &record)) {
+        say(tr("Approve this preset first."), theme::WARN, SAID_MS);
+        return;
+    }
+    auto overlay = [this, name] {
+        auto plan = presetPlan(name);
+        plan.kind = Plan::Partial;
+        return resolve(plan);
+    };
+    auto shown = overlay();
+    if (const auto why = blocked(shown, true); !why.isEmpty()) { say(why.toHtmlEscaped(), theme::WARN, SAID_MS); return; }
+    if (shown.plan.targets.isEmpty()) { say(tr("No approved settings to try."), theme::WARN, SAID_MS); return; }
+    if (!ask(this, tr("Apply anyway"),
+             tr("Try the approved settings in “%1” and leave other settings in place? Some devices may reject values or apply them only in part. Review the results and choose Keep within %2 seconds or the previous settings will be restored.").arg(name).arg(TRIAL_MS / 1000),
+             tr("Apply anyway"), true)) return;
+    QByteArray current;
+    if (name != preset_ || !OptimizeTab::storeFresh(name, tab_->presetObject(name), &current)
+        || current != record || identity(overlay()) != identity(shown) || !blocked(shown, true).isEmpty()) {
+        say(tr("Settings changed. Review the preset before retrying."), theme::WARN, SAID_MS);
+        return;
+    }
+    trialPlan_.reset();
+    trialCount_ = 0;
+    said_.clear();
+    refused_.clear();
+    tab_->runOp({{"op", "apply_preset"}, {"mode", "manual"}, {"preset", name},
+                 {"trial_ms", TRIAL_MS}, {"allow_partial", true}}, tr("Apply anyway"),
+                [this, shown](const QJsonObject &reply) { written(reply, shown, true); });
+    updateBars();
+}
+
 void Page::write(const Shown &shown, bool trial, const QString &home) {
     if (shown.changes.isEmpty() || tab_->busy_) return;
     QJsonObject req;
@@ -770,7 +809,7 @@ void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
         refreshed();
         return;
     }
-    if (shown.plan.kind == Plan::Partial && shown.plan.origin == Plan::User)
+    if (shown.plan.kind == Plan::Partial && shown.plan.origin == Plan::User && shown.plan.preset.isEmpty())
         for (const Change &c : shown.changes) {
             Row *r = tab_->row(c.key);
             if (!r || !r->include || refused_.contains(c.key)) continue;
@@ -839,7 +878,7 @@ void Page::decideTrial(bool keep) {
         }
         trialPlan_.reset();
         setTrial({});
-        if (keep) say(tr("Kept: %n setting(s).", nullptr, trialCount_), theme::OK, SAID_MS);
+        if (keep) say(trialCount_ ? tr("Kept: %n setting(s).", nullptr, trialCount_) : tr("Kept the applied settings."), theme::OK, SAID_MS);
         else {
             say(tr("The old values are back."), theme::OK, SAID_MS);
             takenBack_ = plan;
@@ -894,7 +933,9 @@ void Page::updateBars() {
             bar->setDeadline(trialDeadline_, TRIAL_MS);
             bar->setSides(tr("Take back now"), {}, !tab_->busy_ && left > 0);
             bar->setPrimary(tab_->busy_ ? tr("Writing…") : left > 0 ? tr("Keep these settings · %1").arg((left + 999) / 1000) : tr("Taking back…"), !tab_->busy_ && left > 0);
-            bar->say(left > 0 ? tr("Without an answer the old values are written back in %n second(s)", nullptr, int((left + 999) / 1000)) : tr("The old values are being written back"), theme::WARN);
+            if (left > 0 && !refused_.isEmpty())
+                bar->say(tr("Some settings were skipped or incomplete. ") + linked(QStringLiteral("issues"), tr("Show")) + tr(" · Reverting in %1 s").arg((left + 999) / 1000), theme::WARN);
+            else bar->say(left > 0 ? tr("Without an answer the old values are written back in %n second(s)", nullptr, int((left + 999) / 1000)) : tr("The old values are being written back"), theme::WARN);
             return;
         }
         bar->setDeadline(0, 1);

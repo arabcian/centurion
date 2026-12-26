@@ -3713,10 +3713,11 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             });
         }
         Target::SchedFeature(n) => return sched_feature_state(&read(fs.first()?)?, n).map(str::to_owned),
-        Target::MinFreq | Target::FloorFreq => {
+        Target::MinFreq => return min_policy_state(fs).map(|s| s.0),
+        Target::FloorFreq => {
             let pol = policies().into_iter().next()?;
-            let cur = read(&pol.join(if matches!(t.target, Target::FloorFreq) { "amd_pstate_floor_freq" } else { "scaling_min_freq" }))?;
-            if matches!(t.target, Target::FloorFreq) && cppc_nominal_khz(&pol).as_deref() == Some(cur.as_str()) { return Some("nominal".into()); }
+            let cur = read(&pol.join("amd_pstate_floor_freq"))?;
+            if cppc_nominal_khz(&pol).as_deref() == Some(cur.as_str()) { return Some("nominal".into()); }
             if read(&pol.join("amd_pstate_lowest_nonlinear_freq")).as_deref() == Some(cur.as_str()) { return Some("lowest_nonlinear".into()); }
             if read(&pol.join("cpuinfo_min_freq")).as_deref() == Some(cur.as_str()) { return Some("cpuinfo_min".into()); }
             return Some(format!("{cur} kHz"));
@@ -3868,6 +3869,14 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
     if fs.is_empty() { return Err("not available on this kernel/hardware".into()); }
     let role = |v: &str| resolve_ccd(&ccx_groups(), v).ok_or_else(|| format!("'{v}' does not resolve to a CCD here"));
     let out = match t.target {
+        Target::PerBlock("read_ahead_kb") | Target::NvmeQueue("read_ahead_kb", _) => {
+            // Linux queue_ra_store converts KiB to whole pages (round down).
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } / 1024;
+            if page <= 0 { return Err("cannot determine page size".into()); }
+            let kib = value.parse::<u64>().map_err(|_| "invalid read-ahead")?;
+            let effective = (kib / page as u64 * page as u64).to_string();
+            fs.into_iter().map(|f| (f, effective.clone())).collect()
+        }
         Target::NvmeQueue("max_sectors_kb", _) => {
             let (step, ceiling) = nvme_request_limits(&fs[0]).ok_or("cannot verify NVMe queue limits")?;
             let kib: i64 = value.parse().map_err(|_| "expected a request size in KiB")?;
@@ -4016,6 +4025,34 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
         _ => restorable_at(f, &raw),
     })
+}
+
+/// cpufreq keeps the requested minimum in QoS, but exports the effective
+/// minimum after applying the policy ceiling. Never use this to skip a write:
+/// when the ceiling goes up the original nonlinear request must still apply.
+pub fn nonlinear_capped(path: &Path, requested: &str, live: &str) -> bool {
+    if path.file_name().and_then(|s| s.to_str()) != Some("scaling_min_freq") { return false; }
+    let (Ok(want), Ok(got)) = (requested.parse::<u64>(), live.parse::<u64>()) else { return false };
+    got > 0 && got < want
+        && read(&path.with_file_name("amd_pstate_lowest_nonlinear_freq")).as_deref() == Some(requested)
+        && read(&path.with_file_name("scaling_max_freq")).as_deref() == Some(live)
+        && read(&path.with_file_name("cpuinfo_min_freq")).and_then(|s| s.parse::<u64>().ok()).is_some_and(|min| min <= got)
+}
+
+fn min_policy_state(files: &[PathBuf]) -> Option<(String, usize)> {
+    if files.is_empty() { return None; }
+    let (mut low, mut hw, mut capped) = (true, true, 0);
+    for path in files {
+        let live = read(path)?;
+        hw &= read(&path.with_file_name("cpuinfo_min_freq")).as_deref() == Some(&live);
+        let target = read(&path.with_file_name("amd_pstate_lowest_nonlinear_freq"));
+        let limited = target.as_ref().is_some_and(|v| nonlinear_capped(path, v, &live));
+        capped += usize::from(limited);
+        low &= limited || target.as_ref() == Some(&live);
+    }
+    let value = if hw { "cpuinfo_min".into() } else if low { "lowest_nonlinear".into() }
+        else if files.len() == 1 { format!("{} kHz", read(&files[0])?) } else { "mixed".into() };
+    Some((value, capped))
 }
 
 /// True if writing `data` over a file whose saved value is `orig` changes nothing.
@@ -4428,6 +4465,11 @@ pub fn describe_with(light: bool) -> Value {
         let draft = draft_identity(t, &fs);
         let (min, max) = match t.kind { Kind::Int { min, max } => (json!(min), json!(max)), _ => (Value::Null, Value::Null) };
         let opts: Vec<Value> = options(t).into_iter().map(|(v, l)| json!({"value": v, "label": l})).collect();
+        let floor = matches!(t.target, Target::MinFreq).then(|| min_policy_state(&fs));
+        let current = match &floor {
+            Some(state) => state.as_ref().map(|(name, _)| name.clone()),
+            None => current_with(t, &fs),
+        };
         let mut row = json!({
             "key": t.key, "group": t.group, "label": row_label(t),
             "kind": match t.kind { Kind::Choice => "choice", Kind::Int { .. } => "int", Kind::Bool => "bool" },
@@ -4436,7 +4478,7 @@ pub fn describe_with(light: bool) -> Value {
             "available": !fs.is_empty() || (t.debugfs && debugfs.as_ref().map(|m| m.contains_key(t.key)).unwrap_or(true)),
             "debugfs": t.debugfs, "caution": t.caution, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
-            "current": current_with(t, &fs).or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| m.get(t.key)).and_then(Value::as_str).map(str::to_owned) } else { None }),
+            "current": current.or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| m.get(t.key)).and_then(Value::as_str).map(str::to_owned) } else { None }),
         });
         if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
             row["base_label"] = json!(t.label);
@@ -4477,6 +4519,11 @@ pub fn describe_with(light: bool) -> Value {
                 row["max"] = json!(ceiling);
             } else {
                 row["available"] = json!(false);
+            }
+        }
+        if matches!(t.target, Target::MinFreq) && row["current"] == "lowest_nonlinear" {
+            if let Some((_, n)) = floor.flatten().filter(|(_, n)| *n > 0) {
+                row["conflict"] = json!(format!("Lowest nonlinear is limited by scaling_max_freq on {n} policies. Raise the CCD ceiling only if you want a higher floor."));
             }
         }
         if !light { row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs)); }
@@ -5115,6 +5162,38 @@ mod tests {
         assert!(sched_domain_files(&root, "MC", "busy_factor").is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
+    #[test]
+    fn read_ahead_uses_whole_kernel_pages() {
+        let kib = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } / 1024;
+        for key in ["blk.read_ahead_kb", "blk.nvme1.read_ahead_kb"] {
+            let result = plan_with(find(key).unwrap(), "73", vec![PathBuf::from("/fixture")]).unwrap();
+            assert_eq!(result[0].1, (73 / kib * kib).to_string());
+        }
+    }
+
+    #[test]
+    fn nonlinear_floor_tracks_each_policy_ceiling() {
+        let root = std::env::temp_dir().join(format!("centurion-min-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let mut files = Vec::new();
+        for (id, max, live) in [("policy0", "4000000", "1506850"), ("policy8", "1250000", "1250000")] {
+            let p = root.join(id);
+            std::fs::create_dir(&p).unwrap();
+            for (name, val) in [("scaling_min_freq", live), ("cpuinfo_min_freq", "1232877"),
+                ("scaling_max_freq", max), ("amd_pstate_lowest_nonlinear_freq", "1506850")] {
+                std::fs::write(p.join(name), val).unwrap();
+            }
+            files.push(p.join("scaling_min_freq"));
+        }
+        assert_eq!(min_policy_state(&files), Some(("lowest_nonlinear".into(), 1)));
+        assert!(!nonlinear_capped(&files[0], "1506850", "1250000"));
+        assert!(!nonlinear_capped(&files[1], "1600000", "1250000"));
+        assert!(!nonlinear_capped(&files[1], "1506850", "1232877"));
+        std::fs::write(files[1].with_file_name("scaling_max_freq"), "4000000").unwrap();
+        assert_eq!(min_policy_state(&files).unwrap().0, "mixed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn dynamic_epp_readback_and_policy_choices() {
         let epp = find("cpu.epp_ccd1").unwrap();

@@ -5128,6 +5128,8 @@ QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject 
             : tr("Centurion could not restore all selected settings before applying the changes."));
     } else if (!reply.value("error").toString().isEmpty()) lines << reply.value("error").toString();
     if (reply.value("state_error").isString()) lines << reply.value("state_error").toString();
+    if (reply.value("partial").toBool() && reply.value("ok").toBool())
+        lines << tr("Partial trial. Close this report and choose Keep before the countdown ends to retain the applied values.");
     if (reply.contains("rolled_back"))
         lines << (reply.value("rolled_back").toBool() ? tr("Changes rolled back.") : tr("Rollback incomplete. Check the current values."));
     const auto add = [&](const QJsonObject &item, const QString &why) {
@@ -5169,6 +5171,7 @@ QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject 
             const auto e = item.toObject();
             problems << (item.isString() ? item.toString() : e.value("key").toString() + ": " + e.value("error").toString());
         }
+        problems.removeDuplicates();
         if (problems.isEmpty() && summary.value("deferred").toInt() > 0)
             problems << tr("Deferred targets: %1. This helper did not identify the settings.").arg(summary.value("deferred").toInt());
         if (!problems.isEmpty()) lines << phase + "\n" + problems.join("\n\n");
@@ -5178,6 +5181,12 @@ QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject 
         const auto result = item.toObject();
         if (result.contains("per_key") || result.contains("errors")) {
             restore(result, tr("Restoring original settings"));
+            continue;
+        }
+        if (result.value("key") == "irq.affinity" && result.value("ok").toBool()
+            && result.value("refused").toInt() > 0 && result.value("error").toString().isEmpty()
+            && result.value("mismatch").toArray().isEmpty()) {
+            lines << tr("IRQ affinity: %1 targets refused the change. This alone does not cause rollback.").arg(result.value("refused").toInt());
             continue;
         }
         const auto why = tuneissues::reason(result);
@@ -5480,7 +5489,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
                 const auto details = issueDetails(snapshot, r.json);
                 if (!details.isEmpty()) {
                     lastIssues_ = what + "\n\n" + details;
-                    if (!r.ok() || op == "restore" || op == "restore_keys" || !r.json.value("dropped").toArray().isEmpty())
+                    if (!r.ok() || r.json.value("partial").toBool() || op == "restore" || op == "restore_keys" || !r.json.value("dropped").toArray().isEmpty())
                         tuneissues::show(this, what, details);
                     if (studio_ && op == "preset_save")
                         studio_->say((r.ok() ? tr("Approved with exclusions.") : tr("Approval failed.")).toHtmlEscaped()

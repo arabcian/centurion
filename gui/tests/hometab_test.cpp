@@ -2816,6 +2816,7 @@ static void optimizeLazyTest() {
         page->openPreset("Mine");
         settle();
         CHECK(button("Apply 1 change(s)"));
+        CHECK(button("Apply anyway…"));
         filter->setText("NoSuchOptimizationPreset");
         settle();
         CHECK(!button("Apply 1 change(s)") && !button("Approve…"));

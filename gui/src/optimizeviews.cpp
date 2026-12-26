@@ -1442,6 +1442,12 @@ void Page::aboutPreset() {
     if (preset.isEmpty()) { presetAbout_->addStretch(1); return; }
     head(presetAbout_, user ? QStringLiteral("star") : QStringLiteral("archive"), preset_, presetLine_);
     if (!said.isEmpty()) words(presetAbout_, said)->setTextFormat(Qt::PlainText);
+    auto *anyway = key(tr("Apply anyway…"), "shield");
+    anyway->setEnabled(idle && fresh);
+    anyway->setToolTip(fresh ? tr("Try approved settings without resetting other values. Review any failures before keeping changes.")
+                              : tr("Approve this preset first."));
+    connect(anyway, &QPushButton::clicked, this, &Page::applyAnyway);
+    presetAbout_->addWidget(anyway);
     caption(presetAbout_, tr("Where it is used"));
     const auto toggle = [&](const QString &name, bool on, const QString &tip, const std::function<void(bool)> &then) {
         auto *box = new QCheckBox(name);

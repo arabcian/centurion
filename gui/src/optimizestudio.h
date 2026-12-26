@@ -119,6 +119,7 @@ private:
     Shown resolve(const tuneplan::Plan &plan, const tuneplan::Plan &deciding) const;  ///< `deciding`: the plan whose settings cover others
     void act();                          ///< the primary key
     void actSide(int which);
+    void applyAnyway();
     void write(const Shown &shown, bool trial, const QString &home = {});
     void written(const QJsonObject &reply, const Shown &shown, bool tried);
     void whenUnlocked(std::function<void()> then);
