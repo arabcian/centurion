@@ -1,0 +1,281 @@
+//! Apply, scene switch, reset and rollback on the simulated card (sim.rs): every driver call of every step
+//! fails once, in every way it can, on every kind of driver.
+
+use crate::config::Config;
+use crate::ops;
+use crate::profiles::{apply, native::ProfileData};
+use crate::sim::{self, base_khz, Card, Fault, MemoryWrite, Quirks, Rule, Shows, CORE_POINTS, DEFAULT_POWER_W, RTX5080, STATES};
+
+/// What the card holds, or should hold.
+#[derive(Clone, Debug, PartialEq)]
+struct Held { core: Vec<i32>, mem_mhz: i32, cap: Option<u32>, lock: Option<(u32, u32)>, power_w: u32 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// Typed in on the GPU page: raised core points, core cap 3000 + 100, VRAM +1500.
+    Manual,
+    /// A scene's flattened curve under its own cap, without a VRAM offset.
+    Stable,
+    /// VRAM offset, VRAM lock and power limit, no cap.
+    Game,
+    /// The whole core curve moved, VRAM lowered.
+    Uniform,
+    /// No offset at all.
+    Empty,
+    ResetCurve,
+    ResetScene,
+    ResetTrial,
+    ResetAll,
+}
+use Step::*;
+const APPLIES: [Step; 5] = [Manual, Stable, Game, Uniform, Empty];
+const RESETS: [Step; 4] = [ResetCurve, ResetScene, ResetTrial, ResetAll];
+
+fn profile(s: Step) -> ProfileData {
+    let mut p = ProfileData { name: "sim".into(), ..Default::default() };
+    let mut raise = |points: std::ops::Range<usize>, khz: i64| for i in points { p.curve_deltas.insert(i.to_string(), khz.into()); };
+    match s {
+        Manual => raise(60..CORE_POINTS, 200_000),
+        Game => raise(70..CORE_POINTS, 90_000),
+        Uniform => raise(0..CORE_POINTS, 60_000),
+        _ => {}
+    }
+    match s {
+        Manual => { p.mem_offset_mhz = Some(1500); p.gpu_clock_cap_mhz = Some(3000); p.gpu_clock_comp_mhz = Some(100); }
+        Stable => { p.flatten_from = Some(100); p.flatten_mhz = Some(2400); p.gpu_clock_cap_mhz = Some(2400); p.gpu_clock_comp_mhz = Some(100); }
+        Game => { p.mem_offset_mhz = Some(500); p.mem_locked_max_mhz = Some(14001); p.power_limit_w = Some(120); }
+        Uniform => p.mem_offset_mhz = Some(-300),
+        _ => {}
+    }
+    p
+}
+
+fn core_of(s: Step) -> Vec<i32> {
+    let p = profile(s);
+    (0..CORE_POINTS).map(|i| match p.flatten() {
+        Some((from, mhz)) if i as i64 >= from => mhz as i32 * 1000 - base_khz(i) as i32,
+        _ => p.curve_deltas.get(&i.to_string()).and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+    }).collect()
+}
+
+/// The state `s` must leave behind when it started from `from`.
+fn after(from: &Held, s: Step) -> Held {
+    let stock = vec![0; CORE_POINTS];
+    match s {
+        ResetCurve => Held { core: stock, cap: None, ..from.clone() },
+        ResetScene => Held { core: stock, cap: None, mem_mhz: 0, ..from.clone() },
+        ResetTrial | ResetAll => Held { core: stock, cap: None, mem_mhz: 0, lock: None, power_w: DEFAULT_POWER_W },
+        _ => {
+            let p = profile(s);
+            Held {
+                core: core_of(s), mem_mhz: p.mem_offset_mhz.unwrap_or(0) as i32,
+                cap: p.gpu_clock_cap_mhz.map(|c| (c + p.gpu_clock_comp_mhz.unwrap_or(0)) as u32),
+                lock: p.mem_locked_max_mhz.map(|m| (m as u32, m as u32)).or(from.lock),
+                power_w: p.power_limit_w.map_or(from.power_w, |w| w as u32),
+            }
+        }
+    }
+}
+
+fn held() -> Held {
+    sim::card(|c| Held { core: c.core().to_vec(), mem_mhz: c.mem[0] / 2, cap: c.cap.map(|r| r.1), lock: c.lock, power_w: c.power_w })
+}
+/// No P-state holds a memory offset that is not P0's.
+fn one_memory_offset() -> bool { sim::card(|c| STATES.iter().all(|&s| c.mem[s] == 0 || c.mem[s] == c.mem[0])) }
+
+/// Err(true, …): something may have been written before it failed.
+fn run(s: Step) -> Result<(), (bool, String)> {
+    let report = |r: ops::ResetReport| if r.ok() { Ok(()) } else { Err((true, r.errs.join("; "))) };
+    match s {
+        ResetCurve => ops::reset_gpu_curve_verified(0).map(|_| ()).map_err(|e| (true, e)),
+        ResetScene => report(ops::reset_scene_verified(0)),
+        ResetTrial => report(ops::reset_trial_verified(0)),
+        ResetAll => report(ops::reset_everything(0)),
+        _ => {
+            let cfg = Config { auto_snapshot: false, ..Config::default() };
+            let out = apply::apply_profile_checked(0, &profile(s), &cfg, None).map_err(|e| (false, e))?;
+            if out.errors.is_empty() { Ok(()) } else { Err((true, out.errors.join("; "))) }
+        }
+    }
+}
+
+fn card(quirks: Quirks) -> Card {
+    let mut c = Card::new(quirks);
+    c.rules = APPLIES.into_iter().filter_map(|s| {
+        let p = profile(s);
+        Some(Rule { name: "curve", core: core_of(s), max_mhz: (p.gpu_clock_cap_mhz? + p.gpu_clock_comp_mhz.unwrap_or(0)) as u32 })
+    }).collect();
+    c.mem_ceiling = 3000;
+    c
+}
+
+fn drivers() -> Vec<Quirks> {
+    let mut all = Vec::new();
+    for (legacy_all, new_all, no_legacy) in [(true, false, false), (false, false, false), (false, true, false), (false, false, true), (false, true, true)] {
+        for (shows, memory_write) in [(Shows::Nothing, MemoryWrite::TableOnly), (Shows::Effective, MemoryWrite::MovesOffset),
+            (Shows::Effective, MemoryWrite::Ignored), (Shows::Effective, MemoryWrite::TableOnly), (Shows::Doubled, MemoryWrite::MovesOffset)] {
+            for drops_core in [true, false] {
+                all.push(Quirks { legacy_all, new_all, no_legacy, drops_core, shows, memory_write, v3: true });
+            }
+        }
+    }
+    all
+}
+
+/// Work through `items` on all processors; each thread has a card of its own.
+fn on_all_cores<T: Send + Sync + Copy + 'static>(items: Vec<T>, f: impl Fn(T) + Send + Sync + 'static) {
+    let n = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let (items, f) = (std::sync::Arc::new(items), std::sync::Arc::new(f));
+    let threads: Vec<_> = (0..n).map(|k| { let (items, f) = (items.clone(), f.clone());
+        std::thread::spawn(move || for i in (k..items.len()).step_by(n) { f(items[i]); }) }).collect();
+    for t in threads { if let Err(e) = t.join() { std::panic::resume_unwind(e); } }
+}
+
+/// The report of 2026-12-26: 1500 MHz typed in, then a scene switch was refused because of that very offset.
+#[test]
+fn a_scene_replaces_what_was_typed_in() {
+    sim::install(card(RTX5080));
+    run(Manual).unwrap();
+    // Once 1500 MHz: 3000 in NVML's own unit, in every P-state.
+    assert_eq!(sim::card(|c| STATES.map(|s| c.mem[s])), [3000; 6]);
+    assert_eq!(crate::hal::limits::get_clock_offsets(0).mem_offset_mhz, Some(1500));
+    run(Stable).unwrap();
+    assert_eq!(held().core, core_of(Stable));
+    assert_eq!((held().mem_mhz, held().cap), (0, Some(2500)));
+    // The same scene again (resume from suspend) sends no curve and no memory offset.
+    sim::card(|c| c.writes.clear());
+    run(Stable).unwrap();
+    assert_eq!(sim::card(|c| c.writes.clone()), ["SetGpuLockedClocks"]);
+    run(Manual).unwrap();
+    run(ResetScene).unwrap();
+    assert_eq!(held(), after(&held(), ResetTrial));
+}
+
+#[test]
+fn every_switch_ends_in_what_was_asked_for() {
+    on_all_cores(drivers(), |q| {
+        let all = || APPLIES.into_iter().chain(RESETS);
+        for a in APPLIES { for b in all() { for c in all() {
+            sim::install(card(q));
+            let mut want = held();
+            for s in [a, b, c] {
+                want = after(&want, s);
+                let r = run(s);
+                assert!(r.is_ok(), "{a:?} → {b:?} → {c:?} at {s:?}: {r:?} on {q:?}");
+                assert_eq!(held(), want, "{a:?} → {b:?} → {c:?} at {s:?} on {q:?}");
+                assert!(one_memory_offset(), "{a:?} → {b:?} → {c:?} at {s:?} on {q:?}");
+            }
+            sim::card(|c| assert!(c.violations.is_empty(), "{:?} on {q:?}", c.violations));
+        } } }
+    });
+}
+
+/// An offset another tool gave one P-state is neither taken over nor cleared without asking; Reset All clears it.
+#[test]
+fn an_offset_of_another_tool_is_reported() {
+    for (p0, p2) in [(0, 1000), (1000, 3000), (1000, -400)] {
+        sim::install(card(RTX5080));
+        sim::card(|c| { c.set_memory(Some(0), p0); c.set_memory(Some(2), p2); });
+        let (wrote, e) = run(Stable).unwrap_err();
+        assert!(!wrote && e.contains(&format!("P2: {:+} MHz", p2 / 2)) && e.contains("Reset All"), "{e}");
+        assert!(sim::card(|c| c.writes.is_empty()));
+        run(ResetAll).unwrap();
+        run(Stable).unwrap();
+    }
+}
+
+/// A snapshot taken under a VRAM offset has that offset in its memory points. Restored later, it must bring
+/// back the core curve and leave the memory alone, on every driver.
+#[test]
+fn a_snapshot_restores_no_memory_offset() {
+    let dir = std::env::temp_dir().join(format!("nvc-sim-snap-{}", std::process::id()));
+    let d = dir.to_str().unwrap();
+    for q in drivers() {
+        sim::install(card(q));
+        run(Manual).unwrap();
+        let (g, name) = crate::hal::gpu::get_gpu(0).unwrap();
+        let file = crate::hal::snapshot::save(g, &name, d, None, None).unwrap();
+        for then in [Stable, Uniform, ResetAll] {
+            run(then).unwrap();
+            let want = Held { core: core_of(Manual), ..held() };
+            sim::card(|c| c.rules.clear());  // a snapshot has no cap of its own
+            crate::hal::snapshot::restore(g, d, file.to_str()).unwrap();
+            assert_eq!(held(), want, "over {then:?} on {q:?}");
+            assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+            run(Stable).unwrap();
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// One driver call fails in the middle of `second`, which replaces `first`.
+fn fault_case(q: Quirks, first: Step, second: Step, at: usize, fault: Fault, lasting: bool) -> bool {
+    let tag = || format!("{first:?} → {second:?}, {fault:?} at call {at} ({:?}), lasting {lasting}, {q:?}", sim::card(|c| c.hit));
+    sim::install(card(q));
+    run(first).unwrap();
+    let before = held();
+    sim::card(|c| { c.calls = 0; c.writes.clear(); c.fault = Some((at, fault, lasting)); });
+    let result = run(second);
+    let hit = sim::card(|c| { c.fault = None; c.hit });
+    let Some(hit) = hit else { return false };
+    let (now, mut want) = (held(), after(&before, second));
+    // Without a readable memory offset, Reset Curve takes that along to stock.
+    if second == ResetCurve && now.mem_mhz == 0 { want.mem_mhz = 0; }
+    // NVML reports neither lock, so a setter that lies about them cannot be noticed.
+    let blind = fault == Fault::Ignored && (lasting || hit.ends_with("LockedClocks"));
+    if !blind { assert!(sim::card(|c| c.violations.is_empty()), "{:?}: {}: {result:?}", sim::card(|c| c.violations.clone()), tag()); }
+    match &result {
+        Ok(()) if blind => {}
+        Ok(()) => { assert_eq!(now, want, "reported as applied: {}", tag()); assert!(one_memory_offset(), "{}", tag()); }
+        Err((false, _)) => assert_eq!(now, before, "refused, but changed: {}", tag()),
+        Err((true, e)) => {
+            // The old curve, the new one or stock, never a mixture; the monitor checked the caps.
+            let stock = vec![0; CORE_POINTS];
+            assert!([&before.core, &want.core, &stock].contains(&&now.core), "mixed curve: {}: {e}", tag());
+            assert!([before.mem_mhz, want.mem_mhz, 0].contains(&now.mem_mhz), "memory {}: {}: {e}", now.mem_mhz, tag());
+            if e.contains("previous offsets restored and verified") && !blind {
+                assert_eq!(now, before, "rollback claimed: {}: {e}", tag());
+            }
+        }
+    }
+    // Whatever was left behind, the next scene must get through and end up right. Only a reset that stopped
+    // between two P-states, and said so, has to be repeated first.
+    if !one_memory_offset() {
+        assert!(result.is_err() && matches!(second, ResetScene | ResetTrial | ResetAll), "P-states apart: {}: {result:?}", tag());
+        run(ResetAll).unwrap();
+    }
+    let from = held();
+    let next = run(Stable);
+    assert!(next.is_ok(), "stuck after {}: {result:?}, then {next:?}", tag());
+    assert_eq!(held(), after(&from, Stable), "after {}", tag());
+    assert!(one_memory_offset(), "after {}", tag());
+    true
+}
+
+fn sweep(drivers: Vec<Quirks>, faults: &'static [(Fault, bool)]) {
+    let mut cases = Vec::new();
+    for q in drivers { for a in APPLIES { for b in APPLIES.into_iter().chain(RESETS) { cases.push((q, a, b)); } } }
+    on_all_cores(cases, move |(q, a, b)| {
+        sim::install(card(q));
+        run(a).unwrap();
+        sim::card(|c| c.calls = 0);
+        run(b).unwrap();
+        for at in 1..=sim::card(|c| c.calls) { for &(fault, lasting) in faults { fault_case(q, a, b, at, fault, lasting); } }
+    });
+}
+
+#[test]
+fn any_driver_call_may_fail() {
+    // The user's card, a driver that keeps everything apart, and one with a single offset API.
+    let plain = Quirks { legacy_all: false, drops_core: false, shows: Shows::Nothing, memory_write: MemoryWrite::TableOnly, ..RTX5080 };
+    let new_only = Quirks { new_all: true, no_legacy: true, shows: Shows::Doubled, ..RTX5080 };
+    sweep(vec![RTX5080, plain, new_only], &[(Fault::Refused, false), (Fault::Refused, true), (Fault::Late, false), (Fault::Ignored, false)]);
+}
+
+/// 413 000 broken switches; run it after changing apply, rollback or reset:
+/// cargo test --release -p nvcurve --lib any_driver -- --ignored
+#[test]
+#[ignore = "about a minute in release"]
+fn any_driver_call_may_fail_on_any_driver() {
+    sweep(drivers(), &[(Fault::Refused, false), (Fault::Refused, true), (Fault::Late, false), (Fault::Late, true), (Fault::Ignored, false), (Fault::Ignored, true)]);
+}

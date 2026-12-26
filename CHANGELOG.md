@@ -34,6 +34,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   - Presets: what is written at boot can be stopped also when its preset is gone or has no page.
   - **A preset saved from Settings also holds the changed values of the System tools pages** (network, storage, kernel). Before, they were
     left out, and applying that preset put them back to stock.
+- **A scene's GPU curve is applied again after a VRAM offset was typed in.** Some drivers set the offset in every performance state; Centurion
+  took its own offset for another program's and refused every later profile and scene until Reset All.
+- **A scene with the GPU curve on Reset** also takes back the VRAM offset, and **a scene chosen while a GPU trial apply runs** waits for the trial
+  to end instead of dropping its curve. If you press Keep, your settings stay.
+- **The NVIDIA page shows what a scene has set** while it is open, instead of the values typed in before. Unsaved edits stay.
+- **Switching between two capped GPU curves:** the old curve no longer runs for a moment under the new, higher core cap.
+- **`nvcurve snapshot restore`** brings back the core curve only. A snapshot taken under a VRAM offset could not be restored above +1000 MHz, and
+  below that it could set the offset again.
 - **NVIDIA V/F curve with a VRAM overclock:** Apply no longer fails with "post-NVML CT mismatch". Some drivers drop every core offset when
   the memory offset is set; the core curve is now written again and verified. An active VRAM offset is no longer cleared by the next Apply.
 - **After a failed Apply** the previous curve comes back together with its core cap when that cap was last set or released in Centurion.

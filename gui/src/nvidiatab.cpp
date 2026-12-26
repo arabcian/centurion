@@ -757,6 +757,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                           "(point 38 of 127): the idle / low-voltage points keep their stock clocks."));
     connect(coreSpin_, &QSpinBox::valueChanged, this, [this](int v) { if (busy_) return; rememberCurveEdit(); coreOffset_ = v; flatFrom_ = -1; recompute(); });
     memSpin_ = spin(-3000, 3000, " MHz", 96);
+    memSpin_->setToolTip(tr("VRAM offset in MHz of memory clock. NVIDIA's own tools count the transfer rate, which is twice\n"
+                         "the clock: 1500 here is 3000 there. It is written once."));
     if (experimental) {
         for (auto *wide : {coreSpin_, memSpin_}) wide->setMaximumWidth(QWIDGETSIZE_MAX);
         offsets->addWidget(lbl(tr("Core"), theme::MUTED), 0, 0);
@@ -1016,23 +1018,7 @@ void NvidiaTab::showEvent(QShowEvent *e) {
         }
     }
     else if (qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) {
-        // Refresh only an untouched editor, and never wake a sleeping card on re-entry.
-        QTimer::singleShot(0, this, [this] {
-            if (!isVisible() || busy_ || trialActive() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
-            refreshProfiles();
-            if (lastReadDraft_.isEmpty() || draftProfileData() != lastReadDraft_) return;
-            const QDir pci(pciDevicesDir_);
-            int cards = 0;
-            bool awake = false;
-            for (const QString &name : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
-                const QString path = pci.filePath(name);
-                if (pp::readText(path + "/vendor").value_or(QString()) != "0x10de" ||
-                    !pp::readText(path + "/class").value_or(QString()).startsWith("0x03")) continue;
-                ++cards;
-                awake = pp::readText(path + "/power/runtime_status").value_or(QString()) == "active";
-            }
-            if (cards == 1 && awake) readCurve();
-        });
+        QTimer::singleShot(0, this, &NvidiaTab::readCurveIfUntouched);
     }
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (!statusWorker_) {
@@ -1050,6 +1036,31 @@ void NvidiaTab::showEvent(QShowEvent *e) {
     pmRefreshPending_ = true;
     pollStats();
     statsTimer_->start();
+}
+
+/// Refresh only an untouched editor, and never wake a sleeping card.
+void NvidiaTab::readCurveIfUntouched() {
+    if (!isVisible() || busy_ || trialActive() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+    refreshProfiles();
+    if (lastReadDraft_.isEmpty() || draftProfileData() != lastReadDraft_) return;
+    const QDir pci(pciDevicesDir_);
+    int cards = 0;
+    bool awake = false;
+    for (const QString &name : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        const QString path = pci.filePath(name);
+        if (pp::readText(path + "/vendor").value_or(QString()) != "0x10de" ||
+            !pp::readText(path + "/class").value_or(QString()).startsWith("0x03")) continue;
+        ++cards;
+        awake = pp::readText(path + "/power/runtime_status").value_or(QString()) == "active";
+    }
+    if (cards == 1 && awake) readCurve();
+}
+
+void NvidiaTab::curveWrittenByScene() {
+    if (lastReadDraft_.isEmpty()) return;  // nothing shown yet
+    if (draftProfileData() != lastReadDraft_)
+        log(tr("A scene changed the GPU curve. Your unsaved edits are kept; Read Curve shows the values in use."));
+    else readCurveIfUntouched();  // a hidden page reads when it is opened again
 }
 
 void NvidiaTab::showUsage(const QString &gpu, const QString &memory) {
@@ -1788,6 +1799,7 @@ void NvidiaTab::clearReleasedLocks(const QJsonObject &reply) {
 }
 
 bool NvidiaTab::trialActive() const { return trial_ && trial_->running(); }
+bool NvidiaTab::trialKept() const { return trial_ && trial_->kept(); }
 
 void NvidiaTab::resetCurve(Told done) { resetCurveImpl(false, done); }
 void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {

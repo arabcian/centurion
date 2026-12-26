@@ -339,6 +339,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, scenes::stepLabel(step), scenes::outcomeLabel(state));
         while (operationHistory_.size() > 200) operationHistory_.removeFirst();
         Q_EMIT operationHistoryChanged();
+        // The NVIDIA page would go on showing the values typed in before, and Apply would send them again.
+        // "failed" too: the rollback may have ended at stock.
+        if (nvidia_ && step == QLatin1String("GPU curve")
+            && (state == QLatin1String("returned_ok") || state == QLatin1String("deferred_returned_unverified") || state.endsWith(QLatin1String("failed"))))
+            QTimer::singleShot(0, nvidia_, &NvidiaTab::curveWrittenByScene);
     });
     // MangoHud overlay line: kept in a file the overlay's `exec=cat` reads (see mangohud.h).
     connect(scenes_, &SceneEngine::finished, this, &MainWindow::updateOverlay);

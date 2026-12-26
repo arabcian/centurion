@@ -14914,6 +14914,16 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>Uygulama zaman aşımına uğradı: yeni eğri etkin olabilir. Kontrol etmek için eğriyi okuyun.</translation>
     </message>
     <message>
+        <source>VRAM offset in MHz of memory clock. NVIDIA&apos;s own tools count the transfer rate, which is twice
+the clock: 1500 here is 3000 there. It is written once.</source>
+        <translation>Bellek saati MHz&apos;i olarak VRAM ofseti. NVIDIA&apos;nın kendi araçları aktarım hızını sayar; bu, saatin
+iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</translation>
+    </message>
+    <message>
+        <source>A scene changed the GPU curve. Your unsaved edits are kept; Read Curve shows the values in use.</source>
+        <translation>Bir sahne GPU eğrisini değiştirdi. Kaydedilmemiş düzenlemeleriniz duruyor; Eğriyi Oku geçerli değerleri gösterir.</translation>
+    </message>
+    <message>
         <source>Trial over: requesting GPU curve reset.</source>
         <translation>Deneme bitti: GPU eğrisinin sıfırlanması isteniyor.</translation>
     </message>
@@ -37691,6 +37701,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message>
             <source>skipped (the NVIDIA tab is busy)</source>
             <translation>atlandı (NVIDIA sekmesi meşgul)</translation>
+        </message>
+        <message>
+            <source>skipped (you kept the GPU settings under trial)</source>
+            <translation>atlandı (denediğiniz GPU ayarlarını tuttunuz)</translation>
         </message>
         <message>
             <source>skipped (a GPU trial apply is still running)</source>

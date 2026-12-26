@@ -777,6 +777,8 @@ static constexpr int VERIFY_DELAY_MS = 8000;
 // A scene's GPU curve profile is applied this long after the scene, in the background (equal to
 // centurion-gamemode's GPU_DEFER).
 static constexpr int GPU_DEFER_MS = 20000;
+/// Seconds it then waits for a trial apply (30 s, and once more after a revert that failed) to end.
+static constexpr int GPU_TRIAL_WAITS = 75;
 
 /// centurion-calibrate holds the power context while it measures (/run/centurion/calibrating.json,
 /// world-readable): a scene switched under it would be measured as if it were the knob under test, and
@@ -2741,7 +2743,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     helper("nvcurve-root-helper", {{"op", "apply_named_profile"}, {"name", c.name}}, done);
                     return;
                 }
-                helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}}, [done](bool ok, const QString &m) {
+                helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}, {"origin", "scene"}}, [done](bool ok, const QString &m) {
                     done(ok, ok ? tr("reset") : m);
                 });
             });
@@ -3043,7 +3045,7 @@ void SceneEngine::finish() {
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
         gpuDeferTrigger_ = trigger_;
-        gpuDeferBusyRetries_ = 0;
+        gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = 0;
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (published && rule.held()) { ruleOwner_ = rule; ruleOwnerGeneration_ = transactionId_; }
@@ -3194,15 +3196,17 @@ void SceneEngine::gpuDeferredFire() {
         gpuDefer_->start(250);
         return;
     }
-    // A short NVIDIA tab read/apply can overlap the scheduled time. Retry while
-    // this exact request is still pending, without claiming it or holding the lock.
-    if (writeLock->fd >= 0 && gpuDeferBusyRetries_ < 5 && win_->nvidia() && win_->nvidia()->busy()) {
+    // A short NVIDIA tab read/apply can overlap the scheduled time, and a trial apply runs longer than the
+    // delay. Retry while this exact request is still pending, without claiming it or holding the lock.
+    const bool onTrial = win_->nvidia() && win_->nvidia()->trialActive();
+    int &waits = onTrial ? gpuDeferTrialWaits_ : gpuDeferBusyRetries_;
+    if (writeLock->fd >= 0 && waits < (onTrial ? GPU_TRIAL_WAITS : 5) && win_->nvidia() && (onTrial || win_->nvidia()->busy())) {
         const auto st = readObject(stateFile());
         if (st.value("scene_generation").toString() == gpuDeferTransactionId_
             && st.value("gpu_pending").toString() == gpuDeferTransactionId_
             && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)
                                  && !gameStarting() && gameSessions() == 0 && !gameSceneActive()))) {
-            ++gpuDeferBusyRetries_;
+            ++waits;
             gpuDefer_->start(1000);
             return;
         }
@@ -3233,6 +3237,10 @@ void SceneEngine::gpuDeferredFire() {
         return;
     }
     if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, tr("dropped, a game started")); return; }
+    if (gpuDeferTrialWaits_ && win_->nvidia() && win_->nvidia()->trialKept()) {
+        report(true, tr("skipped (you kept the GPU settings under trial)"));
+        return;
+    }
     const auto reason = nvidiaUnavailableReason();
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();

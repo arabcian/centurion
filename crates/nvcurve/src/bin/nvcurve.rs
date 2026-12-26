@@ -369,11 +369,11 @@ fn cmd_snapshot(a: &Args, cfg: &Config) {
         Some("restore") => {
             require_root();
             let (g, _) = open_gpu(a);
-            if let Err(e) = snapshot::restore(g, &cfg.snapshot_dir, a.val("--file")) {
-                die(1, format!("Restore failed — {e}"));
-            }
+            let notes = snapshot::restore(g, &cfg.snapshot_dir, a.val("--file"))
+                .unwrap_or_else(|e| die(1, format!("Restore failed — {e}")));
             nvcurve::ocjournal::record_live(g, "snapshot restored with nvcurve");
             println!("Snapshot restored.");
+            for n in notes { println!("NOTE: {n}."); }
         }
         Some("list") => {
             let snaps = snapshot::list_snapshots(&cfg.snapshot_dir);
@@ -456,9 +456,11 @@ fn cmd_profile(a: &Args, cfg: &Config) {
             };
             let shown = |v: Option<i64>| v.map_or("none".to_owned(), |v| format!("{v} MHz"));
             println!("Core cap: {}, VRAM lock: {}.", shown(cap.map(|c| c + comp.unwrap_or(0))), shown(lock_max));
+            let mem_offset = limits::get_clock_offsets(idx as u32).mem_offset_mhz.map(i64::from);
+            if mem_offset.is_none() { println!("NOTE: the VRAM offset could not be read: the profile sets it to 0."); }
             let data = ProfileData {
                 name: n.into(), gpu_name: gname, curve_deltas,
-                mem_offset_mhz: limits::get_clock_offsets(idx as u32).mem_offset_mhz.map(i64::from),
+                mem_offset_mhz: mem_offset,
                 power_limit_w: limits::get_power_limit(idx as u32).power_limit_w.map(i64::from),
                 mem_locked_min_mhz: lock_min, mem_locked_max_mhz: lock_max,
                 gpu_clock_cap_mhz: cap, gpu_clock_comp_mhz: comp,

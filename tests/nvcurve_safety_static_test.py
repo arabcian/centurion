@@ -83,7 +83,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('for (i, &old) in old_offsets.iter().enumerate()',s)
         self.assertLess(s.index('vfcurve::write_prepared_offsets(g, &changes'),s.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'))
         self.assertLess(s.index('let mismatch = vfcurve::read_clock_offsets(g)'),s.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'))
-        self.assertIn('nonzero_other_memory_pstates(idx)',s)
+        self.assertIn('foreign_memory_offsets(idx)',s)
 
     def test_rollback_of_known_nvml_and_ct(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
