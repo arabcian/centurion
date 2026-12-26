@@ -87,6 +87,7 @@ private:
     void fanTick();
     void fanStop(bool aborted);
     void fanRestore(int tries, std::function<void(bool)> done);
+    void fanRestoreTargets(int tries, std::function<void(bool)> done);
     void fanCheckRestore(int tries, std::function<void(bool)> done);
 
     QLabel *context_, *live_, *verdict_;

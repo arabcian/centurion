@@ -262,6 +262,15 @@ static constexpr int FAN_GUARD_BLIND_POLLS = 5;  // this many checks in a row wi
 // runtime-PM state (sysfs) and the EC's temperature sensor only; clock, power
 // and utilisation live in the NVIDIA tab, which the user opens on purpose.
 
+/// Helpers run without a password prompt.
+static bool silentAccess() {
+#ifdef CENTURION_HOME_TEST
+    extern std::optional<bool> testSilentAccess;
+    if (testSilentAccess) return *testSilentAccess;
+#endif
+    return smart::silentHelperAccess();
+}
+
 /// Monotonic milliseconds (QDeadlineTimer-free, works on Qt 6.4).
 static qint64 monoMs() {
 #ifdef CENTURION_HOME_TEST
@@ -274,6 +283,10 @@ static qint64 monoMs() {
 
 /// NVIDIA display-class PCI function (sysfs dir), or empty.
 static QString nvidiaPciDir() {
+#ifdef CENTURION_HOME_TEST
+    extern std::optional<QString> testNvidiaPci;
+    if (testNvidiaPci) return *testNvidiaPci;
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
         const QString p = d.filePath(e);
@@ -903,12 +916,12 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         profileBox->setProperty("tint", "accent");
     }
 
-    // One line, fixed height, elided: messages never push the boxes around.
-    status_ = muted(QString());
+    // Single-line feedback; full text remains available in the tooltip.
+    status_ = muted(QString(), this);
     status_->setMinimumHeight(status_->fontMetrics().height() + 2);
     status_->setTextFormat(Qt::PlainText);
-    status_->setWordWrap(true);
-    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    status_->setWordWrap(false);
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
 
     QGroupBox *dev = buildDeviceBox();
     QGroupBox *hardware = buildHardwareBox();
@@ -1186,7 +1199,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     if (!dev) root->addWidget(status_);
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
-    connect(statusTimer_, &QTimer::timeout, status_, [this] { status_->clear(); });
+    connect(statusTimer_, &QTimer::timeout, status_, [this] { status_->clear(); status_->setToolTip(QString()); });
 
     if (!theme::experimentalEnabled())
         root->addWidget(muted(tr("Per-component limits and undervolt curves live in the other tabs. "
@@ -1201,7 +1214,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     rebuild();
 
     // Profile changes arrive as sysfs notifications (Fn+Q, scenes, helpers): no polling.
-    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &HomeTab::refreshSelection);
+    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, [this] {
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+        limiterText_.clear();
+        if (limiter_) limiter_->hide();
+        refreshSelection();
+    });
     connect(&operations::events(), &operations::Events::changed, this, [this] {
         const bool searching = privileged::coSearchActive();
         for (auto *button : std::as_const(buttons_)) button->setEnabled(!applying_ && !searching);
@@ -1218,7 +1238,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     connect(live_, &QTimer::timeout, this, &HomeTab::refreshLive);
     pause_ = new onscreen::PollPause(this, [this] {
         live_->stop();
-        if (smart::silentHelperAccess() && !keepEcStream()) stopEcStream();
+        if (silentAccess() && !keepEcStream()) stopEcStream();
     }, [this] { if (isVisible()) startLive(); });
     readWhenShown();
 }
@@ -1567,6 +1587,7 @@ void HomeTab::refreshLive() {
     if (sensors || chart || !dgpuProbed_) refreshGpuLive();
 #endif
     const bool device = hasDeviceRows() && devicePending_ == 0;
+    if (device) refreshFirmwareToggles();
     if (livePhase_ != LivePhase::Idle || ((!sensors && !chart) && !device)) return;  // never stack sweeps
 
     // Keep the displayed sample until this sweep completes so the labels
@@ -1599,13 +1620,14 @@ void HomeTab::refreshLive() {
     const qint64 started = monoMs();
     // Firmware attribute reads are WMI calls answered by the EC: off the GUI thread and at most every 15 s.
     const bool readFw = (sensors || chart) && started - fwLimitsAt_ >= 15000;
-    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, paths, gen, sensors, chart, started, readFw](TelemetryService::Results results) {
+    const auto fwGen = fwLimitsGen_;
+    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, paths, gen, sensors, chart, started, readFw, fwGen](TelemetryService::Results results) {
         if (!self) return;
         self->livePhase_ = LivePhase::Idle;
         if (!self->isVisible()) return;
         self->livePhase_ = LivePhase::ReadingDevices;
         std::weak_ptr<QObject> session = self->liveContext_;
-        QThreadPool::globalInstance()->start([self, session, rows, paths, gen, sensors, chart, started, readFw, results = std::move(results)]() mutable {
+        QThreadPool::globalInstance()->start([self, session, rows, paths, gen, sensors, chart, started, readFw, fwGen, results = std::move(results)]() mutable {
             // Only inspect the weak token here. Holding a strong reference
             // would delay cancellation and risk destroying QObject off-thread.
             std::optional<DeviceSnap> snap;
@@ -1621,7 +1643,7 @@ void HomeTab::refreshLive() {
             }
             if (paths && !session.expired()) snap = readDevice(*paths);
             if (readFw && !session.expired()) fw = firmwareLimits();
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), snap, gen, sensors, chart, started, readFw, fw] {
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), snap, gen, sensors, chart, started, readFw, fwGen, fw] {
                 if (!self) return;
                 self->livePhase_ = LivePhase::Idle;
                 if (session.expired()) {
@@ -1633,7 +1655,7 @@ void HomeTab::refreshLive() {
                 // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
                 if (!self->isVisible()) return;
                 if (snap && gen == self->deviceGen_) self->applyDevice(*snap);
-                if (readFw) {
+                if (readFw && fwGen == self->fwLimitsGen_) {
                     self->fwLimits_ = fw;
                     self->fwLimitsAt_ = started;
                 }
@@ -1746,7 +1768,12 @@ QString HomeTab::limiterText() const {
 }
 
 void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW) {
-    // Within 2 °C of a temperature target, or 95 % of PL1, counts as held there.
+    // Proximity is not hardware throttling. Report only comparisons we have
+    // actually measured, with no assertion that an unknown rail is below target.
+    int compared = 0;
+    if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp"))) ++compared;
+    if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl"))) ++compared;
+    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 && fwLimits_.contains(QStringLiteral("gpu_temp"))) ++compared;
     QStringList hits;
     if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp")) && *cpuC >= fwLimits_.value(QStringLiteral("cpu_temp")) - 2)
         hits << tr("CPU temperature target %1 °C").arg(fwLimits_.value(QStringLiteral("cpu_temp")));
@@ -1756,8 +1783,8 @@ void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cp
     if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl")) && *cpuW >= 0.95 * fwLimits_.value(QStringLiteral("ppt_pl1_spl")))
         hits << tr("CPU sustained power limit PL1 %1 W").arg(fwLimits_.value(QStringLiteral("ppt_pl1_spl")));
     QString text, tone;
-    if (!hits.isEmpty()) { text = tr("Limiting now: %1").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
-    else if (cpuC && !fwLimits_.isEmpty()) { text = tr("Limiting now: nothing — below the firmware temperature and power targets"); tone = QStringLiteral("muted"); }
+    if (!hits.isEmpty()) { text = tr("Near or above measured firmware targets: %1 (not a throttling diagnosis)").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
+    else if (compared > 0) { text = tr("Available readings are below their firmware targets; other limits may be unknown."); tone = QStringLiteral("muted"); }
     limiterAt_ = sysinfo::presentationClock();
     limiterText_ = text;
     limiterTone_ = tone;
@@ -1797,7 +1824,7 @@ void HomeTab::wantGpuTemp() {
 #ifndef CENTURION_HOME_TEST
     probeDgpu();
     // Unattended: never raise a password prompt for a non-admin; they get the stream when Home opens.
-    if (dgpuRuntimeStatus_.isEmpty() || (!ecStream_ && !smart::silentHelperAccess())) return;
+    if (dgpuRuntimeStatus_.isEmpty() || (!ecStream_ && !silentAccess())) return;
     if (!gpuLease_) {
         gpuLease_ = new QTimer(this);
         gpuLease_->setSingleShot(true);
@@ -2029,6 +2056,13 @@ int HomeTab::kbdBacklightMax() {
     return max >= 1 && max <= 10 && QFileInfo(led + "/brightness").isFile() && !lighting::present() && !lighting::zone4Present() ? max : 0;
 }
 
+/// A switch as it was read; unset = the partial mark. setChecked() alone would leave that mark on screen: a partly
+/// checked box already counts as checked, and Qt does not draw it again.
+static void showKnown(QCheckBox *box, std::optional<bool> on) {
+    box->setTristate(!on.has_value());
+    box->setCheckState(!on ? Qt::PartiallyChecked : *on ? Qt::Checked : Qt::Unchecked);
+}
+
 QGroupBox *HomeTab::buildDeviceBox() {
     const QString bat = findDir("/sys/class/power_supply", [](const QString &p) {
         return rdText(p + "/type") == "Battery" && QFileInfo(p + "/charge_types").isFile(); });
@@ -2193,13 +2227,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                              "battery life); games render on NVIDIA through PRIME offload. Needs the iGPU driver (amdgpu, or i915/xe on Intel).\n"
                              "dGPU only: the panel is wired straight to NVIDIA (lowest latency, G-SYNC on the\n"
                              "internal panel), the iGPU is hidden and the NVIDIA GPU never sleeps.");
-        const bool amdNow = [] {
-            const QDir d(QStringLiteral("/sys/bus/pci/devices"));
-            for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
-                if (rdText(d.filePath(e) + "/vendor") == "0x1002" && rdText(d.filePath(e) + "/class").startsWith("0x03")) return true;
-            return false;
-        }();
-        gpuMode_->setCurrentIndex(amdNow ? 0 : 1);
+        gpuMode_->setPlaceholderText(tr("Unknown — awaiting firmware read-back"));
+        gpuMode_->setCurrentIndex(-1);
         connect(gpuMode_, &QComboBox::activated, this, [this](int i) { setGpuMode(gpuMode_->itemData(i).toString(), false); });
         g->addWidget(label(tr("GPU mode")), row, 0);
         g->addWidget(gpuMode_, row++, 1, 1, 4);
@@ -2378,9 +2407,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
         for (const QString &f : d.entryList({"fan*_target"}, QDir::Files | QDir::System, QDir::Name)) {
             const QString n = f.mid(3, f.indexOf('_') - 3);
             const int lo = rdText(d.filePath("fan" + n + "_min")).toInt(), hi = rdText(d.filePath("fan" + n + "_max")).toInt();
-            const int top = hi > 0 ? hi : 9999;
+            const int top = std::max(0, hi);  // no invented hardware maximum
             auto *edit = new QLineEdit;
-            edit->setValidator(new QIntValidator(1, top, edit));
+            edit->setValidator(new QIntValidator(1, std::max(1, top), edit));
             edit->setPlaceholderText(tr("RPM"));
             edit->setMaximumWidth(80);
             edit->setToolTip(tr("Type a target RPM (1–%1) and press Enter or Set.\n"
@@ -2536,7 +2565,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                     return;
                 }
                 fullSpeedWmae_ = true;
-                wmaeFullSpeed_ = r.json.value("on").toBool();
+                if (const auto on = r.json.value("on"); on.isBool()) wmaeFullSpeed_ = on.toBool();
                 fullSpeed_->show();
                 fsLabel->show();
                 if (fanWarn_) fanWarn_->hide();
@@ -2555,6 +2584,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         };
         maxBannerBtn_ = disableButton(tr("Disable max fans"));
         fullSpeedOffBtn_ = disableButton(tr("Disable full speed"));
+        fanRetryBtn_ = disableButton(tr("Retry Auto"));
 
         // Entry point: one click puts every fan at max (and so into the mode above).
         maxAllBtn_ = new QPushButton(tr("Max all fans"));
@@ -2582,6 +2612,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         fanActions_->addWidget(maxAllBtn_);
         fanActions_->addWidget(maxBannerBtn_);
         fanActions_->addWidget(fullSpeedOffBtn_);
+        fanActions_->addWidget(fanRetryBtn_);
         fanActions_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         mh->addWidget(fanActions_);
         connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
@@ -2662,19 +2693,33 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 connect(&unlock::Manager::instance(), &unlock::Manager::changed, cb, syncLock);
                 syncLock(unlock::Manager::instance().unlocked());
                 const QString key = d.key;
+                firmwareToggles_.insert(key, cb);
                 connect(cb, &QCheckBox::clicked, this, [this, cb, key, syncLock](bool on) {
+                    ++firmwareToggleGen_;
                     cb->setProperty("writePending", true);
                     syncLock(false);
                     privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "set"}, {"key", key}, {"on", on}}, this,
                                     [this, cb, key, on, syncLock](const privileged::Result &r) {
+                        ++firmwareToggleGen_;
                         cb->setProperty("writePending", false);
+                        const QSignalBlocker b(cb);
+                        const auto actual = r.json.value("on"); // helper verifies the underlying write
+                        const bool known = r.ok() && actual.isBool();
+                        showKnown(cb, known ? std::optional<bool>(actual.toBool()) : std::nullopt);
+                        if (known) {
+                            if (actual.toBool() == on) showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
+                            else showStatus(tr("%1: firmware kept a different state.").arg(key), 8000);
+                        } else {
+                            showStatus(tr("%1: state unknown — %2").arg(key, r.message()), 8000);
+                        }
                         syncLock(unlock::Manager::instance().unlocked());
-                        if (!r.ok()) { QSignalBlocker b(cb); cb->setChecked(!on); showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000); }
-                        else showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
+                        nextFirmwareToggleRead_ = 0;
+                        refreshFirmwareToggles();
                     });
                 });
                 place(cb, false);
             }
+            nextFirmwareToggleRead_ = monoMs() + 30000;
             addFirmwareLevels(place, r.json.value("levels").toObject());
             if (wl && wl->count()) { wl->setColumnStretch(3, 1); wrap->show(); wLabel->show(); }
         }); });
@@ -2689,6 +2734,30 @@ QGroupBox *HomeTab::buildDeviceBox() {
     else g->setColumnStretch(1, 1);
     refreshDevice();
     return box;
+}
+
+// Firmware toggles are separate from the unprivileged sysfs snapshot. Refresh
+// only in a visible session with silent helper access; never background-prompt.
+void HomeTab::refreshFirmwareToggles() {
+    if (firmwareToggles_.isEmpty() || firmwareToggleReadPending_ || !onscreen::visible(this)
+        || !silentAccess() || monoMs() < nextFirmwareToggleRead_) return;
+    for (auto *cb : std::as_const(firmwareToggles_))
+        if (cb->property("writePending").toBool()) return;
+    nextFirmwareToggleRead_ = monoMs() + 30000;
+    firmwareToggleReadPending_ = true;
+    const auto gen = firmwareToggleGen_;
+    privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, gen](const privileged::Result &r) {
+        firmwareToggleReadPending_ = false;
+        if (gen != firmwareToggleGen_) return;
+        const auto states = r.json.value("toggles").toObject();
+        for (auto it = firmwareToggles_.cbegin(); it != firmwareToggles_.cend(); ++it) {
+            auto *cb = it.value();
+            const auto v = states.value(it.key());
+            const bool known = r.ok() && v.isBool();
+            const QSignalBlocker b(cb);
+            showKnown(cb, known ? std::optional<bool>(v.toBool()) : std::nullopt);
+        }
+    });
 }
 
 // Firmware settings with more than two states: the profile's power sub-level and the white backlight level.
@@ -2779,12 +2848,18 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
 #ifdef CENTURION_HOME_TEST
     extern std::function<QString()> testCharge;
     if (testCharge) s.charge = testCharge();  // unset in the tests that do not look at it
-    return s;
+    extern bool testDeviceReads;
+    if (!testDeviceReads) return s;
 #endif
     if (!p.chargeFile.isEmpty()) s.charge = rdText(p.chargeFile);
     if (!p.chargeLimitFile.isEmpty()) s.chargeLimit = rdText(p.chargeLimitFile);
     if (!p.chargeBehaviourFile.isEmpty()) s.chargeBehaviour = rdText(p.chargeBehaviourFile);
-    for (const QString &k : p.toggleKeys) s.toggles.append({k, rdText(p.ideapadDir + '/' + k) == QLatin1String("1")});
+    for (const QString &k : p.toggleKeys) {
+        const auto raw = pp::readText(p.ideapadDir + '/' + k);
+        std::optional<bool> on;
+        if (raw && (*raw == QLatin1String("0") || *raw == QLatin1String("1"))) on = *raw == QLatin1String("1");
+        s.toggles.append({k, on});
+    }
     for (const QString &key : p.fanKeys) {
         // Each attribute exactly once per poll: the old code read every fan's
         // input up to twice and its target three times (heuristic, max check,
@@ -2793,7 +2868,7 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
         bool okIn = false, okT = false;
         const int in = rdText(p.fanHwmon + QStringLiteral("/fan") + n + QStringLiteral("_input")).toInt(&okIn);
         const int tgt = rdText(p.fanHwmon + '/' + key).toInt(&okT);
-        s.fans.append({okIn ? in : -1, okT ? tgt : 0});
+        s.fans.append({okIn && in >= 0 ? in : -1, okT && tgt >= 0 ? tgt : -1});
     }
     if (!p.fullSpeedFile.isEmpty()) s.fullSpeedRaw = rdText(p.fullSpeedFile);
     if (!p.kbdLed.isEmpty()) { bool ok = false; const int v = rdText(p.kbdLed + QStringLiteral("/brightness")).toInt(&ok); s.kbdLevel = ok ? v : -1; }
@@ -2851,17 +2926,17 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     for (const auto &[key, on] : snap.toggles) {
         if (QCheckBox *c = toggles_.value(key)) {
             QSignalBlocker blk(c);
-            c->setChecked(on != (fnLockInverted_ && key == QLatin1String("fn_lock")));
+            showKnown(c, on ? std::optional<bool>(*on != (fnLockInverted_ && key == QLatin1String("fn_lock"))) : std::nullopt);
         }
     }
-    auto rpmOf = [&](int i) { return std::max(0, snap.fans[i].first); };
+    auto rpmOf = [&](int i) { return snap.fans[i].first; };
     auto targetOf = [&](int i) { return snap.fans[i].second; };
     // "Looks full" = every target 0 (= "auto"), every fan ≥ 92 % of its max.
     auto looksFull = [&] {
         bool looks = true;
         for (int i = 0; i < fans_.size(); ++i) {
             const FanRow &f = fans_[i];
-            looks &= targetOf(i) == 0 && f.max > 0 && f.max < 9999 && rpmOf(i) >= f.max * 92 / 100;
+            looks &= targetOf(i) == 0 && f.max > 0 && rpmOf(i) >= f.max * 92 / 100;
         }
         return looks;
     };
@@ -2869,52 +2944,94 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     // every target 0 (= "auto") yet every fan at ≥ 92 % of its max for two polls in a row.
     std::optional<bool> fs;
     if (fullSpeedWmae_) fs = wmaeFullSpeed_;
-    else if (snap.fullSpeedRaw && !snap.fullSpeedRaw->isEmpty())  // empty = read error: RPM heuristic
-        fs = fullSpeedPwm_ ? *snap.fullSpeedRaw == QLatin1String("0") : *snap.fullSpeedRaw == QLatin1String("1");
+    else if (snap.fullSpeedRaw) {
+        const auto &raw = *snap.fullSpeedRaw;
+        if (fullSpeedPwm_ && (raw == QLatin1String("0") || raw == QLatin1String("2")))
+            fs = raw == QLatin1String("0");
+        else if (!fullSpeedPwm_ && (raw == QLatin1String("0") || raw == QLatin1String("1")))
+            fs = raw == QLatin1String("1");
+    }
     bool suspect = false;
     if (fs) {
         fullSpeedOn_ = *fs;
         fullSpeedGuess_ = 0;
         // Cached WMAE state: re-read it when the fans disagree (Fn hotkey, Windows, another tool).
-        if (fullSpeedWmae_ && !fans_.isEmpty() && looksFull() != *fs) queryFullSpeed();
+        if (fullSpeedWmae_ && silentAccess()) queryFullSpeed();
     } else if (!fans_.isEmpty()) {
         const bool looks = looksFull();
-        fullSpeedGuess_ = looks ? fullSpeedGuess_ + 1 : 0;
+        fullSpeedGuess_ = looks ? std::min(fullSpeedGuess_ + 1, 2) : 0;
         if (!fanTouched_ && fullSpeedGuess_ >= 2) fullSpeedAtStart_ = true;
         if (!looks) fullSpeedAtStart_ = false;  // fans slowed down: whatever held them is gone
         suspect = fullSpeedAtStart_;
-        fullSpeedOn_ = suspect;
+        // RPM alone cannot prove the hardware Full Speed flag.
     }
-    if (fullSpeed_) { QSignalBlocker b(fullSpeed_); fullSpeed_->setChecked(fs.value_or(false)); }
+    if (fullSpeedWmae_ && !fs && silentAccess()) queryFullSpeed();
+    if (fullSpeed_) {
+        QSignalBlocker b(fullSpeed_);
+        showKnown(fullSpeed_, fs);
+    }
     // EC Full Speed only drives the fans in Custom; elsewhere targets still work.
     const bool ecFs = fs && *fs && currentProfile() == QStringLiteral("custom");
     if (fanWarn_) {
         if (suspect) {
-            fanWarn_->setText(tr("<span style='color:%1'>The fans run at maximum with no target set: the EC's Full Speed "
-                "mode is on (it survives reboots, e.g. switched on in Windows). This kernel has no interface to turn it off — "
-                "lenovo_wmi_other lacks pwm1_enable and legion_laptop is not loaded. Turn it off in Lenovo Vantage / Legion "
-                "Space, or load LenovoLegionLinux's legion_laptop module; an EC reset (power off, hold the power button "
-                "~30 s) also clears it.</span>").arg(theme::WARN));
+            fanWarn_->setText(tr("<span style='color:%1'>Fans are near maximum with Auto targets. EC Full Speed is possible, "
+                "but the firmware flag could not be verified; the normal thermal curve can produce the same readings.</span>").arg(theme::WARN));
         }
         fanWarn_->setVisible(suspect);
     }
 
-    for (int i = 0; i < fans_.size(); ++i) if (targetOf(i) >= 0) noteFanTarget(fans_[i].key, targetOf(i));
-    bool allMax = !fans_.isEmpty();
-    for (int i = 0; i < fans_.size(); ++i) allMax &= fans_[i].max > 0 && targetOf(i) >= fans_[i].max;
-    setMaxMode(allMax || ecFs, ecFs && !allMax);
+    bool allAuto = !fans_.isEmpty() || fullSpeed_ != nullptr;
+    bool allMax = !fans_.isEmpty(), targetsKnown = true;
+    for (int i = 0; i < fans_.size(); ++i) {
+        allAuto &= targetOf(i) == 0;
+        targetsKnown &= targetOf(i) >= 0;
+        allMax &= fans_[i].max > 0 && targetOf(i) >= fans_[i].max;
+    }
+    for (int i = 0; i < fans_.size(); ++i) {
+        // A zero target can retain the last speed until ALL targets are zero.
+        // Never disarm an existing guard on an unreadable or mixed-Auto snapshot.
+        if (targetOf(i) > 0 || allAuto) noteFanTarget(fans_[i].key, targetOf(i));
+    }
+    const bool fullSpeedVerifiedOff = (!fullSpeedWmae_ && fullSpeedFile_.isEmpty()) || (fs && !*fs);
+    // The guard leaves a Full Speed that is on alone: the fans run at their maximum, and it steps in because of heat.
+    const bool fullSpeedKept = fanRecoveryKeepsFullSpeed_ && fs && *fs;
+    if (fanRecovery_ && allAuto && (fullSpeedVerifiedOff || fullSpeedKept)) {
+        fanRecovery_ = false;
+        fanRecoveryAttempts_ = 0;
+        fanGuardMisses_ = 0;
+        if (fanGuard_ && lowManualFans_.isEmpty()) fanGuard_->stop();
+        const QString msg = fullSpeedKept ? tr("All fan targets verified as Auto; EC Full Speed stays on.")
+            : fs ? tr("All fans back to Auto — verified by firmware read-back.")
+            : tr("All fan targets verified as Auto; EC Full Speed flag is not available.");
+        showStatus(msg, 10000);
+        guardGpuTemperature();
+        // Answers an earlier warning. An Auto the user just asked for needs no notification.
+        if (std::exchange(fanRecoveryAlerted_, false)) Q_EMIT alert(tr("Fan Auto targets verified"), msg);
+    }
+    setMaxMode((targetsKnown && allMax) || ecFs, ecFs && !allMax);
+    if (fanRecovery_ && fanWarn_) {
+        fanWarn_->setText(tr("Auto recovery is unverified. Fixed fan speed requests remain blocked."));
+        fanWarn_->show();
+    }
 
     for (int i = 0; i < fans_.size(); ++i) {
         const FanRow &f = fans_[i];
-        const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QString()) + QStringLiteral(" RPM");
-        if (f.rotor) holdReading(f.rpm, rpmText);  // each time: the font can change under a speed that does not
+        const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QStringLiteral("—")) + QStringLiteral(" RPM");
+        if (f.rotor) holdReading(f.rpm, QStringLiteral("00000 RPM"));  // each time: the font can change under a speed that does not
         if (f.rpm->text() != rpmText) f.rpm->setText(rpmText);
-        if (f.rotor) f.rotor->setShare(std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0));
+        if (f.rotor && f.max > 0 && snap.fans[i].first >= 0) f.rotor->setShare(std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0));
         const int target = targetOf(i);
+        if (target < 0 && !ecFs) {
+            showKnown(f.autoBox, std::nullopt);
+            f.maxBox->setChecked(false);
+            f.target->setEnabled(false);
+            f.set->setEnabled(false);
+            continue;
+        }
+        if (f.autoBox->checkState() == Qt::PartiallyChecked) showKnown(f.autoBox, false);
         if (maxMode_) { f.maxBox->setChecked(true); f.autoBox->setChecked(false); continue; }
-        // Force the Max display only for a real (read) Full Speed, or an inferred one
-        // the user has not overridden yet; after a click the user's choice is shown.
-        if (!f.target->hasFocus() && (ecFs || (suspect && !fanTouched_))) {
+        // Only a verified firmware flag can force the Max display.
+        if (!f.target->hasFocus() && ecFs) {
             // target 0 would otherwise be shown as "Auto" while the EC holds the fans at max.
             f.maxBox->setChecked(true);
             f.autoBox->setChecked(false);
@@ -2928,14 +3045,14 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
         if (!f.target->hasFocus()) {
             // Auto only reflects the hardware while the user is not mid-edit
             // (unticked Auto + empty box = about to type a value).
-            f.maxBox->setChecked(target > 0 && target >= f.max);
+            f.maxBox->setChecked(f.max > 0 && target >= f.max);
             if (target > 0) {
                 f.autoBox->setChecked(false);
                 f.target->setText(QString::number(target));
             } else if (f.autoBox->isChecked() || f.target->text().isEmpty() || f.target->isEnabled() == false) {
                 f.autoBox->setChecked(true);
             }
-            const bool locked = !unlock::Manager::instance().unlocked() || f.autoBox->isChecked() || f.maxBox->isChecked();
+            const bool locked = fanRecovery_ || f.max <= 0 || !unlock::Manager::instance().unlocked() || f.autoBox->isChecked() || f.maxBox->isChecked();
             f.target->setEnabled(!locked);
             f.set->setEnabled(!locked);
         }
@@ -2948,7 +3065,7 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
     maxModeEcFullSpeed_ = ecFullSpeed;
     refreshFanLock();
     auto *disable = ecFullSpeed ? fullSpeedOffBtn_ : maxBannerBtn_;
-    fanActions_->setCurrentWidget(on ? disable : maxAllBtn_);
+    fanActions_->setCurrentWidget(fanRecovery_ ? fanRetryBtn_ : on ? disable : maxAllBtn_);
     QString message;
     if (on) {
         message = ecFullSpeed
@@ -2961,19 +3078,20 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
         maxBannerText_->setAccessibleName(QTextDocumentFragment::fromHtml(message).toPlainText());
         if (on) disable->setAccessibleDescription(maxBannerText_->accessibleName());
     }
-    if (fullSpeed_) fullSpeed_->setEnabled(!on || ecFullSpeed);
+    if (fullSpeed_) fullSpeed_->setEnabled(!fanRecovery_ && (!on || ecFullSpeed));
 }
 
 void HomeTab::refreshFanLock() {
     const bool unlocked = unlock::Manager::instance().unlocked();
+    if (fanRetryBtn_) fanRetryBtn_->setEnabled(devicePending_ == 0);
     if (maxBannerBtn_) maxBannerBtn_->setEnabled(unlocked);
     if (fullSpeedOffBtn_) fullSpeedOffBtn_->setEnabled(unlocked || maxModeEcFullSpeed_);
-    if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked);
-    const bool editable = unlocked && !maxMode_;
+    if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked && !fanRecovery_ && std::all_of(fans_.cbegin(), fans_.cend(), [](const FanRow &f) { return f.max > 0; }));
+    const bool editable = unlocked && !maxMode_ && !fanRecovery_;
     for (const FanRow &f : std::as_const(fans_)) {
         f.autoBox->setEnabled(editable);
-        f.maxBox->setEnabled(editable);
-        const bool manual = editable && !f.autoBox->isChecked() && !f.maxBox->isChecked();
+        f.maxBox->setEnabled(editable && f.max > 0);
+        const bool manual = editable && f.max > 0 && f.autoBox->checkState() == Qt::Unchecked && !f.maxBox->isChecked();
         f.target->setEnabled(manual);
         f.set->setEnabled(manual);
     }
@@ -2982,45 +3100,50 @@ void HomeTab::refreshFanLock() {
 // Not behind the unlock PIN: the helper takes Auto from a locked window too (needs_unlock), and the tray and the
 // emergency safe mode ask for it while the window is hidden, which locks it.
 void HomeTab::exitMaxMode() {
-    clearFullSpeed();
-    // All targets to 0 together: the only state in which the EC takes the fans back.
-    for (const FanRow &f : std::as_const(fans_)) {
-        f.maxBox->setChecked(false);
-        f.autoBox->setChecked(true);
-        setDevice(f.key, "0");
-    }
-    setMaxMode(false, false);
-    showStatus(tr("All fans back to Auto — the EC curve takes over as they spin down."), 6000);
+    if (fanRecovery_ && devicePending_ > 0) return;
+    fanRecoveryAttempts_ = 0;
+    fanRecoveryKeepsFullSpeed_ = false;
+    requestFanRecovery();
 }
 
 QList<HomeTab::FanInfo> HomeTab::fanInfo() const {
     QList<FanInfo> out;
     for (const FanRow &f : fans_) {
         const QString n = f.key.mid(3, f.key.indexOf('_') - 3);
+        bool ok = false;
+        const int target = rdText(fanHwmon_ + '/' + f.key).toInt(&ok);
         out.append({f.key, tr("Fan %1").arg(n), rdText(fanHwmon_ + "/fan" + n + "_min").toInt(), f.max,
-                    rdText(fanHwmon_ + '/' + f.key).toInt()});
+                    ok && target >= 0 ? target : -1});
     }
     return out;
 }
 
 bool HomeTab::setAllFansMax() {
-    if (!unlock::Manager::instance().unlocked() || fans_.isEmpty()) return false;
+    if (!unlock::Manager::instance().unlocked() || fanRecovery_ || fans_.isEmpty()
+        || std::any_of(fans_.cbegin(), fans_.cend(), [](const FanRow &f) { return f.max <= 0; })) return false;
     for (const FanRow &f : std::as_const(fans_)) setDevice(f.key, QString::number(f.max));
-    setMaxMode(true, false);
     return true;
 }
 
 void HomeTab::setFanTarget(const QString &key, int rpm) {
     if (rpm <= 0) { setFanAuto(key); return; }
-    clearFullSpeed();  // EC Full Speed would ignore the target
+    if (fanRecovery_) { showStatus(tr("Fan recovery is not yet verified; manual request blocked."), 8000); return; }
     for (const FanRow &f : std::as_const(fans_))
-        if (f.key == key) { setDevice(key, QString::number(std::min(rpm, f.max))); return; }
+        if (f.key == key) {
+            if (f.max > 0) { clearFullSpeed(); setDevice(key, QString::number(std::min(rpm, f.max))); }
+            else showStatus(tr("Fan maximum unavailable; fixed speed not requested."), 8000);
+            return;
+        }
 }
 
 void HomeTab::setFanAuto(const QString &key) {
     QStringList manual;
-    for (const FanRow &f : std::as_const(fans_))
-        if (f.key != key && rdText(fanHwmon_ + '/' + f.key).toInt() > 0) manual << f.key;
+    for (const FanRow &f : std::as_const(fans_)) {
+        if (f.key == key) continue;
+        bool ok = false;
+        const int target = rdText(fanHwmon_ + '/' + f.key).toInt(&ok);
+        if (!ok || target != 0) manual << f.key;
+    }
     int choice = manual.isEmpty() ? 2 : autoAllChoice_;
     if (choice == 0) {
         QMessageBox mb(QMessageBox::Question, tr("Fan to Auto"),
@@ -3039,32 +3162,26 @@ void HomeTab::setFanAuto(const QString &key) {
         if (choice && remember->isChecked()) autoAllChoice_ = choice;
         if (!choice) { refreshDevice(); return; }  // cancelled: show the real state again
     }
+    if (choice == 1 || manual.isEmpty()) { exitMaxMode(); return; }
     clearFullSpeed();
-    if (choice == 1) {
-        for (const FanRow &f : std::as_const(fans_)) {
-            f.autoBox->setChecked(true);
-            f.maxBox->setChecked(false);
-            f.target->setEnabled(false);
-            f.set->setEnabled(false);
-            setDevice(f.key, "0");
-        }
-        return;
-    }
     setDevice(key, "0");
     if (!manual.isEmpty())
-        showStatus(tr("Fan set to Auto, but it keeps its last speed until every fan is on Auto (EC behaviour)."), 8000);
+        showStatus(tr("Auto requested; the fan may keep its last speed until every fan is on Auto (EC behaviour)."), 8000);
 }
 
 void HomeTab::queryFullSpeed() {
     if (!fullSpeedWmae_ || fsQueryPending_ || devicePending_ > 0) return;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 now = monoMs();
     if (now < nextFsQueryAt_) return;
-    nextFsQueryAt_ = now + 6000;  // fans take a few seconds to ramp either way
+    nextFsQueryAt_ = now + (wmaeFullSpeed_ ? 30000 : 6000); // low-rate verified state refresh, faster retry if unknown
     fsQueryPending_ = true;
-    privileged::run(helperPath(), QJsonObject{{"fan_fullspeed", "get"}}, this, [this](const privileged::Result &r) {
+    const quint64 gen = deviceGen_;
+    privileged::run(helperPath(), QJsonObject{{"fan_fullspeed", "get"}}, this, [this, gen](const privileged::Result &r) {
         fsQueryPending_ = false;
-        if (!r.ok()) return;
-        const bool on = r.json.value("on").toBool();
+        if (gen != deviceGen_ || devicePending_ > 0) return;
+        const std::optional<bool> on = r.ok() && r.json.value("on").isBool()
+            ? std::optional<bool>(r.json.value("on").toBool()) : std::nullopt;
+        if (!on) nextFsQueryAt_ = monoMs() + 6000;  // was scheduled for a state that was still known
         if (wmaeFullSpeed_ != on) { wmaeFullSpeed_ = on; refreshDevice(); }
     });
 }
@@ -3080,8 +3197,20 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         showStatus(privileged::coSearchUnavailable(), 5000);
         return;
     }
-    if (key.startsWith(QLatin1String("fan"))) fanTouched_ = true;  // also for queued writes
-    noteFanTarget(key, value.toInt());  // armed by the request; the next device read corrects it
+    if (key.startsWith(QLatin1String("fan"))) {
+        if (fanRecovery_ && value != QLatin1String("0")) {
+            showStatus(tr("Fan recovery is not yet verified; manual request blocked."), 8000);
+            return;
+        }
+        fanTouched_ = true;
+        const int rpm = value.toInt();
+        // Arm conservatively for a low target request; disarm only on read-back.
+        const auto row = std::find_if(fans_.cbegin(), fans_.cend(), [&](const FanRow &f) { return f.key == key; });
+        if (row != fans_.cend()) {
+            if (rpm > 0 && row->max <= 0) { showStatus(tr("Fan maximum unavailable."), 8000); return; }
+            if (rpm > 0 && rpm < row->max) noteFanTarget(key, rpm);
+        }
+    }
     // One pkexec at a time: rapid clicks would otherwise stack polkit dialogs
     // and race on the same sysfs file. Later clicks on a key replace earlier ones.
     if (devicePending_ > 0) {
@@ -3090,6 +3219,7 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         return;
     }
     ++devicePending_;
+    if (fanRetryBtn_) fanRetryBtn_->setEnabled(false);
     operations::notifyChanged();
     ++deviceGen_;
     const QJsonObject req{{"device", key}, {"value", value}};
@@ -3097,8 +3227,12 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         --devicePending_;
         operations::notifyChanged();
         ++deviceGen_;
-        if (key == QLatin1String("fan_fullspeed") && fullSpeedWmae_ && r.ok())
-            wmaeFullSpeed_ = r.json.value("effective").toString() == QLatin1String("1");
+        if (fanRetryBtn_) fanRetryBtn_->setEnabled(devicePending_ == 0);
+        if (key == QLatin1String("fan_fullspeed") && fullSpeedWmae_) {
+            const QString eff = r.json.value("effective").toString();
+            if (r.ok() && (eff == QLatin1String("0") || eff == QLatin1String("1"))) wmaeFullSpeed_ = eff == QLatin1String("1");
+            else wmaeFullSpeed_.reset();
+        }
         if (r.ok()) {
             const QString eff = r.json.value("effective").toString();
             // charge_types reads back as "Standard [Fast] Long_Life": the bracketed word is what the firmware
@@ -3106,10 +3240,11 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             // used to look like a success and then silently snap back.
             const int a = eff.indexOf('['), b = eff.indexOf(']');
             const bool bracketed = key == QLatin1String("charge_type") || key == QLatin1String("charge_behaviour");
-            QString got = (bracketed && a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : value;
+            QString got = bracketed ? ((a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : QString()) : eff;
             // The limit reads back as a number: a firmware that rounds or refuses it shows here, not as success.
             if (key == QLatin1String("charge_end_threshold") && !eff.trimmed().isEmpty()) got = eff.trimmed();
-            if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
+            if (got.isEmpty()) showStatus(tr("%1: requested %2; effective state is unknown").arg(key, value), 10000);
+            else if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
             else showStatus(QStringLiteral("%1 → %2").arg(key, eff));
         }
         else showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000);
@@ -3119,12 +3254,18 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             return;
         }
         refreshDevice();  // shows what the hardware actually holds, success or not
+        if (fanRecovery_) {
+            const auto msg = tr("Fan Auto recovery is not verified. Check fan targets; manual writes remain blocked.");
+            showStatus(msg, 0);
+            fanRecoveryAlerted_ = true;
+            Q_EMIT alert(tr("Fan recovery unverified"), msg);
+        }
     });
 }
 
 void HomeTab::noteFanTarget(const QString &key, int rpm) {
     const auto row = std::find_if(fans_.cbegin(), fans_.cend(), [&](const FanRow &f) { return f.key == key; });
-    if (row == fans_.cend()) return;  // not a fan target (or rows not built yet)
+    if (row == fans_.cend() || rpm < 0) return;  // missing data never clears the guard
     if (rpm > 0 && (row->max <= 0 || rpm < row->max)) lowManualFans_.insert(key);
     else lowManualFans_.remove(key);
     if (!fanGuard_) {
@@ -3132,7 +3273,7 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
         fanGuard_->setInterval(FAN_GUARD_POLL_MS);
         connect(fanGuard_, &QTimer::timeout, this, &HomeTab::checkFanGuard);
     }
-    if (lowManualFans_.isEmpty()) fanGuard_->stop();
+    if (lowManualFans_.isEmpty() && !fanRecovery_) { fanGuard_->stop(); fanGuardMisses_ = 0; }
     else if (!fanGuard_->isActive()) fanGuard_->start();
     guardGpuTemperature();
 }
@@ -3146,26 +3287,77 @@ bool HomeTab::fanGuardBlind(bool readable) {
 }
 
 void HomeTab::checkFanGuard() {
+    if (fanRecovery_) {
+        // Never stack recovery requests or repeatedly prompt for authentication.
+        if (devicePending_ == 0) {
+            // A later read can confirm recovery without another privileged write.
+            refreshDevice();
+            if (fanRecovery_ && silentAccess() && fanRecoveryAttempts_ < 3)
+                requestFanRecovery();
+        }
+        return;
+    }
     if (lowManualFans_.isEmpty()) { fanGuard_->stop(); return; }
     const auto cpuTemp = sysinfo::cpuTempC();
     const double cpu = cpuTemp.value_or(0);
-    const int gpu = ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 ? ecGpuTemp_ : 0;  // fresh EC reading only
-    const double hottest = std::max(cpu, double(gpu));
-    const bool blind = fanGuardBlind(cpuTemp.has_value() || gpu > 0);
-    if (hottest < FAN_GUARD_C && !blind) return;
-    // All targets to 0 together: the only state in which the EC takes the fans back.
-    for (const FanRow &f : std::as_const(fans_)) {
-        f.autoBox->setChecked(true);
-        f.maxBox->setChecked(false);
-        f.target->setEnabled(false);
-        f.set->setEnabled(false);
-        setDevice(f.key, "0");
+    probeDgpu();
+    // A device absent at startup can be restored later. Keep this passive
+    // discovery local to the guard; the dashboard's card lifetime is separate.
+    QString runtimePath = dgpuRuntimeStatus_;
+    if (runtimePath.isEmpty() || !QFileInfo::exists(QDir::cleanPath(QFileInfo(runtimePath).absolutePath() + QStringLiteral("/..")))) {
+        const auto pci = nvidiaPciDir();
+        runtimePath = pci.isEmpty() ? QString() : pci + QStringLiteral("/power/runtime_status");
     }
-    const QString msg = blind ? tr("No temperature could be read with a fixed fan speed set: all fans are back on Auto (the EC curve).")
-        : tr("%1 reached %2 °C with a fixed fan speed set: all fans are back on Auto (the EC curve).")
-        .arg(gpu > cpu ? QStringLiteral("GPU") : QStringLiteral("CPU")).arg(hottest, 0, 'f', 0);
-    showStatus(msg, 10000);
-    Q_EMIT alert(tr("Fans back to Auto"), msg);
+    const auto runtime = runtimePath.isEmpty() ? std::optional<QString>{} : pp::readText(runtimePath);
+    const bool gpuAbsent = runtimePath.isEmpty();
+    const bool gpuRequired = !gpuAbsent && (!runtime || *runtime != QLatin1String("suspended"));
+    const bool gpuFresh = runtimePath == dgpuRuntimeStatus_ && runtime && *runtime == QLatin1String("active") && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000;
+    const int gpu = gpuFresh ? ecGpuTemp_ : 0;
+    const bool blind = fanGuardBlind(cpuTemp.has_value() && (!gpuRequired || gpuFresh));
+    const auto limit = [&](const char *key) {
+        const int value = fwLimits_.value(QString::fromLatin1(key));
+        return value > 0 && monoMs() - fwLimitsAt_ < 15000 ? std::min(FAN_GUARD_C, double(value)) : FAN_GUARD_C;
+    };
+    const bool cpuHot = cpuTemp && cpu >= limit("cpu_temp");
+    const bool gpuHot = gpuFresh && gpu >= limit("gpu_temp");
+    if (!cpuHot && !gpuHot && !blind) return;
+    const QString msg = blind ? tr("A required temperature is unavailable with a fixed fan speed; requesting Auto recovery.")
+        : tr("%1 reached %2 °C with a fixed fan speed; requesting Auto recovery.")
+            .arg(gpuHot && (!cpuHot || gpu > cpu) ? QStringLiteral("GPU") : QStringLiteral("CPU"))
+            .arg(gpuHot && (!cpuHot || gpu > cpu) ? double(gpu) : cpu, 0, 'f', 0);
+    fanRecoveryAlerted_ = true;
+    Q_EMIT alert(tr("Fan recovery requested"), msg);
+    // Full Speed drives the fans in the Custom profile only.
+    fanRecoveryKeepsFullSpeed_ = (fullSpeedWmae_ ? wmaeFullSpeed_.value_or(false) : fullSpeedOn_)
+        && currentProfile() == QStringLiteral("custom");
+    requestFanRecovery();
+}
+
+void HomeTab::requestFanRecovery() {
+    if (fans_.isEmpty() && !fullSpeedWmae_ && fullSpeedFile_.isEmpty()) return;
+    fanRecovery_ = true;
+    ++fanRecoveryAttempts_;
+    refreshFanLock();
+    if (fanActions_ && fanRetryBtn_) fanActions_->setCurrentWidget(fanRetryBtn_);
+    // Drop queued fan writes; the in-flight command cannot be cancelled safely,
+    // so follow it immediately with the recovery batch, ahead of unrelated writes.
+    QList<QPair<QString, QString>> recovery;
+    if (!fanRecoveryKeepsFullSpeed_ && (fullSpeedWmae_ || !fullSpeedFile_.isEmpty())) recovery.append({QStringLiteral("fan_fullspeed"), QStringLiteral("0")});
+    for (const FanRow &f : std::as_const(fans_)) recovery.append({f.key, QStringLiteral("0")});
+    for (const auto &q : std::as_const(deviceQueue_))
+        if (!q.first.startsWith(QLatin1String("fan"))) recovery.append(q);
+    deviceQueue_ = std::move(recovery);
+    if (!fanGuard_) {
+        fanGuard_ = new QTimer(this);
+        fanGuard_->setInterval(FAN_GUARD_POLL_MS);
+        connect(fanGuard_, &QTimer::timeout, this, &HomeTab::checkFanGuard);
+    }
+    if (!fanGuard_->isActive()) fanGuard_->start();
+    showStatus(tr("Requesting all fans to Auto; waiting for firmware verification."), 0);
+    if (devicePending_ == 0 && !deviceQueue_.isEmpty()) {
+        const auto next = deviceQueue_.takeFirst();
+        setDevice(next.first, next.second);
+    }
 }
 
 // ── Profile buttons ─────────────────────────────────────────────────────────
@@ -3173,7 +3365,7 @@ void HomeTab::checkFanGuard() {
 void HomeTab::showStatus(const QString &msg, int timeoutMs) {
     status_->setText(msg);
     status_->setToolTip(msg);
-    if (timeoutMs) statusTimer_->start(timeoutMs);
+    if (statusTimer_) { statusTimer_->stop(); if (timeoutMs > 0) statusTimer_->start(timeoutMs); }
 }
 
 void HomeTab::updateDescription(const std::optional<QString> &p) {
@@ -3257,7 +3449,13 @@ void HomeTab::rebuild() {
 void HomeTab::refreshSelection() {
     if (applying_) return;  // don't move the checkmark under a pending polkit dialog
     const auto current = pp::currentProfile(handler_);
-    if (!current) return;
+    if (!current) {
+        group_->setExclusive(false);
+        for (auto *b : std::as_const(buttons_)) b->setChecked(false);
+        group_->setExclusive(true);
+        updateDescription(std::nullopt);
+        return;
+    }
     if (QPushButton *b = buttons_.value(*current)) {
         if (!b->isChecked()) { b->setChecked(true); updateDescription(current); if (!fans_.isEmpty()) refreshDevice(); }
     } else {
@@ -3294,32 +3492,26 @@ void HomeTab::applyProfile(const QString &profile) {
             rebuild();
             return;
         }
-        // The helper only names a profile it read back; "effective": null means the write went through
-        // but the hardware state is unknown. Never substitute the requested name for it.
-        QString effective = r.json.value("effective").toString();
-        if (effective.isEmpty() || !r.json.value("verified").toBool(true)) {
-            const auto cur = pp::currentProfile(handler_);
-            if (!cur || cur->isEmpty()) {
-                showStatus(tr("Requested %1, but the active profile could not be read back — state unknown.").arg(profileLabel(profile)));
-                rebuild();
-                return;
-            }
-            effective = *cur;
+        // The final observation, not the requested value or the earlier helper
+        // read-back, owns the displayed profile and the firmware readiness signal.
+        const auto readBack = pp::currentProfile(handler_);
+        if (!readBack || readBack->isEmpty()) {
+            group_->setExclusive(false);
+            for (auto *b : std::as_const(buttons_)) b->setChecked(false);
+            group_->setExclusive(true);
+            updateDescription(std::nullopt);
+            showStatus(tr("Requested %1, but the final profile read-back is unknown.").arg(profileLabel(profile)), 8000);
+            return;
         }
-        if (effective != profile) {
-            showStatus(tr("Requested %1, but the firmware settled on %2.").arg(profileLabel(profile), profileLabel(effective)));
-            rebuild();
-        } else {
-            // Takes effect now: confirm by reading the profile back instead of trusting the helper's reply.
-            const auto readBack = pp::currentProfile(handler_);
-            if (readBack && *readBack == effective)
-                showStatus(tr("Power profile set to %1 — in effect now (read back).").arg(profileLabel(effective)));
-            else
-                showStatus(tr("Power profile set to %1, but the read-back shows %2.")
-                               .arg(profileLabel(effective), readBack ? profileLabel(*readBack) : tr("nothing readable")));
-            if (QPushButton *b = buttons_.value(effective)) b->setChecked(true);
+        const QString effective = *readBack;
+        if (QPushButton *b = buttons_.value(effective)) {
+            b->setChecked(true);
             updateDescription(effective);
-        }
+        } else rebuild();
+        if (effective != profile)
+            showStatus(tr("Requested %1, but the firmware settled on %2.").arg(profileLabel(profile), profileLabel(effective)));
+        else
+            showStatus(tr("Power profile set to %1 — in effect now (read back).").arg(profileLabel(effective)));
         if (previous != effective) Q_EMIT profileChanged(effective);
     }, 60000);
 }
@@ -3338,7 +3530,7 @@ void HomeTab::showEvent(QShowEvent *e) {
     startLive();
 #ifndef CENTURION_HOME_TEST
     refreshGuard();
-    if (gpuMode_ && !gpuModeRead_) { gpuModeRead_ = true; readGpuMode(); }
+    if (gpuMode_ && !gpuModeRead_ && !gpuMode_->property("writePending").toBool()) readGpuMode();
 #endif
 }
 
@@ -3361,7 +3553,7 @@ void HomeTab::guardGpuTemperature() {
     if (!keepEcStream()) { stopEcStream(); return; }
     probeDgpu();
     // Unattended: never a password prompt.
-    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && !ecFailed_ && smart::silentHelperAccess()) startEcStream();
+    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && !ecFailed_ && silentAccess()) startEcStream();
 #endif
 }
 
@@ -3378,7 +3570,7 @@ void HomeTab::startLive() {
 // Nobody looks at Home, but something else still reads the stream: the quick panel's GPU temperature, or the
 // fan guard, which watches the GPU temperature while a fixed fan speed below the maximum is set.
 bool HomeTab::keepEcStream() const {
-    return (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty();
+    return (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty() || fanRecovery_;
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {
@@ -3406,20 +3598,32 @@ void HomeTab::refreshGuard() {
 static QString modeLabel(const QString &m) { return m == QLatin1String("dgpu") ? HomeTab::tr("dGPU only") : HomeTab::tr("hybrid"); }
 
 void HomeTab::readGpuMode() {
+    if (!gpuMode_ || gpuMode_->property("writePending").toBool()) return;
+    gpuModeRead_ = true;
+    const auto gen = ++gpuModeReadGen_;
+    gpuMode_->setProperty("modeAvailable", false);
+    gpuMode_->setEnabled(false);
     privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "gpu_mode"}}, this,
-                    [this](const privileged::Result &r) {
+                    [this, gen](const privileged::Result &r) {
+        if (gen != gpuModeReadGen_ || gpuMode_->property("writePending").toBool()) return;
+        if (muxWriting_) { muxWriting_ = false; operations::notifyChanged(); }
         const QJsonObject j = r.json;
-        if (!r.ok() || !j.value("supported").toBool()) {
-            gpuMode_->setToolTip((r.ok() ? tr("Not supported by this firmware.") : r.message()) + "\n\n" + gpuMode_->toolTip());
+        const QString active = j.value("active").toString(), next = j.value("next_boot").toString();
+        const bool pending = j.value("reboot_pending").toBool();
+        if (!r.ok() || !j.value("supported").toBool() || gpuMode_->findData(active) < 0 || gpuMode_->findData(next) < 0) {
+            const QSignalBlocker b(gpuMode_);
+            gpuMode_->setCurrentIndex(-1);
+            gpuMode_->setPlaceholderText(tr("GPU mode unavailable"));
+            gpuMode_->setToolTip(r.ok() ? tr("GPU mode not supported or not readable.") : r.message());
+            theme::setSheet(gpuMode_, QString());
+            gpuModeRead_ = r.ok() && !j.value("supported").toBool(); // retry transient/invalid reads on next show
             return;
         }
-        const QString active = j.value("active").toString(), next = j.value("next_boot").toString(active);
-        const bool pending = j.value("reboot_pending").toBool();
         {
             const QSignalBlocker b(gpuMode_);
             gpuMode_->setItemText(0, tr("Hybrid (iGPU + NVIDIA)"));
             gpuMode_->setItemText(1, tr("dGPU only (MUX → NVIDIA)"));
-            const int i = std::max(0, gpuMode_->findData(next));
+            const int i = gpuMode_->findData(next);
             if (pending) gpuMode_->setItemText(i, gpuMode_->itemText(i) + tr("  — after reboot (running %1)").arg(modeLabel(active)));
             gpuMode_->setCurrentIndex(i);
         }
@@ -3430,6 +3634,7 @@ void HomeTab::readGpuMode() {
 }
 
 void HomeTab::setGpuMode(const QString &mode, bool force) {
+    if (!gpuMode_ || (mode != QLatin1String("hybrid") && mode != QLatin1String("dgpu"))) return;
     if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(), 5000); return; }
     if (!force) {
         const QString msg = mode == QLatin1String("hybrid")
@@ -3442,25 +3647,36 @@ void HomeTab::setGpuMode(const QString &mode, bool force) {
         if (QMessageBox::question(this, tr("GPU mode"), msg) != QMessageBox::Yes) { readGpuMode(); return; }
     }
     if (privileged::coSearchActive()) { readGpuMode(); return; }
+    ++gpuModeReadGen_;
+    muxWriting_ = true;
+    gpuMode_->setProperty("modeAvailable", false);
     gpuMode_->setProperty("writePending", true);
     gpuMode_->setEnabled(false);
+    { const QSignalBlocker b(gpuMode_); gpuMode_->setCurrentIndex(-1); }
+    operations::notifyChanged();
     // A MUX change persists in firmware: legion-firmware-helper, password every time, after a safety copy.
     prewrite::backupThen(QStringLiteral("gpumux"), this, [this, mode, force] {
+        if (privileged::coSearchActive()) {
+            gpuMode_->setProperty("writePending", false);
+            readGpuMode();
+            return;
+        }
         privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_gpu_mode"}, {"mode", mode}, {"force", force}}, this,
                         [this, mode](const privileged::Result &r) {
             gpuMode_->setProperty("writePending", false);
-            gpuMode_->setEnabled(!privileged::coSearchActive());
+            // Keep disabled until an authoritative read succeeds.
             if (r.reached && r.json.value("needs_force").toBool()) {
                 const auto a = QMessageBox::warning(this, tr("GPU mode — iGPU driver missing"), r.message() +
                     tr("\n\nSwitch anyway? Only do this if you are about to boot a kernel that has the iGPU driver, "
                        "or you know how to switch back in the BIOS setup (F2)."), QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (a == QMessageBox::Yes) setGpuMode(mode, true); else readGpuMode();
+                if (a == QMessageBox::Yes && !privileged::coSearchActive()) setGpuMode(mode, true); else readGpuMode();
                 return;
             }
             // A dialog, not the 10 s status line: after a password prompt a failure
             // that only flashes by looks as if the switch was silently ignored.
             if (!r.ok()) { QMessageBox::warning(this, tr("GPU mode"), tr("The GPU mode was not changed:\n\n%1").arg(r.message())); readGpuMode(); return; }
-            showStatus(r.json.value("reboot_pending").toBool() ? tr("GPU mode set — reboot to switch.") : tr("GPU mode unchanged."), 8000);
+            const QString note = r.json.value("note").toString();
+            showStatus(!note.isEmpty() ? note : r.json.value("reboot_pending").toBool() ? tr("GPU mode requested — reboot to switch.") : tr("GPU mode unchanged."), 10000);
             readGpuMode();
         }, privileged::FIRMWARE_TIMEOUT_MS);
     });
