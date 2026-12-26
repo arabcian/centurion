@@ -345,7 +345,7 @@ private:
     void watchLiveEffect(const QString &id);
     void endLiveWatch(const QString &state, const QString &detail);
     QString liveTransaction_, liveScene_, liveEffect_;  // the Reactive step waiting for its stream
-    QMetaObject::Connection liveStarted_, liveFailed_;
+    QMetaObject::Connection liveStarted_, liveFailed_, liveChanged_;
     void helper(const QString &name, const QJsonObject &req, Done done,
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);
 

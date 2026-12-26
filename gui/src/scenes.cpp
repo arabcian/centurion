@@ -642,6 +642,18 @@ static bool finishGpuPending(const QString &id, bool partial) {
     return writeObject(stateFile(), o, nullptr);
 }
 
+// A delayed lighting failure must not mark a newer (possibly game-owned)
+// scene partial. Keep this update independent of the deferred GPU fields.
+static bool markPublishedScenePartial(const QString &id) {
+    const StateLock lock;
+    if (lock.fd < 0 || id.isEmpty()) return false;
+    QJsonObject o = readObject(stateFile());
+    if (o.value("scene_generation").toString() != id || o.value("published").toString() != id) return false;
+    o["partial"] = true;
+    o["partial_window_only"] = QJsonValue::Null;
+    return writeObject(stateFile(), o, nullptr);
+}
+
 /// The scene's Optimizations preset could not be applied under a running game (the helper keeps the game's
 /// tuning). Remember it (null preset = restore originals) so centurion-gamemode POST applies it when the last
 /// game closes. Tied to this scene's generation: a later scene switch makes the record stale.
@@ -3096,7 +3108,8 @@ void SceneEngine::finish() {
         retuneRules();
     }
     const auto outcome = sceneoutcome::terminal(ok_, gameOwns, incomplete_,
-        gpuDefer_->isActive() && gpuDeferTransactionId_ == transactionId_);
+        (gpuDefer_->isActive() && gpuDeferTransactionId_ == transactionId_) ||
+        liveTransaction_ == transactionId_);
     lastOutcome_ = QString::fromLatin1(outcome.data(), static_cast<qsizetype>(outcome.size()));
     Q_EMIT transactionState(transactionId_, current_, {}, lastOutcome_, {});
     // Local append-only transaction history for Incident Timeline; never log request secrets or command arguments.
@@ -3180,6 +3193,12 @@ void SceneEngine::watchLiveEffect(const QString &id) {
         if (mode == liveEffect_) endLiveWatch(QStringLiteral("deferred_returned_unverified"), tr("Streaming"));
         else endLiveWatch(QStringLiteral("deferred_superseded"), tr("Another live effect replaced it"));
     });
+    liveChanged_ = connect(live, &ReactiveLighting::changed, this, [this, live] {
+        // Turning a pending effect off or selecting a different effect can
+        // cancel it without ever emitting streaming or failed.
+        if (live->requestedMode() != liveEffect_)
+            endLiveWatch(QStringLiteral("deferred_superseded"), tr("Another live lighting selection replaced it"));
+    });
     liveFailed_ = connect(live, &ReactiveLighting::failed, this, [this, live](const QString &error) {
         // The stream being replaced can report its own end; the requested effect is then still on its way.
         if (live->requestedMode() == liveEffect_) return;
@@ -3191,13 +3210,27 @@ void SceneEngine::endLiveWatch(const QString &state, const QString &detail) {
     if (liveTransaction_.isEmpty()) return;
     disconnect(liveStarted_);
     disconnect(liveFailed_);
+    disconnect(liveChanged_);
     const QString id = std::exchange(liveTransaction_, QString());
     const bool running = busy_ && transactionId_ == id;
     if (transactionId_ == id) summary_.record("Reactive", state.toStdString(), detail.toStdString());
+    const bool failed = state == QLatin1String("deferred_failed");
+    const bool superseded = state == QLatin1String("deferred_superseded");
+    // The running transaction saves its own components; persist every late terminal result.
+    if (!running) {
+        saveDeferred(id, liveScene_, QStringLiteral("Reactive"), state, detail);
+        if ((failed || superseded) && markPublishedScenePartial(id)) {
+            if (transactionId_ == id) lastOutcome_ = QStringLiteral("partial");
+            if (stateTimer_) stateTimer_->start(0);
+        } else if (!failed && !superseded && transactionId_ == id && lastOutcome_ == QLatin1String("deferred_pending")
+                   && summary_.count(sceneapplysummary::Bucket::Deferred) == 0) {
+            lastOutcome_ = QStringLiteral("returned_unverified");
+        }
+    } else if (superseded) {
+        lightingIncomplete_ = true;
+    }
     Q_EMIT transactionState(id, liveScene_, QStringLiteral("Reactive"), state, detail);
-    if (state != QLatin1String("deferred_failed")) return;
-    // The running transaction saves its own components; a later failure needs a record of its own.
-    if (!running) saveDeferred(id, liveScene_, QStringLiteral("Reactive"), state, detail);
+    if (!failed) return;
     const QString line = QStringLiteral("✗ ") + tr("Live lighting of scene '%1': %2").arg(liveScene_, detail);
     // Still running: the failure joins this transaction's result, as a synchronous lighting failure would.
     if (running) { lightingFailed_ = true; log_ << line; }
