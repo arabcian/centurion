@@ -115,6 +115,9 @@ QString windowText(const QJsonObject &summary);
 /// Relative payload-throughput drop vs. the newest comparable prior clean run; unknown => no warning.
 std::optional<double> vramDrop(const QJsonObject &record, const QJsonArray &history);
 
+/// Advisory only: all five profiles must have two non-overlapping repeat ranges in comparable records.
+std::optional<QString> powerWinner(const QJsonArray &history, const QString &pci);
+
 QString stateFile();
 QJsonArray load();
 /// Stores a record: replaces the newest one when it is the same run ("id") and still "running", else appends.

@@ -68,17 +68,17 @@ fn dims(l: &vk::PhysicalDeviceLimits, words: u64) -> Option<(u32, u32)> {
 
 /// Alternative VRAM profiles are opt-in; the original five-pattern test stays the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VramProfile { Patterns, Invert, ComboPower, ComboDroop }
+pub enum VramProfile { Patterns, Invert, ComboPower, ComboDroop, Scattered, Retention }
 impl VramProfile {
     pub fn parse(s: &str) -> Option<Self> { match s {
         "patterns" => Some(Self::Patterns), "invert" => Some(Self::Invert),
-        "combo-power" => Some(Self::ComboPower), "combo-droop" => Some(Self::ComboDroop), _ => None,
+        "combo-power" => Some(Self::ComboPower), "combo-droop" => Some(Self::ComboDroop), "scattered" => Some(Self::Scattered), "retention" => Some(Self::Retention), _ => None,
     } }
     pub fn name(self) -> &'static str { match self {
-        Self::Patterns => "patterns", Self::Invert => "invert", Self::ComboPower => "combo-power", Self::ComboDroop => "combo-droop",
+        Self::Patterns => "patterns", Self::Invert => "invert", Self::ComboPower => "combo-power", Self::ComboDroop => "combo-droop", Self::Scattered => "scattered", Self::Retention => "retention",
     } }
     fn heat(self) -> Option<Profile> { match self {
-        Self::ComboPower => Some(Profile::Power4), Self::ComboDroop => Some(Profile::DroopFma), _ => None,
+        Self::ComboPower | Self::Retention => Some(Profile::Power4), Self::ComboDroop => Some(Profile::DroopFma), _ => None,
     } }
 }
 
@@ -100,19 +100,22 @@ struct Step { pass: u64, phase: u32, verify: bool, chunk: usize, off: u64, len: 
 impl Step {
     const FIRST: Step = Step { pass: 1, phase: 0, verify: false, chunk: 0, off: 0, len: 0 };
     const INVERT_FIRST: Step = Step { phase: 2, ..Self::FIRST };
-    fn invert(self) -> bool { self.phase >= 2 }
+    fn invert(self) -> bool { matches!(self.phase, 2 | 3) }
+    fn scattered(self) -> bool { self.phase == 4 }
+    fn retention(self) -> bool { self.phase == 5 }
+    fn special(self) -> bool { self.scattered() || self.retention() }
     fn reverse(self) -> bool { self.phase == 3 }
-    fn pattern(self) -> u32 { if self.invert() { 4 } else { ((self.pass - 1) % PATTERNS.len() as u64) as u32 } }
+    fn pattern(self) -> u32 { if self.invert() || self.special() { 4 } else { ((self.pass - 1) % PATTERNS.len() as u64) as u32 } }
     fn seed(self) -> u32 { if self.invert() { 0x715f_13a9 } else { self.pass as u32 } }
-    fn name(self) -> &'static str { if self.invert() { "invert" } else { PATTERNS[self.pattern() as usize] } }
+    fn name(self) -> &'static str { if self.invert() { "invert" } else if self.scattered() { "scattered" } else if self.retention() { "retention" } else { PATTERNS[self.pattern() as usize] } }
     // off is distance in sweep order. Reverse visits physical slices high to low.
     fn physical_off(self, size: u64) -> u64 { if self.reverse() { size - self.off - self.len } else { self.off } }
     /// The solid pattern runs twice in a pass, with the inverse the second time.
     fn last_phase(self) -> u32 { (self.pattern() == 3) as u32 }
     /// The last dispatch of its pass.
     fn ends_pass(self, sizes: &[u64]) -> bool {
-        let last_chunk = if self.reverse() { self.chunk == 0 } else { self.chunk + 1 == sizes.len() };
-        self.verify && (self.invert() || self.phase == self.last_phase()) && last_chunk && self.off + self.len == sizes[self.chunk]
+        let last_chunk = if self.reverse() || (self.scattered() && self.verify) { self.chunk == 0 } else { self.chunk + 1 == sizes.len() };
+        self.verify && (self.invert() || self.special() || self.phase == self.last_phase()) && last_chunk && self.off + self.len == sizes[self.chunk]
     }
     /// Dispatches of one stage touch different words and may overlap; a new stage waits for the one before.
     fn stage(self) -> (u64, u32, bool) { (self.pass, self.phase, self.verify) }
@@ -120,6 +123,14 @@ impl Step {
     /// then every chunk is checked.
     fn next(self, sizes: &[u64]) -> Step {
         let to = Step { off: 0, len: 0, ..self };
+        if self.special() {
+            if self.off + self.len < sizes[self.chunk] { return Step { off: self.off + self.len, ..to }; }
+            let descending = self.scattered() && self.verify;
+            if descending && self.chunk > 0 { return Step { chunk: self.chunk - 1, ..to }; }
+            if !descending && self.chunk + 1 < sizes.len() { return Step { chunk: self.chunk + 1, ..to }; }
+            if !self.verify { return Step { verify: true, chunk: if self.scattered() { sizes.len() - 1 } else { 0 }, ..to }; }
+            return Step { pass: self.pass + 1, verify: false, chunk: 0, ..to };
+        }
         if self.invert() {
             if self.off + self.len < sizes[self.chunk] { return Step { off: self.off + self.len, ..to }; }
             if self.reverse() && self.chunk > 0 { return Step { chunk: self.chunk - 1, ..to }; }
@@ -209,6 +220,8 @@ fn batch(mut at: Step, sizes: &[u64], pace: &Pace) -> Vec<Step> {
         let step = Step { len, ..at };
         out.push(step);
         at = step.next(sizes);
+        // Retention must reach a host-visible fence before it can start the hold, or refill.
+        if step.retention() && step.stage() != at.stage() { break; }
     }
     out
 }
@@ -219,7 +232,7 @@ impl Rig {
         let biggest = chunks.iter().map(|c| c.size / 4).max().unwrap_or(0);
         dims(&ctx.limits, biggest).ok_or(vk::Result::ERROR_FEATURE_NOT_PRESENT)?;
         let kinds = [vk::DescriptorType::STORAGE_BUFFER, vk::DescriptorType::STORAGE_BUFFER_DYNAMIC];
-        let (dsl, layout) = ctx.layout(&kinds, 28)?;
+        let (dsl, layout) = ctx.layout(&kinds, 32)?;
         let found = ctx.buffer(REGION * (PASSES * DEPTH) as u64, vk::BufferUsageFlags::STORAGE_BUFFER, Mem::Host)?;
         let sets = ctx.sets(dsl, &kinds, chunks.len() as u32)?;
         for (s, c) in sets.iter().zip(&chunks) {
@@ -243,12 +256,13 @@ impl Rig {
                 if s.stage() != stage { ctx::shader_barrier(d, cmd); }
                 stage = s.stage();
                 #[cfg(feature = "fault-inject")]
-                if s.pass == 3 && (s.phase == 0 || s.phase == 2) && s.verify && s.chunk == 0 && s.off == 0 { inject(self, d, cmd, s); }
+                if ((s.pass == 3 && (s.phase == 0 || s.phase == 2 || s.scattered())) || (s.retention() && s.pass == 1))
+                    && s.verify && s.chunk == (if s.scattered() { self.chunks.len()-1 } else { 0 }) && s.off == 0 { inject(self, d, cmd, s); }
                 let words = (s.len / 4) as u32;
                 let (x, y) = dims(&self.ctx.limits, words as u64).expect("Rig::new checked the biggest chunk");
                 let off = s.physical_off(self.chunks[s.chunk].size);
-                let base = s.chunk as u64 * self.stride as u64 + off / 4;
-                let params = [s.pattern(), s.seed(), base as u32, words, s.phase, (base >> 32) as u32, (off / 4) as u32];
+                let base = s.chunk as u64 * self.stride as u64 + if s.scattered() { 0 } else { off / 4 };
+                let params = [s.pattern(), s.seed(), base as u32, words, s.phase, (base >> 32) as u32, (off / 4) as u32, (self.chunks[s.chunk].size / 4) as u32];
                 // SAFETY: recording into the command buffer `send` has begun, with handles made by `new`.
                 unsafe {
                     d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, if s.verify { self.verify } else { self.fill });
@@ -396,14 +410,38 @@ impl Combo {
 }
 
 fn test(rig: &Rig, t0: Instant, active: Instant, seconds: u64, profile: VramProfile,
-        mut combo: Option<&mut Combo>, st: &mut State) -> Result<Halt, vk::Result> {
+        mut combo: Option<&mut Combo>, hold_seconds: u64, st: &mut State) -> Result<Halt, vk::Result> {
     let sizes = rig.sizes();
     let mut flying: VecDeque<Flight> = VecDeque::new();
-    let first = if profile == VramProfile::Invert { Step::INVERT_FIRST } else { Step::FIRST };
+    let first = match profile { VramProfile::Invert => Step::INVERT_FIRST,
+        VramProfile::Scattered => Step { phase: 4, ..Step::FIRST },
+        VramProfile::Retention => Step { phase: 5, ..Step::FIRST }, _ => Step::FIRST };
+    let mut held_pass = 0;
     let (mut at, mut lines, mut sent) = (first, (0, 0), 0);
     let mut pace = Pace::START;
     let halted = 'work: loop {
         if let Some(h) = halt(active, seconds) { break h; }
+        if at.retention() && at.verify && held_pass != at.pass {
+            while let Some(f) = flying.pop_front() {
+                let took = reap(rig, &f, t0, &mut lines, st)?;
+                if pace.done(f.round, &f.steps, took).is_err() { break 'work Halt::TooSlow; }
+            }
+            let hold_start = Instant::now();
+            let hold = Duration::from_secs(hold_seconds);
+            let heater = combo.as_deref_mut().expect("retention needs a separate heater");
+            let before = st.loads[0].passes;
+            emit(&json!({"ev":"phase","phase":"hold","hold_seconds":hold_seconds}));
+            while hold_start.elapsed() < hold {
+                if let Some(h) = heater.run_once(&rig.ctx, t0, active, seconds, st)? { break 'work h; }
+            }
+            if let Some(h) = halt(active, seconds) { break h; }
+            if st.loads[0].passes == before { break Halt::TooSlow; }
+            held_pass = at.pass;
+            st.retention_holds += 1;
+            st.retention_hold_s += hold_start.elapsed().as_secs_f64();
+            emit(&json!({"ev":"phase","phase":"active"}));
+        }
+        if !at.retention() {
         if let Some(heater) = combo.as_deref_mut() {
             // Wait until the initial VRAM fill has been submitted. Drain all VRAM flights
             // before using the same command/fence slots to submit a heat slice.
@@ -415,6 +453,7 @@ fn test(rig: &Rig, t0: Instant, active: Instant, seconds: u64, profile: VramProf
                 if let Some(h) = heater.run_once(&rig.ctx, t0, active, seconds, st)? { break h; }
                 continue;
             }
+        }
         }
         if flying.len() >= pace.depth(at, rig.ctx.depth()) {
             let f = flying.pop_front().unwrap();
@@ -437,7 +476,7 @@ fn test(rig: &Rig, t0: Instant, active: Instant, seconds: u64, profile: VramProf
 /// How much to allocate: `percent` of what is free, but never the last KEEP_FREE of it, in whole MiB.
 fn target(free: u64, percent: u32) -> u64 { (free * percent as u64 / 100).min(free.saturating_sub(KEEP_FREE)) & !(MIB - 1) }
 
-pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile) -> i32 {
+pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile, hold_seconds: u64) -> i32 {
     let (_entry, instance) = device::open().unwrap_or_else(|e| init_failed(&e));
     let gpus = device::list(&instance).unwrap_or_else(|e| init_failed(&e));
     let gpu = device::find(&gpus, pci).unwrap_or_else(|e| init_failed(&e));
@@ -475,6 +514,7 @@ pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile) -> i32 {
     let mut start = json!({"ev": "start", "mode": "vram", "vram_profile": profile.name(), "pci": gpu.pci,
         "name": gpu.name, "driver": gpu.driver, "bytes": got, "chunks": rig.chunks.len(), "budget_known": told,
         "reserved_for_heat_bytes": reserved});
+    if profile == VramProfile::Retention { start["hold_seconds"] = json!(hold_seconds); }
     if let Some(c) = &combo { start["experiment"] = c.load.info().map(|(_,v)| v).unwrap_or_default(); }
     emit(&start);
     let t0 = Instant::now();
@@ -494,7 +534,7 @@ pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile) -> i32 {
     emit(&json!({"ev": "phase", "phase": "active"}));
     let active = Instant::now(); // --seconds excludes startup calibration
     st.active_start = Some(active);
-    let outcome = test(&rig, t0, active, seconds, profile, combo.as_mut(), &mut st);
+    let outcome = test(&rig, t0, active, seconds, profile, combo.as_mut(), hold_seconds, &mut st);
     let t = t0.elapsed().as_secs_f64();
     st.gpu = rig.ctx.measured();
     if let Some(c) = &combo { st.experiment = c.load.info().map(|(_,v)| v); }
@@ -512,8 +552,8 @@ pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile) -> i32 {
 
 pub(crate) fn coverage_complete(st: &State) -> bool {
     let required = if st.vram_profile == Some("invert") { 2 } else { 1 };
-    let combined = matches!(st.vram_profile, Some("combo-power" | "combo-droop"));
-    st.passes >= required && (!combined || (!st.loads.is_empty() && st.loads.iter().all(|l| l.passes > 0)))
+    let combined = matches!(st.vram_profile, Some("combo-power" | "combo-droop" | "retention"));
+    st.passes >= required && (st.vram_profile != Some("retention") || st.retention_holds >= st.passes) && (!combined || (!st.loads.is_empty() && st.loads.iter().all(|l| l.passes > 0)))
 }
 
 fn deadline_verdict(st: &State) -> (&'static str, String) {
@@ -529,6 +569,54 @@ fn deadline_verdict(st: &State) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scattered_permutation_covers_arbitrary_tail() {
+        fn index(i:u32,n:u32,seed:u32,verify:bool)->u32 {
+            let (mut base,mut left)=(0,n);
+            loop {
+                let size=1u32<<left.ilog2();
+                if i-base<size {
+                    let salt=seed^if verify{0x920d71b3}else{0x19581daf};
+                    return base+((hash(salt)|1).wrapping_mul(i-base).wrapping_add(hash(salt^0x51b32109))&(size-1));
+                }
+                base+=size;left-=size;
+            }
+        }
+        for n in [1,2,3,7,8,13,31,32,33,1025,65539] {
+            for verify in [false,true] {
+                let mut seen=vec![false;n as usize];
+                for i in 0..n {let at=index(i,n,17,verify) as usize;assert!(!seen[at]);seen[at]=true;}
+                assert!(seen.into_iter().all(|v|v));
+            }
+        }
+        let sizes=[SLICE+MIB,SLICE,4*MIB];
+        let mut at=Step{phase:4,..Step::FIRST};
+        for verify in [false,true] {
+            let mut order=Vec::new();
+            while at.pass==1 && at.verify==verify {
+                let b=batch(at,&sizes,&Pace::START);
+                order.extend(b.iter().map(|s|s.chunk));
+                at=b.last().unwrap().next(&sizes);
+            }
+            assert_eq!(order.first().copied(),Some(if verify{2}else{0}));
+            assert_eq!(order.last().copied(),Some(if verify{0}else{2}));
+        }
+    }
+
+    #[test]
+    fn retention_never_batches_across_hold_or_refill() {
+        let sizes=[MIB,MIB*2];
+        let mut at=Step{phase:5,..Step::FIRST};
+        let pace=Pace{speed:[1e12;2],cap:1<<30,..Pace::START};
+        for verify in [false,true]{
+            let b=batch(at,&sizes,&pace);
+            assert_eq!(b.iter().map(|s|s.len).sum::<u64>(),3*MIB);
+            assert!(b.iter().all(|s|s.verify==verify && s.pass==1));
+            at=b.last().unwrap().next(&sizes);
+        }
+        assert_eq!(at.pass,2);
+    }
 
     #[test]
     fn invert_covers_each_byte_in_alternating_order_without_refill() {

@@ -103,3 +103,23 @@ pub fn list(instance: &Instance) -> Result<Vec<Gpu>, String> {
 pub fn find<'a>(gpus: &'a [Gpu], pci: &str) -> Result<&'a Gpu, String> {
     gpus.iter().find(|g| g.pci.eq_ignore_ascii_case(pci)).ok_or_else(|| format!("no Vulkan device {pci} (see `centurion-gpustress list`)"))
 }
+
+
+/// Report hardware/API features only. The default logical device does not
+/// enable them and no specialized kernel is implied by a true value.
+pub fn arithmetic_features(instance:&Instance,gpu:&Gpu)->serde_json::Value {
+    let props=unsafe{instance.get_physical_device_properties(gpu.phys)};
+    let mut small=vk::PhysicalDeviceShaderFloat16Int8Features::default();
+    let mut matrix=vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default();
+    let small_available=props.api_version>=vk::API_VERSION_1_2 ||
+        has_ext(instance,gpu.phys,ash::khr::shader_float16_int8::NAME);
+    let matrix_available=has_ext(instance,gpu.phys,ash::khr::cooperative_matrix::NAME);
+    let mut query=vk::PhysicalDeviceFeatures2::default();
+    if small_available{query=query.push_next(&mut small);}
+    if matrix_available{query=query.push_next(&mut matrix);}
+    unsafe{instance.get_physical_device_features2(gpu.phys,&mut query);}
+    let f64_supported=query.features.shader_float64==vk::TRUE;
+    serde_json::json!({"f16":small.shader_float16==vk::TRUE,"int8":small.shader_int8==vk::TRUE,
+        "f64":f64_supported,"cooperative_matrix":matrix.cooperative_matrix==vk::TRUE,
+        "specialized_kernels_enabled":false})
+}

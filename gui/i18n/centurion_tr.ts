@@ -13534,6 +13534,38 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
     <context>
         <name>GpuStressBox</name>
         <message>
+            <source>Compare power runs</source>
+            <translation>Güç testlerini karşılaştır</translation>
+        </message>
+        <message>
+            <source>Confirm that the recent power profiles were measured under the same AC, power profile, cooling and background load conditions. No GPU settings will be changed.</source>
+            <translation>Son güç profillerinin aynı adaptör, güç profili, soğutma ve arka plan yükü koşullarında ölçüldüğünü onaylayın. GPU ayarları değiştirilmeyecek.</translation>
+        </message>
+        <message>
+            <source>Highest repeatable measured power: %1. This is not a stability verdict.</source>
+            <translation>Tekrarlanabilir en yüksek ölçülen güç: %1. Bu bir kararlılık kararı değildir.</translation>
+        </message>
+        <message>
+            <source>No clear winner. Two valid comparable runs of each power profile are required.</source>
+            <translation>Belirgin bir kazanan yok. Her güç profili için iki geçerli karşılaştırılabilir test gerekiyor.</translation>
+        </message>
+        <message>
+            <source>Cache and shared memory</source>
+            <translation>Önbellek ve paylaşılan bellek</translation>
+        </message>
+        <message>
+            <source>Branch and control flow</source>
+            <translation>Dallanma ve denetim akışı</translation>
+        </message>
+        <message>
+            <source>Scattered addresses</source>
+            <translation>Dağınık adresler</translation>
+        </message>
+        <message>
+            <source>Retention · heated (30 s hold)</source>
+            <translation>Veri tutma · ısıtmalı (30 sn bekleme)</translation>
+        </message>
+        <message>
             <source>Checked compute passes: %1</source>
             <translation>Doğrulanmış hesaplama turu: %1</translation>
         </message>

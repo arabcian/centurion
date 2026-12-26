@@ -70,7 +70,7 @@ pub struct Experiment {
     ctx: Rc<Ctx>, profile: Profile, options: Options, invocations: u32, table_bytes: u64,
     rounds: u32, seed: u32, sent: u64, overrun_fixed: bool, next_rounds: Option<u32>, table_ready: bool,
     sets: [vk::DescriptorSet; 2], layout: vk::PipelineLayout, burn: vk::Pipeline,
-    compare: vk::Pipeline, fill: vk::Pipeline, found: Buf,
+    compare: vk::Pipeline, fill: vk::Pipeline, found: Buf, cur: Buf,
 }
 impl Experiment {
     pub fn new(ctx: Rc<Ctx>, profile: Profile, options: Options) -> Result<Self, vk::Result> {
@@ -90,7 +90,7 @@ impl Experiment {
         }
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let bytes = invocations as u64 * profile.stride() as u64 * 4;
-        let cur = ctx.buffer(bytes, usage, Mem::Device(heap))?;
+        let cur = ctx.buffer(bytes, usage | vk::BufferUsageFlags::TRANSFER_SRC, Mem::Device(heap))?;
         let reference = ctx.buffer(bytes, usage, Mem::Device(heap))?;
         let table = ctx.buffer(table_bytes, usage, Mem::Device(heap))?;
         let found = ctx.buffer(REGION * DEPTH as u64, usage, Mem::Host)?;
@@ -104,7 +104,42 @@ impl Experiment {
         let (burn, compare, fill) = (ctx.pipeline(layout, module, profile.entry())?,
             ctx.pipeline(layout, module, c"compare")?, ctx.pipeline(layout, module, c"fill")?);
         Ok(Self { ctx, profile, options, invocations, table_bytes, rounds: options.rounds.unwrap_or(profile.min_rounds()), seed: 0,
-            sent: 0, overrun_fixed: false, next_rounds: None, table_ready: false, sets: [sets[0], sets[1]], layout, burn, compare, fill, found })
+            sent: 0, overrun_fixed: false, next_rounds: None, table_ready: false, sets: [sets[0], sets[1]], layout, burn, compare, fill, found, cur })
+    }
+
+    /// A stock-reference operation has no other work in flight. Copy the
+    /// checked output to a separate coherent staging buffer, not the workload's reference.
+    pub(crate) fn snapshot(&self, staging: &Buf) -> Result<Vec<u8>, vk::Result> {
+        let size = self.bytes();
+        self.ctx.doing(self.profile.name(), "stock_readback");
+        self.ctx.submit(|d,cmd| unsafe {
+            let before = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+            d.cmd_pipeline_barrier(cmd,vk::PipelineStageFlags::COMPUTE_SHADER,vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),&[before],&[],&[]);
+            d.cmd_copy_buffer(cmd,self.cur.buf,staging.buf,&[vk::BufferCopy::default().size(size)]);
+            let after = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                .dst_access_mask(vk::AccessFlags::HOST_READ);
+            d.cmd_pipeline_barrier(cmd,vk::PipelineStageFlags::TRANSFER,vk::PipelineStageFlags::HOST,
+                vk::DependencyFlags::empty(),&[after],&[],&[]);
+        })?;
+        let mut out=Vec::with_capacity(size as usize);
+        for i in 0..size as usize/4 { out.extend_from_slice(&staging.get(i).to_le_bytes()); }
+        Ok(out)
+    }
+    pub(crate) fn reference_identity(&self, gpu:&crate::device::Gpu) -> Value {
+        let mut ids=vk::PhysicalDeviceIDProperties::default();
+        let mut properties=vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
+        unsafe { self.ctx.instance.get_physical_device_properties2(self.ctx.phys,&mut properties); }
+        let driver_version=properties.properties.driver_version;
+        // Include the complete module bytes: no colliding short checksum or
+        // additional hash dependency. Header is bounded by the file reader.
+        let shader:String=SPV.iter().map(|b|format!("{b:02x}")).collect();
+        json!({"schema":1,"device_uuid":ids.device_uuid,"driver_uuid":ids.driver_uuid,
+            "pci":gpu.pci,"vendor_id":gpu.vendor_id,"device_id":gpu.device_id,
+            "driver":gpu.driver,"driver_version":driver_version,"shader_spirv":shader,
+            "seed":self.seed,"params":self.params(self.rounds,self.seed),
+            "profile":self.profile.name(),"invocations":self.invocations,"bytes":self.bytes()})
     }
 
     /// Conservative requested payload reservation for a shared VRAM test, including both output buffers.

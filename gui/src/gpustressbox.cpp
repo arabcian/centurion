@@ -17,6 +17,7 @@
 #include <QHeaderView>
 #include <QGroupBox>
 #include <QLabel>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
@@ -165,11 +166,24 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     profile_->addItem(QStringLiteral("Exact"), QStringLiteral("exact"));
     profile_->addItem(QStringLiteral("Droop"), QStringLiteral("droop"));
     profile_->addItem(QStringLiteral("Step"), QStringLiteral("step"));
+    profile_->addItem(tr("Cache and shared memory"), QStringLiteral("cache"));
+    profile_->addItem(tr("Branch and control flow"), QStringLiteral("branch"));
     for (const auto &name : {"power-1", "power-2", "power-4", "power-mem64", "power-mem256",
                             "droop-fma-control", "droop-fma-barrier", "droop-fma"})
         profile_->addItem(QString::fromLatin1(name), QString::fromLatin1(name));
     profile_->setToolTip(tr("Power and Droop-FMA are experimental single-load profiles. Their results do not validate the entire mix."));
     profiles->addWidget(profile_, 1);
+    auto *comparePower = new QPushButton(tr("Compare power runs"));
+    profiles->addWidget(comparePower);
+    connect(comparePower, &QPushButton::clicked, this, [this] {
+        if (proc_) return;
+        if (QMessageBox::question(this,tr("Compare power runs"),
+            tr("Confirm that the recent power profiles were measured under the same AC, power profile, cooling and background load conditions. No GPU settings will be changed.")) != QMessageBox::Yes) return;
+        const auto winner=gpustress::powerWinner(gpustress::load(),device_->currentData().toString());
+        QMessageBox::information(this,tr("Compare power runs"),winner
+            ? tr("Highest repeatable measured power: %1. This is not a stability verdict.").arg(*winner)
+            : tr("No clear winner. Two valid comparable runs of each power profile are required."));
+    });
     root->addWidget(profileRow_);
     profileRow_->hide();
     vramProfileRow_ = new QWidget;
@@ -181,6 +195,8 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     vramProfile_->addItem(tr("Verify and invert"), QStringLiteral("invert"));
     vramProfile_->addItem(tr("Combined · Power"), QStringLiteral("combo-power"));
     vramProfile_->addItem(tr("Combined · Droop-FMA"), QStringLiteral("combo-droop"));
+    vramProfile_->addItem(tr("Scattered addresses"), QStringLiteral("scattered"));
+    vramProfile_->addItem(tr("Retention · heated (30 s hold)"), QStringLiteral("retention"));
     vramProfile_->setToolTip(tr("Combined profiles reserve memory for compute and interleave checked GPU work with VRAM passes. They may allocate less VRAM."));
     vramProfiles->addWidget(vramProfile_,1);
     root->addWidget(vramProfileRow_);
@@ -521,7 +537,7 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     if (!run_state_.experiment.isEmpty() && !summary.value("window_power_valid").toBool())
         text += QStringLiteral("<br>") + tr("Insufficient power samples for profile comparison.");
     const double gbps = run_state_.traffic.value("gbps").toDouble();
-    if (run_state_.vramProfile.startsWith("combo-")) {
+    if (run_state_.vramProfile.startsWith("combo-") || run_state_.vramProfile=="retention") {
         const auto heat = run_state_.loads.value(run_state_.experiment.value("profile").toString()).toObject();
         text += QStringLiteral("<br>") + tr("Checked compute passes: %1").arg(heat.value("passes").toInteger()).toHtmlEscaped();
     }
