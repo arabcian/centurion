@@ -114,7 +114,7 @@ use std::time::{Duration, Instant};
 mod trial;
 
 /// Sized for the largest request: preset_save with 64 presets of every knob.
-const MAX_STDIN_BYTES: usize = 2 * 1024 * 1024;
+const MAX_STDIN_BYTES: usize = 4 * 1024 * 1024;
 const RUN_DIR: &str = "/run/centurion";
 const STATE_DIR: &str = "/run/centurion/tune";
 const STATE_FILE: &str = "/run/centurion/tune/state.json";
@@ -443,7 +443,8 @@ fn hardware_policy_overlap(values: &Map<String, Value>) -> Option<String> {
     let advanced = |key: &str| -> bool {
         key.starts_with("blk.nvme") || key.starts_with("pm.nvme1") || key.starts_with("pm.nvme2")
             || key.starts_with("cpu.wake_latency_ccd") || key.starts_with("irq.nvme")
-            || key.starts_with("irq.network") || key.starts_with("irq.nvidia")
+            || key.starts_with("irq.network") || key.starts_with("irq.nvidia") || key.starts_with("pci.aspm_n")
+            || key.starts_with("nvme1.") || key.starts_with("nvme2.")
     };
     let mut seen: std::collections::BTreeMap<PathBuf, &'static str> = std::collections::BTreeMap::new();
     for t in TUNABLES {
@@ -922,6 +923,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         // the kernel left the original untouched. Keep those originals for recovery.
         let mut unchanged: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         let mut fw_owned = false;
+        let mut held: Vec<PathBuf> = Vec::new();  // IRQs the kernel places itself
         // nvidia-powerd must be gone before any CPU goes offline (see tune::powerd_pause).
         let mut powerd_note = None;
         if todo.iter().any(|(_, d, _)| tune::offlines_cpus(t.key, d)) {
@@ -970,6 +972,10 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                     // A timed-out or rejected operation can have side effects.
                     // Do not remove the saved original on an ambiguous failure.
                     if tune::firmware_owned(t, &e) { fw_owned = true; }
+                    else if tune::irq_held(&f, &e) {
+                        if fresh { unchanged.insert(f.clone()); }
+                        held.push(f);
+                    }
                     else if tune::best_effort(t) { refused += 1; } else {
                         if !tune::scoped_storage(t) && !tune::is_hotplug(t.key) && t.key != "sched.ext" {
                             write_errors += 1;
@@ -984,6 +990,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             if let Some(g) = st.game.as_mut() { for f in &unchanged { g.fresh.remove(f); } }
             for f in &unchanged { recorded.remove(f); }
         }
+        if !held.is_empty() { tune::remember_held_irqs(&held); }
         // Nothing was changed after all: no restore will ever start irqbalance again.
         if irq_paused && !st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) {
             irq_note = Some(match tune::irqbalance_resume() {
@@ -1009,6 +1016,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         }
         let mut r = json!({"key": t.key, "value": v, "written": written, "before": before});
         if refused > 0 { r["refused"] = json!(refused); }
+        if !held.is_empty() { r["kept_by_kernel"] = json!(held.len()); }
         if let Some(n) = powerd_note { r["note"] = json!(n); }
         if let Some(n) = irq_note { r["note"] = json!(match r["note"].as_str() { Some(p) => format!("{p}; {n}"), None => n }); }
         if errs.is_empty() {

@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize: interrupts on the CCD you choose, and every NVMe drive by itself
+- **The CCD choice for interrupts shows what it did.** It moved the interrupts that can be moved, but the row kept reading "mixed", stayed in the
+  waiting list and reported refused targets: it counted in those the kernel places itself, above all the queues of NVMe drives. These are left out
+  now. The panel says how many can be moved and how many the kernel keeps. On kernels that do not mark them they are learned from the first refusal.
+- **One row per NVMe drive** under "Mixed · one by one": interrupts, PCIe link sleep and the temperature alarm. Link sleep has a row for the network
+  adapters too, and these rows can also switch it off for that device alone. The panel names the drive behind "NVMe 1".
+- Moving an NVMe drive's interrupts changes little: only its control interrupt can be moved, the queues follow the core that asked for the data.
+
 ### Optimize and Autotune: more kernel settings
 - **EPP has steps in between:** 64, 96 and 160 where the driver takes numbers (amd-pstate since 7.1, intel_pstate with HWP EPP). On CPUs with two
   CCDs the calibration now measures EPP, and Autotune can use the result. This needs a new calibration.

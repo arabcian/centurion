@@ -175,6 +175,12 @@ inline constexpr Entry ENTRIES[] = {
      "ccd cache önbellek"},
     {"irq.affinity", 1, "sch.place", QT_TRANSLATE_NOOP("Knobs", "Cores for device interrupts"), QT_TRANSLATE_NOOP("Knobs", "Keeps device interrupts off the game's cores"),
      "irq ccd x3d game oyun jitter irqbalance"},
+    {"irq.nvme", 2, "sch.place", QT_TRANSLATE_NOOP("Knobs", "Cores for NVMe interrupts"), QT_TRANSLATE_NOOP("Knobs", "Only a little can be moved: the disk queues follow the program that reads"),
+     "irq ccd nvme ssd disk jitter irqbalance"},
+    {"irq.network", 2, "sch.place", QT_TRANSLATE_NOOP("Knobs", "Cores for network interrupts"), QT_TRANSLATE_NOOP("Knobs", "Keeps Wi-Fi and Ethernet interrupts off the game's cores"),
+     "irq ccd wifi ethernet kablosuz ping jitter irqbalance"},
+    {"irq.nvidia", 2, "sch.place", QT_TRANSLATE_NOOP("Knobs", "Cores for NVIDIA interrupts"), QT_TRANSLATE_NOOP("Knobs", "Where the graphics card reports finished work"),
+     "irq ccd gpu ekran kartı jitter irqbalance"},
     {"kernel.watchdog", 1, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Lock-up detector"), QT_TRANSLATE_NOOP("Knobs", "Reports a hung CPU; off saves a small timer per core"),
      "freeze donma jitter"},
     {"kernel.nmi_watchdog", 1, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Hard lock-up detector"), QT_TRANSLATE_NOOP("Knobs", "The same for total lock-ups; uses one performance counter"),
@@ -231,6 +237,10 @@ inline constexpr Entry ENTRIES[] = {
      "battery pil idle boşta latency gecikme"},
     {"pci.aspm_links", 2, "dev.pcie", QT_TRANSLATE_NOOP("Knobs", "PCIe link sleep, each link"), QT_TRANSLATE_NOOP("Knobs", "Also for links a driver switched off; test your devices after"),
      "battery pil idle boşta"},
+    {"pci.aspm_network", 2, "dev.pcie", QT_TRANSLATE_NOOP("Knobs", "PCIe link sleep, network adapters"), QT_TRANSLATE_NOOP("Knobs", "Switch it off if the connection drops or the ping jumps while idle"),
+     "wifi ethernet kablosuz ping battery pil idle boşta"},
+    {"nvme.temp_warn_c", 2, "dev.pcie", QT_TRANSLATE_NOOP("Knobs", "NVMe temperature alarm"), QT_TRANSLATE_NOOP("Knobs", "Only moves the warning, not the drive's own protection (°C)"),
+     "nvme ssd disk heat ısı sıcaklık"},
     {"pci.latency_timer", 2, "dev.pcie", QT_TRANSLATE_NOOP("Knobs", "PCI latency timers"), QT_TRANSLATE_NOOP("Knobs", "A legacy register; no effect is known on PCIe devices"),
      "legacy eski"},
     {"snd.hda_power_save", 1, "dev.av", QT_TRANSLATE_NOOP("Knobs", "Sound chip sleep"), QT_TRANSLATE_NOOP("Knobs", "Seconds until it sleeps; 0 avoids pops and late sound"),
@@ -283,17 +293,24 @@ inline constexpr Section SECTIONS[] = {
     {"", QT_TRANSLATE_NOOP("Knobs", "Fine tuning")},
 };
 
-/// The entry a per-drive setting shares with the general one: blk.nvme1.scheduler → blk.scheduler,
+/// The entry a per-drive setting shares with the one for all drives: blk.nvme1.scheduler → blk.scheduler,
 /// pm.nvme1_latency_us → pm.nvme_latency_us. `device` is what the title needs to stay distinct.
 inline QString baseKey(const QString &key, QString *device = nullptr) {
-    const bool queue = key.startsWith(QLatin1String("blk.nvme")), sleep = key.startsWith(QLatin1String("pm.nvme"));
-    if (!queue && !sleep) return key;
-    const qsizetype at = queue ? 4 : 3;
-    qsizetype end = at + 4;
-    while (end < key.size() && key.at(end).isDigit()) ++end;
-    if (end == at + 4 || end >= key.size()) return key;
-    if (device) *device = key.mid(at, end - at);
-    return queue ? QStringLiteral("blk.") + key.mid(end + 1) : QStringLiteral("pm.nvme") + key.mid(end);
+    if (!key.contains(QLatin1String("nvme"))) return key;
+    static const struct { const char *drive, *all; } FORMS[] = {
+        {"blk.nvme%.", "blk."}, {"pm.nvme%_", "pm.nvme_"}, {"irq.nvme%", "irq.nvme"}, {"pci.aspm_nvme%", "pci.aspm_links"}, {"nvme%.", "nvme."}};
+    for (const auto &f : FORMS) {
+        const QString form = QString::fromLatin1(f.drive);
+        const qsizetype at = form.indexOf(QLatin1Char('%'));
+        if (!key.startsWith(form.left(at))) continue;
+        qsizetype end = at;
+        while (end < key.size() && key.at(end).isDigit()) ++end;
+        const QString after = form.mid(at + 1);
+        if (end == at || !(after.isEmpty() ? end == key.size() : key.mid(end).startsWith(after))) continue;
+        if (device) *device = QStringLiteral("NVMe ") + key.mid(at, end - at);
+        return QLatin1String(f.all) + key.mid(end + after.size());
+    }
+    return key;
 }
 
 inline const Entry *find(const QString &key) {

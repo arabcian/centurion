@@ -18614,6 +18614,9 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>Approved with exclusions.</source><translation>Bazı değerler dışarıda bırakılarak onaylandı.</translation></message>
         <message><source>Approval failed.</source><translation>Onaylanamadı.</translation></message>
         <message><source>Show</source><translation>Göster</translation></message>
+        <message><source>%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.</source><translation>%2 kesmeden %1 tanesi taşınabilir. Kalan %3 kesmenin yerini çekirdek kendisi belirler; bu bir hata değildir.</translation></message>
+        <message><source>None of the %1 interrupts can be moved: the kernel places them itself.</source><translation>%1 kesmenin hiçbiri taşınamaz: yerlerini çekirdek kendisi belirler.</translation></message>
+        <message><source>They belong to the disk queues and answer on the core that asked for the data.</source><translation>Bunlar disk kuyruklarına aittir ve veriyi isteyen çekirdekte yanıt verir.</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -20829,8 +20832,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Bütün bağımsız çekirdek workqueue'larını (writeback, kripto ve çoğu dosya sistemi arka plan işi) bir CCD'nin CPU'larıyla sınırlar; oyunun çalıştığı CCD'den arka plan işini uzaklaştırır. Tipik kullanım: Game launch sekmesinin CPU yakınlığı 'cache'/V-Cache CCD'yi seçerken bunu 'frequency' (veya oyunun bulunmadığı CCD) yapın. Böylece dosya sistemi/kripto işi oyunun iş parçacıklarını fiziksel olarak ön alamaz, L2/L3'ünü paylaşamaz. Geri almak için 'all' seçin (çekirdek varsayılanı bütün CPU'lara yayar). Yalnızca 2+ CCD'de sunulur; tek CCD'de uzaklaştırılacak ayrı alan yoktur.</translation>
         </message>
         <message>
-            <source>Sets smp_affinity_list for every IRQ to one CCD's CPUs, so device interrupts (network, USB, most peripherals) fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Best-effort by design - multi-queue NVMe/network IRQs are often kernel-managed and refuse a manual affinity change (reported as 'refused', not a failure); single-CPU-only IRQs (per-CPU timers) are skipped since they say nothing about policy either way. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).</source>
-            <translation>Her IRQ için smp_affinity_list değerini bir CCD'nin CPU'larına ayarlar; böylece aygıt kesmeleri (ağ, USB, çoğu çevre birimi) oyunun kullanmadığı çekirdeklerde çalışır. Workqueue CPU'larıyla aynı mantık: oyun dışı CCD'yi seçin. Bilerek en iyi çaba esaslıdır: çok kuyruklu NVMe/ağ IRQ'ları çoğunlukla çekirdek kontrolündedir ve elle yakınlık değişimini reddeder ('refused' gösterilir, hata sayılmaz). CPU başına sabit kesmeler (CPU zamanlayıcıları) politika açısından anlam taşımadığı için atlanır. 'all' çekirdeğin varsayılan dağılımını geri yükler. Çalışan irqbalance hizmeti ayarı saniyeler içinde bozacağı için bir CCD seçildiğinde durdurulur; geri yüklemede veya 'all' seçildiğinde yeniden başlatılır (yalnızca Centurion durdurduysa).</translation>
+            <source>Chooses the CPUs that handle device interrupts (network, USB, sound, GPU and most others), so they fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Interrupts the kernel places itself are left out: above all the disk queues of NVMe drives, which always answer on the core that asked for the data. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).</source>
+            <translation>Aygıt kesmelerini (ağ, USB, ses, ekran kartı ve diğerlerinin çoğu) hangi CPU'ların karşılayacağını seçer; böylece kesmeler oyunun kullanmadığı çekirdeklere gider. Yukarıdaki workqueue CPU'larıyla aynı mantık: oyunun çalışmadığı CCD'yi seçin. Yerini çekirdeğin kendisinin belirlediği kesmeler dışarıda bırakılır; bunların başında NVMe disk kuyrukları gelir, onlar her zaman veriyi isteyen çekirdekte yanıt verir. 'all' çekirdeğin varsayılan dağılımını geri getirir. Çalışan bir irqbalance hizmeti ayarı saniyeler içinde bozardı: bir CCD seçiliyken durdurulur, geri alındığında ya da 'all' seçildiğinde yeniden başlatılır (yalnız Centurion durdurduysa).</translation>
         </message>
         <message>
             <source>I/O scheduler for every whole disk (nvme*, sd*, mmcblk*, vd*) that supports the option. none = no reordering/merging, lowest per-request latency - right for a fast NVMe SSD doing mostly single-queue-depth reads, which is what game loading usually looks like; all the gaming presets here set this. mq-deadline = bounds worst-case latency while still merging/reordering some, a reasonable default for a spinning disk or mixed workloads. kyber = tries to hit explicit latency targets, tunable but more complex. bfq = fairness-focused, best when several processes compete hard for the same disk (e.g. downloading while playing) at some cost to raw throughput.</source>
@@ -21121,12 +21124,12 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Çalışan zram aygıtı için kullanılabilecek fiziksel RAM bütçesini bayt cinsinden sınırlar. 0 bellek sınırı yok demektir. Bu değer zram sanal disk boyutu değildir; etkin swap aygıtının sıkıştırma algoritmasını değiştirmez. Çok düşük bir sınır bellek baskısında swap yazmalarının başarısız olmasına yol açabilir.</translation>
         </message>
         <message>
-            <source>Only interrupts associated with NVMe PCI controllers. Place on the non-game CCD; managed MSI-X interrupts can reject changes. irqbalance must not fight a pinned value.</source>
-            <translation>Yalnızca NVMe PCI denetleyicilerine bağlı MSI/MSI-X kesmelerinin CPU yakınlığını ayarlar. Oyun dışı CCD tercih edilebilir. Çekirdeğin yönettiği bazı MSI-X kesmeleri bu değişikliği reddedebilir. irqbalance yeniden yazmayı önlemek için durdurulur ve geri alma işleminde durumu denetlenir.</translation>
+            <source>Which CPUs handle the interrupts of all NVMe drives, as far as they can be moved. The kernel places the interrupts of the disk queues itself: each one answers on the core that asked for the data, so disk work of one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small.</source>
+            <translation>Tüm NVMe disklerin kesmelerini, taşınabildikleri kadarıyla, hangi CPU'ların karşılayacağını seçer. Disk kuyruklarının kesmelerini çekirdek kendisi yerleştirir: her biri veriyi isteyen çekirdekte yanıt verir, bu yüzden bir CCD'nin disk işi diğerini rahatsız etmez. Taşınabilen, çoğunlukla disk başına tek bir denetim kesmesidir ve etkisi küçüktür.</translation>
         </message>
         <message>
-            <source>Only interrupts of physical PCI network controllers. Best effort; apply separately from the global IRQ setting.</source>
-            <translation>Yalnızca fiziksel PCI ağ denetleyicilerine ait kesmelerin CPU yakınlığını değiştirir. Global IRQ ayarından bağımsız olarak uygulanır. Çok kuyruklu aygıtlar veya çekirdeğin yönettiği IRQ hatları değişikliği reddedebilir; sonuçları oyun gecikmesi ve ağ performansıyla ölçün.</translation>
+            <source>Which CPUs handle the interrupts of the network adapters (Wi-Fi and Ethernet on PCI Express). Useful for online games: point it at the CCD the game does not use.</source>
+            <translation>Ağ bağdaştırıcılarının (PCI Express üzerindeki Wi-Fi ve Ethernet) kesmelerini hangi CPU'ların karşılayacağını seçer. Çevrim içi oyunlarda işe yarar: oyunun kullanmadığı CCD'yi seçin.</translation>
         </message>
         <message>
             <source>Only NVIDIA display-controller MSI interrupts, not all PCI devices in the GPU tree. May be kernel-managed; do not change for a GPU experiencing Xid errors.</source>
@@ -21200,6 +21203,10 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>1 = every wait for RCU takes the normal, quieter path, even where the kernel asks for the fast one: fewer interruptions, but module loading, network and cgroup changes can take noticeably longer. 0 = kernel default. Wins over the row above.</source>
             <translation>1 = çekirdek hızlı yolu istese bile her RCU beklemesi normal, daha sessiz yolu kullanır: daha az kesinti olur, ancak modül yükleme, ağ ve cgroup değişiklikleri belirgin biçimde uzayabilir. 0 = çekirdek varsayılanı. Üstteki satıra göre önceliklidir.</translation>
         </message>
+        <message><source>Which CPUs handle this drive's interrupts, as far as they can be moved. The kernel places the interrupts of the drive's queues itself: each one answers on the core that asked for the data, so a drive used from one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small. A drive keeps its number until another one is added or removed (order of the serial numbers).</source><translation>Bu diskin kesmelerini, taşınabildikleri kadarıyla, hangi CPU'ların karşılayacağını seçer. Diskin kuyruk kesmelerini çekirdek kendisi yerleştirir: her biri veriyi isteyen çekirdekte yanıt verir, bu yüzden bir CCD'den kullanılan disk diğerini rahatsız etmez. Taşınabilen, çoğunlukla disk başına tek bir denetim kesmesidir ve etkisi küçüktür. Disk, başka bir disk takılıp çıkarılana kadar numarasını korur (seri numarası sırası).</translation></message>
+        <message><source>Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, bu diskin PCIe bağlantısının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Takılan, kopan ya da bağlantı hatası veren bir disk için off seçin; diğerleri uyumaya devam edebilir. 'performance' ilkesinde hiçbir bağlantı uyumaz. Disk, başka bir disk takılıp çıkarılana kadar numarasını korur (seri numarası sırası).</translation></message>
+        <message><source>Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, Wi-Fi ve Ethernet bağdaştırıcılarının PCIe bağlantılarının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Bağlantı kopuyorsa ya da boşta ping sıçrıyorsa off seçin. 'performance' ilkesinde hiçbir bağlantı uyumaz. Wi-Fi/Bluetooth güç yönetimi kilidi bu ayarın önüne geçer.</translation></message>
+        <message><source>Temperature at which this drive reports a warning to the system (hwmon temp1_max); drives often leave the factory with different limits. It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.</source><translation>Bu diskin sisteme uyarı bildirdiği sıcaklık (hwmon temp1_max); diskler fabrikadan çoğu zaman farklı sınırlarla çıkar. Yalnızca alarmı değiştirir: diskin kendi ısıl kısma ve kapanma sınırları değişmez. Diskler değeri tam kelvine yuvarlar ve güç kesilince unutur.</translation></message>
     </context>
     <context>
         <name>OptimizationLabels</name>
@@ -22651,6 +22658,13 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>RCU normal grace periods only</source>
             <translation>RCU yalnızca normal bekleme süreleri</translation>
         </message>
+        <message><source>NVMe 1 · IRQ CPU affinity</source><translation>NVMe 1 · IRQ CPU yakınlığı</translation></message>
+        <message><source>NVMe 1 · PCIe ASPM</source><translation>NVMe 1 · PCIe ASPM</translation></message>
+        <message><source>NVMe 1 · Temperature warning (°C)</source><translation>NVMe 1 · Sıcaklık uyarısı (°C)</translation></message>
+        <message><source>NVMe 2 · IRQ CPU affinity</source><translation>NVMe 2 · IRQ CPU yakınlığı</translation></message>
+        <message><source>NVMe 2 · PCIe ASPM</source><translation>NVMe 2 · PCIe ASPM</translation></message>
+        <message><source>NVMe 2 · Temperature warning (°C)</source><translation>NVMe 2 · Sıcaklık uyarısı (°C)</translation></message>
+        <message><source>Network · PCIe ASPM</source><translation>Ağ · PCIe ASPM</translation></message>
     </context>
     <context>
         <name>OptimizationGroups</name>
@@ -22952,6 +22966,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>160 (between balance_performance and balance_power)</source>
             <translation>160 (dengeli performans ile dengeli güç arası)</translation>
         </message>
+        <message><source>all CPUs (stock)</source><translation>tüm CPU'lar (stok)</translation></message>
+        <message><source>all CPUs</source><translation>tüm CPU'lar</translation></message>
     </context>
     <context>
         <name>privileged</name>
@@ -53172,6 +53188,16 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Some kernel jobs finish sooner, at a power cost</source><translation>Bazı kernel işleri erken biter, güç harcar</translation></message>
         <message><source>Quiet RCU waits only</source><translation>Yalnızca sessiz RCU beklemesi</translation></message>
         <message><source>Fewer interruptions, slower kernel changes</source><translation>Daha az kesinti, daha yavaş kernel işlemleri</translation></message>
+        <message><source>Cores for NVMe interrupts</source><translation>NVMe kesmeleri nerede</translation></message>
+        <message><source>Only a little can be moved: the disk queues follow the program that reads</source><translation>Çok azı taşınabilir: disk kuyrukları okuyan programı izler</translation></message>
+        <message><source>Cores for network interrupts</source><translation>Ağ kesmeleri nerede</translation></message>
+        <message><source>Keeps Wi-Fi and Ethernet interrupts off the game's cores</source><translation>Wi-Fi ve Ethernet kesmelerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>Cores for NVIDIA interrupts</source><translation>NVIDIA kesmeleri nerede</translation></message>
+        <message><source>Where the graphics card reports finished work</source><translation>Ekran kartının biten işi bildirdiği çekirdekler</translation></message>
+        <message><source>PCIe link sleep, network adapters</source><translation>PCIe uykusu, ağ bağdaştırıcıları</translation></message>
+        <message><source>Switch it off if the connection drops or the ping jumps while idle</source><translation>Bağlantı kopuyor ya da boşta ping sıçrıyorsa kapatın</translation></message>
+        <message><source>NVMe temperature alarm</source><translation>NVMe sıcaklık alarmı</translation></message>
+        <message><source>Only moves the warning, not the drive's own protection (°C)</source><translation>Yalnız uyarıyı değiştirir, diskin kendi korumasını değil (°C)</translation></message>
     </context>
     <context>
         <name>EffectWords</name>
@@ -53788,6 +53814,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Store without them</source><translation>Onlar olmadan kaydet</translation></message>
         <message><source>Last optimization issues…</source><translation>Son ayar sorunları…</translation></message>
         <message><source>Settings changed. Review them before applying.</source><translation>Ayarlar değişti. Uygulamadan önce gözden geçir.</translation></message>
+        <message><source>Drive</source><translation>Disk</translation></message>
+        <message><source>Device</source><translation>Aygıt</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>

@@ -168,7 +168,9 @@ static void catalogue() {
         CHECK(section(QString::fromLatin1(e.key)) < int(std::size(SECTIONS)) - 1);
     }
     CHECK(baseKey("blk.nvme1.scheduler") == "blk.scheduler" && baseKey("pm.nvme2_latency_us") == "pm.nvme_latency_us" && baseKey("pm.nvme_latency_us") == "pm.nvme_latency_us");
-    CHECK(title("blk.nvme1.scheduler") == "Disk queue order · nvme1" && title("no.such").isEmpty());
+    CHECK(baseKey("irq.nvme2") == "irq.nvme" && baseKey("irq.nvme") == "irq.nvme" && baseKey("pci.aspm_nvme1") == "pci.aspm_links" && baseKey("nvme2.temp_warn_c") == "nvme.temp_warn_c");
+    CHECK(baseKey("pci.aspm_network") == "pci.aspm_network" && baseKey("irq.nvme1x") == "irq.nvme1x" && find("irq.nvme1") && section("nvme1.temp_warn_c") == section("nvme.temp_warn_c"));
+    CHECK(title("blk.nvme1.scheduler") == "Disk queue order · NVMe 1" && title("no.such").isEmpty());
     const auto found = [&keys](const char *query) {
         QStringList out;
         for (const QString &k : std::as_const(keys))

@@ -270,6 +270,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırl
 | `wq.affinity_scope` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `wq.cpumask` | hayır | — | yalnız kural | topology (structural) |
 | `irq.affinity` | hayır | — | yalnız kural | topology (structural) |
+| `irq.nvme1`, `irq.nvme2` | hayır | — | — | `irq.nvme` seçiliyse atlanır; yalnız taşınabilen kesmeler yazılır |
 | `sched.llc_epoch_period` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_epoch_affinity_timeout` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.numa_scan_size_mb` | hayır | — | — | single NUMA node: no effect |
@@ -359,6 +360,8 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırl
 |---|---|---|---|---|
 | `pci.aspm` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `pci.aspm_links` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
+| `pci.aspm_nvme1`, `pci.aspm_nvme2`, `pci.aspm_network` | hayır | — | — | `pci.aspm_links` seçiliyse atlanır; `off` bağlantının uykusunu kapatır |
+| `nvme1.temp_warn_c`, `nvme2.temp_warn_c` | hayır | — | — | `nvme.temp_warn_c` seçiliyse atlanır |
 | `pm.mem_sleep` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `pm.ec_no_wakeup` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `pm.freeze_filesystems` | hayır | — | — | grup kalibrasyon kapsamı dışında |

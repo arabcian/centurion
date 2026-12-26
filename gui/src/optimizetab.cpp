@@ -1663,11 +1663,12 @@ void OptimizeTab::refreshDebugfs() {
         [this](const privileged::Result &) { debugfsRefreshing_=false; needFull_=true; refresh(); },15000);
 }
 
-/// Rows whose value is a CCD role (tune.rs maps the same three in validate).
+/// Rows whose value is a CCD role (tune.rs maps the same ones in validate).
 /// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
 /// must not be rewritten to "ccdN".
 bool OptimizeTab::ccdRole(const QString &key) {
-    return key == QLatin1String("wq.cpumask") || key == QLatin1String("irq.affinity") || key == QLatin1String("cpu.ccd_park");
+    return key == QLatin1String("wq.cpumask") || key == QLatin1String("cpu.ccd_park") || key.startsWith(QLatin1String("irq."))
+        || key == QLatin1String("net.rps_cpus") || key == QLatin1String("net.xps_cpus");
 }
 
 static QString jsonText(const QJsonValue &v) { return v.isDouble() ? QString::number(v.toVariant().toLongLong()) : v.toVariant().toString(); }
@@ -2449,6 +2450,12 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     if (r.available && o.value("zone_reclaim_off").toBool()) {
         if (r.cur) r.cur->setText(tr("%1 (inactive)").arg(r.current));
         liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
+    }
+    if (const auto irqs = o.value("irqs").toObject(); irqs.value("kept").toInt() > 0) {
+        const int kept = irqs.value("kept").toInt(), movable = irqs.value("movable").toInt();
+        liveTip += QLatin1Char('\n') + (movable ? tr("%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.").arg(movable).arg(movable + kept).arg(kept)
+                                                : tr("None of the %1 interrupts can be moved: the kernel places them itself.").arg(kept));
+        if (r.key.startsWith(QLatin1String("irq.nvme"))) liveTip += QLatin1Char(' ') + tr("They belong to the disk queues and answer on the core that asked for the data.");
     }
     if (r.available && o.value("pressure_denom").isDouble() && !r.current.isEmpty())
         liveTip += QLatin1Char('\n') + tr("VFS cache pressure ratio %1 / %2").arg(r.current).arg(o.value("pressure_denom").toInteger());

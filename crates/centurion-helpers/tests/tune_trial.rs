@@ -244,3 +244,66 @@ fn a_preset_is_approved_in_spite_of_refused_values() {
         assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("10", "3"));
     });
 }
+
+/// Two CCDs (CPUs 0-1 and 2-3) and two NVMe drives. Each drive has a control interrupt and two queues the kernel places
+/// itself; a Wi-Fi card has one interrupt.
+const IRQ_LAB: &str = r#"set -e
+cpu=/sys/devices/system/cpu
+for c in 0 1 2 3; do
+  l3=$cpu/cpu$c/cache/index3; mkdir -p $l3
+  echo 3 > $l3/level; echo 32768K > $l3/size; echo $((c / 2)) > $l3/id
+  if [ $c -lt 2 ]; then echo 0-1; else echo 2-3; fi > $l3/shared_cpu_list
+done
+for f in online present possible; do echo 0-3 > $cpu/$f; done
+irq() { mkdir -p /run/lab/irq/$1/$3; echo 0-3 > /run/lab/irq/$1/smp_affinity_list; chmod $2 /run/lab/irq/$1/smp_affinity_list; }
+device() { mkdir -p /sys/devices/pci0000:00/$1/msi_irqs /sys/bus/pci/devices; echo $2 > /sys/devices/pci0000:00/$1/class; ln -s /sys/devices/pci0000:00/$1 /sys/bus/pci/devices/$1; }
+for d in 0 1; do
+  pci=0000:0$((d + 1)):00.0; device $pci 0x010802
+  mkdir -p /sys/class/nvme/nvme$d /sys/block/nvme${d}n1/device
+  ln -s /sys/devices/pci0000:00/$pci /sys/class/nvme/nvme$d/device
+  echo SERIAL$d | tee /sys/class/nvme/nvme$d/serial > /sys/block/nvme${d}n1/device/serial
+  for q in 0 1 2; do
+    if [ $q = 0 ]; then mode=644; else mode=444; fi
+    irq $((40 + d * 10 + q)) $mode nvme${d}q$q
+    touch /sys/devices/pci0000:00/$pci/msi_irqs/$((40 + d * 10 + q))
+  done
+done
+device 0000:03:00.0 0x028000
+irq 60 644 mt7925e
+touch /sys/devices/pci0000:00/0000:03:00.0/msi_irqs/60
+mount --bind /run/lab/irq /proc/irq
+"#;
+
+#[test]
+fn interrupts_go_to_the_chosen_ccd_whole_or_drive_by_drive() {
+    isolated("interrupts_go_to_the_chosen_ccd_whole_or_drive_by_drive", || {
+        assert!(Command::new("sh").args(["-c", IRQ_LAB]).status().unwrap().success());
+        let irqs = || [40, 41, 42, 50, 51, 52, 60].map(|n| value(&format!("/proc/irq/{n}/smp_affinity_list")));
+        let row = |key: &str| {
+            let all = helper(json!({"op": "describe"}));
+            all["tunables"].as_array().unwrap().iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("{key}")).clone()
+        };
+        let apply = |values: Value| {
+            let reply = helper(json!({"op": "apply", "values": values}));
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert!(reply["results"].as_array().unwrap().iter().all(|r| r.get("refused").is_none()), "{reply}");
+        };
+        // All of them: what can be moved moves, and the row says so although the disk queues stay.
+        apply(json!({"irq.affinity": "ccd1"}));
+        assert_eq!(irqs(), ["2-3", "0-3", "0-3", "2-3", "0-3", "0-3", "2-3"]);
+        let all = row("irq.affinity");
+        assert_eq!((&all["current"], &all["irqs"]), (&json!("ccd1"), &json!({"movable": 3, "kept": 4})), "{all}");
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!(irqs(), ["0-3"; 7]);
+        // One drive: the rows above it read "mixed", its own and the other drive's their value.
+        apply(json!({"irq.affinity": "mixed", "irq.nvme": "mixed", "irq.nvme2": "ccd0"}));
+        assert_eq!(irqs(), ["0-3", "0-3", "0-3", "0-1", "0-3", "0-3", "0-3"]);
+        assert_eq!(["irq.affinity", "irq.nvme", "irq.nvme1", "irq.nvme2", "irq.network"].map(|k| row(k)["current"].clone()), ["mixed", "mixed", "all", "ccd0", "all"].map(|v| json!(v)));
+        assert_eq!(row("irq.nvme2")["irqs"], json!({"movable": 1, "kept": 2}));
+        // Both drives: the drives' own rows are covered in the same request.
+        apply(json!({"irq.nvme": "ccd1", "irq.nvme1": "ccd0"}));
+        assert_eq!(irqs(), ["2-3", "0-3", "0-3", "2-3", "0-3", "0-3", "0-3"]);
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!(irqs(), ["0-3"; 7]);
+    });
+}

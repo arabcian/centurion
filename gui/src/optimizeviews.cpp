@@ -417,7 +417,11 @@ void Page::about() {
     head(about_, picture(r->group), title(*r), r->key);
     QString help = r->help.isEmpty() ? brief(*r) : r->help;
     const bool cut = !longHelp_ && help.size() > HELP + 60;
-    if (cut) help = help.left(help.lastIndexOf(QLatin1Char(' '), HELP)) + QStringLiteral("… ");
+    if (cut) {
+        help = help.left(help.lastIndexOf(QLatin1Char(' '), HELP));
+        while (help.endsWith(QLatin1Char('.')) || help.endsWith(QLatin1Char(','))) help.chop(1);
+        help += QStringLiteral("… ");
+    }
     QLabel *helpText = words(about_, help.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) + (cut ? linked(QStringLiteral("more"), tr("More")) : QString()));
     helpText->setTextFormat(Qt::RichText);
     connect(helpText, &QLabel::linkActivated, this, [this] { longHelp_ = true; about(); });
@@ -473,7 +477,10 @@ void Page::about() {
     }
 
     caption(about_, tr("Where the value comes from"));
-    if (!r->available) words(about_, tr("Not present on this kernel or hardware."));
+    if (!r->available && !r->last.value("irqs").toObject().value("kept").toInt()) words(about_, tr("Not present on this kernel or hardware."));
+    // A numbered drive: which one that is. The label ends with its model and its name.
+    if (const QString base = r->last.value("base_label").toString(), name = r->last.value("label").toString(); !base.isEmpty() && name.startsWith(base + QStringLiteral(" · ")))
+        fact(about_, r->key.contains(QLatin1String("nvme")) ? tr("Drive") : tr("Device"), name.mid(base.size() + 3));
     if (!stock.isEmpty()) fact(about_, tr("Stock"), shown(*r, stock));
     if (!r->current.isEmpty()) fact(about_, tr("Now"), shown(*r, r->current));
     else if (r->debugfs && r->available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }

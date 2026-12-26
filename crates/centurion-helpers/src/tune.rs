@@ -161,6 +161,8 @@ pub enum Target {
     ZramMemLimit(usize),
     /// IRQ affinities for a class of PCI devices (GPU, NVMe, network).
     DeviceIrq(&'static str),
+    /// IRQ affinities of one NVMe drive (slot as in NvmeQueue).
+    NvmeIrq(usize),
     /// Network queue mask for one physical NIC class; masks expressed as CCD roles.
     NetQueueMask(&'static str),
     /// Same queue attribute on every whole disk (nvme, sd, mmcblk, vd).
@@ -183,6 +185,10 @@ pub enum Target {
     WifiPowerSave,
     /// Per-link PCIe ASPM overrides: link/l1_aspm (+ l1_1_aspm, l1_2_aspm) of every PCI function.
     PciAspm,
+    /// The same files of one NVMe drive's link (slot as in NvmeQueue); can also be switched off.
+    PciAspmNvme(usize),
+    /// The same files of the network adapters' links.
+    PciAspmNetwork,
     /// cur_state of one PCIe_Port_Link_Speed_<port> cooling device (kernel 6.13+ bandwidth
     /// controller): the Nth port, sorted by address, whose downstream function is an NVMe
     /// drive or a network adapter. 0 = no cap, each step lowers the highest link speed by one generation.
@@ -204,6 +210,8 @@ pub enum Target {
     Column(&'static str, usize),
     /// temp1_max (warning threshold) of every NVMe controller's hwmon, in °C.
     NvmeTempWarn,
+    /// The same file of one drive (slot as in NvmeQueue).
+    NvmeTempWarnOf(usize),
     /// Same attribute on every RX or TX queue of every physical NIC.
     NetQueueAttr(&'static str),
     /// Same attribute on every SCSI/ATA host (SATA link power management).
@@ -285,7 +293,11 @@ pub const KNOB_GAP: std::time::Duration = std::time::Duration::from_millis(2);
 /// The per-CCD / P/E-core governor, EPP and boost rows are not here: they refine the global row
 /// on purpose (applied after it; built-in presets and autotune rely on that).
 pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
-    ("irq.affinity", None, &["irq.nvme", "irq.network", "irq.nvidia"]),
+    // irq.nvme covers its drives as well: a row under two global rows stands in the list of both.
+    ("irq.affinity", None, &["irq.nvme", "irq.nvme1", "irq.nvme2", "irq.network", "irq.nvidia"]),
+    ("irq.nvme", None, &["irq.nvme1", "irq.nvme2"]),
+    ("pci.aspm_links", None, &["pci.aspm_nvme1", "pci.aspm_nvme2", "pci.aspm_network"]),
+    ("nvme.temp_warn_c", None, &["nvme1.temp_warn_c", "nvme2.temp_warn_c"]),
     ("blk.iostats", None, &["blk.nvme1.iostats", "blk.nvme2.iostats"]),
     ("blk.max_sectors_kb", None, &["blk.nvme1.max_sectors_kb", "blk.nvme2.max_sectors_kb"]),
     ("blk.nomerges", None, &["blk.nvme1.nomerges", "blk.nvme2.nomerges"]),
@@ -338,7 +350,9 @@ pub fn shadowed(values: &Map<String, Value>) -> Vec<(&'static str, &'static str)
     for &(global, when, keys) in SHADOWS {
         let Some(v) = values.get(global).filter(|v| !is_summary(v)) else { continue };
         if when.is_some_and(|w| v.as_str() != Some(w)) { continue; }
-        out.extend(keys.iter().filter(|k| values.contains_key(**k)).map(|&k| (k, global)));
+        for &k in keys {
+            if values.contains_key(k) && !out.iter().any(|(x, _)| *x == k) { out.push((k, global)); }
+        }
     }
     out
 }
@@ -1118,13 +1132,19 @@ pub const TUNABLES: &[Tunable] = &[
       "Confines every unbound kernel workqueue (writeback, crypto, most filesystem background work) to the CPUs of one CCD, keeping that background work off whichever CCD the game runs on. Typical use: set this to 'frequency' (or whichever CCD is NOT hosting the game) while the Game launch tab's affinity points the game at 'cache'/the V-Cache CCD - filesystem/crypto work then physically cannot preempt or share L2/L3 with the game's threads. Pick 'all' to undo (kernel default spreads across every CPU). Only offered with 2+ CCDs; a single-CCD chip has nothing to confine work away from.",
       Kind::Choice, Options::Special, Target::WqCpumask),
     t("irq.affinity", "Scheduler", "IRQ affinity",
-      "Sets smp_affinity_list for every IRQ to one CCD's CPUs, so device interrupts (network, USB, most peripherals) fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Best-effort by design - multi-queue NVMe/network IRQs are often kernel-managed and refuse a manual affinity change (reported as 'refused', not a failure); single-CPU-only IRQs (per-CPU timers) are skipped since they say nothing about policy either way. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).",
+      "Chooses the CPUs that handle device interrupts (network, USB, sound, GPU and most others), so they fire on cores the game is not using. Same pairing idea as workqueue CPUs above: point this at the non-gaming CCD. Interrupts the kernel places itself are left out: above all the disk queues of NVMe drives, which always answer on the core that asked for the data. 'all' restores the kernel's default spread. A running irqbalance daemon would undo the setting within seconds: it is stopped while a CCD is set and started again on restore or 'all' (only if Centurion stopped it).",
       Kind::Choice, Options::Special, Target::Irq),
     t("irq.nvme", "Scheduler", "NVMe IRQ CPU affinity",
-      "Only interrupts associated with NVMe PCI controllers. Place on the non-game CCD; managed MSI-X interrupts can reject changes. irqbalance must not fight a pinned value.",
+      "Which CPUs handle the interrupts of all NVMe drives, as far as they can be moved. The kernel places the interrupts of the disk queues itself: each one answers on the core that asked for the data, so disk work of one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small.",
       Kind::Choice, Options::Special, Target::DeviceIrq("nvme")),
+    t("irq.nvme1", "Scheduler", "NVMe 1 · IRQ CPU affinity",
+      "Which CPUs handle this drive's interrupts, as far as they can be moved. The kernel places the interrupts of the drive's queues itself: each one answers on the core that asked for the data, so a drive used from one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small. A drive keeps its number until another one is added or removed (order of the serial numbers).",
+      Kind::Choice, Options::Special, Target::NvmeIrq(0)),
+    t("irq.nvme2", "Scheduler", "NVMe 2 · IRQ CPU affinity",
+      "Which CPUs handle this drive's interrupts, as far as they can be moved. The kernel places the interrupts of the drive's queues itself: each one answers on the core that asked for the data, so a drive used from one CCD does not disturb the other. What can be moved is usually one control interrupt per drive, and the effect is small. A drive keeps its number until another one is added or removed (order of the serial numbers).",
+      Kind::Choice, Options::Special, Target::NvmeIrq(1)),
     t("irq.network", "Scheduler", "Network IRQ CPU affinity",
-      "Only interrupts of physical PCI network controllers. Best effort; apply separately from the global IRQ setting.",
+      "Which CPUs handle the interrupts of the network adapters (Wi-Fi and Ethernet on PCI Express). Useful for online games: point it at the CCD the game does not use.",
       Kind::Choice, Options::Special, Target::DeviceIrq("network")),
     warn(t("irq.nvidia", "Scheduler", "NVIDIA GPU IRQ CPU affinity",
       "Only NVIDIA display-controller MSI interrupts, not all PCI devices in the GPU tree. May be kernel-managed; do not change for a GPU experiencing Xid errors.",
@@ -1305,6 +1325,15 @@ pub const TUNABLES: &[Tunable] = &[
     warn(t("pci.aspm_links", "Devices", "PCIe ASPM per link",
       "Overrides ASPM on each PCIe link where a driver or the firmware turned it off - the global policy above cannot re-enable those. l1 = allow L1 on every link; l1ss = also L1.1/L1.2 substates, the ones that matter for idle power (a Wi-Fi card or NVMe drive stuck without L1.2 can cost ~0.5-1 W at idle). Some devices disable ASPM on purpose because it breaks them (MediaTek Wi-Fi drops the connection on some firmware, older NVMe controllers stall): try it, and restore originals if a device misbehaves. Links that refuse are skipped.",
       Kind::Choice, Options::Fixed(&["l1", "l1ss"]), Target::PciAspm)),
+    warn(t("pci.aspm_nvme1", "Devices", "NVMe 1 · PCIe ASPM",
+      "Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).",
+      Kind::Choice, Options::Special, Target::PciAspmNvme(0))),
+    warn(t("pci.aspm_nvme2", "Devices", "NVMe 2 · PCIe ASPM",
+      "Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).",
+      Kind::Choice, Options::Special, Target::PciAspmNvme(1))),
+    warn(t("pci.aspm_network", "Devices", "Network · PCIe ASPM",
+      "Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.",
+      Kind::Choice, Options::Special, Target::PciAspmNetwork)),
     warn(t("pci.link_cap1", "Devices", "PCIe link speed cap · device 1",
       "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
       int(0, 8), NO, Target::PcieLinkCap(0))),
@@ -1350,6 +1379,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("nvme.temp_warn_c", "Devices", "NVMe temperature warning (°C)",
       "Temperature at which every NVMe drive reports a warning to the system (hwmon temp1_max). It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.",
       int(40, 95), NO, Target::NvmeTempWarn),
+    t("nvme1.temp_warn_c", "Devices", "NVMe 1 · Temperature warning (°C)",
+      "Temperature at which this drive reports a warning to the system (hwmon temp1_max); drives often leave the factory with different limits. It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.",
+      int(40, 95), NO, Target::NvmeTempWarnOf(0)),
+    t("nvme2.temp_warn_c", "Devices", "NVMe 2 · Temperature warning (°C)",
+      "Temperature at which this drive reports a warning to the system (hwmon temp1_max); drives often leave the factory with different limits. It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.",
+      int(40, 95), NO, Target::NvmeTempWarnOf(1)),
     t("snd.hda_power_save", "Devices", "HDA power_save (s)",
       "Idle timeout (s) before the HDA audio codec may power down. 0 = never power it down: removes both the power-up pop some codecs make and the wake latency before the next sound plays. Worth 0 whenever audio glitches/pops are a complaint; a positive number is the idle delay in seconds.",
       int(0, 3600), NO, Target::File("/sys/module/snd_hda_intel/parameters/power_save")),
@@ -2379,6 +2414,69 @@ fn irq_files() -> Vec<PathBuf> {
         .collect()
 }
 
+/// IRQs the kernel refused to move since boot, each with its handlers' names (a number can be given to another device).
+const IRQ_HELD: &str = "/run/centurion/tune/irq-held.json";
+
+/// The handlers of an IRQ: /proc/irq/<n>/<name>/.
+fn irq_handlers(dir: &Path) -> String {
+    let mut names: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names.join(",")
+}
+
+/// Every handler is an I/O queue of an NVMe drive ("nvme0q5"; q0 is the control queue).
+fn nvme_queue_irq(handlers: &str) -> bool {
+    !handlers.is_empty() && handlers.split(',').all(|h| h.strip_prefix("nvme").and_then(|r| r.split_once('q'))
+        .is_some_and(|(c, q)| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()) && q.parse::<u32>().is_ok_and(|q| q > 0)))
+}
+
+/// The IRQs that can be moved, and how many the kernel places itself (managed queue interrupts, per-CPU ones). Those keep
+/// reading "all CPUs" or their own core whatever is written: counted in, a row could never show the value it was given.
+/// Recent kernels leave the write permission off their files. On older ones the disk queues go by name and the others
+/// by what they answered to the first write.
+fn movable_irqs(all: Vec<PathBuf>, held: &Value) -> (Vec<PathBuf>, usize) {
+    use std::os::unix::fs::PermissionsExt;
+    let n = all.len();
+    let free: Vec<PathBuf> = all.into_iter().filter(|p| {
+        if !std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o200 != 0) { return false; }
+        let Some(dir) = p.parent() else { return false };
+        let handlers = irq_handlers(dir);
+        !nvme_queue_irq(&handlers) && held[dir.file_name().and_then(|n| n.to_str()).unwrap_or("")].as_str() != Some(handlers.as_str())
+    }).collect();
+    let kept = n - free.len();
+    (free, kept)
+}
+
+/// movable_irqs of an IRQ row.
+fn irq_split(t: &Tunable) -> (Vec<PathBuf>, usize) {
+    if !has_domains() { return (vec![], 0); }
+    let all = match t.target {
+        Target::Irq => irq_files(),
+        Target::DeviceIrq(class) => device_irq_files(class),
+        Target::NvmeIrq(slot) => nvme_pci(slot).map(|d| msi_irq_files(&d)).unwrap_or_default(),
+        _ => vec![],
+    };
+    let held = crate::read_root_file(IRQ_HELD, 64 * 1024).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    movable_irqs(all, &held)
+}
+
+/// The answer to moving an IRQ that the kernel places itself: EPERM, before Linux 6.13 or so EIO.
+pub fn irq_held(file: &Path, err: &str) -> bool {
+    is_irq_file(file) && (err.contains("os error 1)") || err.contains("os error 5)"))
+}
+
+/// Leaves them out from now on (until the next boot).
+pub fn remember_held_irqs(files: &[PathBuf]) {
+    let mut held: Map<String, Value> = crate::read_root_file(IRQ_HELD, 64 * 1024)
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    for dir in files.iter().filter_map(|f| f.parent()) {
+        if let Some(n) = dir.file_name().and_then(|n| n.to_str()) { held.insert(n.to_owned(), json!(irq_handlers(dir))); }
+    }
+    let _ = crate::write_root_file(IRQ_HELD, Value::Object(held).to_string().as_bytes());
+}
+
 fn is_irq_file(p: &Path) -> bool {
     p.to_str().and_then(|s| s.strip_prefix("/proc/irq/")).and_then(|r| r.strip_suffix("/smp_affinity_list"))
         .is_some_and(|n| !n.is_empty() && n.len() < 8 && n.bytes().all(|b| b.is_ascii_digit()))
@@ -2477,8 +2575,11 @@ pub fn home(key: &str) -> &'static str {
     else { "" }
 }
 
+fn is_irq(t: &Tunable) -> bool { matches!(t.target, Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_)) }
+fn is_aspm(t: &Tunable) -> bool { matches!(t.target, Target::PciAspm | Target::PciAspmNvme(_) | Target::PciAspmNetwork) }
+
 pub fn best_effort(t: &Tunable) -> bool {
-    matches!(t.target, Target::Irq | Target::DeviceIrq(_) | Target::NetQueueMask(_) | Target::PciLatency | Target::PciAspm | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
+    is_irq(t) || is_aspm(t) || matches!(t.target, Target::NetQueueMask(_) | Target::PciLatency | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
 }
 
 // ── command-backed targets (Wi-Fi power save, sched_ext) ─────────────────
@@ -2848,7 +2949,8 @@ fn ahci_disk_files(attr: &str) -> Vec<PathBuf> {
 
 /// Row label for the GUI: the per-disk APM rows name their drive.
 pub fn row_label(t: &Tunable) -> String {
-    if let Target::NvmeQueue(_, slot) | Target::NvmeControllerLatency(slot) = t.target {
+    if let Target::NvmeQueue(_, slot) | Target::NvmeControllerLatency(slot) | Target::NvmeIrq(slot) | Target::PciAspmNvme(slot)
+        | Target::NvmeTempWarnOf(slot) = t.target {
         if let Some((_, path)) = nvme_namespaces().get(slot) {
             let model = read(&path.join("device/model"))
                 .or_else(|| path.file_name().and_then(|n| n.to_str())
@@ -2888,7 +2990,23 @@ pub fn soft_park_values(vals: &mut Map<String, Value>) -> Option<String> {
 
 // ── PCIe per-link ASPM ───────────────────────────────────────────────────
 
+/// What the links of a narrower ASPM row do: "off", "l1" or "l1ss", "mixed" when its devices differ.
+fn aspm_state(files: impl Iterator<Item = (PathBuf, Option<String>)>) -> Option<&'static str> {
+    let mut links: std::collections::BTreeMap<PathBuf, (bool, bool)> = std::collections::BTreeMap::new();
+    for (f, v) in files {
+        let on = v? == "1";
+        let link = links.entry(aspm_device(&f)?.to_owned()).or_default();
+        if f.ends_with("l1_aspm") { link.0 = on; } else { link.1 |= on; }
+    }
+    let mut states = links.values().map(|&(l1, deeper)| if deeper { "l1ss" } else if l1 { "l1" } else { "off" });
+    let first = states.next()?;
+    Some(if states.all(|s| s == first) { first } else { "mixed" })
+}
+
 const ASPM_FILES: &[&str] = &["l1_aspm", "l1_1_aspm", "l1_2_aspm"];
+
+/// <device>/link/<file> → <device>
+fn aspm_device(file: &Path) -> Option<&Path> { file.parent()?.parent() }
 
 fn pci_aspm_files() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
@@ -3029,6 +3147,20 @@ fn nvme_namespaces_at(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 fn nvme_namespaces() -> Vec<(String, PathBuf)> { nvme_namespaces_at(Path::new("/sys/block")) }
+/// The controller (/sys/class/nvme/nvmeN) behind a slot. By serial: with multipath the N of a namespace is that of its
+/// subsystem. None for a second namespace of a drive that already has a slot.
+fn nvme_controller_at(blocks: &Path, class: &Path, slot: usize) -> Option<PathBuf> {
+    let drives = nvme_namespaces_at(blocks);
+    let serial = |k: &str| k.rsplit_once(':').map_or(k.to_owned(), |x| x.0.to_owned());
+    let mine = serial(&drives.get(slot)?.0);
+    if drives[..slot].iter().any(|(k, _)| serial(k) == mine) { return None; }
+    numbered(class, "nvme").into_iter().map(|(_, c)| c).find(|c| read(&c.join("serial")).as_deref() == Some(mine.as_str()))
+}
+fn nvme_controller(slot: usize) -> Option<PathBuf> { nvme_controller_at(Path::new("/sys/block"), Path::new("/sys/class/nvme"), slot) }
+/// Its PCI function, as a real path under /sys/devices.
+fn nvme_pci(slot: usize) -> Option<PathBuf> {
+    std::fs::canonicalize(nvme_controller(slot)?.join("device")).ok().filter(|d| d.starts_with("/sys/devices"))
+}
 fn nvme_slot_path(slot: usize, subfile: &str) -> Vec<PathBuf> {
     nvme_namespaces().get(slot).map(|(_, d)| d.join(subfile)).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
@@ -3113,16 +3245,14 @@ fn device_irq_files(class: &str) -> Vec<PathBuf> {
             "nvidia" => cls.starts_with("0x03") && read(&d.join("vendor")).as_deref() == Some("0x10de"),
             _ => false,
         };
-        if !want { continue; }
-        for i in std::fs::read_dir(d.join("msi_irqs")).into_iter().flatten().flatten() {
-            let name = i.file_name().to_string_lossy().to_string();
-            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
-                let p = PathBuf::from(format!("/proc/irq/{name}/smp_affinity_list"));
-                if p.is_file() { out.push(p); }
-            }
-        }
+        if want { out.extend(msi_irq_files(&d)); }
     }
     out.sort(); out.dedup(); out
+}
+/// The MSI interrupts of one PCI function.
+fn msi_irq_files(dev: &Path) -> Vec<PathBuf> {
+    numbered(&dev.join("msi_irqs"), "").into_iter()
+        .map(|(n, _)| PathBuf::from(format!("/proc/irq/{n}/smp_affinity_list"))).filter(|p| p.is_file()).collect()
 }
 fn nic_queue_files(attr: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = nic_queue_attrs(Path::new("/sys/class/net"), attr).iter().filter_map(|p| canonical_in_sysfs(p)).collect();
@@ -3149,9 +3279,12 @@ fn nic_queue_attrs(net: &Path, attr: &str) -> Vec<PathBuf> {
 
 /// hwmon temp1_max of every NVMe controller; read-only on drives whose threshold must not be changed.
 fn nvme_temp_warn_files(class: &Path) -> Vec<PathBuf> {
+    nvme_temp_warn_of(numbered(class, "nvme").into_iter().map(|(_, c)| c))
+}
+fn nvme_temp_warn_of(controllers: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let mut v: Vec<PathBuf> = numbered(class, "nvme").into_iter()
-        .flat_map(|(_, c)| numbered(&c, "hwmon"))
+    let mut v: Vec<PathBuf> = controllers.into_iter()
+        .flat_map(|c| numbered(&c, "hwmon"))
         .map(|(_, h)| h.join("temp1_max"))
         .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o222 != 0))
         .collect();
@@ -3485,6 +3618,7 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::File(p) => existing(PathBuf::from(p)),
         Target::Column(p, _) => existing(PathBuf::from(p)),
         Target::NvmeTempWarn => nvme_temp_warn_files(Path::new("/sys/class/nvme")),
+        Target::NvmeTempWarnOf(slot) => nvme_temp_warn_of(nvme_controller(slot)),
         Target::NetQueueAttr(attr) => nic_queue_files(attr),
         Target::AnyFile(list) => list.iter().map(PathBuf::from).find(|p| p.is_file()).into_iter().collect(),
         Target::PciRuntimePm => pci_runtime_files(),
@@ -3505,7 +3639,6 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::NvmeQueue(f, slot) => nvme_slot_path(slot, &format!("queue/{f}")),
         Target::F2fs(f, slot) => f2fs_slot_path(slot, f),
         Target::ZramMemLimit(slot) => zram_slot_path(slot),
-        Target::DeviceIrq(class) => if has_domains() { device_irq_files(class) } else { vec![] },
         Target::NetQueueMask(attr) => if has_domains() { nic_queue_files(attr) } else { vec![] },
         Target::DirtyBytes { bytes, .. } => existing(PathBuf::from(bytes)),
         // scaling_governor / energy_performance_preference: on a 2+ CCD chip the
@@ -3558,7 +3691,7 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::WqCpumask => if has_domains() {
             existing(PathBuf::from("/sys/devices/virtual/workqueue/cpumask"))
         } else { vec![] },
-        Target::Irq => if has_domains() { irq_files() } else { vec![] },
+        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => irq_split(t).0,
         Target::WifiPowerSave => wifi_ifaces(),
         Target::EthWol => eth_ifaces(),
         Target::NetIf(a) => net_if_files(Path::new("/sys/class/net"), a),
@@ -3570,6 +3703,9 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
             .filter(|d| !crate::npu::mode(d).is_err_and(|e| e.kind() != std::io::ErrorKind::PermissionDenied)).collect(),
         Target::EthEee => eth_ifaces().into_iter().filter(|p| eee_get(p).is_some()).collect(),
         Target::PciAspm => pci_aspm_files(),
+        Target::PciAspmNvme(slot) => nvme_pci(slot).map(|dev| pci_aspm_files().into_iter().filter(|f| aspm_device(f) == Some(&dev)).collect()).unwrap_or_default(),
+        Target::PciAspmNetwork => pci_aspm_files().into_iter()
+            .filter(|f| aspm_device(f).and_then(|d| read(&d.join("class"))).is_some_and(|c| c.starts_with("0x02"))).collect(),
         Target::PcieLinkCap(slot) => pcie_cap_files(slot),
         Target::SchedExt | Target::SchedExtMode => if crate::scx::available().is_empty() && !crate::scx::active() { vec![] } else { vec![PathBuf::from(crate::scx::STATE)] },
         Target::CcdPark => {
@@ -3741,8 +3877,13 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
             v.extend(role_options(&ccx_groups(), false));
             v
         }
-        (Options::Special, Target::WqCpumask) | (Options::Special, Target::Irq)
-        | (Options::Special, Target::DeviceIrq(_)) => {
+        (Options::Special, Target::PciAspmNvme(_) | Target::PciAspmNetwork) => {
+            let deeper = files(t).iter().any(|f| !f.ends_with("l1_aspm"));
+            let mut v = vec![("off".to_string(), "off".to_string()), ("l1".to_string(), "l1".to_string())];
+            if deeper { v.push(("l1ss".to_string(), "l1ss".to_string())); }
+            v
+        }
+        (Options::Special, Target::WqCpumask | Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_)) => {
             let mut v = vec![("all".to_string(), "all CPUs (stock)".to_string())];
             v.extend(role_options(&ccx_groups(), false));
             v
@@ -3906,7 +4047,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             if online_cpus().iter().all(|c| first.contains(c)) { return Some("all".into()); }
             return Some(role_matching(&ccx_groups(), &first).unwrap_or_else(|| "custom".into()));
         }
-        Target::Irq | Target::DeviceIrq(_) => {
+        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => {
             let (groups, online) = (ccx_groups(), online_cpus());
             let mut seen: Option<String> = None;
             for f in fs {
@@ -3942,8 +4083,9 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             return Some(if on("l1_aspm") && on("l1_1_aspm") && on("l1_2_aspm") { "l1ss".into() }
                         else if on("l1_aspm") { "l1".into() } else { "stock (per driver)".into() });
         }
+        Target::PciAspmNvme(_) | Target::PciAspmNetwork => return aspm_state(fs.iter().map(|f| (f.clone(), read(f)))).map(str::to_owned),
         Target::Column(_, col) => return read(fs.first()?)?.split_whitespace().nth(col).map(str::to_owned),
-        Target::NvmeTempWarn => {
+        Target::NvmeTempWarn | Target::NvmeTempWarnOf(_) => {
             let mut c = fs.iter().filter_map(|p| read(p)).filter_map(|r| parse_int(&r)).map(|mc| ((mc + 500) / 1000).to_string());
             let first = c.next()?;
             return Some(if c.all(|v| v == first) { first } else { "mixed".into() });
@@ -3995,7 +4137,7 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
         }
         Kind::Bool => bool_norm(&s).map(str::to_owned).ok_or_else(|| format!("'{s}' is not 0/1")),
         Kind::Choice => {
-            let s = if matches!(t.target, Target::WqCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
+            let s = if matches!(t.target, Target::WqCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NvmeIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
             let opts = options(t);
             let raw = || if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
                 epp_raw_value(&files(t), &s, cpu_vendor() == Vendor::Intel)
@@ -4051,7 +4193,7 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             }
             vec![(fs[0].clone(), with_column(&raw, col, value).ok_or_else(|| format!("{p}: unexpected format"))?)]
         }
-        Target::NvmeTempWarn => fs.into_iter().map(|f| (f, format!("{value}000"))).collect(),
+        Target::NvmeTempWarn | Target::NvmeTempWarnOf(_) => fs.into_iter().map(|f| (f, format!("{value}000"))).collect(),
         Target::PerBlock("write_cache") => fs.into_iter().map(|f| (f, format!("write {value}"))).collect(),
         Target::PerBlock("discard_max_bytes") => {
             let n = value.parse().map_err(|_| "expected a size in bytes")?;
@@ -4081,7 +4223,7 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             let cpus = if value == "all" { possible_cpus() } else { role(value)?.cpus };
             vec![(fs[0].clone(), cpumask_hex(&cpus))]
         }
-        Target::Irq | Target::DeviceIrq(_) => {
+        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => {
             let list = fmt_cpu_list(&if value == "all" { online_cpus() } else { role(value)?.cpus });
             fs.into_iter().map(|f| (f, list.clone())).collect()
         }
@@ -4116,6 +4258,12 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             fs.into_iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| want.contains(&n)))
                 .map(|f| (f, "1".to_owned())).collect()
         }
+        // Every file, in this order (the substates sort first): the kernel switches L1 on with a substate and the
+        // substates off with L1, and all originals have to be recorded for the way back.
+        Target::PciAspmNvme(_) | Target::PciAspmNetwork => fs.into_iter().map(|f| {
+            let on = if f.ends_with("l1_aspm") { value != "off" } else { value == "l1ss" };
+            (f, if on { "1" } else { "0" }.to_owned())
+        }).collect(),
         Target::PcieLinkCap(_) => {
             let n: i64 = value.parse().map_err(|_| format!("'{value}' is not a step count"))?;
             let max = read(&fs[0].with_file_name("max_state")).and_then(|r| parse_int(&r)).unwrap_or(0);
@@ -4222,10 +4370,10 @@ pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     match t.target {
         Target::SchedExt | Target::SchedExtMode => crate::scx::same(orig, data),
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
-        Target::Irq | Target::DeviceIrq(_) => cpu_list(orig) == cpu_list(data),
+        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => cpu_list(orig) == cpu_list(data),
         Target::Column(..) => orig.split_whitespace().eq(data.split_whitespace()),
         // The drive stores whole kelvins: 80000 reads back as 79850.
-        Target::NvmeTempWarn => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() <= 500),
+        Target::NvmeTempWarn | Target::NvmeTempWarnOf(_) => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() <= 500),
         Target::NetQueueMask(_) => parse_cpumask(orig) == parse_cpumask(data),
         _ => t.kind == Kind::Bool && bool_norm(orig).is_some() && bool_norm(orig) == bool_norm(data),
     }
@@ -4619,7 +4767,7 @@ pub fn describe_with(light: bool) -> Value {
     let reclaim_off = read(Path::new("/proc/sys/vm/zone_reclaim_mode")).as_deref() == Some("0");
     let rows: Vec<Value> = TUNABLES.iter().filter(|t| vendor_ok(t)).map(|t| {
         if light && slow_to_read(t) { return json!({"key": t.key, "cached": true}); }
-        let fs = files(t);
+        let (fs, kept) = if is_irq(t) { irq_split(t) } else { (files(t), 0) };
         let draft = draft_identity(t, &fs);
         let (min, max) = match t.kind { Kind::Int { min, max } => (json!(min), json!(max)), _ => (Value::Null, Value::Null) };
         let opts: Vec<Value> = options(t).into_iter().map(|(v, l)| json!({"value": v, "label": l})).collect();
@@ -4638,7 +4786,9 @@ pub fn describe_with(light: bool) -> Value {
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
             "current": current.or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| copied(m, t.key)) } else { None }),
         });
-        if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
+        if is_irq(t) { row["irqs"] = json!({"movable": fs.len(), "kept": kept}); }
+        if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..) | Target::NvmeIrq(_)
+            | Target::PciAspmNvme(_) | Target::NvmeTempWarnOf(_)) {
             row["base_label"] = json!(t.label);
         }
         if matches!(t.key, "vm.min_slab_ratio" | "vm.min_unmapped_ratio") && reclaim_off {
@@ -4685,7 +4835,7 @@ pub fn describe_with(light: bool) -> Value {
             }
         }
         if !light { row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs)); }
-        if matches!(t.target, Target::Irq | Target::DeviceIrq(_)) && irqbalance {
+        if is_irq(t) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
         }
         row
@@ -4808,7 +4958,8 @@ mod tests {
         // Every global row whose files can disagree, with its narrower rows: the global one must not cover them.
         for &(global, _, keys) in SHADOWS.iter().filter(|s| s.1.is_none()) {
             let mut values = m(json!({global: "mixed"}));
-            for k in keys { values.insert((*k).into(), json!("1")); }
+            // One of them can be a global row itself (irq.nvme): left to its own narrower rows here.
+            for k in keys { values.insert((*k).into(), json!(if SHADOWS.iter().any(|s| s.0 == *k) { "mixed" } else { "1" })); }
             assert!(shadowed(&values).is_empty(), "{global}");
             values.insert(global.into(), json!("1"));
             assert_eq!(shadowed(&values).len(), keys.len(), "{global}");
@@ -4988,12 +5139,15 @@ mod tests {
             assert!(find(g).is_some(), "{g}");
             for k in keys {
                 assert!(find(k).is_some(), "{k}");
-                // One level only: the GUI greys in a single pass.
-                assert!(SHADOWS.iter().all(|s| s.0 != *k), "{k} is shadowed and a global row");
+                // The GUI greys in a single pass: what a shadowed row covers stands in the list above it too.
+                for below in SHADOWS.iter().filter(|s| s.0 == *k).flat_map(|s| s.2) {
+                    assert!(keys.contains(below), "{below} is covered by {k} and missing from {g}");
+                }
             }
         }
         // Every row tune-helper's overlap guard would refuse next to its global row has an entry.
-        let per_device = ["blk.nvme", "pm.nvme1", "pm.nvme2", "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia"];
+        let per_device = ["blk.nvme", "pm.nvme1", "pm.nvme2", "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia",
+                          "pci.aspm_n", "nvme1.", "nvme2."];
         for t in TUNABLES.iter().filter(|t| per_device.iter().any(|p| t.key.starts_with(p))) {
             assert!(SHADOWS.iter().any(|s| s.2.contains(&t.key)), "{} has no global row in SHADOWS", t.key);
         }
@@ -5072,11 +5226,83 @@ mod tests {
         assert_eq!(s, vec![("irq.network", "irq.affinity"), ("irq.nvme", "irq.affinity")]);
         // Without the global row the per-device rows stand.
         assert!(shadowed(&m(json!({"irq.nvme": "ccd1", "blk.nvme1.scheduler": "none"}))).is_empty());
+        // A drive's row stands under two globals and is named once, under the one that decides.
+        assert_eq!(shadowed(&m(json!({"irq.affinity": "all", "irq.nvme": "ccd1", "irq.nvme2": "ccd0"}))), [("irq.nvme", "irq.affinity"), ("irq.nvme2", "irq.affinity")]);
+        assert_eq!(shadowed(&m(json!({"irq.affinity": "mixed", "irq.nvme": "ccd1", "irq.nvme2": "ccd0"}))), [("irq.nvme2", "irq.nvme")]);
+        assert!(shadowed(&m(json!({"irq.affinity": "mixed", "irq.nvme": "mixed", "irq.nvme1": "ccd1", "irq.nvme2": "ccd0"}))).is_empty());
         // `when`: only dynamic EPP "enabled" owns the EPP rows.
         assert_eq!(shadowed(&m(json!({"cpu.dynamic_epp": "enabled", "cpu.epp": "performance"}))), vec![("cpu.epp", "cpu.dynamic_epp")]);
         assert!(shadowed(&m(json!({"cpu.dynamic_epp": "disabled", "cpu.epp": "performance"}))).is_empty());
         // Layered on purpose: per-CCD EPP refines the global EPP row.
         assert!(shadowed(&m(json!({"cpu.epp": "performance", "cpu.epp_ccd1": "balance_power"}))).is_empty());
+    }
+    #[test]
+    fn interrupts_the_kernel_places_are_left_out() {
+        let root = std::env::temp_dir().join(format!("centurion-irq-{}", std::process::id()));
+        let mk = |n: u32, mode: u32, handlers: &[&str]| {
+            let d = root.join(n.to_string());
+            for h in handlers { std::fs::create_dir_all(d.join(h)).unwrap(); }
+            let f = d.join("smp_affinity_list");
+            std::fs::write(&f, "0-31").unwrap();
+            std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+            f
+        };
+        let control = mk(40, 0o644, &["nvme0q0"]);
+        let managed = mk(41, 0o444, &["nvme0q1"]);          // a recent kernel says so itself
+        let queue = mk(42, 0o644, &["nvme1q12"]);           // an older one does not
+        let shared = mk(43, 0o644, &["nvme2q0", "nvme2q1"]);  // one vector for the whole drive: movable
+        let wifi = mk(44, 0o644, &["mt7925e"]);
+        let gpio = mk(45, 0o644, &["ACPI:Event"]);
+        let all = vec![control.clone(), managed, queue, shared.clone(), wifi.clone(), gpio.clone()];
+        assert_eq!(movable_irqs(all.clone(), &Value::Null), (vec![control.clone(), shared.clone(), wifi.clone(), gpio.clone()], 2));
+        // Refused once: left out until the number belongs to something else.
+        assert_eq!(movable_irqs(all.clone(), &json!({"45": "ACPI:Event"})), (vec![control.clone(), shared.clone(), wifi.clone()], 3));
+        assert_eq!(movable_irqs(all, &json!({"45": "xhci_hcd"})).1, 2);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let f = Path::new("/proc/irq/41/smp_affinity_list");
+        assert!(irq_held(f, "/proc/irq/41/smp_affinity_list: Operation not permitted (os error 1)"));
+        assert!(irq_held(f, "x: Input/output error (os error 5)") && !irq_held(f, "x: No space left on device (os error 28)"));
+        assert!(!irq_held(Path::new("/proc/sys/vm/swappiness"), "x: (os error 1)"));
+    }
+    #[test]
+    fn nvme_rows_follow_the_drive_behind_their_slot() {
+        let root = std::env::temp_dir().join(format!("centurion-nvmeslot-{}", std::process::id()));
+        let (blocks, class) = (root.join("block"), root.join("class"));
+        let ns = |name: &str, serial: &str| {
+            std::fs::create_dir_all(blocks.join(name).join("device")).unwrap();
+            std::fs::write(blocks.join(name).join("device/serial"), serial).unwrap();
+        };
+        let ctl = |name: &str, serial: &str| {
+            std::fs::create_dir_all(class.join(name)).unwrap();
+            std::fs::write(class.join(name).join("serial"), serial).unwrap();
+        };
+        // With multipath nvme0n1 is a namespace of subsystem 0, here behind controller 1.
+        ns("nvme0n1", "B"); ns("nvme0n2", "B"); ns("nvme1n1", "A");
+        ctl("nvme0", "A"); ctl("nvme1", "B");
+        let at = |slot| nvme_controller_at(&blocks, &class, slot);
+        assert_eq!((at(0), at(1)), (Some(class.join("nvme0")), Some(class.join("nvme1"))));
+        assert_eq!((at(2), at(3)), (None, None), "a second namespace is no second drive");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn aspm_of_one_device() {
+        let dev = |d: &str, v: [&str; 3]| ASPM_FILES.iter().zip(v).filter(|(_, v)| !v.is_empty())
+            .map(|(f, v)| (PathBuf::from(format!("/sys/devices/{d}/link/{f}")), Some(v.to_owned()))).collect::<Vec<_>>();
+        let state = |v: Vec<(PathBuf, Option<String>)>| aspm_state(v.into_iter());
+        assert_eq!(state(dev("a", ["1", "1", "1"])), Some("l1ss"));
+        assert_eq!(state(dev("a", ["1", "0", "0"])), Some("l1"));
+        assert_eq!(state(dev("a", ["1", "", ""])), Some("l1"));
+        assert_eq!(state(dev("a", ["0", "0", "0"])), Some("off"));
+        assert_eq!(state([dev("a", ["0", "", ""]), dev("b", ["1", "", ""])].concat()), Some("mixed"));
+        assert_eq!(state(vec![]), None);
+        let t = find("pci.aspm_nvme1").unwrap();
+        let mut files: Vec<PathBuf> = dev("a", ["1", "1", "1"]).into_iter().map(|x| x.0).collect();
+        files.sort();
+        let data = |v: &str| plan_with(t, v, files.clone()).unwrap().into_iter().map(|x| x.1).collect::<Vec<_>>();
+        assert!(files[2].ends_with("l1_aspm"));
+        assert_eq!((data("off"), data("l1"), data("l1ss")), (vec!["0".into(), "0".into(), "0".into()], vec!["0".into(), "0".into(), "1".into()], vec!["1".into(), "1".into(), "1".to_owned()]));
+        assert!(best_effort(t) && best_effort(find("irq.nvme1").unwrap()) && best_effort(find("irq.affinity").unwrap()));
     }
     #[test]
     fn park_record_matching() {
@@ -5515,7 +5741,7 @@ mod tests {
         let m = |v: Value| v.as_object().unwrap().clone();
         assert_eq!(shadowed(&m(json!({"kernel.rcu_normal": "1", "kernel.rcu_expedited": "1"}))), [("kernel.rcu_expedited", "kernel.rcu_normal")]);
         assert!(shadowed(&m(json!({"kernel.rcu_normal": "0", "kernel.rcu_expedited": "1"}))).is_empty());
-        assert_eq!(TUNABLES.len(), 362);
+        assert_eq!(TUNABLES.len(), 369);
     }
     #[test]
     fn column_and_nvme_rows_change_only_their_number() {
