@@ -48,6 +48,8 @@ int nvmlDeviceGetUUID(void *, char *out, unsigned size) {
     std::strcpy(out, uuid());
     return 0;
 }
+// {current, mode, supported}: Adaptive now, Adaptive / Prefer max / Auto offered.
+int nvmlDeviceGetPowerMizerMode_v1(void *, unsigned *modes) { if (lost()) return 15; modes[0] = modes[1] = 0; modes[2] = 0b111; return 0; }
 int nvmlDeviceGetMemoryInfo(void *, unsigned long long *memory) { memory[0] = 8; memory[1] = 4; memory[2] = 4; return 0; }
 int nvmlDeviceGetTemperature(void *, unsigned, unsigned *celsius) { if (lost()) return 15; *celsius = 61; return 0; }
 int nvmlDeviceGetPowerUsage(void *, unsigned *milliwatts) { if (lost()) return 15; *milliwatts = 80500; return 0; }

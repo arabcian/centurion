@@ -84,6 +84,7 @@ static int lockFile(const char *name) {
 struct NvidiaTabTestAccess {
     NvidiaTab &t;
     void kept() { t.managedTrialKept_ = true; }  // what checkTrialResult() sets for a journal that says "kept"
+    void keepPressed() { t.keepPressedAt_ = TrialBar::nowMs(); }
 };
 
 /// Requests the fake `helper` received so far, oldest first.
@@ -372,6 +373,18 @@ int sceneEngineTest(int argc, char **argv) {
             if (keep) NvidiaTabTestAccess{*window.nvidia_}.kept();
             e.gpuDeferredFire();
             // This machine has no NVIDIA card, so the scene's curve ends at that check, unless the trial was kept.
+            CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
+            CHECK(messages.last().contains("you kept the GPU settings") == keep);
+        }
+        // Keep before the delay is over: the trial never held the curve back, and still wins over it. The next
+        // scene is the later choice: it writes its curve again.
+        for (const bool keep : {true, false}) {
+            QThread::msleep(5);
+            e.apply("B", "manual");
+            idle(e);
+            CHECK(step(e, "GPU curve") == "deferred_pending");
+            if (keep) NvidiaTabTestAccess{*window.nvidia_}.keepPressed();
+            e.gpuDeferredFire();
             CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
             CHECK(messages.last().contains("you kept the GPU settings") == keep);
         }

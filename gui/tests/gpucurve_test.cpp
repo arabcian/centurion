@@ -96,6 +96,20 @@ struct NvidiaTabTestAccess {
         t.readGpuDevice_ = QJsonObject{{QStringLiteral("uuid"), uuid}};
     }
     QPushButton *live() { return t.liveButton_; }
+    QComboBox *powerMizer() { return t.powerMizer_; }
+    bool closingStats() { return t.statusClosing_; }
+    void sensorStream(QProcess *p) { t.sensorStream_ = p; }
+    QProcess *sensorStream() { return t.sensorStream_; }
+    void startTimer(int ms) { t.statsTimer_->start(ms); }
+    void retired() { t.retiringSensorStream_ = nullptr; }
+    /// readCurve() with `points` in place of the root helper's result file.
+    void read(const QJsonArray &points, const QString &uuid) {
+        t.runHelper({{"op", "read_gpu_curve"}}, {}, {}, [this, points, uuid](bool ok, const QJsonObject &) {
+            t.curveReadbackValid_ = false;
+            if (ok) load(points, uuid);
+        });
+    }
+    void helper(const char *op) { t.runHelper({{"op", QLatin1String(op)}}, {}, {}); }
     QString liveText() { return t.liveLabel_->text(); }
     QProcess *voltageJob() { return t.voltageJob_; }
     QProcess *clockJob() { return t.clockJob_; }
@@ -104,8 +118,7 @@ struct NvidiaTabTestAccess {
     void kick() { t.pollStats(); }
     bool poll() {
         QElapsedTimer deadline; deadline.start();
-        // An idle card's session is closed and the next sample put off (runtime suspend): wait for the
-        // close and ask now, as the timer would ten seconds later.
+        // A helper write closed the driver session: wait for that, then ask as the timer would.
         while (t.statusClosing_) {
             if (deadline.elapsed() > 4000) return false;
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -424,6 +437,63 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
     qunsetenv("CENTURION_FAKE_NVML_PSTATE");
     qunsetenv("CENTURION_FAKE_NVML_UTIL");
     CHECK(a.poll());
+    return EXIT_SUCCESS;
+}
+
+// ── an idle card, and a curve read, leave the gauges running ───────────────
+static int idleCard(NvidiaTabTestAccess &a) {
+    // The page's timer samples an idle card (0 %) like a busy one. PR 58 closed the driver there and asked again ten
+    // seconds later: the gauges stood still, the sensor stream ended ("—") and the PowerMizer box stayed grey.
+    qputenv("CENTURION_FAKE_NVML_UTIL", "0,0");
+    auto *stream = new QProcess;  // stands for the root nvcurve-sensors, which ends when its stdin closes
+    stream->start(QStringLiteral("cat"), QStringList{});
+    CHECK(stream->waitForStarted(2000));
+    a.sensorStream(stream);
+    CHECK(a.poll());
+    CHECK(a.usage() == QStringLiteral("GPU 0% · MEM 0%") && !a.closingStats());
+    CHECK(a.powerMizer()->isEnabled() && a.powerMizer()->count() == 3 && a.powerMizer()->currentData() == QStringLiteral("adaptive"));
+    a.startTimer(50);
+    for (const char *mhz : {"180", "210", "240"}) {
+        qputenv("CENTURION_FAKE_NVML_CLOCK", mhz);
+        CHECK(waitFor([&] { return a.clock() == QLatin1String(mhz) + QStringLiteral(" MHz"); }, 2000));
+        CHECK(a.powerMizer()->isEnabled() && a.sensorStream() == stream && stream->state() == QProcess::Running);
+    }
+    a.stopTimer();
+    qunsetenv("CENTURION_FAKE_NVML_CLOCK");
+    CHECK(a.poll());
+
+    // Read Curve: "Show live V/F" stays on, the stream and the box are left alone.
+    a.load(readback(), QString::fromLatin1(UUID));
+    CHECK(a.poll());
+    CHECK(a.live()->isChecked());
+    a.read(readback(), QString::fromLatin1(UUID));
+    CHECK(pendingOp == QStringLiteral("read_gpu_curve") && a.live()->isChecked() && !a.closingStats());
+    reply({{"ok", true}});
+    CHECK(a.live()->isChecked() && a.powerMizer()->isEnabled() && a.sensorStream() == stream);
+    // Not one the user switched off.
+    a.live()->click();
+    a.read(readback(), QString::fromLatin1(UUID));
+    reply({{"ok", true}});
+    CHECK(a.poll());
+    CHECK(!a.live()->isChecked());
+    a.live()->click();
+    CHECK(a.live()->isChecked());
+
+    // A write lets the driver go and ends the stream. The box comes back with the sample asked for right after it.
+    a.helper("set_powermizer");
+    CHECK(!a.sensorStream() && !a.powerMizer()->isEnabled());
+    CHECK(waitFor([&] { return stream->state() == QProcess::NotRunning; }, 2000));
+    reply({{"ok", true}});
+    CHECK(waitFor([&] { return a.powerMizer()->isEnabled(); }, 2000));  // the page's timer is stopped
+    a.retired();
+    delete stream;
+    // A curve that could not be read is not the card's own any more: no live marks on it.
+    a.read(readback(), QString::fromLatin1(UUID));
+    pendingReply({false, {}, QStringLiteral("no answer")});
+    CHECK(!a.live()->isChecked());
+    CHECK(a.poll());
+    CHECK(!a.live()->isChecked());
+    qunsetenv("CENTURION_FAKE_NVML_UTIL");
     return EXIT_SUCCESS;
 }
 
@@ -1106,6 +1176,8 @@ int main(int argc, char **argv) {
     if (int rc = planning(window, a)) return rc;
     if (int rc = planningWithTests(a)) return rc;
     if (int rc = applying(a)) return rc;
+    if (int rc = idleCard(a)) return rc;
+    helperCalls.clear();  // only the reads the page asks for itself are counted below
     a.load(readback(), QString::fromLatin1(UUID));
     write("pci/card0/power/runtime_status", "active\n");
     tab->hide();
