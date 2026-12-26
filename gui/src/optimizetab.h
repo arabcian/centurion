@@ -268,6 +268,8 @@ private:
     static void storeAutotuneWeights(const QString &goal, const QJsonObject &weights);
     /// Per-goal objective weights (QSettings autotune/weights/<goal>); empty = goal defaults.
     QJsonObject autotuneWeights(const QString &goal) const;
+    /// All nine, in the order of the weights window: the user's own, else the goal's default.
+    QList<double> goalWeights(const QString &goal) const;
     void editAutotuneWeights();
     void showAutotuneWeights();
     bool weightsPending_ = false;

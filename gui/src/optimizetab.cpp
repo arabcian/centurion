@@ -3964,6 +3964,14 @@ QJsonObject OptimizeTab::autotuneWeights(const QString &goal) const {
     return QJsonDocument::fromJson(raw).object();
 }
 
+QList<double> OptimizeTab::goalWeights(const QString &goal) const {
+    QList<double> all = defaultWeights(goal);
+    const QJsonObject own = autotuneWeights(goal);
+    for (int i = 0; i < N_WEIGHTS; ++i)
+        if (const QJsonValue v = own.value(QLatin1String(WEIGHT_KEYS[i])); v.isDouble() && calibrationmath::validWeight(i, v.toDouble())) all[i] = v.toDouble();
+    return all;
+}
+
 void OptimizeTab::storeAutotuneWeights(const QString &goal, const QJsonObject &weights) {
     const QList<double> def = defaultWeights(goal);
     QJsonObject w;

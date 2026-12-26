@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize: what a setting does to the weights, as six bars
+- **"Effect on the weights"** in the panel at the right: latency, throughput, power, memory, stability and storage. The bars follow the editor at once,
+  before Apply, also for settings the calibration and Autotune never touch. Right is better; for power that means less of it.
+- **Solid is measured on this computer, hatched is an estimate.** An estimate is marked "≈" and never stands beside a measurement on the same bar. A value
+  nobody has described says "unknown" and has no bar.
+- **One line says what it comes to** under the weights of the chosen goal, your own ones included. Load share, heat share and the CPU→GPU budget are
+  named below it: they decide how measurements count and are no effect of a setting.
+- **Several waiting changes** are shown together. Their estimates are not added up: each bar names the setting with the strongest effect in either direction.
+
 ### Fine settings, and what each is expected to do
 - **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
   encryption, NVMe, network shares, memory, Intel and AMD graphics, USB, virtual machines. A setting whose file this computer lacks is not shown.
