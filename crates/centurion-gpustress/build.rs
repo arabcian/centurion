@@ -14,6 +14,7 @@ fn main() {
             .validate(&module).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
         let mut words = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
         relax_atomics(&mut words);
+        if path.file_stem().is_some_and(|s| s == "coverage") { implicit_workgroup_layout(&mut words); }
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         fs::write(Path::new(&out).join(path.file_stem().unwrap()).with_extension("spv"), bytes).unwrap();
     }
@@ -50,4 +51,43 @@ fn relax_atomics(words: &mut Vec<u32>) {
     let (uint, at) = (uint.expect("a u32 type"), functions.expect("a function"));
     words.splice(at..at, [4 << 16 | OP_CONSTANT, uint, zero, 0]);
     words[3] += 1;
+}
+
+// Naga 22 decorates even an ordinary private Workgroup array with ArrayStride.
+// Vulkan requires implicit workgroup layout unless the explicit-layout feature
+// is enabled. Only the dedicated, direct workgroup-only array in coverage.wgsl
+// is eligible; storage/push-constant arrays and all memory barriers stay intact.
+fn implicit_workgroup_layout(words: &mut Vec<u32>) {
+    let mut at=5;
+    let mut instructions=Vec::new();
+    while at<words.len() {
+        let len=(words[at]>>16) as usize;
+        assert!(len>0 && at+len<=words.len());
+        instructions.push(words[at..at+len].to_vec());
+        at+=len;
+    }
+    let op=|w:&[u32]|w[0]&0xffff;
+    let arrays:Vec<u32>=instructions.iter().filter(|w|op(w)==28).map(|w|w[1]).collect();
+    let workgroup:Vec<u32>=instructions.iter().filter(|w|op(w)==32 && w[2]==4 && arrays.contains(&w[3])).map(|w|w[3]).collect();
+    assert_eq!(workgroup.len(),1,"unexpected coverage workgroup layout");
+    let ty=workgroup[0];
+    for w in &instructions {
+        match op(w) {
+            32 if w[3]==ty => assert_eq!(w[2],4,"workgroup array used in another storage class"),
+            30 => assert!(!w[2..].contains(&ty),"workgroup array is also a struct member"),
+            28|29 => assert_ne!(w[2],ty,"nested workgroup array"),
+            _=>{}
+        }
+    }
+    let mut removed=0;
+    instructions.retain(|w|{
+        if op(w)==71 && w.get(1)==Some(&ty) && w.get(2)==Some(&6) {
+            assert_eq!(w.as_slice(),&[(4<<16)|71,ty,6,4]);
+            removed+=1;
+            false
+        } else {true}
+    });
+    assert_eq!(removed,1,"unexpected Naga ArrayStride behaviour");
+    words.truncate(5);
+    words.extend(instructions.into_iter().flatten());
 }

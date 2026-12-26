@@ -382,3 +382,12 @@ the completed VRAM submissions. A1 queue-depth rules and the 250 ms soft submiss
 limit still apply. All-sensor power and throughput comparisons require real cards;
 the GUI compares only the same non-combined VRAM profile against its history.
 Combined results cannot establish a core-only stability pass in the Undervolt planner.
+
+### Additional opt-in coverage
+
+- `vram --vram-profile scattered`: distinct odd affine permutations inside disjoint power-of-two regions of every chunk; the verification sweep also reverses chunk order. Expected values use actual logical addresses. No claim about physical DRAM banks.
+- `vram --vram-profile retention --hold-seconds 30` (30–60): fill completely, wait for the fence, hold without touching the test VRAM while a separate checked Power4 load runs, then verify. Total active time must exceed the hold; incomplete coverage is not a pass. The reported hold is monotonic elapsed time, not refresh isolation. Retention traffic is excluded from history throughput comparisons.
+- `core --load cache`: 4 KiB workgroup shared memory plus a 1 MiB global storage working set, uniform write/read barriers, rotating independently checked CPU samples. The actual cache level is not guaranteed. `core --load branch`: bounded variable-loop switch versus select/fixed-loop reference, plus independent CPU samples. Neither is part of Mix; shader comparisons count checked observations.
+- Explicit unprivileged CLI stock reference: e.g. `core --device <pci> --seconds 60 --load power-1 --rounds 16 --reference-action capture --reference-file /path/to/new.ref`, then repeat with `verify` and the exact same parameters. Three checked outputs must agree. The file stores exact output words, driver/device UUID and full shader/parameter identity, up to 64 MiB payload; no overwrite. There is no hardware stock verification or automatic curve change. The ordinary core load and root UV helper do not consume reference files. No GUI stock manager yet.
+- The GUI's Compare power runs action makes an advisory choice from two comparable clean runs of each candidate with valid power windows. It requires confirmation of external conditions and does not launch tests or select a curve. Automatic sweep orchestration remains open.
+- `list` reports f16/int8/f64/cooperative matrix feature support separately from enabled kernels. X1 special arithmetic kernels remain unimplemented; feature reporting is not testing.

@@ -10,6 +10,7 @@ struct Params {
     phase: u32,    // solid: 0/1; fused verify/invert: 2 = original, 3 = complement
     base_hi: u32,  // the same index, high 32 bits
     offset: u32,   // where the slice starts in the chunk, in words
+    chunk_words: u32,
 }
 // count of all mismatches, then the first 16 as (global word index, expected, actual), then the high 32 bits
 // of those 16 indices: one submission covers many chunks, so the host cannot tell them from the chunk
@@ -58,13 +59,39 @@ fn first_word(wg: vec3<u32>, nwg: vec3<u32>, li: u32) -> u32 {
     return ((wg.y * nwg.x + wg.x) * 256u + li) * 4u;
 }
 
+// Decompose the chunk into disjoint power-of-two regions, including an arbitrary short tail.
+fn scattered_index(i: u32, checking: bool) -> u32 {
+    var left = p.chunk_words;
+    var base = 0u;
+    for (var region=0u; region<32u; region++) {
+        let n = 1u << firstLeadingBit(left);
+        if i - base < n {
+            let mask = n - 1u;
+            let salt = p.seed ^ select(0x19581dafu, 0x920d71b3u, checking);
+            let a = hash(salt) | 1u;
+            let b = hash(salt ^ 0x51b32109u);
+            return base + ((a * (i - base) + b) & mask);
+        }
+        base += n;
+        left -= n;
+        if left == 0u { return i; }
+    }
+    return i;
+}
+
 @compute @workgroup_size(256)
 fn fill(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let first = first_word(wg, nwg, li);
     if first >= p.words { return; }  // words is a multiple of 4
     for (var j = 0u; j < 4u; j++) {
-        let lo = p.base + first + j;
-        data[p.offset + first + j] = value(lo, high(lo));
+        if first + j >= p.words { break; }
+        var at = p.offset + first + j;
+        var lo = p.base + first + j;
+        if p.phase == 4u {
+            at = scattered_index(at, false);
+            lo = p.base + at;
+        }
+        data[at] = value(lo, high(lo));
     }
 }
 
@@ -73,11 +100,17 @@ fn verify(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: ve
     let first = first_word(wg, nwg, li);
     if first >= p.words { return; }
     for (var j = 0u; j < 4u; j++) {
-        let lo = p.base + first + j;
+        if first + j >= p.words { break; }
+        var at = p.offset + first + j;
+        var lo = p.base + first + j;
+        if p.phase == 4u {
+            at = scattered_index(at, true);
+            lo = p.base + at;
+        }
         let hi = high(lo);
         let initial = value(lo, hi);
         let want = select(initial, ~initial, p.phase == 3u);
-        let got = data[p.offset + first + j];
+        let got = data[at];
         if got != want {
             let slot = atomicAdd(&found.count, 1u);
             let diff = want ^ got;
@@ -99,6 +132,6 @@ fn verify(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: ve
                 found.first[slot * 3u + 2u] = got;
             }
         }
-        if p.phase >= 2u { data[p.offset + first + j] = ~want; }
+        if p.phase == 2u || p.phase == 3u { data[at] = ~want; }
     }
 }

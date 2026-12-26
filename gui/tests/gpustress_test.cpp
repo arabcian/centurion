@@ -28,11 +28,14 @@ int main(int argc, char **argv) {
     Plan v = plan(Mode::Vram, "0000:01:00.0", 80, 600);
     CHECK(v.error.isEmpty() && v.args == (QStringList{"vram", "--device", "0000:01:00.0", "--percent", "80", "--seconds", "600"}));
     CHECK(plan(Mode::Core, "0000:01:00.0", 80, 60, "droop-fma").args.endsWith("droop-fma"));
-    for (const auto *profile : {"invert","combo-power","combo-droop"}) {
+    for (const auto *profile : {"invert","combo-power","combo-droop","scattered","retention"}) {
         const auto p=plan(Mode::Vram,"0000:01:00.0",80,60,profile);
         CHECK(p.error.isEmpty() && p.args.endsWith(profile) && p.args.contains("--vram-profile"));
     }
     CHECK(!plan(Mode::Vram,"0000:01:00.0",80,60,"power-4").error.isEmpty());
+    CHECK(!plan(Mode::Vram,"0000:01:00.0",80,30,"retention").error.isEmpty());
+    CHECK(plan(Mode::Core,"0000:01:00.0",80,60,"cache").args.endsWith("cache"));
+    CHECK(plan(Mode::Core,"0000:01:00.0",80,60,"branch").args.endsWith("branch"));
 
     CHECK(!plan(Mode::Core, "0000:01:00.0", 80, 60, "bogus").error.isEmpty());
     Plan c = plan(Mode::Core, "0000:01:00.0", 80, 600);
@@ -42,6 +45,24 @@ int main(int argc, char **argv) {
     CHECK(plan(Mode::Vram, "x", 10, 600).error.isEmpty() && plan(Mode::Vram, "x", 95, 600).error.isEmpty());
     CHECK(plan(Mode::Core, "x", 0, 600).error.isEmpty());  // percent means nothing to the core test
     CHECK(plan(Mode::Core, "x", 0, 0).error == QLatin1String("seconds"));
+
+    QJsonArray powers;
+    for (const auto *name:{"power-1","power-2","power-4","power-mem64","power-mem256"}) {
+        for (int repeat=0;repeat<2;++repeat) {
+            const double watts=QString(name)=="power-4"?100.0+repeat:80.0+repeat;
+            powers.append(QJsonObject{{"pci","p"},{"mode","core"},{"test_load",name},
+                {"verdict","pass"},{"curve_unchanged",true},{"curve_journal_verified",true},
+                {"errors",0},{"faults",0},{"curve_fp","fp"},{"driver","drv"},{"boot","boot"},
+                {"active_s",60},{"requested_seconds",60},
+                {"experiment",QJsonObject{{"profile",name}}},
+                {"test_loads",QJsonObject{{name,QJsonObject{{"passes",1}}}}},
+                {"submissions",QJsonObject{{"coverage_complete",true},{"timing_invalid",0}}},
+                {"load",QJsonObject{{"window_watts",watts},{"window_power_valid",true},{"window_intervals",50}}}});
+        }
+    }
+    CHECK(powerWinner(powers,"p").value_or("")=="power-4");
+    powers.removeLast();
+    CHECK(!powerWinner(powers,"p"));
 
     // `list`: CPU implementations are hidden, the discrete GPU is preselected (an iGPU may come first).
     const QByteArray list = R"j([

@@ -28,13 +28,13 @@ const SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/core.spv"));
 
 /// `--load`: what the core test runs.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Mix, Classic, Exact, Droop, Step, Experimental(Profile) }
+pub enum Kind { Mix, Classic, Exact, Droop, Step, Cache, Branch, Experimental(Profile) }
 
 impl Kind {
-    const ALL: [Kind; 5] = [Kind::Mix, Kind::Classic, Kind::Exact, Kind::Droop, Kind::Step];
+    const ALL: [Kind; 7] = [Kind::Mix, Kind::Classic, Kind::Exact, Kind::Droop, Kind::Step, Kind::Cache, Kind::Branch];
     pub fn parse(s: &str) -> Option<Kind> { Kind::ALL.into_iter().find(|k| k.name() == s).or_else(|| Profile::parse(s).map(Kind::Experimental)) }
     fn name(self) -> &'static str {
-        match self { Kind::Mix => "mix", Kind::Classic => "classic", Kind::Exact => "exact", Kind::Droop => "droop", Kind::Step => "step", Kind::Experimental(p) => p.name() }
+        match self { Kind::Mix => "mix", Kind::Classic => "classic", Kind::Exact => "exact", Kind::Droop => "droop", Kind::Step => "step", Kind::Cache => "cache", Kind::Branch => "branch", Kind::Experimental(p) => p.name() }
     }
 }
 
@@ -374,6 +374,7 @@ pub fn run(pci: &str, seconds: u64, kind: Kind, options: Options) -> i32 {
             Kind::Classic => Classic::new(ctx).map(|l| Box::new(l) as _),
             Kind::Droop => Droop::new(ctx).map(|l| Box::new(l) as _),
             Kind::Step => Step::new(ctx).map(|l| Box::new(l) as _),
+            Kind::Cache | Kind::Branch => crate::coverage::Coverage::new(ctx,kind==Kind::Cache).map(|l| Box::new(l) as _),
             Kind::Experimental(profile) => Experiment::new(ctx, profile, options).map(|l| Box::new(l) as _),
             _ => Exact::new(ctx).map(|l| Box::new(l) as _),
         };
@@ -396,7 +397,7 @@ pub fn run(pci: &str, seconds: u64, kind: Kind, options: Options) -> i32 {
     let outcome = test(&ctx, &mut entries, t0, seconds, &mut st);
     let t = t0.elapsed().as_secs_f64();
     st.gpu = ctx.measured();
-    if matches!(kind, Kind::Experimental(_)) { st.experiment = entries[0].load.info().map(|(_,v)| v); }
+    if matches!(kind, Kind::Experimental(_) | Kind::Cache | Kind::Branch) { st.experiment = entries[0].load.info().map(|(_,v)| v); }
     if kind == Kind::Step { if let Some(m) = &mut st.gpu { m.busy = None; } }  // it is idle on purpose
     match outcome {
         Ok(Halt::Stopped) => end("stopped", t, &st, "stopped"),

@@ -107,7 +107,8 @@ private:
     QJsonObject zone4_;              // editor copy of the captured 4-zone state
     QList<double> rates_;            // refresh rates the panel offers now (centurion-display list)
     QJsonObject display_;            // the whole reply, for Scene options
-    bool ratesAsked_ = false;
+    bool ratesAsked_ = false;  // a display query is in flight
+    bool ratesRefreshPending_ = false;
     void updateZone4Label();
     void fillRefresh(double keep);
     void queryRates();

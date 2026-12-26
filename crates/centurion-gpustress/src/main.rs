@@ -2,14 +2,16 @@
 //! touches no clocks or curves: it only loads the GPU while the user's curve is in effect.
 //!
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
-//!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop]
-//!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]
+//!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop|scattered|retention]
+//!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|cache|branch|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
 //! diagnostics go to stderr. Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad
 //! arguments, 4 stopped. The full specification is docs/GPUSTRESS.md.
 
 mod cores;
+mod coverage;
+mod stock;
 mod ctx;
 mod device;
 mod droop;
@@ -47,7 +49,7 @@ struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_pr
     /// The core test: what each load did.
     loads: Vec<cores::Done>, experiment: Option<Value>,
     error_stats: std::collections::BTreeMap<&'static str, ctx::ErrorStats>,
-    vram_traffic: Option<VramTraffic>, active_start: Option<Instant>, vram_profile: Option<&'static str> }
+    vram_traffic: Option<VramTraffic>, active_start: Option<Instant>, vram_profile: Option<&'static str>, retention_holds: u64, retention_hold_s: f64 }
 
 /// Logical payload traffic, not a hardware DRAM-bus performance counter. Only completed submissions count.
 #[derive(Default)]
@@ -116,6 +118,7 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
     if let Some(profile) = st.vram_profile {
         line["vram_profile"] = json!(profile);
         line["coverage_complete"] = json!(vram::coverage_complete(st));
+        if profile == "retention" { line["retention_holds"] = json!(st.retention_holds); line["retention_hold_s"] = json!(secs(st.retention_hold_s)); }
     }
     if let Some(v) = &st.vram_traffic { line["traffic"] = v.summary(st.active_start.map_or(0.0, |a| a.elapsed().as_secs_f64())); if let Some(gbps)=line["traffic"].get("gbps").cloned() { line["gbps"]=gbps; } }
     if !st.error_stats.is_empty() {
@@ -158,16 +161,18 @@ fn vk_end(e: vk::Result, t: f64, st: &State) -> i32 {
 }
 
 #[derive(Debug)]
-struct Args { vram: bool, vram_profile: vram::VramProfile, load: cores::Kind, device: String, percent: u32, seconds: u64, experiment: experimental::Options }
+struct Args { vram: bool, vram_profile: vram::VramProfile, load: cores::Kind, device: String, percent: u32, seconds: u64, hold_seconds: u64, experiment: experimental::Options, reference: Option<(stock::Action, std::path::PathBuf)> }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let vram = match argv.first().map(String::as_str) {
         Some("vram") => true,
         Some("core") => false,
-        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop] | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]".into()),
+        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop|scattered|retention] [--hold-seconds 30..60] | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|cache|branch|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma] [--rounds N --reference-action capture|verify --reference-file PATH]".into()),
     };
     let (mut device, mut percent, mut seconds) = (None, None, None);
     let mut load = cores::Kind::Mix;
+    let mut hold = None;
+    let (mut reference_action, mut reference_file) = (None,None);
     let mut vram_profile = vram::VramProfile::Patterns;
     let (mut burst, mut reads, mut rounds) = (None, None, None);
     let mut it = argv[1..].iter();
@@ -178,6 +183,9 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--percent" if vram => percent = Some(val.parse::<u32>().map_err(|_| "--percent is not a number")?),
             "--seconds" => seconds = Some(val.parse::<u64>().map_err(|_| "--seconds is not a number")?),
             "--vram-profile" if vram => vram_profile = vram::VramProfile::parse(val).ok_or("unknown VRAM profile")?,
+            "--hold-seconds" if vram => hold = Some(val.parse::<u64>().map_err(|_| "invalid --hold-seconds")?),
+            "--reference-action" if !vram => reference_action=Some(stock::Action::parse(val).ok_or("invalid reference action")?),
+            "--reference-file" if !vram => reference_file=Some(std::path::PathBuf::from(val)),
             "--load" if !vram => load = cores::Kind::parse(val).ok_or("unknown --load profile")?,
             "--burst" if !vram => burst = Some(val.parse::<u32>().map_err(|_| "invalid --burst")?),
             "--reads" if !vram => reads = Some(val.parse::<u32>().map_err(|_| "invalid --reads")?),
@@ -189,6 +197,9 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     if vram && !(10..=95).contains(&percent) { return Err("--percent must be 10..95".into()); }
     let seconds = seconds.ok_or("--seconds is required")?;
     if seconds == 0 { return Err("--seconds must be at least 1".into()); }
+    let hold_seconds = hold.unwrap_or(30);
+    if hold.is_some() && vram_profile != vram::VramProfile::Retention { return Err("--hold-seconds requires retention".into()); }
+    if vram_profile == vram::VramProfile::Retention && (!(30..=60).contains(&hold_seconds) || seconds <= hold_seconds) { return Err("retention needs 30..60 hold seconds and a longer total duration".into()); }
     let mut experiment = experimental::Options::default();
     match load {
         cores::Kind::Experimental(p) => {
@@ -203,16 +214,22 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         _ if burst.is_some() || reads.is_some() || rounds.is_some() => return Err("experiment options require an experimental load".into()),
         _ => {}
     }
-    Ok(Args { vram, vram_profile, load, device: device.ok_or("--device is required")?, percent, seconds, experiment })
+    let reference=match (reference_action,reference_file) {
+        (None,None)=>None,
+        (Some(action),Some(path)) if matches!(load,cores::Kind::Experimental(p) if !p.droop()) && experiment.rounds.is_some() && !path.as_os_str().is_empty()=>Some((action,path)),
+        _=>return Err("stock reference requires a power profile, fixed --rounds, --reference-action capture|verify and --reference-file".into()),
+    };
+    Ok(Args { vram, vram_profile, load, device: device.ok_or("--device is required")?, percent, seconds, hold_seconds, experiment, reference })
 }
 
 fn list() -> i32 {
-    let gpus = device::open().and_then(|(_entry, instance)| device::list(&instance));
+    let gpus = device::open().and_then(|(entry, instance)| device::list(&instance).map(|g| (entry,instance,g)));
     match gpus {
-        Ok(g) => {
+        Ok((_entry,instance,g)) => {
             let arr: Vec<Value> = g.iter().map(|g| json!({
                 "pci": g.pci, "name": g.name, "vendor_id": g.vendor_id, "device_id": g.device_id,
-                "type": g.kind, "vram_mib": g.vram_mib, "driver": g.driver})).collect();
+                "type": g.kind, "vram_mib": g.vram_mib, "driver": g.driver,
+                "reported_arithmetic": device::arithmetic_features(&instance,g)})).collect();
             println!("{}", Value::Array(arr));
             0
         }
@@ -236,7 +253,10 @@ fn main() {
                 libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
             }
-            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds, a.vram_profile) } else { cores::run(&a.device, a.seconds, a.load, a.experiment) })
+            if let Some((action,path)) = a.reference {
+                if let cores::Kind::Experimental(profile)=a.load { std::process::exit(stock::run(&a.device,a.seconds,profile,a.experiment,action,&path)); }
+            }
+            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds, a.vram_profile, a.hold_seconds) } else { cores::run(&a.device, a.seconds, a.load, a.experiment) })
         }
         Err(e) => init_failed(&e),
     }
@@ -251,10 +271,13 @@ mod tests {
         let args = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
         let base="vram --device vk:0 --percent 10 --seconds 60";
         assert_eq!(args(base).unwrap().vram_profile,vram::VramProfile::Patterns);
-        for profile in ["invert","combo-power","combo-droop"] {
+        for profile in ["invert","combo-power","combo-droop","scattered","retention"] {
             assert_eq!(args(&format!("{base} --vram-profile {profile}")).unwrap().vram_profile.name(),profile);
         }
         assert!(args(&format!("{base} --vram-profile nonsense")).is_err());
+        assert!(args(&format!("{base} --hold-seconds 30")).is_err());
+        assert!(args(&format!("{base} --vram-profile retention --hold-seconds 60")).is_err());
+        assert!(args(&format!("{base} --vram-profile retention --hold-seconds 29")).is_err());
         assert!(args("core --device vk:0 --seconds 60 --vram-profile invert").is_err());
     }
 

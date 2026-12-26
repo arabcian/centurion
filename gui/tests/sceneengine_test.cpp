@@ -685,6 +685,19 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(!QApplication::activeModalWidget() && tab.fromEditor().command == "/bin/true edited");
         CHECK(tab.status_->text().contains("deleted outside"));
         CHECK(tab.saveCurrent() && scenes::load("C") && scenes::load("C")->command == "/bin/true edited");
+        CHECK(tab.onAc_->findData("C") >= 0 && tab.onBattery_->findData("C") >= 0);
+        // SC-41: reload clean editors; protect dirty ones from an external overwrite.
+        scene("C", R"({"command":"/bin/true external"})");
+        tab.hide();
+        tab.show();
+        CHECK(tab.fromEditor().command == "/bin/true external" && !tab.hasUnappliedChanges());
+        tab.command_->setText("/bin/true draft");
+        scene("C", R"({"command":"/bin/true newer"})");
+        tab.hide();
+        tab.show();
+        CHECK(tab.fromEditor().command == "/bin/true draft" && tab.hasUnappliedChanges());
+        CHECK(!tab.saveCurrent() && scenes::load("C")->command == "/bin/true newer");
+
     } else if (test == "import") {  // SC-15, SC-16
         scene("Game (1)", R"({"platform_profile":"balanced"})");
         put(automation, R"({"auto":false,"rules_on":true,"on_ac":"A"})");  // rules alone act on their own, too
@@ -850,6 +863,23 @@ int sceneEngineTest(int argc, char **argv) {
         const auto record = QJsonDocument::fromJson(saved().trimmed()).object();
         CHECK(record.value("transaction_id").toString() == "late" && record.value("outcome").toString() == "deferred_failed");
         CHECK(record.value("components").toArray().first().toObject().value("detail").toString() == "stream lost");
+        // SC-39/40: a late failure marks only the published owning generation.
+        const auto originalState = get(stateFile());
+        put(stateFile(), R"({"active":"B","scene_generation":"owned","published":"owned","partial":false,"gpu_pending":"owned"})");
+        e.liveTransaction_ = "stale";
+        e.endLiveWatch("deferred_failed", "stale failure");
+        CHECK(!state().value("partial").toBool());
+        e.liveTransaction_ = "owned";
+        e.endLiveWatch("deferred_failed", "owned failure");
+        CHECK(state().value("partial").toBool() && state().value("gpu_pending").toString() == "owned");
+        e.liveTransaction_ = "success";
+        e.endLiveWatch("deferred_returned_unverified", "Streaming");
+        e.liveTransaction_ = "superseded";
+        e.endLiveWatch("deferred_superseded", "Replaced");
+        CHECK(saved().contains("deferred_returned_unverified") && saved().contains("deferred_superseded"));
+        if (originalState.isEmpty()) QFile::remove(stateFile());
+        else put(stateFile(), originalState);
+
         // A transaction longer than the live list: its saved record is shown whole.
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();

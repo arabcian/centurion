@@ -331,3 +331,30 @@ fn bad_arguments_and_unknown_device_are_init_failed() {
         assert_eq!((end(&lines)["status"].as_str(), code), (Some("init_failed"), 3), "{args:?}");
     }
 }
+
+
+#[cfg(not(feature="fault-inject"))]
+#[test]
+fn new_coverage_profiles_pass() {
+    let Some(dev)=cpu_device() else{return};
+    for profile in ["cache","branch"] {
+        let (lines,code,_)=run(&["core","--device",&dev,"--seconds","5","--load",profile]);
+        assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0),"{profile}: {lines:?}");
+        assert_eq!(end(&lines)["coverage_complete"],true);
+    }
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","10","--vram-profile","scattered"]);
+    assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0));
+}
+#[cfg(feature="fault-inject")]
+#[test]
+fn new_coverage_profiles_detect_faults() {
+    let Some(dev)=cpu_device() else{return};
+    for profile in ["cache","branch"] {
+        let (lines,code,_)=run(&["core","--device",&dev,"--seconds","10","--load",profile]);
+        assert_eq!((end(&lines)["status"].as_str(),code),(Some("fail"),1),"{profile}: {lines:?}");
+        assert!(end(&lines)["errors"].as_u64().unwrap()>0);
+    }
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile","scattered"]);
+    assert_eq!((end(&lines)["status"].as_str(),code),(Some("fail"),1));
+    assert_eq!(end(&lines)["error_stats"]["scattered"]["wrong_words"],1);
+}

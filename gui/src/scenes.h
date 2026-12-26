@@ -76,6 +76,7 @@ struct Auto {
     bool rulesEnabled = false;     // the app and game rules act (on AC power); independent of `enabled`
     QList<Rule> rules;             // any saved scene; first match wins
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
+    bool operator==(const Auto &) const = default;
 };
 
 /// A request of a scene step that root runs only once the user has approved its exact values (unlock.rs).
@@ -344,7 +345,7 @@ private:
     void watchLiveEffect(const QString &id);
     void endLiveWatch(const QString &state, const QString &detail);
     QString liveTransaction_, liveScene_, liveEffect_;  // the Reactive step waiting for its stream
-    QMetaObject::Connection liveStarted_, liveFailed_;
+    QMetaObject::Connection liveStarted_, liveFailed_, liveChanged_;
     void helper(const QString &name, const QJsonObject &req, Done done,
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);
 

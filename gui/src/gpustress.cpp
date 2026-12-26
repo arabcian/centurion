@@ -1,6 +1,7 @@
 #include "gpustress.h"
 
 #include <QDir>
+#include <QMap>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -42,12 +43,13 @@ Plan plan(Mode m, const QString &pci, int percent, int seconds, const QString &p
     if (m == Mode::Vram) p.args << QStringLiteral("--percent") << QString::number(percent);
     p.args << QStringLiteral("--seconds") << QString::number(seconds);
     if (m == Mode::Vram && !profile.isEmpty() && profile != QLatin1String("patterns")) {
-        const QStringList allowed{"invert","combo-power","combo-droop"};
+        const QStringList allowed{"invert","combo-power","combo-droop","scattered","retention"};
         if (!allowed.contains(profile)) { p.args.clear(); p.error = QStringLiteral("profile"); return p; }
+        if (profile == "retention" && seconds <= 30) { p.args.clear(); p.error = QStringLiteral("seconds"); return p; }
         p.args << QStringLiteral("--vram-profile") << profile;
     }
     if (m == Mode::Core && !profile.isEmpty() && profile != QLatin1String("mix")) {
-        const QStringList allowed{"classic","exact","droop","step","power-1","power-2","power-4","power-mem64","power-mem256",
+        const QStringList allowed{"classic","exact","droop","step","cache","branch","power-1","power-2","power-4","power-mem64","power-mem256",
                                   "droop-fma-control","droop-fma-barrier","droop-fma"};
         if (!allowed.contains(profile)) { p.args.clear(); p.error = QStringLiteral("profile"); return p; }
         p.args << QStringLiteral("--load") << profile;
@@ -67,7 +69,7 @@ void feed(Run &r, const QString &line) {
         r.suite = o.value(QStringLiteral("suite")).toInt();
         r.experiment = o.value("experiment").toObject();
     } else if (ev == QLatin1String("phase")) {
-        r.active = o.value("phase").toString() == QLatin1String("active");
+        r.active = o.value("phase").toString() == QLatin1String("active") || o.value("phase").toString() == QLatin1String("hold");
     } else if (ev == QLatin1String("progress") || ev == QLatin1String("end")) {
         // progress / end carry the full count; the error lines are capped (16 a pass, 200 a run).
         r.errors = std::max<qint64>(r.errors, o.value(QStringLiteral("errors")).toInteger());
@@ -131,6 +133,63 @@ QString verdictName(Verdict v) {
     case Verdict::Incomplete: break;
     }
     return QStringLiteral("incomplete");
+}
+
+std::optional<QString> powerWinner(const QJsonArray &history, const QString &pci) {
+    const QStringList names{"power-1","power-2","power-4","power-mem64","power-mem256"};
+    if (pci.isEmpty()) return std::nullopt;
+    QJsonObject anchor;
+    QMap<QString,QList<double>> measurements;
+    QMap<QString,QJsonObject> shapes;
+    for (qsizetype i=history.size(); i>0; --i) {
+        const auto r=history.at(i-1).toObject();
+        if (r.value("pci").toString()!=pci || r.value("mode").toString()!="core") continue;
+        const QString name=r.value("test_load").toString();
+        if (!names.contains(name)) continue;
+        // Do not cherry-pick past a more recent failed or incomplete run.
+        const auto summary=r.value("load").toObject();
+        const auto timing=r.value("submissions").toObject();
+        const auto experiment=r.value("experiment").toObject();
+        const auto checked=r.value("test_loads").toObject().value(name).toObject();
+        double w=summary.value("window_watts").toDouble();
+        if (r.value("verdict").toString()!="pass" || !r.value("curve_unchanged").toBool() ||
+            !r.value("curve_journal_verified").toBool() || r.value("errors").toInteger(-1)!=0 ||
+            r.value("faults").toInteger(-1)!=0 || !timing.value("coverage_complete").toBool() ||
+            timing.value("timing_invalid").toInteger(-1)!=0 || checked.value("passes").toInteger()<=0 ||
+            experiment.value("profile").toString()!=name || !summary.value("window_power_valid").toBool() ||
+            summary.value("window_intervals").toInt()<30 || r.value("active_s").toDouble()<35 ||
+            !std::isfinite(w) || w<=0 || (r.value("curve_fp").toString().isEmpty() && r.value("curve").toString()!="stock") ||
+            r.value("driver").toString().isEmpty() || r.value("boot").toString().isEmpty()) {
+            if (measurements.value(name).size()<2) return std::nullopt;
+            continue;
+        }
+        if (anchor.isEmpty()) anchor=r;
+        for (const auto *key:{"boot","driver","curve","curve_fp","requested_seconds"}) {
+            if (r.value(key)!=anchor.value(key)) {
+                // A different condition bounds the comparable history.
+                goto finished;
+            }
+        }
+        if (measurements.value(name).size()>=2) continue;
+        if (shapes.contains(name) && shapes.value(name)!=experiment) return std::nullopt;
+        shapes[name]=experiment;
+        measurements[name].append(w);
+    }
+finished:
+    for (const auto &name:names) if (measurements.value(name).size()!=2) return std::nullopt;
+    for (const auto &name:names) {
+        const auto a=measurements.value(name);
+        const double floor=std::min(a[0],a[1]);
+        bool wins=true;
+        for (const auto &other:names) if(other!=name) {
+            const auto b=measurements.value(other);
+            // Require separation beyond both observed repeat spread and a 1 W floor.
+            const double spread=std::max({1.0,std::abs(a[0]-a[1]),std::abs(b[0]-b[1])});
+            if (floor<=std::max(b[0],b[1])+spread) {wins=false;break;}
+        }
+        if(wins)return name;
+    }
+    return std::nullopt;
 }
 
 QString stateFile() {
@@ -377,7 +436,7 @@ std::optional<double> vramDrop(const QJsonObject &r, const QJsonArray &history) 
         return n.isEmpty() ? QStringLiteral("patterns") : n;
     };
     // Combined wall-clock throughput depends on the amount of FMA work: it is not a VRAM baseline.
-    if (!eligible(r) || profile(r).startsWith("combo-")) return std::nullopt;
+    if (!eligible(r) || profile(r).startsWith("combo-") || profile(r) == "retention") return std::nullopt;
     for (qsizetype i=history.size(); i>0; --i) {
         const auto old=history.at(i-1).toObject();
         if (!eligible(old) || old.value("id") == r.value("id")) continue;
