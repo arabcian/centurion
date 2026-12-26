@@ -9,7 +9,19 @@ const GROUP: u32 = 256;
 const GROUPS: u32 = 256;
 const INV: u32 = GROUP*GROUPS;
 const MAX_ROUNDS: u32 = 128;
-const SAMPLES: u32 = INV/4096;
+/// The CPU oracle checks one invocation in every this many; no dispatch is smaller.
+const STRIDE: u32 = 4096;
+const MIN_GROUPS: u32 = STRIDE/GROUP;
+/// Size steps in a full dispatch. A size up to this takes that many `MIN_GROUPS` for one round (a software or very
+/// slow device); a larger one takes all groups and `size / FULL` rounds.
+const FULL: u32 = GROUPS/MIN_GROUPS;
+
+fn shape(size:u32) -> (u32,u32) {
+    if size<=FULL {(size*MIN_GROUPS,1)} else {(GROUPS,size/FULL)}
+}
+fn size(groups:u32,rounds:u32) -> u32 {
+    if rounds==1 {groups/MIN_GROUPS} else {rounds*FULL}
+}
 
 fn branch(seed:u32,id:u32,rounds:u32) -> u32 {
     let mut s=hash(id ^ hash(seed));
@@ -33,7 +45,7 @@ fn cache_sample(seed:u32,id:u32,rounds:u32) -> (u32,u32) {
 }
 
 pub struct Coverage {
-    ctx:Rc<Ctx>, cache:bool, rounds:u32, sent:u64,
+    ctx:Rc<Ctx>, cache:bool, groups:u32, rounds:u32, sent:u64,
     set:vk::DescriptorSet, layout:vk::PipelineLayout,
     first:vk::Pipeline, second:vk::Pipeline, found:Buf, samples:Buf,
     want:[Vec<(u32,u32)>; DEPTH],
@@ -62,11 +74,12 @@ impl Coverage {
         let module=ctx.module(SPV)?;
         let first=ctx.pipeline(layout,module,if cache {c"shared_test"} else {c"branch_test"})?;
         let second=ctx.pipeline(layout,module,if cache {c"storage_test"} else {c"branch_check"})?;
-        Ok(Self{ctx,cache,rounds:1,sent:0,set,layout,first,second,found,samples,want:Default::default()})
+        Ok(Self{ctx,cache,groups:GROUPS,rounds:1,sent:0,set,layout,first,second,found,samples,want:Default::default()})
     }
     fn submit(&mut self,slot:usize,seed:u32,rounds:u32,fault:u32)->Result<(),vk::Result> {
-        self.want[slot]=(0..SAMPLES).map(|k|{
-            let id=k*4096+(hash(seed)&4095);
+        let groups=self.groups;
+        self.want[slot]=(0..groups*GROUP/STRIDE).map(|k|{
+            let id=k*STRIDE+(hash(seed)&(STRIDE-1));
             if self.cache {cache_sample(seed,id,rounds)} else {(id,branch(seed,id,rounds))}
         }).collect();
         for stage in 0..2 {
@@ -83,8 +96,8 @@ impl Coverage {
                 unsafe {
                     d.cmd_bind_pipeline(cmd,vk::PipelineBindPoint::COMPUTE,pipeline);
                     d.cmd_bind_descriptor_sets(cmd,vk::PipelineBindPoint::COMPUTE,self.layout,0,&[self.set],&[offset,offset]);
-                    d.cmd_push_constants(cmd,self.layout,vk::ShaderStageFlags::COMPUTE,0,&ctx::bytes([rounds,seed,fault,GROUPS]));
-                    d.cmd_dispatch(cmd,GROUPS,1,1);
+                    d.cmd_push_constants(cmd,self.layout,vk::ShaderStageFlags::COMPUTE,0,&ctx::bytes([rounds,seed,fault,groups]));
+                    d.cmd_dispatch(cmd,groups,1,1);
                 }
             }
         })
@@ -113,7 +126,9 @@ impl Coverage {
 }
 impl Load for Coverage {
     fn ready(&mut self,seed:u32,log:&mut Log)->Result<Option<Halt>,vk::Result> {
-        let result=cores::calibrate_bounded(self.rounds,1,MAX_ROUNDS,log.until,|rounds|{
+        let result=cores::calibrate_bounded(size(self.groups,self.rounds),1,MAX_ROUNDS*FULL,log.until,|size|{
+            let (groups,rounds)=shape(size);
+            self.groups=groups;
             let start=Instant::now();
             self.submit(0,seed,rounds,0)?;
             let took=self.ctx.wait(0,start)?;
@@ -121,8 +136,8 @@ impl Load for Coverage {
             Ok(took.unwrap_or(f64::NAN))
         })?;
         if let Some(h)=cores::halt(log.until){return Ok(Some(h));}
-        let Some((rounds,_))=result else{return Ok(Some(Halt::TooSlow));};
-        self.rounds=rounds;
+        let Some((size,_))=result else{return Ok(Some(Halt::TooSlow));};
+        (self.groups,self.rounds)=shape(size);
         Ok(None)
     }
     fn send(&mut self,pass:u64)->Result<(),vk::Result>{
@@ -134,16 +149,29 @@ impl Load for Coverage {
     }
     fn wrong(&self,pass:u64)->Vec<Wrong>{self.findings((pass%DEPTH as u64) as usize)}
     // Count each checked observation, rather than counting the physical cache capacity.
-    fn bytes(&self)->u64{if self.cache {INV as u64*16*2*self.rounds as u64} else {INV as u64*4}}
+    fn bytes(&self)->u64{
+        let inv=(self.groups*GROUP) as u64;
+        if self.cache {inv*16*2*self.rounds as u64} else {inv*4}
+    }
     fn info(&self)->Option<(&'static str,serde_json::Value)> {
         Some(("experiment",serde_json::json!({"profile":if self.cache{"cache"}else{"branch"},
-            "rounds":self.rounds,"invocations":INV,"oracle_samples":SAMPLES,
-            "working_set_bytes":if self.cache {INV*16}else{INV*4}})))
+            "rounds":self.rounds,"invocations":self.groups*GROUP,"oracle_samples":self.groups*GROUP/STRIDE,
+            "working_set_bytes":self.groups*GROUP*if self.cache {16}else{4}})))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn sizes_grow_from_a_few_groups_to_many_rounds(){
+        assert_eq!(shape(1),(16,1));
+        assert_eq!(shape(FULL),(256,1));
+        assert_eq!(shape(2*FULL),(256,2));
+        assert_eq!(shape(MAX_ROUNDS*FULL),(256,MAX_ROUNDS));
+        for n in 1..=MAX_ROUNDS*FULL {
+            let (groups,rounds)=shape(n);
+            assert!(size(groups,rounds)<=n && groups*GROUP>=STRIDE);
+        }
+    }
     #[test] fn oracle_is_deterministic_and_seed_sensitive(){
         assert_eq!(branch(1,2,5),branch(1,2,5));
         assert_ne!(branch(1,2,5),branch(2,2,5));
