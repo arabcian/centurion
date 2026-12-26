@@ -323,7 +323,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 |---|---|---|---|---|
 | `net.tcp_congestion` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `net.default_qdisc` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
-| `net.wifi_power_save` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
+| `net.wifi_power_save` | ayrı komut | `--wifi-probe` | kural + ölçüm | ana oturumda ölçülmez |
 | `net.tcp_slow_start_after_idle` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.tcp_mtu_probing` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.netdev_max_backlog` | hayır | — | — | grup kalibrasyon kapsamı dışında |
@@ -396,7 +396,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `pm.pci_runtime` | evet (yalnız pilde) | dev[power] | kural + ölçüm |  |
 | `pm.usb_runtime` | evet (yalnız pilde) | dev[power] | kural + ölçüm |  |
 | `pm.sata_alpm` | evet (yalnız pilde) | dev[power] | kural + ölçüm |  |
-| `pm.nvme_latency_us` | evet (yalnız pilde) | dev[power] | kural + ölçüm |  |
+| `pm.nvme_latency_us` | evet (yalnız pilde) | dev[power+wake] | kural + ölçüm |  |
 
 ## Stability (1)
 

@@ -659,6 +659,8 @@ pub struct Profile {
     pub amd_igpu: bool,
     pub intel_igpu: bool,
     pub wifi: bool,
+    /// Wi-Fi adapters present (`bench::wifi_adapter`): a probe of another adapter does not count.
+    pub wifi_adapters: Vec<String>,
     pub kernel: (u32, u32),
     pub mglru_ttl_step_ms: i64,
     pub numa_nodes: usize,
@@ -825,6 +827,7 @@ impl Profile {
             amd_igpu: amd_i,
             intel_igpu: intel_i,
             wifi,
+            wifi_adapters: crate::bench::wifi_adapters(),
             kernel: kernel_release(),
             numa_nodes,
             scx,
@@ -880,6 +883,11 @@ impl Profile {
         let Some(m) = self.calibration.as_ref().and_then(|cal| cal.get(key, reference, value, b)) else { return };
         overlay(&mut c.fx, m);
         c.why.push_str(" (effects measured on this machine)");
+    }
+    /// The Wi-Fi probe of an adapter this machine has now (`centurion-calibrate --wifi-probe`).
+    fn wifi_probe(&self) -> Option<&Value> {
+        self.calibration.as_ref()?.wifi.as_ref()
+            .filter(|w| w["lat"].is_number() && w["adapter"].as_str().is_some_and(|a| self.wifi_adapters.iter().any(|x| x == a)))
     }
     /// Whether this machine has the knob (see `unusable`).
     fn usable(&self, key: &str) -> bool { !self.unusable.contains_key(key) }
@@ -1175,7 +1183,7 @@ impl<'a> Rules<'a> {
         let cal = self.p.calibration.as_ref();
         let share = self.blend();
         let seen = |v: &str| cal.and_then(|c| c.get(key, &d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-        alts.retain_mut(|c| match anchor_dist(&vstr(&c.value), &d0) {
+        alts.retain_mut(|c| match dose_dist(key, &vstr(&c.value), &d0) {
             // Measured twice or more: one more doubling is allowed.
             Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen(&vstr(&c.value)) >= 2.0) => false,
             Some(d) => { c.dev += 0.1 * d; c.fx = sub(c.fx, fx0); true }
@@ -1187,7 +1195,8 @@ impl<'a> Rules<'a> {
     }
 
     fn choose_raw(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
-        let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key);
+        let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key)
+            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0));
         let prev = std::mem::replace(&mut self.src, if self.p.learned_risk(key).is_none() { "retired" } else if measured { "measured" }
             else if key == "vm.watermark_scale_factor" && self.p.evidence.reclaim_strength() > 0.0 { "evidence" } else { "estimate" });
         let r = self.choose_pick(key, reference, alts);
@@ -1235,7 +1244,7 @@ impl<'a> Rules<'a> {
                          else { cal.get(key, &reference, v, share)? }))
             }).collect();
             if !pts.iter().any(|(n, _)| *n == r) { pts.push((r, calib::Measured::zero())); }
-            if pts.len() >= 3 && !cal.in_unsafe_set(key) {
+            if pts.len() >= 3 && !cal.in_unsafe_set(key) && !calib::stepped(key) {
                 for (v, m) in calib::curve(&pts) {
                     if vals.iter().any(|x| x.parse::<i64>().ok() == Some(v)) { continue; }
                     let mut c = cand(v, Fx::default(), 0.2, format!("{key} = {v} (dose interpolated between measured values)."));
@@ -1355,6 +1364,9 @@ fn unseen_cost(p: &Profile, key: &str, value: &str) -> f64 {
         _ => 0.0,
     }
 }
+
+/// `anchor_dist` for a knob: None where the numbers are no doses (`calib::stepped`).
+fn dose_dist(key: &str, a: &str, b: &str) -> Option<f64> { if calib::stepped(key) { None } else { anchor_dist(a, b) } }
 
 /// log2 distance of two numeric values; None for text and for 0 against a non-zero value:
 /// 0 switches the feature off (writeback throttling, boosted reclaim, background compaction,
@@ -1591,7 +1603,7 @@ impl<'a> Rules<'a> {
             let mut dev = 0.2;
             if let Some(d0) = &d0 {
                 let seen = cal.and_then(|c| c.get(key, d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-                match anchor_dist(v, d0) {
+                match dose_dist(key, v, d0) {
                     Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen >= 2.0) => continue,
                     Some(d) => dev += 0.1 * d,
                     None => dev += 0.1,
@@ -1669,7 +1681,7 @@ fn joint_pass(r: &mut Rules) {
         let mut values = joint.values(&key);
         if boot.is_some() { values.push(reference.clone()); }
         let zero = boot.as_ref().unwrap_or(&reference);
-        let values = if cal.in_unsafe_set(&key) { values } else { model::with_mids(zero, &values, step) };
+        let values = if cal.in_unsafe_set(&key) || calib::stepped(&key) { values } else { model::with_mids(zero, &values, step) };
         let c = r.level_costs(&key, zero, &values);
         // A rule chose a value that was never measured: nothing to weigh it against, it stays.
         let ruled = r.out.iter().find(|d| d.key == key.as_str()).map(|d| vstr(&d.value));
@@ -2129,9 +2141,21 @@ fn io_rules(r: &mut Rules) {
         r.set_live("net.default_qdisc", "fq", "fq pacing, the qdisc BBR was designed for.");
     }
     if p.wifi && !tune::wireless_pm_locked() {
+        // A probe on this adapter replaces the estimated latency; the radio's power stays an estimate.
+        let (off, on, seen) = match p.wifi_probe() {
+            Some(w) => {
+                let half = w["lat"].as_f64().unwrap_or(0.0).clamp(-1.0, 1.0) / 2.0;
+                let ms = |k: &str| format!("{:.0} ms", w[k][1].as_f64().unwrap_or(f64::NAN));
+                (half, -half, format!(" Measured here: 9 of 10 answers of the gateway within {} with power save and {} without (the power figure is an estimate).", ms("on_ms"), ms("off_ms")))
+            }
+            None => (0.12, -0.08, String::new()),
+        };
+        if seen.is_empty() && p.calibration.as_ref().is_some_and(|c| c.wifi.is_some()) {
+            r.notes.push("Wi-Fi power save: the stored probe belongs to another adapter, the estimate stands in (centurion-calibrate --wifi-probe measures this one).".into());
+        }
         r.choose("net.wifi_power_save", leave(), vec![
-            cand("0", fx(0.12, 0.0, -0.10, 0.0, 0.0), 0.2, "Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more."),
-            cand("1", fx(-0.08, 0.0, 0.08, 0.0, 0.0), 0.2, "802.11 power save: radio dozes between beacons; ping jitter under light traffic."),
+            cand("0", fx(off, 0.0, -0.10, 0.0, 0.0), 0.2, format!("Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more.{seen}")),
+            cand("1", fx(on, 0.0, 0.08, 0.0, 0.0), 0.2, format!("802.11 power save: radio dozes between beacons; ping jitter under light traffic.{seen}")),
         ]);
         match r.g {
             Gaming => {
@@ -2188,7 +2212,7 @@ fn device_rules(r: &mut Rules) {
         let on = hda.as_deref() != Some("0");
         r.set_live("snd.hda_power_save_controller", if on { "1" } else { "0" }, "Controller follows the codec's power saving.");
     }
-    if p.nvme {
+    if p.nvme && !r.measured_rule("pm.nvme_latency_us") {
         r.choose("pm.nvme_latency_us", leave(), vec![
             cand(0, fx(0.03, 0.0, -0.25, 0.0, 0.0), 0.3, "APST off: an idle NVMe never needs to wake from a deep state; ~0.5-1 W more at idle."),
             cand(100_000, fx(-0.02, 0.0, 0.15, 0.0, -0.03), 0.3, "Every APST state allowed: deepest NVMe idle; wake cost mostly hidden by the page cache."),
@@ -3652,7 +3676,7 @@ mod tests {
             cstates: vec![CState { name: "POLL".into(), latency_us: 0 }, CState { name: "C1".into(), latency_us: 1 },
                           CState { name: "C2".into(), latency_us: 18 }, CState { name: "C3".into(), latency_us: 350 }],
             ram_kb: 32_166_484, swap: SwapKind::Zram, nvme: true, rotational: false, sata_hosts: false,
-            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true,
+            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true, wifi_adapters: vec!["mt7925e 14c3:7925".into()],
             kernel: (7, 2), mglru_ttl_step_ms: 1, numa_nodes: 1, scx: vec!["lavd".into()], project_c: false, dynamic_epp: true, uncore: None,
             clocksources: vec!["tsc".into(), "hpet".into(), "acpi_pm".into()],
             evidence: Evidence::default(),
@@ -4754,6 +4778,75 @@ mod tests {
         let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
         assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+    }
+
+    /// A device signature: per value of the NVMe sleep limit its effect on the first read and on the machine's power.
+    fn nvme_signature(effects: &[(&str, f64, f64)]) -> Profile {
+        let key = "pm.nvme_latency_us";
+        let mut p = with_defaults(legion(), &[(key, "100000")]);
+        p.current.insert(key.into(), "100000".into());
+        let mut rng = model::Rng::new(3);
+        let mut noise = || ((rng.unit() + rng.unit()) - 1.0) * 0.02;
+        let rows: Vec<calib::Row> = (0..60).map(|i| {
+            let e = effects.get(i % (effects.len() + 1));
+            calib::Row { phase: calib::Phase::Dev, sess: 1, pos: i as f64 / 60.0, cfg: e.map(|e| vec![(key.to_owned(), e.0.to_owned())]).unwrap_or_default(),
+                         y: [e.map_or(0.0, |e| e.1) + noise(), f64::NAN, e.map_or(0.0, |e| e.2) + noise(), f64::NAN],
+                         w: 1.0, bv: calib::BENCH_VERSION, src: calib::PowerSrc::Battery, ..Default::default() }
+        }).collect();
+        let mut cal = calib::Calibration::default();
+        cal.put_session(calib::Phase::Dev, 1, rows);
+        cal.refs.insert(key.into(), "100000".into());
+        p.calibration = Some(cal);
+        p
+    }
+
+    #[test]
+    fn nvme_sleep_is_chosen_by_wake_up_and_power_together() {
+        let limit = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "pm.nvme_latency_us").cloned();
+        // A slow wake-up from the deepest state, which the middle limit avoids at almost no cost in power.
+        let p = nvme_signature(&[("0", 0.40, -0.25), ("10000", 0.38, -0.01)]);
+        assert_eq!(limit(&p, Goal::Gaming), Some(json!(10_000)), "a measured limit, not a value in between");
+        // Hardly any wake-up cost: the watts decide, also for gaming, and the drive keeps its deepest state.
+        let p = nvme_signature(&[("0", 0.02, -0.25), ("10000", 0.01, -0.15)]);
+        for g in [Goal::Gaming, Goal::PowerSave] { assert!(limit(&p, g).is_none_or(|v| v == json!(100_000)), "{g:?}"); }
+        // The same slow drive on battery life: the watts outweigh it.
+        let p = nvme_signature(&[("0", 0.40, -0.25), ("10000", 0.38, -0.20)]);
+        assert!(limit(&p, Goal::PowerSave).is_none_or(|v| v == json!(100_000)));
+    }
+
+    #[test]
+    fn a_wifi_probe_replaces_the_estimated_latency_of_power_save() {
+        let decide_with = |wifi: Value, g: Goal| {
+            let mut p = with_defaults(legion(), &[("net.wifi_power_save", "1")]);
+            let mut cal = calib::Calibration::default();
+            cal.wifi = Some(wifi);
+            p.calibration = Some(cal);
+            decide_weighted(g, &p, Weights::for_goal(g))
+        };
+        let probe = |lat: f64, adapter: &str| json!({"adapter": adapter, "lat": lat, "on_ms": [90.0, 250.0], "off_ms": [2.0, 5.0]});
+        let here = "mt7925e 14c3:7925";
+        let (d, scores, _) = decide_with(probe(0.9, here), Goal::Gaming);
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("0"), "measured"));
+        assert!(row.why.contains("250"), "the figure behind the choice: {}", row.why);
+        let off = scores["net.wifi_power_save"].as_array().unwrap().iter().find(|c| c["value"] == "0").unwrap();
+        assert_eq!(off["fx"]["latency"], json!(0.9));
+        assert!(off["fx"]["power"].as_f64().unwrap() < 0.0, "the radio's power stays an estimate");
+        // No measurable delay on this machine: nothing speaks for a radio that never sleeps.
+        let (d, _, _) = decide_with(probe(0.0, here), Goal::Gaming);
+        assert!(get(&d, "net.wifi_power_save").is_none_or(|v| v == &json!("1")), "{:?}", get(&d, "net.wifi_power_save"));
+        // The radio's estimated power decides then, and the row says estimate.
+        let mut p = with_defaults(legion(), &[("net.wifi_power_save", "0")]);
+        let mut cal = calib::Calibration::default();
+        cal.wifi = Some(probe(0.0, here));
+        p.calibration = Some(cal);
+        let (d, _, _) = decide_weighted(Goal::PowerSave, &p, Weights::for_goal(Goal::PowerSave));
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("1"), "estimate"));
+        // Another adapter's probe says nothing here: the estimate decides and says so.
+        let (d, _, _) = decide_with(probe(0.0, "iwlwifi 8086:2725"), Goal::Gaming);
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("0"), "estimate"));
     }
 
     #[test]

@@ -296,11 +296,41 @@ only be scored by rules. A session on battery adds a DEV phase: runtime PM of PC
 connected USB devices, HDA codec / controller power-down, USB autosuspend of connected
 devices, NVMe APST tolerance, SATA ALPM and AHCI runtime PM, disk APM, panel ABM, Ethernet
 EEE. A run lets the devices settle for 3 s and averages the battery reading over at least
-10 s and four fresh updates; nothing else runs. Left out on purpose: PCIe ASPM policy and
+10 s and four fresh updates; nothing else runs during that window. Left out on purpose: PCIe ASPM policy and
 per-link ASPM (they reach the NVIDIA dGPU's links; a D3cold wake failure is a hard hang),
 radios (a choice of what to use), the iGPU DPM level, suspend mode and Wake-on-LAN. The
-DEV model adds to the joint model with the power weight alone (it measures nothing else);
-rule-chosen device values stay unless the measurements credibly contradict them.
+DEV model adds to the joint model with the power weight and, for the drive's wake-up, the
+latency weight times the storage weight; rule-chosen device values stay unless the
+measurements credibly contradict them.
+
+**What waking the drive costs.** A session with the NVMe sleep limit
+(`pm.nvme_latency_us`) also reads the drive after the power window: it leaves every NVMe
+drive alone for 2.5 s, then times one 4 KiB direct read at a random place (read-only), twice
+per run (about 6 s more). A wait during which any other I/O reached a drive is repeated, at
+most four waits per run; without two quiet ones the run has no such figure. The value is
+compared as `ln((frame + wake) / (frame + reference))` with a frame of 16.7 ms: 8 ms instead
+of 0.1 ms counts as half a frame, not as eighty times worse. That scale is a judgement, not a
+measurement. Tried are 0 (no sleep) and a tenth of the live limit, never a deeper limit than
+the live one: a low limit may be there because the drive fails to wake. The limit picks
+among a few sleep states, so no value between two measured ones is proposed. The rows of
+single drives stay manual.
+
+## Wi-Fi power save
+
+`sudo centurion-calibrate --wifi-probe` (about 3 minutes, a command of its own so that it does not
+lengthen every session) switches 802.11 power save off / on / on / off in 15 s blocks and
+pings the local gateway about twice a second, nothing else. Neighbouring blocks are compared
+in pairs, typical and 90 % answer times against the same 16.7 ms frame; a 95 % interval
+that holds zero counts as "no difference" only when it stays within ±0.1. Nothing is stored when
+the interval is wider than that (too noisy to tell), when the gateway does not answer or
+leaves more than 10 % of the pings of a state unanswered, when the connection drops or changes gateway, or when another program
+changes power save. The setting goes back in every case (`--restore` after a crash).
+
+The signature keeps the adapter's driver and model, the answer times and the date, not the
+network's name or addresses. Autotune takes the result in place of its latency estimate while
+that adapter is present; what the radio draws stays an estimate. The result holds for the access
+point it was measured with: run it again on another network. The probe refuses to run
+while the wireless power-management switch is on, and it needs IPv4 and `iw`.
 
 ## CPU-GPU budget
 
@@ -1062,6 +1092,7 @@ centurion-calibrate --list [--budget N]            # knobs, excluded keys, depth
 sudo centurion-calibrate --scene Gaming            # measure in the Gaming scene's power context
 sudo centurion-calibrate --verify "Auto Gaming"    # the whole preset against the boot state (ABBA)
 sudo centurion-calibrate --gpu-coupling            # while a GPU-bound game runs: CPU-GPU power coupling
+sudo centurion-calibrate --wifi-probe              # connected to Wi-Fi: what power save adds to the way to the gateway
 sudo centurion-calibrate --field ~/flm/*.csv       # import game sessions' frame-time logs (A/B)
 sudo centurion-calibrate --schedule-boot --sessions 4   # calibrate at the next boot (idle, on AC)
 centurion-calibrate --status                       # boot calibration status
@@ -1102,6 +1133,7 @@ All options:
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
 | `--verify NAME [--rounds N] [--io] [--phase load] [--goal G\|all] [--sequential]` | the whole preset NAME against the boot state, ABBA |
 | `--gpu-coupling [--secs S]` | CPU-GPU power coupling while a GPU-bound load runs |
+| `--wifi-probe [--secs S]` | answer times of the local gateway with Wi-Fi power save on and off (default 180 s) |
 | `--field LOG... [--game NAME]` | import game sessions' frame-time logs (see *Field evidence*) |
 | `--schedule-boot [--sessions N] [--budget MIN] [--scene NAME]`, `--cancel-boot` | calibration at the next boot |
 | `--status` | boot calibration status (JSON) |

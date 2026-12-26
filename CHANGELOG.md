@@ -60,6 +60,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   `--list` names each with its reason. What an older signature holds about them is no longer applied by Autotune.
 - **The lowest CPU clock is measured:** the efficient floor against the hardware minimum, by idle power, frame time and power while gaming. Autotune
   follows the result where an effect is seen and keeps its rule otherwise.
+- **NVMe sleep is judged by its wake-up too.** On battery the calibration now measures the NVMe sleep limit: the power it saves and how long the
+  first read waits for the drive. It never lets a drive sleep deeper than it did at boot. Goals that weigh latency and storage can now pick a
+  shallower sleep instead of none.
+- **`centurion-calibrate --wifi-probe`** measures in about 3 minutes what Wi-Fi power save adds to the way to your gateway. Autotune uses it in
+  place of its estimate. No network name or address is stored.
 
 ### Calibration: scheduler settings that only root can read
 - The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value
