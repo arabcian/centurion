@@ -42,7 +42,8 @@ Description: power, fan, undervolt and lighting control for Lenovo Legion laptop
  keyboard lighting, scenes, system optimizations and health checks.
  Not an official Lenovo product.
 C
-(cd "$root" && find etc -type f -printf '/%p\n' | sort) > "$root/DEBIAN/conffiles"
+# Not the autostart entries: as conffiles they would outlive the program after "apt remove".
+echo /etc/logrotate.d/centurion > "$root/DEBIAN/conffiles"
 install -m 0755 packaging/debian/{postinst,prerm,postrm} "$root/DEBIAN/"
 install -d "$OUT"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$OUT/centurion_$V-1_${R}_amd64.deb"  # no ~ in the name: GitHub renames such a file
