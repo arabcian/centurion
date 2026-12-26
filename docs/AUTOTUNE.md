@@ -618,6 +618,20 @@ journal, so the run measured an EPP change and later runs started from another
 EPP than the reference. Rows an older version logged for these keys stay in the
 model as context; they never decide the key (the goal's rule does).
 
+**Settings the benchmarks cannot judge.** `vm.overcommit_memory` with its companions
+(`vm.overcommit_ratio`, `vm.user_reserve_kbytes`, `vm.admin_reserve_kbytes`),
+`vm.lowmem_reserve_ratio_dma32`, `kernel.sched_rr_timeslice_ms`, `kernel.watchdog_thresh`,
+`kernel.split_lock_mitigate` and `fs.fuse_max_pages_limit` are out of the plan. No
+benchmark depends on them, and strict overcommit (2) can stop a game, a browser or Wine
+from starting while memory is free: that is never tried unattended. What an older
+signature holds for them decides nothing; the split-lock rule of autotune stays.
+
+**Frequency floor.** `cpu.min_freq` is measured on the quiet machine (idle power, frame
+loop, game-loop frame time and power): the two floors `lowest_nonlinear` and
+`cpuinfo_min` against each other. Autotune follows the measurement where the benchmarks
+see an effect and its rule otherwise. A floor that is neither of the two, or differs
+between cores, is not measured. Intel offers one floor only, so there is nothing to compare.
+
 **One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
 CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key
 without a row of its own (like `launch.slice_us`): it writes one value to both CCD rows,

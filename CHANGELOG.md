@@ -45,6 +45,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Expedited RCU left on by a tool is switched off. Set on the kernel command line it is kept and only noted.
 - To save power Autotune lets F2FS write less often. After a crash up to about two minutes of work that no program synced can be lost.
 
+### Calibration: what it no longer tries, and the lowest clock
+- **Strict memory overcommit is never tried any more.** The calibration set `vm.overcommit_memory` to 2 on its own, which can stop games, browsers
+  and Wine from starting while memory is free. Eight more settings no benchmark can judge are out too, so a session has more time for the rest.
+  `--list` names each with its reason. What an older signature holds about them is no longer applied by Autotune.
+- **The lowest CPU clock is measured:** the efficient floor against the hardware minimum, by idle power, frame time and power while gaming. Autotune
+  follows the result where an effect is seen and keeps its rule otherwise.
+
 ### Calibration: scheduler settings that only root can read
 - The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value
   unreadable" and left out, among them the cache-aware scheduling epochs, the scheduler feature switches and the base slice.

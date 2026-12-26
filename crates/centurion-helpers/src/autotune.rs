@@ -2469,7 +2469,9 @@ fn cpu_rules(r: &mut Rules) {
     // lowest_nonlinear exists on amd-pstate only (intel_pstate offers cpuinfo_min alone; HWP stays out of
     // the inefficient range by itself): on Intel the non-power goals leave the floor as it is instead of
     // emitting a value the row refuses (it ended up in the report's "not offered" list).
-    if r.is(PowerSave) {
+    // Which floor saves power differs between machines: a measurement on this one decides where it sees an effect.
+    if r.measured_rule("cpu.min_freq") {
+    } else if r.is(PowerSave) {
         r.set("cpu.min_freq", "cpuinfo_min", "Hardware minimum floor: lowest absolute power for trickle loads.");
     } else if p.amd() {
         r.set("cpu.min_freq", "lowest_nonlinear", "Efficient floor: frequencies below lowest_nonlinear cost wake-up latency for almost no saving.");
@@ -4692,13 +4694,13 @@ mod tests {
         }
     }
 
-    /// Signature with two knobs a rule decides: split-lock mitigation (structural) and EPP boost.
+    /// Signature with two knobs a rule decides: timer migration (structural) and EPP boost.
     /// `harm`: latency effect of the rule's value of each on the synthetic machine.
-    fn ruled_signature(harm_split: f64, harm_boost: f64) -> Profile {
-        let kv = [("kernel.split_lock_mitigate", "1"), ("cpu.epp_boost", "0")];
+    fn ruled_signature(harm_timer: f64, harm_boost: f64) -> Profile {
+        let kv = [("kernel.timer_migration", "0"), ("cpu.epp_boost", "0")];
         let mut p = with_defaults(legion(), &kv);
         for (k, v) in kv { p.current.insert(k.into(), v.into()); }
-        let facs = vec![model::Factor { key: "kernel.split_lock_mitigate".into(), reference: "1".into(), values: vec!["0".into()] },
+        let facs = vec![model::Factor { key: "kernel.timer_migration".into(), reference: "0".into(), values: vec!["1".into()] },
                         model::Factor { key: "cpu.epp_boost".into(), reference: "0".into(), values: vec!["1".into()] }];
         let mut rng = model::Rng::new(5);
         let mut design = model::initial_design(&facs, 60, &mut rng);
@@ -4706,7 +4708,7 @@ mod tests {
         let n = design.len();
         let rows: Vec<calib::Row> = design.iter().enumerate().map(|(i, c)| {
             let has = |k: &str| c.iter().any(|(a, _)| a == k);
-            let y = if has("kernel.split_lock_mitigate") { harm_split } else { 0.0 } + if has("cpu.epp_boost") { harm_boost } else { 0.0 };
+            let y = if has("kernel.timer_migration") { harm_timer } else { 0.0 } + if has("cpu.epp_boost") { harm_boost } else { 0.0 };
             calib::Row { phase: calib::Phase::Load, sess: 1, pos: i as f64 / n as f64, t: 0, kernel: String::new(), cfg: c.clone(),
                          y: [y + ((rng.unit() + rng.unit()) - 1.0) * 0.04, f64::NAN, f64::NAN, f64::NAN], w: 1.0, bv: calib::BENCH_VERSION, ..Default::default() }
         }).collect();
@@ -4723,14 +4725,14 @@ mod tests {
         // effect" sent every calibrated knob back to its boot default.
         let p = ruled_signature(0.0, 0.0);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)), "{notes:?}");
+        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("rule-based choice(s) kept")), "{notes:?}");
         let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")), "desktop keeps the rule's EPP boost when nothing speaks against it");
         // Measured clearly worse than the reference on this machine: the rule's choice goes.
         let p = ruled_signature(-0.15, -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_ne!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)), "{d:?}");
+        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{d:?}");
         // EPP boost is a rule like any other: every goal follows credible harm.
         for g in [Goal::Gaming, Goal::Throughput, Goal::Desktop] {
             let (d, _, _) = decide_weighted(g, &p, Weights::for_goal(g));
@@ -4739,6 +4741,34 @@ mod tests {
         // Blind benchmarks leave the rule's EPP boost on for gaming too.
         let (d, _, _) = decide_weighted(Goal::Gaming, &ruled_signature(0.0, 0.0), Weights::for_goal(Goal::Gaming));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")));
+    }
+
+    /// Keys that left the calibration keep their rule: what an older signature measured of them (here a clear
+    /// harm of the rule's value) decides nothing any more.
+    #[test]
+    fn an_old_signature_of_an_excluded_key_does_not_overturn_its_rule() {
+        let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0"), ("vm.overcommit_memory", "0", "2"), ("vm.page_lock_unfairness", "5", "3")], 0.15);
+        let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert_eq!(get(&d, "vm.overcommit_memory"), None, "a measured gain of strict overcommit is never applied");
+        assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "the signature itself is read");
+        let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
+        let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn the_frequency_floor_follows_the_measurement_and_else_the_rule() {
+        let floor = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "cpu.min_freq").cloned();
+        // Never measured, or measured without a visible effect: the rule.
+        assert_eq!(floor(&legion(), Goal::Gaming), Some(json!("lowest_nonlinear")));
+        let blind = gaining_signature(&[("cpu.min_freq", "cpuinfo_min", "lowest_nonlinear")], 0.0);
+        assert_eq!(floor(&blind, Goal::Gaming), Some(json!("lowest_nonlinear")));
+        assert_eq!(floor(&blind, Goal::PowerSave), Some(json!("cpuinfo_min")));
+        // Measured: the better floor of this machine, whichever the rule prefers. A preset leaves out a value that is live.
+        let gains = gaining_signature(&[("cpu.min_freq", "lowest_nonlinear", "cpuinfo_min")], 0.15);
+        assert_eq!(floor(&gains, Goal::Gaming), Some(json!("cpuinfo_min")));
+        let harms = gaining_signature(&[("cpu.min_freq", "cpuinfo_min", "lowest_nonlinear")], -0.15);
+        assert_ne!(floor(&harms, Goal::Gaming), Some(json!("lowest_nonlinear")));
     }
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured

@@ -386,6 +386,11 @@ fn dies_epp_blocked(governors: [Option<String>; 2], dynamic_epp: Option<String>)
     None
 }
 
+/// Why the frequency floor cannot be measured from its live value (None = it can).
+fn floor_blocked(live: &str) -> Option<&'static str> {
+    (!["lowest_nonlinear", "cpuinfo_min"].contains(&live)).then_some("the live floor is neither of the two settings (another tool set it, or the cores differ): choose one first")
+}
+
 /// Live value of a group, as one of its labels. A Storage row whose disks disagree ("mixed",
 /// e.g. a USB stick next to the NVMe drives) takes the value of the disk the suite measures.
 fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
@@ -768,6 +773,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             skipped.push((key, "live TTL cannot be confirmed as restorable at this kernel's tick resolution".into()));
             continue;
         }
+        if let Some(why) = (key == "cpu.min_freq").then(|| floor_blocked(&reference)).flatten() { skipped.push((key, why.into())); continue; }
         let t = tune::find(&key);
         let mut opts: Vec<String> = t.map(|t| tune::options(t).into_iter().map(|(v, _)| v).collect()).unwrap_or_default();
         // "≤ POLL" (no real idle state) is never benchmarked.
@@ -5381,6 +5387,24 @@ mod tests {
         assert!(j.entries.is_empty(), "nothing system-wide is written for it");
         reset_probe_state();
         assert_eq!(bench::PROBE_SLICE_US.load(Ordering::SeqCst), 0);
+    }
+
+    /// `--only KEY` cannot bring back a setting the calibration must not write.
+    #[test]
+    fn strict_overcommit_is_listed_as_left_out_even_when_asked_for() {
+        let only = Some(vec!["vm.overcommit_memory".to_owned()]);
+        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), false);
+        assert!(items.iter().all(|i| i.key != "vm.overcommit_memory"));
+        assert!(skipped.iter().any(|(k, why)| k == "vm.overcommit_memory" && why.contains("refuse")), "{skipped:?}");
+    }
+
+    /// Per-core floors that differ have no single value a run could go back to as its reference.
+    #[test]
+    fn a_frequency_floor_that_is_no_single_setting_is_not_measured() {
+        assert_eq!(floor_blocked("lowest_nonlinear"), None);
+        assert_eq!(floor_blocked("cpuinfo_min"), None);
+        assert!(floor_blocked("mixed").is_some());
+        assert!(floor_blocked("1100000 kHz").is_some());
     }
 
     #[test]

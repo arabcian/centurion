@@ -105,7 +105,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `cpu.epp` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp_boost` | evet [Amd] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.boost` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
-| `cpu.min_freq` | hayır | — | yalnız kural | floor, power only |
+| `cpu.min_freq` | evet | idle[cpu+power] | kural + ölçüm |  |
 | `cpu.floor_freq` | hayır | — | yalnız kural | floor, power only |
 | `cpu.governor_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.governor_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
@@ -211,7 +211,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
 | `sched.ext` | hayır | — | yalnız kural | needs a userspace scheduler |
-| `kernel.split_lock_mitigate` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
+| `kernel.split_lock_mitigate` | hayır | — | yalnız kural | no split locks in the benchmarks: unmeasurable |
 | `kernel.watchdog` | hayır | — | yalnız kural | never disabled |
 | `kernel.nmi_watchdog` | evet | idle[cpu+power] | kural + ölçüm |  |
 | `kernel.rcu_expedited` | hayır | — | yalnız kural | grace-period waits do not occur in the benchmarks: unmeasurable |
@@ -280,7 +280,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `sched.numa_hot_threshold_ms` | hayır | — | — | memory tiering only |
 | `sched.rseq_slice_ext_nsec` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `kernel.sched_rt_runtime_us` | hayır | — | — | halving it throttles real-time audio and input threads |
-| `kernel.sched_rr_timeslice_ms` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
+| `kernel.sched_rr_timeslice_ms` | hayır | — | — | SCHED_RR programs only: none in the benchmarks |
 | `sched.mc_imbalance_pct` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.mc_min_interval` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.mc_max_interval` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
