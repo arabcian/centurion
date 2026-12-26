@@ -283,6 +283,17 @@ static int files() {
     other = record(10, "pass", boot);
     other["curve_unchanged"] = false;  // something else wrote the curve during the test
     CHECK(!uvevidence::fromTest(other, gpu, boot));
+    // The helper names a VRAM lock never written this boot as "no lock"; null is an unknown one, on either side.
+    auto unknownLock = observed(written(planned(b, START, steps[10], 2400, Top::Stop), steps[10].point, 2400));
+    auto unknownSeen = unknownLock["observed"].toObject();
+    unknownSeen["mem_lock"] = QJsonValue();
+    unknownLock["observed"] = unknownSeen;
+    other = record(10, "pass", boot);
+    other["curve_values"] = unknownLock;
+    CHECK(!uvevidence::fromTest(other, gpu, boot));
+    uvevidence::Gpu lockUnknown = gpu;
+    lockUnknown.readback["mem_lock"] = QJsonValue();
+    CHECK(!uvevidence::fromTest(record(10, "pass", boot), lockUnknown, boot));
     uvevidence::Gpu unnamed = gpu;
     unnamed.pci.clear();  // no address, no match by name alone
     CHECK(!uvevidence::fromTest(record(10, "pass", boot), unnamed, boot));
