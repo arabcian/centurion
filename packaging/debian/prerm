@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+    if [ -d /run/systemd/system ]; then
+        for u in centurion-netguard centurion-intel-uv-daemon; do
+            systemctl disable --now "$u.service" 2>/dev/null || true
+        done
+        for u in centurion-boot-guard nvcurve-autoload centurion-tune centurion-intel-uv centurion-calibrate-boot; do
+            systemctl disable "$u.service" 2>/dev/null || true
+        done
+    fi
+    # Put every tuned value back while the helper is still there (same as uninstall.sh).
+    printf '%s' '{"op":"restore"}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 || true
+fi

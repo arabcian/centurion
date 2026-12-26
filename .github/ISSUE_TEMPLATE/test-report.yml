@@ -1,0 +1,45 @@
+name: Test report / Test raporu
+description: What worked and what did not on your laptop / Dizüstünüzde ne çalıştı, ne çalışmadı
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Turkish or English, both are fine. Do not post serial numbers or passwords.
+        Türkçe veya İngilizce yazabilirsiniz. Seri numarası veya parola paylaşmayın.
+  - type: input
+    id: model
+    attributes:
+      label: Laptop model, machine type, BIOS / Dizüstü modeli, makine tipi, BIOS
+      placeholder: Legion Pro 7 16AFR10H, 83RU, SMCN20WW
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Centurion version and package / Centurion sürümü ve paketi
+      description: "`centurion --version`"
+      placeholder: 0.9.1, Fedora 45 RPM
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution, kernel, desktop, GPU driver / Dağıtım, çekirdek, masaüstü, GPU sürücüsü
+      placeholder: Fedora 45, 7.1.4, KDE Plasma Wayland, NVIDIA 595
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works / Çalışanlar
+  - type: textarea
+    id: broken
+    attributes:
+      label: What does not work or is missing / Çalışmayan veya eksik olanlar
+      description: What you did, what you expected, what happened. / Ne yaptınız, ne bekliyordunuz, ne oldu?
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines / Kayıt satırları
+      description: "Relevant lines of `/var/log/centurion/writes.log` or the Console page. / İlgili satırlar."
+      render: text
