@@ -3,7 +3,7 @@
 //!
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
 //!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
-//!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]
+//!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
 //! diagnostics go to stderr. Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad
@@ -14,6 +14,7 @@ mod ctx;
 mod device;
 mod droop;
 mod exact;
+mod experimental;
 mod vram;
 
 use ash::vk;
@@ -44,7 +45,7 @@ struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_pr
     /// How long the submissions took, for `end`; None when none was measured.
     gpu: Option<ctx::Measured>,
     /// The core test: what each load did.
-    loads: Vec<cores::Done> }
+    loads: Vec<cores::Done>, experiment: Option<Value> }
 
 impl State {
     /// At most one `progress` line per second.
@@ -89,9 +90,11 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
         line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
         line["timing_invalid"] = json!(m.invalid);
     }
+    if let Some(v) = &st.experiment { line["experiment"] = v.clone(); }
     if !st.loads.is_empty() {
+        line["coverage_complete"] = json!(st.loads.iter().all(|l| l.passes > 0));
         line["loads"] = st.loads.iter().map(|l| {
-            let mut o = json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0});
+            let mut o = json!({"passes": l.passes, "errors": l.errors, "checked_bytes": l.checked_bytes, "fma_operations": l.fma, "gpu_s": secs(l.gpu_s), "host_s": secs(l.host_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0});
             if let Some((t, gpu_s)) = l.first_error { o["first_error_t"] = json!(secs(t)); o["first_error_gpu_s"] = json!(secs(gpu_s)); }
             (l.name.to_string(), o)
         }).collect::<serde_json::Map<_, _>>().into();
@@ -120,16 +123,17 @@ fn vk_end(e: vk::Result, t: f64, st: &State) -> i32 {
 }
 
 #[derive(Debug)]
-struct Args { vram: bool, load: cores::Kind, device: String, percent: u32, seconds: u64 }
+struct Args { vram: bool, load: cores::Kind, device: String, percent: u32, seconds: u64, experiment: experimental::Options }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let vram = match argv.first().map(String::as_str) {
         Some("vram") => true,
         Some("core") => false,
-        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]".into()),
+        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]".into()),
     };
     let (mut device, mut percent, mut seconds) = (None, None, None);
     let mut load = cores::Kind::Mix;
+    let (mut burst, mut reads, mut rounds) = (None, None, None);
     let mut it = argv[1..].iter();
     while let Some(flag) = it.next() {
         let val = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -137,7 +141,10 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--device" => device = Some(val.clone()),
             "--percent" if vram => percent = Some(val.parse::<u32>().map_err(|_| "--percent is not a number")?),
             "--seconds" => seconds = Some(val.parse::<u64>().map_err(|_| "--seconds is not a number")?),
-            "--load" if !vram => load = cores::Kind::parse(val).ok_or("--load must be mix, classic, exact, droop or step")?,
+            "--load" if !vram => load = cores::Kind::parse(val).ok_or("unknown --load profile")?,
+            "--burst" if !vram => burst = Some(val.parse::<u32>().map_err(|_| "invalid --burst")?),
+            "--reads" if !vram => reads = Some(val.parse::<u32>().map_err(|_| "invalid --reads")?),
+            "--rounds" if !vram => rounds = Some(val.parse::<u32>().map_err(|_| "invalid --rounds")?),
             _ => return Err(format!("unknown argument {flag}")),
         }
     }
@@ -145,7 +152,21 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     if vram && !(10..=95).contains(&percent) { return Err("--percent must be 10..95".into()); }
     let seconds = seconds.ok_or("--seconds is required")?;
     if seconds == 0 { return Err("--seconds must be at least 1".into()); }
-    Ok(Args { vram, load, device: device.ok_or("--device is required")?, percent, seconds })
+    let mut experiment = experimental::Options::default();
+    match load {
+        cores::Kind::Experimental(p) => {
+            if !p.droop() && (burst.is_some() || reads.is_some()) { return Err("--burst and --reads require a droop-fma profile".into()); }
+            if let Some(b) = burst { if !(1..=8192).contains(&b) { return Err("--burst must be 1..8192".into()); } experiment.burst = b; }
+            if let Some(r) = reads { if !(1..=8).contains(&r) { return Err("--reads must be 1..8".into()); } experiment.reads = r; }
+            if let Some(n) = rounds {
+                if n < p.min_rounds() || n > experiment.max_rounds(p) { return Err("--rounds outside the supported work range".into()); }
+                experiment.rounds = Some(n);
+            }
+        }
+        _ if burst.is_some() || reads.is_some() || rounds.is_some() => return Err("experiment options require an experimental load".into()),
+        _ => {}
+    }
+    Ok(Args { vram, load, device: device.ok_or("--device is required")?, percent, seconds, experiment })
 }
 
 fn list() -> i32 {
@@ -178,7 +199,7 @@ fn main() {
                 libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
             }
-            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds) } else { cores::run(&a.device, a.seconds, a.load) })
+            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds) } else { cores::run(&a.device, a.seconds, a.load, a.experiment) })
         }
         Err(e) => init_failed(&e),
     }
@@ -194,7 +215,12 @@ mod tests {
         assert_eq!(args("core --device x --seconds 5").unwrap().load, cores::Kind::Mix);
         assert_eq!(args("core --device x --seconds 5 --load classic").unwrap().load, cores::Kind::Classic);
         assert_eq!(args("core --load exact --device x --seconds 5").unwrap().load, cores::Kind::Exact);
-        assert!(args("core --device x --seconds 5 --load power").is_err());
+        assert_eq!(args("core --device x --seconds 5 --load power").unwrap().load, cores::Kind::Experimental(experimental::Profile::Power4));
+        assert!(args("core --device x --seconds 5 --load power-mem256 --rounds 1").is_err());
+        assert!(args("core --device x --seconds 5 --load mix --burst 64").is_err());
+        assert!(args("core --device x --seconds 5 --load droop-fma --burst 0").is_err());
+        let d = args("core --device x --seconds 5 --load droop-fma --burst 64 --reads 4 --rounds 8").unwrap();
+        assert_eq!((d.experiment.burst, d.experiment.reads, d.experiment.rounds), (64,4,Some(8)));
         assert!(args("vram --device x --percent 10 --seconds 5 --load exact").is_err());
     }
 

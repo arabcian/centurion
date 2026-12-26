@@ -200,6 +200,48 @@ fn mix_faults_are_found() {
     assert!(end["loads"]["step"]["first_error_t"].as_f64().unwrap() > end["loads"]["classic"]["first_error_t"].as_f64().unwrap());
 }
 
+const EXPERIMENTS: [&str; 8] = ["power-1", "power-2", "power-4", "power-mem64", "power-mem256", "droop-fma-control", "droop-fma-barrier", "droop-fma"];
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn experiments_pass_and_say_what_they_ran() {
+    let Some(dev) = cpu_device() else { return };
+    for load in EXPERIMENTS {
+        let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "1", "--load", load]);
+        let end = end(&lines);
+        assert_eq!((end["status"].as_str(), code, lines[0]["suite"].as_u64()), (Some("pass"), 0, Some(1)), "{load}: {lines:?}");
+        assert_eq!(end["experiment"]["profile"], load);
+        assert!(end["loads"][load]["fma_operations"].as_u64().unwrap() > 0 && end["coverage_complete"] == true);
+    }
+}
+
+/// A size the user fixes above the 100 ms the calibration aims at still runs when it stays under the limit.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn fixed_rounds_run_as_asked() {
+    let Some(dev) = cpu_device() else { return };
+    let base = ["core", "--device", &dev, "--seconds", "1", "--load", "power-1"];
+    let (lines, ..) = run(&base);
+    let rounds = end(&lines)["experiment"]["rounds"].as_u64().unwrap();
+    let asked = (rounds * 5 / 4).to_string();
+    let (lines, code, _) = run(&[&base[..], &["--rounds", &asked]].concat());
+    assert_eq!((code, end(&lines)["experiment"]["rounds"].as_u64().unwrap().to_string()), (0, asked), "{lines:?}");
+}
+
+/// The third pass writes one wrong word; droop-fma also gets a wrong read in the first, middle and last cycle.
+#[cfg(feature = "fault-inject")]
+#[test]
+fn experiment_faults_are_found() {
+    let Some(dev) = cpu_device() else { return };
+    for load in EXPERIMENTS {
+        let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", load]);
+        assert_eq!((end(&lines)["status"].as_str(), code), (Some("fail"), 1), "{load}: {lines:?}");
+        let passes: std::collections::BTreeSet<u64> = lines.iter().filter(|l| l["ev"] == "error").map(|e| e["pass"].as_u64().unwrap()).collect();
+        let want: &[u64] = if load == "droop-fma" { &[3, 4, 5, 6] } else { &[3] };
+        assert_eq!(passes.into_iter().collect::<Vec<_>>(), want, "{load}");
+    }
+}
+
 /// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing
 /// about a real GPU here, so only their range is checked.
 #[cfg(not(feature = "fault-inject"))]

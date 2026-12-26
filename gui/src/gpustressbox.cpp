@@ -52,12 +52,15 @@ public:
     explicit GpuLoadMeter(const QByteArray &pci) : pci_(pci) {}
     void read() {
         if (!tried_) { tried_ = true; nvml_.reset(Nvml::open(pci_)); }
-        if (!nvml_) return;
         gpustress::Load one;
-        const auto reasons = nvml_->eventReasons().value_or(0);
-        const auto usage = nvml_->usage();
-        one.add(usage ? usage->gpu : 100, nvml_->clock(0).value_or(0), nvml_->powerMw(), nvml_->temp(), reasons & 0x04);
-        if (one.samples) Q_EMIT measured(one);
+        if (nvml_) {
+            const auto reasons = nvml_->eventReasons();
+            const auto usage = nvml_->usage();
+            one.add(usage ? std::optional<unsigned>(usage->gpu) : std::nullopt,
+                    nvml_->clock(0).value_or(0), nvml_->powerMw(), nvml_->temp(),
+                    reasons ? std::optional<bool>((*reasons & 0x04) != 0) : std::nullopt);
+        } else one.add(std::nullopt, 0, std::nullopt, std::nullopt, std::nullopt);
+        Q_EMIT measured(one);
     }
 Q_SIGNALS:
     void measured(const gpustress::Load &one);
@@ -129,7 +132,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     row->addWidget(percent_);
     row->addWidget(new QLabel(tr("Duration")));
     minutes_ = new QComboBox;
-    for (int m : {5, 10, 15, 30, 60}) minutes_->addItem(tr("%n min", nullptr, m), m);
+    for (int m : {1, 5, 10, 15, 30, 60}) minutes_->addItem(tr("%n min", nullptr, m), m);
     minutes_->setCurrentIndex(minutes_->findData(gpustress::DEFAULT_MINUTES));
     row->addWidget(minutes_);
     run_ = new QPushButton(tr("Start"));
@@ -142,10 +145,28 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     });
     row->addWidget(run_);
     root->addLayout(row);
+    profileRow_ = new QWidget;
+    auto *profiles = new QHBoxLayout(profileRow_);
+    profiles->setContentsMargins(0, 0, 0, 0);
+    profiles->addWidget(new QLabel(tr("Core load")));
+    profile_ = new QComboBox;
+    profile_->addItem(tr("Mix (default)"), QStringLiteral("mix"));
+    profile_->addItem(QStringLiteral("Classic"), QStringLiteral("classic"));
+    profile_->addItem(QStringLiteral("Exact"), QStringLiteral("exact"));
+    profile_->addItem(QStringLiteral("Droop"), QStringLiteral("droop"));
+    profile_->addItem(QStringLiteral("Step"), QStringLiteral("step"));
+    for (const auto &name : {"power-1", "power-2", "power-4", "power-mem64", "power-mem256",
+                            "droop-fma-control", "droop-fma-barrier", "droop-fma"})
+        profile_->addItem(QString::fromLatin1(name), QString::fromLatin1(name));
+    profile_->setToolTip(tr("Power and Droop-FMA are experimental single-load profiles. Their results do not validate the entire mix."));
+    profiles->addWidget(profile_, 1);
+    root->addWidget(profileRow_);
+    profileRow_->hide();
     connect(mode_, &QComboBox::currentIndexChanged, this, [this] {
         const bool vram = mode_->currentData().toInt() == static_cast<int>(gpustress::Mode::Vram);
         percentLabel_->setVisible(vram);
         percent_->setVisible(vram);
+        profileRow_->setVisible(!vram);
     });
 
     status_ = new QLabel;
@@ -195,6 +216,7 @@ void GpuStressBox::note(const QString &text, const char *color) {
 void GpuStressBox::setIdle(bool idle) {
     device_->setEnabled(idle);
     mode_->setEnabled(idle);
+    profile_->setEnabled(idle);
     percent_->setEnabled(idle);
     minutes_->setEnabled(idle);
 }
@@ -259,7 +281,10 @@ void GpuStressBox::onFault(const QJsonObject &e) {
 }
 
 void GpuStressBox::chooseCore() {
-    if (mode_ && !proc_) mode_->setCurrentIndex(mode_->findData(static_cast<int>(gpustress::Mode::Core)));
+    if (mode_ && !proc_) {
+        profile_->setCurrentIndex(0);
+        mode_->setCurrentIndex(mode_->findData(static_cast<int>(gpustress::Mode::Core)));
+    }
 }
 
 void GpuStressBox::stopMeter() {
@@ -274,7 +299,7 @@ void GpuStressBox::stopMeter() {
 void GpuStressBox::start() {
     const auto m = static_cast<gpustress::Mode>(mode_->currentData().toInt());
     const int seconds = minutes_->currentData().toInt() * 60;
-    const gpustress::Plan p = gpustress::plan(m, device_->currentData().toString(), percent_->value(), seconds);
+    const gpustress::Plan p = gpustress::plan(m, device_->currentData().toString(), percent_->value(), seconds, profile_->currentData().toString());
     if (!p.error.isEmpty()) {
         note(p.error == QLatin1String("device") ? tr("Choose a GPU to test.") : tr("The test settings are not valid."), theme::WARN);
         return;
@@ -291,13 +316,18 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
         if (d.pci == pci_) vendorId_ = d.vendorId;
     deviceName_ = device_->currentText();
     curve_ = CurvePage::currentState(QStringLiteral("gpu"));  // what the result is about: the curve in effect at the start
+    curveJournal_ = curvehistory::gpuJournalToken();
     curveRecord_ = CurvePage::currentCurve(QStringLiteral("gpu"));
+    curveChanged_ = !curveJournal_ || curveJournal_ != curvehistory::gpuJournalToken();
     run_state_ = {};
     partial_.clear();
     faults_ = 0;
     cancelled_ = false;
     crashNote_ = false;
     load_ = {};
+    meterPending_ = false;
+    lastMeterSecond_ = activeSinceMs_ = meterRequestedMs_ = -1;
+    ++meterGeneration_;
     id_ = QDateTime::currentSecsSinceEpoch();
     qRegisterMetaType<gpustress::Load>();
     meterThread_ = new QThread;
@@ -305,12 +335,14 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     meter_->moveToThread(meterThread_);
     connect(meterThread_, &QThread::finished, meter_, &QObject::deleteLater);
     connect(meterThread_, &QThread::finished, meterThread_, &QObject::deleteLater);
-    connect(meter_, &GpuLoadMeter::measured, this, [this](const gpustress::Load &one) {
-        load_.samples += one.samples;
-        load_.limited += one.limited;
-        load_.mhz += one.mhz;
-        load_.watts += one.watts;
-        load_.celsius += one.celsius;
+    connect(meter_, &GpuLoadMeter::measured, this, [this, generation = meterGeneration_](const gpustress::Load &one) {
+        if (meterGeneration_ != generation || !meter_) return;
+        meterPending_ = false;
+        if (run_state_.active && !settling_ && activeSinceMs_ >= 0 && meterRequestedMs_ >= activeSinceMs_) {
+            auto sample = one;
+            sample.intervals = 0; // counted when the sample was scheduled
+            load_.merge(sample);
+        }
     });
     meterThread_->start(QThread::LowPriority);
     proc_ = new QProcess(this);
@@ -321,7 +353,13 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
         partial_ += proc_->readAllStandardOutput();
         qsizetype nl;
         while ((nl = partial_.indexOf('\n')) >= 0) {
+            const bool wasActive = run_state_.active;
             gpustress::feed(run_state_, QString::fromUtf8(partial_.left(nl)));
+            if (!wasActive && run_state_.active) {
+                activeSinceMs_ = elapsed_.elapsed();
+                lastMeterSecond_ = (activeSinceMs_ + 5000) / 1000 - 1;
+            }
+            if (!run_state_.active) activeSinceMs_ = -1;
             partial_.remove(0, nl + 1);
         }
         if (partial_.size() > 64 * 1024) partial_.clear();  // never a line that long
@@ -343,7 +381,17 @@ void GpuStressBox::tick() {
     if (!proc_) return;
     const qint64 s = elapsed_.elapsed() / 1000;
     if (s >= seconds_ + STUCK_GRACE_S) proc_->kill();  // recorded as not finished
-    if (meter_) QMetaObject::invokeMethod(meter_, [meter = meter_] { meter->read(); }, Qt::QueuedConnection);
+    if (!curveJournal_ || curveJournal_ != curvehistory::gpuJournalToken()) curveChanged_ = true;
+    if (meter_ && run_state_.active && activeSinceMs_ >= 0 && elapsed_.elapsed() - activeSinceMs_ >= 5000
+        && s != lastMeterSecond_) {
+        load_.intervals += int(s - lastMeterSecond_);
+        lastMeterSecond_ = s;
+        if (!meterPending_) { // never enqueue behind a blocked driver
+            meterPending_ = true;
+            meterRequestedMs_ = elapsed_.elapsed();
+            QMetaObject::invokeMethod(meter_, [meter = meter_] { meter->read(); }, Qt::QueuedConnection);
+        }
+    }
     const QString what = runMode_ == gpustress::Mode::Vram ? tr("VRAM") : tr("Core");
     QString text = tr("%1 test on %2: %3 of %4 min, %n pass(es)", nullptr, plural(run_state_.passes))
                        .arg(what, deviceName_).arg(s / 60).arg(seconds_ / 60);
@@ -381,12 +429,15 @@ QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     result[QStringLiteral("requested_seconds")] = seconds_;
     // A scene or another Centurion writer may change the curve mid-test.
     // Such a run remains visible in history but does not establish a curve verdict.
-    result[QStringLiteral("curve_unchanged")] = CurvePage::currentCurve(QStringLiteral("gpu")) == curveRecord_;
+    result[QStringLiteral("curve_unchanged")] = !curveChanged_ && curveJournal_ && curveJournal_ == curvehistory::gpuJournalToken()
+        && CurvePage::currentCurve(QStringLiteral("gpu")) == curveRecord_
+        && curveJournal_ == curvehistory::gpuJournalToken();
 
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
     if (!run_state_.load.isEmpty()) result[QStringLiteral("test_load")] = run_state_.load;  // "load" is what NVML measured
     if (run_state_.suite > 0) result[QStringLiteral("suite")] = run_state_.suite;
     if (!run_state_.loads.isEmpty()) result[QStringLiteral("test_loads")] = run_state_.loads;
+    if (!run_state_.experiment.isEmpty()) result[QStringLiteral("experiment")] = run_state_.experiment;
     if (!run_state_.timing.isEmpty()) result[QStringLiteral("submissions")] = run_state_.timing;
     if (!run_state_.reason.isEmpty()) result[QStringLiteral("reason")] = run_state_.reason;
     if (const auto measured = load_.summary(); !measured.isEmpty()) result[QStringLiteral("load")] = measured;
@@ -422,6 +473,10 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     }
     if (const QString measured = gpustress::loadText(load_.summary()); !measured.isEmpty())
         text += QStringLiteral("<br>") + tr("Average under load: %1").arg(measured).toHtmlEscaped();
+    const auto summary = load_.summary();
+    if (!run_state_.experiment.isEmpty() && summary.value("window_power_valid").toBool())
+        text += QStringLiteral("<br>") + tr("Active window average: %1 W").arg(summary.value("window_watts").toDouble(), 0, 'f', 1).toHtmlEscaped();
+    else if (!run_state_.experiment.isEmpty()) text += QStringLiteral("<br>") + tr("Insufficient power samples for profile comparison.");
     if (!saved) text += QStringLiteral("<br>") + tr("The result could not be saved to %1.").arg(gpustress::stateFile()).toHtmlEscaped();
     status_->setVisible(true);
     status_->setText(text);
@@ -444,7 +499,7 @@ void GpuStressBox::fill() {
         if (faults > 0) errors += QStringLiteral(" + ") + tr("%n kernel", nullptr, faults);
         auto *it = new QTreeWidgetItem({
             QDateTime::fromSecsSinceEpoch(o.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
-            vram ? tr("VRAM") : tr("Core"), o.value(QStringLiteral("device")).toString(),
+            vram ? tr("VRAM") : (o.value("test_load").toString().isEmpty() ? tr("Core") : tr("Core · %1").arg(o.value("test_load").toString())), o.value(QStringLiteral("device")).toString(),
             vram ? tr("%1 MiB").arg(o.value(QStringLiteral("mib")).toInteger()) : QStringLiteral("-"),
             tr("%n min", nullptr, int(o.value(QStringLiteral("seconds")).toInteger() / 60)),
             QString::number(o.value(QStringLiteral("passes")).toInteger()), errors, shown,

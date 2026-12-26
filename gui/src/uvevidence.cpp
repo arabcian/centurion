@@ -31,7 +31,13 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
     if (record.value(QStringLiteral("mode")).toString() != QLatin1String("core") || !record.value("curve_unchanged").toBool()) return std::nullopt;
     uvplan::Evidence out;
     const QString verdict = record.value(QStringLiteral("verdict")).toString();
-    if (verdict == QLatin1String("pass")) out.kind = Kind::Pass;
+    if (verdict == QLatin1String("pass")) {
+        // One load alone is an experiment: it can show that a curve fails, not that it holds. `classic` was the whole
+        // test once, and records from before the field have no name.
+        const QString load = record.value(QStringLiteral("test_load")).toString();
+        if (!load.isEmpty() && load != QLatin1String("mix") && load != QLatin1String("classic")) return std::nullopt;
+        out.kind = Kind::Pass;
+    }
     else if (verdict == QLatin1String("fail")) out.kind = Kind::Fail;
     else if (verdict == QLatin1String("crashed") || (verdict == QLatin1String("running") && !bootId.isEmpty()
              && record.value(QStringLiteral("boot")).toString() != bootId)) out.kind = Kind::Crash;

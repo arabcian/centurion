@@ -57,7 +57,8 @@ private:
     void note(const QString &text, const char *color);
 
     QString program_;
-    QComboBox *device_ = nullptr, *mode_ = nullptr, *minutes_ = nullptr;
+    QComboBox *device_ = nullptr, *mode_ = nullptr, *minutes_ = nullptr, *profile_ = nullptr;
+    QWidget *profileRow_ = nullptr;
     QSpinBox *percent_ = nullptr;
     QLabel *percentLabel_ = nullptr, *status_ = nullptr, *klogNote_ = nullptr;
     QPushButton *run_ = nullptr;
@@ -69,6 +70,11 @@ private:
     QThread *meterThread_ = nullptr;
     GpuLoadMeter *meter_ = nullptr;
     gpustress::Load load_;
+    bool meterPending_ = false;
+    qint64 lastMeterSecond_ = -1, activeSinceMs_ = -1, meterRequestedMs_ = -1;
+    quint64 meterGeneration_ = 0;
+    std::optional<QByteArray> curveJournal_;
+    bool curveChanged_ = false;
     qint64 id_ = 0;
     QJsonObject record(const QString &verdict, qint64 seconds) const;
     void stopMeter();

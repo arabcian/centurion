@@ -220,6 +220,16 @@ static int files() {
     CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
     graded["suite"] = 3;
     CHECK(!uvevidence::fromTest(graded, gpu, boot)->weak && !uvevidence::fromTest(record(10, "fail", boot), gpu, boot)->weak);
+    // A load on its own can only show that a curve fails.
+    for (const char *load : {"power-4", "droop-fma", "exact", "step"}) {
+        auto single = record(10, "pass", boot);
+        single["test_load"] = load;
+        CHECK(!uvevidence::fromTest(single, gpu, boot));
+        single["verdict"] = "fail";
+        CHECK(uvevidence::fromTest(single, gpu, boot)->kind == Kind::Fail);
+    }
+    graded["test_load"] = "mix";
+    CHECK(uvevidence::fromTest(graded, gpu, boot)->kind == Kind::Pass);
     // Work that did not finish in time still counts against the curve, but is told apart from wrong results.
     auto late = record(10, "fail", boot);
     late["reason"] = "timeout";

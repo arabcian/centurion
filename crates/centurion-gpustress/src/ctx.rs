@@ -36,7 +36,7 @@ pub struct Ctx {
 pub type Doing = (&'static str, &'static str);
 
 /// What one submission in flight needs for itself.
-struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence }
+struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence, sent: Cell<Option<Instant>> }
 
 /// GPU time of the submissions, from the timestamps at the start and end of each, oldest first.
 #[derive(Default, Clone)]
@@ -126,7 +126,7 @@ impl Ctx {
             let pool = dev.create_command_pool(&vk::CommandPoolCreateInfo::default()
                 .queue_family_index(fam).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None)?;
             let cmds = dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(DEPTH as u32))?;
-            let slots = cmds.into_iter().map(|cmd| Ok(Slot { cmd, fence: dev.create_fence(&vk::FenceCreateInfo::default(), None)? }))
+            let slots = cmds.into_iter().map(|cmd| Ok(Slot { cmd, fence: dev.create_fence(&vk::FenceCreateInfo::default(), None)?, sent: Cell::new(None) }))
                 .collect::<Result<_, vk::Result>>()?;
             let bits = fams[fam as usize].timestamp_valid_bits;
             let queries = if bits == 0 { None } else {
@@ -250,7 +250,7 @@ impl Ctx {
     /// again once `wait` returned for it.
     pub fn send(&self, slot: usize, record: impl FnOnce(&Device, vk::CommandBuffer)) -> Result<(), vk::Result> {
         let d = &self.dev;
-        let Slot { cmd, fence } = self.slots[slot];
+        let Slot { cmd, fence, .. } = self.slots[slot];
         let first = 2 * slot as u32;
         // SAFETY: see `new`; the slot's command buffer is idle because its last submission was waited for.
         unsafe {
@@ -271,6 +271,7 @@ impl Ctx {
             d.end_command_buffer(cmd)?;
             d.reset_fences(&[fence])?;
             let cmds = [cmd];
+            self.slots[slot].sent.set(Some(Instant::now()));
             d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], fence)
         }
     }
@@ -278,10 +279,12 @@ impl Ctx {
     /// How many submissions may be in flight. Without timestamps only one: the host cannot tell when a
     /// submission began that waited behind another, and a guess would size the next one wrong.
     pub fn depth(&self) -> usize { if self.queries.is_some() { DEPTH } else { 1 } }
+    pub fn gpu_clock(&self) -> bool { self.queries.is_some() }
 
     /// Waits for the submission of `slot` (the oldest in flight) and returns how many seconds it ran on the
     /// GPU, None when that could not be measured. Without timestamps it is the time since `sent`.
     pub fn wait(&self, slot: usize, sent: Instant) -> Result<Option<f64>, vk::Result> {
+        let sent = self.slots[slot].sent.take().unwrap_or(sent);
         // SAFETY: see `new`; the queries were written by the submission whose fence has signalled.
         let stamps = unsafe {
             self.dev.wait_for_fences(&[self.slots[slot].fence], true, FENCE_TIMEOUT_NS)?;
@@ -373,7 +376,8 @@ mod tests {
     fn shader_atomics_have_no_storage_class_semantics() {
         for (name, spv) in [("core", &include_bytes!(concat!(env!("OUT_DIR"), "/core.spv"))[..]),
                             ("vram", &include_bytes!(concat!(env!("OUT_DIR"), "/vram.spv"))[..]),
-                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..])] {
+                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..]),
+                            ("experimental", &include_bytes!(concat!(env!("OUT_DIR"), "/experimental.spv"))[..])] {
             let w: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
             let (mut constants, mut atomics, mut i) = (std::collections::HashMap::new(), 0, 5);
             while i < w.len() {

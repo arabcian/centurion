@@ -5,6 +5,8 @@
 #include <QJsonValue>
 #include <QMap>
 #include <QString>
+#include <QByteArray>
+#include <optional>
 
 namespace curvehistory {
 
@@ -15,6 +17,8 @@ struct Sources {
 };
 
 QString bootId();
+/// Digest of all GPU events in the journal, to see whether one was added; nullopt when it cannot be read.
+std::optional<QByteArray> gpuJournalToken(const Sources &from = {});
 
 /// The last curve write this boot for "gpu" / "cpu": {"state", "kind"?, "fp"?, "values"?} ({"state": "stock"} without one).
 QJsonObject current(const QString &group, const Sources &from = {});

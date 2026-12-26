@@ -13534,6 +13534,30 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
     <context>
         <name>GpuStressBox</name>
         <message>
+            <source>Core · %1</source>
+            <translation>Çekirdek · %1</translation>
+        </message>
+        <message>
+            <source>Insufficient power samples for profile comparison.</source>
+            <translation>Profil karşılaştırması için yetersiz güç örneği.</translation>
+        </message>
+        <message>
+            <source>Active window average: %1 W</source>
+            <translation>Etkin ölçüm aralığı ortalaması: %1 W</translation>
+        </message>
+        <message>
+            <source>Power and Droop-FMA are experimental single-load profiles. Their results do not validate the entire mix.</source>
+            <translation>Power ve Droop-FMA, deneysel tek yük profilleridir. Sonuçları karma testin tamamını doğrulamaz.</translation>
+        </message>
+        <message>
+            <source>Mix (default)</source>
+            <translation>Karma (varsayılan)</translation>
+        </message>
+        <message>
+            <source>Core load</source>
+            <translation>Çekirdek yükü</translation>
+        </message>
+        <message>
             <location filename="../src/gpustressbox.cpp" line="42"/>
             <source>GPU Test</source>
             <translation>GPU testi</translation>

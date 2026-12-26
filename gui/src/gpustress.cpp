@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QLockFile>
 #include <QSaveFile>
 #include <algorithm>
 
@@ -30,7 +31,7 @@ int preselect(const QList<Device> &devices) {
     return 0;
 }
 
-Plan plan(Mode m, const QString &pci, int percent, int seconds) {
+Plan plan(Mode m, const QString &pci, int percent, int seconds, const QString &profile) {
     Plan p;
     if (pci.isEmpty()) { p.error = QStringLiteral("device"); return p; }
     if (m == Mode::Vram && (percent < MIN_PERCENT || percent > MAX_PERCENT)) { p.error = QStringLiteral("percent"); return p; }
@@ -38,6 +39,12 @@ Plan plan(Mode m, const QString &pci, int percent, int seconds) {
     p.args = {modeName(m), QStringLiteral("--device"), pci};
     if (m == Mode::Vram) p.args << QStringLiteral("--percent") << QString::number(percent);
     p.args << QStringLiteral("--seconds") << QString::number(seconds);
+    if (m == Mode::Core && !profile.isEmpty() && profile != QLatin1String("mix")) {
+        const QStringList allowed{"classic","exact","droop","step","power-1","power-2","power-4","power-mem64","power-mem256",
+                                  "droop-fma-control","droop-fma-barrier","droop-fma"};
+        if (!allowed.contains(profile)) { p.args.clear(); p.error = QStringLiteral("profile"); return p; }
+        p.args << QStringLiteral("--load") << profile;
+    }
     return p;
 }
 
@@ -49,16 +56,22 @@ void feed(Run &r, const QString &line) {
         r.name = o.value(QStringLiteral("name")).toString();
         r.load = o.value(QStringLiteral("load")).toString();
         r.suite = o.value(QStringLiteral("suite")).toInt();
+        r.experiment = o.value("experiment").toObject();
+    } else if (ev == QLatin1String("phase")) {
+        r.active = o.value("phase").toString() == QLatin1String("active");
     } else if (ev == QLatin1String("progress") || ev == QLatin1String("end")) {
         // progress / end carry the full count; the error lines are capped (16 a pass, 200 a run).
         r.errors = std::max<qint64>(r.errors, o.value(QStringLiteral("errors")).toInteger());
         r.passes = std::max<qint64>(r.passes, o.value(QStringLiteral("passes")).toInteger());
         if (ev == QLatin1String("end")) {
             r.ended = true;
+            r.active = false;
             r.status = o.value(QStringLiteral("status")).toString();
             r.msg = o.value(QStringLiteral("msg")).toString();
             r.reason = o.value(QStringLiteral("reason")).toString();
             r.loads = o.value(QStringLiteral("loads")).toObject();
+            if (o.contains("experiment")) r.experiment = o.value("experiment").toObject();
+            if (o.contains("coverage_complete")) r.timing["coverage_complete"] = o.value("coverage_complete");
             for (const char *key : {"gpu_busy_pct", "submit_ms_max", "submit_max_in", "timing", "timing_invalid"})
                 if (o.contains(QLatin1String(key))) r.timing[QLatin1String(key)] = o.value(QLatin1String(key));
             if (r.status == QLatin1String("device_lost")) r.deviceLost = true;
@@ -113,33 +126,55 @@ QString stateFile() {
     return dir + QStringLiteral("/centurion/gpustress.json");
 }
 
-QJsonArray load() {
+static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;
+
+static std::optional<QJsonArray> readHistory() {
     QFile f(stateFile());
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) return {};
-    return QJsonDocument::fromJson(f.readAll()).array();
+    if (!f.exists()) return QJsonArray{};
+    if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_HISTORY_BYTES) return std::nullopt;
+    const auto bytes = f.read(MAX_HISTORY_BYTES + 1);
+    if (f.error() != QFileDevice::NoError || bytes.size() > MAX_HISTORY_BYTES || !f.atEnd()) return std::nullopt;
+    QJsonParseError error;
+    const auto doc = QJsonDocument::fromJson(bytes, &error);
+    if (error.error != QJsonParseError::NoError || !doc.isArray()) return std::nullopt;
+    return doc.array();
 }
 
+QJsonArray load() { return readHistory().value_or(QJsonArray{}); }
+
 static bool save(const QJsonArray &all) {
-    QDir().mkpath(QFileInfo(stateFile()).absolutePath());
+    const auto bytes = QJsonDocument(all).toJson(QJsonDocument::Compact);
+    if (bytes.size() > MAX_HISTORY_BYTES) return false;
     QSaveFile f(stateFile());
     if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
+    if (f.write(bytes) != bytes.size()) return false;
     return f.commit();
 }
 
 bool store(const QJsonObject &result) {
-    QJsonArray all = load();
+    if (!QDir().mkpath(QFileInfo(stateFile()).absolutePath())) return false;
+    QLockFile lock(stateFile() + QStringLiteral(".lock"));
+    if (!lock.tryLock(1000)) return false;
+    auto previous = readHistory();
+    if (!previous) return false; // never replace an unreadable history
+    QJsonArray all = *previous;
     const QJsonObject last = all.isEmpty() ? QJsonObject() : all.last().toObject();
     if (last.value(QStringLiteral("verdict")).toString() == QLatin1String("running")
         && last.value(QStringLiteral("id")) == result.value(QStringLiteral("id")))
         all.removeLast();
     all.append(result);
     while (all.size() > KEEP) all.removeFirst();
+    while (all.size() > 1 && QJsonDocument(all).toJson(QJsonDocument::Compact).size() > MAX_HISTORY_BYTES)
+        all.removeFirst();
     return save(all);
 }
 
 QJsonArray settle(const QString &bootId) {
-    QJsonArray all = load(), crashed;
+    QLockFile lock(stateFile() + QStringLiteral(".lock"));
+    if (!lock.tryLock(1000)) return {};
+    auto previous = readHistory();
+    if (!previous) return {};
+    QJsonArray all = *previous, crashed;
     bool changed = false;
     for (qsizetype i = 0; i < all.size(); ++i) {
         QJsonObject o = all.at(i).toObject();
@@ -154,19 +189,46 @@ QJsonArray settle(const QString &bootId) {
     return crashed;
 }
 
-void Load::add(unsigned busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, bool powerLimited) {
-    if (busy < 50 || !clock) return;
-    ++samples;
-    limited += powerLimited;
-    mhz += clock;
-    watts += milliwatts.value_or(0) / 1000.0;
-    celsius += temperature.value_or(0);
+void Load::add(std::optional<unsigned> busy, unsigned clock, std::optional<unsigned> milliwatts,
+               std::optional<unsigned> temperature, std::optional<bool> powerLimited) {
+    // Entire measurement window is independent of the legacy busy-filtered summary.
+    ++intervals;
+    if (milliwatts) { ++windowSamples; windowWatts += *milliwatts / 1000.0; }
+    if (!busy || *busy < 50) return;
+    ++busySamples;
+    if (clock) { ++samples; mhz += clock; }
+    if (powerLimited) { ++limitSamples; limited += *powerLimited; }
+    if (milliwatts) { ++powerSamples; watts += *milliwatts / 1000.0; }
+    if (temperature) { ++temperatureSamples; celsius += *temperature; }
+}
+
+void Load::merge(const Load &o) {
+    samples += o.samples; mhz += o.mhz; busySamples += o.busySamples;
+    limited += o.limited; limitSamples += o.limitSamples;
+    watts += o.watts; powerSamples += o.powerSamples;
+    celsius += o.celsius; temperatureSamples += o.temperatureSamples;
+    windowWatts += o.windowWatts; windowSamples += o.windowSamples; intervals += o.intervals;
 }
 
 QJsonObject Load::summary() const {
-    if (samples < MIN_SAMPLES) return {};
-    return {{QStringLiteral("mhz"), qRound(mhz / samples)}, {QStringLiteral("watts"), qRound(watts / samples * 10) / 10.0},
-            {QStringLiteral("celsius"), qRound(celsius / samples)}, {QStringLiteral("power_limited"), limited * 2 > samples}};
+    QJsonObject out;
+    if (busySamples >= MIN_SAMPLES) {
+        if (samples >= MIN_SAMPLES) out["mhz"] = qRound(mhz / samples);
+        if (powerSamples) out["watts"] = qRound(watts / powerSamples * 10) / 10.0;
+        if (temperatureSamples) out["celsius"] = qRound(celsius / temperatureSamples);
+        if (limitSamples) out["power_limited"] = limited * 2 > limitSamples;
+        out["power_samples"] = powerSamples;
+        out["temperature_samples"] = temperatureSamples;
+        out["clock_samples"] = samples;
+        out["limit_samples"] = limitSamples;
+    }
+    if (intervals >= MIN_SAMPLES) {
+        out["window_intervals"] = intervals;
+        out["window_power_samples"] = windowSamples;
+        if (windowSamples) out["window_watts"] = qRound(windowWatts / windowSamples * 10) / 10.0;
+        out["window_power_valid"] = intervals >= 30 && windowSamples >= MIN_SAMPLES && qint64(windowSamples) * 5 >= qint64(intervals) * 4;
+    }
+    return out;
 }
 
 QString loadText(const QJsonObject &summary) {

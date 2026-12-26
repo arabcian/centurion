@@ -57,6 +57,11 @@ centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|
 
 ## 3. Output (stdout, one JSON object per line, flushed per line)
 
+- A phase event carries phase=active or phase=setup. GUI telemetry excludes initial and repeated setup and the first five seconds after an active transition. Old helpers without phase events have no such verified measurement window.
+- Core end includes coverage_complete and per-load host_s (host-measured submission time) separately from gpu_s. Missing coverage cannot produce pass.
+- Classic sizes the full checked submission including its comparison and also times the reference; after an overrun it starts remeasurement with fewer iterations.
+
+
 ```
 {"ev":"start","mode":"vram","pci":"…","name":"…","driver":"…","bytes":N,"chunks":K}
 {"ev":"progress","t":12.0,"passes":40,"bytes_checked":N,"errors":0}       ← at most once per second
@@ -218,7 +223,7 @@ Goal: the clock and voltage changes between idle and load, and partial load.
   exact and step found none in 238, 59 and 34 s of GPU time. The first version gave classic 30 % after 12 s of droop and needed 41 s to the first
   error, classic alone 10 s. It is one card and one curve: the shares change when others show something else.
 - **Every load at least once.** The first four passes are one of each load, whatever the time says, so a pass never hides a load that did not
-  run. A test of a second or two therefore takes a little longer than asked.
+  run. A test of a second or two therefore takes a little longer than asked. Should a load still have no pass, the end is `incomplete_coverage`, not `pass`.
 - **Overruns.** A pass over 250 ms makes its load wait for what is in flight and size its work again, one run at a time (droop: see §5b). When not
   even the smallest run fits, the test ends as `too_slow`. Preparing stops at SIGTERM and at the end of the test time.
 - Only a droop table without room is left out of the mix (suite 1, `skipped`); any other failure to set up a load ends the test.
@@ -287,3 +292,49 @@ Mirror `memtest.h`:
 
 Add a **GPU test** paragraph to `docs/TECHNICAL.md` next to **Memory test**, and a short user-facing
 note in `HANDBOOK.md` where curve testing is described.
+
+### Measurement and history
+
+The legacy loaded summary uses independent valid sample counts for power, temperatures, clocks and limit state. Window power uses all active measurement intervals, including low utilization. Missing readings are not zero. A window is eligible for power comparison only with at least 30 one-second intervals after settling, at least 20 valid readings and at least 80% coverage. For future power profiles use at least 5 seconds of settling and 30 seconds of measurement per candidate. Do not infer physical droop from averaged power.
+
+The GPU journal is checked throughout a test. Any GPU curve record change, including rollback or a change back, or an unreadable journal excludes the run from single-curve evidence. This is conservative when device attribution is uncertain and cannot detect unjournaled external writes. History writes are locked and constrained by both record count and serialized size; an unreadable existing file is never replaced.
+
+### Opt-in FMA profiles (K2/K3)
+
+These experimental loads are selectable in Core's load selector or with `core --load NAME`.
+The default Mix, its weights, and its suite number are unchanged.
+
+| Load | Work |
+|---|---|
+| power-1 / power-2 / power-4 | 1 / 2 / 4 independent vec4 FMA chains, with integer feedback |
+| power-mem64 / power-mem256 | Four chains, dependent table access per 64 / 256 FMA steps per lane |
+| droop-fma-control | Dense FMA only |
+| droop-fma-barrier | Same compute, workgroup barriers and integer table oracle |
+| droop-fma | Same compute and barriers, actual masked dependent reads, sticky mismatches |
+
+`--load power` aliases power-4. The three droop-fma profiles accept `--burst 1..8192`
+(default 512) and `--reads 1..8` (default 4). All new profiles accept optional
+`--rounds N` for equal work shapes; the minimum depends on the profile, and total
+steps per lane are capped at 2^20. A fixed dispatch is refused if calibration cannot
+establish it safely. Device limits and free memory cap buffers and invocations;
+slow submissions shrink automatic rounds or end with incomplete status. Timing
+is a soft target, not a guarantee that a driver watchdog cannot fire.
+
+Each output word is compared against an independent reference execution. Table
+values are checked against an integer oracle as well, including intermediate
+reads. This detects persistent table errors even when both executions see the same
+corruption; identical arithmetic errors in both FMA runs may still escape.
+Droop controls share the same initial arithmetic and logical shape; the barrier
+and read variant also match observation words when healthy. A workgroup barrier
+does not synchronize the entire GPU. Equal FMA counts do not prove equal power
+or transient voltage behavior.
+
+For comparison run each candidate separately (e.g. 60 seconds), with the same
+card, curve, cooling, and workload shape. A valid power window is reported
+separately from load-gated telemetry. Compare valid window watts, checked FMA
+operations, temperatures and limiting reasons; the tool does not automatically
+select a winner or certify an undervolt. Actual board-level droop and K2/K3
+acceptance require controlled hardware measurements. Single-profile runs are
+suite 1 and are not equivalent to a complete suite-3 pass. The JSON start/end
+includes the experiment parameters; per-load completed passes report checked
+bytes and FMA operations (excluding calibration/reference and comparisons).

@@ -1,6 +1,7 @@
 #include "curvehistory.h"
 
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -46,6 +47,27 @@ struct Interval { QString group, boot8, key; qint64 from, to; };
 QString bootId() {
     QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
     return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
+}
+
+std::optional<QByteArray> gpuJournalToken(const Sources &from) {
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QFile f(from.journal);
+    if (!f.exists()) return hash.result();  // nothing has written a curve yet
+    if (!f.open(QIODevice::ReadOnly) || f.size() > (4 << 20)) return std::nullopt;
+    const auto bytes = f.readAll();
+    if (f.error() != QFileDevice::NoError) return std::nullopt;
+    const auto lines = bytes.split('\n');
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const auto &line = lines.at(i);
+        if (line.trimmed().isEmpty()) continue;
+        const auto doc = QJsonDocument::fromJson(line);
+        // The last one may still be being written. A torn line further up (the machine went down) counts as it is.
+        if (!doc.isObject() && i + 1 == lines.size()) continue;
+        if (doc.isObject() && doc.object().value(QStringLiteral("kind")).toString() != QLatin1String("gpu_curve")) continue;
+        hash.addData(line);
+        hash.addData(QByteArrayView("\n", 1));
+    }
+    return hash.result();
 }
 
 QJsonObject current(const QString &group, const Sources &from) {

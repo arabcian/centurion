@@ -1,8 +1,10 @@
 // Unit test for Health → Curve stability → GPU test (gpustress.cpp). Plain asserts, like memtest_test.cpp.
 #include "../src/gpustress.h"
+#include "../src/curvehistory.h"
 
 #include <QCoreApplication>
 #include <QTemporaryDir>
+#include <QFile>
 #include <cstdio>
 
 static int failures = 0;
@@ -22,6 +24,8 @@ int main(int argc, char **argv) {
     // Plan arguments: --percent only for the VRAM test.
     Plan v = plan(Mode::Vram, "0000:01:00.0", 80, 600);
     CHECK(v.error.isEmpty() && v.args == (QStringList{"vram", "--device", "0000:01:00.0", "--percent", "80", "--seconds", "600"}));
+    CHECK(plan(Mode::Core, "0000:01:00.0", 80, 60, "droop-fma").args.endsWith("droop-fma"));
+    CHECK(!plan(Mode::Core, "0000:01:00.0", 80, 60, "bogus").error.isEmpty());
     Plan c = plan(Mode::Core, "0000:01:00.0", 80, 600);
     CHECK(c.error.isEmpty() && c.args == (QStringList{"core", "--device", "0000:01:00.0", "--seconds", "600"}));
     CHECK(plan(Mode::Vram, "", 80, 600).error == QLatin1String("device") && plan(Mode::Core, "", 0, 600).args.isEmpty());
@@ -136,13 +140,59 @@ int main(int argc, char **argv) {
     for (int i = 0; i < MIN_SAMPLES - 1; ++i) l.add(99, 2000 + 2 * i, 80000, 70, i % 4 != 0);
     l.add(10, 300, 12000, 45, false);
     l.add(99, 0, 80000, 70, true);
-    CHECK(l.samples == MIN_SAMPLES - 1 && l.summary().isEmpty() && loadText(l.summary()).isEmpty());
+    CHECK(l.samples == MIN_SAMPLES - 1 && !l.summary().contains("mhz"));
     l.add(99, 2000 + 2 * (MIN_SAMPLES - 1), 80000, 70, true);
     CHECK(l.summary().value("mhz").toInt() == 2019 && l.summary().value("watts").toDouble() == 80 && l.summary().value("power_limited").toBool());
     CHECK(loadText(l.summary()) == QStringLiteral("2019 MHz · 80 W · 70 °C"));
     Load bare;  // a driver without power readings
     for (int i = 0; i < MIN_SAMPLES; ++i) bare.add(99, 1500, std::nullopt, std::nullopt, false);
     CHECK(loadText(bare.summary()) == QStringLiteral("1500 MHz") && !bare.summary().value("power_limited").toBool());
+
+    Load missing;
+    for (int i = 0; i < 20; ++i)
+        missing.add(99, 1500, i < 10 ? std::optional<unsigned>(150000) : std::nullopt, std::nullopt, std::nullopt);
+    CHECK(missing.summary().value("watts").toDouble() == 150);
+    CHECK(missing.summary().value("window_watts").toDouble() == 150);
+    CHECK(!missing.summary().value("window_power_valid").toBool());
+    Load window;
+    for (int i = 0; i < 29; ++i) window.add(100, 1500, 100000, 60, false);
+    CHECK(!window.summary().value("window_power_valid").toBool());
+    window.add(100, 1500, 100000, 60, false);
+    CHECK(window.summary().value("window_power_valid").toBool());
+    window.intervals += 8;
+    CHECK(!window.summary().value("window_power_valid").toBool());
+    CHECK(!missing.summary().contains("celsius") && !missing.summary().contains("power_limited"));
+    CHECK(fed({R"j({"ev":"phase","phase":"active"})j"}).active);
+    CHECK(!fed({R"j({"ev":"phase","phase":"active"})j", R"j({"ev":"phase","phase":"setup"})j"}).active);
+    { QFile f(stateFile()); CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate)); f.write("broken"); }
+    CHECK(!store({{"id", 99}}));
+    { QFile f(stateFile()); CHECK(f.open(QIODevice::ReadOnly)); CHECK(f.readAll() == "broken"); }
+    { QFile f(stateFile()); CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate)); f.write("[]"); }
+    for (int i = 0; i < 50; ++i) CHECK(store({{"id", i}, {"payload", QString(25000, 'x')}}));
+    CHECK(!load().isEmpty() && load().size() < KEEP && load().last().toObject().value("id").toInt() == 49);
+    { QFile f(stateFile()); CHECK(f.size() <= 1024 * 1024); }
+
+    curvehistory::Sources src;
+    src.journal = dir.filePath("oc-journal.jsonl");
+    auto appendJournal = [&](const QByteArray &bytes) {
+        QFile f(src.journal);
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Append));
+        CHECK(f.write(bytes) == bytes.size());
+    };
+    const auto none = curvehistory::gpuJournalToken(src);  // no curve was ever written
+    CHECK(none.has_value());
+    appendJournal("{\"kind\":\"gpu_curve\",\"state\":\"A\"}\n");
+    const auto token = curvehistory::gpuJournalToken(src);
+    CHECK(token.has_value() && token != none);
+    appendJournal("{\"kind\":\"cpu_curve\"}\n");
+    CHECK(curvehistory::gpuJournalToken(src) == token);
+    appendJournal("{\"kind\":\"gpu_curve\",\"state\":\"B\"}\n{\"kind\":\"gpu_curve\",\"state\":\"A\"}\n");
+    CHECK(curvehistory::gpuJournalToken(src).has_value() && curvehistory::gpuJournalToken(src) != token);
+    const auto before = curvehistory::gpuJournalToken(src);
+    appendJournal("{\"kind\":\"gpu");  // being written, or torn: it must not spoil every later test
+    CHECK(curvehistory::gpuJournalToken(src) == before);
+    appendJournal("_curve\"}\n");
+    CHECK(curvehistory::gpuJournalToken(src).has_value() && curvehistory::gpuJournalToken(src) != before);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

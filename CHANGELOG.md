@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### GPU test: experimental core loads
+- **Power** and **Droop-FMA** loads can be chosen for the core test, to compare how hard each one works the card. Mix stays the default. A pass
+  of one load alone is not used as evidence by the Undervolt planner; a failure is.
+- The test can run for 1 minute. The average power counts only while the load is running, without its first 5 seconds, and says when there were too
+  few readings.
+- A result is tied to a curve only when no other curve was applied during the test. A result file that cannot be read is no longer overwritten.
+
 ### Home: fans, GPU mode and firmware state
 - **All fans to Auto counts as done only when the firmware reads back as Auto.** Until then Home shows it, fixed speeds stay blocked and
   **Retry Auto** asks again. The background check tries twice more, and never asks for a password.

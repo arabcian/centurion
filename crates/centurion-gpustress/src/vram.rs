@@ -339,6 +339,7 @@ pub fn run(pci: &str, percent: u32, seconds: u64) -> i32 {
     let rig = Rig::new(ctx, chunks, (chunk / 4) as u32).unwrap_or_else(|e| init_failed(&format!("could not set up the compute pipeline: {e}")));
     emit(&json!({"ev": "start", "mode": "vram", "pci": gpu.pci, "name": gpu.name, "driver": gpu.driver, "bytes": got, "chunks": rig.chunks.len(), "budget_known": told}));
 
+    emit(&json!({"ev": "phase", "phase": "active"}));
     let t0 = Instant::now();  // --seconds counts from here, after the start-up
     let mut st = State::default();
     let outcome = test(&rig, t0, seconds, &mut st);

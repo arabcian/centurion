@@ -230,3 +230,13 @@ Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnin
 - Intel xe varsayılanları: <https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/xe/Kconfig.profile>
 - Micron TN-ED-03 (GDDR6): <https://mouser.com/pdfDocs/tned03_gddr6-4.pdf>
 - OCCT, uyarlanabilir GPU testi: <https://www.ocbase.com/news/occt-gpu-stress-testing-modern-adaptive-approach>
+
+## K2/K3 ek tasarım düzeltmeleri
+
+K2 ve Droop-FMA seçilebilir deney profilleri olarak uygulandı; otomatik güç birincisi seçimi ve donanım kabulü henüz yapılmadı. K2 taramasında aday başına 5 saniye yerleşme ve en az 30 saniye ölçüm, en az 20 geçerli güç örneği ve %80 kapsama kullan. Pencere ortalaması tüm ölçüm aralıklarından hesaplanır; eksik değer sıfır değildir. Adaylar ayrı koşularda ölçülür.
+
+K3 karşılaştırması aynı başlangıç, çağrı sayısı ve toplam FMA adımına sahip üç varyant içermeli: yalnız hesap; aynı hesap + grup bariyeri + beklenen tablo hesabı; bunlara ek bağımlı maskeli tablo okumaları. Sağlıklı durumda okunan ile beklenen değerin XOR farkı sıfırdır. Farkı geri beslemeye kat, ilk uyuşmazlığı ayrıca kalıcı kaydet. Böylece hatasız hesap girdisi korunur. Gözlem tamponları ve referansları eşleştir, derleyicinin işlemleri kaldırmadığını doğrula. Bu tasarım yeni experimental.wgsl için geçerlidir; mevcut Exact tabanlı droop değiştirilmez. Yeni profiller varsayılan mix listesine kendiliğinden eklenmez.
+
+**Uygulama:** power-1/2/4, power-mem64/256 ve droop-fma-control/barrier/fma ayrı yüklerdir. GUI seçim ve sonuç kaydı, CLI parametreleri ve tamamlanan iş sayaçları bulunur. Mix ağırlıkları ve suite 3 değişmedi. Gerçek kartta güç/gerilim kabulü, eşit iş şekliyle A/B/C karşılaştırması ve otomatik aday seçimi açık kalır.
+
+**Yama incelenirken değiştirilenler (2026-12-26):** Her yükün en az bir kez çalışması, süre dolsa da korunur; yoksa Intel voltaj aramasının kısa testleri başarısız sayılırdı. Tek deney yükünün geçmesi planlayıcıda kanıt sayılmaz, hata bulması sayılır. Hiç eğri yazılmamış ya da yarım satır kalmış günlük, eğrinin değiştiği anlamına gelmez. Elle verilen `--rounds`, ölçülen süreye göre 250 ms sınırına sığıyorsa çalışır.
