@@ -22,6 +22,7 @@ const RESULT_DIR: &str = "/run/nvcurve-gui";
 const READ_RESULT: &str = "nvcurve_read.json";
 const APPLY_RESULT: &str = "nvcurve_apply_result.json";
 const RESET_RESULT: &str = "nvcurve_reset_result.json";
+const TRIAL_RESULT: &str = "nvcurve_trial_owner.json";
 
 const MAX_PROFILE_BYTES: usize = 256 * 1024;
 const MAX_STDIN_BYTES: usize = 1024 * 1024;
@@ -157,6 +158,32 @@ fn check_expected_curve(p: &Obj, observed: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn trial_scope(profile: &ProfileData) -> Result<Value, String> {
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
+    let power = if profile.power_limit_w.is_some() {
+        Some(limits::get_power_limit(0).power_limit_w.ok_or("Cannot capture trial power baseline")?)
+    } else { None };
+    Ok(json!({"release_mem_lock":profile.mem_locked_max_mhz.is_some(),"reset_mem_offset":profile.mem_offset_mhz.is_some(),"previous_power_w":power}))
+}
+
+/// Record only evidence observed after a verified write. A stale receipt must
+/// never authorize a reset of a different running curve.
+fn trial_fingerprint(v: &Value, scope: &Value) -> Value {
+    let points: Vec<_> = v["vf_curve"].as_array().into_iter().flatten()
+        .map(|p| json!([p["index"],p["domain"],p["volt_uV"],p["freq_offset_kHz"]])).collect();
+    json!({"device":v["device_identity"],"points":points,"memory":v["mem_offset_mhz"],
+        "core_cap":limits::recorded_lock("core_cap",0),
+        "mem_lock":limits::recorded_lock("mem_lock",0),
+        "power":if scope["previous_power_w"].is_null() { None } else { limits::get_power_limit(0).power_limit_w }})
+}
+
+fn record_trial(p: &Obj, observed: &Value, scope: Value) {
+    if p.get("trial").and_then(Value::as_bool) != Some(true) { return; }
+    let fingerprint = trial_fingerprint(observed, &scope);
+    if fingerprint["device"].is_null() || fingerprint["memory"].is_null() { return; }
+    write_result(TRIAL_RESULT, &json!({"fingerprint": fingerprint, "scope":scope}), p);
+}
+
 fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let name = name_param(p, "profile_name")?;
     let data = p.get("profile_data").and_then(Value::as_object).ok_or("profile_data must be an object")?;
@@ -175,6 +202,10 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     check_expected_curve(p, &observed)?;
     if &observed["device_identity"] != expected_device { return Err("GPU device identity changed; read curve again".into()); }
     let profile = ProfileData::from_value(Value::Object(data.clone()), name)?;
+    profile.validate_structure()?;
+    let scope = if p.get("trial").and_then(Value::as_bool) == Some(true) {
+        trial_scope(&profile)?
+    } else { Value::Null };
     let mut out = nvcurve::profiles::apply::apply_profile_checked(0,&profile,&config(),Some((expected_gpu,expected_points,expected_device)))?;
     if !out.errors.is_empty() { return Err(out.errors.join("; ")); }
     // Stored only now: a refused or rolled back draft must not replace the last one that was applied.
@@ -188,6 +219,7 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
         v["apply_plan"] = json!({"schema":1,"device_identity":expected_device,
             "points":out.point_plan,"scope":"gpu_point_plan_only"});
         write_result(APPLY_RESULT, &v, p);
+        record_trial(p, &v, scope);
     }
     Ok(msg)
 }
@@ -195,8 +227,19 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
 fn op_apply_named_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
     if !profile_file(name).is_file() { return Err(format!("Profile not found: {name}")); }
-    let msg = ops::apply_profile_verified(0, name, &config(), 3).map_err(|e| format!("Apply failed: {e}"))?;
-    refresh_result(APPLY_RESULT, p);
+    let profile = nvcurve::profiles::native::load_profile(&profile_file(name))?;
+    let scope = if p.get("trial").and_then(Value::as_bool) == Some(true) {
+        trial_scope(&profile)?
+    } else { Value::Null };
+    // Apply the same parsed data used to derive the scoped rollback.
+    let out = nvcurve::profiles::apply::apply_profile_checked(0, &profile, &config(), None)?;
+    if !out.errors.is_empty() { return Err(out.errors.join("; ")); }
+    let mut msg = format!("Profile '{name}' applied and verified.");
+    for warning in out.warnings { msg.push('\n'); msg.push_str(&warning); }
+    if let Ok(v) = ops::read_curve_retry(0, 2) {
+        write_result(APPLY_RESULT, &v, p);
+        record_trial(p, &v, scope);
+    }
     Ok(msg)
 }
 
@@ -216,9 +259,27 @@ fn report_result(r: ops::ResetReport) -> OpResult {
 
 fn op_reset_gpu_curve(p: &Obj) -> OpResult {
     let result = match p.get("origin").and_then(Value::as_str) {
-        Some("trial") => report_result(ops::reset_trial_verified(0)),
+        Some("trial") => {
+            let req = p.get("trial_request_id").and_then(Value::as_str).ok_or("Missing trial owner; use explicit Reset Curve or Reset All")?;
+            let path = Path::new(RESULT_DIR).join(TRIAL_RESULT);
+            let text = nvcurve::atomicio::read_regular(&path, 256 * 1024).map_err(|_| "Trial ownership unavailable; do not reset a potentially newer curve")?;
+            let receipt: Value = serde_json::from_str(&text).map_err(|_| "Invalid trial ownership receipt")?;
+            if receipt["request_id"].as_str() != Some(req) {
+                return Err("Trial superseded; no GPU settings changed".into());
+            }
+            let observed = ops::read_curve_retry(0, 2)?;
+            if receipt["fingerprint"] != trial_fingerprint(&observed, &receipt["scope"]) {
+                return Err("Trial GPU state changed outside this operation; no reset performed".into());
+            }
+            // Consume before writing: a partial recovery must never retry against
+            // a different curve blindly. Explicit Reset remains available.
+            std::fs::remove_file(path).map_err(|e| format!("Cannot consume trial ownership: {e}"))?;
+            let scope = &receipt["scope"];
+            let power = scope["previous_power_w"].as_u64().and_then(|x| u32::try_from(x).ok());
+            report_result(ops::reset_trial_scoped(0, scope["reset_mem_offset"].as_bool().unwrap_or(false), scope["release_mem_lock"].as_bool().unwrap_or(false), power))
+        },
         Some("scene") => report_result(ops::reset_scene_verified(0)),
-        _ => ops::reset_gpu_curve_verified(0),
+        _ => ops::reset_core_curve_verified(0),
     };
     refresh_result(RESET_RESULT, p);
     result
@@ -231,6 +292,7 @@ fn op_set_vram_memlock(p: &Obj) -> OpResult {
     if lo <= 0 || hi <= 0 || lo > hi || hi > nvcurve::safety::mem_clock_ceiling(0) {
         return Err("Invalid min_mhz/max_mhz range".into());
     }
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::set_mem_locked_clocks(lo as u32, hi as u32, 0)?;
     Ok(match limits::get_current_mem_clock(0) {
         Some(actual) if actual as i64 != hi => format!(
@@ -247,11 +309,13 @@ fn op_set_gpu_clocklock(p: &Obj) -> OpResult {
     if !(210..=4000).contains(&hi) || lo < 0 || lo > hi {
         return Err("max_mhz must be 210–4000 and min_mhz 0–max_mhz".into());
     }
+    ops::guard_standalone_cap(Some((lo as u32, hi as u32)))?;
     limits::set_gpu_locked_clocks(lo as u32, hi as u32, 0)?;
     Ok(format!("GPU core clock capped at {hi} MHz (until unlocked, reboot or driver reload)."))
 }
 
 fn op_reset_gpu_clocklock(_: &Obj) -> OpResult {
+    ops::guard_standalone_cap(None)?;
     limits::reset_gpu_locked_clocks(0)?;
     Ok("GPU core clock unlocked (back to the V/F curve's own maximum).".into())
 }
@@ -265,6 +329,7 @@ fn op_reset_all(p: &Obj) -> OpResult {
 fn op_set_powermizer(p: &Obj) -> OpResult {
     let mode = p.get("mode").and_then(Value::as_str).ok_or("mode must be a string")?;
     if limits::power_mizer_mode_id(mode).is_none() { return Err(format!("unknown PowerMizer mode {mode:?}")); }
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::set_power_mizer(0, mode)?;
     Ok(format!("PowerMizer set to {mode}."))
 }
@@ -276,12 +341,14 @@ fn op_read_sensors(_: &Obj) -> OpResult {
 }
 
 fn op_reset_vram_memlock(_: &Obj) -> OpResult {
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::reset_mem_locked_clocks(0)?;
     Ok("Memory clock unlocked (returned to driver/P-state control).".into())
 }
 
 fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
+    if name == "_live" { return Err("Reserved internal profile name".into()); }
     let content = p.get("content").and_then(Value::as_str).ok_or("content must be a string")?;
     if content.len() > MAX_PROFILE_BYTES { return Err("content too large".into()); }
     let parsed: Value = serde_json::from_str(content).map_err(|e| format!("content is not valid JSON: {e}"))?;
@@ -290,6 +357,9 @@ fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     // apply_gpu_offsets.
     let obj = parsed.as_object().ok_or("content must be a JSON object")?;
     validate_profile_data(obj).map_err(|e| format!("Invalid profile content: {e}"))?;
+    let profile = ProfileData::from_value(parsed.clone(), name)?;
+    if profile.name != name { return Err("Embedded profile name does not match filename".into()); }
+    profile.validate_structure()?;
     ensure_dir(Path::new(PROFILES_DIR), 0o755).map_err(|e| format!("Could not prepare {PROFILES_DIR}: {e}"))?;
     let target = profile_file(name);
     if p.get("replace_existing").and_then(Value::as_bool) == Some(false) && target.exists() {
@@ -303,20 +373,19 @@ fn op_delete_nvcurve_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
     let target = profile_file(name);
     if !target.is_file() { return Err(format!("Profile not found: {name}")); }
-    std::fs::remove_file(&target).map_err(|e| format!("Could not delete profile: {e}"))?;
-    let mut msg = format!("Profile '{name}' deleted.");
-    match ops::clear_default_references(name) {
-        Ok(true) => msg.push_str(" (it was the default profile — default cleared too.)"),
-        Ok(false) => {}
-        Err(e) => msg.push_str(&format!("\n⚠️ The default-profile setting could not be checked: {e}. If this was the default, the boot autoload will fail.")),
-    }
-    Ok(msg)
+    if name == "_live" { return Err("Reserved internal profile name".into()); }
+    // Clear the boot reference before unlinking: a failure must not leave a default pointing
+    // at a deleted file. If unlink fails the profile remains available, but no longer autoloads.
+    let cleared = ops::clear_default_references(name)?;
+    std::fs::remove_file(&target).map_err(|e| format!("Could not delete profile (default reference may have been cleared): {e}"))?;
+    Ok(format!("Profile '{name}' deleted.{}", if cleared { " Default cleared too." } else { "" }))
 }
 
 fn op_set_default_gpu_profile(p: &Obj) -> OpResult {
     let clear = p.get("clear").and_then(Value::as_bool).unwrap_or(false);
     let name = if clear { None } else {
         let n = name_param(p, "name")?;
+        if n == "_live" { return Err("Reserved internal profile name".into()); }
         if !profile_file(n).is_file() { return Err(format!("Profile not found: {n}")); }
         Some(n)
     };
@@ -434,11 +503,22 @@ fn run() -> Value {
     // Profile edits and deletion never replay a scene approval.
     if profile_change {
         if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
+    } else if NEW_VALUE_OPS.contains(&op) {
+        if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
     }
     // A calibration may have acquired its hold while this request waited.
     if CURVE_WRITES.contains(&op) {
         if let Some(pid) = centurion_helpers::calibration_hold() {
             return json!({"ok": false, "calibrating": true, "error": format!("calibration (pid {pid}) started while waiting for GPU lock")});
+        }
+    }
+    // Any other helper-side hardware write supersedes a previous timer's ownership.
+    if CURVE_WRITES.contains(&op) && !(op == "reset_gpu_curve" && obj.get("origin").and_then(Value::as_str) == Some("trial")) {
+        let path = Path::new(RESULT_DIR).join(TRIAL_RESULT);
+        match std::fs::remove_file(path) {
+            Ok(()) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return json!({"ok":false,"error":format!("Cannot invalidate prior GPU trial: {e}")}),
         }
     }
     COMPONENTS.with(|c| *c.borrow_mut() = None);

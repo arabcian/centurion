@@ -22,6 +22,7 @@ pub struct ApplyOutcome {
 }
 
 fn checked_limits(idx: u32, p: &ProfileData) -> Result<(), String> {
+    p.validate_structure()?;
     let limits = Limits { power_limit_w: p.power_limit_w, mem_offset_mhz: p.mem_offset_mhz,
         mem_locked_min_mhz: p.mem_locked_min_mhz, mem_locked_max_mhz: p.mem_locked_max_mhz,
         gpu_clock_cap_mhz: p.gpu_clock_cap_mhz };
@@ -424,13 +425,18 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     // Every point, not only the changed ones: the memory offset can drop those the apply leaves alone.
     let previous = old_deltas(&own, &previous_offsets);
     let old_cap = limits::recorded_lock("core_cap", idx);
+    if p.gpu_clock_cap_mhz.is_some() && old_cap.is_none()
+        && state.points.iter().any(|pt| pt.domain == Domain::Gpu && pt.delta_khz != 0) {
+        return Err("Current core cap is unknown on a modified curve; reset the curve before applying a new cap".into());
+    }
     if cfg.auto_snapshot && snapshot::save(g, &gname, &cfg.snapshot_dir, Some(cfg.max_snapshots), Some(raw.bytes())).is_none() {
         warn!("Auto-snapshot failed");
     }
     if let Some((_, _, device)) = expected {
         if &gpu::curve_device_identity(gpu_index,g,&gname)? != device { return Err("GPU identity changed before write".into()); }
-        if vfcurve::read_clock_offsets(g)? != previous_offsets { return Err("CT changed before write".into()); }
     }
+    // Named/CLI profiles also take snapshots; their CT baseline can become stale during that I/O.
+    if vfcurve::read_clock_offsets(g)? != previous_offsets { return Err("CT changed before write".into()); }
     gpu::require_single_profile_target(gpu_index)?;
     if gpu::get_gpu(gpu_index).map_err(|e| e.to_string())?.0 != g {
         return Err("GPU handle changed before profile write".into());
@@ -648,13 +654,15 @@ pub fn run_autoload(cfg: &Config) -> i32 {
     let mut plan: BTreeMap<usize, (&str, &str)> = BTreeMap::new();
     for (key, prof) in &cfg.auto_load_profiles {
         if prof.is_empty() { continue; }
-        let by_index = key.strip_prefix("idx:").and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| gpus.iter().any(|g| g.index == *n));
-        match (key_to_idx.get(key), by_index) {
-            (Some(&idx), _) => { plan.insert(idx, (key, prof)); }
-            (None, Some(idx)) => { plan.entry(idx).or_insert((key, prof)); }
-            (None, None) => warn!("Auto-load: no GPU found with key {key:?} — skipping"),
+        match key_to_idx.get(key) {
+            Some(&idx) if key.starts_with("GPU-") => { plan.insert(idx, (key, prof)); }
+            _ => warn!("Auto-load: no verified GPU UUID for key {key:?} — reselect the default profile"),
         }
+    }
+    if plan.is_empty() {
+        error!("Auto-load: no configured profile matched the detected GPU");
+        crate::hal::monitoring::shutdown_nvml();
+        return 1;
     }
     let (mut failed, mut write_failed) = (0usize, Vec::new());
     for (&idx, &(key, prof)) in &plan {

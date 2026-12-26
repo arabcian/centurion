@@ -102,6 +102,28 @@ impl ProfileData {
         })
     }
 
+    /// Hardware-independent schema checks, shared by save, validate and apply.
+    pub fn validate_structure(&self) -> Result<(), String> {
+        if !is_canonical_profile_name(&self.name) { return Err("Invalid profile name".into()); }
+        if self.flatten_from.is_some() != self.flatten_mhz.is_some() {
+            return Err("flatten_from and flatten_mhz must be provided together".into());
+        }
+        if self.mem_locked_min_mhz.is_some() && self.mem_locked_max_mhz.is_none() {
+            return Err("mem_locked_min_mhz requires mem_locked_max_mhz".into());
+        }
+        if self.mem_locked_min_mhz.zip(self.mem_locked_max_mhz).is_some_and(|(lo,hi)| lo > hi) {
+            return Err("Memory lock minimum exceeds maximum".into());
+        }
+        if self.gpu_clock_cap_mhz.is_none() && self.gpu_clock_comp_mhz.unwrap_or(0) != 0 {
+            return Err("Clock compensation requires a cap".into());
+        }
+        let offsets = self.deltas()?;
+        if offsets.len() != self.curve_deltas.len() { return Err("Duplicate numeric point indices".into()); }
+        let errors = crate::safety::validate_write(&offsets, crate::nvapi::MAX_DELTA_KHZ);
+        if !errors.is_empty() { return Err(errors.join("; ")); }
+        Ok(())
+    }
+
     /// Both flatten fields, or None.
     pub fn flatten(&self) -> Option<(i64, i64)> { self.flatten_from.zip(self.flatten_mhz) }
 
@@ -137,6 +159,7 @@ pub fn save_profile(dir: &str, data: &ProfileData) -> std::io::Result<PathBuf> {
     let path = Path::new(dir).join(format!("{safe}.json"));
     let mut d = data.clone();
     d.name = safe;
+    d.validate_structure().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     write_json(&path, &d.to_value(), 0o644)?;
     Ok(path)
 }
@@ -145,7 +168,9 @@ pub fn load_profile(path: &Path) -> Result<ProfileData, String> {
     let text = crate::atomicio::read_regular(path, MAX_PROFILE_BYTES)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    ProfileData::from_value(v, &path.display().to_string())
+    let p = ProfileData::from_value(v, &path.display().to_string())?;
+    p.validate_structure()?;
+    Ok(p)
 }
 
 pub fn list_profiles(dir: &str) -> Vec<ProfileData> {

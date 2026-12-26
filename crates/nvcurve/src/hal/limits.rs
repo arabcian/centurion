@@ -60,7 +60,8 @@ pub fn set_power_limit(limit_w: u32, gpu_index: u32) -> Result<(), String> {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
-    debug!("NVML set_power_limit failed: {nvml_err} — falling back to nvidia-smi");
+    if !nvml::unsupported(&nvml_err) { return Err(nvml_err); }
+    debug!("NVML set_power_limit unsupported: {nvml_err} — falling back to nvidia-smi");
 
     // Fallback with a hard timeout: a wedged driver is exactly when this fires.
     let Some(bin) = proc::find_trusted(NVIDIA_SMI) else {
@@ -138,8 +139,8 @@ pub fn set_clock_offsets(gpc_offset_mhz: Option<i32>, mem_offset_mhz: Option<i32
     if let Some(v) = gpc_offset_mhz {
         let new = if has_new { n.set_clock_offset(h, CLOCK_GRAPHICS, 0, v) } else { Err("n/a".into()) };
         if let Err(e) = new {
-            if has_new { debug!("nvmlDeviceSetClockOffsets(GRAPHICS): {e} — trying the per-domain call"); }
-            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { errs.push(format!("GPC: {e2}")); }
+            if has_new && !nvml::unsupported(&e) { return Err(format!("GPC: {e}")); }
+            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { return Err(format!("GPC: {e2}")); }
         }
     }
     if let Some(raw) = mem_raw {
@@ -186,7 +187,8 @@ fn write_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle, raw: i32, prefer_ne
         let new = || n.set_offset(h, CLOCK_MEM, 0, raw);
         let first = if prefer_new { new() } else { old() };
         first.or_else(|e| {
-            debug!("memory offset, first API: {e} — trying the other one");
+            if !nvml::unsupported(&e) { return Err(e); }
+            debug!("memory offset, first API unsupported: {e} — trying the other one");
             if prefer_new { old() } else { new() }.map_err(|e2| format!("{e}; {e2}"))
         })
     };

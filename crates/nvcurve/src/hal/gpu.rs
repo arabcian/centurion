@@ -165,6 +165,7 @@ fn inventory_mapping(handles: &[Gpu]) -> Result<Vec<InventoryIdentity>, String> 
 /// and rollback paths use an explicit verified handle, refuse multi-GPU apply.
 /// Do not change the standalone emergency reset path here.
 pub fn require_single_profile_target(index: usize) -> Result<(), String> {
+    init_nvapi().map_err(|e| e.to_string())?;
     let handles = enumerate_gpus().map_err(|e| e.to_string())?;
     if index != 0 || handles.len() != 1 || nvml::ready()?.device_count()? != 1 {
         return Err("Mixed NVAPI/NVML profile Apply requires one physical NVIDIA GPU; multi-GPU writes are not verified".into());
