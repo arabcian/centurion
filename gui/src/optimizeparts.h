@@ -213,7 +213,11 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const double name = width() * 0.30, bar = width() * 0.32;
+        // The bar gets what the longest name and the longest word leave.
+        double name = 0, said = 0;
+        for (const Line &l : lines_) { name = std::max(name, fontMetrics().horizontalAdvance(l.name) + 8.0); said = std::max(said, fontMetrics().horizontalAdvance(l.word) + 9.0); }
+        name = std::min(name, width() * 0.40);
+        const double bar = std::clamp(width() - name - said, 40.0, width() * 0.40);
         double y = 0;
         for (const Line &l : lines_) {
             const QRectF row(0, y, width(), line());
@@ -242,24 +246,9 @@ protected:
             p.setPen(dials::token(theme::MUTED));
             p.drawText(QRectF(8, row.bottom(), width() - 8, small()), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(l.under, Qt::ElideRight, width() - 8));
         }
-        // What the marks mean, only those that are there.
-        p.setFont(knobs::smallFont(this));
-        double x = 0;
-        const auto entry = [&](const QString &text, const auto &draw) {
-            const QRectF sign(x, y + 6 + (small() - 8) / 2.0, 16, 8);
-            draw(sign);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(dials::token(theme::MUTED));
-            const double wide = p.fontMetrics().horizontalAdvance(text) + 2;
-            p.drawText(QRectF(x + 21, y + 6, wide, small()), Qt::AlignLeft | Qt::AlignVCenter, text);
-            x += 21 + wide + 12;
-        };
-        weightgraph::Mark plain;
-        if (solid_) { plain.measured = true; entry(weightgraph::tr(QT_TRANSLATE_NOOP("WeightGraph", "measured")), [&](const QRectF &r) { fill(p, r, plain); }); }
-        if (hatched_) { plain.measured = false; entry(weightgraph::tr(QT_TRANSLATE_NOOP("WeightGraph", "estimate")), [&](const QRectF &r) { fill(p, r, plain); }); }
-        if (line_) entry(weightgraph::tr(QT_TRANSLATE_NOOP("WeightGraph", "waiting")), [&](const QRectF &r) { stroke(p, r.center().x(), r, true); });
-        if (hollow_) entry(weightgraph::tr(QT_TRANSLATE_NOOP("WeightGraph", "waiting, estimate")), [&](const QRectF &r) { stroke(p, r.center().x(), r, false); });
+        legend(&p, y + 6);
     }
+    void resizeEvent(QResizeEvent *e) override { QWidget::resizeEvent(e); setFixedHeight(tall()); }
 private:
     static void fill(QPainter &p, const QRectF &r, const weightgraph::Mark &m) {
         const QColor ink = dials::token(m.verdict.arrows > 0 ? theme::OK : m.verdict.arrows < 0 ? theme::WARN : theme::MUTED);
@@ -288,11 +277,41 @@ private:
         p.setBrush(dials::pit());
         p.drawRoundedRect(QRectF(x - 2.4, track.y() - 2.5, 4.8, track.height() + 5), 2, 2);
     }
+    /// What the marks mean, only those that are there, on as many lines as they need. Returns the height; `p`: also paints.
+    int legend(QPainter *p, double top) const {
+        const QFont font = knobs::smallFont(this);
+        const QFontMetrics metrics(font);
+        weightgraph::Mark solid, hatched;
+        solid.measured = true;
+        double x = 0, y = top;
+        bool any = false;
+        const auto entry = [&](bool there, const char *text, const auto &draw) {
+            if (!there) return;
+            const QString said = weightgraph::tr(text);
+            const double wide = 21 + metrics.horizontalAdvance(said) + 2;
+            if (x > 0 && x + wide > width()) { x = 0; y += small() + 2; }
+            any = true;
+            if (p) {
+                draw(QRectF(x, y + (small() - 8) / 2.0, 16, 8));
+                p->setBrush(Qt::NoBrush);
+                p->setFont(font);
+                p->setPen(dials::token(theme::MUTED));
+                p->drawText(QRectF(x + 21, y, wide - 21, small()), Qt::AlignLeft | Qt::AlignVCenter, said);
+            }
+            x += wide + 12;
+        };
+        entry(solid_, QT_TRANSLATE_NOOP("WeightGraph", "measured"), [&](const QRectF &r) { fill(*p, r, solid); });
+        entry(hatched_, QT_TRANSLATE_NOOP("WeightGraph", "estimate"), [&](const QRectF &r) { fill(*p, r, hatched); });
+        entry(line_, QT_TRANSLATE_NOOP("WeightGraph", "waiting"), [&](const QRectF &r) { stroke(*p, r.center().x(), r, true); });
+        entry(hollow_, QT_TRANSLATE_NOOP("WeightGraph", "waiting, estimate"), [&](const QRectF &r) { stroke(*p, r.center().x(), r, false); });
+        return any ? int(y - top) + small() : 0;
+    }
     int line() const { return fontMetrics().height() + 6; }
     int small() const { return QFontMetrics(knobs::smallFont(this)).height(); }
     int height(const Line &l) const { return line() + (l.under.isEmpty() ? 0 : small() + 3); }
     int tall() const {
-        int all = solid_ || hatched_ || line_ || hollow_ ? small() + 8 : 0;
+        const int signs = legend(nullptr, 0);
+        int all = signs ? signs + 8 : 0;
         for (const Line &l : lines_) all += height(l);
         return all;
     }

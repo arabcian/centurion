@@ -54251,6 +54251,9 @@ Now: %2</source><translation>Stok: %1
     </context>
     <context>
         <name>optimizestudio::Page</name>
+        <message><source>Nobody has described the stock value of this computer: the estimates count from the kernel's default.</source><translation>Bu bilgisayarın stok değeri tanımlanmamış: tahminler çekirdeğin varsayılanından sayılır.</translation></message>
+        <message><source>not in the bar: %1</source><translation>çubukta yok: %1</translation></message>
+        <message><source>Measured settings: %1</source><translation>Ölçülmüş ayarlar: %1</translation></message>
         <message><source>Source</source><translation>Kaynak</translation></message>
         <message><source>Effect on the weights</source><translation>Ağırlıklara etkisi</translation></message>
         <message><source>Weights of “%1”: nothing is known to add up.</source><translation>“%1” ağırlıkları: toplanacak bilinen bir etki yok.</translation></message>
@@ -54265,7 +54268,7 @@ Now: %2</source><translation>Stok: %1
         <message numerus="yes"><source>%n waiting change(s) together</source><translation><numerusform>Bekleyen %n değişiklik birlikte</numerusform></translation></message>
         <message><source>Strongest estimates: %1.</source><translation>En güçlü tahminler: %1.</translation></message>
         <message><source>≈ both ways</source><translation>≈ iki yönlü</translation></message>
-        <message><source>Estimates are not added up. Each bar is the strongest single effect, with the name of its setting.</source><translation>Tahminler toplanmaz. Her çubuk, ayarının adıyla en güçlü tek etkidir.</translation></message>
+        <message><source>Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting.</source><translation>Tahminler toplanmaz. Her taralı çubuk, ayarının adıyla en güçlü tek etkidir.</translation></message>
         <message><source>Effect unknown: %1</source><translation>Etkisi bilinmiyor: %1</translation></message>
         <message><source>Nothing was measured on this computer yet. Press to calibrate.</source><translation>Bu bilgisayarda henüz ölçüm yok. Kalibre etmek için bas.</translation></message>
         <message><source>The bar compares the running settings with the stock ones, the white line shows where the waiting changes lead. It is the calibration's model of your computer, not FPS and not percent.</source><translation>Çubuk çalışan ayarları stok ayarlarla karşılaştırır, beyaz çizgi bekleyen değişikliklerin nereye götürdüğünü gösterir. Bu, kalibrasyonun bilgisayarın için kurduğu modeldir; FPS ya da yüzde değildir.</translation></message>

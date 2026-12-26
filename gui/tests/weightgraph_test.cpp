@@ -21,7 +21,8 @@ static void estimates() {
     CHECK(near(estimate(SIZE, "9", "4096", true).steps[1], 2) && near(estimate(SIZE, "9", "4096", true).steps[3], -1));
     CHECK(near(estimate(SIZE, "9", "2048", true).steps[1], 1));       // half the way on a log2 scale
     CHECK(near(estimate(SIZE, "9", "1000000", true).steps[1], 2));    // no growth past the step
-    CHECK(near(estimate(SIZE, "9", "512", true).steps[0], 0.5) && !estimate(SIZE, "9", "512", true).steps[1]);
+    CHECK(near(estimate(SIZE, "9", "512", true).steps[0], 0.5));
+    CHECK(near(estimate(SIZE, "9", "256", true).steps[1], 0) && !estimate(SIZE, "9", "256", true).steps[5]);  // spoken about elsewhere: no effect; never: no word
     const Estimate stock = estimate(SIZE, "9", "1024", true);
     CHECK(stock.known && near(stock.steps[1], 0) && !stock.steps[5]);
     CHECK(!estimate(SIZE, "9", "0", true).known && !estimate(SIZE, "9", "-1", true).known);  // "off" and "automatic" are other things
@@ -75,6 +76,33 @@ static void besideMeasurements() {
     CHECK(!total(g, true, weights));
 }
 
+static void totals() {
+    const QList<double> even{1, 1, 1, 1, 1, 1};
+    const auto side = [](const char *value) { Side s; s.estimate = estimate(SIZE, {}, value, true); return s; };
+    // From more throughput (+2, memory -1) to less latency (+1): what was won before is lost again.
+    const auto back = total(graph(side("4096"), side("256")), true, even);
+    CHECK(back && std::abs(back->worth - (0.03 - 0.08 + 0.03)) < 1e-9 && !back->partly);
+    // Nobody knows what runs now, so nobody knows what the change is worth. The waiting value still has its bars.
+    const Graph g = graph(side("0"), side("4096"));
+    CHECK(g[1].then && !g[1].unknown && !total(g, true, even));
+}
+
+static void otherStock() {
+    // The distribution ships 4096: that is stock here, and going back to the kernel's default costs something.
+    CHECK(near(against(SIZE, "4096", "4096", true).steps[1], 0) && near(against(SIZE, "4096", "1024", true).steps[1], -2));
+    CHECK(near(against(SIZE, "1024", "4096", true).steps[1], 2));
+    CHECK(near(against(SIZE, "0", "4096", true).steps[1], 2));        // stock is not described: counted from the kernel's default
+}
+
+static void forecasts() {
+    const effectwords::Effects zeros{effectwords::Effect{}, effectwords::Effect{}, effectwords::Effect{}, effectwords::Effect{}};
+    effectwords::Effects some = zeros;
+    some[1] = effectwords::Effect{0.05, 0.01};
+    // The helper answers 0 ± 0 for what it does not know: that is no measurement.
+    CHECK(!forecastOf(zeros, 0, 1) && !forecastOf(some, 1, 0) && !forecastOf(some, 1, 4) && !forecastOf(some, 1, 5));
+    CHECK(!forecastOf(some, 0, 1) && forecastOf(some, 1, 1));
+}
+
 static void together() {
     const Estimate a = difference(estimate(SIZE, {}, "1024", true), estimate(SIZE, {}, "4096", true));
     const Estimate b = difference(estimate(SIZE, {}, "4096", true), estimate(SIZE, {}, "1024", true));
@@ -89,6 +117,9 @@ static void together() {
 int main() {
     estimates();
     besideMeasurements();
+    totals();
+    otherStock();
+    forecasts();
     together();
     if (!failures) std::puts("PASS: weight graph");
     return failures ? 1 : 0;

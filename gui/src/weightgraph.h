@@ -24,7 +24,7 @@ static_assert(effectwords::OBJECTIVES.size() <= AXES);
 /// Steps of -3..3, plus is always better. Between two steps after interpolation.
 struct Estimate {
     bool known = false;  ///< false: nobody has said what this value does
-    std::array<std::optional<double>, AXES> steps;  ///< an axis nobody speaks about is missing
+    std::array<std::optional<double>, AXES> steps;  ///< 0: no effect; missing: no value of this setting is said to have one
 };
 
 /// A step in the unit of the measurements: Move::utility of the helper, straight lines between its steps.
@@ -45,22 +45,15 @@ inline Estimate estimate(const QJsonObject &all, const QString &stock, const QSt
     const bool fixed = all.value(QLatin1String("stock")).isString();
     const QString base = fixed ? all.value(QLatin1String("stock")).toString() : stock;
     if (moves.isEmpty() || value.isEmpty()) return out;
-    const auto step = [](const QJsonObject &move, std::size_t axis) -> std::optional<double> {
-        const QJsonValue v = move.value(QLatin1String("effects")).toObject().value(QLatin1String(KEYS[axis]));
-        if (!v.isDouble()) return {};
-        return std::clamp(v.toDouble(), -3.0, 3.0);
+    const auto step = [](const QJsonObject &move, std::size_t axis) {
+        return std::clamp(move.value(QLatin1String("effects")).toObject().value(QLatin1String(KEYS[axis])).toDouble(), -3.0, 3.0);
     };
-    if (value == base) {
-        out.known = true;
-        for (const auto &m : moves) for (std::size_t i = 0; i < AXES; ++i) if (step(m.toObject(), i)) out.steps[i] = 0;
-        return out;
-    }
+    std::array<bool, AXES> spoken{};
+    for (const auto &m : moves) for (std::size_t i = 0; i < AXES; ++i) spoken[i] = spoken[i] || step(m.toObject(), i) != 0;
+    const auto take = [&](const auto &at) { out.known = true; for (std::size_t i = 0; i < AXES; ++i) if (spoken[i]) out.steps[i] = at(i); };
+    if (value == base) { take([](std::size_t) { return 0.0; }); return out; }
     for (const auto &m : moves)
-        if (m.toObject().value(QLatin1String("to")).toString() == value) {
-            out.known = true;
-            for (std::size_t i = 0; i < AXES; ++i) out.steps[i] = step(m.toObject(), i);
-            return out;
-        }
+        if (m.toObject().value(QLatin1String("to")).toString() == value) { take([&](std::size_t i) { return step(m.toObject(), i); }); return out; }
     bool isNumber = false, isBase = false;
     const double v = value.toLongLong(&isNumber), b = base.toLongLong(&isBase);
     if (!fixed || !number || !isNumber || !isBase || value == all.value(QLatin1String("off")).toObject().value(QLatin1String("value")).toString()) return out;
@@ -81,20 +74,32 @@ inline Estimate estimate(const QJsonObject &all, const QString &stock, const QSt
     const bool plain = b > 0 && v > 0 && least > 0;
     const auto scale = [plain](double x) { return plain ? std::log2(x) : std::copysign(std::log2(1 + std::abs(x)), x); };
     std::sort(points.begin(), points.end(), [&](const Point &x, const Point &y) { return std::abs(scale(x.at) - scale(b)) < std::abs(scale(y.at) - scale(b)); });
-    out.known = true;
     const double here = std::abs(scale(v) - scale(b));
     Point before{b, {}};
     for (const Point &p : std::as_const(points)) {
         const double from = std::abs(scale(before.at) - scale(b)), to = std::abs(scale(p.at) - scale(b));
         const double part = to > from ? std::clamp((here - from) / (to - from), 0.0, 1.0) : 1.0;
-        for (std::size_t i = 0; i < AXES; ++i) {
-            const auto a = step(before.move, i), c = step(p.move, i);
-            out.steps[i] = a || c ? std::optional(a.value_or(0) + (c.value_or(0) - a.value_or(0)) * part) : std::nullopt;
-        }
+        take([&](std::size_t i) { const double a = step(before.move, i); return a + (step(p.move, i) - a) * part; });
         if (here <= to) break;
         before = p;
     }
     return out;
+}
+
+/// The change from one value to another, where both are known.
+inline Estimate difference(const Estimate &from, const Estimate &to) {
+    Estimate out;
+    if (!from.known || !to.known) return out;
+    out.known = true;
+    for (std::size_t i = 0; i < AXES; ++i) if (from.steps[i] || to.steps[i]) out.steps[i] = to.steps[i].value_or(0) - from.steps[i].value_or(0);
+    return out;
+}
+
+/// The effect against what is stock on this computer, which a distribution may have set itself. Where nobody has
+/// described that one, it counts from the kernel's default.
+inline Estimate against(const QJsonObject &all, const QString &stock, const QString &value, bool number) {
+    const Estimate from = estimate(all, stock, stock, number), to = estimate(all, stock, value, number);
+    return from.known ? difference(from, to) : to;
 }
 
 /// One end of a bar.
@@ -123,6 +128,7 @@ struct Side {
 struct Axis {
     std::optional<Mark> now, then;
     bool unknown = false;  ///< nothing can be said about the value that is shown (the waiting one, if there is one)
+    bool alone = false;    ///< the waiting value is known, the running one is not: no change can be worked out
 };
 using Graph = std::array<Axis, AXES>;
 
@@ -140,8 +146,9 @@ inline Graph graph(const Side &now, const std::optional<Side> &then) {
         // A measurement and a guess are not two points on one scale: the guess goes.
         if (a.now && a.then && a.now->measured != a.then->measured) {
             if (a.now->measured && !now.stock) { a.then.reset(); a.unknown = true; }
-            else if (a.then->measured && !then->stock) a.now.reset();
+            else if (a.then->measured && !then->stock) { a.now.reset(); a.alone = true; }
         }
+        if (a.then && !a.now && !now.estimate.known) a.alone = true;
         const Side &shown = then ? *then : now;
         if (!(then ? a.then : a.now) && !shown.estimate.known) a.unknown = true;
     }
@@ -156,21 +163,12 @@ inline std::optional<Total> total(const Graph &g, bool waiting, const QList<doub
     for (std::size_t i = 0; i < AXES && qsizetype(i) < weights.size(); ++i) {
         const Axis &a = g[i];
         const auto &shown = waiting ? a.then : a.now;
-        if (a.unknown || !shown) { t.partly = t.partly || a.unknown; continue; }
+        if (a.unknown || a.alone || !shown) { t.partly = t.partly || a.unknown || a.alone; continue; }
         any = true;
         t.worth += weights.at(qsizetype(i)) * (shown->worth - (waiting && a.now ? a.now->worth : 0));
         t.estimated = t.estimated || !shown->measured || (waiting && a.now && !a.now->measured);
     }
     return any ? std::optional(t) : std::nullopt;
-}
-
-/// The change from one value to another, where both are known.
-inline Estimate difference(const Estimate &from, const Estimate &to) {
-    Estimate out;
-    if (!from.known || !to.known) return out;
-    out.known = true;
-    for (std::size_t i = 0; i < AXES; ++i) if (from.steps[i] || to.steps[i]) out.steps[i] = to.steps[i].value_or(0) - from.steps[i].value_or(0);
-    return out;
 }
 
 /// Several changes at once. Their estimates are not added up: nobody knows how they act together. Each axis names the
@@ -187,6 +185,13 @@ inline std::array<Extremes, AXES> strongest(const QList<std::pair<QString, Estim
             if (!slot || std::abs(step) > std::abs(slot->step)) slot = Named{key, step};
         }
     return out;
+}
+
+/// What the helper's forecast says about an axis when `measured` of the changes are known to the calibration. It answers
+/// 0 ± 0 where it knows nothing, which is no measurement.
+inline std::optional<effectwords::Effect> forecastOf(const effectwords::Effects &change, int measured, std::size_t axis) {
+    if (measured <= 0 || axis >= change.size() || !change[axis] || (change[axis]->mean == 0 && change[axis]->sd == 0)) return {};
+    return change[axis];
 }
 
 inline QString tr(const char *text) { return QCoreApplication::translate("WeightGraph", text); }

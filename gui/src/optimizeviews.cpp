@@ -380,7 +380,7 @@ bool Page::reveal(const QString &key) {
 
 weightgraph::Estimate Page::guess(const Row &r, const QString &value) const {
     const QString stock = stockOf(r);
-    return weightgraph::estimate(r.effects, stock, value == OptimizeTab::STOCK ? r.effects.value("stock").toString(stock) : value, r.kind == QLatin1String("int"));
+    return weightgraph::against(r.effects, stock, value == OptimizeTab::STOCK ? stock : value, r.kind == QLatin1String("int"));
 }
 
 void Page::aboutWeights(const Row &r) {
@@ -418,6 +418,8 @@ void Page::aboutWeights(const Row &r) {
     QLabel *l = words(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights…")));
     l->setTextFormat(Qt::RichText);
     connect(l, &QLabel::linkActivated, this, [this] { tab_->editAutotuneWeights(); });
+    if (guess(r, r.current).known && !weightgraph::estimate(r.effects, stock, stock, r.kind == QLatin1String("int")).known)
+        words(about_, tr("Nobody has described the stock value of this computer: the estimates count from the kernel's default."), "muted");
     if (weights.size() == 9)
         words(about_, tr("Load share %1, heat share %2 and CPU→GPU budget %3 are no effects of a setting: they decide how measurements count.").arg(number(weights.at(6)), number(weights.at(7)), number(weights.at(8))), "muted");
 }
@@ -425,6 +427,7 @@ void Page::aboutWeights(const Row &r) {
 void Page::aboutWaiting(const Shown &waiting) {
     QList<std::pair<QString, weightgraph::Estimate>> guessed;
     QStringList unknown;
+    int counted = 0;  // changes the calibration knows
     const bool answered = forecast_.state == Forecast::Ready && forecast_.key == QJsonDocument(question(waiting)).toJson(QJsonDocument::Compact);
     for (const Change &c : waiting.changes) {
         const Row *r = tab_->row(c.key);
@@ -432,7 +435,7 @@ void Page::aboutWaiting(const Shown &waiting) {
         const QString stock = stockOf(*r), to = c.toStock ? stock : text(c.to);
         const auto kind = known(c.key, to, stock).kind;
         // What the calibration knows is in its own forecast, with how the settings act on each other.
-        if ((kind == knobs::Known::Measured || kind == knobs::Known::Grouped) && !(answered && forecast_.unknown.contains(c.key))) continue;
+        if ((kind == knobs::Known::Measured || kind == knobs::Known::Grouped) && !(answered && forecast_.unknown.contains(c.key))) { ++counted; continue; }
         const auto e = weightgraph::difference(guess(*r, r->current), guess(*r, to));
         if (e.known) guessed.append({c.key, e}); else unknown << titleOf(c.key);
     }
@@ -445,13 +448,15 @@ void Page::aboutWaiting(const Shown &waiting) {
         const auto &[good, bad] = strongest[i];
         if (good) names << QStringLiteral("+ ") + titleOf(good->key);
         if (bad) names << QStringLiteral("− ") + titleOf(bad->key);
-        l.under = names.join(QStringLiteral(" · "));
-        if (!names.isEmpty()) l.tip += QLatin1Char(' ') + tr("Strongest estimates: %1.").arg(l.under);
-        if (answered && i < forecast_.change.size() && forecast_.change[i]) {
-            l.bar = weightgraph::measured(*forecast_.change[i], effectwords::STATE);
+        const QString said = names.join(QStringLiteral(" · "));
+        if (!names.isEmpty()) l.tip += QLatin1Char(' ') + tr("Strongest estimates: %1.").arg(said);
+        if (const auto e = answered ? weightgraph::forecastOf(forecast_.change, counted, i) : std::nullopt) {
+            l.bar = weightgraph::measured(*e, effectwords::STATE);
             l.word = effectwords::word(l.bar->verdict);
             l.tone = l.bar->verdict.arrows;
+            if (!said.isEmpty()) l.under = tr("not in the bar: %1").arg(said);
         } else if (good || bad) {
+            l.under = said;
             if (good) l.bar = weightgraph::estimated(good->step);
             if (bad) l.opposite = weightgraph::estimated(bad->step);
             const auto say = [](const weightgraph::Named &n) { return QStringLiteral("≈ ") + effectwords::word(weightgraph::estimated(n.step).verdict); };
@@ -461,7 +466,8 @@ void Page::aboutWaiting(const Shown &waiting) {
         lines.append(l);
     }
     about_->addWidget(new WeightBars(lines));
-    if (!guessed.isEmpty()) words(about_, tr("Estimates are not added up. Each bar is the strongest single effect, with the name of its setting."), "muted");
+    if (!guessed.isEmpty()) words(about_, tr("Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting."), "muted");
+    if (counted && !answered) words(about_, tr("Measured settings: %1").arg(forecast_.state == Forecast::Failed ? tr("not worked out") : tr("working out…")), "muted");
     if (!unknown.isEmpty()) words(about_, tr("Effect unknown: %1").arg(unknown.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
 }
 
@@ -479,7 +485,7 @@ void Page::about() {
     const QJsonObject asked = question(shownPlan);
     const QString goal = tab_->autoGoal_->currentData().toString();
     signature << goal << QString::fromUtf8(QJsonDocument(asked.value("values").toObject()).toJson(QJsonDocument::Compact)) << QString::number(int(forecast_.state))
-              << QString::number(forecast_.key == QJsonDocument(asked).toJson(QJsonDocument::Compact)) << forecast_.unknown;
+              << QString::number(!shownPlan.changes.isEmpty() && forecast_.key == QJsonDocument(asked).toJson(QJsonDocument::Compact)) << forecast_.unknown;
     for (const double w : tab_->goalWeights(goal)) signature << QString::number(w);
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == aboutSignature_) return;
