@@ -5,7 +5,10 @@
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
 #include <cstdio>
+#include <cmath>
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -25,6 +28,12 @@ int main(int argc, char **argv) {
     Plan v = plan(Mode::Vram, "0000:01:00.0", 80, 600);
     CHECK(v.error.isEmpty() && v.args == (QStringList{"vram", "--device", "0000:01:00.0", "--percent", "80", "--seconds", "600"}));
     CHECK(plan(Mode::Core, "0000:01:00.0", 80, 60, "droop-fma").args.endsWith("droop-fma"));
+    for (const auto *profile : {"invert","combo-power","combo-droop"}) {
+        const auto p=plan(Mode::Vram,"0000:01:00.0",80,60,profile);
+        CHECK(p.error.isEmpty() && p.args.endsWith(profile) && p.args.contains("--vram-profile"));
+    }
+    CHECK(!plan(Mode::Vram,"0000:01:00.0",80,60,"power-4").error.isEmpty());
+
     CHECK(!plan(Mode::Core, "0000:01:00.0", 80, 60, "bogus").error.isEmpty());
     Plan c = plan(Mode::Core, "0000:01:00.0", 80, 600);
     CHECK(c.error.isEmpty() && c.args == (QStringList{"core", "--device", "0000:01:00.0", "--seconds", "600"}));
@@ -162,6 +171,58 @@ int main(int argc, char **argv) {
     window.intervals += 8;
     CHECK(!window.summary().value("window_power_valid").toBool());
     CHECK(!missing.summary().contains("celsius") && !missing.summary().contains("power_limited"));
+    // A fake sysfs tree, including runtime status and driver identity. No physical device is probed.
+    QTemporaryDir sys;
+    const auto writeAttr = [&](const QString &path, const QByteArray &value) {
+        QDir().mkpath(QFileInfo(path).absolutePath()); QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return false;
+        return f.write(value) == value.size();
+    };
+    const auto deviceRoot = sys.path() + "/bus/pci/devices/0000:01:00.0";
+    const auto hw = deviceRoot + "/hwmon/hwmon0/";
+    const auto drivers = sys.path() + "/drivers/";
+    QDir().mkpath(drivers + "amdgpu");
+    QDir().mkpath(drivers + "xe");
+    CHECK(writeAttr(deviceRoot+"/vendor", "0x1002"));
+    CHECK(writeAttr(deviceRoot+"/power/runtime_status", "active"));
+    CHECK(QFile::link(drivers+"amdgpu",deviceRoot+"/driver"));
+    CHECK(writeAttr(deviceRoot+"/gpu_busy_percent", "98"));
+    CHECK(writeAttr(hw+"name", "amdgpu"));
+    CHECK(writeAttr(hw+"power1_average", "150000000"));
+    CHECK(writeAttr(hw+"freq1_input", "2300000000"));
+    CHECK(writeAttr(hw+"freq2_input", "2000000000"));
+    CHECK(writeAttr(hw+"temp1_input", "69000"));
+    SysfsMeter meter;
+    Load amd;
+    for(int i=0;i<30;++i) amd.merge(meter.read(sys.path(),"0000:01:00.0", AMD, i*1000));
+    CHECK(amd.summary().value("mhz").toInt()==2300 && amd.summary().value("mem_mhz").toInt()==2000);
+    CHECK(amd.summary().value("watts").toInt()==150 && amd.summary().value("celsius").toInt()==69);
+    CHECK(writeAttr(deviceRoot+"/power/runtime_status","suspended"));
+    CHECK(meter.read(sys.path(),"0000:01:00.0",AMD,31000).windowSamples==0);
+    CHECK(meter.read(sys.path(),"../",AMD,32000).windowSamples==0);
+    CHECK(writeAttr(deviceRoot+"/power/runtime_status","active") && writeAttr(deviceRoot+"/vendor","0x8086"));
+    CHECK(QFile::remove(deviceRoot+"/driver") && QFile::link(drivers+"xe",deviceRoot+"/driver"));
+    CHECK(QFile::remove(hw+"power1_average") && QFile::remove(deviceRoot+"/gpu_busy_percent"));
+    CHECK(writeAttr(hw+"name","xe") && writeAttr(deviceRoot+"/tile0/gt0/freq0/act_freq","1600"));
+    CHECK(writeAttr(hw+"energy1_input","100000000"));
+    CHECK(meter.read(sys.path(),"0000:01:00.0",INTEL,1000).windowSamples==0);
+    CHECK(writeAttr(hw+"energy1_input","140000000"));
+    auto xe=meter.read(sys.path(),"0000:01:00.0",INTEL,2000);
+    CHECK(xe.windowSamples==1 && xe.windowWatts==40 && xe.windowMhz==1600 && xe.busySamples==0);
+    CHECK(writeAttr(hw+"energy1_input","1")); // counter reset, no fabricated delta
+    CHECK(meter.read(sys.path(),"0000:01:00.0",INTEL,3000).windowSamples==0);
+
+    const QJsonObject candidate{{"id",2},{"mode","vram"},{"verdict","pass"},{"curve_unchanged",true},{"curve_journal_verified",true},
+        {"pci","0000:01:00.0"},{"device","GPU"},{"driver","driver"},{"tested_bytes",1048576},
+        {"requested_seconds",60},{"passes",20},{"errors",0},{"faults",0},
+        {"traffic",QJsonObject{{"schema",1},{"elapsed_s",60},{"gbps",90}}}};
+    auto prior=candidate; prior["id"]=1; prior["traffic"]=QJsonObject{{"schema",1},{"elapsed_s",60},{"gbps",100}};
+    CHECK(vramDrop(candidate,QJsonArray{prior}).has_value() && std::abs(*vramDrop(candidate,QJsonArray{prior})-10.0)<0.001);
+    CHECK(!vramDrop(candidate,QJsonArray{candidate}));
+    prior["driver"]="other"; CHECK(!vramDrop(candidate,QJsonArray{prior}));
+    prior["driver"]=candidate.value("driver"); prior["vram_profile"]="combo-power";
+    CHECK(!vramDrop(candidate,QJsonArray{prior}));
+
     CHECK(fed({R"j({"ev":"phase","phase":"active"})j"}).active);
     CHECK(!fed({R"j({"ev":"phase","phase":"active"})j", R"j({"ev":"phase","phase":"setup"})j"}).active);
     { QFile f(stateFile()); CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate)); f.write("broken"); }
@@ -179,10 +240,13 @@ int main(int argc, char **argv) {
         CHECK(f.open(QIODevice::WriteOnly | QIODevice::Append));
         CHECK(f.write(bytes) == bytes.size());
     };
-    const auto none = curvehistory::gpuJournalToken(src);  // no curve was ever written
+    bool complete = true;
+    const auto none = curvehistory::gpuJournalToken(src, &complete);  // no curve was ever written
+    CHECK(!complete);
     CHECK(none.has_value());
     appendJournal("{\"kind\":\"gpu_curve\",\"state\":\"A\"}\n");
-    const auto token = curvehistory::gpuJournalToken(src);
+    const auto token = curvehistory::gpuJournalToken(src, &complete);
+    CHECK(complete);
     CHECK(token.has_value() && token != none);
     appendJournal("{\"kind\":\"cpu_curve\"}\n");
     CHECK(curvehistory::gpuJournalToken(src) == token);
@@ -190,7 +254,8 @@ int main(int argc, char **argv) {
     CHECK(curvehistory::gpuJournalToken(src).has_value() && curvehistory::gpuJournalToken(src) != token);
     const auto before = curvehistory::gpuJournalToken(src);
     appendJournal("{\"kind\":\"gpu");  // being written, or torn: it must not spoil every later test
-    CHECK(curvehistory::gpuJournalToken(src) == before);
+    CHECK(curvehistory::gpuJournalToken(src, &complete) == before);
+    CHECK(!complete);
     appendJournal("_curve\"}\n");
     CHECK(curvehistory::gpuJournalToken(src).has_value() && curvehistory::gpuJournalToken(src) != before);
 

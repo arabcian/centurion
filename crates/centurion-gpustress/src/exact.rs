@@ -143,7 +143,7 @@ impl Known {
     /// Submits a checked run in `slot`. `disturb` is (f32 chain only, both chains, lanes of the first).
     pub fn submit(&mut self, slot: usize, w: Work, seed: u32, disturb: (u32, u32, u32)) -> Result<(), vk::Result> {
         self.want[slot] = expected(seed, w);
-        self.found.set(ctx::word(slot, 0), 0);
+        self.found.reset_findings(slot);
         // Left at values no pass expects, so a dispatch that never ran does not look like a correct one.
         for (k, &(_, want)) in self.want[slot].iter().enumerate() {
             for at in places(k) { self.samples.set(ctx::word(slot, at), !want); }
@@ -184,7 +184,9 @@ impl Known {
             if s != t && (count as usize > first.len() || first.iter().any(|f| f[0] == word as u64)) { continue; }
             cpu.push([word as u64, want as u64, if s != want { s } else { t } as u64]);
         }
-        vec![(names.0, count, first), (names.1, cpu.len() as u32, cpu)]
+        let mut stats = ctx::ErrorStats::default();
+        for &[word, want, got] in &cpu { stats.add(word, want as u32, got as u32); }
+        vec![(names.0, count, first, self.found.error_stats(slot)), (names.1, cpu.len() as u32, cpu, stats)]
     }
 }
 
@@ -285,7 +287,7 @@ mod tests {
         const NONE: (u32, u32, u32) = (NO_PERTURB, NO_PERTURB, 0);
         for (slot, n, seed) in [(2, 1, 1), (0, 2, 5), (1, 333, 70_001), (2, 64, u32::MAX)] {
             run(&mut rig, slot, n, seed, NONE);
-            for (pattern, count, first) in rig.findings(slot, EXACT) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
+            for (pattern, count, first, _) in rig.findings(slot, EXACT) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
             rig.want[slot] = expected(seed, Work::steps(n + 1));
             assert_eq!(rig.findings(slot, EXACT)[1].1, SAMPLES * 4);
         }

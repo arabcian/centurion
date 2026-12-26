@@ -18,7 +18,8 @@ struct Sources {
 
 QString bootId();
 /// Digest of all GPU events in the journal, to see whether one was added; nullopt when it cannot be read.
-std::optional<QByteArray> gpuJournalToken(const Sources &from = {});
+/// complete: false for a missing journal or a possibly in-flight trailing record; digest compatibility is unchanged.
+std::optional<QByteArray> gpuJournalToken(const Sources &from = {}, bool *complete = nullptr);
 
 /// The last curve write this boot for "gpu" / "cpu": {"state", "kind"?, "fp"?, "values"?} ({"state": "stock"} without one).
 QJsonObject current(const QString &group, const Sources &from = {});

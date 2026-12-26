@@ -39,15 +39,16 @@ impl Kind {
 }
 
 /// Wrong words of one run: the pattern of the `error` lines, how many, the first few.
-pub type Wrong = (&'static str, u32, Vec<[u64; 3]>);
+pub type Wrong = (&'static str, u32, Vec<[u64; 3]>, ctx::ErrorStats);
 
 /// Where a load reports what it finds while it gets ready, and when the test time is over.
 pub struct Log<'a> { t0: Instant, st: &'a mut State, pub until: Option<Instant> }
 
-impl Log<'_> {
+impl<'a> Log<'a> {
+    pub(crate) fn new(t0: Instant, st: &'a mut State, until: Option<Instant>) -> Self { Self { t0, st, until } }
     pub fn wrong(&mut self, all: Vec<Wrong>) {
         let mut lines = 0;
-        for (pattern, count, first) in all { self.st.wrong(self.t0, &mut lines, self.st.passes + 1, pattern, count, &first); }
+        for (pattern, count, first, stats) in all { self.st.wrong(self.t0, &mut lines, self.st.passes + 1, pattern, count, &first, &stats); }
     }
 }
 
@@ -57,7 +58,7 @@ pub struct Done { pub name: &'static str, pub passes: u64, pub errors: u64, pub 
     pub first_error: Option<(f64, f64)> }
 
 impl Done {
-    fn errors(&mut self, more: u64, t0: Instant) {
+    pub(crate) fn errors(&mut self, more: u64, t0: Instant) {
         if more > 0 && self.first_error.is_none() { self.first_error = Some((t0.elapsed().as_secs_f64(), self.gpu_s)); }
         self.errors += more;
     }
@@ -144,11 +145,11 @@ impl Load for Classic {
             self.ctx.phase("reference");
             let reference_time = reference(n)?;
             if halt(log.until).is_some() { return Ok((f64::INFINITY, 0)); }
-            self.found.set(0, 0);
+            self.found.reset_findings(0);
             self.ctx.phase("calibration");
             let t = self.ctx.submit(|d, cmd| self.checked(d, cmd, 0, params(n)))?;
             let (count, first) = self.found.mismatches(0);
-            if count != 0 { log.wrong(vec![("core", count, first)]); }
+            if count != 0 { log.wrong(vec![("core", count, first, self.found.error_stats(0))]); }
             Ok((t.max(reference_time), count))
         };
         let until = log.until;
@@ -175,7 +176,7 @@ impl Load for Classic {
 
     fn send(&mut self, pass: u64) -> Result<(), vk::Result> {
         let slot = (pass % DEPTH as u64) as usize;
-        self.found.set(ctx::word(slot, 0), 0);
+        self.found.reset_findings(slot);
         self.sent += 1;
         self.ctx.send(slot, |d, cmd| self.checked(d, cmd, slot, [self.n, self.seed, perturbed(self.sent - 1), 0]))
     }
@@ -185,8 +186,9 @@ impl Load for Classic {
     }
 
     fn wrong(&self, pass: u64) -> Vec<Wrong> {
-        let (count, first) = self.found.mismatches((pass % DEPTH as u64) as usize);
-        vec![("core", count, first)]
+        let slot = (pass % DEPTH as u64) as usize;
+        let (count, first) = self.found.mismatches(slot);
+        vec![("core", count, first, self.found.error_stats(slot))]
     }
 }
 
@@ -312,6 +314,7 @@ fn test(ctx: &Ctx, entries: &mut [Entry], t0: Instant, seconds: u64, st: &mut St
     ctx.reset_meter();
     emit(&json!({"ev": "phase", "phase": "active"}));
     let start = Instant::now();
+    st.active_start = Some(start);
     let deadline = Some(start + Duration::from_secs(seconds));
     let turns = Turns::new(seconds);
     // Every pass finishes in the order it was sent, so st.passes is also the oldest one in flight.

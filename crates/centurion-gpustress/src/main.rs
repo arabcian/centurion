@@ -2,7 +2,7 @@
 //! touches no clocks or curves: it only loads the GPU while the user's curve is in effect.
 //!
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
-//!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
+//!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop]
 //!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
@@ -45,7 +45,25 @@ struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_pr
     /// How long the submissions took, for `end`; None when none was measured.
     gpu: Option<ctx::Measured>,
     /// The core test: what each load did.
-    loads: Vec<cores::Done>, experiment: Option<Value> }
+    loads: Vec<cores::Done>, experiment: Option<Value>,
+    error_stats: std::collections::BTreeMap<&'static str, ctx::ErrorStats>,
+    vram_traffic: Option<VramTraffic>, active_start: Option<Instant>, vram_profile: Option<&'static str> }
+
+/// Logical payload traffic, not a hardware DRAM-bus performance counter. Only completed submissions count.
+#[derive(Default)]
+struct VramTraffic { written: u64, read: u64, gpu_s: f64, gpu_timing_complete: bool }
+impl VramTraffic {
+    fn summary(&self, elapsed: f64) -> Value {
+        let bytes = self.written.saturating_add(self.read);
+        let mut v = json!({"schema": 1, "written_bytes": self.written, "read_bytes": self.read, "elapsed_s": secs(elapsed)});
+        if elapsed > 0.0 && bytes > 0 { v["gbps"] = json!((bytes as f64 / elapsed / 1e9 * 100.0).round()/100.0); }
+        if self.gpu_timing_complete && self.gpu_s > 0.0 && bytes > 0 {
+            v["gpu_s"] = json!(secs(self.gpu_s));
+            v["gpu_gbps"] = json!((bytes as f64 / self.gpu_s / 1e9 * 100.0).round()/100.0);
+        }
+        v
+    }
+}
 
 impl State {
     /// At most one `progress` line per second.
@@ -53,14 +71,17 @@ impl State {
         let t = t0.elapsed().as_secs_f64();
         if t - self.last_progress >= 1.0 {
             self.last_progress = t;
-            emit(&json!({"ev": "progress", "t": secs(t), "passes": self.passes, "bytes_checked": self.bytes_checked, "errors": self.errors}));
+            let mut line = json!({"ev": "progress", "t": secs(t), "passes": self.passes, "bytes_checked": self.bytes_checked, "errors": self.errors});
+            if let Some(v) = &self.vram_traffic { line["traffic"] = v.summary(self.active_start.map_or(t, |a| a.elapsed().as_secs_f64())); if let Some(gbps)=line["traffic"].get("gbps").cloned() { line["gbps"]=gbps; } }
+            emit(&line);
         }
     }
 
     /// Counts `count` wrong words; prints the first few as `error` lines within the caps (16 per pass, 200 per
     /// run). `in_pass` is how many lines this pass has printed.
-    fn wrong(&mut self, t0: Instant, in_pass: &mut u32, pass: u64, pattern: &str, count: u32, first: &[[u64; 3]]) {
+    fn wrong(&mut self, t0: Instant, in_pass: &mut u32, pass: u64, pattern: &'static str, count: u32, first: &[[u64; 3]], stats: &ctx::ErrorStats) {
         self.errors += count as u64;
+        if count != 0 { self.error_stats.entry(pattern).or_default().merge(stats); }
         for &[word, expected, actual] in first {
             if *in_pass < LINES_PER_PASS && self.lines < LINES_PER_RUN {
                 *in_pass += 1;
@@ -90,9 +111,22 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
         line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
         line["timing_invalid"] = json!(m.invalid);
     }
+    if let Some(start) = st.active_start { line["active_s"] = json!(secs(start.elapsed().as_secs_f64())); }
+    if let Some(profile) = st.vram_profile {
+        line["vram_profile"] = json!(profile);
+        line["coverage_complete"] = json!(vram::coverage_complete(st));
+    }
+    if let Some(v) = &st.vram_traffic { line["traffic"] = v.summary(st.active_start.map_or(0.0, |a| a.elapsed().as_secs_f64())); if let Some(gbps)=line["traffic"].get("gbps").cloned() { line["gbps"]=gbps; } }
+    if !st.error_stats.is_empty() {
+        line["error_stats"] = st.error_stats.iter().map(|(&pattern, s)| {
+            let mut value = json!({"wrong_words": s.words, "bit_counts": s.bits, "single_bit_words": s.single});
+            if let Some((lo, hi)) = s.bounds { value["word_bounds"] = json!([lo, hi]); value["bounds_exact"] = json!(s.exact); }
+            (pattern.to_string(), value)
+        }).collect::<serde_json::Map<_, _>>().into();
+    }
     if let Some(v) = &st.experiment { line["experiment"] = v.clone(); }
     if !st.loads.is_empty() {
-        line["coverage_complete"] = json!(st.loads.iter().all(|l| l.passes > 0));
+        if st.vram_profile.is_none() { line["coverage_complete"] = json!(st.loads.iter().all(|l| l.passes > 0)); }
         line["loads"] = st.loads.iter().map(|l| {
             let mut o = json!({"passes": l.passes, "errors": l.errors, "checked_bytes": l.checked_bytes, "fma_operations": l.fma, "gpu_s": secs(l.gpu_s), "host_s": secs(l.host_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0});
             if let Some((t, gpu_s)) = l.first_error { o["first_error_t"] = json!(secs(t)); o["first_error_gpu_s"] = json!(secs(gpu_s)); }
@@ -123,16 +157,17 @@ fn vk_end(e: vk::Result, t: f64, st: &State) -> i32 {
 }
 
 #[derive(Debug)]
-struct Args { vram: bool, load: cores::Kind, device: String, percent: u32, seconds: u64, experiment: experimental::Options }
+struct Args { vram: bool, vram_profile: vram::VramProfile, load: cores::Kind, device: String, percent: u32, seconds: u64, experiment: experimental::Options }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let vram = match argv.first().map(String::as_str) {
         Some("vram") => true,
         Some("core") => false,
-        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]".into()),
+        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop] | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]".into()),
     };
     let (mut device, mut percent, mut seconds) = (None, None, None);
     let mut load = cores::Kind::Mix;
+    let mut vram_profile = vram::VramProfile::Patterns;
     let (mut burst, mut reads, mut rounds) = (None, None, None);
     let mut it = argv[1..].iter();
     while let Some(flag) = it.next() {
@@ -141,6 +176,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--device" => device = Some(val.clone()),
             "--percent" if vram => percent = Some(val.parse::<u32>().map_err(|_| "--percent is not a number")?),
             "--seconds" => seconds = Some(val.parse::<u64>().map_err(|_| "--seconds is not a number")?),
+            "--vram-profile" if vram => vram_profile = vram::VramProfile::parse(val).ok_or("unknown VRAM profile")?,
             "--load" if !vram => load = cores::Kind::parse(val).ok_or("unknown --load profile")?,
             "--burst" if !vram => burst = Some(val.parse::<u32>().map_err(|_| "invalid --burst")?),
             "--reads" if !vram => reads = Some(val.parse::<u32>().map_err(|_| "invalid --reads")?),
@@ -166,7 +202,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         _ if burst.is_some() || reads.is_some() || rounds.is_some() => return Err("experiment options require an experimental load".into()),
         _ => {}
     }
-    Ok(Args { vram, load, device: device.ok_or("--device is required")?, percent, seconds, experiment })
+    Ok(Args { vram, vram_profile, load, device: device.ok_or("--device is required")?, percent, seconds, experiment })
 }
 
 fn list() -> i32 {
@@ -199,7 +235,7 @@ fn main() {
                 libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
             }
-            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds) } else { cores::run(&a.device, a.seconds, a.load, a.experiment) })
+            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds, a.vram_profile) } else { cores::run(&a.device, a.seconds, a.load, a.experiment) })
         }
         Err(e) => init_failed(&e),
     }
@@ -208,6 +244,27 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vram_profiles_are_opt_in_and_mode_checked() {
+        let args = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        let base="vram --device vk:0 --percent 10 --seconds 60";
+        assert_eq!(args(base).unwrap().vram_profile,vram::VramProfile::Patterns);
+        for profile in ["invert","combo-power","combo-droop"] {
+            assert_eq!(args(&format!("{base} --vram-profile {profile}")).unwrap().vram_profile.name(),profile);
+        }
+        assert!(args(&format!("{base} --vram-profile nonsense")).is_err());
+        assert!(args("core --device vk:0 --seconds 60 --vram-profile invert").is_err());
+    }
+
+    #[test]
+    fn vram_traffic_is_completed_logical_payload() {
+        let mut t = VramTraffic { written: 20_000_000_000, read: 10_000_000_000, gpu_s: 1.0, gpu_timing_complete: true };
+        assert_eq!(t.summary(2.0)["gbps"], 15.0);
+        assert_eq!(t.summary(2.0)["gpu_gbps"], 30.0);
+        t.gpu_timing_complete = false;
+        assert!(t.summary(2.0).get("gpu_gbps").is_none());
+    }
 
     #[test]
     fn load_is_for_the_core_test_and_mix_by_default() {
