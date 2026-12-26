@@ -4,7 +4,7 @@ pkgname=centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 epoch=1
 pkgver=0.9.1
-pkgrel=1
+pkgrel=2
 pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
@@ -24,10 +24,10 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
 # There is no v0.9.1 tag yet. Pin a 0.9.1 snapshot and its archive checksum.
-_commit=0dd344c14557e9dd957c7610865e3199825d280b
+_commit=15790c2a2b205bf4be3855b0ba29858c1a18c1f2
 _source_dir="$pkgname-$_commit"
 source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('502063079809289a5607d88142d83c10f2ba570aaf8d27c68d2cca51a6eaa07c')
+sha256sums=('e4b92a7f4208a56de442d76fb1051a5540388edac2c1f46428fe4ce35a1a92f5')
 
 prepare() {
   cd "$_source_dir"
