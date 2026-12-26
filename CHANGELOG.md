@@ -6,10 +6,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Screen effects
-- **15 new screen effects** that act on what happens on the screen: Color river, Motion comet, Paint splash, Rising bubbles,
-  Flip mosaic, Radar sweep, Mirror prism, Heat camera, Water tank, Flash bolt, Fireflies and Color vortex.
-- **Screen pulse, Screen bars and Screen shockwave** also move with the beat of the playing sound (without a playback monitor they
-  follow the picture alone).
+- **27 screen effects, each a picture of its own.** Many looked alike before: washed-out copies of the picture. Now each has its own shapes,
+  colours and movement: a fire, a church window, velvet curtains, a fogged window, a radar scope, a plasma ball, a thermal camera and more.
+  Dark parts stay dark, so the colours are pure, and all but Screen color sync go on moving while the picture stands still.
+- New: Color river, Motion comet, Paint splash, Rising bubbles, Flip mosaic, Radar sweep, Prism, Heat camera, Water tank, Plasma ball,
+  Fireflies, Color vortex, **Falling blocks** and **Koi pond**.
+- **Pop art, Screen bars and Screen shockwave** also move with the beat of the playing sound (without a playback monitor they follow the
+  picture alone).
+- **Neon contour** is the new name of Ink contour. A saved effect keeps running.
+- Fixed: a frame held back by the limit of three whole-keyboard flashes a second came out brighter than it was drawn.
 
 ### Build
 - No more "loop not unrolled" warnings from `ld.lld` in a build with PGO and LTO.
