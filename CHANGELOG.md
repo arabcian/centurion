@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Home (Experimental look): three equal cards with five power profiles
+- Where the machine offers five profiles, the profile card was wider than the processor and graphics cards in a narrow window. It now gets a row of
+  its own as soon as three equal cards no longer fit.
+
 ### Optimize: what a setting does to the weights, as six bars
 - **"Effect on the weights"** in the panel at the right: latency, throughput, power, memory, stability and storage. The bars follow the editor at once,
   before Apply, also for settings the calibration and Autotune never touch. Right is better; for power that means less of it.

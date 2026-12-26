@@ -346,6 +346,8 @@ impl Setting {
     fn bounds(&self,hx:bool)->Option<(i64,i64)> {
         let firmware=match self {
             _ if !hx=>None,
+            // Unit tests: not the firmware of the machine they run on. They give a ceiling to bounds_at().
+            _ if cfg!(test)=>None,
             Self::Fmax(_)=>fmax_ceiling(),
             _=>aod_ceiling(self),
         };

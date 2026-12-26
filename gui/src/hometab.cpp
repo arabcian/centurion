@@ -1009,7 +1009,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QList<QWidget *> sensors;
             if (!liveSensors->isHidden()) for (QWidget *w : {static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)}) if (w) sensors.append(w);
             // Three across while each card keeps its own minimum width; else the profile gets a row of its own.
-            int widest = 0;  // the profile keys, stacked, are never the widest
+            int widest = profileBox->minimumSizeHint().width();  // five profile keys side by side are wider than a sensor card
             for (const auto *w : std::as_const(sensors)) widest = std::max(widest, w->minimumSizeHint().width());
             const int across = int(sensors.size()) + 1;
             const bool oneRow = sensors.isEmpty() || width >= std::max(across * widest + (across - 1) * cells->spacing(), 840);

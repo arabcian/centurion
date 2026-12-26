@@ -128,7 +128,11 @@ int main(int argc, char **argv) {
     column->addWidget(under);
     pageparts::LowPage low(body);
     low.show();
-    for (const QSize size : {QSize(1400, 300), QSize(420, 300), QSize(420, 90), QSize(700, 300), QSize(1400, 300)}) {
+    // The keys alone, side by side: how wide that is depends on the font. A page narrower than that has to fold them.
+    int keysWide = -keysRow->spacing();
+    for (const QPushButton *b : std::as_const(tools)) keysWide += b->sizeHint().width() + keysRow->spacing();
+    CHECK(keysWide > 420 && keysWide < 1000);
+    for (const QSize size : {QSize(1400, 300), QSize(420, 300), QSize(420, 90), QSize(keysWide - 10, 300), QSize(1400, 300)}) {
         low.resize(size);
         CHECK(unrest() == 0);
         QRect all;

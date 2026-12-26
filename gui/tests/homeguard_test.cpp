@@ -361,7 +361,7 @@ static void fullspeed() {
 // ── B1: GPU mode ────────────────────────────────────────────────────────────
 static void mux() {
     HomeTab h;
-    CHECK(!h.gpuMode_);  // not a Legion: the row is made here
+    // A row of its own, also on a Legion, where Home has made the real one.
     auto *box = h.gpuMode_ = new QComboBox(&h);
     box->addItem("Hybrid", "hybrid");
     box->addItem("dGPU", "dgpu");
