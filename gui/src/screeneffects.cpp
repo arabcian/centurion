@@ -85,6 +85,15 @@ template <size_t N> Light ramp(const std::array<Light, N> &stops, double at) {
     return mix(stops[i], stops[i + 1], at - i);
 }
 
+// Takes out what is over. A plain loop: std::erase_if asks for unrolling, which a PGO build refuses with a warning at
+// every link.
+template <class T, class Over> void discard(std::vector<T> &list, Over over) {
+    auto kept = list.begin();
+    for (const T &item : list)
+        if (!over(item)) *kept++ = item;
+    list.erase(kept, list.end());
+}
+
 /// Where a light sits. The key rows lie at y = 0 (rear) to 1 (front), the light strips just outside them; x is 0..1
 /// from left to right, `u` the same in units of the rows' depth, so that circles stay round.
 struct Spot {
@@ -758,7 +767,7 @@ class RainWindow : public Show {
             for (const Spot &spot : spots)
                 if (std::abs(spot.u - drop.x * picture.aspect) < 0.13 && spot.y > from - 0.12 && spot.y < drop.y + 0.05) clear[size_t(spot.id)] = 1;
         }
-        std::erase_if(drops, [](const Drop &drop) { return drop.y > Front + 0.1; });
+        discard(drops, [](const Drop &drop) { return drop.y > Front + 0.1; });
     }
     Light light(const Spot &p) const override {
         const Light c = picture.at(p.x, p.y, 2);
@@ -801,7 +810,7 @@ class Comet : public Show {
         const double toX = std::lerp(0.5 + 0.43 * std::sin(1.3 * t), picture.focus.x() + 0.13 * std::cos(4.6 * t), chase);
         const double toY = std::lerp(0.5 + 0.55 * std::sin(2.6 * t), picture.focus.y() + 0.36 * std::sin(4.6 * t), chase);
         for (Point &p : tail) p.age += seconds;
-        std::erase_if(tail, [](const Point &p) { return p.age > Life; });
+        discard(tail, [](const Point &p) { return p.age > Life; });
         const int steps = std::max(1, int(std::ceil(seconds / 0.015)));
         for (int i = 1; i <= steps; ++i) {
             const double dt = seconds / steps;
@@ -861,7 +870,7 @@ class Splash : public Show {
                 if ((splat.age < 0.25 && std::hypot(dx, dy) < reach) || dripped) paint[size_t(spot.id)] = splat.color;
             }
         }
-        std::erase_if(splats, [](const Splat &splat) { return splat.age > 1.2; });
+        discard(splats, [](const Splat &splat) { return splat.age > 1.2; });
     }
     Light light(const Spot &p) const override { return paint[size_t(p.id)]; }
 };
@@ -884,7 +893,7 @@ class Bubbles : public Show {
             if (b.burst > 0 || b.y < 0.05) b.burst += seconds;
             else b.y -= seconds * (0.30 + 0.5 * b.size) * (1 + 1.3 * picture.energy);
         }
-        std::erase_if(bubbles, [](const Bubble &b) { return b.burst > 0.3; });
+        discard(bubbles, [](const Bubble &b) { return b.burst > 0.3; });
         for (owed += seconds * (1.7 + 3 * picture.energy); owed >= 1; owed -= 1) {
             ++count;
             // Each new one takes the emptiest of a few places.
@@ -978,7 +987,7 @@ class Radar : public Show {
         const double before = beam;
         beam = wrap(beam + picture.seconds / Period);
         for (Echo &echo : echoes) echo.age += picture.seconds;
-        std::erase_if(echoes, [](const Echo &echo) { return echo.age > Period; });
+        discard(echoes, [](const Echo &echo) { return echo.age > Period; });
         // The most striking places the beam passes in this frame.
         for (const auto &cell : picture.cells) {
             const double passed = wrap(beam - angle(cell.x, cell.y));
@@ -1297,7 +1306,7 @@ class Shockwave : public Show {
     unsigned beats = 0, count = 0;
     void step(const std::vector<Spot> &) override {
         for (Ring &ring : rings) ring.age += picture.seconds;
-        std::erase_if(rings, [](const Ring &ring) { return ring.age > 1.5; });
+        discard(rings, [](const Ring &ring) { return ring.age > 1.5; });
         wait -= picture.seconds;
         const bool beat = picture.sound.beats != beats;
         beats = picture.sound.beats;
@@ -1456,7 +1465,7 @@ class Pond : public Show {
         }
         wait -= seconds;
         for (Ring &ring : rings) ring.age += seconds;
-        std::erase_if(rings, [](const Ring &ring) { return ring.age > 1.6; });
+        discard(rings, [](const Ring &ring) { return ring.age > 1.6; });
         if (wait <= 0 && rings.size() < 4) {
             const Picture::Cell *best = &picture.cells[0];
             for (const auto &cell : picture.cells)
