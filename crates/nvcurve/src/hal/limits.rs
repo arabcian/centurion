@@ -1,9 +1,10 @@
 //! Global limits via NVML: power limit, clock offsets, memory locked clocks.
 //! Port of hal/limits.py.
 //!
-//! Memory offsets are expressed in *effective* (data-rate) MHz everywhere in
-//! this crate. NVML's CLOCK_MEM offset is in raw half-rate MHz, so values are
-//! doubled on write and halved (round-to-nearest) on read, here and only here.
+//! Memory offsets are expressed in MHz of the memory clock (what the user types and what NVML's own clock
+//! read-out moves by) everywhere in this crate. NVML's memory *offset* counts transfer rate, twice that, so
+//! values are doubled on write and halved (round-to-nearest) on read, here and only here: +1500 MHz is
+//! +3000 in NVML's unit, not an offset applied twice.
 
 use crate::atomicio::{ensure_dir, write_json};
 use crate::nvml::{self, CLOCK_GRAPHICS, CLOCK_MEM};
@@ -143,17 +144,91 @@ pub fn set_clock_offsets(gpc_offset_mhz: Option<i32>, mem_offset_mhz: Option<i32
     }
     if let Some(raw) = mem_raw {
         let prefer_new = std::env::var_os("CENTURION_NVML_MEM_NEW_API").is_some();
-        let old = |n: &nvml::Nvml| n.set_mem_clk_vf_offset(h, raw);
-        let new = |n: &nvml::Nvml| n.set_clock_offset(h, CLOCK_MEM, 0, raw);
-        type ClockOffsetSetter<'a> = &'a dyn Fn(&nvml::Nvml) -> Result<(), String>;
-        let (first, second): (ClockOffsetSetter<'_>, ClockOffsetSetter<'_>) =
-            if prefer_new { (&new, &old) } else { (&old, &new) };
-        if let Err(e) = first(n) {
-            debug!("memory offset, first API: {e} — trying the other one");
-            if let Err(e2) = second(n) { errs.push(format!("MEM: {e}; {e2}")); }
-        }
+        if let Err(e) = write_memory_offset(n, h, raw, prefer_new) { errs.push(format!("MEM: {e}")); }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
+}
+
+/// Memory offsets (NVML's unit) of the P-states other than P0; those that cannot hold one are left out.
+fn other_memory_offsets<D: OffsetDevice>(n: &D, h: D::Handle) -> Result<Vec<(u32, i32)>, String> {
+    if !n.has_pstate_offsets() { return Ok(Vec::new()); }
+    let states = match n.supported_pstates(h) {
+        Ok(states) => states,
+        Err(e) if nvml::unsupported(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot inspect memory P-states: {e}")),
+    };
+    let mut out = Vec::new();
+    for s in states.into_iter().filter(|&s| s != 0) {
+        match n.offset(h, CLOCK_MEM, s) {
+            Ok(raw) => out.push((s, raw)),
+            Err(e) if nvml::unsupported(&e) => {}
+            // Any other read failure is no evidence of a clean GPU state.
+            Err(e) => return Err(format!("cannot verify P{s} memory offset: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// The deprecated NVML call sets one memory offset for the whole card: on some drivers every P-state then
+/// reports P0's offset (or less, where a state allows less). That is P0's offset, not one of its own.
+fn follows_p0(raw: i32, p0: i32) -> bool { (p0.min(0)..=p0.max(0)).contains(&raw) }
+
+fn p0_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle) -> Result<i32, String> {
+    if n.has_pstate_offsets() { if let Ok(v) = n.offset(h, CLOCK_MEM, 0) { return Ok(v); } }
+    n.legacy_offset(h, CLOCK_MEM)
+}
+
+/// One memory offset for the card, in NVML's unit. A P-state left with an offset of its own (the driver set P0
+/// alone, and another P-state still has the old value) is cleared, so that no earlier offset survives.
+fn write_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle, raw: i32, prefer_new: bool) -> Result<(), String> {
+    let write = || {
+        let old = || n.set_legacy_offset(h, CLOCK_MEM, raw);
+        let new = || n.set_offset(h, CLOCK_MEM, 0, raw);
+        let first = if prefer_new { new() } else { old() };
+        first.or_else(|e| {
+            debug!("memory offset, first API: {e} — trying the other one");
+            if prefer_new { old() } else { new() }.map_err(|e2| format!("{e}; {e2}"))
+        })
+    };
+    write()?;
+    let left: Vec<_> = other_memory_offsets(n, h)?.into_iter().filter(|o| o.1 != 0 && o.1 != raw).collect();
+    if left.is_empty() { return Ok(()); }
+    for (state, _) in left { n.set_offset(h, CLOCK_MEM, state, 0).map_err(|e| format!("P{state}: {e}"))?; }
+    // Some drivers take an offset for one P-state as one for all.
+    if p0_memory_offset(n, h)? != raw { write()?; }
+    let left: Vec<_> = other_memory_offsets(n, h)?.into_iter().filter(|o| !follows_p0(o.1, raw)).collect();
+    if left.is_empty() { Ok(()) } else { Err(format!("other P-states keep an offset of their own ({})", list_offsets(&left))) }
+}
+
+fn list_offsets(offsets: &[(u32, i32)]) -> String {
+    offsets.iter().map(|&(s, raw)| format!("P{s}: {:+} MHz", raw_mem_to_effective(raw))).collect::<Vec<_>>().join(", ")
+}
+
+/// Memory offsets that some P-state has on its own: "P2: +500 MHz, …", empty when none.
+/// Those that follow P0 are the offset set here (see `follows_p0`).
+pub fn foreign_memory_offsets(gpu_index: u32) -> Result<String, String> {
+    let n = nvml::ready()?;
+    let h = n.handle(gpu_index)?;
+    let others = other_memory_offsets(n, h)?;
+    if others.iter().all(|o| o.1 == 0) { return Ok(String::new()); }
+    let p0 = p0_memory_offset(n, h)?;
+    Ok(list_offsets(&others.into_iter().filter(|o| !follows_p0(o.1, p0)).collect::<Vec<_>>()))
+}
+
+/// The memory offset still set in any P-state (P0's first): Some(0) only when every one of them reads 0.
+pub fn active_memory_offset(gpu_index: u32) -> Option<i32> {
+    let n = nvml::ready().ok()?;
+    let h = n.handle(gpu_index).ok()?;
+    let p0 = p0_memory_offset(n, h).ok()?;
+    let raw = if p0 != 0 { p0 } else { other_memory_offsets(n, h).ok()?.into_iter().map(|o| o.1).find(|&raw| raw != 0).unwrap_or(0) };
+    Some(raw_mem_to_effective(raw))
+}
+
+/// Is this ClockBoostTable delta of a memory point exactly the NVML offset (MHz) as the driver shows it, in
+/// either unit? Anything else is a leftover of its own.
+pub fn mirrors_memory_offset(ct_khz: i64, effective_mhz: i32) -> bool {
+    let khz = i64::from(effective_mhz) * 1000;
+    ct_khz != 0 && (ct_khz == khz || ct_khz == 2 * khz)
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -444,6 +519,8 @@ const LOCK_DIR: &str = "/run/nvcurve-gui";
 /// NVML can't report an active core cap or VRAM lock. Leave the last one written here for the GUI and
 /// `profile save`, so they neither release nor omit one set elsewhere. tmpfs: a reboot clears both.
 fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| { c.records.insert(kind.to_owned(), range); }); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
     let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1)});
     if let Err(e) = ensure_dir(Path::new(LOCK_DIR), 0o755).and_then(|()| write_json(&file, &v, 0o644)) {
@@ -454,6 +531,8 @@ fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
 
 /// The lock last written through nvcurve this boot: Some(None) = released, None = never written.
 pub fn recorded_lock(kind: &str, gpu_index: u32) -> Option<Option<(u32, u32)>> {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| c.records.get(kind).copied()); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
     parse_lock(&crate::atomicio::read_regular(&file, 4096).ok()?)
 }

@@ -1070,6 +1070,16 @@ int main(int argc, char **argv) {
     CHECK(waitFor([&] { return reads() == 1; }, 2000));
     CHECK(pendingOp == QStringLiteral("read_gpu_curve"));
     reply({{"ok", false}});  // no real helper output file in this fixture
+    // A scene wrote the curve while the page is open: it is read again, but unsaved edits are never replaced.
+    a.load(readback(), QString::fromLatin1(UUID));
+    tab->curveWrittenByScene();
+    CHECK(reads() == 2);
+    reply({{"ok", false}});
+    const int cap = a.cap()->value();
+    a.cap()->setValue(cap == 2400 ? 2500 : 2400);
+    tab->curveWrittenByScene();
+    CHECK(reads() == 2 && a.log().contains("Your unsaved edits are kept"));
+    a.cap()->setValue(cap);
     if (int rc = widget()) return rc;
     // The tab goes while nvidia-smi still runs: the process is a child that ends after ~NvidiaTab, and must not call back into it.
     CHECK(waitFor([&] { return !a.voltageJob(); }, 3000));

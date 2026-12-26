@@ -70,7 +70,9 @@ int main(int argc, char **argv) {
         if (keep) keep->click();
         fakeNow += 31'000; tick(bar);
         CHECK(reverts == 0);
-        CHECK(!bar.running());
+        CHECK(!bar.running() && bar.kept());
+        bar.offer([&] { ++reverts; });
+        CHECK(!bar.kept());
     }
     // 04: 35 s pass while the GUI delivers a single tick (frozen event loop or suspend): revert at once.
     {

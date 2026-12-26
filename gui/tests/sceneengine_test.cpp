@@ -8,6 +8,7 @@
 #include "../src/mainwindow.h"
 #include "../src/lightingaccess.h"
 #include "../src/notify.h"
+#include "../src/nvidiatab.h"
 #include "../src/optimizetab.h"
 #include "../src/fwattrtab.h"
 #include "../src/platformprofile.h"
@@ -24,6 +25,7 @@
 #include "../src/tray.h"
 #include "../src/trayicons.h"
 #include "../src/traymenu.h"
+#include "../src/trialbar.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
 
@@ -345,6 +347,27 @@ int sceneEngineTest(int argc, char **argv) {
         e.apply("B", "tray");
         idle(e);
         CHECK(step(e, "AMD GPU") == "skipped" && step(e, "GPU curve") == "deferred_pending");
+    } else if (test == "gputrial") {  // a trial apply (30 s) outlasts the delay of the scene's GPU curve (20 s)
+        if (!window.nvidia_) window.nvidia_ = new NvidiaTab(&window);
+        auto *trial = window.nvidia_->findChild<TrialBar *>();
+        CHECK(trial);
+        scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"}})");
+        const auto last = [&] { return state().value("gpu_pending").toString(); };
+        for (const bool keep : {false, true}) {
+            e.apply("B", "manual");
+            idle(e);
+            CHECK(step(e, "GPU curve") == "deferred_pending" && !last().isEmpty());
+            const QString id = last();
+            trial->arm([] {});
+            for (int i = 0; i < 12; ++i) e.gpuDeferredFire();
+            // Still this scene's: neither dropped nor written over the trial.
+            CHECK(last() == id && e.gpuDefer_->isActive() && step(e, "GPU curve") == "deferred_pending");
+            child<QPushButton>(trial, keep ? "Keep" : "Revert now")->click();
+            e.gpuDeferredFire();
+            // This machine has no NVIDIA card, so the scene's curve ends at that check, unless the trial was kept.
+            CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
+            CHECK(messages.last().contains("you kept the GPU settings") == keep);
+        }
     } else if (test == "policy") {  // SC-05
         scene("B", R"({"platform_profile":"performance","studio":{"adaptive":true}})");
         e.apply("B", "manual");
