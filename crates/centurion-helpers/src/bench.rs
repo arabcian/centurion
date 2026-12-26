@@ -530,9 +530,15 @@ pub fn settled_reads(want: usize, tries: usize, ios: &mut dyn FnMut() -> Option<
     None
 }
 
-/// I/O requests a drive has finished plus those under way (/sys/block/DEV/stat).
+/// I/O requests a drive has finished plus those under way; None while the kernel does not count them.
 fn io_count(dev: &str) -> Option<u64> {
-    let v: Vec<u64> = std::fs::read_to_string(format!("/sys/block/{dev}/stat")).ok()?.split_whitespace().map_while(|x| x.parse().ok()).collect();
+    let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{dev}/{f}")).ok();
+    counted_ios(&read("stat")?, &read("queue/iostats")?)
+}
+/// `io_count` from the text of the drive's `stat` and `queue/iostats`.
+fn counted_ios(stat: &str, iostats: &str) -> Option<u64> {
+    if iostats.trim() == "0" { return None; }
+    let v: Vec<u64> = stat.split_whitespace().map_while(|x| x.parse().ok()).collect();
     if v.len() < 9 { return None; }
     Some([0, 4, 8, 11, 15].iter().filter_map(|i| v.get(*i)).sum())
 }
@@ -1924,6 +1930,14 @@ mod tests {
     }
 
     /// Other I/O during the wait kept the drive awake: that read says nothing about waking it.
+    #[test]
+    fn a_drive_whose_requests_are_not_counted_is_never_called_quiet() {
+        let stat = "10 0 80 5 20 0 160 9 1 12 14 3 0 24 0 4 2\n";
+        assert_eq!(counted_ios(stat, "1\n"), Some(38));
+        assert_eq!(counted_ios(stat, "0\n"), None);
+        assert_eq!(counted_ios("10 0", "1\n"), None);
+    }
+
     #[test]
     fn a_wake_reading_counts_only_after_an_undisturbed_wait() {
         let run = |ios: &[u64], reads: &[f64]| {

@@ -320,8 +320,9 @@ single drives stay manual.
 `sudo centurion-calibrate --wifi-probe` (about 3 minutes, a command of its own so that it does not
 lengthen every session) switches 802.11 power save off / on / on / off in 15 s blocks and
 pings the local gateway about twice a second, nothing else. Neighbouring blocks are compared
-in pairs, typical and 90 % answer times against the same 16.7 ms frame; a difference whose 95 %
-interval holds zero is stored as none. Nothing is stored when the gateway does not answer or
+in pairs, typical and 90 % answer times against the same 16.7 ms frame; a 95 % interval
+that holds zero counts as "no difference" only when it stays within ±0.1. Nothing is stored when
+the interval is wider than that (too noisy to tell), when the gateway does not answer or
 leaves more than 10 % of the pings of a state unanswered, when the connection drops or changes gateway, or when another program
 changes power save. The setting goes back in every case (`--restore` after a crash).
 

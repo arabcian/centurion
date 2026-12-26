@@ -3302,7 +3302,7 @@ fn main() {
         calib::Loaded::Damaged(why) => { eprintln!("signature damaged ({why}) and no usable backup: a new one starts (the damaged file is kept)"); (Calibration::new(calib::Fingerprint::current()), Prior::SetAside("damaged")) }
     };
     if flag("--show") {
-        if cal.keys.is_empty() && cal.rows.is_empty() { println!("no signature yet (sudo centurion-calibrate)"); } else { show(&cal); }
+        if nothing_measured(&cal) { println!("no signature yet (sudo centurion-calibrate)"); } else { show(&cal); }
         return;
     }
     let thorough = flag("--thorough");
@@ -3544,7 +3544,8 @@ fn main() {
     if let Some(n) = bench::forced_idle_cpus().filter(|n| *n > 0) {
         eprintln!("note: the firmware is forcing {n} CPU(s) idle right now (ACPI processor aggregator): runs measured while it does are discarded");
     }
-    cal.on_battery = src == "battery";
+    // The probe measures no phase: the power source on record stays that of the calibration.
+    if !flag("--wifi-probe") { cal.on_battery = src == "battery"; }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
     if let Some((names, goal, rounds)) = race {
         let r = verify_race(&cal, &ctx, &names, goal, rounds, rate, ram, &kernel);
@@ -4793,6 +4794,11 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     save(cal)
 }
 
+/// Whether the signature holds no result at all, the side measurements (coupling, Wi-Fi) included.
+fn nothing_measured(c: &Calibration) -> bool {
+    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none()
+}
+
 // ── Wi-Fi power save ────────────────────────────────────────────────────────
 
 /// What a probe measured: `lat` = how much shorter the answers are without power save (log-ratio against a
@@ -4804,6 +4810,8 @@ struct WifiEffect { lat: f64, on: [f64; 2], off: [f64; 2], sent: usize, lost: us
 const PING_WAIT_MS: f64 = 1000.0;
 /// Share of lost answers in a state above which the gateway or the radio link is no measure of power save.
 const WIFI_MAX_LOSS: f64 = 0.10;
+/// How far from zero a 95 % interval may reach and still show that power save makes no difference (log-ratio).
+const WIFI_NONE: f64 = 0.1;
 /// Blocks of one probe per four: off, on, on, off, so a slow drift hits both states alike.
 fn wifi_block_on(b: usize) -> bool { b % 4 == 1 || b % 4 == 2 }
 
@@ -4815,7 +4823,7 @@ fn ping_levels(v: &mut [f64]) -> [f64; 2] {
 }
 
 /// The effect of a probe's blocks (power save on?, answer times). Neighbouring blocks are compared in pairs;
-/// a difference whose 95 % interval holds zero is none.
+/// a 95 % interval that holds zero says "none" only when it is narrow, and nothing at all when it is wide.
 fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String> {
     if blocks.len() < 8 { return Err(format!("only {} block(s) measured", blocks.len())); }
     let (mut all, mut sent, mut lost) = ([Vec::new(), Vec::new()], [0usize; 2], [0usize; 2]);
@@ -4838,7 +4846,9 @@ fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String
     let diffs: Vec<f64> = blocks.chunks_exact(2).zip(level.chunks_exact(2)).filter(|(b, _)| b[0].0 != b[1].0)
         .map(|(b, l)| if b[0].0 { l[0] - l[1] } else { l[1] - l[0] }).collect();
     let p = paired_stats(&diffs).ok_or("too few pairs of blocks")?;
-    let lat = if p.lo > 0.0 || p.hi < 0.0 { p.mean.clamp(-1.0, 1.0) } else { 0.0 };
+    let lat = if p.lo > 0.0 || p.hi < 0.0 { p.mean.clamp(-1.0, 1.0) }
+        else if p.lo >= -WIFI_NONE && p.hi <= WIFI_NONE { 0.0 }
+        else { return Err("the answer times were too noisy to tell (keep the network idle, or measure longer with --secs)".into()) };
     let [mut off, mut on] = all;
     Ok(WifiEffect { lat, on: ping_levels(&mut on), off: ping_levels(&mut off), sent: sent[0] + sent[1], lost: lost[0] + lost[1] })
 }
@@ -5555,7 +5565,7 @@ mod tests {
         // One slow block out of six is not power save's doing.
         let mut one = wifi_blocks(2.0, 2.0, 0);
         one[1].1.iter_mut().for_each(|v| *v = Some(40.0));
-        assert_eq!(wifi_effect(&one).unwrap().lat, 0.0);
+        assert!(wifi_effect(&one).is_err_and(|e| e.contains("noisy")), "neither a delay nor its absence was shown");
         // The same way round, power save may even measure faster.
         assert!(wifi_effect(&wifi_blocks(2.0, 30.0, 0)).unwrap().lat < -0.5);
     }
@@ -5566,6 +5576,17 @@ mod tests {
         assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 1)).is_err(), "no answer at all");
         assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 0)[..6]).is_err(), "stopped half-way");
         assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 24)).is_ok(), "a few lost replies are normal on radio");
+    }
+
+    #[test]
+    fn a_signature_with_only_a_side_measurement_is_not_empty() {
+        let mut c = Calibration::default();
+        assert!(nothing_measured(&c));
+        c.wifi = Some(json!({"lat": 0.0}));
+        assert!(!nothing_measured(&c));
+        let mut c = Calibration::default();
+        c.coupling = Some(json!({"c": 1.0}));
+        assert!(!nothing_measured(&c));
     }
 
     #[test]

@@ -1196,7 +1196,7 @@ impl<'a> Rules<'a> {
 
     fn choose_raw(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
         let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key)
-            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some();
+            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0));
         let prev = std::mem::replace(&mut self.src, if self.p.learned_risk(key).is_none() { "retired" } else if measured { "measured" }
             else if key == "vm.watermark_scale_factor" && self.p.evidence.reclaim_strength() > 0.0 { "evidence" } else { "estimate" });
         let r = self.choose_pick(key, reference, alts);
@@ -4835,6 +4835,14 @@ mod tests {
         // No measurable delay on this machine: nothing speaks for a radio that never sleeps.
         let (d, _, _) = decide_with(probe(0.0, here), Goal::Gaming);
         assert!(get(&d, "net.wifi_power_save").is_none_or(|v| v == &json!("1")), "{:?}", get(&d, "net.wifi_power_save"));
+        // The radio's estimated power decides then, and the row says estimate.
+        let mut p = with_defaults(legion(), &[("net.wifi_power_save", "0")]);
+        let mut cal = calib::Calibration::default();
+        cal.wifi = Some(probe(0.0, here));
+        p.calibration = Some(cal);
+        let (d, _, _) = decide_weighted(Goal::PowerSave, &p, Weights::for_goal(Goal::PowerSave));
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("1"), "estimate"));
         // Another adapter's probe says nothing here: the estimate decides and says so.
         let (d, _, _) = decide_with(probe(0.0, "iwlwifi 8086:2725"), Goal::Gaming);
         let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
