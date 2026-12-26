@@ -545,13 +545,13 @@ mod tests {
         // Every pass covers each chunk exactly once; only the first pass has a fill.
         for pass in 1..=4 {
             let sweep: Vec<_> = visits.iter().filter(|s| s.pass == pass && s.verify).collect();
-            for chunk in 0..sizes.len() {
+            for (chunk, &size) in sizes.iter().enumerate() {
                 let mut spans: Vec<_> = sweep.iter().filter(|s| s.chunk == chunk)
-                    .map(|s| (s.physical_off(sizes[chunk]), s.len)).collect();
+                    .map(|s| (s.physical_off(size), s.len)).collect();
                 spans.sort();
                 let mut end = 0;
                 for (off,len) in spans { assert_eq!(off,end); end += len; }
-                assert_eq!(end,sizes[chunk]);
+                assert_eq!(end,size);
             }
             assert_eq!(sweep.first().unwrap().chunk, if pass%2==0 { sizes.len()-1 } else { 0 });
             assert!(sweep.last().unwrap().ends_pass(&sizes));

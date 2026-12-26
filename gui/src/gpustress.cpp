@@ -337,8 +337,12 @@ Load SysfsMeter::read(const QString &root, const QString &pci, int vendor, qint6
     }
     if (!awake()) return empty();
     if (vendor == INTEL && driver == "i915") {
-        clock = scaled(number(dev + "/gt/gt0/rps_act_freq_mhz"),1);
-        if (!clock) clock = scaled(number(dev + "/gt_act_freq_mhz"),1);
+        // i915 puts its frequency files on the DRM card node, not on the PCI device itself.
+        const QDir drm(dev + "/drm");
+        for (const auto &card : drm.entryList({QStringLiteral("card*")}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (!clock) clock = scaled(number(drm.filePath(card) + "/gt/gt0/rps_act_freq_mhz"),1);
+            if (!clock) clock = scaled(number(drm.filePath(card) + "/gt_act_freq_mhz"),1);
+        }
     } else if (vendor == INTEL && driver == "xe") {
         // The primary GT; do not invent an average over unrelated engines.
         clock = scaled(number(dev + "/tile0/gt0/freq0/act_freq"),1);
@@ -361,7 +365,7 @@ std::optional<double> vramDrop(const QJsonObject &r, const QJsonArray &history) 
     const auto eligible = [](const QJsonObject &o) {
         const auto t = o.value("traffic").toObject();
         return o.value("mode").toString() == "vram" && o.value("verdict").toString() == "pass" &&
-            o.value("curve_unchanged").toBool() && o.value("curve_journal_verified").toBool() && o.value("errors").toInteger() == 0 && o.value("faults").toInteger() == 0 &&
+            o.value("curve_unchanged").toBool() && o.value("errors").toInteger() == 0 && o.value("faults").toInteger() == 0 &&
             o.value("passes").toInteger() >= 5 && o.value("tested_bytes").toInteger() > 0 &&
             o.value("requested_seconds").toInt() >= 60 && !o.value("driver").toString().isEmpty() &&
             !o.value("pci").toString().isEmpty() && t.value("schema").toInt() == 1 &&

@@ -79,6 +79,7 @@ impl State {
 
     /// Counts `count` wrong words; prints the first few as `error` lines within the caps (16 per pass, 200 per
     /// run). `in_pass` is how many lines this pass has printed.
+    #[allow(clippy::too_many_arguments)]
     fn wrong(&mut self, t0: Instant, in_pass: &mut u32, pass: u64, pattern: &'static str, count: u32, first: &[[u64; 3]], stats: &ctx::ErrorStats) {
         self.errors += count as u64;
         if count != 0 { self.error_stats.entry(pattern).or_default().merge(stats); }

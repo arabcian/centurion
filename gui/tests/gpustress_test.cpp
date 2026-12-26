@@ -211,6 +211,9 @@ int main(int argc, char **argv) {
     CHECK(xe.windowSamples==1 && xe.windowWatts==40 && xe.windowMhz==1600 && xe.busySamples==0);
     CHECK(writeAttr(hw+"energy1_input","1")); // counter reset, no fabricated delta
     CHECK(meter.read(sys.path(),"0000:01:00.0",INTEL,3000).windowSamples==0);
+    CHECK(QFile::remove(deviceRoot+"/driver") && QDir().mkpath(drivers+"i915") && QFile::link(drivers+"i915",deviceRoot+"/driver"));
+    CHECK(writeAttr(deviceRoot+"/drm/card1/gt_act_freq_mhz","1450"));
+    CHECK(meter.read(sys.path(),"0000:01:00.0",INTEL,4000).windowMhz==1450);
 
     const QJsonObject candidate{{"id",2},{"mode","vram"},{"verdict","pass"},{"curve_unchanged",true},{"curve_journal_verified",true},
         {"pci","0000:01:00.0"},{"device","GPU"},{"driver","driver"},{"tested_bytes",1048576},
@@ -219,6 +222,9 @@ int main(int argc, char **argv) {
     auto prior=candidate; prior["id"]=1; prior["traffic"]=QJsonObject{{"schema",1},{"elapsed_s",60},{"gbps",100}};
     CHECK(vramDrop(candidate,QJsonArray{prior}).has_value() && std::abs(*vramDrop(candidate,QJsonArray{prior})-10.0)<0.001);
     CHECK(!vramDrop(candidate,QJsonArray{candidate}));
+    // No curve was ever written (no journal) is not a changed curve.
+    auto stock=candidate, stockPrior=prior; stock["curve_journal_verified"]=false; stockPrior["curve_journal_verified"]=false;
+    CHECK(vramDrop(stock,QJsonArray{stockPrior}).has_value());
     prior["driver"]="other"; CHECK(!vramDrop(candidate,QJsonArray{prior}));
     prior["driver"]=candidate.value("driver"); prior["vram_profile"]="combo-power";
     CHECK(!vramDrop(candidate,QJsonArray{prior}));

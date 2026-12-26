@@ -176,7 +176,7 @@ impl Load for Experiment {
             self.table_ready = true;
         }
         let until = log.until;
-        let max = self.options.max_rounds(self.profile).min(self.next_rounds.unwrap_or(u32::MAX));
+        let max = self.options.max_rounds(self.profile);
         let min = self.profile.min_rounds();
         let mut rounds = self.next_rounds.take().unwrap_or(self.rounds).clamp(min, max);
         if let Some(requested) = self.options.rounds {
@@ -229,7 +229,9 @@ impl Load for Experiment {
     fn took(&mut self, seconds: f64) -> bool {
         if seconds <= MAX_S { return false; }
         if self.options.rounds.is_some() { self.overrun_fixed = true; }
-        else { self.next_rounds = Some((self.next_rounds.unwrap_or(self.rounds) / 2).max(self.profile.min_rounds())); }
+        // Half of the size in use, however many runs of it that were in flight are slow. It is only where the next
+        // calibration starts: that measures again and may grow back.
+        else { self.next_rounds = Some((self.rounds / 2).max(self.profile.min_rounds())); }
         true
     }
     fn bytes(&self) -> u64 { self.invocations as u64 * self.profile.stride() as u64 * 4 }
@@ -248,6 +250,18 @@ impl Load for Experiment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_runs_of_one_size_halve_it_once() {
+        let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
+        let Ok((_entry, instance)) = crate::device::open() else { assert!(!require, "CPU Vulkan required"); return; };
+        let gpus = crate::device::list(&instance).unwrap();
+        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { assert!(!require, "CPU Vulkan required"); return; };
+        let ctx = Rc::new(Ctx::new(&instance, gpu).unwrap());
+        let mut load = Experiment::new(ctx, Profile::Power4, Options::default()).unwrap();
+        load.rounds = 8000;
+        for _ in 0..3 { assert!(load.took(MAX_S * 2.0)); }
+        assert_eq!(load.next_rounds, Some(4000));
+    }
     #[test]
     fn experimental_shader_controls_and_injection() {
         let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
