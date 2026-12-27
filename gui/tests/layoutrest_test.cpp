@@ -11,6 +11,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QThread>
 #include <cstdio>
@@ -112,8 +113,10 @@ int main(int argc, char **argv) {
     bar.addState(chip);
     QList<QPushButton *> keys;
     for (const char *name : {"Home", "Health", "CPU", "GPU", "Firmware", "Optimize", "Scenes", "Lighting"}) {
-        auto *key = new QPushButton(QString::fromLatin1(name));
+        auto *key = new shell::NavigationButton(QString::fromLatin1(name));
         key->setObjectName(QStringLiteral("expNavButton"));
+        key->setIcon(bar.style()->standardIcon(QStyle::SP_ComputerIcon));
+        key->setIconSize(QSize(20, 20));
         key->setCheckable(true);
         key->setProperty("navLabel", key->text());
         keys << key;
@@ -142,7 +145,13 @@ int main(int argc, char **argv) {
         bar.refit();
     };
     choose(6);
-    CHECK(mark->geometry() != keys[6]->geometry());  // on its way, not there at once
+    bar.refit();
+    CHECK(mark->geometry() == keys.first()->geometry());
+    run(80);
+    const QRect midway = mark->geometry();
+    CHECK(midway.x() > keys.first()->x() && midway.x() < keys[6]->x());
+    bar.refit();
+    CHECK(mark->geometry() == midway);
     for (const int page : {3, 7, 1, 4}) {
         run(40);
         const int stood = mark->x();

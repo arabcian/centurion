@@ -14,7 +14,8 @@
 #include <QStyle>
 #include <QToolButton>
 #include <QMenu>
-#include <QTimer>
+#include <QStylePainter>
+#include <QStyleOptionButton>
 #include <QAction>
 #include <QVBoxLayout>
 
@@ -80,6 +81,31 @@ void Backdrop::hideEvent(QHideEvent *event) {
     scene_ = {};
 }
 
+void NavigationButton::paintEvent(QPaintEvent *event) {
+    if (!property("solo").toBool() || icon().isNull()) {
+        QPushButton::paintEvent(event);
+        return;
+    }
+    QStylePainter painter(this);
+    QStyleOptionButton option;
+    initStyleOption(&option);
+    option.icon = {};
+    option.text.clear();
+    painter.drawControl(QStyle::CE_PushButton, option);
+    const auto visual = [this](QRect r) { return QStyle::visualRect(layoutDirection(), rect(), r); };
+    icon().paint(&painter, visual(QRect(11, (height() - 20) / 2, 20, 20)), Qt::AlignCenter,
+                 isEnabled() ? QIcon::Normal : QIcon::Disabled, isChecked() ? QIcon::On : QIcon::Off);
+    if (text().isEmpty() || width() <= 42) return;
+    // Reveal the name through a growing window. Never centre or elide a partial label.
+    const QRect label = visual(rect().adjusted(37, 0, -5, 0));
+    painter.setClipRect(label);
+    painter.setPen(isEnabled() ? QColor(QLatin1String(theme::FG)) : option.palette.buttonText().color());
+    QFont labelFont = font();
+    labelFont.setWeight(QFont::DemiBold);
+    painter.setFont(labelFont);
+    painter.drawText(label, Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextHideMnemonic, text());
+}
+
 TopBar::TopBar(QWidget *parent)
     : QFrame(parent), left_(new QWidget(this)), right_(new QWidget(this)), nav_(new QFrame(this)), pill_(new QFrame(nav_)),
       navRow_(new QHBoxLayout(nav_)), rightRow_(new QHBoxLayout(right_)), model_(new QLabel), words_(new QWidget),
@@ -93,12 +119,13 @@ TopBar::TopBar(QWidget *parent)
     pill_->setObjectName(QStringLiteral("expNavPill"));
     pill_->setAttribute(Qt::WA_TransparentForMouseEvents);
     pill_->hide();
-    glide_.setParent(this);
-    glide_.setStartValue(0.0);
-    glide_.setEndValue(1.0);
-    glide_.setDuration(theme::richGraphics() ? 220 : 0);
-    glide_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&glide_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { if (!fitting_) glide(v.toDouble()); });
+    startMotion_.setSingleShot(true);
+    connect(&startMotion_, &QTimer::timeout, this, [this] { motion_.start(); });
+    motion_.setStartValue(0.0);
+    motion_.setEndValue(1.0);
+    connect(&motion_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        animateSelection(value.toDouble());
+    });
     overflow_->setText(QObject::tr("More"));
     overflow_->setAccessibleName(QObject::tr("More pages"));
     overflow_->setPopupMode(QToolButton::InstantPopup);
@@ -241,9 +268,13 @@ int TopBar::navWidth() const {
 
 void TopBar::refit() {
     if (fitting_ || keys_.isEmpty() || width() < 100) return;
+    // Status refreshes often ask for the same layout during a page switch.
+    if ((startMotion_.isActive() || motion_.state() == QAbstractAnimation::Running)
+        && level_ >= 0 && size() == fittedSize_ && parts() == fitted_) return;
     fitting_ = true;
-    // Where everything stands now, also in the middle of a move: the next one starts from there.
-    glide_.stop();
+    startMotion_.stop();
+    motion_.stop();
+    fittedSize_ = size();
     navFrom_ = nav_->geometry();
     pillFrom_ = pill_->geometry();
     widthFrom_.clear();
@@ -291,24 +322,41 @@ void TopBar::refit() {
     // The keyboard's frame does not stay behind on a page that was left with a click or a shortcut.
     if (before && lit_ && before != lit_)
         for (QPushButton *key : std::as_const(keys_)) if (key != lit_ && key->hasFocus()) key->clearFocus();
-    // Only a change of page moves; a new size, font or word puts the pill in its place at once.
-    const bool moves = isVisible() && before && lit_ && before != lit_ && whole && overflow_->isHidden() && glide_.duration() > 0;
-    glide(moves ? 0 : 1);
-    // The new page is drawn first: a slow one would eat the first frames.
-    if (moves) QTimer::singleShot(0, this, [this, to = lit_] { if (lit_ == to && pill_->geometry() != to->geometry()) glide_.start(); });
+    if (!lit_) return;
+    pillTo_ = lit_->geometry();
+    if (!isVisible() || !before || before == lit_ || !whole || !overflow_->isHidden() || !theme::richGraphics()) {
+        pill_->setGeometry(pillTo_);
+        return;
+    }
+
+    // A longer trip gets a little more time. Defer the clock until page construction has returned.
+    const int distance = std::abs(pillTo_.center().x() - pillFrom_.center().x());
+    motion_.setDuration(190 + std::min(80, distance / 4));
+    animateSelection(0);
+    startMotion_.start(0);
 }
 
-void TopBar::glide(double part) {
-    if (!lit_) return;
-    const auto at = [part](int from, int to) { return from + int(std::lround((to - from) * part)); };
-    if (part < 1 || nav_->geometry() != navTo_) {
-        for (int i = 0; i < keys_.size(); ++i) keys_[i]->setFixedWidth(at(widthFrom_[i], widthTo_[i]));
-        const int wide = navWidth();
-        nav_->setGeometry((at(2 * navFrom_.x() + navFrom_.width(), 2 * navTo_.x() + navTo_.width()) - wide) / 2, navTo_.y(), wide, navTo_.height());
-        navRow_->activate();
+void TopBar::animateSelection(double time) {
+    // The label opens slightly ahead of the travelling rim, as in the compact navigation preview.
+    const auto ease = [](double t) { return t * t * (3 - 2 * t); };
+    const double reveal = 1 - (1 - time) * (1 - time);
+    const auto mix = [](int a, int b, double t) { return a + qRound((b - a) * t); };
+    for (int i = 0; i < keys_.size(); ++i) {
+        const int w = mix(widthFrom_[i], widthTo_[i], reveal);
+        if (keys_[i]->width() != w) keys_[i]->setFixedWidth(w);
     }
-    const QRect to = lit_->geometry();
-    pill_->setGeometry(at(pillFrom_.x(), to.x()), to.y(), at(pillFrom_.width(), to.width()), to.height());
+    const int wide = navWidth();
+    const int centre = mix(2 * navFrom_.x() + navFrom_.width(), 2 * navTo_.x() + navTo_.width(), reveal);
+    nav_->setGeometry((centre - wide) / 2, navTo_.y(), wide, navTo_.height());
+    navRow_->activate();
+
+    // The leading edge pulls ahead by at most eight pixels, then settles without overshoot.
+    const double travel = ease(time);
+    const int dx = pillTo_.center().x() - pillFrom_.center().x();
+    const int stretch = qRound(std::min(8.0, std::abs(dx) * 0.08) * 4 * travel * (1 - travel));
+    const int x = mix(pillFrom_.x(), pillTo_.x(), travel) - (dx < 0 ? stretch : 0);
+    const int w = mix(pillFrom_.width(), pillTo_.width(), travel) + stretch;
+    pill_->setGeometry(std::clamp(x, 0, std::max(0, wide - w)), pillTo_.y(), w, pillTo_.height());
 }
 
 }  // namespace shell
