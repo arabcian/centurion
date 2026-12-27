@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Undervolt planner: a clean core test counts again
+- **A full Mix of 5 minutes or more is accepted as evidence.** The planner wanted more GPU time from the Step load than its pauses leave room for,
+  so on an RTX 5080 Laptop every clean test was called weak. Results already in the history are judged anew.
+
 ### Autotune acts on smaller gains
 - **A change has to win by 0.016 instead of 0.03** (estimates) **or 0.02** (measured settings). Expect a few more changes than before. In simulation this gave
   2.4 % more real gain, and 2 of 198 changes were wrong ones. How the calibration chooses its runs stays as it was.
