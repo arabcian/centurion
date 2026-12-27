@@ -339,6 +339,9 @@ pub fn narrower(key: &str) -> impl Iterator<Item = &'static str> + '_ {
     REFINES.iter().filter(move |(g, _)| *g == key).flat_map(|(_, k)| k.iter().copied()).chain(shadows)
 }
 
+/// Whether `a` sets a part of what `b` sets, or the other way round.
+pub fn nested(a: &str, b: &str) -> bool { narrower(a).any(|k| k == b) || narrower(b).any(|k| k == a) }
+
 /// What `current` says about a row whose files disagree or hold no value the row offers. It describes the machine and
 /// cannot be written: in a preset it means "this row is left to the narrower ones". Presets saved from the live
 /// readback of an earlier version hold such words.
@@ -3246,8 +3249,7 @@ pub const HOME_KERNEL: &[&str] = &[
     "mm.ksm_pages_to_scan", "mm.ksm_sleep_ms", "mm.damon_reclaim",
     "vm.dirtytime_expire_seconds", "vm.oom_kill_allocating_task", "kernel.numa_promote_rate_limit",
     "fs.inotify.max_user_instances", "fs.inotify.max_user_watches",
-    "kernel.yield_type", "kernel.sched_rt_runtime_us",
-    "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate",
+    "kernel.sched_rt_runtime_us",
     "sched.feat_hrtick_dl", "sched.feat_paranoid_avg",
     "sched.numa_scan_size_mb", "sched.numa_scan_period_min_ms", "sched.numa_scan_period_max_ms",
     "sched.numa_scan_delay_ms", "sched.numa_hot_threshold_ms",
@@ -4287,8 +4289,9 @@ pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), Strin
 
 /// An original that means nothing any more. The async depth is a limit of the disk scheduler: with "none" the
 /// kernel refuses every write to it (EINVAL) and has put its own default back when the scheduler went away.
+/// An interrupt or a mounted file system that went away took its own value with it.
 pub fn restore_moot(t: &Tunable, path: &Path) -> bool {
-    matches!(t.target, Target::PerBlock("async_depth"))
+    (matches!(t.target, Target::Irq) || t.key.starts_with("disk.bdi_")) && !path.exists() || matches!(t.target, Target::PerBlock("async_depth"))
         && read(&path.with_file_name("scheduler")).is_some_and(|s| s.trim() == "none" || s.contains("[none]"))
 }
 

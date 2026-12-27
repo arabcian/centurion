@@ -299,7 +299,8 @@ impl Journal {
             let orig = tune::baseline_value(t, &f).ok_or_else(|| format!("{key}: original unavailable for {}", f.display()))?;
             if !Self::identity(t, &f, stamp.as_ref()) { return Err("target changed while reading original".into()); }
             if let Some(entry) = recorded.get(&JournalEntry::slot(key, &f)) {
-                if entry.key != key || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
+                // A row next to the wider one it refines: whichever wrote first recorded the original.
+                if !(entry.key == key || tune::nested(&entry.key, key)) || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
             } else {
                 pending.push(JournalEntry { key: key.to_owned(), path: f.clone(), original: orig, stamp: stamp.clone() });
             }
@@ -308,7 +309,21 @@ impl Journal {
         let old_len = self.entries.len();
         self.entries.extend(pending);
         if let Err(e) = self.save() { self.entries.truncate(old_len); return Err(e); }
-        for (f, data, stamp) in &writes { Self::write(t, f, data, stamp.as_ref())?; }
+        let mut held = Vec::new();
+        for (f, data, stamp) in &writes {
+            if let Err(e) = Self::write(t, f, data, stamp.as_ref()) {
+                if !tune::irq_held(f, &e) { return Err(e); }
+                held.push(f.clone());
+            }
+        }
+        // Interrupts the kernel places itself took nothing, so there is nothing to put back.
+        if !held.is_empty() {
+            tune::remember_held_irqs(&held);
+            writes.retain(|(f, ..)| !held.contains(f));
+            self.entries.retain(|e| e.key != key || !held.contains(&e.path));
+            self.save()?;
+            if writes.is_empty() { return Err(format!("{key}: the kernel places every interrupt itself")); }
+        }
         let late = unsettled(writes.len(), |i| { let (f, data, stamp) = &writes[i]; Self::confirmed(t, f, data, stamp.as_ref()) }, std::thread::sleep);
         late.first().map_or(Ok(()), |i| {
             let (f, data, _) = &writes[*i];
@@ -395,6 +410,17 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
     }
 }
 
+/// Order of a run's writes; the restore goes backwards.
+/// First what another row resets or takes away: the elevator resets nr_requests and (bfq) writeback throttling, and
+/// the files of ondemand / conservative go with their governor. Last the rows that refine a wider one, which would
+/// overwrite them. That also puts a die's clock cap before its boost: with boost off the cap's file reads the base
+/// clock, which would be recorded as the original.
+fn write_rank(key: &str) -> u8 {
+    if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
+    else if tune::REFINES.iter().any(|(_, k)| k.contains(&key)) || tune::SHADOWS.iter().any(|(_, when, k)| when.is_none() && k.contains(&key)) { 2 }
+    else { 1 }
+}
+
 /// Puts what `apply` sets outside the journal back to its reference before a run's writes: the
 /// probes' slice request (`launch.slice_us`) is process state that no restore touches. It used to
 /// stay at the last tried value, so every later run of the process - reference runs included - was
@@ -431,6 +457,10 @@ fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
         let raw = std::fs::read_to_string(format!("/sys/block/{d}/queue/{attr}")).ok()?;
         let raw = raw.trim();
         return Some(match (raw.find('['), raw.find(']')) { (Some(a), Some(b)) if b > a => raw[a + 1..b].to_owned(), _ => raw.to_owned() });
+    }
+    // FUSE mounts have limits of their own: the disk the suite measures speaks for the row.
+    if let (Some(attr), Some(d)) = (key.strip_prefix("disk.bdi_"), disk) {
+        if let Ok(v) = std::fs::read_to_string(format!("/sys/block/{d}/bdi/{attr}")) { return Some(v.trim().to_owned()); }
     }
     match key {
         "vm.dirty" => Some("1".into()),
@@ -586,6 +616,7 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     if b.cpu || b.cpu_mem { if let Some(j) = bench::jobs_per_sec(&c.exe, ms(c, 450)) { s.insert(Metric::JobsPerSec, j); } }
     if b.cpu_mem { bench::probe_child(&c.exe, 512, &mut s)?; }
     if b.io { bench::io(&c.dir, c.io_size, &mut s)?; }
+    if b.rcu { if let Some(w) = bench::rcu_wait_ms(ms(c, 350)) { s.insert(Metric::RcuWaitMs, w); } }
     Ok(s)
 }
 
@@ -635,7 +666,9 @@ fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>
 
 /// One run of the IO phase: page cache dropped (the previous run's file pages must not serve
 /// this one's reads), then the storage suite on the measured disk.
-fn run_io(c: &Ctx) -> Result<Sample, String> {
+/// With `b.files` a cold listing comes first, straight after the drop, and the small writes last.
+fn run_io(b: Benches, c: &Ctx) -> Result<Sample, String> {
+    if b.files { bench::file_tree(&c.dir)?; }
     cold_cache(calib::scoped_io_enabled(), || {
         unsafe { libc::sync(); }
         std::fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| e.to_string())
@@ -644,7 +677,9 @@ fn run_io(c: &Ctx) -> Result<Sample, String> {
     // for the benchmark's own file and O_DIRECT for random reads. No global
     // cache eviction; benchmark version 8 prevents merging with old rows.
     let mut s = Sample::new();
+    if b.files { s.insert(Metric::FileScanMs, bench::file_scan_ms()?); }
     bench::io(&c.dir, c.io_size, &mut s)?;
+    if b.files { s.insert(Metric::SmallFilesMs, bench::small_files_ms()?); }
     Ok(s)
 }
 
@@ -699,9 +734,9 @@ fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
         // Two wake-up reads after 2.5 s each, now and then a third wait.
         Phase::Dev => 13.5 + if b.io { 6.0 } else { 0.0 },
         Phase::Idle => 0.3 + if b.io || b.cpu_mem { 0.8 } else { 0.0 } + if b.idle { 2.8 } else { 0.0 } + if b.cpu || b.cpu_mem { 1.1 } else { 0.0 }
-            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 },
+            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 },
         Phase::Load => 1.9 + if b.cpu { 3.5 } else { 0.0 } + if b.cpu_mem { 1.0 } else { 0.0 } + if b.io { 2.0 } else { 0.0 },
-        Phase::Io => 0.6 + 4.0,
+        Phase::Io => 0.6 + 4.0 + if b.files { 0.3 } else { 0.0 },
     };
     s * scale
 }
@@ -749,7 +784,42 @@ fn boost_blocked(key: &str, cache_ccd: Option<usize>, freq_ccd: Option<usize>) -
     (freq != Some(die)).then_some("CCD role (structural): only the frequency die of an X3D chip is measured")
 }
 
-fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, disk: &Result<String, String>, battery: bool) -> (Vec<Item>, Vec<(String, String)>) {
+/// The values of a row that depend on this machine's dies, core types or uncore range (None = not such a row).
+/// Clock caps: the Desktop rule's cap for the V-Cache die, 70 % of its maximum for the frequency die. Kernel work and
+/// interrupts: every CPU, or the cores a game does not use.
+fn topology_values(key: &str, live: &str, dies: &[tune::Ccx], ecores: bool, uncore: Option<(u64, u64)>) -> Option<Vec<String>> {
+    let die = |r: &str| tune::resolve_ccd(dies, r);
+    let x3d = die("cache").zip(die("frequency")).filter(|(c, f)| c.index != f.index);
+    let below = |khz: u64| if live.parse::<u64>().is_ok_and(|l| khz > 0 && khz < l) { vec![khz.to_string()] } else { Vec::new() };
+    Some(match key {
+        "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" => {
+            let Some((cache, freq)) = x3d else { return Some(Vec::new()) };
+            let i = usize::from(key.ends_with('1'));
+            if i == cache.index { below(centurion_helpers::autotune::CACHE_DIE_CAP_KHZ) } else if i == freq.index { below(freq.max_khz * 7 / 10) } else { Vec::new() }
+        }
+        "wq.cpumask" | "irq.affinity" => {
+            let Some(aside) = x3d.map(|(_, f)| format!("ccd{}", f.index)).or_else(|| ecores.then(|| "ecore".into())) else { return Some(Vec::new()) };
+            // "mixed" or a set of CPUs of its own is no value a run could go back to as its reference.
+            if live == "all" { vec![aside] } else if live == aside { vec!["all".into()] } else { Vec::new() }
+        }
+        // One point for both limits, so that a run with both never asks for a floor above the ceiling.
+        "cpu.uncore_max_khz" | "cpu.uncore_min_khz" => uncore.map(|(lo, hi)| centurion_helpers::autotune::uncore_low(lo, hi).to_string()).into_iter().collect(),
+        _ => return None,
+    })
+}
+
+/// Why a small-file row is not measured: its file system must be the one the storage suite writes to, and a cold
+/// listing needs the global cache drop.
+fn file_row_blocked(key: &str, volume: Option<&(String, String)>, files: &[PathBuf], scoped: bool) -> Option<&'static str> {
+    if scoped { return Some("a cold listing needs the global page-cache drop (CENTURION_IO_SCOPED_CACHE is on)"); }
+    let on = |fs: &str| volume.is_some_and(|(t, _)| t == fs);
+    if key.starts_with("fs.ext4_") { return (!on("ext4")).then_some("the storage suite's directory is not on ext4 (--dir PATH)"); }
+    if !on("f2fs") { return Some("the storage suite's directory is not on F2FS (--dir PATH)"); }
+    let here = |f: &PathBuf| f.parent().and_then(|d| d.file_name()).is_some_and(|n| volume.is_some_and(|(_, dev)| n.to_string_lossy() == *dev));
+    (key.starts_with("f2fs.fs") && !files.iter().any(here)).then_some("another F2FS volume than the storage suite's (--dir PATH)")
+}
+
+fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, dir: &str, disk: &Result<String, String>, battery: bool) -> (Vec<Item>, Vec<(String, String)>) {
     let swap = bench::meminfo_kb("SwapTotal:").unwrap_or(0) > 0;
     let zram = std::fs::read_to_string("/proc/swaps").unwrap_or_default().contains("/dev/zram");
     let numa = std::fs::read_dir("/sys/devices/system/node").map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("node")).count()).unwrap_or(1);
@@ -767,11 +837,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
     }
     let scx_active = centurion_helpers::scx::active();
+    let uncore = centurion_helpers::autotune::uncore_range();
     // The dies' roles, where each die has a boost file of its own (kernel 6.11+).
     let dies = tune::ccx_groups();
     let per_die = ["cpu.boost_ccd0", "cpu.boost_ccd1"].iter().all(|k| tune::find(k).is_some_and(|t| !tune::files(t).is_empty()));
     let role = |r: &str| tune::resolve_ccd(&dies, r).map(|c| c.index).filter(|_| per_die);
     let (cache_ccd, freq_ccd) = (role("cache"), role("frequency"));
+    let hybrid = tune::hybrid().is_some();
+    let (volume, rcu_ok) = (bench::volume_of(dir), bench::rcu_wait_supported());
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
             skipped.push((t.key.into(), "sched_ext active: fair-class scheduler knob excluded".into()));
@@ -781,9 +854,9 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         // churn one drive's sleep limit, garbage collection, zram limits or IRQ routing.
         // Even --only KEY cannot override this safety policy.
         const MANUAL: &[&str] = &["blk.nvme", "pm.nvme1", "pm.nvme2", "f2fs.fs", "zram.",
-            "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia",
+            "cpu.wake_latency_ccd0", "irq.nvme", "irq.network", "irq.nvidia",
             "net.rps_cpus", "net.xps_cpus"];
-        if tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix)) {
+        if !calib::file_key(t.key) && (tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix))) {
             skipped.push((t.key.to_owned(), "manual hardware control: excluded from unattended calibration".into()));
             continue;
         }
@@ -797,7 +870,11 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
         if let Some(why) = boost_blocked(t.key, cache_ccd, freq_ccd) { skipped.push((t.key.to_owned(), why.into())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
+            else if t.key == "cpu.epp" && hybrid { Some("P- and E-cores have an EPP of their own, which is measured instead") }
+            else if t.key == "irq.affinity" && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
+            else if calib::rcu_key(t.key) && !rcu_ok { Some("this kernel refuses the call that waits for a grace period (nohz_full)") }
+            else if calib::file_key(t.key) { file_row_blocked(t.key, volume.as_ref(), &tune::files(t), calib::scoped_io_enabled()) }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
             else if (t.key == "vm.swappiness" || t.key == "vm.page_cluster") && !swap { Some("no swap") }
             else if (t.key == "kernel.numa_balancing" || t.key == "vm.zone_reclaim_mode") && numa <= 1 { Some("single NUMA node") }
@@ -832,7 +909,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         let raw = match key.as_str() {
             "vm.dirty" => vec!["0.25".into(), "0.5".into(), "2".into()],
             "thp" => vec!["never".into(), "madvise".into(), "always".into(), "madvise+mthp".into(), "always+mthp".into()],
-            _ => calib::override_values(&key, &reference, ram / 1024).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
+            _ => topology_values(&key, &reference, &dies, hybrid, uncore).or_else(|| calib::override_values(&key, &reference, ram / 1024)).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
         };
         // No row of its own: what both CCD rows offer.
         if key == EPP_DIES_KEY {
@@ -1477,8 +1554,7 @@ impl Runner<'_> {
         // Context pseudo-knobs (the heat state) are conditions of the run, never written.
         let knobs: Vec<(String, String)> = cfg.iter().filter(|(k, _)| !model::is_ctx(k)).cloned().collect();
         todo.extend(knobs.iter().cloned());
-        // The elevator first: switching it resets nr_requests and (bfq) writeback throttling.
-        todo.sort_by_key(|(k, _)| k != "blk.scheduler");
+        todo.sort_by_key(|(k, _)| write_rank(k));
         // The run in flight survives a hard hang: centurion-boot-guard turns it into an unsafe set on the
         // next boot. Recorded *before* the writes (a write itself can hang the machine - runtime PM, link
         // power) and only with the run's own changes: the session's starting point (the dirty window's
@@ -1547,7 +1623,7 @@ impl Runner<'_> {
         let tele0 = self.runtel.snapshot();
         let tele_t = Instant::now();
         let (r, oom_seen) = match phase { Phase::Idle => (run_idle(b, self.c), bench::Oom::None), Phase::Load => run_load(b, self.c),
-                                          Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(b, self.c), bench::Oom::None) };
+                                          Phase::Io => (run_io(b, self.c), bench::Oom::None), Phase::Dev => (run_dev(b, self.c), bench::Oom::None) };
         let mut tele = self.runtel.finish(tele0, tele_t.elapsed().as_secs_f64());
         let measured_at = now();
         let _ = self.budget_meter.sample();
@@ -2096,9 +2172,9 @@ fn save_with(cal: &Calibration, write: impl FnOnce(&Calibration) -> Result<(), S
 /// whatever the knobs, so every goal is decided from the same data; the IO phase runs the
 /// storage suite alone.
 fn union_benches(phase: Phase, its: &[&Item]) -> Benches {
-    if phase == Phase::Io { return Benches { io: true, ..Default::default() }; }
+    if phase == Phase::Io { return Benches { io: true, files: its.iter().any(|i| i.benches.files), ..Default::default() }; }
     let mut b = Benches { cpu_mem: true, cpu: true, ..Default::default() };
-    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; }
+    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; }
     b
 }
 
@@ -2368,7 +2444,7 @@ impl Design<'_> {
         if !refused && self.phase == Phase::Io && rn.io_left() < 1 + usize::from(!cfg.is_empty()) { rn.io_limited = true; return Ok(()); }
         // A value already refused this session is skipped at once: not an attempt that costs run time.
         if !refused { self.tries += 1; }
-        let b = if full { self.bs } else { Benches { cpu_mem: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
+        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t: tt, temp, budget }) => {
@@ -3398,7 +3474,7 @@ fn main() {
     let battery_now = bench::power_source() == "battery";
     // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
     if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
-    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &disk, battery_now);
+    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, battery_now);
     if flag("--parked") {
         let d = if flag("--verdicts") {
             cal.use_fit_store();
@@ -3577,7 +3653,7 @@ fn main() {
     // written. A profile change can move live values (EPP follows the platform profile under dynamic EPP or
     // power-profiles-daemon): the references must be those of the context the session measures in, or a
     // "change" to the value that is live now would be measured as an effect of nothing.
-    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &disk, src == "battery").0 } else { items };
+    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, src == "battery").0 } else { items };
     let heat_opt = if flag("--heat") { Some(true) } else if flag("--no-heat") { Some(false) } else { None };
     let ctx = Ctx {
         exe,
@@ -3683,7 +3759,7 @@ fn main() {
         // Everything is measured, stored and put back: what the data show to have no effect is left out from
         // the next session on. The whole plan is judged, whatever this session was told to measure.
         if power_ok && !STOP.load(Ordering::SeqCst) {
-            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
+            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now);
             let judged = park::judge(&cal, &all, &ctx.cx, own_weights);
             let out = park::apply(&mut cal, &judged, now());
             if !out.is_empty() {
@@ -3746,7 +3822,7 @@ fn main() {
                     continue;
                 }
                 let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, &ctx), bench::Oom::None), Phase::Load => run_load(it.benches, &ctx),
-                                                Phase::Io => (run_io(&ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
+                                                Phase::Io => (run_io(it.benches, &ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
                 // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
                 // run that measured is laid on the value it changed; the others are reported, not pinned.
                 match (r, oom) {
@@ -3778,7 +3854,7 @@ fn main() {
     if let Err(e) = cal.save() { drop(td); die(&format!("save: {e}")); }
     if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
-    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
+    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now);
     let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0.0).count();
     println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
              cal.keys.len());
@@ -3802,6 +3878,7 @@ impl Drop for Teardown {
         if !centurion_helpers::calctx::recovery_exists(JOURNAL) && !centurion_helpers::calctx::recovery_exists(FAN_JOURNAL)
             && !centurion_helpers::calctx::recovery_exists(centurion_helpers::calctx::SCENE_JOURNAL) { centurion_helpers::stability::inflight_clear(); }
         if self.exposure { centurion_helpers::stability::record_calibration(false); }
+        bench::drop_file_tree();
         if self.hold { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); }
     }
 }
@@ -4175,6 +4252,9 @@ fn verification_cfg_with(name: &str, values: &serde_json::Map<String, Value>, wi
     Ok((cfg, skipped))
 }
 
+/// Whether a configuration changes a row of the given kind: its own benchmark joins the runs.
+fn measures(cfg: &[(String, String)], kind: fn(&str) -> bool) -> bool { cfg.iter().any(|(k, _)| kind(k)) }
+
 /// The settings of a verified preset that also act in a phase the verification did not measure (memory
 /// settings under load, the dirty window on the disk): its verdict says nothing about that part.
 /// `phases` is empty for a setting no benchmark phase covers at all.
@@ -4301,7 +4381,7 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
     let weights = Weights::for_goal(goal);
     let wts = phase_weights(weights, ph);
     let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
-    let bs = Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false };
+    let bs = Benches { cpu_mem: true, cpu: true, idle: true, rcu: candidates.iter().any(|(c, ..)| measures(c, calib::rcu_key)), ..Default::default() };
     let mut rn = Runner::new(ctx, rate, ram);
     let none: Cfg = Vec::new();
     let sess = now() + 7;
@@ -4453,7 +4533,8 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
-    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false } };
+    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), ..Default::default() } };
+    let bs = Benches { files: measures(&cfg, calib::file_key), ..bs };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
     // (round, ABBA position) of every run kept, per phase: a run that drops out must not shift the pairing.
@@ -5704,7 +5785,7 @@ mod tests {
     #[test]
     fn the_nvme_limit_is_planned_on_battery_and_single_drives_stay_manual() {
         let only = Some(vec!["@dev".to_owned(), "pm.nvme1_latency_us".to_owned()]);
-        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), battery).1;
+        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), battery).1;
         let why = |v: &[(String, String)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, w)| w.clone()).unwrap_or_default();
         assert!(why(&left_out(false), "pm.nvme_latency_us").contains("on battery only"));
         assert!(!why(&left_out(true), "pm.nvme_latency_us").contains("manual"));
@@ -5723,11 +5804,66 @@ mod tests {
         assert!(boost_blocked("cpu.epp_boost", Some(0), Some(1)).is_none());
     }
 
+    #[test]
+    fn small_file_rows_need_the_volume_the_suite_writes_to() {
+        let vol = |fs: &str| Some((fs.to_owned(), "nvme0n1p2".to_owned()));
+        let why = |k: &str, v: Option<(String, String)>, dev: &str| file_row_blocked(k, v.as_ref(), &[PathBuf::from(format!("/sys/fs/f2fs/{dev}/readdir_ra"))], false).is_none();
+        assert!(why("fs.ext4_inode_readahead", vol("ext4"), "") && !why("fs.ext4_inode_readahead", vol("f2fs"), "") && !why("fs.ext4_stream_req", None, ""));
+        assert!(why("fs.f2fs_ram_thresh", vol("f2fs"), "nvme1n1p1") && !why("fs.f2fs_ram_thresh", vol("ext4"), "nvme0n1p2"));
+        assert!(why("f2fs.fs1.readdir_ra", vol("f2fs"), "nvme0n1p2"));
+        assert!(!why("f2fs.fs2.readdir_ra", vol("f2fs"), "nvme1n1p1"), "the other volume");
+        assert!(file_row_blocked("fs.ext4_inode_readahead", vol("ext4").as_ref(), &[], true).is_some(), "no global cache drop, no cold listing");
+    }
+
+    #[test]
+    fn the_new_benchmarks_run_only_for_their_rows() {
+        let item = |key: &str, group: &str| { let (phase, benches) = calib::phases_for(key, group)[0]; Item { key: key.into(), phase, benches, reference: "0".into(), values: vec!["1".into()], secs: 1.0 } };
+        let (rcu, cpu, file, disk) = (item("kernel.rcu_normal", "Scheduler"), item("cpu.boost", "CPU"), item("fs.ext4_stream_req", "Storage"), item("blk.scheduler", "Storage"));
+        assert!(union_benches(Phase::Idle, &[&cpu, &rcu]).rcu && !union_benches(Phase::Idle, &[&cpu]).rcu);
+        assert!(union_benches(Phase::Io, &[&disk, &file]).files && !union_benches(Phase::Io, &[&disk]).files);
+        let extra = |ph, with: &[&Item], without: &[&Item]| est_secs(ph, union_benches(ph, with), 1.0) - est_secs(ph, union_benches(ph, without), 1.0);
+        assert!((0.0..1.0).contains(&extra(Phase::Idle, &[&cpu, &rcu], &[&cpu])));
+        assert!((0.0..2.0).contains(&extra(Phase::Io, &[&disk, &file], &[&disk])));
+        let cfg = |k: &str| vec![(k.to_owned(), "1".to_owned())];
+        assert!(measures(&cfg("kernel.rcu_normal"), calib::rcu_key) && !measures(&cfg("cpu.boost"), calib::rcu_key));
+    }
+
+    #[test]
+    fn values_that_depend_on_the_dies() {
+        let die = |index, l3_kib| tune::Ccx { index, cpus: vec![index], l3_kib, max_khz: 5_450_000 };
+        let (x3d, equal) = ([die(0, 98_304), die(1, 32_768)], [die(0, 32_768), die(1, 32_768)]);
+        let v = |k: &str, live: &str, dies: &[tune::Ccx]| topology_values(k, live, dies, false, None).unwrap();
+        assert_eq!(v("cpu.max_freq_ccd0", "5450000", &x3d), ["4400000"], "the cap of the Desktop rule");
+        assert_eq!(v("cpu.max_freq_ccd1", "5450000", &x3d), ["3815000"]);
+        assert!(v("cpu.max_freq_ccd1", "2500000", &x3d).is_empty() && v("cpu.max_freq_ccd1", "mixed", &x3d).is_empty());
+        for k in ["wq.cpumask", "irq.affinity"] {
+            assert_eq!(v(k, "all", &x3d), ["ccd1"]);
+            assert_eq!(v(k, "ccd1", &x3d), ["all"]);
+            assert!(v(k, "mixed", &x3d).is_empty() && v(k, "all", &equal).is_empty());
+            assert_eq!(topology_values(k, "all", &[], true, None).unwrap(), ["ecore"]);
+        }
+        assert!(v("cpu.max_freq_ccd0", "5450000", &equal).is_empty(), "two equal dies: no roles");
+        let u = |k: &str| topology_values(k, "0", &[], false, Some((800_000, 3_800_000))).unwrap();
+        assert_eq!((u("cpu.uncore_max_khz"), u("cpu.uncore_min_khz")), (vec!["2000000".to_owned()], vec!["2000000".to_owned()]));
+        assert!(topology_values("vm.swappiness", "60", &x3d, false, None).is_none());
+    }
+
+    /// With boost off a die's cap reads the base clock, and a governor takes its files along.
+    #[test]
+    fn a_run_writes_what_others_reset_first_and_refinements_last() {
+        for (first, then) in [("cpu.max_freq_ccd1", "cpu.boost_ccd1"), ("cpu.wake_latency_us", "cpu.wake_latency_ccd1"), ("cpu.epp", "cpu.epp_pcore"),
+                              ("cpu.ondemand_up_threshold", "cpu.governor"), ("cpu.conservative_freq_step", "cpu.governor"), ("blk.scheduler", "blk.nr_requests")] {
+            assert!(write_rank(first) < write_rank(then), "{first} before {then}");
+        }
+        assert!(tune::nested("cpu.wake_latency_us", "cpu.wake_latency_ccd1") && tune::nested("cpu.wake_latency_ccd1", "cpu.wake_latency_us"));
+        assert!(!tune::nested("cpu.max_freq_ccd1", "cpu.min_freq"));
+    }
+
     /// `--only KEY` cannot bring back a setting the calibration must not write.
     #[test]
     fn strict_overcommit_is_listed_as_left_out_even_when_asked_for() {
         let only = Some(vec!["vm.overcommit_memory".to_owned()]);
-        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), false);
+        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), false);
         assert!(items.iter().all(|i| i.key != "vm.overcommit_memory"));
         assert!(skipped.iter().any(|(k, why)| k == "vm.overcommit_memory" && why.contains("refuse")), "{skipped:?}");
     }

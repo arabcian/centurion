@@ -788,10 +788,6 @@ impl Profile {
         let numa_nodes = rd("/sys/devices/system/node/possible").map(|s| tune::cpu_list(&s).len()).unwrap_or(1).max(1);
         let scx = tune::find("sched.ext").map(|t| tune::options(t).into_iter().map(|o| o.0).filter(|n| n != "none").collect())
             .unwrap_or_default();
-        let uncore = std::fs::read_dir(cpu.join("intel_uncore_frequency")).into_iter().flatten().flatten().next().and_then(|e| {
-            let d = e.path();
-            Some((rd(d.join("initial_min_freq_khz"))?.parse().ok()?, rd(d.join("initial_max_freq_khz"))?.parse().ok()?))
-        });
         let mut current = BTreeMap::new();
         for k in LIVE_KEYS {
             if let Some(v) = tune::find(k).and_then(tune::current) { current.insert((*k).to_owned(), v); }
@@ -836,7 +832,7 @@ impl Profile {
             scx,
             project_c: project_c_under(Path::new("/")),
             dynamic_epp: cpu.join("amd_pstate/dynamic_epp").is_file(),
-            uncore,
+            uncore: uncore_range(),
             clocksources: tune::find("clock.source").map(|t| tune::options(t).into_iter().map(|o| o.0).collect()).unwrap_or_default(),
             evidence: Evidence::gather(),
             io: iorate::gather(),
@@ -1267,13 +1263,20 @@ impl<'a> Rules<'a> {
     /// `SEEN_ALPHA` promises. The rule decides then; the joint pass still takes its value back on
     /// credible contrary evidence.
     fn measured_rule(&mut self, key: &'static str) -> bool { !self.goal_role(key) && self.seen(key) && self.calibrated_choice(key) }
-    /// A die's part in this goal on an X3D chip, which no measurement changes: a game runs on the V-Cache die
+    /// A part a row plays in this goal, which no measurement changes: on an X3D chip a game runs on the V-Cache die
     /// only, while the benchmark loops may land on either die; power saving has turbo off on both.
     fn goal_role(&self, key: &str) -> bool {
-        self.p.x3d() && match key {
-            "cpu.x3d_mode" => self.is(Goal::Gaming),
-            "cpu.boost_ccd0" | "cpu.boost_ccd1" => self.is(Goal::Gaming) || self.is(Goal::PowerSave),
-            _ => false,
+        match key {
+            "cpu.x3d_mode" => self.p.x3d() && self.is(Goal::Gaming),
+            "cpu.boost_ccd0" | "cpu.boost_ccd1" => self.p.x3d() && (self.is(Goal::Gaming) || self.is(Goal::PowerSave)),
+            // Caps are measured on the quiet machine, one die or a light load at a time. That says nothing about a
+            // game that shares the power limit with the graphics card, nor about a build on every core.
+            "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" => !(self.p.x3d() && self.is(Goal::Desktop)),
+            "cpu.max_perf_pct" => self.is(Goal::Gaming) || self.is(Goal::Throughput),
+            // What stays off the game's cores, and which core type the game runs on.
+            "wq.cpumask" | "irq.affinity" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
+            // A numbered F2FS slot may name another volume later: measured for the report, chosen by hand.
+            k => calib::file_key(k) && tune::find(k).is_some_and(tune::bound_storage),
         }
     }
     /// Value in effect after this rule set: decided, else live.
@@ -1367,7 +1370,7 @@ fn unseen_cost(p: &Profile, key: &str, value: &str) -> f64 {
             let cut = (n - 1 - i) as f64;
             -(0.10 + 0.08 * (cut - 1.0)) * laptop
         }
-        "cpu.wake_latency_us" => {
+        "cpu.wake_latency_us" | "cpu.wake_latency_ccd1" => {
             let Ok(us) = value.trim().parse::<i64>() else { return 0.0 };
             if us <= 0 { return 0.0; }  // 0 = no constraint
             let shallowest = p.cstates.iter().filter(|c| !c.name.eq_ignore_ascii_case("POLL")).map(|c| c.latency_us).min();
@@ -1434,7 +1437,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     // EEVDF / BORE / sched_ext rules mean nothing under Project C (their files are absent anyway).
     if p.project_c {
         r.out.retain(|d| !(d.key.starts_with("sched.") || d.key.starts_with("kernel.sched_")));
-        r.notes.push("Project C (BMQ/PDS) kernel: scheduler rules skipped; kernel.yield_type and the sched_timeslice= boot parameter are manual.".into());
+        r.notes.push("Project C (BMQ/PDS) kernel: scheduler rules skipped; the sched_timeslice= boot parameter is manual.".into());
     }
     io_rules(&mut r);
     device_rules(&mut r);
@@ -1442,6 +1445,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     signature_pass(&mut r);
     r.src = "joint";
     joint_pass(&mut r);
+    settle_dies(&mut r.out);
     r.src = "audit";
     repair_live(&mut r);
     if p.cur("sched.ext").is_some_and(|s|s!="none") {
@@ -2310,6 +2314,31 @@ fn signature_pass(r: &mut Rules) {
     }
 }
 
+/// Clock cap of the V-Cache die on the desktop: the cache, not the last boost steps, makes it quick.
+pub const CACHE_DIE_CAP_KHZ: u64 = 4_400_000;
+
+/// The uncore clock range the firmware starts with (Intel).
+pub fn uncore_range() -> Option<(u64, u64)> {
+    let d = std::fs::read_dir("/sys/devices/system/cpu/intel_uncore_frequency").into_iter().flatten().flatten().next()?.path();
+    let rd = |f: &str| std::fs::read_to_string(d.join(f)).ok()?.trim().parse().ok();
+    Some((rd("initial_min_freq_khz")?, rd("initial_max_freq_khz")?))
+}
+/// 40 % of the uncore's range.
+pub fn uncore_low(lo: u64, hi: u64) -> u64 { lo + hi.saturating_sub(lo) * 2 / 5 }
+
+/// Rows chosen one by one that cannot stand together: a clock cap on a die without boost (its base clock is lower, so
+/// the write does not hold), and one die's sleep limit next to the limit of the whole chip, which hides it.
+fn settle_dies(out: &mut Vec<Decision>) {
+    let val = |out: &[Decision], k: &str| out.iter().find(|d| d.key == k).map(|d| vstr(&d.value));
+    for (boost, cap) in [("cpu.boost_ccd0", "cpu.max_freq_ccd0"), ("cpu.boost_ccd1", "cpu.max_freq_ccd1")] {
+        if val(out, boost).as_deref() == Some("0") { out.retain(|d| d.key != cap); }
+    }
+    let (chip, die) = ("cpu.wake_latency_us", "cpu.wake_latency_ccd1");
+    let Some(limit) = val(out, die) else { return };
+    let hidden = limit == "0" || val(out, chip).is_some_and(|v| v != "0");
+    out.retain(|d| d.key != if hidden { die } else { chip });
+}
+
 /// Live values that fail [`audit`] get their fix, unless a rule already decided the key.
 fn repair_live(r: &mut Rules) {
     let live: Map<String, Value> = r.p.current.iter().map(|(k, v)| {
@@ -2468,7 +2497,8 @@ fn cpu_rules(r: &mut Rules) {
         if let (Some(c), Some(f)) = (p.cache_ccd.filter(|&c| c < 2), p.freq_ccd.filter(|&f| f < 2)) {
             let k = |i: usize, a: &'static str, b: &'static str| if i == 0 { a } else { b };
             r.set(k(c, "cpu.boost_ccd0", "cpu.boost_ccd1"), "1", format!("CCD{c} (V-Cache) keeps boost: interactive bursts stay snappy."));
-            r.set(k(c, "cpu.max_freq_ccd0", "cpu.max_freq_ccd1"), 4_400_000, format!("CCD{c} capped at 4.4 GHz: the 3D V-Cache carries desktop responsiveness; the top bins only add heat and fan noise."));
+            let cap = k(c, "cpu.max_freq_ccd0", "cpu.max_freq_ccd1");
+            if !r.measured_rule(cap) { r.set(cap, CACHE_DIE_CAP_KHZ as i64, format!("CCD{c} capped at 4.4 GHz: the 3D V-Cache carries desktop responsiveness; the top bins only add heat and fan noise.")); }
             let fb = k(f, "cpu.boost_ccd0", "cpu.boost_ccd1");
             if !r.measured_rule(fb) { r.set(fb, "0", format!("CCD{f} (frequency die) without boost: background work at base clock, less heat and power.")); }
         }
@@ -2524,7 +2554,7 @@ fn cpu_rules(r: &mut Rules) {
         if let Some((lo, hi)) = p.uncore {
             match r.g {
                 Gaming => r.set("cpu.uncore_min_khz", hi as i64, "Uncore floor raised to its maximum: no ring/L3/memory ramp-up after idle - steadier frame times."),
-                PowerSave => r.set("cpu.uncore_max_khz", (lo + (hi - lo) * 2 / 5) as i64, "Uncore capped at 40% of its range: several watts less package power; costs memory latency, irrelevant on battery."),
+                PowerSave => r.set("cpu.uncore_max_khz", uncore_low(lo, hi) as i64, "Uncore capped at 40% of its range: several watts less package power; costs memory latency, irrelevant on battery."),
                 _ => {}
             }
         }
@@ -3571,7 +3601,7 @@ fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn
     let covered = |key: &str| tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&key)
         && when.is_some_and(|value| state(global).0.as_deref() == Some(value)));
     let mut found: Vec<(f64, &'static crate::effects::Effect, &'static crate::effects::Move)> = Vec::new();
-    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && tune::home(e.key).is_empty()) {
+    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && crate::effects::hand_only(e.key) && tune::home(e.key).is_empty()) {
         let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
         if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
         let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
@@ -3626,7 +3656,7 @@ mod tests {
         assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
         assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
         assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
-        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 12, 9, 3]);
+        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 8, 8, 3], "measured rows are not proposed by hand");
         for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
         for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
     }
@@ -4914,6 +4944,46 @@ mod tests {
             assert_eq!(boost(&p, Goal::Gaming), None);
             assert_eq!(boost(&p, Goal::PowerSave), None);
         }
+    }
+
+    /// The desktop's cap of the V-Cache die goes back on a measured loss; the other goals keep their own rule.
+    #[test]
+    fn measured_caps_and_steering_leave_the_roles_of_a_game_alone() {
+        let of = |p: &Profile, g: Goal, k: &str| get(&decide_weighted(g, p, Weights::for_goal(g)).0, k).map(vstr);
+        let cap = "cpu.max_freq_ccd0";
+        let harm = gaining_signature(&[(cap, "5450000", "4400000")], -0.15);
+        assert_eq!(of(&gaining_signature(&[(cap, "5450000", "4400000")], 0.15), Goal::Desktop, cap).as_deref(), Some("4400000"));
+        assert!(of(&harm, Goal::Desktop, cap).is_none_or(|v| v == "5450000"), "measured loss");
+        let gain = gaining_signature(&[(cap, "5450000", "4400000"), ("irq.affinity", "ccd1", "all"), ("wq.cpumask", "ccd1", "all")], 0.15);
+        for g in [Goal::Gaming, Goal::Throughput, Goal::PowerSave] { assert_eq!(of(&gain, g, cap), None, "{g:?}"); }
+        for k in ["irq.affinity", "wq.cpumask"] { assert_eq!(of(&gain, Goal::Gaming, k).as_deref(), Some("ccd1"), "{k}"); }
+    }
+
+    /// The slot's number may name another volume later, and a preset with such a row needs the user's review.
+    #[test]
+    fn a_measured_f2fs_slot_is_never_chosen() {
+        let p = gaining_signature(&[("f2fs.fs1.live.iostat_enable", "1", "0"), ("kernel.rcu_wake_from_gp", "0", "1")], 0.15);
+        for g in Goal::ALL {
+            let d = decide_weighted(g, &p, Weights::for_goal(g)).0;
+            assert!(get(&d, "f2fs.fs1.live.iostat_enable").is_none(), "{g:?}");
+        }
+        let d = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop)).0;
+        assert_eq!(get(&d, "kernel.rcu_wake_from_gp").map(vstr).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn rows_of_one_die_that_exclude_each_other_are_settled() {
+        let left = |rows: &[(&'static str, &str)]| {
+            let mut out: Vec<Decision> = rows.iter().map(|(k, v)| Decision::new(k, json!(v), String::new(), "joint")).collect();
+            settle_dies(&mut out);
+            out.iter().map(|d| d.key).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&[("cpu.boost_ccd1", "0"), ("cpu.max_freq_ccd1", "3815000"), ("cpu.max_freq_ccd0", "4400000")]), ["cpu.boost_ccd1", "cpu.max_freq_ccd0"]);
+        assert_eq!(left(&[("cpu.boost_ccd1", "1"), ("cpu.max_freq_ccd1", "3815000")]).len(), 2);
+        let (chip, die) = ("cpu.wake_latency_us", "cpu.wake_latency_ccd1");
+        assert_eq!(left(&[(chip, "0"), (die, "20")]), [die]);
+        assert_eq!(left(&[(chip, "20"), (die, "200")]), [chip]);
+        assert_eq!(left(&[(chip, "0"), (die, "0")]), [chip]);
     }
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured

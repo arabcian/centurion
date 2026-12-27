@@ -11,6 +11,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
   again. One taken back is only left out again after 3 new sessions. The page for it comes separately.
 
+### Calibration: RCU waits and small files
+- **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
+  files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these
+  settings is being measured, and measurements you already have keep their full weight.
+- **File system settings are measured only where the test files are** (`--dir`), and never on another volume. The two settings that belong to a
+  numbered F2FS volume appear in the report, but autotune does not choose them.
+- The F2FS part has not been tried on a real F2FS disk yet.
+
+### Calibration: 40 more settings, measured by the existing benchmarks
+- **On this kind of laptop:** a clock cap per die, the sleep limit of CCD1, which CPUs do kernel work and take interrupts, long kernel jobs, shared
+  memory pages from 16 KB to 1 MB, two accounting switches, four scheduler switches, and for disks the limits per disk, the NVMe scatter list and the
+  writeback threads. At most two values each. Autotune follows the results.
+- **Gaming stays as it was** for clock caps, kernel work and interrupts: a game keeps the V-Cache die to itself, whatever was measured.
+- **On other hardware:** Intel performance limits, uncore clock, EPP per core type, UMWAIT and C1 demotion, the ondemand and conservative governors,
+  and the yield type of Project C kernels. None of these has been tried on real hardware.
+- **Five rows moved to the Optimize page** from the kernel tuning page, because autotune can set them now: four scheduler switches and the yield type.
+
 ### Calibration: which die comes first on X3D processors
 - **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
   where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
