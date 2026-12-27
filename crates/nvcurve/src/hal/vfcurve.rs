@@ -65,6 +65,9 @@ fn boost_info(gpu: Gpu) -> Result<BoostInfo, String> {
     Ok(info)
 }
 
+/// The next read asks the driver again: an answer from right after a resume must not stay for the whole process.
+pub fn forget_boost_info() { *MASK_CACHE.lock().unwrap_or_else(|p| p.into_inner()) = None; }
+
 pub fn get_boost_mask(gpu: Gpu) -> Result<[u8; 32], String> { boost_info(gpu).map(|b| b.mask) }
 pub fn get_point_info(gpu: Gpu) -> Result<Vec<PointInfo>, String> { boost_info(gpu).map(|b| b.points) }
 

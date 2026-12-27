@@ -19,6 +19,14 @@ fn now() -> Result<i64,String> {
     if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) } != 0 { return Err(io::Error::last_os_error().to_string()); }
     Ok(t.tv_sec * 1000 + t.tv_nsec / 1_000_000)
 }
+/// How long the machine has slept since it booted. A trial that finds more than its journal says slept meanwhile.
+fn slept() -> Result<i64,String> {
+    #[cfg(test)]
+    if crate::sim::installed() { return Ok(crate::sim::card(|c| c.slept_ms)); }
+    let mut t = libc::timespec { tv_sec:0, tv_nsec:0 };
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) } != 0 { return Err(io::Error::last_os_error().to_string()); }
+    Ok(now()? - t.tv_sec * 1000 - t.tv_nsec / 1_000_000)
+}
 fn caller() -> Result<u32,String> {
     match std::env::var("PKEXEC_UID") {
         Ok(s) => s.parse().map_err(|_| "Invalid PKEXEC_UID".into()),
@@ -81,6 +89,39 @@ fn capture(power:bool, mem_lock:bool) -> Result<Value,String> {
 fn snapshot(v:&Value) -> Result<Value,String> {
     capture(v["touch_power"].as_bool().unwrap_or(false),v["touch_mem_lock"].as_bool().unwrap_or(false))
 }
+/// How often the card is read again after a sleep, half a second apart.
+const WAKE_READS: usize = 30;
+/// The live state for a decision about the trial. Right after a resume the driver can answer with something else than
+/// the settings it is about to run again, so one read decides nothing then, not even that the baseline is back: the
+/// trial's state counts once it was read twice in a row, any other only when the time is up. Without a sleep one read
+/// is enough.
+fn settled(v:&Value) -> Result<Value,String> {
+    let mut live=snapshot(v);
+    if v["slept_ms"].as_i64().is_some_and(|before| slept().is_ok_and(|s| s-before<100)) { return live; }
+    let on_trial=|l:&Result<Value,String>| l.as_ref().is_ok_and(|l| *l==v["target"]);
+    for _ in 0..WAKE_READS {
+        std::thread::sleep(Duration::from_millis(if cfg!(test) {0} else {500}));
+        vfcurve::forget_boost_info();
+        let seen=on_trial(&live);
+        live=snapshot(v);
+        if seen && on_trial(&live) { break; }
+    }
+    live
+}
+/// Where two captured states differ, with the first value of each list that does.
+fn difference(want:&Value,live:&Value) -> String {
+    let Some(w)=want.as_object() else { return "no verified state".into(); };
+    w.iter().filter(|(k,a)| live[k.as_str()]!=**a).map(|(k,a)| {
+        let b=&live[k.as_str()];
+        match (a.as_array(),b.as_array()) {
+            (Some(x),Some(y)) => match x.iter().zip(y).position(|(p,q)|p!=q) {
+                Some(i)=>format!("{k}[{i}]: {} instead of {}",y[i],x[i]),
+                None=>format!("{k}: {} entries instead of {}",y.len(),x.len()),
+            },
+            _=>format!("{k}: {b} instead of {a}"),
+        }
+    }).collect::<Vec<_>>().join(", ")
+}
 fn valid_id(s:&str) -> bool { s.len()==36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') }
 pub fn arm(p:&Obj, profile:&ProfileData) -> Result<Option<String>,String> {
     if p.get("trial").and_then(Value::as_bool)!=Some(true) { return Ok(None); }
@@ -89,7 +130,7 @@ pub fn arm(p:&Obj, profile:&ProfileData) -> Result<Option<String>,String> {
     let touch_mem_lock = profile.mem_locked_max_mhz.is_some();
     let base = capture(touch_power,touch_mem_lock)?;
     let v = json!({"schema":2,"request_id":id,"owner":caller()?,"state":"pending","deadline_ms":now()?+240_000,
-        "baseline":base,"touch_power":touch_power,"touch_mem_lock":touch_mem_lock});
+        "slept_ms":slept()?,"baseline":base,"touch_power":touch_power,"touch_mem_lock":touch_mem_lock});
     save(&v)?;
     if let Err(e)=spawn(&id) { failed(Some(&id), &e); return Err(format!("Could not start GPU recovery worker: {e}")); }
     Ok(Some(id))
@@ -111,6 +152,7 @@ pub fn finish(id:Option<&str>) -> Result<(),String> {
     if v["request_id"]!=id || v["state"]!="pending" { return Err("Trial ownership changed".into()); }
     let started=(|| {
         v["target"]=snapshot(&v)?;
+        v["slept_ms"]=json!(slept()?);
         v["deadline_ms"]=json!(now()?+30_000);
         v["state"]=json!("active");
         save(&v)
@@ -130,9 +172,11 @@ pub fn failed(id:Option<&str>, why:&str) {
 }
 fn restore(v:&Value) -> Result<(),String> {
     let baseline=&v["baseline"];
-    let live=snapshot(v)?;
+    let live=settled(v)?;
     if &live==baseline { return Ok(()); }
-    if live!=v["target"] { return Err("GPU changed outside the verified trial; no rollback write".into()); }
+    if live!=v["target"] {
+        return Err(format!("GPU changed outside the verified trial; no rollback write ({})",difference(&v["target"],&live)));
+    }
     let (g,name)=gpu::get_gpu(0).map_err(|e|e.to_string())?;
     if gpu::curve_device_identity(0,g,&name)?!=baseline["device"] { return Err("GPU identity changed".into()); }
     let old:Vec<i32>=serde_json::from_value(baseline["ct"].clone()).map_err(|e|e.to_string())?;
@@ -182,7 +226,7 @@ fn rollback(mut v:Value) -> Result<String,String> {
 /// writes the GPU meanwhile, so what differs from the baseline is the trial's. The previous curve cannot be put
 /// back over a half-written one, and leaving an overclock nobody confirmed is worse than stock.
 fn recover(mut v:Value,why:&str) -> Result<String,String> {
-    let r=if snapshot(&v).ok().as_ref()==Some(&v["baseline"]) { Ok("restored") } else { to_stock(&v).map(|()|"stock") };
+    let r=if settled(&v).ok().as_ref()==Some(&v["baseline"]) { Ok("restored") } else { to_stock(&v).map(|()|"stock") };
     v["state"]=json!(r.as_ref().map_or("unknown",|s|*s));
     v["detail"]=json!(match &r { Err(e)=>format!("{why}; return to stock failed: {e}"), Ok("stock")=>format!("{why}; the GPU was returned to stock"), Ok(_)=>why.to_owned() });
     save(&v)?;
