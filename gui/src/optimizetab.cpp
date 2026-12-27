@@ -22,6 +22,7 @@
 #include "pageparts.h"
 #include "tunerail.h"
 #include "tablefit.h"
+#include "wraprow.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
 #include "calibrationjobstatus.h"

@@ -2504,7 +2504,7 @@ static void setupWizardTest() {
     CHECK(scenes::saveAuto(initial));
     notifyprefs::save({{"heat","future"}, true, false});
     MainWindow win;
-    CHECK(win.minimumSize() == (theme::experimentalEnabled() ? QSize(900, 600) : QSize(620, 420)));
+    CHECK(win.minimumSize() == QSize(900, 600));
     // Opening favorites is read-only, even with a disabled page and an old ID.
     QSettings favorites(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
     const QString favoriteKey = QStringLiteral("ui/navigation_favorites_v1");

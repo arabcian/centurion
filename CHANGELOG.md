@@ -14,6 +14,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   another size.
 - The panel change of PR 109 (minimum widths on Scenes, Lighting and the Curve Optimizer search) is taken back.
 
+### Dialogs, tables and the classic interface in small windows
+- **Dialogs** no longer shrink until their text and keys are cut, and none opens larger than the screen. Windows that ask for a name show a long one.
+  Their keys stand in the middle, the confirming one first.
+- **Boxes in lists and tables** have an edge when they are not ticked; they were black on black.
+- **Tables** use the whole width and show their column names whole (Sources & Conflicts, Live / Boot / Preset Diff, Wi-Fi Channel View, V/F and CO histories).
+- **Health report pages:** "Jump to section…" is back in the compact view. CO Search Presets scrolls in a low window instead of pressing its fields together.
+- **Tray:** a fan's menu offers about ten speeds instead of fifty and fits a small screen. Overview still takes any speed.
+- **V/F graph:** the measured values no longer cover the title and the numbers of the axes.
+- **Classic interface:** the smallest window is 900x600 as in the new one. The lock key stands beside the tabs and no longer over them. NVIDIA Curve,
+  Optimizations, Lighting, Backups and the Health reports break their rows into lines or scroll where they were cut before.
+
 ### Interface: small windows and even rows
 - **Overview no longer rebuilds its profile keys for ever** at window widths of about 880 to 1000 px. A changing status text no longer moves the cards
   either: both notes stand beside the tabs now. Fan keys, camera switch, firmware levels and the two processor cards line up.

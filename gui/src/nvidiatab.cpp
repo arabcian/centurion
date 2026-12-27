@@ -19,6 +19,7 @@
 #include "privileged.h"
 #include "userhelper.h"
 #include "pageparts.h"
+#include "wraprow.h"
 #include "theme.h"
 #include "experimentalui.h"
 #include "vfcurvewidget.h"
