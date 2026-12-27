@@ -634,7 +634,7 @@ void OptimizeTab::buildUi() {
     pl->addWidget(presetApprovalList_, 2, 2, 1, 6, Qt::AlignLeft);
 
     // Autotune: pick a base, the helper profiles the hardware and fills the rows.
-    auto *autoRow = new QHBoxLayout;
+    auto *autoRow = pageparts::wrapRow();
     autoRow->setSpacing(6);
     auto *autoLbl = new QLabel(QCoreApplication::translate("OptimizeTab", "Autotune for"));
     autoGoal_ = new QComboBox;
@@ -4851,6 +4851,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
                 run.value("timerslack_ns").toInt(0) > 0 ? tr(" · precise timers") : QString())
                 + (run.value("slice_us").toInt(0) > 0 ? tr(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
     table->resizeRowsToContents();
+    // Again with the width the last column has on screen: the text in it wraps.
+    QTimer::singleShot(0, table, &QTableWidget::resizeRowsToContents);
     onlyChanges->setText(tr("Changes or unverified"));
     auto *count = new QLabel;
     filters->addWidget(count);

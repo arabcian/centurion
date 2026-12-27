@@ -361,6 +361,11 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         outer->addWidget(scroll);
         outer->setSpacing(theme::GAP_XS);
         frame = outer;
+    } else {
+        // In a low window the page scrolls instead of laying its rows over each other.
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->addWidget(new pageparts::LowPage(workspace = new QWidget));
     }
     auto *root = new QVBoxLayout(workspace);
     trial_ = new TrialBar(QStringLiteral("nvidia/trial"), TrialBar::Mode::Helper);
@@ -732,8 +737,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *cvl = new QVBoxLayout(ctl);
     if (experimental) cvl->setContentsMargins(0, 0, 0, 0);
     cvl->setSpacing(4);
-    auto *ch = new QHBoxLayout;
-    auto *ch2 = new QHBoxLayout;
+    auto *ch = experimental ? new QHBoxLayout : pageparts::wrapRow();
+    auto *ch2 = experimental ? new QHBoxLayout : pageparts::wrapRow();
     // Experimental: three equal groups, two rows each, instead of three ragged rows.
     experimentalui::ColumnBox *groups = nullptr;
     QGridLayout *offsets = nullptr, *limits = nullptr;

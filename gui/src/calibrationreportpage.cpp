@@ -161,6 +161,7 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program,Tak
     addPhases(baselinePhase_);
     baselineMetric_=new QComboBox;baselineMetric_->setObjectName("calibrationBaselineMetric");
     noiseObjective_=new QComboBox;noiseObjective_->addItems({tr("Latency"),tr("Throughput"),tr("Power"),tr("Memory")});
+    for(QComboBox *box:{baselinePhase_,baselineMetric_,noiseObjective_}){box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);box->setMinimumContentsLength(12);}  // side by side in 900 px too
     drift->addWidget(baselinePhase_);drift->addWidget(baselineMetric_,1);drift->addWidget(noiseObjective_,1);
     auto *charts=new QHBoxLayout;layout->addLayout(charts,2);
     baselineChart_=new LineChart;baselineChart_->setObjectName("calibrationBaselineChart");baselineChart_->setAccessibleName(tr("Reference median"));

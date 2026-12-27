@@ -140,6 +140,7 @@ public:
         body->installEventFilter(this);
     }
     QSize minimumSizeHint() const override { return {widget()->minimumSizeHint().width(), 120}; }
+    QSize sizeHint() const override { return widget()->sizeHint().expandedTo(minimumSizeHint()); }
 
 protected:
     void resizeEvent(QResizeEvent *e) override {
@@ -168,7 +169,11 @@ private:
     bool fitting_ = false;
 };
 
-/// The row of a page's controls: it wraps in Experimental and stays the plain row in Classic.
-inline QHBoxLayout *wrapRow() { return theme::experimentalEnabled() ? new WrapRow : new QHBoxLayout; }
+/// The row of a page's controls. It wraps in both interfaces: centred in Experimental, from the left in Classic.
+inline QHBoxLayout *wrapRow() {
+    auto *row = new WrapRow;
+    row->setLeading(!theme::experimentalEnabled());
+    return row;
+}
 
 }  // namespace pageparts

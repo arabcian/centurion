@@ -16,6 +16,7 @@
 #include "theme.h"
 #include "experimentalui.h"
 #include "pageparts.h"
+#include "wraprow.h"
 #include "keylight.h"
 #include <QCheckBox>
 #include <QColorDialog>
@@ -754,7 +755,7 @@ void LightingTab::buildUi() {
     auto *fxBox = new QGroupBox(studio ? tr("Effects") : tr("Effects in This Profile"));
     glyphs::title(fxBox, "list");
     fxBox->setAccessibleName(tr("Effects in This Profile"));
-    if (!studio) fxBox->setFixedWidth(260);
+    if (!studio) fxBox->setFixedWidth(260 + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
     editParts_.append(fxBox);
     auto *fl = new QVBoxLayout(fxBox);
     fl->setSpacing(studio ? theme::GAP_S : 4);
@@ -843,7 +844,14 @@ void LightingTab::buildUi() {
     keysRow->addWidget(show, 1);
     eg->addLayout(keysRow, row++, 0, 1, 2);
     if (!studio) {
-        fl->addWidget(editor_);
+        // In a low window the settings of the effect scroll; they were pressed to stripes.
+        auto *body = new QWidget;
+        auto *settings = new QVBoxLayout(body);
+        settings->setContentsMargins(0, 0, 0, 0);
+        settings->addWidget(editor_);
+        auto *low = new pageparts::LowPage(body);
+        low->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        fl->addWidget(low);
         auto *mid = new QHBoxLayout;
         mid->setSpacing(5);
         mid->addWidget(kbBox, 1);
