@@ -50,12 +50,12 @@ int main(int argc, char **argv) {
         power->addWidget(new QComboBox, i, 1);
     }
     board->add(new QLabel(QStringLiteral("Camera privacy switch")), true);
-    board->add(new QCheckBox(QStringLiteral("Notify on change")), true);
     window.resize(1770, 240);
     window.show();
     app.processEvents();
     // The firmware's switches arrive after the page is shown.
-    QList<QCheckBox *> switches;
+    QList<QCheckBox *> switches{new QCheckBox(QStringLiteral("Notify on camera switch"))};
+    board->add(switches.last());
     for (const char *t : {"Fn lock", "Camera", "USB charging when off", "Boot on AC", "Boot on USB-PD", "Custom in Fn+Q", "Flip to start",
                           "Super key lock", "Touchpad lock", "USB charging on battery", "Logo light (firmware)"}) {
         switches << new QCheckBox(QString::fromLatin1(t));

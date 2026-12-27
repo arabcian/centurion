@@ -67,6 +67,7 @@ private:
     void setBusy(bool busy);
     void showStatus(const QString &msg, int timeoutMs = 3000);
     int snapped(const Row &r) const;
+    static bool touched(const Row &r);
 
     QPlainTextEdit *comparison_;
     QList<Row> rows_;

@@ -914,7 +914,7 @@ QWidget *Page::buildAutotune() {
     gamesList_ = new knobs::List;
     measurements_ = listPage(new knobs::Heads(knobs::Heads::Scores), gamesList_);
 
-    again_ = new QPushButton(tr("Work out again"));
+    again_ = new ShortKey(tr("Work out again"));
     again_->setObjectName(QStringLiteral("tuneSlot"));
     glyphs::button(again_, "sync");
     slot_->addWidget(again_);
@@ -1817,7 +1817,7 @@ QWidget *Page::buildHistory() {
     for (const Author &a : AUTHORS)
         connect(authors_->key(QString::number(int(a.who)), QString::fromLatin1(a.glyph), {tr(a.name), {}, {}, {}, {}}), &QPushButton::clicked, this, [this, who = a.who] { author_ = who; record_ = -1; fillHistory(true); });
     right_->addWidget(sidePanel(recordAbout_));
-    technical_ = new QPushButton(tr("Technical details"));
+    technical_ = new ShortKey(tr("Technical details"));
     technical_->setObjectName(QStringLiteral("tuneSlot"));
     glyphs::button(technical_, "terminal");
     auto *menu = new QMenu(technical_);

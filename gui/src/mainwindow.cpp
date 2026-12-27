@@ -59,6 +59,7 @@
 #include <QDialogButtonBox>
 #include <QMessageBox>
 #include <QPointer>
+#include "crashlog.h"
 #include "uinavigator.h"
 #include "unlock.h"
 #include "privileged.h"
@@ -107,7 +108,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     const QSize preferred(theme::experimentalEnabled() ? 1480 : 1080, theme::experimentalEnabled() ? 720 : 700);
     const QScreen *screen = QApplication::primaryScreen();
     resize(screen ? preferred.boundedTo(screen->availableGeometry().size() - QSize(24, 48)) : preferred);
-    setMinimumSize(620, 420);
+    // Below this the Experimental pages cannot show all of their controls. A window manager may still make it smaller.
+    if (theme::experimentalEnabled()) setMinimumSize(900, 600);
+    else setMinimumSize(620, 420);
 
     tabs_ = new QTabWidget;
     tabs_->setObjectName("mainTabs");  // header-band styling in theme.cpp
@@ -409,8 +412,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     for (int i = 0; i < tabs_->count(); ++i)
         if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == last) { tabs_->setCurrentIndex(i); break; }
     syncExperimentalNavigation();
+    crashlog::setPage(tabs_->tabBar()->tabData(tabs_->currentIndex()).toString());
     connect(tabs_, &QTabWidget::currentChanged, this, [this, workspace](int i) {
         if (i < 0 || i >= tabs_->count()) return;
+        crashlog::setPage(tabs_->tabBar()->tabData(i).toString());
         syncExperimentalNavigation();
         QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
         settings.setValue(workspace + QStringLiteral("last_page"), tabs_->tabBar()->tabData(i).toString());
@@ -1079,6 +1084,7 @@ void MainWindow::fitTabs() {
 
 void MainWindow::resizeEvent(QResizeEvent *e) {
     QMainWindow::resizeEvent(e);
+    crashlog::setWindow(size());
     fitTabs();
     placeHeaderControls();
     // Parts that arrange themselves by their size ask their parents for a new layout. Answered now and not after the

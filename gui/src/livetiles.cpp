@@ -455,10 +455,28 @@ int SensorCard::feet(const QList<Group> &groups, bool wings) const {
     return all;
 }
 
-QSize SensorCard::minimumSizeHint() const {
+SensorCard::Parts SensorCard::own() const {
     const auto groups = shown();
-    const bool side = wide(width());
-    return {260, headHeight() + dial_->minimumSizeHint().height() + feet(groups, side) + TRACE + theme::GAP_S};
+    const int wing = groups.size() < 2 ? 0 : std::max(groupHeight(groups[0].name, groups[0].value, groups[0].detail, true),
+                                                      groupHeight(groups[1].name, groups[1].value, groups[1].detail, true));
+    return {headHeight(), wing, feet(groups, wide(width()))};
+}
+
+SensorCard::Parts SensorCard::common() const {
+    const Parts mine = own();
+    if (!peer_ || peer_->isHidden()) return mine;
+    const Parts other = peer_->own();
+    return {std::max(mine.head, other.head), std::max(mine.wing, other.wing), std::max(mine.foot, other.foot)};
+}
+
+void SensorCard::setPeer(SensorCard *peer) {
+    peer_ = peer;
+    arrange();
+}
+
+QSize SensorCard::minimumSizeHint() const {
+    const Parts parts = common();
+    return {260, parts.head + dial_->minimumSizeHint().height() + parts.foot + TRACE + theme::GAP_S};
 }
 QSize SensorCard::sizeHint() const {
     const QSize least = minimumSizeHint();
@@ -476,21 +494,26 @@ void SensorCard::arrange() {
     const bool side = wide(width());
     const QSize need = minimumSizeHint();
     if (need != need_) { need_ = need; updateGeometry(); }
+    // Once for each change here: what the peer has of its own does not depend on this card, so it does not answer.
+    if (const Parts mine = own(); mine != told_) {
+        told_ = mine;
+        if (peer_ && !peer_->isHidden()) peer_->arrange();
+    }
+    const Parts parts = common();
     const int inset = theme::GAP_M, titleHeight = title_->sizeHint().height();
     const int titleWidth = std::min(title_->sizeHint().width(), width() - 2 * inset);
     title_->setGeometry((width() - titleWidth) / 2, theme::GAP_M, titleWidth, titleHeight);
     subtitle_->setGeometry(inset, theme::GAP_M + titleHeight, width() - 2 * inset, subtitle_->sizeHint().height());
     subtitle_->setVisible(!subtitle_->text().isEmpty());
     trace_->setGeometry(1, height() - TRACE - 1, width() - 2, TRACE);
-    const int head = headHeight(), foot = feet(groups, side);
+    const int head = parts.head, foot = parts.foot;
     const QRect room(inset, head, width() - 2 * inset, std::max(0, height() - head - TRACE - foot - theme::GAP_XS));
     const bool wings = groups.size() >= 2;
     // Equal wings leave the crest exactly on the card's axis.
     const int crest = std::min(330, int(room.height() / 0.815)) + theme::GAP_S;
     const int wing = side && wings ? std::max(104, (room.width() - crest) / 2) : 0;
     dial_->setGeometry(room.x() + wing, room.y(), room.width() - 2 * wing, room.height());
-    const int tallest = wings ? std::max(groupHeight(groups[0].name, groups[0].value, groups[0].detail, true),
-                                         groupHeight(groups[1].name, groups[1].value, groups[1].detail, true)) : 0;
+    const int tallest = parts.wing;
     const auto place = [tallest](const Group &g, const QRect &box, bool centred) {
         const QString facts = g.detail ? g.detail->property("facts").toString() : QString();
         if (g.detail) {

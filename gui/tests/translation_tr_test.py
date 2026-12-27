@@ -81,6 +81,17 @@ class TurkishCatalogueTest(unittest.TestCase):
                       'No measurement record for run %1 yet. Older records are historical; refresh after the run ends.'):
             self.assertIn(label, self.catalog['CalibrationReportPage'])
 
+    def test_curve_readout_labels(self):
+        # Every text of the NVIDIA page's readout goes through tr() and is in the catalogue.
+        source = (GUI / 'src/nvidiatab.cpp').read_text()
+        self.assertNotRegex(source, r'QStringLiteral\("(Selected|Voltage|Freq|Offset): ')
+        self.assertNotRegex(source, r'lbl\("(Selected|Voltage|Freq|Offset|Zoom)')
+        for label in ('Zoom', 'Selected: -', 'Selected: 1 pt', 'Selected: %1 pts', 'Voltage: - mV', 'Voltage: %1 mV',
+                      'Freq: - MHz', 'Freq: %1 MHz', 'Offset: - MHz', 'Offset: %1 MHz'):
+            self.assertIn(label, self.catalog['NvidiaTab'])
+        for label in ('package', 'core', 'Notify on camera switch'):
+            self.assertIn(label, self.catalog['HomeTab'])
+
     def test_translations_nonempty_and_qt_placeholders(self):
         for context, messages in self.catalog.items():
             for source, message in messages.items():

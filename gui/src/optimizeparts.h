@@ -3,6 +3,7 @@
 // the bars and the measured values of one setting, the bar at the bottom.
 #include "dials.h"
 #include "effectwords.h"
+#include "homeparts.h"
 #include "knobrow.h"
 #include "pageparts.h"
 #include "trialbar.h"
@@ -14,6 +15,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QStyleOptionButton>
+#include <QStylePainter>
+#include <QTextDocumentFragment>
 #include <QTimer>
 #include <functional>
 
@@ -23,6 +27,41 @@ namespace optimizeparts {
 inline QString linked(const QString &to, const QString &text) {
     return QStringLiteral("<a href='%1' style='color:%2; text-decoration:none;'><b>%3</b></a>").arg(to, QLatin1String(theme::ACCENT), text.toHtmlEscaped());
 }
+
+/// A key with a picture and a name. Where its name has no room, only the picture stands in it and the tooltip starts with
+/// the name.
+class ShortKey final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    /// Asks for the room of the picture alone.
+    void setShort(bool on) { if (on == short_) return; short_ = on; updateGeometry(); }
+    QSize sizeHint() const override { return short_ ? bare() : QPushButton::sizeHint(); }
+    QSize minimumSizeHint() const override { return bare(); }
+    QSize whole() const { return QPushButton::sizeHint(); }
+    bool cut() const { return width() < whole().width(); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::ToolTip && cut()) {
+            QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), toolTip().isEmpty() ? text() : text() + QStringLiteral("\n\n") + toolTip(), this);
+            return true;
+        }
+        return QPushButton::event(e);
+    }
+    void paintEvent(QPaintEvent *e) override {
+        if (!cut()) { QPushButton::paintEvent(e); return; }
+        QStylePainter p(this);
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        option.text.clear();
+        p.drawControl(QStyle::CE_PushButton, option);
+    }
+private:
+    QSize bare() const {
+        const int arrow = menu() ? style()->pixelMetric(QStyle::PM_MenuButtonIndicator, nullptr, this) : 0;
+        return {iconSize().width() + arrow + 2 * theme::GAP_S, QPushButton::sizeHint().height()};
+    }
+    bool short_ = false;
+};
 
 /// Three parts beside each other: the middle one on the axis of the page whatever the sides hold. A side takes the
 /// room that is left and shortens its own text; nothing is ever moved to a second line.
@@ -36,6 +75,8 @@ public:
     void setEdge(int edge) { if (edge != edge_) { edge_ = edge; place(); } }
     /// The least width of the middle part; it gives way to the sides down to this.
     void setCentreFloor(int floor) { floor_ = floor; place(); }
+    /// What a side has beside a middle of its least width, without its distance to it.
+    int sideRoom() const { return std::max(0, (width() - 2 * edge_ - (floor_ ? floor_ : parts_[1] ? need(parts_[1]).width() : 0)) / 2 - theme::GAP_M); }
     QSize sizeHint() const override { return {900, height()}; }
     QSize minimumSizeHint() const override { return {320, height()}; }
 protected:
@@ -44,6 +85,8 @@ protected:
         if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) place();
         return false;
     }
+    /// Where the left part is cut beside a middle on the axis, the right one goes and the middle moves over.
+    void setRightYields() { yields_ = true; }
 private:
     static QSize need(const QWidget *w) { return w->sizeHint().expandedTo(w->minimumSizeHint()).expandedTo(w->minimumSize()).boundedTo(w->maximumSize()); }
     void place() {
@@ -54,10 +97,18 @@ private:
             middle = std::clamp(wide - sides, floor_, std::max(floor_, middle));
         }
         const int side = std::max(0, (wide - middle) / 2 - (parts_[1] ? theme::GAP_M : 0));
+        const bool give = yields_ && parts_[0] && parts_[1] && parts_[2] && need(parts_[0]).width() > side;
+        if (yields_ && parts_[2] && parts_[2]->isHidden() != give) parts_[2]->setVisible(!give);
         const auto put = [this](QWidget *w, int x, int width) {
             const int h = std::min(w->sizePolicy().verticalPolicy() == QSizePolicy::Expanding ? height() : need(w).height(), height());
             w->setGeometry(x, (height() - h) / 2, width, h);
         };
+        if (give) {
+            const int left = std::max(0, std::min(need(parts_[0]).width(), wide - middle - theme::GAP_M));
+            put(parts_[0], edge_, left);
+            put(parts_[1], edge_ + left + std::max(theme::GAP_M, (wide - left - middle) / 2), middle);
+            return;
+        }
         if (parts_[1]) put(parts_[1], (width() - middle) / 2, middle);
         if (parts_[0]) put(parts_[0], edge_, parts_[1] || !parts_[2] ? side : wide - need(parts_[2]).width() - theme::GAP_M);
         if (parts_[2]) {
@@ -67,6 +118,7 @@ private:
     }
     QWidget *parts_[3];
     int edge_, floor_ = 0;
+    bool yields_ = false;
 };
 
 /// A bar with zero in its middle: right of it is better, left of it worse. `then`: a white line where a plan leads.
@@ -443,6 +495,9 @@ public:
         if (sentence_->text() != text) sentence_->setText(text);
         if (badge_->text() != badge) badge_->setText(badge);
         badge_->setVisible(!badge.isEmpty());
+        // The bar itself says it where a narrow page has no room for the sentence.
+        const QString said = QTextDocumentFragment::fromHtml(html).toPlainText();
+        setToolTip(badge.isEmpty() ? said : said + QStringLiteral("\n") + badge);
     }
     void onLink(std::function<void(const QString &)> then) { QObject::connect(sentence_, &QLabel::linkActivated, this, [then = std::move(then)](const QString &to) { then(to); }); }
     /// 0 ends the trial's look.
@@ -477,6 +532,7 @@ private:
         badge->setObjectName(QStringLiteral("healthPill"));
         badge->setProperty("state", "fine");
         badge->hide();
+        setRightYields();
         QObject::connect(&clock_, &QTimer::timeout, this, [this] { update(0, height() - 6, width(), 6); });
     }
     static QWidget *keys(QPushButton *one, QPushButton *two) {
@@ -504,32 +560,17 @@ private:
     qint64 deadline_ = 0, total_ = 1;
 };
 
-/// A list of keys that acts as one choice, as the segments elsewhere in the program do.
-class Segments final : public QWidget {
+/// A few choices side by side in one rail; a list to open where they have no room.
+class Segments final : public homeparts::SegmentCombo {
 public:
     Segments(const QStringList &names, std::function<void(int)> chosen) {
-        auto *row = new QHBoxLayout(this);
-        row->setContentsMargins(0, 0, 0, 0);
-        QList<QPushButton *> keys;
-        for (int i = 0; i < names.size(); ++i) {
-            auto *key = new QPushButton(names.at(i));
-            key->setCheckable(true);
-            key->setAutoExclusive(false);
-            QObject::connect(key, &QPushButton::clicked, this, [this, i, chosen] { choose(i); chosen(i); });
-            keys << key;
-        }
-        auto *rail = pageparts::rail({});
-        for (QPushButton *key : keys) { key->setObjectName(QStringLiteral("segmentKey")); key->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); rail->layout()->addWidget(key); }
-        rail->layout()->setContentsMargins(2, 2, 2, 2);  // as high as the tabs beside it
-        keys_ = keys;
-        row->addWidget(rail);
-        choose(0);
+        addItems(names);
+        setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        setMinimumContentsLength(1);
+        QObject::connect(this, &QComboBox::activated, this, [chosen = std::move(chosen)](int i) { chosen(i); });
     }
-    void choose(int index) { index_ = index; for (int i = 0; i < keys_.size(); ++i) keys_.at(i)->setChecked(i == index); }
-    int index() const { return index_; }
-private:
-    QList<QPushButton *> keys_;
-    int index_ = 0;
+    void choose(int index) { setCurrentIndex(index); }
+    int index() const { return currentIndex(); }
 };
 
 }  // namespace optimizeparts

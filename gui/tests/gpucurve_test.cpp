@@ -13,6 +13,7 @@
 #include "../src/vfclockprobe.h"
 #include "../src/vfcurvewidget.h"
 
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QApplication>
 #include <QCheckBox>
@@ -222,6 +223,7 @@ struct VfCurveWidgetTestAccess {
         out += QRectF(pos.x() - 14, pos.y() - 14, 28, 28).toAlignedRect();
         return out & w.rect();
     }
+    bool dragging() const { return w.dragIndex_ >= 0; }
     QPointF pixel(int i) { return w.toPixel(w.pts_[i], w.plotRect()); }
     void select(int from, int to) {
         w.sel_.clear();
@@ -958,6 +960,33 @@ static int widget() {
     paint();
     const qint64 first = w.background();
     CHECK(first);
+    // A re-read curve with fewer points ends a drag: the point under the pointer may be gone.
+    {
+        VfCurveWidget dragged;
+        VfCurveWidgetTestAccess d{dragged};
+        dragged.resize(900, 420);
+        dragged.setPoints(base);
+        dragged.fitAxes();
+        dragged.show();
+        (void)dragged.grab();
+        for (const int left : {40, 0}) {
+            dragged.setPoints(base);
+            const QPointF at = d.pixel(120);
+            const auto mouse = [&](QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons held) {
+                QMouseEvent e(type, pos, dragged.mapToGlobal(pos), button, held, Qt::NoModifier);
+                QApplication::sendEvent(&dragged, &e);
+            };
+            mouse(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+            CHECK(d.dragging());
+            const auto fewer = base.first(left);
+            dragged.setPoints(fewer);
+            CHECK(!d.dragging());
+            mouse(QEvent::MouseMove, at - QPointF(0, 30), Qt::NoButton, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, at - QPointF(0, 30), Qt::LeftButton, Qt::NoButton);
+            CHECK(dragged.points() == fewer);
+            (void)dragged.grab();
+        }
+    }
     // Same size, live marker, hover: the static layer stays.
     paint();
     curve.setLivePoints({QPointF(900, 2265)});
@@ -1153,6 +1182,46 @@ static int steady(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
     return EXIT_SUCCESS;
 }
 
+/// Counts how deep resize events nest in each other: a layout that answers its own resize runs out of stack.
+struct DepthApplication : QApplication {
+    using QApplication::QApplication;
+    int depth = 0, deepest = 0;
+    bool notify(QObject *o, QEvent *e) override {
+        if (e->type() != QEvent::Resize) return QApplication::notify(o, e);
+        deepest = std::max(deepest, ++depth);
+        const bool done = QApplication::notify(o, e);
+        --depth;
+        return done;
+    }
+};
+
+/// The page made as small as it goes and back, in steps and jumps, while the live values come in.
+static int shrink(DepthApplication &app, QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
+    a.load(readback(), QString::fromLatin1(UUID));
+    a.tools({});
+    a.live()->setChecked(true);
+    window.setMinimumSize(620, 420);
+    QList<QSize> sizes;
+    for (int i = 0; i <= 60; ++i) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
+    for (int i = 60; i >= 0; i -= 2) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
+    QRandomGenerator random(20261227);
+    for (int i = 0; i < 250; ++i) sizes << QSize(random.bounded(620, 1101), random.bounded(420, 901));
+    app.deepest = 0;
+    int n = 0;
+    for (const QSize &size : std::as_const(sizes)) {
+        window.resize(size);
+        tab.resize(window.size());
+        a.showClock(++n % 3 ? 180u : 1500u);
+        a.showProbe(n % 2 ? QStringLiteral("Possible stretching · gap 12.5%") : QString());
+        if (n % 4 == 0) (void)tab.grab();
+        for (int i = 0; i < 4; ++i) QCoreApplication::processEvents();
+        CHECK(app.depth == 0 && tab.size() == window.size());
+    }
+    std::fprintf(stderr, "%d sizes, resize events nested %d deep\n", n, app.deepest);
+    CHECK(app.deepest <= 40);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && QByteArray(argv[1]) == "--vf-clock-probe") {
         const QByteArray mode = qgetenv("CENTURION_TEST_PROBE");
@@ -1189,11 +1258,12 @@ int main(int argc, char **argv) {
     smi.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     write("smi-mode", "875");
 
-    QApplication app(argc, argv);
+    DepthApplication app(argc, argv);
     if (widgetOnly) return widget();
     const bool steadyOnly = argc == 2 && QByteArray(argv[1]) == "--steady";
+    const bool shrinkOnly = argc == 2 && QByteArray(argv[1]) == "--shrink";
     QTranslator translation;
-    if (steadyOnly) {
+    if (steadyOnly || shrinkOnly) {
         theme::apply(app);
         CHECK(theme::experimentalEnabled());
         if (const QString qm = qEnvironmentVariable("CENTURION_TEST_QM"); !qm.isEmpty()) {
@@ -1238,6 +1308,7 @@ int main(int argc, char **argv) {
     qunsetenv("CENTURION_FAKE_NVML_INIT_DELAY_MS");
     CHECK(a.metricCaptions().size() == 8);
     if (steadyOnly) return steady(window, *tab, a);
+    if (shrinkOnly) return shrink(app, window, *tab, a);
     if (int rc = status(a, minimal)) return rc;
     if (minimal) return EXIT_SUCCESS;
     a.load(readback(), QString::fromLatin1(UUID));

@@ -169,10 +169,11 @@ QWidget *Page::buildBand() {
     row->addWidget(ring_);
     row->addWidget(words, 1);
     balance_ = new Balance([this] { tab_->openCalibration(false); });
-    undo_ = new QPushButton(tr("Undo last change"));
+    undo_ = new ShortKey(tr("Undo last change"));
     glyphs::button(undo_, "undo");
     connect(undo_, &QPushButton::clicked, this, &Page::undoLast);
-    stock_ = new QPushButton(tr("Back to stock"));
+    stock_ = new ShortKey(tr("Back to stock"));
+    glyphs::button(stock_, "history");
     auto *menu = new QMenu(stock_);
     auto *all = menu->addAction(tr("Everything Centurion changed"), this, [this] {
         tab_->restoreAll(tab_->state_.value(QStringLiteral("refcount")).toInt() > 0);
@@ -183,10 +184,10 @@ QWidget *Page::buildBand() {
     all->setToolTip(tr("Writes back the value every changed setting had before Centurion touched it."));
     stock_->setMenu(menu);
     stock_->setToolTip(tr("The ways back to the values this computer started with."));
-    auto *band = new Trio(left, balance_, pageparts::strip({undo_, stock_}), 78, 18);
-    band->setObjectName(QStringLiteral("tuneBand"));
-    band->setCentreFloor(balance_->minimumSizeHint().width());
-    return band;
+    band_ = new Trio(left, balance_, pageparts::strip({undo_, stock_}), 78, 18);
+    band_->setObjectName(QStringLiteral("tuneBand"));
+    band_->setCentreFloor(balance_->minimumSizeHint().width());
+    return band_;
 }
 
 QWidget *Page::buildTabRow() {
@@ -223,7 +224,7 @@ QWidget *Page::buildTabRow() {
     slot_->setFixedHeight(ROW);
     slot_->addWidget(levels_);
     levels_->setToolTip(tr("Essential: the settings most people need, and those that matter on this computer.\nChanged: waiting and away from stock, in every group.\nAll: everything this computer offers."));
-    details_ = new QPushButton(tr("Details"));
+    details_ = new ShortKey(tr("Details"));
     glyphs::button(details_, "lens");
     details_->hide();
     connect(details_, &QPushButton::clicked, this, [this] { showSide(details_); });
@@ -250,17 +251,32 @@ void Page::arrange() {
     rightPanel_->setFixedWidth(side);
     rightPanel_->setVisible(room);
     details_->setVisible(!room);
-    search_->setFixedWidth(names ? side : 170);
-    const int free = (width() - tabs_->sizeHint().width()) / 2 - theme::GAP_M - details_->sizeHint().width() - theme::GAP_S;
-    slot_->setFixedWidth(room ? side : std::clamp(free, 120, 236));
+    const int beside = std::max(0, (width() - tabs_->sizeHint().width()) / 2 - theme::GAP_M);
+    search_->setFixedWidth(names ? side : std::min(170, beside));
+    const auto free = [&] { return beside - details_->sizeHint().width() - theme::GAP_S; };
+    details_->setShort(false);
+    if (free() < 150) details_->setShort(true);
+    slot_->setFixedWidth(room ? side : std::clamp(free(), 48, 236));
+    // Both names or none.
+    const bool words = undo_->whole().width() + stock_->whole().width() + theme::GAP_S <= band_->sideRoom();
+    for (ShortKey *key : {undo_, stock_}) key->setShort(!words);
     if (room && popup_) popup_->close();
     fitSub();
 }
 
-/// A line without links ends in “…” where the four boxes begin; one with links stays whole, so that they can be pressed.
+/// A line without links ends in “…” where the four boxes begin. One with links first loses what follows the last link; the
+/// links stay whole, so that they can be pressed.
 void Page::fitSub() {
     const bool links = subText_.contains(QLatin1Char('<'));
-    const QString text = links ? subText_ : QFontMetrics(sub_->font()).elidedText(QTextDocumentFragment::fromHtml(subText_).toPlainText(), Qt::ElideRight, std::max(60, sub_->width())).toHtmlEscaped();
+    const QString all = QTextDocumentFragment::fromHtml(subText_).toPlainText();
+    QFont strong = sub_->font();
+    strong.setBold(true);  // as the links are
+    const bool cut = QFontMetrics(strong).horizontalAdvance(all) > sub_->width();
+    QString linked = subText_;
+    if (links && cut)
+        if (const auto tail = linked.lastIndexOf(QStringLiteral(" · ")); tail > linked.lastIndexOf(QStringLiteral("</a>"))) linked.truncate(tail);
+    sub_->setToolTip(!subTip_.isEmpty() ? subTip_ : cut ? all : QString());
+    const QString text = links ? linked : QFontMetrics(sub_->font()).elidedText(QTextDocumentFragment::fromHtml(subText_).toPlainText(), Qt::ElideRight, std::max(60, sub_->width())).toHtmlEscaped();
     if (sub_->text() != text) sub_->setText(text);
 }
 
@@ -382,8 +398,8 @@ void Page::updateBand() {
     }
     head_->setText(head);
     subText_ = sub;
+    subTip_ = !drift_.isEmpty() ? tab_->reportedDrift_.join(QLatin1Char('\n')) + (culprits_.isEmpty() ? QString() : QStringLiteral("\n") + tr("Running or enabled: %1").arg(culprits_)) : QString();
     fitSub();
-    sub_->setToolTip(!drift_.isEmpty() ? tab_->reportedDrift_.join(QLatin1Char('\n')) + (culprits_.isEmpty() ? QString() : QStringLiteral("\n") + tr("Running or enabled: %1").arg(culprits_)) : QString());
     ring_->setInk(unknown ? theme::DANGER : active ? theme::INFO : theme::OK);
     int offered = 0;
     for (const Row &r : std::as_const(tab_->rows_)) offered += r.available;

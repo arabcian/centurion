@@ -1085,6 +1085,18 @@ struct HomeTabTest {
             required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
         // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
         const int around = home.width() - host->width();
+        // The profile keys stay the same widgets and all in view, in both directions; around 900 px they were once rebuilt for ever.
+        for (int step = 0; step <= 160; ++step) {
+            const int width = step <= 80 ? 1020 - 2 * step : 860 + 2 * (step - 80);
+            home.resize(width, 700);
+            settle();
+            const QList<QWidget *> keys(home.buttons_.cbegin(), home.buttons_.cend());
+            settle();
+            CHECK(keys.size() == 5 && keys == QList<QWidget *>(home.buttons_.cbegin(), home.buttons_.cend()));
+            for (auto *key : keys)
+                CHECK(key->isVisible() && key->width() >= 40 && key->height() >= 30
+                      && power->rect().contains(QRect(key->mapTo(power, QPoint()), key->size())));
+        }
         for (int width = 800; width < required + 20; width += 20) {
             home.resize(around + width, 960);
             settle();
@@ -2492,6 +2504,7 @@ static void setupWizardTest() {
     CHECK(scenes::saveAuto(initial));
     notifyprefs::save({{"heat","future"}, true, false});
     MainWindow win;
+    CHECK(win.minimumSize() == (theme::experimentalEnabled() ? QSize(900, 600) : QSize(620, 420)));
     // Opening favorites is read-only, even with a disabled page and an old ID.
     QSettings favorites(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
     const QString favoriteKey = QStringLiteral("ui/navigation_favorites_v1");

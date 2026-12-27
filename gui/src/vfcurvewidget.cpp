@@ -146,6 +146,11 @@ void VfCurveWidget::setPoints(const QVector<QPointF> &pts) {
     if (reshaped) { background_ = QPixmap(); hover_ = -1; }
     invalidPoints_.clear();
     if (reshaped) live_.clear();
+    if (reshaped && (dragIndex_ >= 0 || groupDrag_)) {  // the point under the mouse may not exist any more
+        dragIndex_ = -1;
+        groupDrag_ = false;
+        unsetCursor();
+    }
     pts_ = pts;
     if (reshaped) { sel_.clear(); cur_ = 0; anchor_ = 0; band_ = false; fitAxes(); }
     else if (dragIndex_ < 0 && !groupDrag_) applyView();  // keep edited points in frame
