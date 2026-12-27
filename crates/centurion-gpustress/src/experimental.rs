@@ -287,11 +287,8 @@ mod tests {
     use super::*;
     #[test]
     fn slow_runs_of_one_size_halve_it_once() {
-        let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
-        let Ok((_entry, instance)) = crate::device::open() else { assert!(!require, "CPU Vulkan required"); return; };
-        let gpus = crate::device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { assert!(!require, "CPU Vulkan required"); return; };
-        let ctx = Rc::new(Ctx::new(&instance, gpu).unwrap());
+        let Some((_entry, instance, gpu)) = crate::device::test_cpu_device() else { return; };
+        let ctx = Rc::new(Ctx::new(&instance, &gpu).unwrap());
         let mut load = Experiment::new(ctx, Profile::Power4, Options::default()).unwrap();
         load.rounds = 8000;
         for _ in 0..3 { assert!(load.took(MAX_S * 2.0)); }
@@ -299,15 +296,8 @@ mod tests {
     }
     #[test]
     fn experimental_shader_controls_and_injection() {
-        let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
-        let Ok((_entry, instance)) = crate::device::open() else {
-            assert!(!require, "CPU Vulkan required"); eprintln!("skipped: no Vulkan"); return;
-        };
-        let gpus = crate::device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else {
-            assert!(!require, "CPU Vulkan required"); eprintln!("skipped: no CPU Vulkan"); return;
-        };
-        let ctx = Ctx::new(&instance, gpu).unwrap();
+        let Some((_entry, instance, gpu)) = crate::device::test_cpu_device() else { return; };
+        let ctx = Ctx::new(&instance, &gpu).unwrap();
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let buf = |size| ctx.buffer(size, usage, Mem::Host).unwrap();
         let (cur, reference, found, table) = (buf(GROUP as u64 * 48 * 4), buf(GROUP as u64 * 48 * 4),
