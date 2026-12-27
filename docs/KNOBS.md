@@ -128,7 +128,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `cpu.rapl_pl1` | hayır | — | — | firmware power limit |
 | `cpu.rapl_pl2` | hayır | — | — | firmware power limit |
 | `cpu.tcc_offset` | hayır | — | — | thermal limit |
-| `cpu.x3d_mode` | hayır | — | yalnız kural | V-Cache role (structural) |
+| `cpu.x3d_mode` | evet [Amd] | idle[cpu+power] | kural + ölçüm |  |
 | `cpu.idle_governor` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.cstate_max` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.wake_latency_us` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |

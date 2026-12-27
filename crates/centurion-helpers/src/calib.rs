@@ -518,7 +518,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.boost_ccd0", "CCD role (structural)"), ("cpu.boost_ccd1", "CCD role (structural)"),
     ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
-    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.floor_freq", "floor, power only"),
+    ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
     ("thp.khugepaged_defrag", "khugepaged: minutes"), ("thp.khp_max_ptes_none", "khugepaged: minutes"),
     ("thp.khp_pages_to_scan", "khugepaged: minutes"), ("thp.khp_scan_sleep_ms", "khugepaged: minutes"),
@@ -704,6 +704,9 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
         // The floor only holds while a core has little to do: under load the governor is far above it.
         "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
+        // Which die new threads go to first. Under load the ballast's spinners take that die, so the probes
+        // would measure the other one (as with sched.itmt).
+        "cpu.x3d_mode" => vec![(Phase::Idle, b(false, false, true, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -3779,6 +3782,16 @@ mod tests {
         let ph = phases_for("cpu.min_freq", "CPU");
         assert_eq!(ph.len(), 1);
         assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "idle power, frame time and game-loop power");
+    }
+
+    /// Under load the ballast's spinners take the preferred die, so the probes would measure the other one.
+    #[test]
+    fn the_v_cache_preference_is_measured_on_a_quiet_machine_only() {
+        assert_eq!(why_excluded("cpu.x3d_mode"), None);
+        let ph = phases_for("cpu.x3d_mode", "CPU");
+        assert_eq!(ph.len(), 1);
+        assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "power, game loop and cache loop");
+        assert!(why_excluded("sched.itmt").is_some());
     }
 
     /// Device rows with a power and a drive wake-up effect per value of the NVMe sleep limit.

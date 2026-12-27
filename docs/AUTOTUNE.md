@@ -662,6 +662,13 @@ loop, game-loop frame time and power): the two floors `lowest_nonlinear` and
 see an effect and its rule otherwise. A floor that is neither of the two, or differs
 between cores, is not measured. Intel offers one floor only, so there is nothing to compare.
 
+**V-Cache preference.** `cpu.x3d_mode` (X3D chips with the `amd_x3d_vcache` driver) is
+measured on the quiet machine: `cache` against `frequency` in the game loop, the cache loop,
+single-thread speed and idle power. Not in the load phase: its spinners take the preferred
+die, and the probes would measure the other one. Autotune follows the measurement where the
+benchmarks see an effect and its rule otherwise (`cache` for gaming, `frequency` for
+throughput). The benchmarks are stand-ins for a game: compare a real one with A/B verify.
+
 **One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
 CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key
 without a row of its own (like `launch.slice_us`): it writes one value to both CCD rows,

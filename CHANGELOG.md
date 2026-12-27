@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: which die comes first on X3D processors
+- **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
+  where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
+
 ### Plain graphics
 - The painting can be switched to plain: the same pages and controls, drawn without light, gradients, glass or
   animation, with the plain palettes and the older icons. It is off here. `CENTURION_GRAPHICS=plain` turns it on,
