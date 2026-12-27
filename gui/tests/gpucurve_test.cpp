@@ -1190,6 +1190,7 @@ struct DepthApplication : QApplication {
     bool notify(QObject *o, QEvent *e) override {
         if (e->type() != QEvent::Resize) return QApplication::notify(o, e);
         deepest = std::max(deepest, ++depth);
+        CHECK(depth < 200);
         const bool done = QApplication::notify(o, e);
         --depth;
         return done;
@@ -1202,6 +1203,22 @@ static int shrink(DepthApplication &app, QWidget &window, NvidiaTab &tab, Nvidia
     a.tools({});
     a.live()->setChecked(true);
     window.setMinimumSize(620, 420);
+    // Compact rows, a small font and a selected curve, pixel by pixel: with these the three cards under the graph once turned
+    // without end at the width where they just fit beside each other.
+    CHECK(theme::saveCompactDensity(true));
+    QFont small = app.font();
+    small.setPointSize(9);
+    app.setFont(small);
+    theme::load();
+    theme::apply(app);
+    a.curve()->selectAll();
+    app.deepest = 0;
+    for (int step = 0; step <= 600; ++step) {
+        window.resize(step <= 300 ? 1200 - step : 600 + step, 560);
+        tab.resize(window.size());
+        for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+    }
+    CHECK(app.deepest <= 40);
     QList<QSize> sizes;
     for (int i = 0; i <= 60; ++i) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
     for (int i = 60; i >= 0; i -= 2) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
