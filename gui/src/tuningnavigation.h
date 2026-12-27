@@ -79,7 +79,7 @@ inline constexpr Entry entries[] = {
     {"mm.lru_gen_min_ttl", "Memory", "MGLRU min_ttl_ms", ""},
     {"mm.ksm_run", "Memory", "KSM run", ""},
     {"mm.ksm_advisor", "Memory", "KSM scan advisor", "kernel"},
-    {"thp.khp_max_ptes_shared", "Memory", "khugepaged max_ptes_shared", "kernel"},
+    {"thp.khp_max_ptes_shared", "Memory", "khugepaged max_ptes_shared", ""},
     {"thp.use_zero_page", "Memory", "THP huge zero page", ""},
     {"vm.compact_unevictable_allowed", "Memory", "Compact unevictable pages", ""},
     {"vm.dirtytime_expire_seconds", "Memory", "vm.dirtytime_expire_seconds", "kernel"},

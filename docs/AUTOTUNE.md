@@ -929,7 +929,22 @@ worth 7 % of its family, not a thousandfold gain. Not measured under load, where
 between two lengths with where the threads happen to sit, nor on `nohz_full` kernels, which
 refuse the call. What the interrupts of expedited waits cost other programs is not measured.
 
-Both groups are families of their own, and an objective sums over families, so the other rows
+**Collapse probe** (idle phase, only in a session with one of the three khugepaged limits
+`thp.khp_max_ptes_none`, `_shared`, `_swap`, about 0.1 s per run). A heap filled with small pages asks
+for huge pages, khugepaged visits it once, and two things are read: the memory it and its forked child
+hold afterwards (footprint), and the time of a random load over it (throughput). A quarter of the heap
+has a few empty pages, a quarter is almost empty, a quarter shares pages with the child, and a quarter
+has pages in swap, so each limit decides about its own part. What the footprint costs a real program
+depends on how its heap looks; this mix is an assumption. khugepaged is made to look at once by writing
+its live `scan_sleep_millisecs` back: that ends its pause and changes no setting. It visits all
+programs in turn, so other programs' heaps get their huge pages earlier than they would have, by the
+limits of that run. After 1.5 s the run goes on without a result. The lines read fit in the cache, so
+the time is the page walk almost alone; it is read against 100 ns, a load from memory. Not measured:
+khugepaged's pace (`pages_to_scan`, `scan_sleep_ms`, `alloc_sleep_ms`), which shows over minutes, and
+`khugepaged_defrag`, which acts only when no free 2 MB block is left. KSM is not measured either: its
+result repeats, but it only says how fast pages merge that the benchmark itself made equal.
+
+These groups are families of their own, and an objective sums over families, so the other rows
 keep their scale and the benchmark set numbers stay as they are.
 
 **Storage suite** (IO phase, `size` = 256 MiB, 512 with `--thorough`; unlinked
@@ -1283,7 +1298,8 @@ is `{"ok":true}` or `ok` false with `error`. It is refused while a calibration r
 | `kernel.yield_type` | measured only (no rule), Project C kernels only. On such a kernel the profile says so and the scheduler rules (`sched.*`, `kernel.sched_*`) are dropped |
 | `net.tcp_notsent_lowat`, `net.tcp_fastopen`, `net.gro_flush_timeout`, `net.napi_defer_hard_irqs`, `net.busy_poll`, `net.busy_read`, `net.napi_threaded` | manual (Network group: no network benchmark). Per-interface rows cover every physical interface. NAPI threads are ordinary kthreads: the soft-park partition moves them off the game CCD by itself |
 | `thp.use_zero_page`, `vm.compact_unevictable_allowed` | measured in the load phase (generic flip) |
-| `thp.khp_max_ptes_shared`, `mm.ksm_advisor`, `vm.dirtytime_expire_seconds` | manual (`EXCLUDED`, same reasons as their khugepaged / KSM / dirty-expire siblings) |
+| `thp.khp_max_ptes_shared` | measured only (no rule), by the collapse probe |
+| `mm.ksm_advisor`, `vm.dirtytime_expire_seconds` | manual (`EXCLUDED`, same reasons as their KSM / dirty-expire siblings) |
 | `mm.ksm_pages_to_scan`, `mm.ksm_sleep_ms`, `mm.damon_reclaim` | manual (`EXCLUDED`): KSM scan pacing (no effect while KSM is off) and DAMON proactive reclaim (acts on pages idle for minutes). Kernel tuning page |
 | `pm.ec_no_wakeup`, `pm.freeze_filesystems`, `pm.disk_events_poll_ms` | manual (Devices group: no idle-power or suspend benchmark). EC wake-ups in s2idle, file-system freeze before suspend, removable-disk media polling |
 

@@ -190,8 +190,9 @@ pub fn adaptive_probes_enabled() -> bool {
     matches!(std::env::var("CENTURION_ADAPTIVE_PROBES").as_deref(), Ok("1" | "true" | "yes"))
 }
 
-fn smaps_kb(field: &str) -> Option<f64> {
-    std::fs::read_to_string("/proc/self/smaps_rollup").ok()?.lines()
+fn smaps_kb(field: &str) -> Option<f64> { smaps_of("self", field) }
+fn smaps_of(pid: &str, field: &str) -> Option<f64> {
+    std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?.lines()
         .find_map(|l| l.strip_prefix(field)?.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
@@ -213,22 +214,35 @@ fn anon_aligned(len: usize) -> Option<&'static mut [u8]> {
 /// the line inside each page varied): ns per load. The chain defeats prefetch, so every
 /// step pays DRAM latency plus the page walk a TLB miss costs; huge pages shrink the walk.
 fn chase(m: &mut [u8], steps: usize, seed: u64) -> Option<f64> {
-    let pages = m.len() / 4096;
-    if pages < 64 { return None; }
-    let n = pages;
+    let n = m.len() / 4096;
+    if n < 64 { return None; }
+    let line = |p: u32| (p as usize * 7) & 63;
+    let start = link(m, (0..n as u32).collect(), seed, line);
+    Some(walk(m, start, n, steps, line))
+}
+
+/// Links `pages` of `m` into one random cycle, touching nothing else; returns its first page. The next page's
+/// number is in cache line `line(page)` of each page.
+fn link(m: &mut [u8], mut pages: Vec<u32>, seed: u64, line: impl Fn(u32) -> usize) -> u32 {
+    let n = pages.len();
     let mut x = seed | 1;
     let mut rnd = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
-    let mut perm: Vec<u32> = (0..n as u32).collect();
-    for i in (1..n).rev() { let j = (rnd() % i as u64) as usize; perm.swap(i, j); }  // Sattolo: one cycle
-    let slot = |p: u32| p as usize * 4096 + ((p as usize * 7) & 63) * 64;
+    for i in (1..n).rev() { let j = (rnd() % i as u64) as usize; pages.swap(i, j); }  // Sattolo: one cycle
     let words = m.as_mut_ptr() as *mut u64;
-    for i in 0..n { unsafe { *words.add(slot(perm[i]) / 8) = perm[(i + 1) % n] as u64; } }
-    let mut at = perm[0];
-    for _ in 0..n.min(steps / 4) { at = unsafe { std::ptr::read_volatile(words.add(slot(at) / 8)) } as u32; }  // warm-up
+    for i in 0..n { unsafe { *words.add(pages[i] as usize * 512 + line(pages[i]) * 8) = pages[(i + 1) % n] as u64; } }
+    pages[0]
+}
+
+/// Follows a cycle of `n` pages made by `link` for `steps` loads, after a warm-up: ns per load.
+fn walk(m: &[u8], start: u32, n: usize, steps: usize, line: impl Fn(u32) -> usize) -> f64 {
+    let words = m.as_ptr() as *const u64;
+    let next = |p: u32| unsafe { std::ptr::read_volatile(words.add(p as usize * 512 + line(p) * 8)) as u32 };
+    let mut at = start;
+    for _ in 0..n.min(steps / 4) { at = next(at); }  // warm-up
     let t = Instant::now();
-    for _ in 0..steps { at = unsafe { std::ptr::read_volatile(words.add(slot(at) / 8)) } as u32; }
+    for _ in 0..steps { at = next(at); }
     std::hint::black_box(at);
-    Some(t.elapsed().as_nanos() as f64 / steps as f64)
+    t.elapsed().as_nanos() as f64 / steps as f64
 }
 
 /// Faults `m` in, timing each 2 MiB: (p99 µs, total ms).
@@ -310,6 +324,92 @@ pub fn probe_child(exe: &std::path::Path, heap_mib: usize, s: &mut Sample) -> Re
         if let Some(x) = v[k].as_f64() { s.insert(m, x); }
     }
     Ok(())
+}
+
+// ── khugepaged ─────────────────────────────────────────────────────────────
+
+const KHUGEPAGED: &str = "/sys/kernel/mm/transparent_hugepage/khugepaged";
+
+/// Lets khugepaged look at every opted-in heap at once instead of within minutes: writing its pause back unchanged
+/// ends the current pause, so no setting changes and nothing needs restoring after a crash. It goes round the
+/// programs in turn and a new one joins at the end, so only the second completed round has surely seen the caller's
+/// heap. False when that takes longer than `limit` (its place is kept: the next run starts there).
+fn khugepaged_rounds(limit: Duration) -> bool {
+    let rounds = || std::fs::read_to_string(format!("{KHUGEPAGED}/full_scans")).ok()?.trim().parse::<u64>().ok();
+    let pause = format!("{KHUGEPAGED}/scan_sleep_millisecs");
+    let (Some(from), Ok(ms)) = (rounds(), std::fs::read_to_string(&pause)) else { return false };
+    let t0 = Instant::now();
+    while rounds().is_some_and(|n| n < from + 2) {
+        if t0.elapsed() > limit || std::fs::write(&pause, ms.trim()).is_err() { return false; }
+        std::thread::sleep(Duration::from_micros(100));
+    }
+    true
+}
+
+/// Pages of the collapse probe's heap in use: four parts of 12 huge-page ranges. The first two are a full heap with
+/// a few holes (one page in 8 never touched) and an almost empty one (one in 8 touched), the others are full.
+fn collapse_pages() -> Vec<u32> {
+    (0..4 * COLLAPSE_PART as u32 / 4096).filter(|p| match *p as usize * 4096 / COLLAPSE_PART { 0 => p % 8 != 7, 1 => p % 8 == 0, _ => true }).collect()
+}
+const COLLAPSE_PART: usize = 24 * MIB;
+/// The line read in page `p`, unrelated to the page's place in its huge page. With a line that repeats every 64 pages
+/// a huge page puts all of them in 64 sets of the L2 cache, and the misses hide what the shorter page walk saves.
+fn scattered_line(p: u32) -> usize { (p.wrapping_mul(0x9E37_79B9) >> 26) as usize }
+
+/// Runs inside a disposable child (`centurion-calibrate __collapse`): a heap that asks for huge pages after it was
+/// filled with small ones, as khugepaged finds it, and what one visit makes of it - the memory it then holds and the
+/// time of a random load. Each part of the heap is accepted or refused by one limit: empty pages
+/// (`max_ptes_none`, `collapse_pages`), pages still shared with a forked child (192 of 512, `max_ptes_shared`)
+/// and pages in swap (32 of 512, `max_ptes_swap`; none are swapped out on a machine without swap).
+/// Both results are null when khugepaged is off or does not get to the heap in time.
+pub fn collapse_main() -> Value {
+    const RANGE: usize = 2 * MIB;
+    let none = json!({"collapse_mib": null, "collapse_ns": null});
+    let base = smaps_kb("Pss:").unwrap_or(0.0);
+    let Some(h) = anon_aligned(4 * COLLAPSE_PART) else { return json!({"error": "mmap failed"}) };
+    let at = h.as_mut_ptr();
+    let advise = |from: usize, len: usize, how: libc::c_int| unsafe { libc::madvise(at.add(from).cast(), len, how) == 0 };
+    advise(0, 4 * COLLAPSE_PART, libc::MADV_NOHUGEPAGE);
+    let pages = collapse_pages();
+    let n = pages.len();
+    let start = link(h, pages, 0x5EED_0801, scattered_line);
+    // Only the third part is shared with the child: this process is single-threaded, so it may simply fork.
+    advise(0, 2 * COLLAPSE_PART, libc::MADV_DONTFORK);
+    advise(3 * COLLAPSE_PART, COLLAPSE_PART, libc::MADV_DONTFORK);
+    let child = unsafe { libc::fork() };
+    if child == 0 {
+        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL); loop { libc::pause(); } }
+    }
+    if child < 0 { return json!({"error": "fork failed"}); }
+    for r in 0..COLLAPSE_PART / RANGE {
+        // Written again after the fork: this process has its own copy.
+        for i in 192..512 { unsafe { let p = at.add(2 * COLLAPSE_PART + r * RANGE + i * 4096); p.write_volatile(p.read_volatile()); } }
+        advise(3 * COLLAPSE_PART + r * RANGE, 32 * 4096, libc::MADV_PAGEOUT);
+    }
+    let seen = advise(0, 4 * COLLAPSE_PART, libc::MADV_HUGEPAGE) && khugepaged_rounds(Duration::from_millis(1500));
+    // What the child still holds counts too: a copied page exists twice.
+    let held = smaps_kb("Pss:").zip(smaps_of(&child.to_string(), "Pss:")).map(|(a, b)| (a + b - base) / 1024.0);
+    unsafe { libc::kill(child, libc::SIGKILL); libc::waitpid(child, std::ptr::null_mut(), 0); }
+    if !seen { return none; }
+    let mut ns: Vec<f64> = (0..3).map(|_| walk(h, start, n, 100_000, scattered_line)).collect();
+    json!({"collapse_mib": held, "collapse_ns": crate::calib::median(&mut ns)})
+}
+
+/// Runs the collapse probe in a child process and folds it into `s`.
+pub fn collapse_child(exe: &std::path::Path, s: &mut Sample) -> Result<(), String> {
+    let out = std::process::Command::new(exe).arg("__collapse").output().map_err(|e| format!("collapse probe: {e}"))?;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| "collapse probe: bad output".to_string())?;
+    if let Some(e) = v["error"].as_str() { return Err(format!("collapse probe: {e}")); }
+    for (m, k) in [(Metric::CollapseMib, "collapse_mib"), (Metric::CollapseNs, "collapse_ns")] {
+        if let Some(x) = v[k].as_f64() { s.insert(m, x); }
+    }
+    Ok(())
+}
+
+/// Whether khugepaged runs: huge pages are on for all programs or for those that ask.
+pub fn khugepaged_on() -> bool {
+    std::path::Path::new(KHUGEPAGED).exists()
+        && std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").is_ok_and(|s| !s.contains("[never]"))
 }
 
 /// CPU time used by everything that is not this measurement: user-space processes other than
@@ -2088,6 +2188,32 @@ mod tests {
         let mut left = 3;
         assert_eq!(mean_wait(Duration::ZERO, || { left -= 1; left > 0 }), None, "a refused call is no measurement");
         assert_eq!(rcu_wait_ms(Duration::ZERO).is_some(), rcu_wait_supported());
+    }
+
+    /// Every part of the heap must sit on one side of its own limit at stock and on the other at the tested value.
+    #[test]
+    fn collapse_heap_has_a_part_for_every_limit() {
+        let mut empty = vec![512usize; 4 * COLLAPSE_PART / (2 * MIB)];
+        for p in collapse_pages() { empty[p as usize / 512] -= 1; }
+        let k = empty.len() / 4;
+        assert!(empty[..k].iter().all(|n| *n == 64), "accepted at 64 and 511, refused at 0");
+        assert!(empty[k..2 * k].iter().all(|n| *n == 448), "accepted at 511 only");
+        assert!(empty[2 * k..].iter().all(|n| *n == 0), "never refused for empty pages");
+    }
+
+    #[test]
+    fn a_chain_visits_its_pages_once_and_touches_no_other() {
+        let m = anon_aligned(4 * MIB).unwrap();
+        let pages: Vec<u32> = (0..1024).filter(|p| p % 3 == 0).collect();
+        let (n, start) = (pages.len(), link(m, pages.clone(), 7, scattered_line));
+        let (mut at, mut seen) = (start, Vec::new());
+        for _ in 0..n { seen.push(at); at = unsafe { *(m.as_ptr() as *const u64).add(at as usize * 512 + scattered_line(at) * 8) } as u32; }
+        assert_eq!(at, start);
+        seen.sort();
+        assert_eq!(seen, pages);
+        assert!((0..1024usize).filter(|p| p % 3 != 0).all(|p| m[p * 4096..(p + 1) * 4096].iter().all(|b| *b == 0)));
+        assert!(walk(m, start, n, 1000, scattered_line) > 0.0);
+        unmap(m);
     }
 
     #[test]

@@ -82,6 +82,8 @@ const HYP_CACHE_VERSION: u64 = 2;
 pub const FRAME_US: f64 = 16_667.0;
 /// An action answered within this time (ms) feels immediate: what a wait inside one is measured against.
 pub const ACTION_MS: f64 = 100.0;
+/// A load from memory (ns), rounded: what a page walk comes on top of.
+pub const MEMORY_NS: f64 = 100.0;
 
 /// One benchmark metric and its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,6 +129,8 @@ pub enum Metric {
     RcuWaitMs,      // mean wait for an RCU grace period next to one busy thread (latency, lower better)
     FileScanMs,     // cold listing of 8192 files: names and records (throughput, lower better)
     SmallFilesMs,   // 256 new files of 4 to 128 KiB, some fsynced, all on the disk (throughput, lower better)
+    CollapseMib,    // memory a 72 MiB heap and its fork hold after khugepaged's visit (footprint, lower better)
+    CollapseNs,     // dependent random loads over that heap (throughput, lower better)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +164,10 @@ pub fn file_key(key: &str) -> bool { FILE_KEYS.contains(&key) }
 pub const RCU_KEYS: &[&str] = &["kernel.rcu_expedited", "kernel.rcu_normal", "kernel.rcu_first_fqs", "kernel.rcu_next_fqs", "kernel.rcu_wake_from_gp"];
 pub fn rcu_key(key: &str) -> bool { RCU_KEYS.contains(&key) }
 
+/// Which ranges khugepaged may turn into huge pages: only the collapse probe sees them (`Benches::collapse`).
+pub const COLLAPSE_KEYS: &[&str] = &["thp.khp_max_ptes_none", "thp.khp_max_ptes_shared", "thp.khp_max_ptes_swap"];
+pub fn collapse_key(key: &str) -> bool { COLLAPSE_KEYS.contains(&key) }
+
 /// Device power-state rows the DEV phase measures (battery only, whole-machine idle power). Left out
 /// on purpose: PCIe ASPM policy and per-link ASPM (they reach the NVIDIA dGPU's links - a D3cold
 /// wake failure is a hard hang, never something to provoke unattended), radios (a choice of what to
@@ -172,8 +180,9 @@ pub fn dev_key(key: &str) -> bool { DEV_KEYS.contains(&key) }
 
 /// A number that picks from a few states instead of setting a dose: the NVMe limit only decides which sleep
 /// states of the drive are allowed. The distance between two limits says nothing about their effects, and no
-/// effect lies between two measured ones (no trust region, no interpolated or refined values).
-pub fn stepped(key: &str) -> bool { key == "pm.nvme_latency_us" }
+/// effect lies between two measured ones (no trust region, no interpolated or refined values). A khugepaged
+/// limit accepts or refuses a range: between two tested limits the probe's heap has no range that would tell.
+pub fn stepped(key: &str) -> bool { key == "pm.nvme_latency_us" || collapse_key(key) }
 
 /// The phase family a knob belongs to: IO knobs only in IO, device knobs only in DEV, all others in
 /// IDLE/LOAD. Context pseudo-knobs (`ctx.*`) belong everywhere.
@@ -208,22 +217,23 @@ pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
 const MIN_PWR_ROWS: usize = 12;
 
 impl Metric {
-    pub const ALL: [Metric; 41] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
+    pub const ALL: [Metric; 43] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
         Metric::PingPongP99Us, Metric::StallsPerSec, Metric::MemBwGbs, Metric::AllocMs, Metric::WriteMbs, Metric::ReadMbs,
         Metric::ThpPct, Metric::CpuSingle, Metric::CpuMulti, Metric::IdleW, Metric::PkgW, Metric::CpuEff, Metric::ProbeRssMib,
         Metric::TlbRandNs, Metric::TlbHugeNs, Metric::ShmRandNs, Metric::FaultHugeP99Us, Metric::FrameP99Us, Metric::MixedReadP99Us,
         Metric::MmapFaultP99Us, Metric::IopsK, Metric::IoCpuUs, Metric::RaFootprintMib, Metric::FrameMedUs, Metric::GameFrameMs,
         Metric::GameTailMs, Metric::BusyFrameP99Us, Metric::JobsPerSec, Metric::CacheFrameMs, Metric::CacheTailMs, Metric::GameJitterUs,
-        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs, Metric::RcuWaitMs, Metric::FileScanMs, Metric::SmallFilesMs];
+        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs, Metric::RcuWaitMs, Metric::FileScanMs, Metric::SmallFilesMs,
+        Metric::CollapseMib, Metric::CollapseNs];
     pub fn objective(self) -> Objective {
         use Metric::*;
         match self {
             WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | StallsPerSec | FaultHugeP99Us | FrameP99Us
             | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs | RcuWaitMs => Objective::Lat,
             MemBwGbs | AllocMs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | TlbRandNs | TlbHugeNs | ShmRandNs | IopsK
-            | GameFrameMs | JobsPerSec | CacheFrameMs | FileScanMs | SmallFilesMs => Objective::Thr,
+            | GameFrameMs | JobsPerSec | CacheFrameMs | FileScanMs | SmallFilesMs | CollapseNs => Objective::Thr,
             IdleW | PkgW | CpuEff | IoCpuUs | GameW => Objective::Pwr,
-            ProbeRssMib | RaFootprintMib => Objective::Mem,
+            ProbeRssMib | RaFootprintMib | CollapseMib => Objective::Mem,
         }
     }
     /// The scenario a metric stands for inside its objective (see `objective_gain`). Metrics of one
@@ -249,11 +259,13 @@ impl Metric {
             ReadMbs | IopsK => "thr.io_read",
             FileScanMs => "thr.files_read",
             SmallFilesMs => "thr.files_write",
+            CollapseNs => "thr.collapse",
             IdleW => "pwr.idle",
             PkgW | GameW | CpuEff => "pwr.loaded",
             IoCpuUs => "pwr.io",
             ProbeRssMib => "mem.heap",
             RaFootprintMib => "mem.cache",
+            CollapseMib => "mem.collapse",
         }
     }
     /// Smallest relative change that counts as real in the one-at-a-time path. p99 tails
@@ -266,8 +278,9 @@ impl Metric {
     /// Offset inside the log-ratio: keeps counters that can be zero finite, and sets the scale below which a
     /// change does not matter. A drive's wake-up spans 0.1 to 25 ms, but it is one wait now and then: it is
     /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse. A grace period
-    /// is waited for once in an action (a module loads, a container starts), so it is read against `ACTION_MS`.
-    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, _ => 0.0 } }
+    /// is waited for once in an action (a module loads, a container starts), so it is read against `ACTION_MS`. The heap khugepaged visited
+    /// is read from the cache, so its loads show the page walk almost alone; a program that walks also waits for memory.
+    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, Metric::CollapseNs => MEMORY_NS, _ => 0.0 } }
     pub fn higher_better(self) -> bool {
         use Metric::*;
         matches!(self, MemBwGbs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | CpuEff | IopsK | JobsPerSec)
@@ -287,6 +300,7 @@ impl Metric {
             CacheFrameMs => "cache-bound frame time", CacheTailMs => "cache-bound frame tail", GameJitterUs => "game frame pacing",
             GameW => "game-loop power", DevWakeUs => "drive wake-up", BurstJobTailMs => "short-job tail, CPUs taken",
             RcuWaitMs => "RCU wait", FileScanMs => "cold file listing", SmallFilesMs => "small files written",
+            CollapseMib => "heap after khugepaged", CollapseNs => "TLB random (after khugepaged)",
         }
     }
 }
@@ -405,10 +419,10 @@ const IO_GAIN_V3: [f64; 4] = [2.0, 1.5, 1.0, 1.0];
 /// Which benchmark groups a knob can influence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool,
-                     /// The grace-period wait, and the small-file benchmarks: they run only in a session that
-                     /// measures a row of theirs. An objective is the sum over its families (`objective_gain`), so
+                     /// The grace-period wait, the small-file benchmarks and the collapse probe: they run only in a
+                     /// session that measures a row of theirs. An objective is the sum over its families (`objective_gain`), so
                      /// the other rows keep their scale with or without them, and `BENCH_VERSION` stays.
-                     pub rcu: bool, pub files: bool,
+                     pub rcu: bool, pub files: bool, pub collapse: bool,
                      /// The idle run settles (page cache, compaction) as a run with the heap or I/O probes
                      /// does, though it leaves them out: a fast-scan run measures its idle power after the same
                      /// settling as the full runs it is compared with.
@@ -545,9 +559,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
     ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
-    ("thp.khugepaged_defrag", "khugepaged: minutes"), ("thp.khp_max_ptes_none", "khugepaged: minutes"),
-    ("thp.khp_pages_to_scan", "khugepaged: minutes"), ("thp.khp_scan_sleep_ms", "khugepaged: minutes"),
-    ("thp.khp_max_ptes_swap", "khugepaged: minutes"), ("thp.khp_alloc_sleep_ms", "khugepaged: minutes"),
+    ("thp.khugepaged_defrag", "acts only when no free 2 MB block is left: a run cannot bring that about safely"),
+    ("thp.khp_pages_to_scan", "khugepaged's pace: huge pages build up over minutes, longer than a run"),
+    ("thp.khp_scan_sleep_ms", "khugepaged's pace: huge pages build up over minutes, longer than a run"),
+    ("thp.khp_alloc_sleep_ms", "the pause after a failed allocation: a minute, longer than a run"),
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
@@ -589,7 +604,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("btrfs.discard_max_size", "background TRIM pacing: the storage suite never waits for it"),
     ("fs.inotify.max_queued_events", "new inotify instances only"), ("fs.aio_max_nr", "system-wide AIO limit"),
     ("fs.inotify.max_user_instances", "a limit, not a cost"), ("fs.inotify.max_user_watches", "a limit, not a cost"),
-    ("thp.khp_max_ptes_shared", "khugepaged: minutes"), ("mm.ksm_advisor", "no effect without mergeable memory"),
+    ("mm.ksm_advisor", "no effect without mergeable memory"),
     ("vm.numa_stat", "disabling clears NUMA counters"),
     ("vm.min_slab_ratio", "manual NUMA reclaim threshold"),
     ("vm.min_unmapped_ratio", "manual NUMA reclaim threshold"),
@@ -698,6 +713,10 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "pm.ahci_runtime_timeout" => v(&[5000, 15_000, 60_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         // min_power occasionally errors on older drives: never tried unattended.
         "pm.sata_alpm" => Some(["max_performance", "med_power_with_dipm"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // The limits the collapse probe's heap can tell apart; with a multi-size huge page on the kernel honours 0 and 511 only.
+        "thp.khp_max_ptes_none" => v(&[0, 64, 511].into_iter().filter(|x| *x != r).take(2).collect::<Vec<_>>()),
+        "thp.khp_max_ptes_shared" => v(&[if r < 192 { 256 } else { 0 }]),
+        "thp.khp_max_ptes_swap" => v(&[if r < 32 { 64 } else { 0 }]),
         // Stock depends on the tick rate; 0 is a check at once, not a dose.
         "kernel.rcu_first_fqs" | "kernel.rcu_next_fqs" => v(&[r / 2, r.max(1) * 2].into_iter().filter(|x| *x > 0 && *x != r).collect::<Vec<_>>()),
         // The rows with an estimate: the values it speaks about.
@@ -727,6 +746,8 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
     // Idle power is the other side of these rows: more checks and direct wake-ups cost CPU time. Under load the
     // wait flips between two lengths with where the threads happen to sit.
     if rcu_key(key) { return vec![(Phase::Idle, Benches { rcu: true, ..b(false, false, true, false) })]; }
+    // Quiet machine only: under load khugepaged would spend its visits on the ballast.
+    if collapse_key(key) { return vec![(Phase::Idle, Benches { collapse: true, ..b(false, false, false, false) })]; }
     // `io`: the wake-up reads, which only the drive's own limit is worth the time of.
     if dev_key(key) { return vec![(Phase::Dev, b(false, key == "pm.nvme_latency_us", true, false))]; }
     match key {
@@ -3891,6 +3912,23 @@ mod tests {
         assert_eq!(override_values("kernel.rcu_next_fqs", "1", 0).unwrap(), ["2"], "0 is refused by the row");
         assert_eq!(override_values("fs.ext4_inode_readahead", "32", 0).unwrap(), ["128", "8"]);
     }
+    /// The probe's heap has 64 or 448 empty, 192 shared and 32 swapped pages of 512 in a range: every tested value
+    /// decides at least one part differently from the live one.
+    #[test]
+    fn khugepaged_limits_are_measured_by_the_collapse_probe() {
+        for k in COLLAPSE_KEYS {
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert!(stepped(k), "{k}");
+            let ph = phases_for(k, crate::tune::find(k).unwrap().group);
+            assert_eq!((ph.len(), ph[0].0, ph[0].1.collapse), (1, Phase::Idle, true), "{k}");
+        }
+        for k in ["thp.khugepaged_defrag", "thp.khp_pages_to_scan", "thp.khp_scan_sleep_ms", "thp.khp_alloc_sleep_ms", "mm.ksm_run"] { assert!(excluded(k), "{k}"); }
+        let v = |k: &str, live: &str| override_values(k, live, 0).unwrap();
+        assert_eq!(v("thp.khp_max_ptes_none", "511"), ["0", "64"]);
+        assert_eq!(v("thp.khp_max_ptes_none", "0"), ["64", "511"]);
+        assert_eq!((v("thp.khp_max_ptes_shared", "256"), v("thp.khp_max_ptes_shared", "0")), (vec!["0".to_owned()], vec!["256".to_owned()]));
+        assert_eq!((v("thp.khp_max_ptes_swap", "64"), v("thp.khp_max_ptes_swap", "0")), (vec!["0".to_owned()], vec!["64".to_owned()]));
+    }
     const TUNABLES_WITHOUT_THEM: &[&str] = &["vm.dirty", "blk.scheduler", "disk.bdi_max_ratio", "vm.swappiness"];
 
     /// 8 ms less in an action is a small gain, not a thousandfold one; and a session with these benchmarks puts
@@ -3900,9 +3938,12 @@ mod tests {
         let wait = |ms| s(&[(Metric::RcuWaitMs, ms)]);
         let e = metric_effects(&[wait(8.0), wait(8.1), wait(7.9)], &[wait(0.02), wait(0.03)])[&Metric::RcuWaitMs];
         assert!((0.06..0.09).contains(&e), "{e}");
+        let load = |ns| s(&[(Metric::CollapseNs, ns)]);
+        let e = metric_effects(&[load(10.0), load(10.1), load(9.9)], &[load(6.4), load(6.5)])[&Metric::CollapseNs];
+        assert!((0.02..0.05).contains(&e), "a shorter page walk is a few percent of a load from memory: {e}");
         let mut fx: BTreeMap<Metric, f64> = [(Metric::WakeP99Us, 0.1), (Metric::GameTailMs, 0.0), (Metric::ReadMbs, 0.1), (Metric::WriteMbs, 0.0)].into();
         let before = fold(&fx);
-        fx.extend([(Metric::RcuWaitMs, 0.0), (Metric::FileScanMs, 0.0), (Metric::SmallFilesMs, 0.0)]);
+        fx.extend([(Metric::RcuWaitMs, 0.0), (Metric::FileScanMs, 0.0), (Metric::SmallFilesMs, 0.0), (Metric::CollapseNs, 0.0)]);
         let after = fold(&fx);
         for (a, b) in [(before.lat, after.lat), (before.thr, after.thr)] { assert!((a.unwrap() - b.unwrap()).abs() < 1e-12, "{a:?} {b:?}"); }
     }

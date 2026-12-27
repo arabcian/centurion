@@ -3245,7 +3245,7 @@ pub const HOME_KERNEL: &[&str] = &[
     "vm.min_unmapped_ratio",
     "fs.inotify.max_queued_events",
     "fs.aio_max_nr",
-    "thp.khp_alloc_sleep_ms", "thp.khp_max_ptes_shared", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
+    "thp.khp_alloc_sleep_ms", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
     "mm.ksm_pages_to_scan", "mm.ksm_sleep_ms", "mm.damon_reclaim",
     "vm.dirtytime_expire_seconds", "vm.oom_kill_allocating_task", "kernel.numa_promote_rate_limit",
     "fs.inotify.max_user_instances", "fs.inotify.max_user_watches",

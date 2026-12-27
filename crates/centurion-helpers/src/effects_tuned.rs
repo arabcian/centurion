@@ -153,6 +153,8 @@ pub const TUNED: &[Tuned] = &[
       &[mv(Up, "60000", [0, -1, 1, 0, 0, 0]), mv(Down, "1000", [0, 1, -1, 0, 0, 0])]),
     docs(THP, &["thp.khp_max_ptes_swap"], Some("64"),
       &[mv(Down, "0", [0, -1, 0, 1, 0, 1]), mv(Up, "256", [0, 1, 0, -1, 0, -1])]),
+    docs(THP, &["thp.khp_max_ptes_shared"], Some("256"),
+      &[mv(Down, "0", [0, -1, 0, 1, 0, 0])]),
     docs(THP, &["thp.use_zero_page", "thp.shrink_underused"], Some("1"),
       &[mv(Off, "0", [0, 0, 0, -1, 0, 0])]),
     docs(LRU_GEN, &["mm.lru_gen"], Some("7"),

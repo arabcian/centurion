@@ -15,6 +15,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
   again. One taken back is only left out again after 3 new sessions. The page for it comes separately.
 
+### Calibration: when khugepaged makes huge pages
+- **Three more settings are measured:** how many empty, shared or swapped pages the kernel accepts when it turns small pages into a huge one in the
+  background. Each run takes about 0.1 s longer, and only when one of them is being measured. The result weighs memory used against memory speed.
+- **Not measured:** khugepaged's pace, its defragmentation switch, and KSM. The first shows only over minutes, the second only when memory is badly
+  fragmented, and KSM has nothing to merge unless a program such as a virtual machine asks for it.
+- `max_ptes_shared` moved to the Optimize page, because autotune can set it now.
+
 ### Calibration: RCU waits and small files
 - **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
   files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these

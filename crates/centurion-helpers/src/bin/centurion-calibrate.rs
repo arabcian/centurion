@@ -619,6 +619,7 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     if b.cpu_mem { bench::probe_child(&c.exe, 512, &mut s)?; }
     if b.io { bench::io(&c.dir, c.io_size, &mut s)?; }
     if b.rcu { if let Some(w) = bench::rcu_wait_ms(ms(c, 350)) { s.insert(Metric::RcuWaitMs, w); } }
+    if b.collapse { bench::collapse_child(&c.exe, &mut s)?; }
     Ok(s)
 }
 
@@ -736,7 +737,7 @@ fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
         // Two wake-up reads after 2.5 s each, now and then a third wait.
         Phase::Dev => 13.5 + if b.io { 6.0 } else { 0.0 },
         Phase::Idle => 0.3 + if b.io || b.cpu_mem { 0.8 } else { 0.0 } + if b.idle { 2.8 } else { 0.0 } + if b.cpu || b.cpu_mem { 1.1 } else { 0.0 }
-            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 },
+            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 } + if b.collapse { 0.3 } else { 0.0 },
         Phase::Load => 1.9 + if b.cpu { 3.5 } else { 0.0 } + if b.cpu_mem { 1.0 } else { 0.0 } + if b.io { 2.0 } else { 0.0 },
         Phase::Io => 0.6 + 4.0 + if b.files { 0.3 } else { 0.0 },
     };
@@ -878,7 +879,8 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             else if calib::rcu_key(t.key) && !rcu_ok { Some("this kernel refuses the call that waits for a grace period (nohz_full)") }
             else if calib::file_key(t.key) { file_row_blocked(t.key, volume.as_ref(), &tune::files(t), calib::scoped_io_enabled()) }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
-            else if (t.key == "vm.swappiness" || t.key == "vm.page_cluster") && !swap { Some("no swap") }
+            else if ["vm.swappiness", "vm.page_cluster", "thp.khp_max_ptes_swap"].contains(&t.key) && !swap { Some("no swap") }
+            else if calib::collapse_key(t.key) && !bench::khugepaged_on() { Some("huge pages are off: khugepaged does not run") }
             else if (t.key == "kernel.numa_balancing" || t.key == "vm.zone_reclaim_mode") && numa <= 1 { Some("single NUMA node") }
             else { None };
         if let Some(w) = why { skipped.push((t.key.to_owned(), w.to_owned())); continue; }
@@ -2176,7 +2178,7 @@ fn save_with(cal: &Calibration, write: impl FnOnce(&Calibration) -> Result<(), S
 fn union_benches(phase: Phase, its: &[&Item]) -> Benches {
     if phase == Phase::Io { return Benches { io: true, files: its.iter().any(|i| i.benches.files), ..Default::default() }; }
     let mut b = Benches { cpu_mem: true, cpu: true, ..Default::default() };
-    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; }
+    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; b.collapse |= i.benches.collapse; }
     b
 }
 
@@ -2446,7 +2448,7 @@ impl Design<'_> {
         if !refused && self.phase == Phase::Io && rn.io_left() < 1 + usize::from(!cfg.is_empty()) { rn.io_limited = true; return Ok(()); }
         // A value already refused this session is skipped at once: not an attempt that costs run time.
         if !refused { self.tries += 1; }
-        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
+        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, collapse: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t: tt, temp, budget }) => {
@@ -3365,6 +3367,10 @@ fn main() {
     // Disposable children: no machine checks, just measure / hold memory.
     if args.first().map(String::as_str) == Some("__probe") {
         println!("{}", bench::probe_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(512)));
+        return;
+    }
+    if args.first().map(String::as_str) == Some("__collapse") {
+        println!("{}", bench::collapse_main());
         return;
     }
     if args.first().map(String::as_str) == Some("__job") {
@@ -4383,7 +4389,8 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
     let weights = Weights::for_goal(goal);
     let wts = phase_weights(weights, ph);
     let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
-    let bs = Benches { cpu_mem: true, cpu: true, idle: true, rcu: candidates.iter().any(|(c, ..)| measures(c, calib::rcu_key)), ..Default::default() };
+    let bs = Benches { cpu_mem: true, cpu: true, idle: true, rcu: candidates.iter().any(|(c, ..)| measures(c, calib::rcu_key)),
+                       collapse: candidates.iter().any(|(c, ..)| measures(c, calib::collapse_key)), ..Default::default() };
     let mut rn = Runner::new(ctx, rate, ram);
     let none: Cfg = Vec::new();
     let sess = now() + 7;
@@ -4535,7 +4542,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
-    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), ..Default::default() } };
+    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), collapse: measures(&cfg, calib::collapse_key), ..Default::default() } };
     let bs = Benches { files: measures(&cfg, calib::file_key), ..bs };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
@@ -5820,8 +5827,11 @@ mod tests {
     #[test]
     fn the_new_benchmarks_run_only_for_their_rows() {
         let item = |key: &str, group: &str| { let (phase, benches) = calib::phases_for(key, group)[0]; Item { key: key.into(), phase, benches, reference: "0".into(), values: vec!["1".into()], secs: 1.0 } };
+        let khp = item("thp.khp_max_ptes_none", "Memory");
         let (rcu, cpu, file, disk) = (item("kernel.rcu_normal", "Scheduler"), item("cpu.boost", "CPU"), item("fs.ext4_stream_req", "Storage"), item("blk.scheduler", "Storage"));
         assert!(union_benches(Phase::Idle, &[&cpu, &rcu]).rcu && !union_benches(Phase::Idle, &[&cpu]).rcu);
+        assert!(union_benches(Phase::Idle, &[&cpu, &khp]).collapse && !union_benches(Phase::Idle, &[&cpu, &rcu]).collapse);
+        assert!((0.0..1.0).contains(&(est_secs(Phase::Idle, khp.benches, 1.0) - est_secs(Phase::Idle, Benches::default(), 1.0))));
         assert!(union_benches(Phase::Io, &[&disk, &file]).files && !union_benches(Phase::Io, &[&disk]).files);
         let extra = |ph, with: &[&Item], without: &[&Item]| est_secs(ph, union_benches(ph, with), 1.0) - est_secs(ph, union_benches(ph, without), 1.0);
         assert!((0.0..1.0).contains(&extra(Phase::Idle, &[&cpu, &rcu], &[&cpu])));
