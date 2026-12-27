@@ -104,15 +104,15 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `cpu.governor` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp_boost` | evet [Amd] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
-| `cpu.boost` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
+| `cpu.boost` | evet [X3D'de hayır: frekans CCD'si ölçülür] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.min_freq` | evet | idle[cpu+power] | kural + ölçüm |  |
 | `cpu.floor_freq` | hayır | — | yalnız kural | floor, power only |
 | `cpu.governor_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.governor_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.epp_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.epp_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
-| `cpu.boost_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
-| `cpu.boost_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
+| `cpu.boost_ccd0` | evet [Amd, X3D: yalnız frekans CCD'si] | idle[cpu+power] | kural + ölçüm |  |
+| `cpu.boost_ccd1` | evet [Amd, X3D: yalnız frekans CCD'si] | idle[cpu+power] | kural + ölçüm |  |
 | `cpu.max_freq_ccd0` | hayır | — | yalnız kural | frequency cap: a role set by the goal, not a dose |
 | `cpu.max_freq_ccd1` | hayır | — | yalnız kural | frequency cap: a role set by the goal, not a dose |
 | `cpu.hwp_dynamic_boost` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm |  |

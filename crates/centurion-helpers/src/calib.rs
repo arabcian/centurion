@@ -515,7 +515,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.tcc_offset", "thermal limit"), ("cpu.uncore_max_khz", "Intel uncore limit"), ("cpu.uncore_min_khz", "Intel uncore limit"),
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
     ("cpu.epp_ccd0", "CCD role (structural)"), ("cpu.epp_ccd1", "CCD role (structural)"),
-    ("cpu.boost_ccd0", "CCD role (structural)"), ("cpu.boost_ccd1", "CCD role (structural)"),
     ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
     ("cpu.floor_freq", "floor, power only"),
@@ -706,7 +705,8 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
         "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
         // Which die new threads go to first. Under load the ballast's spinners take that die, so the probes
         // would measure the other one (as with sched.itmt).
-        "cpu.x3d_mode" => vec![(Phase::Idle, b(false, false, true, true))],
+        // One die's boost: the spinners fill both dies and hide which of them the probes got.
+        "cpu.x3d_mode" | "cpu.boost_ccd0" | "cpu.boost_ccd1" => vec![(Phase::Idle, b(false, false, true, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -3792,6 +3792,10 @@ mod tests {
         assert_eq!(ph.len(), 1);
         assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "power, game loop and cache loop");
         assert!(why_excluded("sched.itmt").is_some());
+        for k in ["cpu.boost_ccd0", "cpu.boost_ccd1"] {
+            assert_eq!(why_excluded(k), None);
+            assert_eq!(phases_for(k, "CPU"), ph, "one die's boost: the spinners would fill both dies");
+        }
     }
 
     /// Device rows with a power and a drive wake-up effect per value of the NVMe sleep limit.

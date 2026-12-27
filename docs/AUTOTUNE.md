@@ -667,7 +667,15 @@ measured on the quiet machine: `cache` against `frequency` in the game loop, the
 single-thread speed and idle power. Not in the load phase: its spinners take the preferred
 die, and the probes would measure the other one. Autotune follows the measurement where the
 benchmarks see an effect and its rule otherwise (`cache` for gaming, `frequency` for
-throughput). The benchmarks are stand-ins for a game: compare a real one with A/B verify.
+throughput). Gaming always keeps `cache`: a game belongs on the V-Cache die, while the
+benchmark loops may land on either. Compare a real game with A/B verify.
+
+**Boost of the frequency die.** On an X3D chip with a boost file per die (kernel 6.11+) the
+frequency die's boost, `cpu.boost_ccd1` or `cpu.boost_ccd0`, is measured on against off, on
+the quiet machine. The desktop rule turns it off; a measured loss takes that back. Gaming
+and power saving ignore the result. The global `cpu.boost` row is not measured there: it
+writes both dies and would overwrite the other row. The benchmarks put no load on the
+graphics card, so what the saved power gives the GPU in a game is not in the result.
 
 **One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
 CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key

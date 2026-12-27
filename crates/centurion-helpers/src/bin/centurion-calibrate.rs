@@ -736,6 +736,14 @@ fn selects(x: &str, key: &str, group: &str) -> bool {
     }
 }
 
+/// Why a boost row is not measured, by the dies' roles. The global row writes both dies: next to the frequency
+/// die's own row it would overwrite that one on every change and every restore.
+fn boost_blocked(key: &str, cache_ccd: Option<usize>, freq_ccd: Option<usize>) -> Option<&'static str> {
+    let freq = freq_ccd.filter(|_| cache_ccd.is_some() && cache_ccd != freq_ccd);
+    let die = match key { "cpu.boost" => return freq.map(|_| "X3D: the frequency die's boost is measured instead"), "cpu.boost_ccd0" => 0, "cpu.boost_ccd1" => 1, _ => return None };
+    (freq != Some(die)).then_some("CCD role (structural): only the frequency die of an X3D chip is measured")
+}
+
 fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, disk: &Result<String, String>, battery: bool) -> (Vec<Item>, Vec<(String, String)>) {
     let swap = bench::meminfo_kb("SwapTotal:").unwrap_or(0) > 0;
     let zram = std::fs::read_to_string("/proc/swaps").unwrap_or_default().contains("/dev/zram");
@@ -754,6 +762,11 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
     }
     let scx_active = centurion_helpers::scx::active();
+    // The dies' roles, where each die has a boost file of its own (kernel 6.11+).
+    let dies = tune::ccx_groups();
+    let per_die = ["cpu.boost_ccd0", "cpu.boost_ccd1"].iter().all(|k| tune::find(k).is_some_and(|t| !tune::files(t).is_empty()));
+    let role = |r: &str| tune::resolve_ccd(&dies, r).map(|c| c.index).filter(|_| per_die);
+    let (cache_ccd, freq_ccd) = (role("cache"), role("frequency"));
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
             skipped.push((t.key.into(), "sched_ext active: fair-class scheduler knob excluded".into()));
@@ -777,6 +790,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
         if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
+        if let Some(why) = boost_blocked(t.key, cache_ccd, freq_ccd) { skipped.push((t.key.to_owned(), why.into())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
@@ -5649,6 +5663,18 @@ mod tests {
         assert!(why(&left_out(false), "pm.nvme_latency_us").contains("on battery only"));
         assert!(!why(&left_out(true), "pm.nvme_latency_us").contains("manual"));
         for k in ["pm.nvme1_latency_us", "pm.nvme2_latency_us"] { assert!(why(&left_out(true), k).contains("manual"), "{k}"); }
+    }
+
+    /// On an X3D chip the frequency die's boost is measured, and the global row, which writes both dies, is not.
+    #[test]
+    fn only_the_frequency_dies_boost_is_measured() {
+        let measured = |cache, freq| ["cpu.boost", "cpu.boost_ccd0", "cpu.boost_ccd1"].map(|k| boost_blocked(k, cache, freq).is_none());
+        assert_eq!(measured(Some(0), Some(1)), [false, false, true]);
+        assert_eq!(measured(Some(1), Some(0)), [false, true, false]);
+        assert_eq!(measured(None, Some(1)), [true, false, false], "two equal dies: no roles");
+        assert_eq!(measured(Some(0), Some(0)), [true, false, false]);
+        assert_eq!(measured(None, None), [true, false, false], "one die, or no boost file per die");
+        assert!(boost_blocked("cpu.epp_boost", Some(0), Some(1)).is_none());
     }
 
     /// `--only KEY` cannot bring back a setting the calibration must not write.

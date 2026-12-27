@@ -1266,7 +1266,16 @@ impl<'a> Rules<'a> {
     /// rule was skipped - "measured: no effect" overturned the rule, the opposite of what
     /// `SEEN_ALPHA` promises. The rule decides then; the joint pass still takes its value back on
     /// credible contrary evidence.
-    fn measured_rule(&mut self, key: &'static str) -> bool { self.seen(key) && self.calibrated_choice(key) }
+    fn measured_rule(&mut self, key: &'static str) -> bool { !self.goal_role(key) && self.seen(key) && self.calibrated_choice(key) }
+    /// A die's part in this goal on an X3D chip, which no measurement changes: a game runs on the V-Cache die
+    /// only, while the benchmark loops may land on either die; power saving has turbo off on both.
+    fn goal_role(&self, key: &str) -> bool {
+        self.p.x3d() && match key {
+            "cpu.x3d_mode" => self.is(Goal::Gaming),
+            "cpu.boost_ccd0" | "cpu.boost_ccd1" => self.is(Goal::Gaming) || self.is(Goal::PowerSave),
+            _ => false,
+        }
+    }
     /// Value in effect after this rule set: decided, else live.
     fn eff(&self, key: &str) -> Option<String> {
         self.out.iter().find(|d| d.key == key).map(|d| vstr(&d.value)).or_else(|| self.p.cur(key).map(str::to_owned))
@@ -1663,7 +1672,7 @@ fn joint_pass(r: &mut Rules) {
         if !r.p.usable(&key) { continue; }
         // The target context's reference (references are kept per measurement context).
         let Some(reference) = cal.model_ref(&key) else { continue };
-        if tune::find(&key).is_none() || calib::excluded(&key) || covered(&r.out, &key) {
+        if tune::find(&key).is_none() || calib::excluded(&key) || r.goal_role(&key) || covered(&r.out, &key) {
             if let Some(v) = r.context_value(&key) { if v != reference { fixed.push((key.clone(), v)); } }
             continue;
         }
@@ -2292,7 +2301,7 @@ fn signature_pass(r: &mut Rules) {
         if r.scores.contains_key(key) { continue; }
         // Measured by an older version and no longer part of the plan (frequency caps, dynamic EPP):
         // the rule's value stands, the old rows only serve the model as context.
-        if calib::excluded(key) { continue; }
+        if calib::excluded(key) || r.goal_role(key) { continue; }
         if covered(&r.out, key) { continue; }
         let before: Vec<Decision> = r.out.iter().filter(|d| d.key == key).cloned().collect();
         if !before.is_empty() && r.jkeys.contains(key) { continue; }
@@ -2460,7 +2469,8 @@ fn cpu_rules(r: &mut Rules) {
             let k = |i: usize, a: &'static str, b: &'static str| if i == 0 { a } else { b };
             r.set(k(c, "cpu.boost_ccd0", "cpu.boost_ccd1"), "1", format!("CCD{c} (V-Cache) keeps boost: interactive bursts stay snappy."));
             r.set(k(c, "cpu.max_freq_ccd0", "cpu.max_freq_ccd1"), 4_400_000, format!("CCD{c} capped at 4.4 GHz: the 3D V-Cache carries desktop responsiveness; the top bins only add heat and fan noise."));
-            r.set(k(f, "cpu.boost_ccd0", "cpu.boost_ccd1"), "0", format!("CCD{f} (frequency die) without boost: background work at base clock, less heat and power."));
+            let fb = k(f, "cpu.boost_ccd0", "cpu.boost_ccd1");
+            if !r.measured_rule(fb) { r.set(fb, "0", format!("CCD{f} (frequency die) without boost: background work at base clock, less heat and power.")); }
         }
         if p.x3d_driver && !r.measured_rule("cpu.x3d_mode") { r.set("cpu.x3d_mode", "cache", "New threads prefer the boosted V-Cache die."); }
     }
@@ -4884,8 +4894,26 @@ mod tests {
         let cache = gaining_signature(&[("cpu.x3d_mode", "frequency", "cache")], 0.15);
         assert_eq!(mode(&cache, Goal::Throughput), Some(json!("cache")));
         let clock = gaining_signature(&[("cpu.x3d_mode", "cache", "frequency")], 0.15);
-        assert_eq!(mode(&clock, Goal::Gaming), Some(json!("frequency")));
+        assert_eq!(mode(&clock, Goal::Gaming), Some(json!("cache")), "a game stays on the V-Cache die whatever the benchmarks say");
         assert_eq!(mode(&clock, Goal::Desktop), Some(json!("frequency")));
+    }
+
+    /// The desktop rule turns the frequency die's boost off; a measured loss takes that back. A game never
+    /// runs on that die, and power saving has all turbo off: the benchmarks decide neither.
+    #[test]
+    fn the_frequency_dies_boost_follows_the_measurement_except_where_it_is_a_role() {
+        let boost = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "cpu.boost_ccd1").cloned();
+        for gain in [0.0, 0.15] {
+            let p = gaining_signature(&[("cpu.boost_ccd1", "1", "0")], gain);
+            assert_eq!(boost(&p, Goal::Desktop).as_ref().map(vstr).as_deref(), Some("0"));
+        }
+        let harm = gaining_signature(&[("cpu.boost_ccd1", "1", "0")], -0.15);
+        assert!(boost(&harm, Goal::Desktop).is_none_or(|v| vstr(&v) == "1"), "measured loss");
+        for (from, to) in [("1", "0"), ("0", "1")] {
+            let p = gaining_signature(&[("cpu.boost_ccd1", from, to)], 0.15);
+            assert_eq!(boost(&p, Goal::Gaming), None);
+            assert_eq!(boost(&p, Goal::PowerSave), None);
+        }
     }
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured
