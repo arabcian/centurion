@@ -123,3 +123,23 @@ pub fn arithmetic_features(instance:&Instance,gpu:&Gpu)->serde_json::Value {
         "f64":f64_supported,"cooperative_matrix":matrix.cooperative_matrix==vk::TRUE,
         "specialized_kernels_enabled":false})
 }
+
+/// Tests use only a software Vulkan device, and may run in a sandbox with no usable ICD.
+/// CI explicitly requires it; after successful discovery all shader assertions remain strict.
+#[cfg(test)]
+pub fn test_cpu_device() -> Option<(Entry, Instance, Gpu)> {
+    let result = open().and_then(|(entry, instance)| {
+        let gpu = list(&instance)?.into_iter().find(|g| g.kind == "cpu")
+            .ok_or_else(|| "no CPU Vulkan device (install Mesa lavapipe)".to_owned())?;
+        Ok((entry, instance, gpu))
+    });
+    match result {
+        Ok(device) => Some(device),
+        Err(err) => {
+            assert!(std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_none(),
+                "CPU Vulkan required: {err}");
+            eprintln!("skipped: {err}");
+            None
+        }
+    }
+}
