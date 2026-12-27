@@ -653,7 +653,7 @@ fn joint_thresholds() {
             for seed in [mach * 10 + 1, mach * 10 + 2] {
                 let (_, ps, fits) = calibrate(&sc, seed).unwrap();
                 for g in Goal::ALL {
-                    for (i, at) in [(MARGIN, 0.10), (JOINT_MARGIN, JOINT_MODESTY)].into_iter().enumerate() {
+                    for (i, at) in [(0.03, 0.10), (JOINT_MARGIN, JOINT_MODESTY)].into_iter().enumerate() {
                         let c = decide_at(&sc, &ps, &fits, g, &Vec::new(), 0.0, &mut Rng::new(seed), 0.0, at);
                         n[i] += c.len();
                         harm[i] += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
@@ -763,10 +763,10 @@ fn local_screening_errors() {
                 let f = sc.factors.iter().find(|f| f.key == a[i].0).unwrap();
                 match f.values.iter().find(|v| **v != a[i].1) { Some(v) => a[i].1 = v.clone(), None => { a.remove(i); } }
                 asked += 1;
-                if !m.local_sensitivity_negligible(&a, &b, MARGIN) { continue; }
+                if !m.local_sensitivity_negligible(&a, &b, SEARCH_AT.0) { continue; }
                 alike += 1;
                 let (x, y) = (sc.visible(&a), sc.visible(&b));
-                wrong += usize::from((0..4).any(|o| (x[o] - y[o]).abs() >= MARGIN));
+                wrong += usize::from((0..4).any(|o| (x[o] - y[o]).abs() >= SEARCH_AT.0));
             }
         }
         eprintln!("LOCAL {mach}: {asked} pairs, {alike} called alike, {wrong} of them wrongly");

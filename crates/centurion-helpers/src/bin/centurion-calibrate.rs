@@ -75,7 +75,9 @@
 //! Optimizations → Restore originals first.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
-use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, MARGIN};
+use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY};
+#[cfg(test)]
+use centurion_helpers::autotune::MARGIN;
 use centurion_helpers::field::t_crit;
 use centurion_helpers::bench;
 use centurion_helpers::calib::{self, Benches, Calibration, Metric, Objective, Phase, Row, Sample};
@@ -1879,11 +1881,11 @@ struct Choice<'a> { cost: &'a dyn Fn(&Cfg) -> f64, heat: bool, local_sensitivity
 struct Pick { worth: model::Worth, exact: bool }
 const BATCH_BY: Pick = Pick { worth: model::Worth::Calls, exact: false };
 /// The search weighs a change harder than the joint pass that decides (autotune's JOINT_MARGIN and
-/// JOINT_MODESTY, 0.02 and 0.05). Aligning the two was simulated at equal budgets (`search_thresholds`,
+/// JOINT_MODESTY; 0.02 and 0.05 when this was simulated). Aligning the two was simulated at equal budgets (`search_thresholds`,
 /// A-2) and not adopted: three changes out of pure noise on one machine where this search made none, and
 /// less true gain wherever the effects were small, though more on some machines with large ones. The local
 /// screening (`local_sensitivity_negligible`) uses the same margin.
-const SEARCH_AT: (f64, f64) = (MARGIN, 0.10);
+const SEARCH_AT: (f64, f64) = (0.03, 0.10);
 
 #[derive(Default)]
 struct LocalScreen { checks: usize, screened: usize }

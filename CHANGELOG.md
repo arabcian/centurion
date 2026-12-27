@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Autotune acts on smaller gains
+- **A change has to win by 0.016 instead of 0.03** (estimates) **or 0.02** (measured settings). Expect a few more changes than before. In simulation this gave
+  2.4 % more real gain, and 2 of 198 changes were wrong ones. How the calibration chooses its runs stays as it was.
+
 ### Calibration: settings without an effect are left out
 - **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per
   value and an interval inside the margin for every goal; too little data is not "no effect". Autotune's rules and the stored measurements stay.

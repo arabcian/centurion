@@ -59,8 +59,8 @@ fn gui_fallback_weights_match_code() {
 #[test]
 fn constants_match_doc() {
     let doc = flat(DOC);
-    assert!(doc.contains(&format!("beats the reference by {MARGIN:.2}")), "MARGIN {MARGIN} not in AUTOTUNE.md");
-    assert!(doc.contains(&format!("margin ({JOINT_MARGIN:.2})")), "JOINT_MARGIN {JOINT_MARGIN} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("beats the reference by {MARGIN:.3}")), "MARGIN {MARGIN} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("margin ({JOINT_MARGIN:.3})")), "JOINT_MARGIN {JOINT_MARGIN} not in AUTOTUNE.md");
     assert!(doc.contains(&format!("({JOINT_MODESTY:.2} × deviation)")), "JOINT_MODESTY {JOINT_MODESTY} not in AUTOTUNE.md");
     let alpha = src_const(AUTOTUNE_RS, "SEEN_ALPHA");
     assert!(doc.contains(&format!("α = {alpha:.2}")), "SEEN_ALPHA {alpha} not in AUTOTUNE.md");

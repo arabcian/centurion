@@ -106,7 +106,7 @@ int winnerUnder(const QJsonArray &trace, const QJsonObject &weights) {
         if (!u) return -1;
         // An alternative has to beat the reference by the helper's margin (autotune.rs MARGIN).
         if (i == 0) reference = *u;
-        else if (*u - reference < 0.03 - 1e-9) continue;
+        else if (*u - reference < 0.016 - 1e-9) continue;
         if (best < 0 || *u > bestU) { best = i; bestU = *u; }
     }
     return best;

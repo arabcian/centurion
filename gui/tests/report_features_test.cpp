@@ -146,10 +146,11 @@ int main(int argc, char **argv) {
     CHECK(autotunereport::decidingObjective(trace, gaming, gaming).isEmpty());
     CHECK(autotunereport::winnerUnder(arr(R"([{"value":1,"u":0}])"), gaming) == -1);  // old traces: no what-if
 
-    // An alternative that does not clear the margin does not win.
+    // The helper's margin is 0.016: below it keep the reference, at or above it take the gain.
     const auto close = arr(R"j([{"value":0,"fx":{"latency":0},"modesty":0},{"value":1,"fx":{"latency":0.02},"modesty":0}])j");
-    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1})")) == 0);
-    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1.5})")) == 1);
+    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.75})")) == 0);  // 0.015
+    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.8})")) == 1);   // 0.016
+    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1})")) == 1);     // 0.020
 
     // ── ABBA coverage ──
     const auto cov = abcoverage::of(obj(R"({"rounds":3,"planned_rounds":4,"skipped":["vm.swappiness"],"ended_early":"thermal",

@@ -42,11 +42,12 @@ const GIB: u64 = 1 << 30;
 /// Cost per unit of deviation from the reference ("be modest").
 const MODESTY: f64 = 0.10;
 /// A candidate must beat the reference by this much to be written.
-pub const MARGIN: f64 = 0.03;
+pub const MARGIN: f64 = 0.016;
 /// MARGIN and MODESTY of the joint pass, which weighs measured values instead of estimates. With the
 /// two above, a measured knob needed a gain of about 6 % and many small ones were lost one by one.
-/// Chosen on calsim (`joint_thresholds`); lower values start to pick changes out of pure noise.
-pub const JOINT_MARGIN: f64 = 0.02;
+/// Chosen on calsim (`joint_thresholds`). 0.016 against 0.02 on its four machines: 198 changes instead of
+/// 183, 2.4 % more true gain, 2 of the changes harmful instead of none, none where nothing had an effect.
+pub const JOINT_MARGIN: f64 = 0.016;
 pub const JOINT_MODESTY: f64 = 0.05;
 /// Stability cost (x the stability weight) of a configuration holding a soft-unsafe combination: the
 /// calibration's memory brake stopped its load twice under it (`calib::Calibration::note_brake`). Half the
