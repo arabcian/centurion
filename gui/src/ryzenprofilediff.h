@@ -1,6 +1,8 @@
 #pragma once
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
+#include <QPair>
 #include <optional>
 
 namespace ryzenprofilediff {
@@ -27,5 +29,24 @@ inline std::optional<QJsonObject> normalize(const QJsonObject &profile) {
         slotMap[key]=c;
     }
     auto out=profile;if(profile.contains("cores"))out["cores"]=slotMap;return out;
+}
+enum class Match { No, Yes, NoOffsets };
+
+/// Does the processor run with the offsets of this profile? `live`: {CCD, slot} -> offset for every slot that answered.
+/// As applying it would leave them: per-core offsets win over the all-core one, and a slot the profile leaves out is 0.
+/// A slot that did not answer (parked CCD) is not compared.
+inline Match compare(const QJsonObject &profile, const QMap<QPair<int, int>, int> &live) {
+    QMap<QPair<int, int>, int> wanted;
+    for (const auto &v : profile.value("cores").toArray()) {
+        const auto c = v.toObject();
+        if (c.value("ccx").toInt() != 0 || c.value("disabled").toBool() || !c.value("coper").isDouble()) continue;
+        wanted.insert({c.value("ccd").toInt(-1), c.contains("slot") ? c.value("slot").toInt(-1) : c.value("core").toInt(-1)}, c.value("coper").toInt());
+    }
+    const bool perCore = !wanted.isEmpty();
+    if (!perCore && !profile.value("coall").isDouble()) return Match::NoOffsets;
+    if (live.isEmpty()) return Match::No;
+    for (auto it = live.cbegin(); it != live.cend(); ++it)
+        if (it.value() != (perCore ? wanted.value(it.key(), 0) : profile.value("coall").toInt())) return Match::No;
+    return Match::Yes;
 }
 } // namespace ryzenprofilediff
