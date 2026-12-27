@@ -388,6 +388,7 @@ QWidget *CalibrationDialog::optionsCard() {
     remark(tr("Steadier temperatures, but loud. Not needed for a good result."));
 
     title(tr("Accuracy"));
+    remark(tr("Measured win threshold: %1 (change in Weights and thresholds).").arg(setup_.measuredMargin, 0, 'f', 3));
     depth_ = choice({{tr("Automatic, by the time given"), "auto"}, {tr("Broad: single settings"), "lean"}, {tr("Deep: settings and pairs"), "deep"},
                      {tr("Deepest: larger combinations"), "max"}});
     line(tr("Depth"), depth_, tr("How far settings are changed together to find out how they act on each other. Automatic grows with the time and with what is already known."));
@@ -488,7 +489,9 @@ QJsonObject CalibrationDialog::request() const {
                     {QStringLiteral("sessions"), sessions_->value()}, {QStringLiteral("budget"), minutes_->value()}};
     if (atBoot()) req.insert(QStringLiteral("cancel"), cancelScheduled_);
     if (const QString scene = scene_->currentData().toString(); !scene.isEmpty()) req.insert(QStringLiteral("scene"), scene);
-    if (const QJsonObject o = toJson(options()); !o.isEmpty()) req.insert(QStringLiteral("options"), o);
+    QJsonObject o = toJson(options());
+    if (setup_.measuredMargin != decisionmargins::DEFAULT) o["measured_margin"] = setup_.measuredMargin;
+    if (!o.isEmpty()) req.insert(QStringLiteral("options"), o);
     if (own_ && own_->isChecked() && !atBoot())
         req.insert(QStringLiteral("own"), QJsonObject{{QStringLiteral("goal"), setup_.goal}, {QStringLiteral("weights"), setup_.ownWeights}});
     return req;
@@ -591,5 +594,6 @@ void CalibrationDialog::load(bool need) {
     QTimer::singleShot(120000, p, [p] { p->kill(); });
     QStringList args{QStringLiteral("--list"), QStringLiteral("--json")};
     if (need) args << QStringLiteral("--need");
+    args += decisionmargins::calibrationArgs(setup_.measuredMargin);
     p->start(setup_.program, args);
 }

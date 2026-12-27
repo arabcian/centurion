@@ -48,6 +48,41 @@ pub const MARGIN: f64 = 0.016;
 /// Chosen on calsim (`joint_thresholds`). 0.016 against 0.02 on its four machines: 198 changes instead of
 /// 183, 2.4 % more true gain, 2 of the changes harmful instead of none, none where nothing had an effect.
 pub const JOINT_MARGIN: f64 = 0.016;
+/// Bounds shared by the request, CLI, calibration options and GUI. A positive
+/// floor avoids treating a tie as a win; the upper bound is a conservative opt-out.
+pub const MIN_MARGIN: f64 = 0.001;
+pub const MAX_MARGIN: f64 = 0.200;
+
+pub fn valid_margin(n: f64) -> bool { n.is_finite() && (MIN_MARGIN..=MAX_MARGIN).contains(&n) }
+
+/// Request-local decision thresholds. They are intentionally not part of the
+/// model fit or calibration acquisition settings (SEARCH_AT).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DecisionMargins { estimate: f64, measured: f64 }
+
+impl Default for DecisionMargins {
+    fn default() -> Self { Self { estimate: MARGIN, measured: JOINT_MARGIN } }
+}
+
+impl DecisionMargins {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        if v.is_null() { return Ok(Self::default()); }
+        let o = v.as_object().ok_or("margins must be an object")?;
+        let mut m = Self::default();
+        for (key, value) in o {
+            let n = value.as_f64().filter(|x| valid_margin(*x))
+                .ok_or_else(|| format!("invalid {key} margin: expected a number from {MIN_MARGIN} to {MAX_MARGIN}"))?;
+            match key.as_str() {
+                "estimate" => m.estimate = n,
+                "measured" => m.measured = n,
+                _ => return Err(format!("unknown decision margin {key}")),
+            }
+        }
+        Ok(m)
+    }
+    pub fn to_json(self) -> Value { json!({"estimate": self.estimate, "measured": self.measured}) }
+    fn for_measurement(self, measured: bool) -> f64 { if measured { self.measured } else { self.estimate } }
+}
 pub const JOINT_MODESTY: f64 = 0.05;
 /// Stability cost (x the stability weight) of a configuration holding a soft-unsafe combination: the
 /// calibration's memory brake stopped its load twice under it (`calib::Calibration::note_brake`). Half the
@@ -281,6 +316,9 @@ impl Fx {
     /// Per-objective effects for the report's score trace (GUI: trade-off row and weight what-if).
     fn to_json(self) -> Value {
         json!({"latency": round2(self.lat), "throughput": round2(self.thr), "power": round2(self.pwr), "footprint": round2(self.mem), "stability": round2(self.risk)})
+    }
+    fn score_json(self) -> Value {
+        json!({"latency": self.lat, "throughput": self.thr, "power": self.pwr, "footprint": self.mem, "stability": self.risk})
     }
     fn u(&self, w: &Weights) -> f64 {
         w.latency * self.lat + w.throughput * self.thr + w.power * self.pwr + w.footprint * self.mem + w.stability * self.risk
@@ -633,6 +671,7 @@ pub fn guard_verdict(base: &Pressure, window: &[Pressure]) -> Option<String> {
 
 #[derive(Clone, Debug)]
 pub struct Profile {
+    pub margins: DecisionMargins,
     pub vendor: tune::Vendor,
     pub model: String,
     pub logical: usize,
@@ -798,6 +837,7 @@ impl Profile {
         }
         let mglru_ttl_step_ms = if current.contains_key(tune::MGLRU_MIN_TTL) { tune::mglru_ttl_step_ms() } else { 1000 };
         Profile {
+            margins: DecisionMargins::default(),
             vendor: tune::cpu_vendor(),
             model: crate::cpuinfo_head().lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == "model name").map(|(_, v)| v.trim().to_owned()))
                 .unwrap_or_default(),
@@ -1128,19 +1168,28 @@ impl<'a> Rules<'a> {
     /// Evidence behind a measurement for this goal: its weakest weighted objective's.
     fn evidence(&self, m: &calib::Measured) -> f64 { m.evidence([self.w.latency, self.w.throughput, self.w.power, self.w.footprint]) }
     fn u(&self, c: &Cand) -> f64 { c.fx.u(&self.w) - MODESTY * c.dev }
+    /// Which kind of evidence a scored candidate uses. Grouped settings have
+    /// a different score key from the calibration model's key.
+    fn measured_score(&self, key: &str) -> bool {
+        let key = if key == "vm.dirty_bytes" { "vm.dirty" } else { key };
+        self.p.calibration.as_ref().is_some_and(|c| c.has_key(key)) && self.seen(key)
+            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0))
+    }
+    fn pick_margin(&self, key: &str) -> f64 { self.p.margins.for_measurement(self.measured_score(key)) }
     /// Index of the winning alternative, None = the reference stays.
     fn pick(&mut self, key: &str, reference: &Cand, alts: &[Cand]) -> Option<usize> {
         let base = self.u(reference);
+        let margin = self.pick_margin(key);
         let mut trace = vec![json!({"value": if reference.value.is_null() { json!("(leave)") } else { reference.value.clone() }, "u": round2(base),
-                                    "fx": reference.fx.to_json(), "modesty": round2(MODESTY * reference.dev)})];
+                                    "fx": reference.fx.to_json(), "modesty": round2(MODESTY * reference.dev), "score_fx": reference.fx.score_json(), "score_modesty": MODESTY * reference.dev, "margin": margin})];
         let mut best: Option<(f64, usize)> = None;
         for (i, c) in alts.iter().enumerate() {
             let u = self.u(c);
-            trace.push(json!({"value": c.value, "u": round2(u), "fx": c.fx.to_json(), "modesty": round2(MODESTY * c.dev)}));
+            trace.push(json!({"value": c.value, "u": round2(u), "fx": c.fx.to_json(), "modesty": round2(MODESTY * c.dev), "score_fx": c.fx.score_json(), "score_modesty": MODESTY * c.dev}));
             if best.map_or(true, |(b, _)| u > b) { best = Some((u, i)); }
         }
         self.scores.insert(key.to_owned(), Value::Array(trace));
-        best.filter(|(u, _)| u - base >= MARGIN).map(|(_, i)| i)
+        best.filter(|(u, _)| u - base >= margin).map(|(_, i)| i)
     }
     /// Scored knob: writes the winner, or the reference if it is a real value.
     /// Returns the value in effect afterwards (live value when left alone).
@@ -1195,8 +1244,7 @@ impl<'a> Rules<'a> {
     }
 
     fn choose_raw(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
-        let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key)
-            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0));
+        let measured = self.measured_score(key);
         let prev = std::mem::replace(&mut self.src, if self.p.learned_risk(key).is_none() { "retired" } else if measured { "measured" }
             else if key == "vm.watermark_scale_factor" && self.p.evidence.reclaim_strength() > 0.0 { "evidence" } else { "estimate" });
         let r = self.choose_pick(key, reference, alts);
@@ -1214,7 +1262,8 @@ impl<'a> Rules<'a> {
             }
             None if !reference.value.is_null() => {
                 let v = reference.value.clone();
-                self.set_live(key, v.clone(), format!("{} No candidate beats it by {MARGIN} for these weights.", reference.why));
+                let margin = self.pick_margin(key);
+                self.set_live(key, v.clone(), format!("{} No candidate beats it by {margin} for these weights.", reference.why));
                 Some(vstr(&v))
             }
             None => self.p.cur(key).map(str::to_owned),
@@ -1664,6 +1713,7 @@ fn revert_unsafe(prob: &model::Problem, sel: &mut [usize], start: &[usize]) -> u
 /// outcome is never worse than them under the model); THP and the dirty window, which are
 /// not single knobs, and per-CCD role variants stay as fixed context.
 fn joint_pass(r: &mut Rules) {
+    let margin = r.p.margins.measured;
     let Some(cal) = r.p.calibration.as_ref() else { return };
     // Later decisions still report observability after this pass takes the model.
     for key in &r.jkeys { r.seen(key); }
@@ -1732,17 +1782,17 @@ fn joint_pass(r: &mut Rules) {
         let learned = r.w.stability * r.p.learned_risk(&keys[i]).unwrap_or(0.0);
         let zero = [(keys[i].clone(), c[0].0.clone())];
         let sd = joint.eval_diff(&[(keys[i].clone(), c[start[i]].0.clone())], &zero).1.max(0.0).sqrt();
-        c[start[i]].1 = learned + JOINT_MARGIN + (KEEP_Z + model::RISK_Z) * sd;
+        c[start[i]].1 = learned + margin + (KEEP_Z + model::RISK_Z) * sd;
     }
     // Stability between runs: a change in effect now (the applied preset's) keeps a head start
     // (INCUMBENT). Not for another scene's preset: the live value belongs to the current scene.
     if r.p.target_profile.is_none() {
         for (i, c) in cands.iter_mut().enumerate() {
             if ruled[i] { continue; }
-            if let Some(live) = r.p.cur(&keys[i]) { model::favour_incumbent(c, live, INCUMBENT); }
+            if let Some(live) = r.p.cur(&keys[i]) { model::favour_incumbent(c, live, margin); }
         }
     }
-    let mut prob = model::Problem::new(&joint, keys.clone(), cands.clone(), fixed, model::RISK_Z, JOINT_MARGIN, cal.unsafe_sets.clone());
+    let mut prob = model::Problem::new(&joint, keys.clone(), cands.clone(), fixed, model::RISK_Z, margin, cal.unsafe_sets.clone());
     prob.anchor(anchored);
     // Soft-unsafe combinations (the calibration's memory brake fired twice under them): allowed, at a
     // stability cost.
@@ -1752,7 +1802,7 @@ fn joint_pass(r: &mut Rules) {
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
     let found = sel.clone();
-    let mut dropped = prob.prune(&mut sel, model::RISK_Z, JOINT_MARGIN);
+    let mut dropped = prob.prune(&mut sel, model::RISK_Z, margin);
     let pruned = sel.clone();
     let reverted = revert_unsafe(&prob, &mut sel, &start);
     // Historical checks use phase utilities, not the joint preset's marginal
@@ -1769,13 +1819,13 @@ fn joint_pass(r: &mut Rules) {
     let round3 = |x: f64| (x * 1000.0).round() / 1000.0;
     let picks = |s: &[usize]| -> Map<String, Value> { (0..keys.len()).filter(|&i| s[i] > 0).map(|i| (keys[i].clone(), json!(cands[i][s[i]].0))).collect() };
     let step = |stage: &str, from: &[usize], (i, m, sd): &(usize, f64, f64), z: f64| json!({"stage": stage, "key": keys[*i], "value": cands[*i][from[*i]].0,
-        "gain": round3(*m), "sd": round3(*sd), "z": round3(z), "lower": round3(m - z * sd), "margin": JOINT_MARGIN, "rule": ruled[*i]});
+        "gain": round3(*m), "sd": round3(*sd), "z": round3(z), "lower": round3(m - z * sd), "margin": margin, "rule": ruled[*i]});
     let mut steps: Vec<Value> = dropped.iter().map(|d| step("margin", &found, d, model::RISK_Z)).collect();
     steps.extend((0..keys.len()).filter(|&i| sel[i] != pruned[i]).map(|i| json!({"stage": "unsafe", "key": keys[i], "value": cands[i][pruned[i]].0, "back_to": cands[i][sel[i]].0})));
     let before_guard = sel.clone();
     let mut optimism_dropped = BTreeSet::new();
     if extra.iter().any(|&z| z > 0.0) {
-        let corrected = prob.prune_optimism(&mut sel, JOINT_MARGIN, |i, _| {
+        let corrected = prob.prune_optimism(&mut sel, margin, |i, _| {
             // Even an alternative selected on a rule-governed key must not
             // make this extra guard undo the independently justified choice.
             if ruled[i] { 0.0 } else { extra[i] }
@@ -1788,7 +1838,7 @@ fn joint_pass(r: &mut Rules) {
         dropped.extend(corrected);
     }
     if reverted > 0 { r.notes.push(format!("Joint model: {reverted} change(s) went back to the per-knob choice: with the settings held fixed they formed a combination found unsafe.")); }
-    r.search = json!({"searched": keys.len(), "margin": JOINT_MARGIN, "risk_z": model::RISK_Z, "modesty": JOINT_MODESTY, "incumbent": INCUMBENT,
+    r.search = json!({"searched": keys.len(), "margin": margin, "risk_z": model::RISK_Z, "modesty": JOINT_MODESTY, "incumbent": margin,
                       "start": picks(&start), "found": picks(&found), "eliminated": steps, "final": picks(&sel)});
     let cfg0 = prob.cfg(&start);
     let marg = prob.marginals(&sel);
@@ -2964,9 +3014,10 @@ fn progress_event(run: &Value, sequence: u32, phase: &str) -> Option<Value> {
 /// Without overrides the goal's weights lean towards the machine's recorded history
 /// (`Weights::adapted`); a weight the caller sets is used as given.
 /// `opts`: {"profile": power profile the preset is for (a scene's), "explore": false to skip the
-/// alternatives and sensitivity}.
+/// alternatives and sensitivity, "margins": {"estimate": N, "measured": N}}.
 pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let total_started = std::time::Instant::now();
+    let margins = match DecisionMargins::parse(&opts["margins"]) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
     let mode = match explore_mode(opts) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
     let report_progress = opts["progress"] == true;
     if report_progress {
@@ -2974,6 +3025,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         else { eprintln!("CENTURION_STAGE inputs"); }
     }
     let mut p = Profile::gather();
+    p.margins = margins;
     p.load_field_risk();
     p.target_profile = opts["profile"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(str::to_owned);
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
@@ -3145,7 +3197,7 @@ fn application_advice(decisions: &[Value], against: &str) -> Value {
 /// calibration rows) and what it decided.
 fn history_entry(goal: Goal, p: &Profile, w: Weights, out: &Value) -> Value {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    json!({"t": t, "goal": goal.key(), "weights": w.to_json(), "weights_used": out["weights_used"], "context": target_context(goal, p),
+    json!({"t": t, "goal": goal.key(), "weights": w.to_json(), "weights_used": out["weights_used"], "margins": p.margins.to_json(), "context": target_context(goal, p),
            "rows": p.calibration.as_ref().map_or(0, |c| c.rows.len()),
            "newest": p.calibration.as_ref().and_then(|c| c.rows.iter().map(|r| r.t).max()).unwrap_or(0), "values": out["preset"]["values"]})
 }
@@ -3158,6 +3210,7 @@ fn diff_vs_last(prev: &Value, cur: &Value) -> Vec<Value> {
     // old ones): the newest run's time tells. Entries written before `newest` existed say nothing.
     if prev["rows"] != cur["rows"] || (prev["newest"].is_number() && prev["newest"] != cur["newest"]) { why.push("new data"); }
     if prev["weights"] != cur["weights"] { why.push("weights"); }
+    if prev["margins"].is_object() && prev["margins"] != cur["margins"] { why.push("decision margins"); }
     if prev["context"] != cur["context"] { why.push("context"); }
     if why.is_empty() { why.push("rule"); }
     let empty = Map::new();
@@ -3574,13 +3627,13 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
     json!({
         "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
         "profile": p.to_json(), "profile_summary": p.summary(), "evidence_summary": p.evidence.summary(),
-        "weights": w.to_json(), "weights_used": used.to_json(), "scores": scores, "notes": notes, "constraints": constraints, "live_issues": live_issues,
+        "weights": w.to_json(), "weights_used": used.to_json(), "margins": p.margins.to_json(), "scores": scores, "notes": notes, "constraints": constraints, "live_issues": live_issues,
         "preset": {"values": values, "run": run, "summary": summary,
                    "autotune": {"goal": goal.key(), "kernel": format!("{}.{}", p.kernel.0, p.kernel.1),
                                 // The weights the plan was decided with: its verification is judged by them.
                                 // The credit is in them already; `weights_adapted` is what a new
                                 // decision starts from (it adds its own credit).
-                                "weights": used.to_json(), "weights_adapted": w.to_json(), "storage_write": p.io.to_json()}},
+                                "weights": used.to_json(), "weights_adapted": w.to_json(), "margins": p.margins.to_json(), "storage_write": p.io.to_json()}},
         "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
         "advice": by_hand,
     })
@@ -3709,6 +3762,7 @@ mod tests {
 
     pub(super) fn legion() -> Profile {
         Profile {
+            margins: DecisionMargins::default(),
             vendor: tune::Vendor::Amd, model: "AMD Ryzen 9 9955HX3D 16-Core Processor".into(), logical: 32, cores: 16, smt_active: true,
             ccds: vec![
                 tune::Ccx { index: 0, cpus: (0..8).chain(16..24).collect(), l3_kib: 98304, max_khz: 5_200_000 },
@@ -4364,6 +4418,25 @@ mod tests {
         assert!(best["fx"]["throughput"].as_f64().unwrap() > 0.3);
         let quoted = format!("throughput {:+.2}", best["fx"]["throughput"].as_f64().unwrap());
         assert!(t.why.contains(&quoted), "{quoted} not in {}", t.why);
+    }
+
+    #[test]
+    fn custom_decision_margins_are_independent_and_validated() {
+        assert_eq!(DecisionMargins::parse(&Value::Null).unwrap(), DecisionMargins::default());
+        assert_eq!(DecisionMargins::parse(&json!({"estimate":0.025})).unwrap().measured, JOINT_MARGIN);
+        for bad in [json!([]), json!({"estimate":0}), json!({"measured":0.201}), json!({"measured":"0.02"}), json!({"estimate":null}), json!({"unknown":0.02})] {
+            assert!(DecisionMargins::parse(&bad).is_err(), "{bad}");
+        }
+        let mut p = gaining_signature(&[("sched.preempt", "voluntary", "full")], 0.15);
+        p.margins = DecisionMargins::parse(&json!({"estimate":0.01,"measured":0.10})).unwrap();
+        let w = Weights::for_goal(Goal::Desktop);
+        let mut r = Rules { p: &p, g: Goal::Desktop, w, out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
+            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+        let alts = [cand("full", fx(0.05 / w.latency, 0.0, 0.0, 0.0, 0.0), 0.0, "")];
+        assert_eq!(r.pick("sched.preempt", &leave(), &alts), None);
+        assert_eq!(r.pick("unmeasured", &leave(), &alts), Some(0));
+        assert_eq!(r.scores["sched.preempt"][0]["margin"], json!(0.10));
+        assert_eq!(r.scores["unmeasured"][0]["margin"], json!(0.01));
     }
 
     #[test]

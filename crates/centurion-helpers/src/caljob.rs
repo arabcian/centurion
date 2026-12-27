@@ -90,7 +90,7 @@ fn own_weights(req: &Value) -> Result<Option<(&str, &Value)>, String> {
 /// What a request may choose besides time and context, as arguments of centurion-calibrate. Every name and
 /// value is checked against a fixed list: nothing of the request reaches the command line as it was written.
 /// `{"groups": [id], "phases": [name], "depth": .., "heat": .., "fan_max": b, "strict": b, "thorough": b,
-/// "confirm": b, "io_budget": GiB}`; everything is optional and absent means the automatic choice.
+/// "confirm": b, "io_budget": GiB, "measured_margin": number}`; everything is optional and absent means the automatic choice.
 pub fn option_args(options: &Value) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let o = match options { Value::Null => return Ok(out), Value::Object(o) => o, _ => return Err("invalid calibration options".into()) };
@@ -113,6 +113,10 @@ pub fn option_args(options: &Value) -> Result<Vec<String>, String> {
             "strict" => if flag()? { out.push("--strict".into()); },
             "thorough" => if flag()? { out.push("--thorough".into()); },
             "confirm" => if !flag()? { out.push("--no-confirm".into()); },
+            "measured_margin" => {
+                let n = v.as_f64().filter(|x| crate::autotune::valid_margin(*x)).ok_or("invalid calibration measured margin")?;
+                out.extend(["--measured-margin".into(), n.to_string()]);
+            }
             "io_budget" => { let g = v.as_u64().filter(|g| (1..=200).contains(g)).ok_or("invalid calibration storage budget")?; out.extend(["--io-budget".into(), g.to_string()]); }
             _ => return Err(format!("unknown calibration option {k}")),
         }
@@ -511,6 +515,10 @@ mod tests {
         assert_eq!(args(json!({"fan_max":true})), Ok(vec!["--fan-max".to_owned()]));
         assert_eq!(args(json!({"groups":["thp","sched","thp"]})), Ok(vec!["--groups".to_owned(), "sched,thp".to_owned()]));
         assert_eq!(args(json!({"phases":["load","idle"],"io_budget":5})).unwrap().len(), 4);
+        assert_eq!(args(json!({"measured_margin":0.035})), Ok(vec!["--measured-margin".to_owned(), "0.035".to_owned()]));
+        for bad in [json!(0), json!(0.201), json!("--restore"), Value::Null] {
+            assert!(args(json!({"measured_margin":bad})).is_err());
+        }
         for bad in [json!([]), json!({"groups":[]}), json!({"groups":["--restore"]}), json!({"groups":"sched"}), json!({"phases":["both"]}), json!({"depth":"--drop"}),
                     json!({"fan_max":1}), json!({"io_budget":0}), json!({"io_budget":"5"}), json!({"dir":"/tmp"})] { assert!(args(bad.clone()).is_err(), "{bad}"); }
         assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["cpu"]}})).is_ok());

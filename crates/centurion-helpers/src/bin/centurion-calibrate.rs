@@ -3,6 +3,7 @@
 //! accumulated across runs.
 //!
 //!   sudo centurion-calibrate [--budget MIN] [--depth lean|deep|max] [--all] [--phase both|idle,load,io,dev]
+//!                           [--measured-margin N]  measured decision/parking margin (default 0.016), not the acquisition margin
 //!                           [--io-budget GiB]   daily write budget of the storage suite (default 20)
 //!                           [--strict]          end the session cleanly when its first reference runs leave the history
 //!                           [--goal G --own-weights JSON]  plan the runs for these autotune weights too, not only the four goals
@@ -75,7 +76,7 @@
 //! Optimizations → Restore originals first.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
-use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY};
+use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, JOINT_MARGIN, valid_margin};
 #[cfg(test)]
 use centurion_helpers::autotune::MARGIN;
 use centurion_helpers::field::t_crit;
@@ -821,7 +822,7 @@ fn file_row_blocked(key: &str, volume: Option<&(String, String)>, files: &[PathB
     (key.starts_with("f2fs.fs") && !files.iter().any(here)).then_some("another F2FS volume than the storage suite's (--dir PATH)")
 }
 
-fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, dir: &str, disk: &Result<String, String>, battery: bool) -> (Vec<Item>, Vec<(String, String)>) {
+fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, dir: &str, disk: &Result<String, String>, battery: bool, margin: f64) -> (Vec<Item>, Vec<(String, String)>) {
     let swap = bench::meminfo_kb("SwapTotal:").unwrap_or(0) > 0;
     let zram = std::fs::read_to_string("/proc/swaps").unwrap_or_default().contains("/dev/zram");
     let numa = std::fs::read_dir("/sys/devices/system/node").map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("node")).count()).unwrap_or(1);
@@ -887,7 +888,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     for (key, group) in keys {
         if only.as_ref().is_some_and(|o| !o.iter().any(|x| selects(x, &key, group))) { continue; }
         // Named on its own by --only, it is measured all the same.
-        if cal.is_parked(&key) && !only.as_ref().is_some_and(|o| o.contains(&key)) {
+        if cal.is_parked_at(&key, margin) && !only.as_ref().is_some_and(|o| o.contains(&key)) {
             skipped.push((key, "left out of calibration (centurion-calibrate --parked; --unpark KEY measures it again)".into())); continue;
         }
         if calib::io_key(&key) { if let Err(e) = disk { skipped.push((key, format!("no storage suite: {e} (--dir PATH on a local disk)"))); continue; } }
@@ -3391,6 +3392,10 @@ fn main() {
     }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let margin = if flag("--measured-margin") {
+        opt("--measured-margin").and_then(|v| v.parse::<f64>().ok()).filter(|v| valid_margin(*v))
+            .unwrap_or_else(|| die("--measured-margin requires a finite number from 0.001 to 0.200"))
+    } else { JOINT_MARGIN };
     let race = if flag("--verify-race") {
         if centurion_helpers::caljob::managed_child() { die("preset race is not a managed verification option"); }
         Some(race_options(&args).unwrap_or_else(|e| die(&e)))
@@ -3476,14 +3481,14 @@ fn main() {
     let battery_now = bench::power_source() == "battery";
     // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
     if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
-    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, battery_now);
+    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, battery_now, margin);
     if flag("--parked") {
         let d = if flag("--verdicts") {
             cal.use_fit_store();
-            let judged = park::judge(&cal, &items, &report::live_context(&cal), own_weights);
+            let judged = park::judge(&cal, &items, &report::live_context(&cal), own_weights, margin);
             cal.save_fit_store();
-            park::data(&cal, signature_status, Some(&judged))
-        } else { park::data(&cal, signature_status, None) };
+            park::data(&cal, signature_status, Some(&judged), margin)
+        } else { park::data(&cal, signature_status, None, margin) };
         if flag("--json") { println!("{d}"); } else { park::print(&d); }
         return;
     }
@@ -3493,7 +3498,7 @@ fn main() {
         let keys = |f: &str| opt(f).filter(|s| !s.starts_with('-')).unwrap_or_else(|| die(&format!("{f} KEY[,KEY]"))).split(',').map(str::to_owned).collect::<Vec<_>>();
         let done = if flag("--park") { park::by_user(&mut cal, &keys("--park"), &items, now()) } else { park::take_back(&mut cal, &keys("--unpark"), now()) };
         if let Err(e) = done.and_then(|()| save(&cal)) { die(&e); }
-        park::print(&park::data(&cal, signature_status, None));
+        park::print(&park::data(&cal, signature_status, None, margin));
         return;
     }
     let total_secs: f64 = items.iter().map(|i| i.secs).sum();
@@ -3562,7 +3567,7 @@ fn main() {
     if flag("--schedule-boot") || flag("--cancel-boot") {
         let user = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root");
         match centurion_helpers::calctx::schedule_boot(!flag("--cancel-boot"), sessions.unwrap_or(2),
-                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref(), &Value::Null) {
+                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref(), &json!({"measured_margin": margin})) {
             Ok(m) => println!("{m}"),
             Err(e) => die(&e),
         }
@@ -3655,7 +3660,7 @@ fn main() {
     // written. A profile change can move live values (EPP follows the platform profile under dynamic EPP or
     // power-profiles-daemon): the references must be those of the context the session measures in, or a
     // "change" to the value that is live now would be measured as an effect of nothing.
-    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, src == "battery").0 } else { items };
+    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, src == "battery", margin).0 } else { items };
     let heat_opt = if flag("--heat") { Some(true) } else if flag("--no-heat") { Some(false) } else { None };
     let ctx = Ctx {
         exe,
@@ -3761,9 +3766,9 @@ fn main() {
         // Everything is measured, stored and put back: what the data show to have no effect is left out from
         // the next session on. The whole plan is judged, whatever this session was told to measure.
         if power_ok && !STOP.load(Ordering::SeqCst) {
-            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now);
-            let judged = park::judge(&cal, &all, &ctx.cx, own_weights);
-            let out = park::apply(&mut cal, &judged, now());
+            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
+            let judged = park::judge(&cal, &all, &ctx.cx, own_weights, margin);
+            let out = park::apply(&mut cal, &judged, now(), margin);
             if !out.is_empty() {
                 if let Err(e) = save(&cal) { die(&e); }
                 println!("no effect found, left out of the next calibrations: {} (centurion-calibrate --parked shows why, --unpark KEY takes one back)", out.join(", "));
@@ -3856,7 +3861,7 @@ fn main() {
     if let Err(e) = cal.save() { drop(td); die(&format!("save: {e}")); }
     if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
-    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now);
+    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
     let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0.0).count();
     println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
              cal.keys.len());
@@ -4030,7 +4035,10 @@ fn boot_run() -> i32 {
     let sessions = v["sessions"].as_u64().unwrap_or(2).clamp(1, 12);
     let budget = v["budget"].as_f64().unwrap_or(15.0).clamp(5.0, 60.0);
     let scene = v["scene"].as_str().map(str::to_owned);
-    let options = centurion_helpers::caljob::option_args(&v["options"]).unwrap_or_default();
+    let options = match centurion_helpers::caljob::option_args(&v["options"]) {
+        Ok(options) => options,
+        Err(e) => { eprintln!("invalid scheduled calibration options: {e}"); return 1; }
+    };
     let hold = take_hold("boot calibration");
     let me = std::process::id().to_string();
     watch_input();
@@ -5787,7 +5795,7 @@ mod tests {
     #[test]
     fn the_nvme_limit_is_planned_on_battery_and_single_drives_stay_manual() {
         let only = Some(vec!["@dev".to_owned(), "pm.nvme1_latency_us".to_owned()]);
-        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), battery).1;
+        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), battery, JOINT_MARGIN).1;
         let why = |v: &[(String, String)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, w)| w.clone()).unwrap_or_default();
         assert!(why(&left_out(false), "pm.nvme_latency_us").contains("on battery only"));
         assert!(!why(&left_out(true), "pm.nvme_latency_us").contains("manual"));
@@ -5865,7 +5873,7 @@ mod tests {
     #[test]
     fn strict_overcommit_is_listed_as_left_out_even_when_asked_for() {
         let only = Some(vec!["vm.overcommit_memory".to_owned()]);
-        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), false);
+        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), false, JOINT_MARGIN);
         assert!(items.iter().all(|i| i.key != "vm.overcommit_memory"));
         assert!(skipped.iter().any(|(k, why)| k == "vm.overcommit_memory" && why.contains("refuse")), "{skipped:?}");
     }

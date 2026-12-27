@@ -9,7 +9,9 @@
 //!
 //! Only measuring stops: the rows stay in the log, and autotune keeps its rule and its model.
 use super::*;
-use centurion_helpers::autotune::{JOINT_MARGIN, JOINT_MODESTY};
+use centurion_helpers::autotune::JOINT_MODESTY;
+#[cfg(test)]
+use centurion_helpers::autotune::JOINT_MARGIN;
 
 pub(super) const MIN_SESSIONS: usize = 3;
 /// Two-sided 80 % interval (10 % beyond each end). Every value, goal and base has to stay inside, so the whole
@@ -48,7 +50,7 @@ fn change(base: &Cfg, key: &str, value: &str) -> Cfg {
 
 /// One setting in one phase. `goals`: each goal's model of the phase in every context it was measured in,
 /// and the goal's best configuration.
-pub(super) fn judge_values(goals: &[(&'static str, Vec<Joint>, Cfg)], phase: Phase, f: &Factor) -> Verdict {
+pub(super) fn judge_values(goals: &[(&'static str, Vec<Joint>, Cfg)], phase: Phase, f: &Factor, margin: f64) -> Verdict {
     // Widest interval alone and on top of the goal's best configuration; the clearest effect in either.
     let (mut widest, mut seen): ([Option<Effect>; 2], Option<Effect>) = ([None, None], None);
     let alone = Cfg::new();
@@ -58,7 +60,7 @@ pub(super) fn judge_values(goals: &[(&'static str, Vec<Joint>, Cfg)], phase: Pha
                 for (n, base) in [&alone, best].into_iter().enumerate() {
                     let Some((mean, sd)) = j.eval_diff_data(&change(base, &f.key, v), &change(base, &f.key, &f.reference)) else { return Verdict::Open("precision", None) };
                     let e = Effect { value: v.clone(), phase, goal, mean, sd };
-                    if mean.abs() - Z * sd >= JOINT_MARGIN && seen.as_ref().map_or(true, |s| mean.abs() > s.mean.abs()) { seen = Some(e.clone()); }
+                    if mean.abs() - Z * sd >= margin && seen.as_ref().map_or(true, |s| mean.abs() > s.mean.abs()) { seen = Some(e.clone()); }
                     if widest[n].as_ref().map_or(true, |w| e.bound() > w.bound()) { widest[n] = Some(e); }
                 }
             }
@@ -66,28 +68,28 @@ pub(super) fn judge_values(goals: &[(&'static str, Vec<Joint>, Cfg)], phase: Pha
     }
     match (seen, widest) {
         (Some(e), _) => Verdict::Seen(e),
-        (_, [Some(w), _]) if w.bound() >= JOINT_MARGIN => Verdict::Open("precision", Some(w)),
-        (_, [_, Some(w)]) if w.bound() >= JOINT_MARGIN => Verdict::Open("combination", Some(w)),
+        (_, [Some(w), _]) if w.bound() >= margin => Verdict::Open("precision", Some(w)),
+        (_, [_, Some(w)]) if w.bound() >= margin => Verdict::Open("combination", Some(w)),
         (_, [Some(w), _]) => Verdict::Nothing(w),
         _ => Verdict::Open("precision", None),
     }
 }
 
 /// The configuration autotune would choose from this model, by its joint pass's margin and modesty.
-pub(super) fn best_of(j: &Joint, factors: &[Factor], bad: &[Cfg]) -> Cfg {
+pub(super) fn best_of(j: &Joint, factors: &[Factor], bad: &[Cfg], margin: f64) -> Cfg {
     let cands = factors.iter().map(|f| std::iter::once((f.reference.clone(), 0.0))
         .chain(f.values.iter().map(|v| (v.clone(), model::modest_cost_at(JOINT_MODESTY, &f.reference, v)))).collect()).collect();
-    let p = Problem::new(j, factors.iter().map(|f| f.key.clone()).collect(), cands, Vec::new(), model::RISK_Z, JOINT_MARGIN, bad.to_vec());
+    let p = Problem::new(j, factors.iter().map(|f| f.key.clone()).collect(), cands, Vec::new(), model::RISK_Z, margin, bad.to_vec());
     let mut sel = p.optimize(&vec![0; factors.len()], &mut Rng::new(7), 2);
-    p.prune(&mut sel, model::RISK_Z, JOINT_MARGIN);
+    p.prune(&mut sel, model::RISK_Z, margin);
     p.cfg(&sel)
 }
 
 /// Every setting of a whole plan (`items` of all groups and phases) that is not parked already. `cx`: the
 /// context the best configurations are chosen in; `own`: the user's own weights, judged like a fifth goal.
-pub(super) fn judge(cal: &Calibration, items: &[Item], cx: &str, own: Option<Weights>) -> Vec<Judged> {
+pub(super) fn judge(cal: &Calibration, items: &[Item], cx: &str, own: Option<Weights>, margin: f64) -> Vec<Judged> {
     let mut out: BTreeMap<&str, Judged> = BTreeMap::new();
-    for i in items.iter().filter(|i| !cal.is_parked(&i.key)) {
+    for i in items.iter().filter(|i| !cal.is_parked_at(&i.key, margin)) {
         // A value no session may run (unsafe on its own) is not waited for.
         let values: Vec<String> = i.values.iter().filter(|v| !cal.avoid_cfg(&[(i.key.clone(), (*v).clone())])).cloned().collect();
         let counts: Vec<(usize, usize)> = values.iter().map(|v| cal.sessions_with(&i.key, v, i.phase)).collect();
@@ -116,14 +118,14 @@ pub(super) fn judge(cal: &Calibration, items: &[Item], cx: &str, own: Option<Wei
         let goals: Vec<(&'static str, Vec<Joint>, Cfg)> = if !waiting.is_empty() { Vec::new() } else {
             weights.iter().filter_map(|(name, w)| {
                 let m = Model::new(pf.set.space.clone(), pf.fits.clone(), *w)?;
-                let best = best_of(&phase_joint(ph, m.clone(), cal.ctx_cfg(ph, cx)), &known, &cal.unsafe_sets);
+                let best = best_of(&phase_joint(ph, m.clone(), cal.ctx_cfg(ph, cx)), &known, &cal.unsafe_sets, margin);
                 Some((*name, contexts.iter().map(|c| phase_joint(ph, m.clone(), c.clone())).collect(), best))
             }).collect()
         };
         for f in &factors {
             let Some(j) = out.get_mut(f.key.as_str()) else { continue };
             j.unmeasured.extend(missing.iter().map(|&o| calib::OBJECTIVES[o]));
-            let v = if !waiting.is_empty() { Verdict::Open("objective", None) } else if !known.contains(f) { Verdict::Open("precision", None) } else { judge_values(&goals, ph, f) };
+            let v = if !waiting.is_empty() { Verdict::Open("objective", None) } else if !known.contains(f) { Verdict::Open("precision", None) } else { judge_values(&goals, ph, f, margin) };
             let first = j.phases.iter().all(|p| p.idx() >= ph.idx());
             j.verdict = if first { v } else { both(j.verdict.clone(), v) };
         }
@@ -141,13 +143,13 @@ fn both(a: Verdict, b: Verdict) -> Verdict {
 }
 
 /// Parks what the data showed to have no effect; the keys.
-pub(super) fn apply(cal: &mut Calibration, judged: &[Judged], now: u64) -> Vec<String> {
+pub(super) fn apply(cal: &mut Calibration, judged: &[Judged], now: u64, margin: f64) -> Vec<String> {
     let mut out = Vec::new();
     for j in judged {
         let Verdict::Nothing(e) = &j.verdict else { continue };
         let bv: serde_json::Map<String, Value> = j.phases.iter().map(|p| (p.name().to_owned(), json!(cal.model_bench_version(*p)))).collect();
         cal.parked.insert(j.key.clone(), json!({"by": "data", "t": now, "kernel": cal.kernel, "bv": bv, "reference": j.reference, "values": j.values,
-            "sessions": j.sessions, "runs": j.runs, "effect": e.json(), "margin": JOINT_MARGIN, "unmeasured": j.unmeasured}));
+            "sessions": j.sessions, "runs": j.runs, "effect": e.json(), "margin": margin, "unmeasured": j.unmeasured}));
         cal.unparked.remove(&j.key);
         out.push(j.key.clone());
     }
@@ -174,11 +176,11 @@ pub(super) fn take_back(cal: &mut Calibration, keys: &[String], now: u64) -> Res
 }
 
 /// `--parked --json`; the contract is in docs/AUTOTUNE.md ("Settings left out of calibration").
-pub(super) fn data(cal: &Calibration, status: &str, judged: Option<&[Judged]>) -> Value {
+pub(super) fn data(cal: &Calibration, status: &str, judged: Option<&[Judged]>, margin: f64) -> Value {
     let named = |key: &str, mut v: Value| { v["key"] = json!(key); v["label"] = json!(tune::find(key).map(|t| t.label)); v };
     let parked: Vec<Value> = cal.parked.iter().map(|(k, p)| {
         let mut v = named(k, p.clone());
-        v["active"] = json!(cal.is_parked(k));
+        v["active"] = json!(cal.is_parked_at(k, margin));
         v["other_kernel"] = json!(!cal.this_kernel(p["kernel"].as_str().unwrap_or("")));
         v
     }).collect();
@@ -187,7 +189,7 @@ pub(super) fn data(cal: &Calibration, status: &str, judged: Option<&[Judged]>) -
         named(&j.key, json!({"verdict": verdict, "why": why, "sessions": j.sessions, "runs": j.runs, "effect": e.map(Effect::json), "unmeasured": j.unmeasured}))
     }).collect::<Vec<_>>());
     json!({"schema": 1, "kind": "calibration_parked", "signature_status": status, "generated_at": now(), "kernel": cal.kernel,
-           "margin": JOINT_MARGIN, "interval": INTERVAL, "min_sessions": MIN_SESSIONS, "parked": parked,
+           "margin": margin, "interval": INTERVAL, "min_sessions": MIN_SESSIONS, "parked": parked,
            "taken_back": cal.unparked.iter().map(|(k, t)| named(k, json!({"t": t}))).collect::<Vec<_>>(), "verdicts": verdicts})
 }
 
@@ -200,7 +202,7 @@ pub(super) fn print(d: &Value) {
     if list("parked").is_empty() { println!("no setting is left out of calibration"); }
     for p in list("parked") {
         let why = if p["by"] == "user" { "left out by you".to_owned() } else { format!("no effect in {} session(s), {} run(s); largest {}", p["sessions"], p["runs"], effect(&p["effect"])) };
-        println!("  {:<32} {why}{}", s(&p["key"]), if p["active"] == true { "" } else { " - measured again: the benchmarks have changed since" });
+        println!("  {:<32} {why}{}", s(&p["key"]), if p["active"] == true { "" } else { " - eligible again: benchmark version or decision margin changed" });
     }
     for v in list("verdicts") {
         println!("  {:<32} {:<10} {:<12} {:>2} session(s) {:>4} run(s)  {}", s(&v["key"]), s(&v["verdict"]), s(&v["why"]), v["sessions"], v["runs"], effect(&v["effect"]));
@@ -230,7 +232,7 @@ mod tests {
         c
     }
     fn verdict(c: &Calibration, key: &str) -> Verdict {
-        judge(c, &[item("kernel.sched_autogroup"), item("vm.swappiness"), item("cpu.boost")], "", None).into_iter().find(|j| j.key == key).unwrap().verdict
+        judge(c, &[item("kernel.sched_autogroup"), item("vm.swappiness"), item("cpu.boost")], "", None, JOINT_MARGIN).into_iter().find(|j| j.key == key).unwrap().verdict
     }
 
     #[test]
@@ -242,7 +244,7 @@ mod tests {
         assert!(matches!(verdict(&c, "cpu.boost"), Verdict::Open("sessions", _)));
         // Measured in one of its two phases only.
         let idle = Item { phase: Phase::Idle, ..item("vm.swappiness") };
-        assert!(matches!(judge(&c, &[item("vm.swappiness"), idle], "", None)[0].verdict, Verdict::Open("sessions", _)));
+        assert!(matches!(judge(&c, &[item("vm.swappiness"), idle], "", None, JOINT_MARGIN)[0].verdict, Verdict::Open("sessions", _)));
         // The same runs too noisy to tell: open, not "nothing".
         let mut rng = Rng::new(9);
         for r in &mut c.rows { for y in &mut r.y { *y += rng.unit() - 0.5; } }
@@ -254,9 +256,12 @@ mod tests {
     fn the_users_word_holds_until_there_are_new_sessions() {
         let mut c = log(3);
         let items = [item("kernel.sched_autogroup"), item("vm.swappiness")];
-        let judged = judge(&c, &items, "", None);
-        assert_eq!(apply(&mut c, &judged, 5000), ["vm.swappiness"]);
-        assert!(c.is_parked("vm.swappiness") && judge(&c, &items, "", None).len() == 1);
+        let judged = judge(&c, &items, "", None, JOINT_MARGIN);
+        assert_eq!(apply(&mut c, &judged, 5000, JOINT_MARGIN), ["vm.swappiness"]);
+        assert!(c.is_parked("vm.swappiness") && judge(&c, &items, "", None, JOINT_MARGIN).len() == 1);
+        assert!(!c.is_parked_at("vm.swappiness", 0.001));
+        assert!(c.is_parked_at("vm.swappiness", 0.04));
+        assert_eq!(judge(&c, &items, "", None, 0.001).len(), 2);
         // It survives the file; another benchmark set does not see it as settled.
         let mut back = Calibration::from_json(&c.to_json());
         assert_eq!(back.parked, c.parked);
@@ -276,7 +281,8 @@ mod tests {
         // By hand: any benchmark set, and only what is measured here.
         by_user(&mut c, &one("kernel.sched_autogroup"), &items, 6000).unwrap();
         assert!(c.is_parked("kernel.sched_autogroup") && by_user(&mut c, &one("cpu.smt"), &items, 6000).is_err());
-        let d = data(&c, "current", Some(&judge(&c, &items, "", None)));
+        assert!(c.is_parked_at("kernel.sched_autogroup", 0.001));
+        let d = data(&c, "current", Some(&judge(&c, &items, "", None, JOINT_MARGIN)), JOINT_MARGIN);
         assert_eq!((d["parked"][0]["by"].as_str(), d["parked"][0]["active"].as_bool(), d["taken_back"][0]["key"].as_str()), (Some("user"), Some(true), Some("vm.swappiness")));
         assert_eq!(d["verdicts"][0]["verdict"], "no_effect");
     }

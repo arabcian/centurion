@@ -151,6 +151,14 @@ int main(int argc, char **argv) {
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.75})")) == 0);  // 0.015
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.8})")) == 1);   // 0.016
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1})")) == 1);     // 0.020
+    auto changed = close;
+    auto ref = changed.first().toObject();
+    ref["margin"] = 0.03;
+    changed.replace(0, ref);
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":1})")) == 0);
+    ref["margin"] = 0.005;
+    changed.replace(0, ref);
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":0.75})")) == 1);
 
     // ── ABBA coverage ──
     const auto cov = abcoverage::of(obj(R"({"rounds":3,"planned_rounds":4,"skipped":["vm.swappiness"],"ended_early":"thermal",

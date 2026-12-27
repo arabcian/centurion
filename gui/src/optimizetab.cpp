@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 #include "operationevents.h"
 #include "onscreen.h"
 #include "glyphs.h"
@@ -665,7 +666,7 @@ void OptimizeTab::buildUi() {
     // the whole preset was loaded again, dropping every check the user had changed).
     connect(autoExploreBtn_, &QPushButton::clicked, this, [this] { runAutotune(true); });
     connect(autoMode_, &QComboBox::currentIndexChanged, this, [this] { autoExploreBtn_->setEnabled(false); });
-    auto *weightsBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Weights…"));
+    auto *weightsBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Weights and thresholds…"));
     weightsBtn->setToolTip(QCoreApplication::translate("OptimizeTab", "How much this base values latency, throughput, power, memory footprint, stability\n"
                                           "and how much the calibrated storage benchmarks count.\n"
                                           "Autotune writes a setting only when its expected gain under these weights beats leaving it alone;\n"
@@ -3733,6 +3734,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         req["record"] = false;  // the Fast run recorded this state already (history, "seen")
     } else {
         if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) req["weights"] = w;
+        req["margins"] = decisionmargins::settings();
         if (autoCtx_ && !autoCtx_->currentData().toString().isEmpty()) req["profile"] = autoCtx_->currentData().toString();
         exploreReq_ = mode == QLatin1String("fast") ? req : QJsonObject();
     }
@@ -3887,7 +3889,7 @@ void OptimizeTab::cancelAutotune() {
 }
 
 QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
-    return {{"weights", autotuneWeights(goal)}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
+    return {{"weights", autotuneWeights(goal)}, {"margins", decisionmargins::settings()}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
             {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}};
 }
 
@@ -4041,10 +4043,10 @@ void OptimizeTab::showAutotuneWeights() {
     }
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("autotuneWeights"));
-    dlg.setWindowTitle(tr("Autotune Weights — %1").arg(autoGoal_->currentText()));
+    dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
     auto *form = new QFormLayout(&dlg);
     if (studio_) {
-        dlg.setWindowTitle(tr("Weights · %1").arg(autoGoal_->currentText()));
+        dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
         form->setHorizontalSpacing(24);
         form->setVerticalSpacing(10);
         auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
@@ -4061,6 +4063,23 @@ void OptimizeTab::showAutotuneWeights() {
                                       "Heat share (0-1): how much the calibration's heat-soaked runs count (long games and builds run hot).\n"
                                       "GPU budget (0-1): credit CPU power savings as GPU clock where the GPU takes what the CPU leaves\n"
                                       "(NVIDIA Dynamic Boost; gaming only).")));
+    const auto savedMargins = decisionmargins::settings();
+    auto *marginHint = muted(tr("Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply."));
+    marginHint->setWordWrap(true);
+    form->addRow(marginHint);
+    const auto marginBox = [&](const QString &label, const QString &name, const char *key) {
+        auto *box = new QDoubleSpinBox;
+        box->setObjectName(name);
+        box->setAccessibleName(label);
+        box->setDecimals(3);
+        box->setRange(decisionmargins::MIN, decisionmargins::MAX);
+        box->setSingleStep(0.001);
+        box->setValue(savedMargins.value(key).toDouble());
+        form->addRow(label, box);
+        return box;
+    };
+    auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
+    auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
     const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
@@ -4152,7 +4171,7 @@ void OptimizeTab::showAutotuneWeights() {
         auto *close=new QDialogButtonBox(QDialogButtonBox::Close); connect(close,&QDialogButtonBox::rejected,&comparison,&QDialog::reject); layout->addWidget(close); comparison.exec();
     });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); });
+    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); });
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
@@ -4169,7 +4188,11 @@ void OptimizeTab::showAutotuneWeights() {
     const QString key = QStringLiteral("autotune/weights/") + goal;
     if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
     else QSettings().remove(key);
-    showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
+    const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
+    if (margins != savedMargins) {
+        QSettings().setValue(QStringLiteral("autotune/decision_margins"), QJsonDocument(margins).toJson(QJsonDocument::Compact));
+        showStatus(tr("Win thresholds saved; run Autotune again to use them."), theme::OK, 6000);
+    } else showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
                       : tr("%1 uses its default weights.").arg(autoGoal_->currentText()), theme::OK, 6000);
     if (studio_) studio_->optionsChanged();
 }
@@ -4270,6 +4293,7 @@ void OptimizeTab::openCalibration(bool atBoot) {
     setup.goal = autoGoal_->currentData().toString();
     setup.goalName = autoGoal_->currentText();
     setup.ownWeights = autotuneWeights(setup.goal);
+    setup.measuredMargin = decisionmargins::settings().value("measured").toDouble();
     setup.scenes << qMakePair(tr("Current power context"), QString());
     for (const QString &name : scenes::names()) setup.scenes << qMakePair(presetstorage::label(name), name);
     setup.changed = changedForCalibration(state_);
@@ -4675,6 +4699,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         wl->setTextFormat(Qt::RichText);
         wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(wl);
+        if (const auto margins = d.value("margins").toObject(); !margins.isEmpty()) {
+            auto *thresholds = muted(tr("Win thresholds: Autotune %1 · Calibration %2")
+                .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3));
+            v->addWidget(thresholds);
+        }
         // Context, joint-model and evidence messages (older reports mixed them into "constraints").
         if (const QJsonArray notes = d.value(QStringLiteral("notes")).toArray(); !notes.isEmpty()) {
             QStringList nl;
