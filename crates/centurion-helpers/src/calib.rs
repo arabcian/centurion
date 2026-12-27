@@ -514,7 +514,7 @@ pub fn group_of(key: &str, table: &str) -> &'static str {
 pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.pstate_status", "driver switch"), ("cpu.intel_pstate_status", "driver switch"), ("cpu.smt", "takes CPUs offline"),
     ("cpu.ccd_park", "takes CPUs offline"), ("cpu.rapl_pl1", "firmware power limit"), ("cpu.rapl_pl2", "firmware power limit"),
-    ("cpu.tcc_offset", "thermal limit"), 
+    ("cpu.tcc_offset", "thermal limit"),
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
     ("cpu.epp_ccd0", "CCD role (structural)"), ("cpu.epp_ccd1", "CCD role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),

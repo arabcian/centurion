@@ -406,7 +406,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 
 ## Elle ayarlanan satırlar (223)
 
-`crates/centurion-helpers/src/effects.rs` tablosu. Kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
+`crates/centurion-helpers/src/effects.rs` tablosu. `effects::MEASURED` listesindeki 23 satır dışında kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
 makinede ölçülmedi**: −3…+3, artı her zaman daha iyi demektir (güç +1 = daha az güç). "Varsayılan" çekirdeğin kendi değeridir; "—" makineye göre değişir. Dosyası olmayan makinede satır
 görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir anahtarın parçaları Sistem araçları'ndadır (34 satır), gerisi Optimize → Tümü'dedir (189 satır).
 
