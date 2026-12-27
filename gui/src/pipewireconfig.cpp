@@ -1,4 +1,5 @@
 #include "pipewireconfig.h"
+#include "dialoglook.h"
 
 #include "sysadmin.h"
 #include "unlock.h"
@@ -356,16 +357,11 @@ PipewireConfigDialog::PipewireConfigDialog(QWidget *parent) : QDialog(parent) {
     status_->setProperty("role", "muted");
     v->addWidget(status_);
 
-    auto *row = new QHBoxLayout;
     apply_ = new QPushButton(tr("Save and restart sound servers"));
     reset_ = new QPushButton(tr("Remove all changes"));
     reset_->setToolTip(tr("Deletes the 50-centurion.conf files and restarts the sound servers."));
     auto *close = new QPushButton(tr("Close"));
-    row->addWidget(apply_);
-    row->addWidget(reset_);
-    row->addStretch(1);
-    row->addWidget(close);
-    v->addLayout(row);
+    v->addLayout(dialoglook::foot({apply_, reset_}, close));
 
     connect(apply_, &QPushButton::clicked, this, &PipewireConfigDialog::save);
     connect(reset_, &QPushButton::clicked, this, &PipewireConfigDialog::removeAll);
@@ -411,6 +407,8 @@ void PipewireConfigDialog::load() {
         table_->setItem(i, 1, name);
         QWidget *w = editor(o, stored);
         table_->setCellWidget(i, 2, w);
+        w->ensurePolished();
+        table_->setRowHeight(i, std::max(table_->verticalHeader()->defaultSectionSize(), w->sizeHint().height() + 2));  // no editor over the line under it
         // Changing a value counts as setting the option.
         auto tick = [set] { set->setCheckState(Qt::Checked); };
         if (auto *c = qobject_cast<QCheckBox *>(w)) connect(c, &QCheckBox::toggled, this, tick);

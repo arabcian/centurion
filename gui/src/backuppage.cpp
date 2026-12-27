@@ -283,7 +283,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     fr->addWidget(free_);
     sv->addLayout(fr);
 
-    auto *o = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
+    auto *o = pageparts::wrapRow();
     comp_ = new QComboBox;
     for (const Comp &c : COMPS) comp_->addItem(QString::fromUtf8(c.label), QLatin1String(c.id));
     comp_->setCurrentIndex(std::max(0, comp_->findData(st.value(QStringLiteral("compressor"), QStringLiteral("pigz")))));
@@ -321,7 +321,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     o->addStretch(1);
     sv->addLayout(o);
 
-    auto *ir = new QHBoxLayout;
+    auto *ir = pageparts::wrapRow();
     incr_ = new QCheckBox(tr("Incremental"));
     incr_->setChecked(st.value(QStringLiteral("incremental"), false).toBool());
     incr_->setToolTip(tr("Only what changed since the newest image in the folder. The first image is a full one; up to 6 increments follow it. "
@@ -596,7 +596,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (experimental)
         log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
     v->addWidget(log_);
-    if (experimental) {
+    {
         // In a low window everything over the bar scrolls; the bar stays.
         auto *body = new QWidget;
         auto *column = new QVBoxLayout(body);
@@ -606,10 +606,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
             const int stretch = v->stretch(0);
             QLayoutItem *item = v->takeAt(0);
             if (QWidget *w = item->widget()) column->addWidget(w, stretch);
+            else if (QLayout *row = item->layout()) { row->setParent(nullptr); column->addLayout(row, stretch); continue; }
             delete item;
         }
         v->addWidget(new pageparts::LowPage(body), 1);
-        for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
+        if (experimental) for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
     }
 
     for (QLineEdit *e : {cfgDir_, sysDir_})

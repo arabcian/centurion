@@ -83,6 +83,8 @@ private:
     QFont cachedFont_;
     void paintBubble(QPainter &p, const QRectF &r);
     void paintBackground(QPainter &p);
+    struct Scale { QList<std::pair<QRectF, QString>> numbers, tags; };
+    Scale scale() const;
     QString anomaly(int i) const;
     QStringList pointNotes(int i) const;
     QRectF plotRect() const;

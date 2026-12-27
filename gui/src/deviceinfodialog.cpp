@@ -1,4 +1,5 @@
 #include "deviceinfodialog.h"
+#include "dialoglook.h"
 #include "privileged.h"
 #include "theme.h"
 #include <QApplication>
@@ -33,16 +34,11 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
     status_->setTextFormat(Qt::RichText);
     v->addWidget(status_);
 
-    auto *h = new QHBoxLayout;
     auto *reload = new QPushButton(tr("Reload"));
     auto *copy = new QPushButton(tr("Copy report"));
     copy->setToolTip(tr("Copy the text — e.g. to attach to a bug report for a model other than the developer's."));
     auto *close = new QPushButton(tr("Close"));
-    h->addWidget(reload);
-    h->addWidget(copy);
-    h->addStretch(1);
-    h->addWidget(close);
-    v->addLayout(h);
+    v->addLayout(dialoglook::foot({reload, copy}, close));
     connect(reload, &QPushButton::clicked, this, &DeviceInfoDialog::load);
     connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(text_->toPlainText()); });
     connect(close, &QPushButton::clicked, this, &QDialog::close);

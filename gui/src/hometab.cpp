@@ -415,7 +415,10 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         root->setSpacing(theme::GAP_S);
     }
     QPushButton *preferencesButton = nullptr;
-    auto *title = new QLabel(sysinfo::dmi("product_version").value_or(sysinfo::dmi("product_name").value_or("Lenovo Legion")));
+    auto *title = new pageparts::Line;  // cut with "…" in a narrow window, whole in the tooltip
+    title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    title->setMinimumWidth(170);
+    title->setText(sysinfo::dmi("product_version").value_or(sysinfo::dmi("product_name").value_or("Lenovo Legion")));
     title->setProperty("role", "title");
     QStringList sub{sysinfo::cpuModel().value_or(tr("unknown CPU"))};
     if (handler_) sub << tr("driver: %1").arg(handler_->name);
@@ -1470,8 +1473,11 @@ void HomeTab::showReading(const LiveRow &live, const QString &text) {
         card->setDetail(live.detail, QString(rest).replace(QStringLiteral("  ·  "), QStringLiteral(" · ")));
         return;
     }
-    live.detail->setText(rest);
     live.detail->setToolTip(rest);  // the line is cut where the tile is narrow
+    // The voltage of a resting battery stays in the tooltip: with it the line does not fit its tile.
+    static const QRegularExpression volts(QStringLiteral("\\s*·\\s*\\d+\\.\\d+V$"));
+    if (live.metric == sysinfo::PresentationMetric::Battery) rest.remove(volts);
+    live.detail->setText(rest);
     live.detail->setVisible(!rest.isEmpty());
 }
 

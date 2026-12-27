@@ -26,6 +26,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QHelpEvent>
 #include <QPainter>
 #include <QStyle>
@@ -104,6 +105,33 @@ private:
     QString plain() const { return text().simplified(); }
 };
 
+/// The same with a second line where one is too short for it.
+class TwoLines final : public Line {
+public:
+    QSize sizeHint() const override { return {200, Line::sizeHint().height() + (lines() - 1) * fontMetrics().lineSpacing()}; }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize && lines() != lines_) { lines_ = lines(); updateGeometry(); }
+        return Line::event(e);
+    }
+    void paintEvent(QPaintEvent *e) override {
+        if (lines() == 1) return Line::paintEvent(e);
+        QTextLayout words(text().simplified(), font());
+        QPainter p(this);
+        p.setPen(palette().color(foregroundRole()));
+        words.beginLayout();
+        const QTextLine first = words.createLine();
+        QTextLine(first).setLineWidth(width());
+        words.endLayout();
+        const int end = first.textStart() + first.textLength(), high = fontMetrics().lineSpacing(), top = (height() - 2 * high) / 2;
+        p.drawText(QRect(0, top, width(), high), alignment(), words.text().left(end).trimmed());
+        p.drawText(QRect(0, top + high, width(), high), alignment(), fontMetrics().elidedText(words.text().mid(end).trimmed(), Qt::ElideRight, width()));
+    }
+private:
+    int lines() const { return fontMetrics().horizontalAdvance(text().simplified()) > width() ? 2 : 1; }
+    int lines_ = 1;
+};
+
 /// A reading for ActionBar::readings(): as wide as its text and the gap before it, nothing while it is empty, cut
 /// with "…" (all of it in the tooltip) where the row ends.
 class Reading final : public Line {
@@ -141,10 +169,10 @@ public:
 };
 
 /// The primary action with its two companions, which are equally wide, so the primary stays on the middle axis.
-/// Without room for three beside each other the companions stand under it.
+/// Without room for three beside each other the companions stand under it. Without a second companion its place stays free.
 class Keys final : public Folding {
 public:
-    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after}, primary_(primary), grid_(new QGridLayout(this)) {
+    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after ? after : new QWidget}, single_(!after), primary_(primary), grid_(new QGridLayout(this)) {
         grid_->setContentsMargins(0, 0, 0, 0);
         grid_->setSpacing(theme::GAP_S);
         place();
@@ -175,13 +203,16 @@ private:
         for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->removeWidget(w);
         if (two_) {
             grid_->addWidget(primary_, 0, 0, 1, 2, Qt::AlignCenter);
-            for (int i : {0, 1}) grid_->addWidget(sides_[i], 1, i, Qt::AlignVCenter);
+            if (single_) grid_->addWidget(sides_[0], 1, 0, 1, 2, Qt::AlignCenter);
+            else for (int i : {0, 1}) grid_->addWidget(sides_[i], 1, i, Qt::AlignVCenter);
         } else {
             int column = 0;
             for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->addWidget(w, 0, column++, Qt::AlignVCenter);
         }
     }
-    QWidget *sides_[2], *primary_;
+    QWidget *sides_[2];
+    const bool single_;
+    QWidget *primary_;
     QGridLayout *grid_;
     bool two_ = false, even_ = true;
 };
@@ -339,7 +370,8 @@ private:
                 y += tall + theme::GAP_S;
             };
             line({1});
-            if (sides) line({0, 2});
+            const bool pair = size[0].height() > 0 && size[2].height() > 0;
+            if (sides && (pair || readings_)) line({0, 2});  // one of them alone stands in the middle, as the keys over it
             else { line({0}); line({2}); }
             y -= theme::GAP_S;
         }

@@ -130,7 +130,13 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     total_->setAlignment(Qt::AlignCenter);
     total_->setWordWrap(true);
     edit->addWidget(total_);
-    page->addWidget(columns, 1);
+    // In a low window the page scrolls instead of pressing its fields together.
+    steps_->setMinimumHeight(3 * (steps_->fontMetrics().height() + 10) + 2 * steps_->frameWidth());
+    auto *body = new QWidget;
+    auto *low = new QVBoxLayout(body);
+    low->setContentsMargins(0, 0, 0, 0);
+    low->addWidget(columns);
+    page->addWidget(new pageparts::LowPage(body), 1);
 
     note_->setText(tr("CO Search runs the chosen preset with the whole curve applied: at the end of a search and for Verify a profile. "
                       "Choose it there under Verification. Changes are saved at once."));

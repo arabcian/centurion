@@ -1,4 +1,5 @@
 #include "sceneoptionsdialog.h"
+#include "dialoglook.h"
 #include "glyphs.h"
 #include "hometab.h"
 #include "mainwindow.h"
@@ -171,12 +172,10 @@ SceneOptionsDialog::SceneOptionsDialog(MainWindow *win, SceneEngine *engine, sce
     ok_ = new QPushButton(tr("OK"));
     ok_->setObjectName(QStringLiteral("btnAccent"));
     ok_->setDefault(true);
-    auto *foot = new QHBoxLayout;
-    foot->addWidget(quiet(tr("Stored when you press Save on the Scenes page.")), 1);
-    foot->setSpacing(theme::GAP_S);
-    foot->addWidget(cancel);
-    foot->addWidget(ok_);
-    all->addLayout(foot);
+    auto *note = quiet(tr("Stored when you press Save on the Scenes page."));
+    note->setAlignment(Qt::AlignCenter);
+    all->addWidget(note);
+    all->addLayout(dialoglook::foot({ok_}, cancel, false));
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(ok_, &QPushButton::clicked, this, &SceneOptionsDialog::accept);
     drawCard();
@@ -208,7 +207,7 @@ QGridLayout *SceneOptionsDialog::page(const QString &name, const QString &about)
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(body);
-    tabs_->addTab(scroll, dot(nullptr), name);
+    tabs_->addTab(scroll, name);
     return grid;
 }
 
@@ -776,7 +775,7 @@ void SceneOptionsDialog::check() {
 
     for (int i = 0; i < TabCount; ++i) {
         const bool set = std::any_of(KEYS[i].cbegin(), KEYS[i].cend(), [this](const QString &key) { return draft_.studio.contains(key); });
-        tabs_->setTabIcon(i, dot(wrong[i] ? theme::DANGER : set ? theme::INFO : nullptr));
+        tabs_->setTabIcon(i, wrong[i] || set ? dot(wrong[i] ? theme::DANGER : theme::INFO) : QIcon());  // no empty place beside the name
         tabs_->setTabToolTip(i, wrong[i] ? tr("Something here has to be corrected") : set ? tr("Has settings") : QString());
     }
     ok_->setEnabled(!locked_ && std::none_of(std::begin(wrong), std::end(wrong), [](bool w) { return w; }));

@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "tablefit.h"
 #include "onscreen.h"
 #include "pagerefresh.h"
 #include "glyphs.h"
@@ -676,6 +677,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         auto *view = new QGraphicsView(scene); view->setMinimumHeight(155); layout->addWidget(view,1);
         const QPen axis{QColor(theme::FG_DIM)}, marker{QColor(theme::ACCENT)};
         auto *tree = makeTree({tr("Network"), tr("Address (BSSID)"), tr("Band"), tr("Channel"), tr("Frequency (MHz)"), tr("Signal"), tr("Age"), tr("Freshness"), tr("Width"), tr("Center (MHz)"), tr("Range source"), tr("Nominal overlaps")});
+        TableFit::apply(tree, 0);
         layout->addWidget(tree,1);
         tree->sortByColumn(4, Qt::AscendingOrder);
         const auto captured = snapshot.value(QStringLiteral("networks")).toArray();

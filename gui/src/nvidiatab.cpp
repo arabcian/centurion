@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "tablefit.h"
 #include "smartwatch.h"
 #include "onscreen.h"
 #include "platformprofile.h"
@@ -18,6 +19,7 @@
 #include "privileged.h"
 #include "userhelper.h"
 #include "pageparts.h"
+#include "wraprow.h"
 #include "theme.h"
 #include "experimentalui.h"
 #include "vfcurvewidget.h"
@@ -360,6 +362,11 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         outer->addWidget(scroll);
         outer->setSpacing(theme::GAP_XS);
         frame = outer;
+    } else {
+        // In a low window the page scrolls instead of laying its rows over each other.
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->addWidget(new pageparts::LowPage(workspace = new QWidget));
     }
     auto *root = new QVBoxLayout(workspace);
     trial_ = new TrialBar(QStringLiteral("nvidia/trial"), TrialBar::Mode::Helper);
@@ -602,7 +609,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         table->setHorizontalHeaderLabels({tr("Index"), tr("Voltage (mV)"), tr("Reference (MHz)"), tr("Last read (MHz)"), tr("Draft (MHz)"), tr("Draft offset (MHz)")});
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->verticalHeader()->hide();
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        TableFit::apply(table);
         for (int i = 0; i < base_.size(); ++i) {
             const QStringList cells{QString::number(pointIds_.value(i, i)), QString::number(base_[i].x()), QString::number(base_[i].y()),
                 i < readFreq_.size() ? QString::number(readFreq_[i]) : QStringLiteral("—"),
@@ -731,8 +738,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *cvl = new QVBoxLayout(ctl);
     if (experimental) cvl->setContentsMargins(0, 0, 0, 0);
     cvl->setSpacing(4);
-    auto *ch = new QHBoxLayout;
-    auto *ch2 = new QHBoxLayout;
+    auto *ch = experimental ? new QHBoxLayout : pageparts::wrapRow();
+    auto *ch2 = experimental ? new QHBoxLayout : pageparts::wrapRow();
     // Experimental: three equal groups, two rows each, instead of three ragged rows.
     experimentalui::ColumnBox *groups = nullptr;
     QGridLayout *offsets = nullptr, *limits = nullptr;
@@ -1330,7 +1337,7 @@ void NvidiaTab::showCurveTransactions() {
     table->setHorizontalHeaderLabels({tr("Time"),tr("Operation"),tr("Evidence"),tr("GPU UUID")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    TableFit::apply(table);
     auto *detail = new QPlainTextEdit(dlg); detail->setReadOnly(true);
     layout->addWidget(table,1); layout->addWidget(detail,1);
     if (entries) for (qsizetype i=entries->size();i>0;--i) {

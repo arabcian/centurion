@@ -95,7 +95,7 @@ Columns Columns::setting(int width, Kind kind) {
     Columns c;
     if (kind == Option) { c.stock = width >= 560 ? 120 : 0; c.value = c.editor = 40; return c; }
     if (kind == Launch) { c.value = c.editor = width >= 780 ? 300 : width >= 560 ? 220 : 170; return c; }
-    if (width >= 1200) { c.stock = 160; c.value = 362; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
+    if (width >= 1200) { const int more = std::min(180, (width - 1200) / 3); c.stock = 160; c.value = 362 + more; c.editor = 202 + more; c.effects = EFFECTS; c.undo = 48; }
     else if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
     else if (width >= 780) { c.stock = 84; c.value = 190; c.editor = 156; c.effects = 216; c.undo = 46; }
     else { c.value = 200; c.editor = 150; c.effects = width >= 600 ? 180 : 0; c.undo = c.effects ? 46 : 36; }

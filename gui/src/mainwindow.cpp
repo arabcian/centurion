@@ -99,6 +99,28 @@
 // once it is back in the tray, hand that memory to the kernel.
 static void trimHeap() { ::malloc_trim(0); }
 
+namespace {
+/// The style moves the Classic tab strip to the right of the brand without making it shorter, so its end lay under the
+/// lock key. Here the strip ends before the key, and the key's corner is as high as the strip.
+class ClassicStrip final : public QObject {
+public:
+    ClassicStrip(QTabWidget *tabs, QWidget *corner) : QObject(tabs), tabs_(tabs), corner_(corner) { for (QWidget *w : {static_cast<QWidget *>(tabs), corner}) w->installEventFilter(this); }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Move || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) {
+            const int high = tabs_->tabBar()->sizeHint().height();
+            if (corner_->minimumHeight() != high) corner_->setFixedHeight(high);
+            if (corner_->y() != tabs_->tabBar()->y()) corner_->move(corner_->x(), tabs_->tabBar()->y());  // the style would hang it lower
+            tabs_->tabBar()->setMaximumWidth(std::max(200, tabs_->width() - tabs_->tabBar()->x() - corner_->sizeHint().width() - theme::GAP_S));
+        }
+        return false;
+    }
+private:
+    QTabWidget *tabs_;
+    QWidget *corner_;
+};
+}  // namespace
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
     setWindowTitle("Centurion Experimental");
@@ -108,9 +130,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     const QSize preferred(theme::experimentalEnabled() ? 1480 : 1080, theme::experimentalEnabled() ? 720 : 700);
     const QScreen *screen = QApplication::primaryScreen();
     resize(screen ? preferred.boundedTo(screen->availableGeometry().size() - QSize(24, 48)) : preferred);
-    // Below this the Experimental pages cannot show all of their controls. A window manager may still make it smaller.
-    if (theme::experimentalEnabled()) setMinimumSize(900, 600);
-    else setMinimumSize(620, 420);
+    // Below this the pages cannot show all of their controls. A window manager may still make it smaller.
+    setMinimumSize(900, 600);
 
     tabs_ = new QTabWidget;
     tabs_->setObjectName("mainTabs");  // header-band styling in theme.cpp
@@ -150,7 +171,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         if (m.unlocked()) m.lock(false); else m.requestUnlock(this);
     });
     if (!theme::experimentalEnabled()) setCentralWidget(tabs_);
-    if (!theme::experimentalEnabled()) tabs_->setCornerWidget(lockButton_, Qt::TopRightCorner);
+    if (!theme::experimentalEnabled()) {
+        // On the middle line of the tabs: the corner is as high as their strip, the key is not.
+        auto *corner = new QWidget;
+        auto *line = new QHBoxLayout(corner);
+        line->setContentsMargins(0, 0, theme::GAP_XS, 0);
+        line->addWidget(lockButton_, 0, Qt::AlignVCenter);
+        tabs_->setCornerWidget(corner, Qt::TopRightCorner);
+        new ClassicStrip(tabs_, corner);
+    }
     if (!theme::experimentalEnabled()) {
         // Classic retains its original header, tab strip and positioning.
         mark_ = new QWidget(tabs_);

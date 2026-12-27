@@ -1,4 +1,5 @@
 #include "calibrationdialog.h"
+#include "dialoglook.h"
 #include "consolelog.h"
 #include "glyphs.h"
 #include "pageparts.h"
@@ -109,10 +110,7 @@ public:
         grid->setVerticalSpacing(1);
         box = new QCheckBox;
         box->setAccessibleName(a.name);
-        // Automatic: no switch, because an open one would say that the group is left out. Its place stays.
-        QSizePolicy keep = box->sizePolicy();
-        keep.setRetainSizeWhenHidden(true);
-        box->setSizePolicy(keep);
+        // Automatic: no switch, because an open one would say that the group is left out; the words get its place.
         auto *mark = new QLabel;
         mark->setPixmap(glyphs::icon(QLatin1String(a.glyph)).pixmap(20, 20));
         grid->addWidget(box, 0, 0, 2, 1, Qt::AlignVCenter);
@@ -245,13 +243,8 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     start_ = new QPushButton;
     start_->setObjectName(QStringLiteral("btnAccent"));
     start_->setDefault(true);
-    auto *foot = new QHBoxLayout;
-    foot->setSpacing(theme::GAP_S);
-    foot->addLayout(words, 1);
-    foot->addWidget(cancelBoot_);
-    foot->addWidget(close);
-    foot->addWidget(start_);
-    all->addLayout(foot);
+    all->addLayout(words);
+    all->addLayout(dialoglook::foot({start_, cancelBoot_}, close, false));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     connect(start_, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBoot_, &QPushButton::clicked, this, [this] { cancelScheduled_ = true; accept(); });

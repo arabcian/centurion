@@ -109,6 +109,7 @@ void open(QTabWidget *tabs, QWidget *parent) {
     auto *hint = new QLabel(QObject::tr("Search pages, tools and settings. Enter navigates; it never applies a setting."));
     hint->setObjectName(QStringLiteral("expPaletteHint"));
     auto *footer = new QHBoxLayout;
+    footer->setContentsMargins(0, 0, 12, 6);  // the key as far from the frame as the search row
     footer->addWidget(hint, 1);
     auto *favorite = new QPushButton(QObject::tr("Add favorite"));
     favorite->setEnabled(false);

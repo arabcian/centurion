@@ -1,4 +1,5 @@
 #include "bootlogodialog.h"
+#include "dialoglook.h"
 #include "privileged.h"
 #include "theme.h"
 #include <QBuffer>
@@ -73,7 +74,6 @@ BootLogoDialog::BootLogoDialog(QWidget *parent) : QDialog(parent) {
     msg_->setTextFormat(Qt::RichText);
     v->addWidget(msg_);
 
-    auto *h = new QHBoxLayout;
     choose_ = new QPushButton(tr("Choose picture…"));
     apply_ = new QPushButton(tr("Apply"));
     restore_ = new QPushButton(tr("Restore Lenovo logo"));
@@ -81,12 +81,7 @@ BootLogoDialog::BootLogoDialog(QWidget *parent) : QDialog(parent) {
     apply_->setEnabled(false);
     restore_->setEnabled(false);
     choose_->setEnabled(false);
-    h->addWidget(choose_);
-    h->addWidget(apply_);
-    h->addWidget(restore_);
-    h->addStretch(1);
-    h->addWidget(close);
-    v->addLayout(h);
+    v->addLayout(dialoglook::foot({choose_, apply_, restore_}, close));
     connect(choose_, &QPushButton::clicked, this, &BootLogoDialog::choose);
     connect(apply_, &QPushButton::clicked, this, &BootLogoDialog::apply);
     connect(restore_, &QPushButton::clicked, this, &BootLogoDialog::restore);
