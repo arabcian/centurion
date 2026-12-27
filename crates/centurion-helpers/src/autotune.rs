@@ -3656,7 +3656,7 @@ mod tests {
         assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
         assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
         assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
-        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 12, 9, 3]);
+        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 8, 8, 3], "measured rows are not proposed by hand");
         for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
         for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
     }

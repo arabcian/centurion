@@ -367,7 +367,7 @@ mod tests {
     fn every_optimize_row_has_an_estimate_or_is_listed_as_unknown() {
         let listed: Vec<&str> = known().into_iter().chain(UNKNOWN.iter().copied()).collect();
         let missing: Vec<&str> = tune::TUNABLES.iter().map(|t| t.key)
-            .filter(|k| tune::home(k).is_empty() && !crate::effects::hand_only(k) && !listed.contains(k)).collect();
+            .filter(|k| tune::home(k).is_empty() && !crate::effects::EFFECTS.iter().any(|e| e.key == *k) && !listed.contains(k)).collect();
         assert!(missing.is_empty(), "neither in TUNED nor in UNKNOWN: {missing:?}");
         let mut once = listed.clone();
         once.sort_unstable();
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(once.len(), listed.len(), "a row is listed twice");
         for k in listed {
             assert!(tune::find(k).is_some(), "{k}: no such row");
-            assert!(!crate::effects::hand_only(k), "{k}: the hand-set table has it already, and calibration would skip it");
+            assert!(!crate::effects::EFFECTS.iter().any(|e| e.key == k), "{k}: the hand-set table has it already");
         }
     }
 
