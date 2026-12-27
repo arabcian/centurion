@@ -275,10 +275,8 @@ mod tests {
     /// shader, and the CPU agrees with the samples; with another n than was run it must not.
     #[test]
     fn shader_matches_rust() {
-        let Ok((_entry, instance)) = device::open() else { eprintln!("skipped: no Vulkan"); return; };
-        let gpus = device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { eprintln!("skipped: no CPU Vulkan device"); return; };
-        let mut rig = Known::new(Rc::new(Ctx::new(&instance, gpu).unwrap()), None).unwrap();
+        let Some((_entry, instance, gpu)) = device::test_cpu_device() else { return; };
+        let mut rig = Known::new(Rc::new(Ctx::new(&instance, &gpu).unwrap()), None).unwrap();
         fn run(rig: &mut Known, slot: usize, n: u32, seed: u32, disturb: (u32, u32, u32)) {
             let t = Instant::now();
             rig.submit(slot, Work::steps(n), seed, disturb).unwrap();
@@ -316,10 +314,8 @@ mod tests {
     /// word in the table, which only the reads can find.
     #[test]
     fn droop_matches_rust() {
-        let Ok((_entry, instance)) = device::open() else { eprintln!("skipped: no Vulkan"); return; };
-        let gpus = device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { eprintln!("skipped: no CPU Vulkan device"); return; };
-        let ctx = Rc::new(Ctx::new(&instance, gpu).unwrap());
+        let Some((_entry, instance, gpu)) = device::test_cpu_device() else { return; };
+        let ctx = Rc::new(Ctx::new(&instance, &gpu).unwrap());
         const MASK: u32 = (1 << 16) - 1;
         let table = ctx.buffer((MASK as u64 + 1) * 4, vk::BufferUsageFlags::STORAGE_BUFFER, Mem::Host).unwrap();
         let mut rig = Known::new(ctx, Some(&table)).unwrap();

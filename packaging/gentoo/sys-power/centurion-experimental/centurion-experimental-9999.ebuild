@@ -6,11 +6,11 @@ EAPI=8
 # README: Rust >= 1.89 (centurion-cpustress: AVX-512 intrinsics; cargo.eclass raises this to the oldest slot in tree).
 RUST_MIN_VER="1.89.0"
 
-# USE=lto / USE=pgo build with clang and lld: GCC needs far more time and memory for both.
+# Clang is an explicit compiler choice; PGO training currently uses llvm-profdata.
 LLVM_COMPAT=( {20..23} )
 LLVM_OPTIONAL=1
 
-inherit cargo cmake flag-o-matic git-r3 linux-info llvm-r2 optfeature systemd udev xdg
+inherit cargo cmake flag-o-matic git-r3 linux-info llvm-r2 optfeature systemd toolchain-funcs udev xdg
 
 DESCRIPTION="Centurion with the new interface: power, firmware and CPU/GPU curve tuning"
 HOMEPAGE="https://github.com/arabcian/centurion"
@@ -22,10 +22,10 @@ LICENSE="GPL-3+ OFL-1.1"
 # Dependent crate licenses
 LICENSE+=" Apache-2.0 MIT Unicode-3.0"
 SLOT="0"
-IUSE="acpi-call backup diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
+IUSE="acpi-call backup clang diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
 REQUIRED_USE="
-	lto? ( ${LLVM_REQUIRED_USE} )
-	pgo? ( ${LLVM_REQUIRED_USE} )
+	clang? ( ${LLVM_REQUIRED_USE} )
+	pgo? ( clang )
 "
 RESTRICT="!test? ( test )"
 
@@ -87,16 +87,11 @@ RDEPEND="
 "
 BDEPEND="
 	dev-qt/qttools:6[linguist]
-	lto? ( $(llvm_gen_dep '
+	clang? ( $(llvm_gen_dep '
 		llvm-core/clang:${LLVM_SLOT}
 		llvm-core/lld:${LLVM_SLOT}
 		llvm-core/llvm:${LLVM_SLOT}
-	') )
-	pgo? ( $(llvm_gen_dep '
-		llvm-core/clang:${LLVM_SLOT}
-		llvm-core/lld:${LLVM_SLOT}
-		llvm-core/llvm:${LLVM_SLOT}
-		llvm-runtimes/compiler-rt-sanitizers:${LLVM_SLOT}[profile]
+		pgo? ( llvm-runtimes/compiler-rt-sanitizers:${LLVM_SLOT}[profile] )
 	') )
 	screencast? ( virtual/pkgconfig )
 	xkb? ( virtual/pkgconfig )
@@ -116,7 +111,7 @@ pkg_setup() {
 		~NF_CONNTRACK ~NFT_CT ~INET_DIAG ~INET_TCP_DIAG ~INET_UDP_DIAG ~INET_DIAG_DESTROY"
 	linux-info_pkg_setup
 	# Puts the chosen LLVM slot first in PATH.
-	if use lto || use pgo; then
+	if use clang; then
 		llvm-r2_pkg_setup
 	fi
 	# linux-info's exported pkg_setup would otherwise shadow rust's.
@@ -135,19 +130,30 @@ src_prepare() {
 }
 
 src_configure() {
-	if use lto || use pgo; then
-		einfo "USE=lto/pgo: building with clang ${LLVM_SLOT} and lld"
+	# CMake/Cargo own LTO; do not also inject global native -flto flags.
+	filter-lto
+	if use clang; then
+		einfo "USE=clang: building with clang ${LLVM_SLOT} and lld"
 		export AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib
 		export CC="${CHOST}-clang-${LLVM_SLOT}" CXX="${CHOST}-clang++-${LLVM_SLOT}"
-		# CMake adds ThinLTO itself for USE=lto; a -flto from make.conf would mean full LTO here.
-		filter-lto
 		filter-flags '-fuse-ld=*'
-		# *FLAGS in make.conf may be written for GCC.
 		strip-unsupported-flags
 		append-ldflags -fuse-ld=lld
+	elif ! tc-is-gcc; then
+		einfo "USE=-clang: building with GCC"
+		export AR="${CHOST}-gcc-ar" NM="${CHOST}-gcc-nm" RANLIB="${CHOST}-gcc-ranlib"
+		export CC="${CHOST}-gcc" CXX="${CHOST}-g++"
+		filter-flags '-fuse-ld=*'
+		strip-unsupported-flags
+	fi
+	tc-export CC CXX AR NM RANLIB
+
+	# GCC's LTO objects are not supported by mold; use the GNU linker.
+	if use lto && ! use clang; then
+		filter-flags '-fuse-ld=*'
+		append-ldflags -fuse-ld=bfd
 	fi
 
-	# The Rust helpers always use fat LTO (Cargo.toml).
 	cargo_src_configure --frozen
 
 	# Portable build: no -march=native (that comes from the user's *FLAGS).
@@ -165,7 +171,7 @@ src_configure() {
 		-DCMAKE_DISABLE_FIND_PACKAGE_Qt6Multimedia=ON
 		-DCENTURION_BUILD_TESTS=$(usex test)
 	)
-	if use lto || use pgo; then
+	if use clang; then
 		# CMake looks for ${CHOST}-llvm-ar next to ${CHOST}-clang++, finds none and
 		# then turns LTO off with only a warning.
 		mycmakeargs+=(
@@ -188,6 +194,8 @@ src_configure() {
 src_compile() {
 	# Cargo.toml strips release binaries; leave that to portage.
 	export CARGO_PROFILE_RELEASE_STRIP=false
+	# Cargo.toml defaults to fat LTO outside Gentoo; honor USE=-lto here.
+	export CARGO_PROFILE_RELEASE_LTO=$(usex lto fat off)
 	cargo_src_compile
 
 	if use pgo; then
@@ -220,6 +228,15 @@ src_compile() {
 }
 
 src_test() {
+	# If installed, prefer the software Vulkan ICD over sandboxed hardware drivers.
+	# No software ICD is required for the ordinary package test suite.
+	if [[ -z ${VK_DRIVER_FILES} && -z ${VK_ICD_FILENAMES} ]]; then
+		local icd
+		for icd in "${BROOT}"/usr/share/vulkan/icd.d/lvp_icd*.json; do
+			[[ -f ${icd} ]] || continue
+			local -x VK_DRIVER_FILES="${VK_DRIVER_FILES:+${VK_DRIVER_FILES}:}${icd}"
+		done
+	fi
 	cargo_src_test
 	# The GUI tests create a QApplication.
 	local -x QT_QPA_PLATFORM=offscreen
