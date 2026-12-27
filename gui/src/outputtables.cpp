@@ -295,7 +295,7 @@ QList<Table> parse(const QString &text) {
 View::View(QWidget *parent) : QWidget(parent), tabs_(new QTabWidget) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    tabs_->setDocumentMode(true);
+    tabs_->setDocumentMode(!theme::experimentalEnabled());
     tabs_->setTabBarAutoHide(true);
     layout->addWidget(tabs_);
 }

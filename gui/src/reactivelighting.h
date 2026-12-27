@@ -42,6 +42,8 @@ public:
     Q_SIGNAL void failed(const QString &error);
     /// A stream started and reached the keyboard; `id` is its sceneModes() id.
     Q_SIGNAL void streaming(const QString &id);
+    /// Selection or stream state changed; observers should read requestedMode().
+    Q_SIGNAL void changed();
 
 private:
     using Mode = lighting::LiveMode;
@@ -87,7 +89,6 @@ private:
             (helper_->state() != QProcess::NotRunning || audio_.state() != QProcess::NotRunning);
     }
 
-    Q_SIGNAL void changed();
     /// A frame reached the keyboard, or the stream stopped (previousFrame_ is empty).
     Q_SIGNAL void frameShown();
 

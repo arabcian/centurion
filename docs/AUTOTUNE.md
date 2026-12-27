@@ -296,11 +296,41 @@ only be scored by rules. A session on battery adds a DEV phase: runtime PM of PC
 connected USB devices, HDA codec / controller power-down, USB autosuspend of connected
 devices, NVMe APST tolerance, SATA ALPM and AHCI runtime PM, disk APM, panel ABM, Ethernet
 EEE. A run lets the devices settle for 3 s and averages the battery reading over at least
-10 s and four fresh updates; nothing else runs. Left out on purpose: PCIe ASPM policy and
+10 s and four fresh updates; nothing else runs during that window. Left out on purpose: PCIe ASPM policy and
 per-link ASPM (they reach the NVIDIA dGPU's links; a D3cold wake failure is a hard hang),
 radios (a choice of what to use), the iGPU DPM level, suspend mode and Wake-on-LAN. The
-DEV model adds to the joint model with the power weight alone (it measures nothing else);
-rule-chosen device values stay unless the measurements credibly contradict them.
+DEV model adds to the joint model with the power weight and, for the drive's wake-up, the
+latency weight times the storage weight; rule-chosen device values stay unless the
+measurements credibly contradict them.
+
+**What waking the drive costs.** A session with the NVMe sleep limit
+(`pm.nvme_latency_us`) also reads the drive after the power window: it leaves every NVMe
+drive alone for 2.5 s, then times one 4 KiB direct read at a random place (read-only), twice
+per run (about 6 s more). A wait during which any other I/O reached a drive is repeated, at
+most four waits per run; without two quiet ones the run has no such figure. The value is
+compared as `ln((frame + wake) / (frame + reference))` with a frame of 16.7 ms: 8 ms instead
+of 0.1 ms counts as half a frame, not as eighty times worse. That scale is a judgement, not a
+measurement. Tried are 0 (no sleep) and a tenth of the live limit, never a deeper limit than
+the live one: a low limit may be there because the drive fails to wake. The limit picks
+among a few sleep states, so no value between two measured ones is proposed. The rows of
+single drives stay manual.
+
+## Wi-Fi power save
+
+`sudo centurion-calibrate --wifi-probe` (about 3 minutes, a command of its own so that it does not
+lengthen every session) switches 802.11 power save off / on / on / off in 15 s blocks and
+pings the local gateway about twice a second, nothing else. Neighbouring blocks are compared
+in pairs, typical and 90 % answer times against the same 16.7 ms frame; a 95 % interval
+that holds zero counts as "no difference" only when it stays within ±0.1. Nothing is stored when
+the interval is wider than that (too noisy to tell), when the gateway does not answer or
+leaves more than 10 % of the pings of a state unanswered, when the connection drops or changes gateway, or when another program
+changes power save. The setting goes back in every case (`--restore` after a crash).
+
+The signature keeps the adapter's driver and model, the answer times and the date, not the
+network's name or addresses. Autotune takes the result in place of its latency estimate while
+that adapter is present; what the radio draws stays an estimate. The result holds for the access
+point it was measured with: run it again on another network. The probe refuses to run
+while the wireless power-management switch is on, and it needs IPv4 and `iw`.
 
 ## CPU-GPU budget
 
@@ -618,6 +648,30 @@ journal, so the run measured an EPP change and later runs started from another
 EPP than the reference. Rows an older version logged for these keys stay in the
 model as context; they never decide the key (the goal's rule does).
 
+**Settings the benchmarks cannot judge.** `vm.overcommit_memory` with its companions
+(`vm.overcommit_ratio`, `vm.user_reserve_kbytes`, `vm.admin_reserve_kbytes`),
+`vm.lowmem_reserve_ratio_dma32`, `kernel.sched_rr_timeslice_ms`, `kernel.watchdog_thresh`,
+`kernel.split_lock_mitigate` and `fs.fuse_max_pages_limit` are out of the plan. No
+benchmark depends on them, and strict overcommit (2) can stop a game, a browser or Wine
+from starting while memory is free: that is never tried unattended. What an older
+signature holds for them decides nothing; the split-lock rule of autotune stays.
+
+**Frequency floor.** `cpu.min_freq` is measured on the quiet machine (idle power, frame
+loop, game-loop frame time and power): the two floors `lowest_nonlinear` and
+`cpuinfo_min` against each other. Autotune follows the measurement where the benchmarks
+see an effect and its rule otherwise. A floor that is neither of the two, or differs
+between cores, is not measured. Intel offers one floor only, so there is nothing to compare.
+
+**One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
+CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key
+without a row of its own (like `launch.slice_us`): it writes one value to both CCD rows,
+and every run of the session starts from its reference on both. Values: performance, 64
+(only where the driver takes numbers: amd-pstate since 7.1, intel_pstate with HWP EPP),
+balance_performance, balance_power, power. It is skipped while a governor is
+`performance` or dynamic EPP is on. Autotune lets a measured value replace the goal's rule
+only when the rule's own value was measured too and loses by the margin; while gaming on an
+X3D part only the V-Cache die changes, the frequency die keeps its role.
+
 **Design, not a queue.** The old flow measured one knob at a time (`ref, c1 … cn,
 ref`), so every effect rested on two or three runs, interactions were never
 seen, and a change had to prove itself alone. The default mode is a
@@ -758,7 +812,8 @@ pays a stability cost of 0.25 × the stability weight (a price, not a ban).
 
 **THP.** Tested as its own family: the `thp` group (enabled never / madvise /
 always, each with or without 16–64 KiB mTHP), `thp.defrag`, `thp.shmem_enabled`
-and the 128 KiB – 1 MiB mTHP sizes as separate knobs, idle and loaded. The heap
+and the 128 KiB – 1 MiB mTHP sizes as separate knobs, idle and loaded, and so is
+`thp.mthp_shmem_64k` (within_size / never; `always` wastes memory this probe cannot see). The heap
 probe (a disposable child, 2 MiB-aligned heaps) measures what THP changes:
 sparse-heap footprint (bloat), fault latency and huge-page coverage of a plain
 heap, dependent random loads over a plain heap (TLB reach programs get without
@@ -1037,6 +1092,7 @@ centurion-calibrate --list [--budget N]            # knobs, excluded keys, depth
 sudo centurion-calibrate --scene Gaming            # measure in the Gaming scene's power context
 sudo centurion-calibrate --verify "Auto Gaming"    # the whole preset against the boot state (ABBA)
 sudo centurion-calibrate --gpu-coupling            # while a GPU-bound game runs: CPU-GPU power coupling
+sudo centurion-calibrate --wifi-probe              # connected to Wi-Fi: what power save adds to the way to the gateway
 sudo centurion-calibrate --field ~/flm/*.csv       # import game sessions' frame-time logs (A/B)
 sudo centurion-calibrate --schedule-boot --sessions 4   # calibrate at the next boot (idle, on AC)
 centurion-calibrate --status                       # boot calibration status
@@ -1077,6 +1133,7 @@ All options:
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
 | `--verify NAME [--rounds N] [--io] [--phase load] [--goal G\|all] [--sequential]` | the whole preset NAME against the boot state, ABBA |
 | `--gpu-coupling [--secs S]` | CPU-GPU power coupling while a GPU-bound load runs |
+| `--wifi-probe [--secs S]` | answer times of the local gateway with Wi-Fi power save on and off (default 180 s) |
 | `--field LOG... [--game NAME]` | import game sessions' frame-time logs (see *Field evidence*) |
 | `--schedule-boot [--sessions N] [--budget MIN] [--scene NAME]`, `--cancel-boot` | calibration at the next boot |
 | `--status` | boot calibration status (JSON) |
@@ -1157,7 +1214,19 @@ picks it; a shallow cap with a real measured latency gain can still win for gami
 | `mm.lru_gen_min_ttl` | scored against OOM risk; with the default weights it stays off |
 | `vm.compaction_proactiveness`, `vm.vfs_cache_pressure` | scored; at least one defrag path stays on with THP `always` |
 
+## Scheduler defaults
+
+- `sched.feat_next_buddy` has no rule: the kernel switched it on in Nov 2025 and off again in
+  Jan 2026, and releases ship with it off. Only a measurement turns it on.
+- `wq.affinity_scope` goes back to the kernel's default: `cache_shard` since 7.1, `cache` before.
+- `kernel.rcu_expedited` left at 1 is set to 0, unless `rcupdate.rcu_expedited` is on the kernel
+  command line: then it is your choice and only noted. `kernel.rcu_normal` is manual.
+
 ## Storage
+
+F2FS: power saving sets the checkpoint interval to 120 s (stock 60) and, on kernel 7.4+, the
+metadata writeback to 15 s (stock 5). Both are estimates; a crash can lose up to about 2 min of
+work no program synced. Other goals leave them alone.
 
 Without a signature: flash-only machines get `none`, a spinning disk
 `bfq`/`mq-deadline`; read-ahead 256 KiB for gaming, 512 KiB (2 MiB on a
@@ -1170,7 +1239,9 @@ queue depth × throttling × dirty window), weighed by the storage weight.
 ## Devices
 
 Runtime PM, ASPM, USB autosuspend, NVMe APST, HDA power save, Wi-Fi power save
-and suspend mode are scored with a stability cost.
+and suspend mode are scored with a stability cost. On MediaTek adapters (mt76) gaming turns runtime PM
+and deep sleep off and power saving turns them on (estimates, not measured; other goals leave them
+alone). The wireless power-management switch keeps them from being turned on.
 
 **Suspend mode leans towards s2idle.** It is the path current laptop firmware and drivers are
 validated on and it resumes in about a second; S3 (`deep`) saves drain but its firmware path is
@@ -1182,6 +1253,19 @@ or more still can). Boot parameters win:
 `usbcore.autosuspend=` → USB autosuspend is never touched; `pcie_aspm=force` →
 deeper ASPM states carry a larger risk; `pcie_aspm=off` → no ASPM rows.
 `kernel.watchdog` is never turned off (a hang would leave no log).
+
+## Settings to try by hand
+
+223 rows are set by hand only (`effects.rs`): the calibration never measures them and Autotune never writes them,
+because every further measured key makes small effects harder to tell apart. Each carries an estimate of what a change
+does to latency, throughput, power, memory, stability and storage, read from the kernel's source, not measured. The
+Optimize page shows it beside the setting ("If you change it"), the System tools pages in the tooltip.
+
+The report lists the ones that fit the goal's weights under `advice` (page: "You can try by hand"), at most 12:
+`u = Σ weight × effect` with 0.03, 0.08 and 0.15 for one, two and three steps, from 0.03 up. Left out are rows that this
+machine lacks, that carry a warning, that another setting overrides, that you already changed, that only matter in a
+special case (servers, RAID, network shares, virtual machines), and those of the System tools pages. The list never enters
+the preset, its score or its verification.
 
 ## Hard limits (audit)
 

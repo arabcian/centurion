@@ -35,7 +35,7 @@ inline const char *color(const QString &name) {
     if (any({"pulse", "curve", "chip", "gpu", "check", "battery"})) return theme::OK;
     if (any({"boost", "memory", "ranges", "keyboard", "list"})) return theme::PURPLE;
     if (any({"sync", "shaper", "clock", "sliders", "fan", "switch", "save"})) return theme::INFO;
-    if (any({"terminal", "undo"})) return theme::FG_DIM;
+    if (any({"terminal", "undo", "redo"})) return theme::FG_DIM;
     // States: the word beside them says the same.
     if (any({"ok", "play", "plus"})) return theme::OK;
     if (any({"notice"})) return theme::WARN;
@@ -152,7 +152,8 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, const QCo
             p.restore();
         }
         dot(8, 8, 1.3);
-    } else if (is("undo")) {  // back to the factory value
+    } else if (is("undo") || is("redo")) {  // back, or its mirror image: forward again
+        if (is("redo")) p.setTransform(QTransform(-1, 0, 0, 1, 16, 0), true);
         p.drawPolyline(QPolygonF{{5.8, 2.6}, {2.6, 5.8}, {5.8, 9}});
         QPainterPath path(QPointF(2.8, 5.8));
         path.lineTo(9.4, 5.8);
@@ -306,6 +307,13 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, const QCo
         p.drawPolygon(QPolygonF{{1.8, 12.8}, {1.8, 3.4}, {6, 3.4}, {7.6, 5.4}, {14.2, 5.4}, {14.2, 12.8}});
     } else if (is("star")) {
         p.drawPolygon(QPolygonF{{8, 1.8}, {9.8, 5.8}, {14.2, 6.2}, {10.9, 9.2}, {11.8, 13.6}, {8, 11.4}, {4.2, 13.6}, {5.1, 9.2}, {1.8, 6.2}, {6.2, 5.8}});
+    } else if (is("question")) {
+        p.drawEllipse(QPointF(8, 8), 6.4, 6.4);
+        QPainterPath hook(QPointF(6.1, 6.6));
+        hook.cubicTo(6.1, 3.9, 10, 4, 9.9, 6.5);
+        hook.cubicTo(9.8, 7.9, 8, 7.8, 8, 9.3);
+        p.drawPath(hook);
+        dot(8, 11.5, 0.95);
     } else if (is("note")) {
         p.drawPolygon(QPolygonF{{3, 1.8}, {10, 1.8}, {13, 4.8}, {13, 14.2}, {3, 14.2}});
         for (double y : {6.6, 9.0, 11.4}) p.drawLine(QPointF(5.4, y), QPointF(y > 11 ? 8.6 : 10.6, y));
@@ -378,7 +386,7 @@ inline void paintTile(QPainter &p, const QRectF &box, const QString &name) {
     face.setColorAt(0, wash(64));
     face.setColorAt(1, wash(22));
     p.setPen(QPen(wash(90), 1));
-    p.setBrush(face);
+    p.setBrush(theme::shade(face));
     const double radius = box.width() * 0.26, inset = box.width() * 0.2;
     p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     p.restore();
@@ -483,7 +491,7 @@ inline void items(QComboBox *box, std::initializer_list<const char *> names) {
 class Caption final : public QLabel {
 public:
     explicit Caption(const QString &text, const QString &glyph, int size = 12) : QLabel(text), glyph_(glyph), size_(size) {
-        setIndent(size_ + 5);
+        setIndent(size_ + (size_ > 14 ? 8 : 5));
         setMinimumHeight(size_);
     }
 protected:
@@ -497,17 +505,25 @@ private:
     const int size_;
 };
 
-/// The glyph before a card's title (Experimental). The style sheet leaves room for it: [titleGlyph="true"].
+/// A group inside another card. Its title stands at the left, a card's own in the middle (theme.cpp, CardTitle).
+inline bool nested(const QWidget *card) {
+    for (const QWidget *w = card->parentWidget(); w && !w->isWindow(); w = w->parentWidget())
+        if (qobject_cast<const QGroupBox *>(w)) return true;
+    return false;
+}
+
+/// The glyph before a nested group's title (Experimental). The style sheet leaves room for it: [titleGlyph="true"].
 class CardGlyph final : public QWidget {
 public:
     CardGlyph(QGroupBox *card, const QString &glyph) : QWidget(card), glyph_(glyph) {
         card->setProperty("titleGlyph", true);
+        card->setProperty("glyph", glyph);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         resize(SIZE, SIZE);
         card->installEventFilter(this);
         place();
     }
-    static constexpr int SIZE = 14;
+    static constexpr int SIZE = 16;
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched == parent() && (event->type() == QEvent::Show || event->type() == QEvent::Resize ||
@@ -515,6 +531,7 @@ protected:
         return false;
     }
     void paintEvent(QPaintEvent *) override {
+        if (!nested(parentWidget())) return;  // the title paints it
         QPainter p(this);
         paint(p, rect(), glyph_, isEnabled());
     }
@@ -526,7 +543,8 @@ private:
         option.text = card->title();
         option.subControls = QStyle::SC_GroupBoxLabel | QStyle::SC_GroupBoxFrame;
         const QRect title = card->style()->subControlRect(QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxLabel, card);
-        move(10, title.center().y() + 1 - SIZE / 2);
+        // Nested sections start at the left edge, card titles stand in the middle: the glyph goes with the words.
+        move(title.left() - 21, title.center().y() + 1 - SIZE / 2);
         raise();
     }
     const QString glyph_;

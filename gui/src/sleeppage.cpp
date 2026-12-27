@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "sleeppage.h"
 #include "glyphs.h"
 #include "sysadmin.h"
@@ -145,8 +146,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(wake_, 1);
     sources_ = muted(QString());
     root->addWidget(sources_);
-    root->addWidget(muted(QStringLiteral(
-        "Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, "
+    root->addWidget(muted(tr("Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, "
         "or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. "
         "Keep the lid (LID*) and the power button enabled.")));
 
@@ -160,6 +160,16 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     bag->addWidget(minutes);
     bag->addStretch(1);
     root->addLayout(bag);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        bag->insertStretch(0, 1);
+        centred({summary_});
+        auto *sleepsPart = static_cast<QVBoxLayout *>(tabs->widget(0)->layout());
+        sleepsPart->insertWidget(sleepsPart->indexOf(diagOut_), (new ActionBar(nullptr, strip({diag_, hib_}), nullptr))->bare());
+        for (int i = 0; i < tabs->count(); ++i)
+            for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
+        finish(page, new ActionBar(modeBox_, primary(bRefresh), history));
+    }
 
     connect(wake_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (filling_ || col != 2) return;

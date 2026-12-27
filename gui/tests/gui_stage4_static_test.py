@@ -37,9 +37,9 @@ class Stage4(unittest.TestCase):
         self.assertIn('(previous == 1 ? 24 : 0)',s('workspacefields.h'))
         self.assertIn('home/experimentalPanelOrder',h)
         self.assertIn('visible==lastVisible',h)
-        self.assertIn('sample.ms - previousMs > gapMs()',t)
-        self.assertIn('samples_.size() > 8192',t)
-        self.assertIn('now - samples_.constLast().ms <= gapMs()',t)
+        self.assertIn('it->ms - previousMs > gapMs()',t)
+        self.assertIn('samples.size() > 8192',t)
+        self.assertIn('log_->clock.elapsed() - samples_.constLast().ms > gapMs()',t)
         # Three missed readings, and never less than the former 6 s.
         self.assertIn('return 3 * std::max(refreshrate::HOME_MS, refreshrate::ms(',t)
         self.assertIn('HOME_MS = 2000;',s('refreshrate.h'))

@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -157,9 +158,10 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
 
-    root->addWidget(muted(tr("Puts a fixed load on every CPU thread for a few minutes and records the temperature, fan speed and clock. "
+    auto *intro = muted(tr("Puts a fixed load on every CPU thread for a few minutes and records the temperature, fan speed and clock. "
                              "The first clean run becomes the baseline; later runs are compared with it, so dust in the fans or dried-out thermal paste "
-                             "show up as a hotter die, louder fans or lower clocks. Results are only compared under the same firmware settings (below).")));
+                             "show up as a hotter die, louder fans or lower clocks. Results are only compared under the same firmware settings (below)."));
+    root->addWidget(intro);
     context_ = new QLabel;
     context_->setTextFormat(Qt::RichText);
     context_->setWordWrap(true);
@@ -259,9 +261,27 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
     remind->addWidget(remindDays_);
     remind->addStretch(1);
     root->addLayout(remind);
-    root->addWidget(muted(tr("For a fair comparison: plug in the charger, leave the fans on Auto, close other programs, use the same room and the same test length. "
-                             "A changed power limit or temperature target starts a new baseline, since it changes how much heat the load makes.")));
+    auto *fair = muted(tr("For a fair comparison: plug in the charger, leave the fans on Auto, close other programs, use the same room and the same test length. "
+                             "A changed power limit or temperature target starts a new baseline, since it changes how much heat the load makes."));
+    root->addWidget(fair);
 
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        forget_->setObjectName(QStringLiteral("btnDanger"));
+        remind->insertStretch(0, 1);
+        centred({context_, live_, verdict_});
+        for (QLabel *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l->wordWrap()) l->setAlignment(Qt::AlignCenter);
+        // "(below)" points the wrong way from here, in every language the last bracket of the text.
+        const QString words = intro->text();
+        if (const qsizetype open = words.lastIndexOf(QLatin1Char('(')), close = words.lastIndexOf(QLatin1Char(')')); open > 0 && close > open)
+            intro->setText(QString(words).remove(open - 1, close - open + 2));
+        // Short names, so that the bar keeps one line; the tooltips say the whole of it.
+        for (QPushButton *key : {baseline_, forget_}) key->setToolTip(key->toolTip().isEmpty() ? key->text() : key->text() + QLatin1Char('\n') + key->toolTip());
+        baseline_->setText(tr("Set as Baseline"));
+        forget_->setText(tr("Forget Results"));
+        root->insertWidget(root->indexOf(fair), intro);  // the settings and the verdict lead, the explanations follow the table
+        finish(root, new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
+    }
     connect(run_, &QPushButton::clicked, this, &CoolingPage::start);
     connect(compare_, &QPushButton::clicked, this, &CoolingPage::compareSelected);
     connect(fanMax_, &QPushButton::clicked, this, &CoolingPage::fanMaxStart);
@@ -573,6 +593,17 @@ void CoolingPage::fanMaxStart() {
 
 void CoolingPage::fanBegin() {
     fanPrev_ = fans_.targets();
+    if (fanPrev_.isEmpty() || std::any_of(fanPrev_.cbegin(), fanPrev_.cend(), [](const auto &p) { return p.second < 0; })) {
+        fanTesting_ = false;
+        operations::notifyChanged();
+        setRunning(false);
+        // The status refresh enables the buttons again; on its own it would hide the banner.
+        tool({QStringLiteral("status")}, [this](const QJsonObject &s) {
+            fillStatus(s);
+            showVerdict(tr("The previous fan targets could not be verified; the fan test was not started."), theme::WARN);
+        });
+        return;
+    }
     fanPrevMax_ = fans_.maxMode();
     fanPeaks_.clear();
     fanFailure_.clear();
@@ -697,6 +728,23 @@ void CoolingPage::fanRestore(int tries, std::function<void(bool)> done) {
     fanMaxed_ = false;
     if (fanPrevMax_) { done(true); return; }  // they were at maximum before the test: leave them there
     fans_.allAuto();
+    fanRestoreTargets(0, std::move(done));
+}
+
+void CoolingPage::fanRestoreTargets(int tries, std::function<void(bool)> done) {
+    if (fans_.busy() && tries < 60) {
+        QTimer::singleShot(500, this, [this, tries, done] { fanRestoreTargets(tries + 1, done); });
+        return;
+    }
+    if (fans_.busy() || fans_.maxMode()) { done(false); return; }
+    const auto targets = fans_.targets();
+    if (targets.size() != fanPrev_.size() || std::any_of(targets.cbegin(), targets.cend(), [](const auto &p) { return p.second != 0; })) {
+        done(false); return;
+    }
+    for (const auto &p : std::as_const(fanPrev_))
+        if (std::none_of(targets.cbegin(), targets.cend(), [&](const auto &t) { return t.first == p.first; })) {
+            done(false); return;
+        }
     for (const auto &p : std::as_const(fanPrev_))
         if (p.second > 0) fans_.setTarget(p.first, p.second);
     fanCheckRestore(0, std::move(done));

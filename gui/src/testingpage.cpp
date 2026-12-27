@@ -11,7 +11,9 @@
 #include "limitwatch.h"
 #include "testingpresets.h"
 #include "testingsampler.h"
+#include "pageparts.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "sysinfo.h"
@@ -97,7 +99,8 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     font.setBold(true);
     heading->setFont(font);
     layout->addWidget(heading);
-    layout->addWidget(note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this));
+    auto *readOnly = note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this);
+    layout->addWidget(readOnly);
     enableWrites_ = new QCheckBox(tr("Unlock experimental settings"), this);
     restoreAll_ = new QPushButton(tr("Restore all original values"), this);
     glyphs::button(restoreAll_, "history");
@@ -106,6 +109,17 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     writes->addStretch(1);
     writes->addWidget(restoreAll_);
     layout->addLayout(writes);
+    if (theme::experimentalEnabled()) {
+        // The page's own header names it already. One row: the lock, what it means, the way back.
+        heading->hide();
+        auto *remark = new pageparts::Note(720);
+        remark->setText(readOnly->text());
+        remark->setAlignment(Qt::AlignCenter);
+        remark->setProperty("role", "muted");
+        readOnly->hide();
+        layout->insertWidget(0, (new pageparts::ActionBar(enableWrites_, remark, restoreAll_))->bare(pageparts::HEAD_ROW));
+        layout->setContentsMargins(8, 4, 8, 6);
+    }
     notice_ = note({}, this);
     dismissCrash_ = new QPushButton(tr("Dismiss"), this);
     glyphs::button(dismissCrash_, "off");
@@ -131,8 +145,9 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         updateControls();
     });
     layout->addWidget(tabs_, 1);
-    tabs_->setDocumentMode(true);
+    tabs_->setDocumentMode(!theme::experimentalEnabled());
 
+    const int lead = theme::experimentalEnabled() ? 1 : 0;  // the stretch before the first control
     const auto addButton = [this](Pane &pane, const QString &label, auto action) {
         auto *b = new QPushButton(label, pane.widget);
         pane.controls->insertWidget(pane.controls->count() - 1, b);
@@ -140,11 +155,18 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         return b;
     };
     pcieTabs_ = new QTabWidget(tabs_);
-    pcieTabs_->setDocumentMode(true);
+    pcieTabs_->setDocumentMode(!theme::experimentalEnabled());
     tabs_->addTab(pcieTabs_, tr("PCIe"));
-    auto &state = addTab(PcieState, tr("Links and Power"),
-        tr("Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing."), pcieTabs_);
-    linkRead_ = addButton(state, tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
+    if (theme::experimentalEnabled()) {
+        addTab(PcieState, tr("Links"), tr("The speed, width and error counters of every PCIe device. Reading changes nothing."), pcieTabs_);
+        addTab(PciePower, tr("Power State"), tr("The power state of every PCIe device, and whether it may switch off completely (D3cold). Reading changes nothing."), pcieTabs_);
+        addTab(PciePorts, tr("Ports"), tr("The port every device hangs on: what both ends can do, and the link they run now. Reading changes nothing."), pcieTabs_);
+    } else {
+        addTab(PcieState, tr("Links and Power"),
+            tr("Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing."), pcieTabs_);
+    }
+    for (Index index : {PcieState, PciePower, PciePorts})
+        if (panes_[index].widget) linkReads_ << addButton(panes_[index], tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
     auto &pcie = addTab(PcieCompare, tr("A/B Comparison"),
         tr("Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order. Run A/B in Edit settings does the whole sequence for one setting."), pcieTabs_);
     linkA_ = addButton(pcie, tr("Capture A"), [this] { capture(Capture::LinkA); });
@@ -156,7 +178,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing."), pcieTabs_);
     latency_ = addButton(latency, tr("Measure drive latency"), [this] { measureLatency(); });
     addTab(PcieJournal, tr("Experiment Journal"), tr("Every finished A/B experiment, and how often repeats agreed."), pcieTabs_);
-    connect(pcieTabs_, &QTabWidget::currentChanged, this, [this](int index) { if (index == PcieJournal) showJournal(); });
+    connect(pcieTabs_, &QTabWidget::currentChanged, this, [this] { if (pcieTabs_->currentWidget() == panes_[PcieJournal].widget) showJournal(); });
     auto *latencyForm = new QFormLayout;
     auto *latencies = new QHBoxLayout;
     for (int i = 0; i < 2; ++i) {
@@ -174,7 +196,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs."));
     nvmeDrive_ = new QComboBox(nvme.widget);
     nvmeDrive_->setAccessibleName(tr("Drive to load"));
-    nvme.controls->insertWidget(0, nvmeDrive_);
+    nvme.controls->insertWidget(0 + lead, nvmeDrive_);
     nvmeLoadStart_ = addButton(nvme, tr("Start load test"), [this] { startLoad(); });
     nvmeLoadStart_->setToolTip(tr("Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature."));
     nvmeLoadStop_ = addButton(nvme, tr("Stop"), [this] { cancelSampling(); });
@@ -189,7 +211,9 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     nvmeWatchButton_ = addButton(nvme, tr("Watch temperatures"), [this] { if (nvmeWatch_) endNvmeWatch(); else startNvmeWatch(false); });
     nvmeWatchButton_->setToolTip(tr("Reads the drive's sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages. The readings can keep the drive out of its deepest sleep state, so do not measure idle power at the same time."));
     nvmeSpeedName_ = new QLabel(tr("Read speed"), nvme.widget);
-    nvmeCharts_ = addCharts(nvme, {{&nvmeTemperature_, new QLabel(tr("Temperature"), nvme.widget)}, {&nvmeSpeed_, nvmeSpeedName_}});
+    nvmeTemperatureName_ = new QLabel(tr("Temperature"), nvme.widget);
+    nvmeCharts_ = addCharts(nvme, {{&nvmeTemperature_, nvmeTemperatureName_}, {&nvmeSpeed_, nvmeSpeedName_}});
+    if (theme::experimentalEnabled()) splitNvme();
     nvmeRuns_ = healthtesting::savedNvmeRuns(savedObject(NvmeRuns));
     if (!nvmeRuns_.isEmpty()) {
         showNvme();
@@ -201,10 +225,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsLength_ = new QComboBox(limits.widget);
     limitsLength_->setAccessibleName(tr("Length of the observation"));
     for (int minutes : {1, 5, 15, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
-    limits.controls->insertWidget(0, limitsLength_);
+    limits.controls->insertWidget(0 + lead, limitsLength_);
     limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
     limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
-    limits.controls->insertWidget(1, limitsGpu_);
+    limits.controls->insertWidget(1 + lead, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
     limitsSave_ = addButton(limits, tr("Save setup"), [this] { saveRecipe(); });
@@ -214,6 +238,11 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsRecipe_ = savedObject(LimitsRecipe);
     limitsGpuName_ = new QLabel(tr("GPU power"), limits.widget);
     limitsCharts_ = addCharts(limits, {{&limitsCpu_, new QLabel(tr("CPU package power"), limits.widget)}, {&limitsGpuPower_, limitsGpuName_}});
+    if (theme::experimentalEnabled()) {
+        limitsCpu_->setAccent(&theme::INFO);
+        limitsGpuPower_->setAccent(&theme::OK);
+        splitLimits();
+    }
     limitsLoad_ = new QComboBox(limits.widget);
     limitsLoad_->setAccessibleName(tr("What is running now"));
     limitsLoad_->setToolTip(tr("Choose this when you start or stop a load yourself. The report compares the readings under each load."));
@@ -222,19 +251,19 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(limitsLoad_, &QComboBox::activated, this, [this](int load) {
         if (watch_) watch_->log().setLoad(QDateTime::currentDateTime(), healthtesting::Load(load));
     });
-    addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
+    limitsHistory_ = addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
-            {PcieState, QStringLiteral("pcie")}, {PcieCompare, QStringLiteral("pcie")},
+            {PcieState, QStringLiteral("pcie")}, {PciePower, QStringLiteral("pcie")}, {PciePorts, QStringLiteral("pcie")}, {PcieCompare, QStringLiteral("pcie")},
             {Nvme, QStringLiteral("nvme")}, {Limits, QStringLiteral("limits")}}) {
-        editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
+        if (panes_[index].widget) editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
     }
     auto &wmi = addTab(Wmi, tr("WMI Events"),
         tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change."));
     wmiAction_ = new QComboBox(wmi.widget);
     wmiAction_->setAccessibleName(tr("Action to correlate"));
     wmiAction_->addItems({QStringLiteral("Fn+Q"), QStringLiteral("Fn+Space"), tr("Camera switch"), tr("Charger change"), tr("Other single action")});
-    wmi.controls->insertWidget(0, wmiAction_);
+    wmi.controls->insertWidget(0 + lead, wmiAction_);
     wmiIdleButton_ = addButton(wmi, tr("Capture quiet window"), [this] { startWmi(true); });
     wmiActionButton_ = addButton(wmi, tr("Capture action window"), [this] { startWmi(false); });
     wmiStop_ = addButton(wmi, tr("Stop"), [this] { stopWmi(false); });
@@ -244,7 +273,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     sleepCount_ = new QComboBox(sleep.widget);
     sleepCount_->setAccessibleName(tr("Number of sleeps"));
     for (int count : {1, 3, 10, 20}) sleepCount_->addItem(tr("Sleeps: %1").arg(count), count);
-    sleep.controls->insertWidget(0, sleepCount_);
+    sleep.controls->insertWidget(0 + lead, sleepCount_);
     sleepStart_ = addButton(sleep, tr("Start sleep test…"), [this] { startSleep(); });
     sleepStop_ = addButton(sleep, tr("Stop"), [this] {
         sleep_->stop();
@@ -260,9 +289,11 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         if (tabs_->currentWidget() == panes_[Wmi].widget) showWmi();
     });
 
-    auto *lockedAppearance = new QGraphicsOpacityEffect(this);
-    lockedAppearance->setOpacity(0.55);
-    setGraphicsEffect(lockedAppearance);
+    if (theme::richGraphics()) {
+        auto *lockedAppearance = new QGraphicsOpacityEffect(this);
+        lockedAppearance->setOpacity(0.55);
+        setGraphicsEffect(lockedAppearance);
+    }
     timer_->setInterval(SampleIntervalMs);
     connect(timer_, &QTimer::timeout, this, &TestingPage::tick);
     wmiTimer_->setSingleShot(true);
@@ -274,8 +305,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(&lock, &unlock::Manager::changed, this, &TestingPage::setUnlocked);
     // In the order of the tabs, then what each button does.
     glyphs::tabs(tabs_, {"link", "disk", "limit", "terminal", "moon", "star"});
-    glyphs::tabs(pcieTabs_, {"link", "compare", "clock", "note"});
-    for (auto *b : {linkRead_, nvmeRead_}) glyphs::button(b, "sync");
+    if (theme::experimentalEnabled()) glyphs::tabs(pcieTabs_, {"link", "power", "plug", "compare", "clock", "note"});
+    else glyphs::tabs(pcieTabs_, {"link", "compare", "clock", "note"});
+    for (auto *b : std::as_const(linkReads_)) glyphs::button(b, "sync");
+    glyphs::button(nvmeRead_, "sync");
     for (auto *b : {linkStop_, nvmeLoadStop_, limitsStop_, wmiStop_, sleepStop_}) glyphs::button(b, "stop");
     for (auto *b : {nvmeLoadStart_, limitsStart_, wmiActionButton_, sleepStart_, limitsRepeat_}) glyphs::button(b, "play");
     for (auto *b : {linkA_, linkB_, limitsSave_}) glyphs::button(b, "save");
@@ -284,7 +317,44 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     glyphs::button(nvmeWatchButton_, "temp");
     glyphs::button(wmiIdleButton_, "moon");
     for (auto *b : std::as_const(editButtons_)) glyphs::button(b, "sliders");
+    if (theme::experimentalEnabled()) arrangeBars();
     setUnlocked(lock.unlocked());
+}
+
+/// One order on every tab: what is measured at the left, the one action in the middle between its two companions,
+/// the rest at the right.
+void TestingPage::arrangeBars() {
+    using namespace pageparts;
+    QHash<QWidget *, QPushButton *> edit;
+    for (auto *b : std::as_const(editButtons_)) edit.insert(b->parentWidget(), b);
+    const auto bar = [&](Index index, QWidget *left, QWidget *centre, QWidget *right) {
+        auto &pane = panes_[index];
+        auto *layout = static_cast<QVBoxLayout *>(pane.widget->layout());
+        QWidget *old = pane.bar;
+        pane.bar = new ActionBar(left, centre, right);
+        layout->addWidget(pane.bar);
+        layout->removeWidget(old);
+        pane.controls = nullptr;
+        old->hide();
+        old->deleteLater();
+    };
+    const auto editOf = [&](Index index) { return edit.value(panes_[index].bar); };
+    int reading = 0;
+    for (Index index : {PcieState, PciePower, PciePorts}) bar(index, nullptr, primary(linkReads_.at(reading++)), strip({editOf(index)}));
+    linkA_->setProperty("pill", true);
+    bar(PcieCompare, strip({linkStop_}), new Keys(linkA_, new QLabel(QStringLiteral("⇄")), linkB_), strip({editOf(PcieCompare)}));
+    bar(PcieLatency, nullptr, primary(latency_), nullptr);
+    bar(Nvme, strip({nvmeDrive_, nvmeRead_}), new Keys(nvmeLoadStop_, primary(nvmeLoadStart_), nvmeWatchButton_), strip({nvmePin_, editOf(Nvme)}));
+    bar(Limits, strip({limitsLength_, limitsGpu_, limitsLoad_}), new Keys(limitsStop_, primary(limitsStart_), limitsRepeat_),
+        strip({limitsSave_, limitsHistory_, editOf(Limits)}));
+    bar(Wmi, strip({wmiAction_}), new Keys(wmiIdleButton_, primary(wmiActionButton_), wmiStop_), nullptr);
+    bar(Sleep, strip({sleepCount_}), primary(sleepStart_), strip({sleepStop_}));
+}
+
+void TestingPage::balance(Index index) {
+    if (!theme::experimentalEnabled()) return;
+    QWidget *charts = index == Limits ? limitsCharts_ : nullptr;
+    panes_[index].view->setVisible(!charts || charts->isHidden() || panes_[index].view->hasReport());
 }
 
 TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const QString &guide, QTabWidget *tabs) {
@@ -294,17 +364,96 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
     pane.guide = guide;
     auto *layout = new QVBoxLayout(pane.widget);
     layout->setContentsMargins(8, 8, 8, 4);
-    layout->addWidget(note(guide, pane.widget));
-    pane.controls = new QHBoxLayout;
+    auto *about = note(guide, pane.widget);
+    layout->addWidget(about);
+    pane.controls = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
     pane.controls->addStretch(1);
-    layout->addLayout(pane.controls);
+    if (!theme::experimentalEnabled()) layout->addLayout(pane.controls);
     pane.status = note(tr("Ready to capture."), pane.widget);
     layout->addWidget(pane.status);
     pane.view = new DiagReportView(pane.widget);
     pane.view->setCompact(true);
     layout->addWidget(pane.view, 1);
+    if (theme::experimentalEnabled()) {
+        // The controls stand in the bar under the report, as on every other page; the text keeps two lines on every tab.
+        auto *bar = new QFrame(pane.widget);
+        bar->setObjectName(QStringLiteral("actionBar"));
+        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *row = new QVBoxLayout(bar);
+        row->setContentsMargins(18, 9, 18, 9);
+        pane.controls->insertStretch(0, 1);
+        row->addLayout(pane.controls);
+        bar->setMinimumHeight(56);
+        pane.bar = bar;
+        about->setAlignment(Qt::AlignCenter);
+        about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
+        pane.status->setAlignment(Qt::AlignCenter);
+        layout->addWidget(pane.status);
+        layout->addWidget(bar);
+        layout->setContentsMargins(0, theme::GAP_S, 0, 0);
+    }
     tabs->addTab(pane.widget, name);
     return pane;
+}
+
+/// Experimental: the charts, the last reading and the watched runs each have a tab; status and buttons under them stay.
+void TestingPage::splitNvme() {
+    auto &pane = panes_[Nvme];
+    auto *layout = static_cast<QVBoxLayout *>(pane.widget->layout());
+    layout->itemAt(0)->widget()->hide();  // each tab says what it is for
+    layout->setContentsMargins(0, 0, 0, 0);
+    nvmeTabs_ = new QTabWidget(pane.widget);
+    nvmeRunsView_ = new DiagReportView;
+    nvmeRunsView_->setCompact(true);
+    const auto add = [this](QWidget *content, const QString &name, const QString &guide) { addPart(nvmeTabs_, name, guide)->addWidget(content, 1); };
+    add(nvmeCharts_, tr("Charts"), tr("The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload."));
+    add(pane.view, tr("Readings"), tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds."));
+    add(nvmeRunsView_, tr("Watched Runs"), tr("The runs of Watch temperatures, to compare HCTM or APST values over several of them."));
+    nvmeCharts_->show();
+    layout->insertWidget(0, nvmeTabs_, 1);
+    nvmeTemperature_->setAccent(&theme::DANGER);
+    nvmeSpeed_->setAccent(&theme::INFO);
+    glyphs::tabs(nvmeTabs_, {"curve", "table", "history"});
+}
+
+/// Experimental: one observation on four tabs. Each view holds the whole report, so what is exported does not depend on the tab.
+void TestingPage::splitLimits() {
+    auto &pane = panes_[Limits];
+    auto *layout = static_cast<QVBoxLayout *>(pane.widget->layout());
+    layout->itemAt(0)->widget()->hide();  // each tab says what it is for
+    layout->setContentsMargins(0, 0, 0, 0);
+    limitsTabs_ = new QTabWidget(pane.widget);
+    auto *summary = addPart(limitsTabs_, tr("Summary"), pane.guide);
+    summary->addWidget(limitsCharts_, 1);
+    summary->addWidget(pane.view, 2);
+    pane.view->setPart(diag::ReportTab::Overview);
+    pane.view->setMessage(tr("Start an observation to fill this page."));
+    const auto add = [this](diag::ReportTab part, const QString &name, const QString &guide) {
+        auto *view = new DiagReportView;
+        view->setCompact(true);
+        view->setPart(part);
+        view->setMessage(tr("Start an observation to fill this page."));
+        addPart(limitsTabs_, name, guide)->addWidget(view, 1);
+        limitsViews_ << view;
+    };
+    add(diag::ReportTab::Limits, tr("Limits"), tr("Every change of a limit and what happened near it, the range of each limit, and who can set them."));
+    add(diag::ReportTab::Course, tr("Timeline"), tr("What happened in which order, with the profile, power source and Scene at that time and the conditions at both ends."));
+    add(diag::ReportTab::Measured, tr("Readings"), tr("Power and temperatures during the observation. With a marked load also the fans, the memory modules and the GPU's link."));
+    layout->insertWidget(0, limitsTabs_, 1);
+    glyphs::tabs(limitsTabs_, {"curve", "limit", "history", "table"});
+}
+
+/// A sub-tab with its guide over what it shows. The guide keeps two lines on every tab.
+QVBoxLayout *TestingPage::addPart(QTabWidget *tabs, const QString &name, const QString &guide) {
+    auto *page = new QWidget;
+    auto *inside = new QVBoxLayout(page);
+    inside->setContentsMargins(0, theme::GAP_S, 0, 0);
+    auto *about = note(guide, page);
+    about->setAlignment(Qt::AlignCenter);
+    about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
+    inside->addWidget(about);
+    tabs->addTab(page, name);
+    return inside;
 }
 
 /// Charts in equal columns above the report, hidden until there is something to show.
@@ -314,9 +463,25 @@ QWidget *TestingPage::addCharts(Pane &pane, const QList<QPair<LineChart **, QLab
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
     int column = 0;
+    const bool studio = theme::experimentalEnabled();
+    if (studio) grid->setHorizontalSpacing(theme::GAP_M);
     for (const auto &[chart, name] : charts) {
         *chart = new LineChart(box);
         (*chart)->setAccessibleName(name->text());
+        if (studio) {  // each reading a card of its own, as tall as the page can give
+            auto *card = new QFrame(box);
+            card->setObjectName(QStringLiteral("healthCard"));
+            auto *inside = new QVBoxLayout(card);
+            inside->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+            name->setProperty("role", "cardTitle");
+            name->setAlignment(Qt::AlignCenter);
+            inside->addWidget(name);
+            inside->addWidget(*chart, 1);
+            (*chart)->setMinimumHeight(150);
+            grid->addWidget(card, 0, column);
+            grid->setColumnStretch(column++, 1);
+            continue;
+        }
         (*chart)->setFixedHeight(130);
         grid->addWidget(name, 0, column);
         grid->addWidget(*chart, 1, column);
@@ -324,7 +489,8 @@ QWidget *TestingPage::addCharts(Pane &pane, const QList<QPair<LineChart **, QLab
     }
     box->hide();
     auto *layout = qobject_cast<QVBoxLayout *>(pane.widget->layout());
-    layout->insertWidget(layout->indexOf(pane.view), box);
+    layout->insertWidget(layout->indexOf(pane.view), box, studio ? 1 : 0);
+    if (studio) layout->setStretchFactor(pane.view, 2);
     return box;
 }
 
@@ -332,6 +498,32 @@ void TestingPage::showReport(Index index, diag::Report report) {
     report.about = panes_[index].guide;
     report.limits.prepend(tr("Experimental evidence. Readings require confirmation before the feature is promoted."));
     panes_[index].view->setReport(report);
+    if (index == Limits) for (auto *view : std::as_const(limitsViews_)) view->setReport(report);
+    balance(index);
+}
+
+void TestingPage::setStatus(Index index, const QString &text) {
+    panes_[index].status->setText(text);
+    if (index != PcieState) return;
+    for (Index other : {PciePower, PciePorts}) if (panes_[other].status) panes_[other].status->setText(text);
+}
+
+void TestingPage::showPcieState(const healthtesting::LinkRun &run) {
+    auto links = healthtesting::pcieState(run);
+    if (panes_[PciePower].widget) {
+        const auto move = [&links](const QString &kind, const QString &code, const QString &title) {
+            diag::Report out;
+            out.code = code;
+            out.title = title;
+            for (qsizetype i = 0; i < links.tables.size();)
+                if (links.tables.at(i).viewKind == kind) out.tables << links.tables.takeAt(i);
+                else ++i;
+            return out;
+        };
+        showReport(PciePower, move(QStringLiteral("pcie-power"), QStringLiteral("testing-pcie-power"), tr("PCIe Power State")));
+        showReport(PciePorts, move(QStringLiteral("pcie-ports"), QStringLiteral("testing-pcie-ports"), tr("PCIe Ports")));
+    }
+    showReport(PcieState, links);
 }
 
 void TestingPage::showEvent(QShowEvent *event) {
@@ -418,7 +610,7 @@ void TestingPage::updateControls() {
     restoreAll_->setEnabled(!changes_.active.isEmpty() && !sampling && !restoring_ && !presets_->operationActive());
     for (auto *button : editButtons_) button->setEnabled(writable);
     presets_->setWritable(writable);
-    linkRead_->setEnabled(!sampling);
+    for (auto *button : linkReads_) button->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
     latency_->setEnabled(!sampling);
@@ -512,14 +704,14 @@ void TestingPage::readLink(Capture mode, bool start) {
     samplingWorker_ = true;
     updateControls();
     measuring_ = mode == Capture::LinkState ? PcieState : PcieCompare;
-    panes_[measuring_].status->setText(tr("Reading PCIe settings and state…"));
+    setStatus(measuring_, tr("Reading PCIe settings and state…"));
     snapshotLink(mode != Capture::LinkState, [this, mode, seq, start](healthtesting::LinkRun run, auto capturedAt) {
         samplingWorker_ = false;
         if (seq == samplingGeneration_) {
             mode_ = Capture::Idle;
             if (mode == Capture::LinkState) {
-                showReport(PcieState, healthtesting::pcieState(run));
-                panes_[PcieState].status->setText(tr("PCIe state read complete."));
+                showPcieState(run);
+                setStatus(PcieState, tr("PCIe state read complete."));
             } else if (start) {
                 linkStart_ = std::move(run.snapshot);
                 linkStartError_ = std::move(run.targetsError);
@@ -665,7 +857,7 @@ void TestingPage::startExperiment(const QJsonObject &write, const QString &setti
     if (!unlock::Manager::instance().unlocked() || !enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_) return;
     mode_ = Capture::Experiment;
     measuring_ = PcieCompare;
-    pcieTabs_->setCurrentIndex(PcieCompare);
+    pcieTabs_->setCurrentWidget(panes_[PcieCompare].widget);
     TestingExperiment::Readers readers;
     readers.power = [this](auto done) { readInBackground(this, [] { return healthtesting::powerSample(); }, std::move(done)); };
     readers.link = [this](auto done) { snapshotLink(false, [done](healthtesting::LinkRun run, auto) { done(std::move(run)); }); };
@@ -701,7 +893,7 @@ void TestingPage::cancelSampling() {
     timer_->stop();
     mode_ = Capture::Idle;
     ++samplingGeneration_;
-    panes_[measuring_].status->setText(tr("Capture stopped. Previous results are available."));
+    setStatus(measuring_, tr("Capture stopped. Previous results are available."));
     updateControls();
 }
 
@@ -777,12 +969,16 @@ void TestingPage::showPower() {
     limitsGpuName_->setText(name);
     limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
-    limitsGpuPower_->setVisible(!gpu.isEmpty());
-    limitsGpuName_->setVisible(!gpu.isEmpty());
+    if (theme::experimentalEnabled()) limitsGpuPower_->parentWidget()->setVisible(!gpu.isEmpty());
+    else {
+        limitsGpuPower_->setVisible(!gpu.isEmpty());
+        limitsGpuName_->setVisible(!gpu.isEmpty());
+    }
     auto *grid = qobject_cast<QGridLayout *>(limitsCharts_->layout());
     grid->setColumnStretch(1, gpu.isEmpty() ? 0 : 1);
-    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : 16);
+    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : theme::experimentalEnabled() ? theme::GAP_M : 16);
     limitsCharts_->setVisible(cpu.size() + gpu.size() > 1);
+    balance(Limits);
 }
 
 void TestingPage::saveRecipe() {
@@ -904,6 +1100,7 @@ void TestingPage::startLoad() {
         updateControls();
     });
     if (!nvmeWatch_) startNvmeWatch(true);
+    if (nvmeTabs_) nvmeTabs_->setCurrentIndex(0);
     panes_[Nvme].status->setText(tr("Starting the load test…"));
     updateControls();
     load_->start(privileged::pkexecPath());
@@ -919,13 +1116,39 @@ void TestingPage::showLoad() {
         temperature.append({t, sample.value("temp_c").toDouble(), label});
         if (sample.contains("mbs")) speed.append({t, sample.value("mbs").toDouble(), label});
     }
-    nvmeTemperature_->setPoints(temperature, QStringLiteral(" °C"), QStringLiteral("celsius"));
-    nvmeSpeed_->setPoints(speed, QStringLiteral(" MB/s"), QStringLiteral("mb_per_s"));
-    nvmeSpeedName_->setText(tr("Read speed"));
-    nvmeSpeed_->setAccessibleName(nvmeSpeedName_->text());
-    nvmeCharts_->show();
+    showNvmeCharts(temperature, speed, tr("Read speed"), run.value("limit_c").toDouble());
     panes_[Nvme].status->setText(tr("Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C").arg(run.value("name").toString())
         .arg(temperature.last().x, 0, 'f', 0).arg(run.value("seconds").toInt()).arg(temperature.last().y, 0, 'f', 0).arg(run.value("limit_c").toDouble(), 0, 'f', 0));
+}
+
+/// `limit` in °C, 0 when the drive names none. Experimental: the title carries the readings, and the limit is a line, so
+/// the room left below it can be seen.
+void TestingPage::showNvmeCharts(const QVector<LineChart::Point> &temperature, const QVector<LineChart::Point> &speed, const QString &speedName, double limit) {
+    const bool studio = theme::experimentalEnabled();
+    const bool limited = studio && limit > 0 && temperature.size() > 1;
+    if (limited)
+        nvmeTemperature_->setReferences({{{{temperature.first().x, limit, {}}, {temperature.last().x, limit, {}}}, theme::WARN, Qt::DashLine}});
+    else nvmeTemperature_->setReferences({});
+    nvmeTemperature_->setPoints(temperature, QStringLiteral(" °C"), QStringLiteral("celsius"));
+    nvmeSpeed_->setPoints(speed, QStringLiteral(" MB/s"), QStringLiteral("mb_per_s"));
+    nvmeSpeed_->setAccessibleName(speedName);
+    QString heat = tr("Temperature"), rate = speedName;
+    if (studio) {
+        const auto less = [](const LineChart::Point &a, const LineChart::Point &b) { return a.y < b.y; };
+        const auto part = [](const char *color, const QString &text) {
+            return QStringLiteral(" · <span style='color:%1'>%2</span>").arg(QLatin1String(color), text.toHtmlEscaped());
+        };
+        if (!temperature.isEmpty())
+            heat += part(theme::DANGER, tr("%1 °C").arg(temperature.last().y, 0, 'f', 0))
+                + part(theme::MUTED, tr("highest %1 °C").arg(std::max_element(temperature.cbegin(), temperature.cend(), less)->y, 0, 'f', 0));
+        if (limited) heat += part(theme::WARN, tr("limit %1 °C (dashed)").arg(limit, 0, 'f', 0));
+        if (!speed.isEmpty())
+            rate += part(theme::INFO, tr("%1 MB/s").arg(speed.last().y, 0, 'f', 0))
+                + part(theme::MUTED, tr("lowest %1 MB/s").arg(std::min_element(speed.cbegin(), speed.cend(), less)->y, 0, 'f', 0));
+    }
+    nvmeTemperatureName_->setText(heat);
+    nvmeSpeedName_->setText(rate);
+    nvmeCharts_->show();
 }
 
 void TestingPage::readNvme() {
@@ -942,6 +1165,7 @@ void TestingPage::readNvme() {
         if (result.ok()) {
             nvmeReport_ = healthtesting::nvmeThermal(nvmeReference_, result.json);
             showNvme();
+            if (nvmeTabs_) nvmeTabs_->setCurrentIndex(1);
             nvmeNow_ = result.json;
             nvmeReadAt_ = QDateTime::currentDateTime();
             if (nvmeReference_.isEmpty()) {
@@ -955,6 +1179,16 @@ void TestingPage::readNvme() {
 }
 
 void TestingPage::showNvme() {
+    if (nvmeTabs_) {
+        if (!nvmeReport_.code.isEmpty()) showReport(Nvme, nvmeReport_);
+        diag::Report runs;
+        runs.code = QStringLiteral("testing-nvme-runs");
+        runs.title = tr("NVMe Temperature Watch");
+        healthtesting::nvmeCurve(nvmeLastWatch_, runs);
+        healthtesting::nvmeSettings(nvmeRuns_, runs);
+        if (!runs.findings.isEmpty() || !runs.tables.isEmpty()) nvmeRunsView_->setReport(runs);
+        return;
+    }
     auto report = nvmeReport_;
     if (report.code.isEmpty()) {
         report.code = QStringLiteral("testing-nvme");
@@ -973,6 +1207,7 @@ void TestingPage::startNvmeWatch(bool besideLoad) {
     nvmeWatch_->name = nvmeDrive_->currentData().toString();
     nvmeWatch_->apstBefore = healthtesting::nvmeTolerance(nvmeWatch_->name);
     nvmeWatchBesideLoad_ = besideLoad;
+    if (nvmeTabs_) nvmeTabs_->setCurrentIndex(0);
     const auto generation = ++nvmeWatchGeneration_;
     if (!besideLoad) {
         panes_[Nvme].status->setText(tr("Watching the temperatures…"));
@@ -1015,11 +1250,7 @@ void TestingPage::sampleNvme() {
                 const double moved = *sample.readMb + *sample.writtenMb - *old.readMb - *old.writtenMb;
                 if (moved >= 0) speed.append({x, moved * 1000 / double(std::max<qint64>(1, old.at.msecsTo(sample.at))), label, gap});
             }
-            nvmeTemperature_->setPoints(temperature, QStringLiteral(" °C"), QStringLiteral("celsius"));
-            nvmeSpeed_->setPoints(speed, QStringLiteral(" MB/s"), QStringLiteral("mb_per_s"));
-            nvmeSpeedName_->setText(tr("Reads and writes"));
-            nvmeSpeed_->setAccessibleName(nvmeSpeedName_->text());
-            nvmeCharts_->show();
+            showNvmeCharts(temperature, speed, tr("Reads and writes"), run.limits.value(QStringLiteral("Composite")));
             if (!nvmeBusy_)
                 panes_[Nvme].status->setText(run.samples.last().temps.isEmpty() ? tr("Watching %1 · no temperature could be read").arg(run.name)
                     : tr("Watching %1 · %2 min · %3 °C").arg(run.name).arg(begin.secsTo(run.samples.last().at) / 60).arg(run.samples.last().temps.value(QStringLiteral("Composite")), 0, 'f', 0));

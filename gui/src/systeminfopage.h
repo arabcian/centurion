@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → System Information: what this computer is, on one page. One card per area with its facts, a filter over all
 // of them, the live readings, and from every card one click to the page or tool that has more. Read-only.
 #include "systeminfo.h"
@@ -33,6 +34,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     struct Card { QFrame *frame = nullptr; QList<QWidget *> lines; QList<QLabel *> values; };
     QFrame *makeCard(const systeminfo::Section &section, Card *card);
     void updateLive();

@@ -131,7 +131,7 @@ Centurion is the successor to LPM. Install **over** the old installation; do not
 
 1. Log out and back in, then launch **Centurion** from your application menu (or run `centurion --window`).
 2. Use the **Setup wizard** to review detected hardware, choose backups, scenes, game integration, notifications and optional services.
-3. Open **Home → Device info…** to review the recognized model and capabilities. The exact navigation may differ in the Classic layout.
+3. Open **Home → Device info…** to review the recognized model and capabilities.
 4. Keep boot-time tuning disabled until you have tested the settings on your machine.
 
 [First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)

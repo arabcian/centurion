@@ -111,6 +111,7 @@ void TrialBar::offer(std::function<void()> revert) {
 
 void TrialBar::arm(std::function<void()> revert) {
     revertFn_ = std::move(revert);
+    kept_ = false;
     const qint64 now = nowMs();
     // Without a clock the old per-tick countdown is the only option; it still ends the trial.
     deadlineMs_ = now < 0 ? -1 : now + TRIAL_SECONDS * 1000;
@@ -194,6 +195,7 @@ void TrialBar::finish(bool keep) {
         return;
     }
     if (keep) {
+        kept_ = true;
         theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;").arg(theme::OK); });
         say(tr("Kept."));
         fadeResult(); return;

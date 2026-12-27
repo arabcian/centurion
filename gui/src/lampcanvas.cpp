@@ -1,4 +1,6 @@
 #include "lampcanvas.h"
+#include "glyphs.h"
+#include "keylight.h"
 #include "kblayout.h"
 #include "theme.h"
 
@@ -263,16 +265,8 @@ namespace {
 QColor themed(const char *hex) { return QColor(QString::fromLatin1(hex)); }
 
 /// A cap, `grow` pixels larger on every side; with its foot one outline (an ISO Enter).
-QPainterPath outline(QRectF cap, QRectF foot, double grow, double radius) {
-    QPainterPath path;
-    cap.adjust(-grow, -grow, grow, grow);
-    path.addRoundedRect(cap, radius, radius);
-    if (foot.isEmpty()) return path;
-    foot.adjust(-grow, -grow, grow, grow);
-    foot.setTop(cap.center().y());  // reaches into the upper part, so no seam is left
-    QPainterPath lower;
-    lower.addRoundedRect(foot, radius, radius);
-    return path.united(lower).simplified();
+QPainterPath outline(const QRectF &cap, const QRectF &foot, double grow, double radius) {
+    return keylight::outline(cap.adjusted(-grow, -grow, grow, grow), foot.isEmpty() ? foot : foot.adjusted(-grow, -grow, grow, grow), radius);
 }
 
 double luminance(const QColor &c) { return 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF(); }
@@ -287,6 +281,7 @@ LampCanvas::LampCanvas(QWidget *parent) : QWidget(parent) {
     // The X11 layout may arrive after the first legends.
     connect(&kblayout::notifier(), &kblayout::Notifier::detected, this, [this] {
         legends_ = localLegends();
+        board_.clear();
         update();
     });
 }
@@ -299,19 +294,78 @@ void LampCanvas::setLampLayout(const lighting::LampLayout &layout) {
     targets_ = keys_;
     for (const Key &k : std::as_const(strips_))
         if (stripOf(k.id)) targets_.append(k);
-    bounds_ = {};
-    for (const Key &k : keys_ + strips_) bounds_ |= k.rect;
+    bounds_ = frame_ = {};
+    for (const Key &k : keys_) bounds_ |= k.bounds();
+    if (theme::experimentalEnabled() && !layout_.roles.isEmpty() && std::abs(bounds_.width() - kblayout::WIDTH) < 1e-6) {
+        // A keyboard drawn with its real key positions stands as in the profile editor: the same case around it, and
+        // the lid logo below the keys.
+        bounds_.adjust(-0.55, -0.55 * kblayout::KeyAspect, 0.55, 0.55 * kblayout::KeyAspect);
+        frame_ = bounds_.adjusted(0.1, 0.1 * kblayout::KeyAspect, -0.1, -0.1 * kblayout::KeyAspect);
+        for (Key &k : strips_) {
+            if (k.id) continue;
+            k.rect = QRectF(bounds_.center().x() - 2, bounds_.bottom() + 0.35 * kblayout::KeyAspect, 4, 0.8 * kblayout::KeyAspect);
+            bounds_.setBottom(bounds_.bottom() + 1.4 * kblayout::KeyAspect);
+        }
+    }
+    for (const Key &k : std::as_const(strips_)) bounds_ |= k.rect;
     if (const QSet<int> usages(layout_.keys.cbegin(), layout_.keys.cend()); usages.contains(0x1d))
         kblayout::setBoard(usages.contains(0x64) ? kblayout::Form::Iso : kblayout::Form::Ansi);
     hover_ = dragLast_ = 0;
     view_.reset();
+    board_.clear();
     update();
+}
+
+void LampCanvas::layBoard() {
+    // Laid out unzoomed; the painter zooms.
+    const QRectF whole = deck();
+    const double scale = whole.width() / bounds_.width(), space = keylight::gap(scale);
+    const auto at = [&](const QRectF &units) { return QRectF(whole.topLeft() + (units.topLeft() - bounds_.topLeft()) * scale, units.size() * scale); };
+    double keyHeight = 0;
+    QList<keylight::Board::Cap> caps;
+    for (qsizetype i = 0; i < boardCaps(); ++i) {
+        const Key &k = boardKey(i);
+        const bool key = i < keys_.size(), logo = !key && !k.id;
+        QRectF rect = at(k.rect);
+        if (key) rect.adjust(space, space, -space, -space);
+        if (key && (!keyHeight || k.usage == 0x14)) keyHeight = rect.height();  // Q: a regular key
+        caps.append({rect, k.foot.isEmpty() ? QRectF() : at(k.foot).adjusted(space, space, -space, -space), !key && !logo,
+                     logo ? QStringLiteral("LOGO") : k.usage ? label(k.usage) : QString()});
+    }
+    board_.lay(std::move(caps), keyHeight, keylight::margin(width()) * 0.92, font(), frame_.isEmpty() ? QRectF() : at(frame_));
+}
+
+void LampCanvas::resizeEvent(QResizeEvent *e) {
+    QWidget::resizeEvent(e);
+    board_.clear();
+}
+
+void LampCanvas::changeEvent(QEvent *e) {
+    QWidget::changeEvent(e);
+    if (e->type() == QEvent::FontChange) board_.clear();
+}
+
+void LampCanvas::hideEvent(QHideEvent *e) {
+    QWidget::hideEvent(e);
+    board_.clear();
 }
 
 void LampCanvas::setColors(const QVector<QRgb> &colors) {
     if (colors_ == colors) return;
+    if (board_.isEmpty() || view_.zoom() != 1) {
+        colors_ = colors;
+        update();
+        return;
+    }
+    // Only the keys that changed, and the light around them.
+    QList<std::optional<QColor>> before(boardCaps());
+    for (qsizetype i = 0; i < before.size(); ++i) before[i] = color(boardKey(i));
     colors_ = colors;
-    update();
+    QRegion changed;
+    for (qsizetype i = 0; i < before.size(); ++i)
+        if (color(boardKey(i)) != before[i]) changed += board_.reach(i);
+    if (layout_.roles.isEmpty() && !strips_.isEmpty()) changed = rect();
+    if (!changed.isEmpty()) update(changed);
 }
 
 void LampCanvas::setMarks(const QHash<int, Mark> &marks) {
@@ -350,7 +404,7 @@ void LampCanvas::fit() {
 QRectF LampCanvas::deck() const {
     if (bounds_.isEmpty()) return {};
     const QRectF area = QRectF(rect()).adjusted(18, 16, -18, -16);
-    const double scale = std::min(area.width() / bounds_.width(), area.height() / bounds_.height());
+    const double scale = theme::experimentalEnabled() ? keylight::unit(size(), bounds_.size()) : std::min(area.width() / bounds_.width(), area.height() / bounds_.height());
     const QSizeF size = bounds_.size() * scale;
     return QRectF(area.center() - QPointF(size.width() / 2, size.height() / 2), size);
 }
@@ -390,13 +444,70 @@ std::optional<QColor> LampCanvas::color(const Key &k) const {
     return QColor(r / n, g / n, b / n);
 }
 
-void LampCanvas::paintEvent(QPaintEvent *) {
+void LampCanvas::paintStudio(QPainter &p, const QRegion &dirty) {
+    if (board_.isEmpty()) layBoard();
+    p.save();
+    const auto shift = view_.offset();
+    p.translate(width() * (0.5 + shift.x), height() * (0.5 + shift.y));
+    p.scale(view_.zoom(), view_.zoom());
+    p.translate(-width() * 0.5, -height() * 0.5);
+    board_.paint(p, dirty, [this](qsizetype i) { return color(boardKey(i)).value_or(QColor()); });
+    if (layout_.roles.isEmpty()) {  // lamps off the keys whose strip is not known: bars that join without seams
+        p.setRenderHint(QPainter::Antialiasing, false);
+        const QRectF whole = deck();
+        const double scale = whole.width() / bounds_.width();
+        for (const Key &k : std::as_const(strips_))
+            p.fillRect(QRectF(whole.topLeft() + (k.rect.topLeft() - bounds_.topLeft()) * scale, k.rect.size() * scale),
+                       color(k).value_or(dials::blend(keylight::night(), keylight::cream(), 0.12)));
+        p.setRenderHint(QPainter::Antialiasing);
+    }
+    p.setBrush(Qt::NoBrush);
+    for (qsizetype i = 0; i < board_.caps().size(); ++i) {
+        const int id = boardKey(i).id;
+        const auto &cap = board_.caps()[i];
+        const auto ring = [&](const QColor &color, double width, double out) {
+            const double radius = cap.bar ? cap.rect.height() / 2 : std::min(9.0, cap.rect.height() * 0.20);
+            p.strokePath(outline(cap.rect, cap.foot, out, radius + out), QPen(color, width));
+        };
+        const auto mark = marks_.constFind(id);
+        if (id && mark != marks_.cend()) ring(mark->color, mark->strong ? 2.6 : 1.6, mark->strong ? 2 : 1.2);
+        if (id && id == hover_ && interactive_ && isEnabled()) ring(themed(theme::ACCENT), 2, 1);
+        if (!id || mark == marks_.cend() || mark->badge.isEmpty()) continue;
+        const double size = std::clamp(cap.rect.height() * 0.42, 8.0, 18.0);
+        const QRectF dot(cap.rect.left() - size * 0.28, cap.rect.top() - size * 0.28, size, size);
+        p.setPen(QPen(keylight::night(), 1));
+        p.setBrush(mark->color);
+        p.drawEllipse(dot);
+        p.setBrush(Qt::NoBrush);
+        QFont small = font();
+        small.setPixelSize(std::max(7, int(size * 0.6)));
+        small.setBold(true);
+        p.setFont(small);
+        p.setPen(luminance(mark->color) > 0.5 ? QColor(20, 22, 28) : QColor(250, 250, 252));
+        p.drawText(dot, Qt::AlignCenter, mark->badge);
+    }
+    p.restore();
+}
+
+void LampCanvas::paintEvent(QPaintEvent *e) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
+    const bool studio = theme::experimentalEnabled();
     if (keys_.isEmpty()) {
         painter.setPen(themed(theme::MUTED));
+        if (studio) {  // the picture over the line, both in the middle
+            const double side = std::clamp(height() * 0.18, 36.0, 84.0);
+            glyphs::paint(painter, QRectF(rect().center().x() - side / 2, rect().center().y() - side, side, side), QStringLiteral("keyboard"), dials::alpha(themed(theme::MUTED), 0.55));
+            painter.setPen(themed(theme::MUTED));
+            painter.drawText(rect().adjusted(16, rect().height() / 2 + 14, -16, -8), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, placeholder_);
+            return;
+        }
         painter.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap, placeholder_);
+        return;
+    }
+    if (studio) {
+        paintStudio(painter, e->region());
         return;
     }
     // The keyboard deck: a recessed plate the caps sit on.
@@ -405,7 +516,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
     deckFill.setColorAt(0, themed(theme::WELL));
     deckFill.setColorAt(1, themed(theme::BG1));
     painter.setPen(QPen(themed(theme::BORDER), 1));
-    painter.setBrush(deckFill);
+    painter.setBrush(theme::shade(deckFill));
     painter.drawRoundedRect(plate, 14, 14);
 
     const double gap = std::max(1.2, place(bounds_).height() * 0.0055);  // the space between caps, half on each side
@@ -419,7 +530,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
         const auto light = color(k);
         const bool lit = light.has_value();
         const QColor fill = light.value_or(themed(theme::BG3));
-        if (lit && luminance(fill) > 0.04) {
+        if (theme::richGraphics() && lit && luminance(fill) > 0.04) {
             // A soft halo around a lit cap, as the LED light spills around a real key.
             QColor halo = fill;
             halo.setAlphaF(0.22);
@@ -431,7 +542,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
         face.setColorAt(0, fill.lighter(lit ? 112 : 118));
         face.setColorAt(1, fill.darker(lit ? 108 : 104));
         painter.setPen(QPen(lit ? fill.darker(135) : themed(theme::BORDER), 1));
-        painter.setBrush(face);
+        painter.setBrush(theme::shade(face));
         painter.drawPath(outline(cap, foot, 0, radius));
         if (k.id == hover_ && interactive_ && isEnabled()) {
             painter.setPen(QPen(themed(theme::ACCENT), 2));

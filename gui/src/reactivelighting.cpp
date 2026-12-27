@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "pageparts.h"
 #include "glyphs.h"
 #include "onscreen.h"
 #include "lighting.h"
@@ -61,14 +62,7 @@ bool usesAudio(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::Glitch;
 }
 
-bool usesScreen(lighting::LiveMode mode) {
-    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge
-        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
-        || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
-        || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
-        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass
-        || lighting::sceneEffect(mode);
-}
+bool usesScreen(lighting::LiveMode mode) { return lighting::screenEffect(mode); }
 
 // What an effect does, in one sentence (its tile's tooltip).
 QString description(lighting::LiveMode mode) {
@@ -102,31 +96,33 @@ QString description(lighting::LiveMode mode) {
     case Mode::LightTunnel: return ReactiveLighting::tr("A flight through frames of light. The bass is the speed.");
     case Mode::DnaHelix: return ReactiveLighting::tr("Two strands wind around each other along the keyboard. The rungs between them light up on the beat.");
     case Mode::Glitch: return ReactiveLighting::tr("A television test card that every beat tears apart.");
-    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
-    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
-    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
-    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
-    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
-    case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
-    case Mode::ColourRiver: return ReactiveLighting::tr("The screen's main colors flow across the keys, each as wide as its share of the picture.");
-    case Mode::MotionComet: return ReactiveLighting::tr("A comet chases whatever moves on the screen and drags a rainbow tail.");
-    case Mode::PaintSplash: return ReactiveLighting::tr("Every change on the screen splashes paint of its color on the keys; the paint dries slowly.");
-    case Mode::RisingBubbles: return ReactiveLighting::tr("Bubbles in the picture's colors rise from the front; movement brings more of them.");
-    case Mode::FlipMosaic: return ReactiveLighting::tr("A board of tiles that flip over when their part of the picture changes.");
-    case Mode::RadarSweep: return ReactiveLighting::tr("A turning beam paints the picture on the keys, where it slowly fades.");
-    case Mode::MirrorPrism: return ReactiveLighting::tr("The picture folded in mirrors, turning faster when it moves.");
-    case Mode::HeatCamera: return ReactiveLighting::tr("Brightness shown as heat, with a ring around the movement.");
-    case Mode::WaterTank: return ReactiveLighting::tr("A bright picture fills the keyboard with water, a dark one drains it; movement makes waves.");
-    case Mode::FlashBolt: return ReactiveLighting::tr("Lightning strikes where the picture flashes.");
-    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies gather at the colorful lights of the picture and blink.");
-    case Mode::ColourVortex: return ReactiveLighting::tr("The screen's main colors swirl in a whirlpool that movement spins up.");
-    case Mode::ScreenPulse: return ReactiveLighting::tr("The picture's colors beat with the sound: every beat bursts from the middle.");
-    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars painted in the picture's colors, bass in the middle.");
-    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring out from the most colorful spot of the picture.");
-    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
-    case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
-    case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
+    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture, and nothing else.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("A fire that burns movement: whatever moves on the screen goes up in flames, and a still picture leaves a bed of coals.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("A church window in the picture's colors, with dark lead between the panes and a sunbeam that wanders over them.");
+    case Mode::PanCompass: return ReactiveLighting::tr("A compass needle swings at rest. When the camera pans, colored arrows march the same way, one color for every direction.");
+    case Mode::InkContour: return ReactiveLighting::tr("The outlines of the picture as neon tubes in the dark: upright lines in cyan, level ones in pink.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("A round lens shows the true colors where something happens; around it the picture melts into dark blue.");
+    case Mode::RainGlass: return ReactiveLighting::tr("A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again.");
+    case Mode::ColourRiver: return ReactiveLighting::tr("The four main colors of the picture as streams that wind along the keyboard. Movement makes the river run.");
+    case Mode::MotionComet: return ReactiveLighting::tr("A comet hunts whatever moves on the screen, circles it and drags a rainbow tail.");
+    case Mode::PaintSplash: return ReactiveLighting::tr("Every change throws a splash of loud paint on the keys. It runs down and dries slowly.");
+    case Mode::RisingBubbles: return ReactiveLighting::tr("Hollow soap bubbles in the picture's colors rise through dark water, swell and burst at the hinge.");
+    case Mode::FlipMosaic: return ReactiveLighting::tr("A split-flap board of large tiles. When the picture changes, they flip over one after the other to the opposite colors.");
+    case Mode::RadarSweep: return ReactiveLighting::tr("A green radar scope. The beam goes round and finds what is on the screen: amber echoes, red for what moves.");
+    case Mode::MirrorPrism: return ReactiveLighting::tr("White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture.");
+    case Mode::HeatCamera: return ReactiveLighting::tr("A thermal camera: dark is cold and blue, bright is hot, from green and yellow to red. The hottest key blinks white.");
+    case Mode::WaterTank: return ReactiveLighting::tr("A tank of water that a bright picture fills and a dark one drains. Movement makes waves that slosh from wall to wall.");
+    case Mode::FlashBolt: return ReactiveLighting::tr("A plasma ball: violet arcs reach for the bright and moving parts of the picture, and a flash on the screen lets them all strike.");
+    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors.");
+    case Mode::ColourVortex: return ReactiveLighting::tr("A black hole in the middle swallows the main colors of the picture in long spiral arms. Movement spins it up.");
+    case Mode::ScreenPulse: return ReactiveLighting::tr("Three prints of the picture side by side in loud, wrong colors. Every beat of the sound prints them anew.");
+    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars that open from the middle row, painted in the picture's colors, bass in the center.");
+    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring from the most colorful spot of the picture across the dark keys.");
+    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture pours over the hinge and runs to the front in waves. Every change of color is a bright crest.");
+    case Mode::SceneCurtain: return ReactiveLighting::tr("The picture plays on a stage between red velvet curtains with gold hems. They fall at every cut and open on the new scene.");
+    case Mode::ShadowTheatre: return ReactiveLighting::tr("The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it.");
+    case Mode::FallingBlocks: return ReactiveLighting::tr("Blocks in the picture's colors fall and pile up. A full row flashes and is gone; movement makes them fall faster.");
+    case Mode::KoiPond: return ReactiveLighting::tr("Three koi swim in a dark pond. They come to where something moves, and every movement leaves a ring in the water.");
     default: return {};
     }
 }
@@ -167,6 +163,8 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ScreenPulse, "screen-pulse"},
     {lighting::LiveMode::ScreenBars, "screen-bars"},
     {lighting::LiveMode::ScreenShockwave, "screen-shockwave"},
+    {lighting::LiveMode::FallingBlocks, "falling-blocks"},
+    {lighting::LiveMode::KoiPond, "koi-pond"},
     {lighting::LiveMode::ResourceReactive, "resource-reactive"},
     {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"},
     {lighting::LiveMode::DiscoFloor, "disco-floor"}, {lighting::LiveMode::Thunderstorm, "thunderstorm"},
@@ -446,7 +444,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::DnaHelix, tr("DNA helix")}, {Mode::Glitch, tr("Glitch")},
             {Mode::PanCompass, tr("Panoramic compass")},
             {Mode::SceneCurtain, tr("Scene curtain")},
-            {Mode::InkContour, tr("Ink contour")},
+            {Mode::InkContour, tr("Neon contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
             {Mode::DepthOfField, tr("Depth of field")}, {Mode::RainGlass, tr("Rain glass")},
             {Mode::ColourRiver, tr("Color river")},
@@ -455,15 +453,17 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::RisingBubbles, tr("Rising bubbles")},
             {Mode::FlipMosaic, tr("Flip mosaic")},
             {Mode::RadarSweep, tr("Radar sweep")},
-            {Mode::MirrorPrism, tr("Mirror prism")},
+            {Mode::MirrorPrism, tr("Prism")},
             {Mode::HeatCamera, tr("Heat camera")},
             {Mode::WaterTank, tr("Water tank")},
-            {Mode::FlashBolt, tr("Flash bolt")},
+            {Mode::FlashBolt, tr("Plasma ball")},
             {Mode::Fireflies, tr("Fireflies")},
             {Mode::ColourVortex, tr("Color vortex")},
-            {Mode::ScreenPulse, tr("Screen pulse")},
+            {Mode::ScreenPulse, tr("Pop art")},
             {Mode::ScreenBars, tr("Screen bars")},
             {Mode::ScreenShockwave, tr("Screen shockwave")},
+            {Mode::FallingBlocks, tr("Falling blocks")},
+            {Mode::KoiPond, tr("Koi pond")},
             {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
@@ -484,7 +484,8 @@ bool ReactiveLighting::canSelect(Mode mode) const {
 
 // "● Running · Bass bloom": a dot in the state's colour and the status line.
 QWidget *ReactiveLighting::statusLine(QWidget *parent) {
-    auto *line = new QLabel(parent);
+    auto *line = theme::experimentalEnabled() ? new pageparts::Note(420) : new QLabel(parent);
+    line->setParent(parent);
     line->setObjectName(QStringLiteral("liveStatus"));
     line->setTextFormat(Qt::RichText);
     line->setWordWrap(true);
@@ -531,20 +532,27 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     root->setSpacing(theme::GAP_S);
 
     // ── status, rotation and off ──
+    // Experimental: sound effects left of the keyboard, screen effects right of it, and one bar below for the rest.
+    const bool studio = theme::experimentalEnabled();
     auto *head = new QGroupBox(tr("Live lighting"), page);
-    glyphs::title(head, "pulse");
-    auto *headRow = new QHBoxLayout(head);
-    headRow->setSpacing(theme::GAP_S);
-    headRow->addWidget(statusLine(head), 1);
+    if (!studio) glyphs::title(head, "pulse");
+    auto *headRow = studio ? nullptr : new QHBoxLayout(head);
+    auto *status = statusLine(head);
+    if (headRow) {
+        headRow->setSpacing(theme::GAP_S);
+        headRow->addWidget(status, 1);
+    }
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
     rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
     auto *off = new QPushButton(tr("Live effects off"), head);
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
-    headRow->addWidget(rotate);
-    headRow->addWidget(off);
-    root->addWidget(head);
+    if (headRow) {
+        headRow->addWidget(rotate);
+        headRow->addWidget(off);
+        root->addWidget(head);
+    }
     connect(off, &QPushButton::clicked, this, [this] { select(Mode::Off); });
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!access_.granted() || stopping()) {
@@ -565,14 +573,29 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *galleries = new QHBoxLayout;
     galleries->setSpacing(theme::GAP_S);
     QList<QPair<QToolButton *, Mode>> tiles;
-    QGroupBox *soundBox = nullptr, *screenBox = nullptr;    for (const bool sound : {true, false}) {
+    QGroupBox *soundBox = nullptr, *screenBox = nullptr;
+    // Studio: both boxes have the same number of rows, so the tiles stand level. In the box with fewer effects a tile
+    // covers more rows; the screen effects keep at least two rows for their note.
+    const int across = studio ? 2 : 5;
+    const auto tileRows = [this, across](bool (*uses)(Mode)) {
+        const auto all = modes();
+        return int(std::count_if(all.begin(), all.end(), [uses](const auto &m) { return uses(m.first); }) + across - 1) / across;
+    };
+    constexpr int noteRows = 2;
+    const int rows = std::max(tileRows(usesAudio), tileRows(usesScreen) + noteRows);
+    for (const bool sound : {true, false}) {
+        const int own = sound ? tileRows(usesAudio) : tileRows(usesScreen), tall = studio ? (rows - (sound ? 0 : noteRows)) / own : 1;
         auto *box = new QGroupBox(sound ? tr("Sound effects") : tr("Screen effects"), page);
         box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
         (sound ? soundBox : screenBox) = box;
         auto *grid = new QGridLayout(box);
         grid->setHorizontalSpacing(theme::GAP_S);
         grid->setVerticalSpacing(theme::GAP_XS);
-        theme::setLiveSheet(box, [] {
+        if (studio) {
+            glyphs::title(box, sound ? "audio" : "display");
+            box->setProperty("tint", "purple");
+        }
+        if (!studio) theme::setLiveSheet(box, [] {
             return QStringLiteral(
                        "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:3px 6px;color:%3}"
                        "QToolButton#effectTile:hover{background:%4}"
@@ -593,7 +616,9 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             tile->setToolButtonStyle(Qt::ToolButtonTextOnly);
             tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             tile->setMinimumHeight(30);  // the natural size hint still grows with the font
-            grid->addWidget(tile, index / 5, index % 5);
+            if (studio) tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+            if (studio) tile->setMaximumHeight(96);
+            grid->addWidget(tile, index / across * tall, index % across, tall, 1);
             ++index;
             tiles.append({tile, mode});
             connect(tile, &QToolButton::clicked, this, [this, mode] {
@@ -601,11 +626,23 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                 Q_EMIT changed();  // a click on the running effect leaves it checked
             });
         }
-        for (int c = 0; c < 5; ++c) grid->setColumnStretch(c, 1);
-        galleries->addWidget(box, 1);
+        for (int c = 0; c < across; ++c) grid->setColumnStretch(c, 1);
+        if (studio) {
+            // Why a group is unavailable takes the place of the note.
+            for (int row = 0; row < rows; ++row) grid->setRowStretch(row, 1);
+            auto *why = new QLabel(box);
+            why->setObjectName(QStringLiteral("whyNot"));
+            why->setProperty("role", "muted");
+            why->setAlignment(Qt::AlignCenter);
+            why->setWordWrap(true);
+            grid->addWidget(why, own * tall, 0, std::max(1, rows - own * tall), across);
+        } else {
+            grid->setRowStretch(index / across + 1, 1);  // the fewer screen effects keep level with the sound effects
+            galleries->addWidget(box, 1);
+        }
     }
     root->addLayout(galleries);
-    if (waylandSession()) {
+    if (waylandSession() && !studio) {
         auto *captureNote = new QLabel(captureText, page);
         captureNote->setWordWrap(true);
         captureNote->setProperty("role", QStringLiteral("muted"));
@@ -614,7 +651,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
     auto *area = new QGroupBox(tr("Screen effect area"), page);
-    glyphs::title(area, "table");
+    if (!studio) glyphs::title(area, "table");
     auto *areaRow = new QHBoxLayout(area);
     areaRow->setSpacing(theme::GAP_S);
     auto *areaChoice = new QComboBox(area);
@@ -629,8 +666,17 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         b->setText(text);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         const auto paint = [b, target] {
-            QPixmap swatch(18, 12);
-            swatch.fill(QColor(*target));
+            const bool round = theme::experimentalEnabled();
+            QPixmap swatch(round ? QSize(22, 16) : QSize(18, 12));
+            swatch.fill(round ? QColor(Qt::transparent) : QColor(*target));
+            if (round) {
+                QPainter p(&swatch);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(*target));
+                p.drawEllipse(1, 1, 14, 14);
+            }
+            if (round) b->setIconSize(swatch.size());
             b->setIcon(QIcon(swatch));
             b->setToolTip(QColor(*target).name());
         };
@@ -649,14 +695,17 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *wasd = colorButton(tr("WASD"), &wasdColor_, WasdKey);
     letters->setObjectName(QStringLiteral("liveLetters"));
     wasd->setObjectName(QStringLiteral("liveWasd"));
-    auto *areaNote = new QLabel(area);
+    auto *areaNote = studio ? new pageparts::Note(460) : new QLabel(area);
+    areaNote->setParent(area);
     areaNote->setProperty("role", "muted");
     areaNote->setWordWrap(true);
     areaRow->addWidget(areaChoice);
     areaRow->addWidget(letters);
     areaRow->addWidget(wasd);
-    areaRow->addWidget(areaNote, 1);
-    root->addWidget(area);
+    if (!studio) {
+        areaRow->addWidget(areaNote, 1);
+        root->addWidget(area);
+    }
     connect(areaChoice, &QComboBox::activated, this, [this, areaChoice] {
         if (!access_.granted()) { Q_EMIT changed(); return; }
         rearOnly_ = areaChoice->currentData().toString() == QStringLiteral("rear");
@@ -666,15 +715,41 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     });
 
     // ── the keyboard as the running effect lights it ──
-    auto *keyboard = new QGroupBox(tr("Keyboard colors"), page);
-    glyphs::title(keyboard, "keyboard");
+    auto *keyboard = new QGroupBox(studio ? QString() : tr("Keyboard colors"), page);
+    if (!studio) glyphs::title(keyboard, "keyboard");
     auto *keyboardLayout = new QVBoxLayout(keyboard);
     auto *preview = new LampCanvas(keyboard);
     preview->setObjectName(QStringLiteral("lampPreview"));
     preview->setPlaceholder(tr("The key layout is read when a live effect starts."));
     keyboardLayout->addWidget(preview, 1);
-    root->addWidget(keyboard, 1);
-    root->addStretch(0);
+    if (studio) {
+        using namespace pageparts;
+        // The rows above and below the keys stand as on the other two pages, so the keyboard keeps its place.
+        keyboard->setAccessibleName(tr("Keyboard colors"));
+        keyboard->setProperty("bare", true);
+        auto *zoomOut = new QPushButton(QStringLiteral("−")), *zoomIn = new QPushButton(QStringLiteral("+")), *fit = new QPushButton(tr("Fit"));
+        zoomOut->setToolTip(tr("Zoom out (Ctrl+wheel)"));
+        zoomIn->setToolTip(tr("Zoom in (Ctrl+wheel)"));
+        fit->setToolTip(tr("Show the whole keyboard (double click beside the keys)"));
+        connect(zoomOut, &QPushButton::clicked, preview, [preview] { preview->zoomBy(1 / 1.2); });
+        connect(zoomIn, &QPushButton::clicked, preview, [preview] { preview->zoomBy(1.2); });
+        connect(fit, &QPushButton::clicked, preview, &LampCanvas::fit);
+        areaNote->setAlignment(Qt::AlignCenter);
+        keyboardLayout->insertWidget(0, (new ActionBar(nullptr, areaNote, strip({zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
+        auto *caption = new QLabel(area->title());
+        caption->setProperty("role", "muted");
+        areaRow->setContentsMargins(0, 0, 0, 0);
+        area->setTitle(QString());
+        area->setAccessibleName(caption->text());
+        keyboardLayout->addWidget((new ActionBar(nullptr, strip({caption, areaChoice, letters, wasd}), nullptr))->bare(HEAD_ROW));
+        area->deleteLater();
+        root->addWidget(new Flanks(soundBox, keyboard, screenBox, KEYBOARD_SIDE, KEYBOARD_MIDDLE), 1);
+        root->addWidget(new ActionBar(status, off, rotate));
+        head->deleteLater();
+    } else {
+        root->addWidget(keyboard, 1);
+        root->addStretch(0);
+    }
     // The colours are decoded only while they can be seen; shown again, it catches up with the keyboard.
     const auto paint = [this, preview] {
         preview->setLampLayout(previewLayout_);
@@ -683,17 +758,18 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     connect(this, &ReactiveLighting::frameShown, preview, paint);
     onscreen::whenShown(preview, paint);
 
-    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote] {
+    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote, studio, captureText] {
         const QSignalBlocker blockRotation(rotate);
         areaChoice->setCurrentIndex(rearOnly_ ? 1 : 0);
         areaChoice->setEnabled(access_.granted());
         letters->setEnabled(access_.granted() && rearOnly_);
         wasd->setEnabled(access_.granted() && rearOnly_);
         const bool known = !layout_.lamps.isEmpty();
-        areaNote->setText(!rearOnly_ ? QString()
+        areaNote->setText(!rearOnly_ ? (studio ? tr("The keyboard as the running effect lights it") : QString())
                           : known && lighting::rearStripLamps(layout_).isEmpty()
                               ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
                               : tr("Applies to screen effects."));
+        if (studio) areaNote->setVisible(!areaNote->text().isEmpty());
         rotate->setChecked(rotates(shownMode()));
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off || probeFor_ != Mode::Off));
@@ -706,6 +782,17 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                              : description(mode));
         }
         // Why a whole group is unavailable, where it shows.
+        if (studio) {
+            const auto say = [](QGroupBox *box, const QString &text) {
+                auto *why = box->findChild<QLabel *>(QStringLiteral("whyNot"));
+                why->setText(text);
+                why->setVisible(!text.isEmpty());
+            };
+            say(soundBox, audioTool().isEmpty() ? tr("Needs parec and a playback monitor.") : QString());
+            say(screenBox, !screenAvailable() ? tr("Needs X11 or Wayland screen capture support.")
+                           : waylandSession() ? captureText : tr("The last active effect resumes at launch."));
+            return;
+        }
         soundBox->setTitle(audioTool().isEmpty() ? tr("Sound effects · needs parec and a playback monitor") : tr("Sound effects"));
         screenBox->setTitle(screenAvailable() ? tr("Screen effects") : tr("Screen effects · needs X11 or Wayland screen capture"));
     };
@@ -728,7 +815,14 @@ QWidget *ReactiveLighting::resourcePage(QWidget *parent) {
         b->setMinimumWidth(170);
         row->addWidget(b);
     }
-    row->addWidget(statusLine(header), 1);
+    // Experimental: the page's bar takes the state on the left and these keys in the middle.
+    QWidget *state = statusLine(header);
+    if (theme::experimentalEnabled()) {
+        start->setProperty("primary", true);
+        state->setProperty("rrState", true);
+    } else {
+        row->addWidget(state, 1);
+    }
     connect(start, &QPushButton::clicked, this, [this] { select(Mode::ResourceReactive); });
     connect(stop, &QPushButton::clicked, this, [this] { select(Mode::Off); });
     const auto refresh = [this, start, stop] {
@@ -749,10 +843,14 @@ void ReactiveLighting::addMenuActions(QMenu *menu) {
     menu->addSeparator();
     auto *audio = menu->addMenu(QIcon::fromTheme(QStringLiteral("audio-volume-high")), tr("Audio effects"));
     auto *screen = menu->addMenu(QIcon::fromTheme(QStringLiteral("video-display")), tr("Screen effects"));
+    // The tray knows an entry by its data and draws its picture.
+    audio->menuAction()->setData(QStringLiteral("audio-effects"));
+    screen->menuAction()->setData(QStringLiteral("screen-effects"));
     auto *group = new QActionGroup(menu);
     const auto bind = [this, group](QAction *action, Mode mode) {
         group->addAction(action);
         action->setCheckable(true);
+        for (const auto &[value, key] : ModeNames) if (value == mode) action->setData(QLatin1String(key));
         const auto refresh = [this, action, mode] {
             action->setChecked(mode == mode_);
             action->setEnabled(canSelect(mode));
@@ -1220,9 +1318,7 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = lighting::sceneEffect(mode_) || rotates(mode_) || flashes_.held || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
-        || mode_ == Mode::SceneCurtain || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField
-        || mode_ == Mode::RainGlass;
+    const bool animated = mode_ != Mode::Screen || rotates(mode_) || flashes_.held;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     listen(motion_.seconds);

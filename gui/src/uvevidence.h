@@ -13,6 +13,7 @@ struct Gpu {
     QVector<QPointF> base;
     QVector<int> ids;
     QString pci, name;  // "00000000:01:00.0", "NVIDIA GeForce RTX 5080 Laptop GPU"; either may be empty
+    QJsonObject device, readback;
 };
 
 /// One record of gpustress.json. Nothing for a VRAM test, another GPU, an unfinished run, or a curve that was not kept.

@@ -12,6 +12,8 @@
 #include "scenestab.h"
 #include "sceneicons.h"
 #include "scenepolicy.h"
+#include "sceneoptionsdialog.h"
+#include "scenerulesdialog.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "profilediff.h"
@@ -30,6 +32,8 @@
 #include "shortcuts.h"
 #include "theme.h"
 #include "experimentalui.h"
+#include "pageparts.h"
+#include "sceneflow.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QCheckBox>
@@ -81,6 +85,8 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSpinBox>
 #include <QTimer>
 #include <QThreadPool>
@@ -131,42 +137,6 @@ static QLabel *muted(const QString &t) {
 }
 
 namespace {
-// The scene editor: two columns of fields while they fit, one under the other in a narrow page. The fields stay
-// direct children of the box, which is how updateDirty() finds them.
-class EditorBox final : public QGroupBox {
-public:
-    explicit EditorBox(const QString &title) : QGroupBox(title) {}
-    QBoxLayout *columns = nullptr;
-    QGridLayout *addColumn(const QString &heading) {
-        auto *side = new QVBoxLayout;
-        side->setSpacing(theme::GAP_S);
-        auto *head = new QLabel(heading);
-        head->setProperty("role", "groupTitle");
-        side->addWidget(head);
-        auto *grid = new QGridLayout;
-        side->addLayout(grid);
-        side->addStretch(1);
-        columns->addLayout(side, 1);
-        return grid;
-    }
-    QSize minimumSizeHint() const override {
-        // The columns' own minimum, as if stacked: the page may get narrower than both together.
-        if (!columns) return QGroupBox::minimumSizeHint();
-        const QMargins m = layout()->contentsMargins();
-        return {std::max(columns->itemAt(0)->minimumSize().width(), columns->itemAt(1)->minimumSize().width()) + m.left() + m.right(),
-                QGroupBox::minimumSizeHint().height()};
-    }
-protected:
-    bool event(QEvent *e) override {
-        if (columns && isVisible() && (e->type() == QEvent::Show || e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) {
-            const int both = columns->itemAt(0)->minimumSize().width() + columns->itemAt(1)->minimumSize().width() + columns->spacing();
-            const auto want = layout()->contentsRect().width() >= both ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-            if (columns->direction() != want) columns->setDirection(want);
-        }
-        return QGroupBox::event(e);
-    }
-};
-
 // A button whose text is cut with "…" where the page is narrow, instead of making the page wider.
 class SummaryButton final : public QPushButton {
 protected:
@@ -176,6 +146,8 @@ protected:
     }
 };
 }
+
+static QString shortened(const QString &detail) { return detail.size() > 160 ? detail.left(160) + QStringLiteral("…") : detail; }
 
 SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
     connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
@@ -207,10 +179,13 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
             status_ = ScenesTab::tr("%1 — %2. See Execution Log.").arg(name, scenes::outcomeLabel(outcome));
             statusColor_ = theme::WARN;
         }
-        // Nothing ran: the components on record belong to the previous apply.
-        if (outcome == QLatin1String("rejected"))
+        if (outcome == QLatin1String("rejected")) {
+            // Nothing ran: the components on record belong to the previous apply.
+            steps_.clear();
+            rejected_ = log.join(QLatin1Char('\n'));
+            stepsHead_ = QStringLiteral("<b>%1</b> · %2").arg(name.toHtmlEscaped(), QTime::currentTime().toString(QStringLiteral("HH:mm")));
             lastApply_ = ScenesTab::tr("<b>Last apply:</b> %1 · rejected: %2").arg(name.toHtmlEscaped(), log.join(QLatin1Char(' ')).toHtmlEscaped());
-        else updateLastApply(name);
+        } else updateLastApply(name);
     });
     connect(engine_, &SceneEngine::activeSceneChanged, this, [this](const QString &name, bool game) {
         status_ = name.isEmpty() ? ScenesTab::tr("No active scene is recorded.")
@@ -219,12 +194,68 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
         statusColor_ = theme::FG_DIM;
         lastApply_ = name.isEmpty() ? QString() : ScenesTab::tr("<b>Last apply:</b> %1<br>Trigger: %2 (centurion-gamemode; per-component results are in its own log)")
             .arg(name.toHtmlEscaped(), game ? ScenesTab::tr("game start/exit") : ScenesTab::tr("external"));
+        steps_.clear();
+        rejected_.clear();
     });
 }
 
 namespace {
-// Data of a scene in the list. Its name is the item's text.
-enum SceneRole { ColorRole = Qt::UserRole + 1, IconRole, AccentRole, BadgeRole, SummaryRole };
+/// A small window at a key: a title and rows that scroll. A click beside it or Esc closes it.
+class DetailPopup final : public QFrame {
+public:
+    DetailPopup(QWidget *parent, const QString &title, const QString &html) : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setAttribute(Qt::WA_TranslucentBackground);  // round corners: the card inside is what one sees
+        auto *all = new QVBoxLayout(this);
+        all->setContentsMargins(0, 0, 0, 0);
+        auto *card = new QFrame;
+        card->setObjectName(QStringLiteral("trayCard"));
+        all->addWidget(card);
+        auto *v = new QVBoxLayout(card);
+        v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_L);
+        v->setSpacing(theme::GAP_S);
+        auto *head = new QLabel(title);
+        head->setProperty("role", "cardTitle");
+        head->setAlignment(Qt::AlignCenter);
+        v->addWidget(head);
+        auto *text = new QLabel(html);
+        text->setObjectName(QStringLiteral("applyDetails"));
+        text->setTextFormat(Qt::RichText);
+        text->setWordWrap(true);
+        text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        text->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setWidget(text);
+        scroll->viewport()->setAutoFillBackground(false);
+        text->setAutoFillBackground(false);
+        v->addWidget(scroll, 1);
+        ensurePolished();
+        text->ensurePolished();
+        head->ensurePolished();
+        const int room = WIDE - 2 * theme::GAP_L - 2, bar = 14;
+        const int high = text->heightForWidth(room - bar);
+        scroll->setFixedHeight(std::min(high, 340));
+        setFixedWidth(WIDE);
+        adjustSize();
+    }
+    /// Centred on `key`: below it, or above it where there is no room below.
+    void open(const QWidget *key) {
+        const QRect at(key->mapToGlobal(QPoint(0, 0)), key->size()), area = key->screen()->availableGeometry();
+        QPoint p(at.center().x() - width() / 2, at.bottom() + theme::GAP_S);
+        if (p.y() + height() > area.bottom()) p.setY(at.top() - theme::GAP_S - height());
+        p.setX(std::clamp(p.x(), area.left(), std::max(area.left(), area.right() - width())));
+        p.setY(std::max(p.y(), area.top()));
+        move(p);
+        show();
+    }
+private:
+    static constexpr int WIDE = 460;
+};
+
+using namespace sceneflow;
 constexpr int TILE = 54, TILE_TOP = 7, TILE_GAP = 4;
 
 /// A scene as its picture with the name below, in up to two lines.
@@ -308,39 +339,226 @@ private:
         if (const QSize cell((viewport()->width() - 1) / columns, height); cell != gridSize()) setGridSize(cell);
     }
 };
+
+/// Rows whose height EvenFields sets: a text that wraps in one of them does not size the page by its width.
+class FieldRows final : public QWidget {
+public:
+    bool hasHeightForWidth() const override { return false; }
+};
+
+/// Experimental: the two field panels beside Last Apply share one width of labels and keys and one height of rows.
+/// The rows grow with the panels, up to ROW.
+class EvenFields final : public QObject {
+public:
+    struct Side { QGroupBox *box; QGridLayout *grid; };
+    /// `first` and `last` are the keys at the end of a row, `both` stands where a row has one key in place of the two.
+    EvenFields(QObject *parent, Side left, Side right, QList<QWidget *> first, QList<QWidget *> last, QList<QWidget *> both)
+        : QObject(parent), sides_{left, right}, first_(std::move(first)), last_(std::move(last)), both_(std::move(both)) {
+        for (const Side &s : sides_) {
+            s.box->installEventFilter(this);
+            s.grid->parentWidget()->installEventFilter(this);
+        }
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) align();
+        return false;
+    }
+private:
+    static constexpr int ROW = 46;
+    static int widest(const QList<QWidget *> &keys) {
+        int w = 0;
+        for (const QWidget *key : keys) w = std::max(w, key->sizeHint().width());
+        return w;
+    }
+    void align() {
+        const int gap = sides_[0].grid->horizontalSpacing(), last = widest(last_);
+        const int first = std::max(widest(first_), widest(both_) - gap - last);
+        for (QWidget *key : first_) key->setFixedWidth(first);
+        for (QWidget *key : last_) key->setFixedWidth(last);
+        for (QWidget *key : both_) key->setFixedWidth(first + gap + last);
+        int label = 0, most = 1, field = 0, room = QWIDGETSIZE_MAX;
+        QMap<int, int> need[2];  // the rows in use, with the height of a text that wraps
+        for (int i = 0; i < 2; ++i) {
+            const auto [box, grid] = sides_[i];
+            for (int n = 0; n < grid->count(); ++n) {
+                const auto *item = grid->itemAt(n);
+                if (item->isEmpty()) continue;
+                int row, column, rows, columns;
+                grid->getItemPosition(n, &row, &column, &rows, &columns);
+                if (column == 0) label = std::max(label, item->sizeHint().width());
+                int &high = need[i][row];
+                if (item->hasHeightForWidth()) high = std::max(high, item->heightForWidth(item->geometry().width()));
+                else field = std::max(field, item->sizeHint().height());
+            }
+            most = std::max(most, int(need[i].size()));
+            const QMargins m = box->layout()->contentsMargins();
+            room = std::min(room, box->contentsRect().height() - m.top() - m.bottom() - theme::GAP_XS);
+        }
+        for (int i = 0; i < 2; ++i) {
+            QGridLayout *grid = sides_[i].grid;
+            const int space = grid->verticalSpacing(), even = std::max(field, std::min(ROW, (room + space) / most) - space);
+            int least = -space;
+            // Only a new value: Qt answers even the same one with another LayoutRequest, which brings us back here without end.
+            if (grid->columnMinimumWidth(0) != label) grid->setColumnMinimumWidth(0, label);
+            for (int row = 0; row < grid->rowCount(); ++row) {
+                const bool on = need[i].contains(row);
+                if (const int high = on ? std::max(even, need[i][row]) : 0; grid->rowMinimumHeight(row) != high) grid->setRowMinimumHeight(row, high);
+                if (on) least += std::max(field, need[i][row]) + space;
+            }
+            grid->parentWidget()->setMinimumHeight(least);  // less than the rows have now: the panels can shrink again
+        }
+    }
+    const Side sides_[2];
+    const QList<QWidget *> first_, last_, both_;
+};
 }  // namespace
+
+/// The last apply: a ring with the share of steps that went through, how each kind ended, the names of the steps that
+/// are fine and, at the bottom edge, the key to the exceptions with their reasons.
+class ScenesTab::ApplyCard final : public QGroupBox {
+public:
+    ApplyCard(QLabel *plain, QLabel *none) : QGroupBox(ScenesTab::tr("Last Apply")), plain_(plain), none_(none) {
+        glyphs::title(this, "check");
+        setProperty("tint", "gpu");
+        auto *v = new QVBoxLayout(this);
+        v->setSpacing(theme::GAP_S);
+        ring_ = new dials::Ring(theme::OK, 100);
+        head_ = text();
+        head_->setAlignment(Qt::AlignCenter);
+        counts_ = text();
+        trouble_ = new QPushButton;
+        trouble_->setObjectName(QStringLiteral("applyExceptions"));
+        trouble_->hide();
+        QObject::connect(trouble_, &QPushButton::clicked, trouble_, [this] {
+            (new DetailPopup(trouble_, ScenesTab::tr("Rejected or unconfirmed options"), details_))->open(trouble_);
+        });
+        fine_ = text();
+        fine_->setAlignment(Qt::AlignCenter);
+        for (QLabel *l : {none_, plain_}) l->setAlignment(Qt::AlignCenter);
+        v->addWidget(ring_, 0, Qt::AlignHCenter);
+        for (QLabel *l : {head_, none_, plain_, counts_, fine_}) v->addWidget(l);
+        v->addStretch(1);
+        v->addWidget(trouble_, 0, Qt::AlignHCenter);
+    }
+    void show(const SceneTabState &state) {
+        using namespace sceneapplysummary;
+        const bool steps = !state.steps_.isEmpty(), refused = !steps && !state.rejected_.isEmpty();
+        head_->setVisible(steps || refused);
+        counts_->setVisible(steps);
+        plain_->setVisible(!steps && !refused && !state.lastApply_.isEmpty());
+        none_->setVisible(!steps && state.lastApply_.isEmpty());
+        if (!steps) {
+            ring_->setValue(std::nullopt, QString());
+            fine_->hide();
+            trouble_->setVisible(refused);
+            if (!refused) return;
+            // Nothing ran at all: the ring stays empty and the reason waits behind the key.
+            head_->setText(state.stepsHead_);
+            ring_->setInk(theme::DANGER);
+            ring_->setValue(0, scenes::outcomeLabel(QStringLiteral("rejected")));
+            details_ = state.rejected_.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+            trouble_->setText(ScenesTab::tr("Why it was rejected…"));
+            trouble_->setToolTip(ScenesTab::tr("Click for the reasons"));
+            return;
+        }
+        QList<std::pair<QString, int>> kinds;
+        QHash<QString, Bucket> of;
+        QStringList trouble, troubled, names, details;
+        int through = 0;
+        for (const auto &s : state.steps_) {
+            const Bucket b = bucket(s.state.toStdString());
+            of.insert(s.outcome, b);
+            const auto kind = std::find_if(kinds.begin(), kinds.end(), [&](const auto &k) { return k.first == s.outcome; });
+            if (kind == kinds.end()) kinds.append({s.outcome, 1});
+            else ++kind->second;
+            through += b == Bucket::Applied;
+            if (b != Bucket::Applied || s.state == QLatin1String("partly_verified"))
+                troubled << s.name, trouble << QStringLiteral("<p style='margin:0 0 10px 0'><span style='color:%1'>%2</span> <b>%3</b> <span style='color:%4'>%5</span>%6</p>")
+                                .arg(QLatin1String(ink(b)), mark(b), s.name.toHtmlEscaped(), QLatin1String(theme::MUTED), s.outcome.toHtmlEscaped(),
+                                     s.detail.isEmpty() ? QString() : QStringLiteral("<br>") + s.detail.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
+            else names << s.name;
+            if (!s.detail.isEmpty()) details << s.name + QStringLiteral(": ") + shortened(s.detail);
+        }
+        const int all = int(state.steps_.size());
+        ring_->setInk(through == all ? theme::OK : theme::WARN);
+        ring_->setValue(double(through) / all, QStringLiteral("%1 / %2").arg(through).arg(all));
+        head_->setText(state.stepsHead_);
+        QString rows;
+        for (const auto &[outcome, n] : std::as_const(kinds))
+            rows += QStringLiteral("<tr><td style='color:%1; padding-right:8px'>%2</td><td align='right' style='padding-right:8px'><b>%3</b></td><td>%4</td></tr>")
+                        .arg(QLatin1String(ink(of.value(outcome))), mark(of.value(outcome))).arg(n).arg(outcome.toHtmlEscaped());
+        counts_->setText(QStringLiteral("<table align='center' cellspacing='0' cellpadding='2'>") + rows + QStringLiteral("</table>"));
+        details_ = trouble.join(QString());
+        trouble_->setText(ScenesTab::tr("Rejected or unconfirmed: %1…").arg(trouble.size()));
+        trouble_->setToolTip(troubled.join(QStringLiteral(" · ")) + QLatin1Char('\n') + ScenesTab::tr("Click for the reasons"));
+        trouble_->setVisible(!trouble.isEmpty());
+        QString list;
+        for (int i = 0; i < names.size(); ++i) {
+            if (i % 3 == 0) list += i ? QStringLiteral("</tr><tr>") : QStringLiteral("<tr>");
+            // A last row that is not full stays even: one name in the middle, two at the sides.
+            if (names.size() > 3 && names.size() % 3 && i == names.size() - 1) list += QStringLiteral("<td></td>");
+            list += QStringLiteral("<td style='padding:3px 12px'><span style='color:%1'>✓</span> %2</td>").arg(QLatin1String(theme::OK), names[i].toHtmlEscaped());
+        }
+        fine_->setText(QStringLiteral("<table align='center' cellspacing='0' cellpadding='0'>") + list + QStringLiteral("</tr></table>"));
+        fine_->setVisible(!names.isEmpty());
+        fine_->setToolTip(details.join(QLatin1Char('\n')));
+    }
+    /// As high as the texts are at this width; their own hints assume a narrower one and made a low window scroll.
+    QSize minimumSizeHint() const override {
+        return {QGroupBox::minimumSizeHint().width(), layout()->minimumHeightForWidth(width())};
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QGroupBox::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width()) updateGeometry();
+    }
+private:
+    static QLabel *text() {
+        auto *l = new QLabel;
+        l->setWordWrap(true);
+        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        return l;
+    }
+    static const char *ink(sceneapplysummary::Bucket b) {
+        return b == sceneapplysummary::Bucket::Applied ? theme::OK : b == sceneapplysummary::Bucket::Failed ? theme::DANGER : theme::WARN;
+    }
+    static QString mark(sceneapplysummary::Bucket b) {
+        using sceneapplysummary::Bucket;
+        return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
+    }
+    dials::Ring *ring_;
+    QLabel *head_, *counts_, *fine_, *plain_, *none_;
+    QPushButton *trouble_;  // opens details_
+    QString details_;
+};
 
 ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(win->scenes()), state_(state) {
     auto *root = new QHBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(10);
 
-    // The page's frame first, every part created inside it: a part built detached is matched against the style
-    // sheet again each time it, or something around it, gets a new parent.
-    auto *work = theme::experimentalEnabled() ? new QSplitter(Qt::Horizontal) : nullptr;
-    auto *leftHost = new QWidget;
-    auto *left = new QVBoxLayout(leftHost);
-    if (work) {
-        root->addWidget(work, 1);
-        work->setObjectName(QStringLiteral("scenesWorkspace"));
-        work->setChildrenCollapsible(false);
-        work->addWidget(leftHost);
-        left->setContentsMargins(0, 0, theme::GAP_S, 0);  // the page's own margin is the inset
-    } else {
+    // Experimental: the scenes as cards around the selected one, under them what it sets and what its last apply did.
+    const bool studio = theme::experimentalEnabled();
+    auto *leftHost = studio ? nullptr : new QWidget;
+    QVBoxLayout *left = nullptr, *ll = nullptr;
+    if (!studio) {
+        left = new QVBoxLayout(leftHost);
         root->addWidget(leftHost);
+        left->setSpacing(6);
+        // ── left: scene list ──
+        auto *listBox = new QGroupBox(tr("Scenes"));
+        glyphs::title(listBox, "list");
+        left->addWidget(listBox, 1);
+        ll = new QVBoxLayout(listBox);
     }
-    left->setSpacing(6);
-
-    // ── left: scene list ──
-    auto *listBox = new QGroupBox(tr("Scenes"));
-    glyphs::title(listBox, "list");
-    left->addWidget(listBox, 1);
-    auto *ll = new QVBoxLayout(listBox);
     sceneSearch_ = new QLineEdit;
     sceneSearch_->setPlaceholderText(tr("Search scenes…"));
     sceneSearch_->setClearButtonEnabled(true);
-    ll->addWidget(sceneSearch_);
-    list_ = new SceneGrid;
+    if (ll) ll->addWidget(sceneSearch_);
+    auto *flow = studio ? new SceneFlow : nullptr;
+    if (studio) list_ = flow;
+    else list_ = new SceneGrid;
     list_->setDragDropMode(QAbstractItemView::InternalMove);
     list_->setDefaultDropAction(Qt::MoveAction);
     connect(list_->model(), &QAbstractItemModel::rowsMoved, this, [this] {
@@ -361,40 +579,33 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             if (role) item->setForeground(QColor(QLatin1String(role==1 ? theme::OK : role==2 ? theme::FG : theme::FG_DIM)));
         }
     });
-    ll->addWidget(list_, 1);
+    if (ll) ll->addWidget(list_, 1);
     auto *diagnose = new QPushButton(tr("Health && conflicts…"));
-    if (!work) ll->addWidget(diagnose);
+    if (ll) ll->addWidget(diagnose);
     connect(diagnose,&QPushButton::clicked,this,&ScenesTab::healthReport);
-    auto *stackRow = new QHBoxLayout;
+    auto *stackRow = studio ? nullptr : new QHBoxLayout;
     auto *push = new QPushButton(tr("Push"));
     auto *pop = new QPushButton(tr("Return"));
     push->setToolTip(tr("Apply the selected saved scene temporarily"));
     pop->setToolTip(tr("Apply the previous scene from this session"));
-    stackRow->addWidget(push); stackRow->addWidget(pop); ll->addLayout(stackRow);
+    if (ll) { stackRow->addWidget(push); stackRow->addWidget(pop); ll->addLayout(stackRow); }
     connect(push,&QPushButton::clicked,this,[this] {
         if (loaded_.name.isEmpty() || (hasUnappliedChanges() && !saveCurrent())) return;
         eng_->pushScene(loaded_.name);
     });
     connect(pop,&QPushButton::clicked,eng_,&SceneEngine::popScene);
     auto *add = new QPushButton(tr("New scene…"));
-    if (work) {  // three equal pairs instead of rows of different widths
-        auto *first = new QHBoxLayout;
-        first->addWidget(add, 1);
-        first->addWidget(diagnose, 1);
-        ll->insertLayout(ll->indexOf(stackRow), first);
-        stackRow->setStretch(0, 1);
-        stackRow->setStretch(1, 1);
-    } else {
-        ll->addWidget(add);
-    }
-    auto *io = new QHBoxLayout;
-    io->setSpacing(4);
+    if (ll) ll->addWidget(add);
+    auto *io = studio ? nullptr : new QHBoxLayout;
+    if (io) io->setSpacing(4);
     auto *exp = new QPushButton(tr("Export…"));
     auto *imp = new QPushButton(tr("Import…"));
     exp->setToolTip(tr("Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file"));
     imp->setToolTip(tr("Load a file made with Export… (backup, reinstall, another machine of the same model)"));
-    for (QPushButton *b : {exp, imp}) { if (!work) b->setObjectName("btnMini"); io->addWidget(b, work ? 1 : 0); }
-    ll->addLayout(io);
+    if (io) {
+        for (QPushButton *b : {exp, imp}) { b->setObjectName("btnMini"); io->addWidget(b); }
+        ll->addLayout(io);
+    }
     connect(exp, &QPushButton::clicked, this, [this] {
         const QString def = QDir::homePath() + "/centurion-" + QDate::currentDate().toString(Qt::ISODate) + ".centurion.json";
         const QString path = QFileDialog::getSaveFileName(this, tr("Export settings"), def, tr("Centurion bundle (*.centurion.json *.json)"));
@@ -412,69 +623,48 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         const QString path = QFileDialog::getOpenFileName(this, tr("Import settings"), QDir::homePath(), tr("Centurion bundle (*.centurion.json *.json)"));
         if (path.isEmpty()) return;
         if (!unlock::Manager::instance().canWrite(session)) return;
-        bundle::importFrom(path, this, [this](const QString &r, bool ok) {
-            if (r.isEmpty()) return;  // cancelled
-            setStatus(r, ok ? theme::OK : theme::DANGER);
-            // The bundle may have replaced scenes.json: the engine switches by what it holds in memory.
-            if (QString err; !eng_->setAuto(scenes::loadAuto(), &err))
-                setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
-            loaded_ = {};
-            reloadList();
-            reloadAuto();
-            win_->shortcuts()->sync();
-        });
+        importSettings(path);
     });
     dup_ = new QPushButton(tr("Copy…"));
     dup_->setToolTip(tr("Duplicate this scene under a new name"));
     del_ = new QPushButton(tr("Delete"));
     del_->setObjectName("btnDanger");
-    // A little wider in Experimental so long scene names do not truncate.
-    // The right editor keeps its original content and operational callbacks.
-    if (theme::experimentalEnabled()) {
-        leftHost->setMaximumWidth(340);  // the splitter keeps the minimum its paired buttons need
-    } else {
-        leftHost->setFixedWidth(190);
-    }
+    if (leftHost) leftHost->setFixedWidth(190);
 
     // ── right: editor + automatic switching ──
     auto *right = new QVBoxLayout;
-    if (work) {
-        auto *editorScroll = new QScrollArea;
-        editorScroll->setWidgetResizable(true);
-        editorScroll->setFrameShape(QFrame::NoFrame);
-        work->addWidget(editorScroll);
-        work->setSizes({245, 900});  // while the page is empty: it measures every part
-        auto *editorHost = new QWidget;
-        editorScroll->setWidget(editorHost);
-        editorHost->setLayout(right);
+    right->setSpacing(6);
+    QGridLayout *g = nullptr, *surroundings = nullptr;
+    QGroupBox *performancePanel = nullptr, *lightPanel = nullptr;
+    if (studio) {
+        const auto panel = [](const QString &title, const char *glyph, const char *tint, QGridLayout *&fields) {
+            auto *box = new QGroupBox(title);
+            glyphs::title(box, glyph);
+            box->setProperty("tint", tint);
+            auto *v = new QVBoxLayout(box);
+            v->setSizeConstraint(QLayout::SetNoConstraint);
+            auto *rows = new FieldRows;
+            fields = new QGridLayout(rows);
+            fields->setContentsMargins(0, 0, 0, 0);
+            v->addSpacing(theme::GAP_XS);
+            v->addWidget(rows);
+            v->addStretch(1);
+            return box;
+        };
+        performancePanel = panel(tr("Performance"), "power", "accent", g);
+        lightPanel = panel(tr("Light, display and shortcut"), "display", "purple", surroundings);
+        editor_ = new QWidget;
     } else {
         root->addLayout(right, 1);
+        editorBox_ = new QGroupBox(tr("Scene"));
+        editor_ = editorBox_;
+        g = new QGridLayout(editorBox_);
+        right->addWidget(editor_);
     }
-    right->setSpacing(6);
-
-    QGridLayout *g = nullptr, *surroundings = nullptr;
-    QVBoxLayout *editorLayout = nullptr;
-    if (work) {
-        // Full-width combo boxes for one word each left the page half empty: two columns by subject.
-        auto *box = new EditorBox(tr("Scene"));
-        editor_ = box;
-        editorLayout = new QVBoxLayout(box);
-        editorLayout->setSpacing(theme::GAP_M);
-        editorLayout->setSizeConstraint(QLayout::SetNoConstraint);
-        box->columns = new QBoxLayout(QBoxLayout::LeftToRight);
-        box->columns->setSpacing(theme::GAP_XL);
-        editorLayout->addLayout(box->columns);
-        g = box->addColumn(tr("Performance"));
-        surroundings = box->addColumn(tr("Light, display and shortcut"));
-    } else {
-        editor_ = new QGroupBox(tr("Scene"));
-        g = new QGridLayout(editor_);
-    }
-    right->addWidget(editor_);
     for (QGridLayout *grid : {g, surroundings}) {
         if (!grid) continue;
         grid->setHorizontalSpacing(10);
-        grid->setVerticalSpacing(6);
+        grid->setVerticalSpacing(studio ? theme::GAP_S : 6);
         grid->setColumnStretch(1, 1);
     }
     int row = 0;
@@ -722,12 +912,20 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     scl->addWidget(shortcut_, 1);
     scl->addWidget(scCopilot);
     scl->addWidget(scClear);
-    scl->addWidget(shortcutConfigure_);
+    if (!studio) scl->addWidget(shortcutConfigure_);
     scv->addLayout(scl);
-    scv->addWidget(shortcutNote_);
+    if (!studio) scv->addWidget(shortcutNote_);
     addRow(tr("Shortcut"), scRow, tr("A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
                               "It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and "
                               "can change it later in its own shortcut settings."));
+    if (studio) {  // a row of its own, so that every row has one height
+        auto *noteRow = new QWidget;
+        auto *nl = new QHBoxLayout(noteRow);
+        nl->setContentsMargins(0, 0, 0, 0);
+        nl->addWidget(shortcutNote_, 1);
+        nl->addWidget(shortcutConfigure_);
+        addRow(QString(), noteRow, scRow->toolTip());
+    }
     for (QGridLayout *grid : {performance, g})
         for (int i=0; i<grid->count(); ++i) {
             auto *field = grid->itemAt(i)->widget();
@@ -764,20 +962,16 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     connect(win_->shortcuts(), &GlobalShortcuts::changed, this, &ScenesTab::updateShortcutNote);
 
-    auto *eb = new QHBoxLayout;
-    eb->addWidget(dup_);
-    eb->addWidget(del_);
-    eb->addStretch(1);
+    auto *eb = studio ? nullptr : new QHBoxLayout;
+    if (eb) { eb->addWidget(dup_); eb->addWidget(del_); eb->addStretch(1); }
     save_ = new QPushButton(tr("Save"));
     preview_ = new QPushButton(tr("Preview"));
     preview_->setToolTip(tr("Shows what Apply would change on this machine; writes nothing"));
     apply_ = new QPushButton(tr("Apply"));
     apply_->setObjectName("btnAccent");
     apply_->setToolTip(tr("Saves the scene if changed, then applies it"));
-    eb->addWidget(save_);
-    eb->addWidget(preview_);
     auto *execution = new QPushButton(tr("Execution Log…"));
-    eb->addWidget(execution);
+    if (eb) for (QPushButton *b : {save_, preview_, execution}) eb->addWidget(b);
     connect(execution, &QPushButton::clicked, this, [this] {
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("sceneExecution")); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
         auto *layout = new QVBoxLayout(&dlg);
@@ -993,7 +1187,14 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             QHash<QString, QTreeWidgetItem *> groups;
             QList<QTreeWidgetItem *> roots;
             QHash<QString, QString> labels;
+            QHash<QString, QString> terminalStates;
+            QHash<QString, QHash<QString, QString>> deferredStates;
             for (const auto &e : std::as_const(events)) {
+                // Keep the latest disposition for each deferred component even
+                // if the user's filter hides an intermediate event.
+                if (e.step.isEmpty()) terminalStates.insert(e.id, e.state);
+                else if (e.state.startsWith(QLatin1String("deferred_")))
+                    deferredStates[e.id].insert(e.step, e.state);
                 const bool routine = e.state == "not_needed" || e.state == "running" || e.state == "returned_ok"
                     || e.state == "deferred_running" || e.state == "restoring" || e.state == "restore_returned_ok";
                 if (!all->isChecked() && routine) continue;
@@ -1021,6 +1222,27 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                 } else {
                     group->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
                     pending[group].append(qMakePair(e, label));
+                }
+            }
+            // The saved initial receipt can say "pending" even when a later
+            // component event completed. Reflect its final disposition in
+            // the group heading as well as the expanded component rows.
+            for (auto it = deferredStates.cbegin(); it != deferredStates.cend(); ++it) {
+                auto *group = groups.value(it.key());
+                if (!group) continue;
+                const auto original = terminalStates.value(it.key());
+                if (original != QLatin1String("deferred_pending") && original != QLatin1String("returned_unverified")) continue;
+                bool failure = false, waiting = false;
+                for (const auto &state : it.value()) {
+                    failure |= state == QLatin1String("deferred_failed") || state == QLatin1String("deferred_skipped")
+                            || state == QLatin1String("deferred_superseded");
+                    waiting |= state == QLatin1String("deferred_pending") || state == QLatin1String("deferred_running");
+                }
+                if (failure) {
+                    group->setText(2, scenes::outcomeLabel(QStringLiteral("partial")));
+                    group->setForeground(2, QColor(theme::WARN));
+                } else if (!waiting) {
+                    group->setText(2, tr("Returned (not verified)"));
                 }
             }
             tree->setUpdatesEnabled(false);
@@ -1099,52 +1321,57 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             const auto s=scenes::load(name); if(!s) return std::nullopt; return scenes::sceneObject(*s);
         }, {}, [draftName](const QString &name) { return name == draftName ? name : presetstorage::label(name); });
     });
-    eb->addWidget(diff);
-    eb->addWidget(apply_);
-    if (editorLayout) editorLayout->addLayout(eb);
-    else g->addLayout(eb, row++, 0, 1, 4);
+    if (eb) {
+        eb->addWidget(diff);
+        eb->addWidget(apply_);
+        g->addLayout(eb, row++, 0, 1, 4);
+    }
 
     empty_ = muted(tr("No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an "
                    "Optimizations preset (and keyboard lighting) under one name — create one with New…"));
     empty_->setWordWrap(true);
-    right->addWidget(empty_);
+    if (!studio) right->addWidget(empty_);
 
-    auto *autoBox = new QGroupBox(tr("Automatic Switching"));
-    glyphs::title(autoBox, "sync");
-    auto *ag = new QGridLayout(autoBox);
-    ag->setHorizontalSpacing(10);
-    ag->setVerticalSpacing(6);
-    ag->setColumnStretch(1, 1);
-    ag->setColumnStretch(3, 1);
     auto_ = new QCheckBox(tr("Switch scenes with the power source"));
     auto_->setToolTip(tr("Applies the chosen scene when the charger is plugged in or pulled (and at login). "
                       "A charger that stays connected under heavy load counts as AC even if the battery dips."));
     onAc_ = new QComboBox;
     onBattery_ = new QComboBox;
-    ag->addWidget(auto_, 0, 0, 1, 3);
-    ag->addWidget(muted(tr("On AC")), 1, 0);
-    ag->addWidget(onAc_, 1, 1);
-    ag->addWidget(muted(tr("On battery")), 1, 2);
-    ag->addWidget(onBattery_, 1, 3);
     power_ = muted(QString());
-    ag->addWidget(power_, 2, 0, 1, 4);
     resume_ = new QCheckBox(tr("Reapply the scene after waking from suspend"));
     resume_->setToolTip(tr("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
                         "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games."));
-    ag->addWidget(resume_, 3, 0, 1, 4);
     auto *rules = new QPushButton(tr("Automatic app and game rules…"));
     rules->setToolTip(tr("On AC power, applies a scene while an app or game runs and the scene before it when the app closes."));
-    ag->addWidget(rules, 4, 0, 1, 2, Qt::AlignLeft);
+    rules_ = rules;
     rulesNote_ = muted({});
     rulesNote_->setWordWrap(true);
-    ag->addWidget(rulesNote_, 4, 2, 1, 2);
     connect(rules, &QPushButton::clicked, this, &ScenesTab::editRules);
     connect(eng_, &SceneEngine::pausedChanged, this, &ScenesTab::updatePowerLabel);
     connect(eng_, &SceneEngine::ruleStatusChanged, this, &ScenesTab::updatePowerLabel);
     pause_ = new QPushButton;
     pause_->setCheckable(true);
     pause_->setToolTip(tr("Pause every automatic scene change (power source, login, game scene). Apply still works."));
-    ag->addWidget(pause_, 0, 3, Qt::AlignRight);
+    if (!studio) {
+        auto *autoBox = new QGroupBox(tr("Automatic Switching"));
+        glyphs::title(autoBox, "sync");
+        auto *ag = new QGridLayout(autoBox);
+        ag->setHorizontalSpacing(10);
+        ag->setVerticalSpacing(6);
+        ag->setColumnStretch(1, 1);
+        ag->setColumnStretch(3, 1);
+        ag->addWidget(auto_, 0, 0, 1, 3);
+        ag->addWidget(pause_, 0, 3, Qt::AlignRight);
+        ag->addWidget(muted(tr("On AC")), 1, 0);
+        ag->addWidget(onAc_, 1, 1);
+        ag->addWidget(muted(tr("On battery")), 1, 2);
+        ag->addWidget(onBattery_, 1, 3);
+        ag->addWidget(power_, 2, 0, 1, 4);
+        ag->addWidget(resume_, 3, 0, 1, 4);
+        ag->addWidget(rules, 4, 0, 1, 2, Qt::AlignLeft);
+        ag->addWidget(rulesNote_, 4, 2, 1, 2);
+        right->addWidget(autoBox);
+    }
     auto syncPause = [this](bool on) {
         const QSignalBlocker b(pause_);
         pause_->setChecked(on);
@@ -1156,22 +1383,6 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         QString err;
         if (!eng_->setPaused(on, &err)) { syncPause(!on); setStatus(tr("Could not save the pause setting: %1").arg(err), theme::DANGER); }
     });
-    experimentalui::ColumnBox *below = nullptr;
-    if (theme::experimentalEnabled()) {
-        // Pause is an immediate action and must never be buried behind the
-        // secondary automation disclosure. Reparent the original button into
-        // the always-visible scene picker. Its signal is unchanged.
-        ag->removeWidget(pause_);
-        left->insertWidget(0, pause_);
-        QWidget::setTabOrder(imp, pause_);
-        // Side by side under the editor: what switches scenes, and what the last switch did.
-        below = new experimentalui::ColumnBox(theme::GAP_S);
-        below->addPart(autoBox);
-        right->addWidget(below, 1);  // the free height of the page belongs to the rules and the last result
-    } else {
-        right->addWidget(autoBox);
-    }
-
     if (mangohud::available()) {
         mangohud_ = new QCheckBox(tr("Show the active scene and power profile in games (MangoHud)"));
         mangohud_->setToolTip(tr("Adds a marked block to %1: a \"Centurion\" line read from a small file "
@@ -1190,49 +1401,102 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             win_->updateOverlay();
             setStatus(on ? tr("MangoHud shows the scene from the next game start.") : tr("MangoHud line removed."), theme::OK);
         });
-        right->addWidget(mangohud_);
+        if (!studio) right->addWidget(mangohud_);
     }
 
-    auto *result = right;
-    if (below) {
-        auto *resultBox = new QGroupBox(tr("Last Apply"));
-        glyphs::title(resultBox, "check");
-        result = new QVBoxLayout(resultBox);
-        result->setSpacing(theme::GAP_S);
-        below->addPart(resultBox);
-    }
     status_ = new QLabel;
     status_->setWordWrap(true);
-    result->addWidget(status_);
     // Last apply, per component: a refused GPU step does not hide the fan and CPU steps that went through.
     lastApply_ = new QLabel;
     lastApply_->setWordWrap(true);
     lastApply_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     lastApply_->setVisible(false);
-    result->addWidget(lastApply_);
-    if (below) {
+    if (!studio) {
+        right->addWidget(status_);
+        right->addWidget(lastApply_);
+        right->addStretch(1);
+    } else {
+        using namespace pageparts;
         noApply_ = muted(tr("Nothing has been applied since Centurion started. The result of each step appears here."));
         noApply_->setWordWrap(true);
-        result->insertWidget(0, noApply_);
-        result->addStretch(1);
-        rulesView_ = new QTreeWidget;
-        rulesView_->setObjectName(QStringLiteral("sceneRulesView"));
-        rulesView_->setAccessibleName(tr("Automatic app and game rules"));
-        rulesView_->setHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
-        rulesView_->setRootIsDecorated(false);
-        rulesView_->setAlternatingRowColors(true);
-        rulesView_->setSelectionMode(QAbstractItemView::NoSelection);
-        rulesView_->header()->setSectionResizeMode(QHeaderView::Stretch);
-        rulesView_->setMinimumHeight(fontMetrics().height() * 5);
-        connect(rulesView_, &QTreeWidget::itemDoubleClicked, this, &ScenesTab::editRules);
-        ag->addWidget(rulesView_, 5, 0, 1, 4);
-        ag->setRowStretch(5, 1);
-    }
-    if (!below) right->addStretch(1);
-    if (theme::experimentalEnabled()) {
-        work->setStretchFactor(0, 2);
-        work->setStretchFactor(1, 8);
-        experimentalui::rememberSplitter(work, QStringLiteral("ui/studio/scenes_split"));
+        for (QGroupBox *panel : {performancePanel, lightPanel})
+            for (QPushButton *key : panel->findChildren<QPushButton *>(QStringLiteral("btnMini"))) key->setObjectName(QString());
+        QList<QWidget *> first{fwCapture_, sbCapture, scCopilot}, last{fwClear_, fanClear_, sbClear, scClear}, both{protect, shortcutConfigure_};
+        if (zone4Capture_) { first << zone4Capture_; last << zone4Clear_; }
+        if (lightBright_) both << lightBright_;
+        for (QWidget *key : first + last + both)
+            if (auto *line = key->parentWidget()->layout(); line != performance && line != surroundings) line->setSpacing(theme::GAP_S);
+        for (QGridLayout *grid : {performance, surroundings}) grid->setHorizontalSpacing(theme::GAP_S);
+        scl->setSpacing(theme::GAP_S);
+        new EvenFields(this, {performancePanel, performance}, {lightPanel, surroundings}, first, last, both);
+        applyCard_ = new ApplyCard(lastApply_, noApply_);
+        auto *panels = new QVBoxLayout(editor_);
+        panels->setContentsMargins(0, 0, 0, 0);
+        panels->addWidget(new Triptych(performancePanel, applyCard_, lightPanel, 440));
+
+        sceneSearch_->setObjectName(QStringLiteral("pillSearch"));
+        sceneSearch_->setMinimumWidth(280);
+        root->addLayout(right, 1);
+        right->setSpacing(theme::GAP_S);
+        right->addWidget((new ActionBar(strip({add, imp, exp, push}), strip({sceneSearch_}), strip({pop, diagnose, execution, pause_})))->bare());
+
+        // Everything between the two bars scrolls in a low window.
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setObjectName(QStringLiteral("scenesWorkspace"));
+        even(scroll);
+        auto *page = new QWidget;
+        scroll->setWidget(page);
+        right->addWidget(scroll, 1);
+        auto *body = new QVBoxLayout(page);
+        body->setContentsMargins(0, 0, 0, 0);
+        body->setSpacing(theme::GAP_M);
+
+        auto *shelf = new QWidget;
+        auto *row = new QHBoxLayout(shelf);
+        row->setContentsMargins(0, 0, 0, 0);
+        const auto arrow = [flow](const QString &mark, const QString &name, int by) {
+            auto *key = new QPushButton(mark);
+            key->setObjectName(QStringLiteral("expRound"));
+            key->setFixedSize(38, 38);
+            key->setProperty("arrow", true);
+            key->setAccessibleName(name);
+            key->setToolTip(name);
+            connect(key, &QPushButton::clicked, flow, [flow, by] { flow->step(by); });
+            return key;
+        };
+        row->addWidget(arrow(QStringLiteral("‹"), tr("Previous scene"), -1));
+        row->addWidget(flow, 1);
+        row->addWidget(arrow(QStringLiteral("›"), tr("Next scene"), 1));
+        shelf->setMinimumHeight(150);
+        shelf->setMaximumHeight(208);
+        shelf_ = shelf;
+        body->addWidget(shelf, 1);
+        empty_->setAlignment(Qt::AlignCenter);
+        empty_->setObjectName(QStringLiteral("emptyPage"));
+        body->addWidget(empty_, 1);
+        body->addWidget(editor_, 1);
+
+        auto_->setText(tr("Switch with the power source"));
+        auto_->setAccessibleName(tr("Switch scenes with the power source"));
+        resume_->setText(tr("Reapply after suspend"));
+        resume_->setAccessibleName(tr("Reapply the scene after waking from suspend"));
+        rules->setText(tr("App and game rules…"));
+        if (mangohud_) {
+            mangohud_->setAccessibleName(mangohud_->text());
+            mangohud_->setToolTip(mangohud_->text() + QLatin1Char('\n') + mangohud_->toolTip());
+            mangohud_->setText(tr("Show in games (MangoHud)"));
+        }
+        for (QComboBox *c : {onAc_, onBattery_}) c->setMinimumWidth(112);
+        rulesNote_->setWordWrap(false);
+        body->addWidget(new ActionBar(new FoldRow({auto_, strip({muted(tr("On AC")), onAc_}), strip({muted(tr("On battery")), onBattery_})}, theme::GAP_M), strip({rules, rulesNote_}),
+                                      strip({resume_, mangohud_}, theme::GAP_L)));
+        status_->setAlignment(Qt::AlignCenter);
+        status_->hide();
+        right->addWidget(status_);
+        apply_->setText(tr("Apply scene"));
+        right->addWidget(new ActionBar(strip({del_, dup_, diff}), new Keys(preview_, apply_, save_), strip({power_})));
     }
 
     // ── wiring ──
@@ -1312,6 +1576,19 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         syncActivity();
     });
 
+    // Requery when the desktop reports a change; reopening the page also
+    // refreshes the list for compositors that do not expose every panel mode.
+    auto refreshDisplay = [this] { if (isVisible()) queryRates(); };
+    auto watchScreen = [this, refreshDisplay](QScreen *screen) {
+        connect(screen, &QScreen::refreshRateChanged, this, refreshDisplay);
+        connect(screen, &QScreen::geometryChanged, this, refreshDisplay);
+    };
+    for (auto *screen : QGuiApplication::screens()) watchScreen(screen);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [watchScreen, refreshDisplay](QScreen *screen) {
+        watchScreen(screen);
+        refreshDisplay();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, refreshDisplay);
     fillOptions();
     reloadAuto();
     reloadList();
@@ -1319,15 +1596,50 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     if (!state_->status_.isEmpty() || !state_->lastApply_.isEmpty() || state_->applying_) syncActivity();
 }
 
+void ScenesTab::importSettings(const QString &path) {
+    const auto previousAuto = scenes::loadAuto();
+    bundle::importFrom(path, this, [this, previousAuto](const QString &r, bool ok) {
+        if (r.isEmpty()) return;  // cancelled
+        setStatus(r, ok ? theme::OK : theme::DANGER);
+        if (!ok) return;
+        // A bundle can be empty or partially imported. Preserve the editor,
+        // including changes made while an NVIDIA helper was running.
+        const auto importedAuto = scenes::loadAuto();
+        if (importedAuto != previousAuto && importedAuto != eng_->autoConfig()) {
+            if (QString err; !eng_->setAuto(importedAuto, &err))
+                setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
+        }
+        if (!loaded_.name.isEmpty()) {
+            if (const auto current = scenes::load(loaded_.name); current && *current != loaded_) {
+                if (!hasUnappliedChanges()) setEditor(*current);
+                else setStatus(tr("%1 Scene '%2' changed on disk. Your draft is kept; copy it to a new scene before saving.").arg(status_->text(), loaded_.name), theme::WARN);
+            }
+        }
+        reloadList();
+        reloadAuto();
+        win_->shortcuts()->sync();
+    });
+}
+
 void ScenesTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     // Profiles may have been saved or deleted in other tabs meanwhile.
-    const Scene cur = fromEditor();
-    const Scene saved = loaded_;
+    Scene cur = fromEditor();
+    Scene saved = loaded_;
+    bool conflict = false, sceneChanged = false;
+    if (!saved.name.isEmpty()) {
+        if (const auto current = scenes::load(saved.name); current && *current != saved) {
+            if (cur == saved) {
+                setEditor(*current);
+                cur = saved = *current;
+                sceneChanged = true;
+            } else conflict = true;
+        }
+    }
     // Scenes saved outside this tab (first-run wizard): the list follows, unsaved edits stay.
     QStringList shown;
     for (int i = 0; i < list_->count(); ++i) shown << list_->item(i)->data(Qt::UserRole).toString();
-    const bool listChanged = shown != scenes::cardOrder();
+    const bool listChanged = sceneChanged || shown != scenes::cardOrder();
     if (listChanged) reloadList();
     fillOptions();
     if (!saved.name.isEmpty() && loaded_.name == saved.name) {
@@ -1338,9 +1650,10 @@ void ScenesTab::showEvent(QShowEvent *e) {
     }
     updateDirty();
     if (listChanged) noteDeletedScene();
+    if (conflict) setStatus(tr("Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.").arg(saved.name), theme::WARN);
     reloadAuto();
     updatePowerLabel();
-    queryRates();      // once: the panel's refresh rates (as the user, through the desktop's tool)
+    queryRates();      // panel refresh rates, including changes since the last visit
     syncExtraRows();   // Over Drive support may have been probed by Home meanwhile
 }
 
@@ -1408,7 +1721,7 @@ void ScenesTab::setEditor(const Scene &s) {
     firmware_ = s.firmware;
     fanTable_ = s.fanTable;
     updateFanTableLabel();
-    editor_->setTitle(s.name.isEmpty() ? tr("Scene") : s.name);
+    if (editorBox_) editorBox_->setTitle(s.name.isEmpty() ? tr("Scene") : s.name);
     filling_ = false;
     loaded_ = s;
     syncExtraRows();
@@ -1495,22 +1808,35 @@ void ScenesTab::fillRefresh(double keep) {
 }
 
 void ScenesTab::queryRates() {
-    if (ratesAsked_) return;
+    if (ratesAsked_) { ratesRefreshPending_ = true; return; }
     ratesAsked_ = true;
     auto *p = new QProcess(this);
     consolelog::watch(p);
-    connect(p, &QProcess::finished, this, [this, p](int, QProcess::ExitStatus) {
-        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
+    const auto complete = [this, p] {
+        ratesAsked_ = false;
         p->deleteLater();
-        if (!o.value("ok").toBool()) return;
-        rates_.clear();
-        for (const QJsonValue &v : o.value("rates").toArray()) rates_ << v.toDouble();
-        const double keep = refresh_->currentData().toDouble();
-        const bool dirty = fromEditor() != loaded_;
-        fillRefresh(keep);
-        if (!dirty) updateDirty();
+        if (std::exchange(ratesRefreshPending_, false) && isVisible())
+            QTimer::singleShot(0, this, &ScenesTab::queryRates);
+    };
+    connect(p, &QProcess::finished, this, [this, p, complete](int code, QProcess::ExitStatus exit) {
+        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
+        if (exit == QProcess::NormalExit && code == 0 && o.value("ok").toBool()) {
+            display_ = o;
+            rates_.clear();
+            for (const QJsonValue &v : o.value("rates").toArray()) {
+                const double rate = v.toDouble();
+                if (std::isfinite(rate) && rate > 0 && !rates_.contains(rate)) rates_ << rate;
+            }
+            const double keep = refresh_->currentData().toDouble();
+            fillRefresh(keep);
+            updateDirty();
+        }
+        complete();  // retry on a later visit or display change, including after failure
     });
-    connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(); });
+    connect(p, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) complete();
+    });
+    QTimer::singleShot(10000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     p->start(scenes::displayTool(), {QStringLiteral("list")});
 }
 
@@ -1595,6 +1921,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     const bool any = !names.isEmpty() || orphan;
     apply_->setEnabled(any && !state_->applying_);
     editor_->setVisible(any);
+    if (shelf_) shelf_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
     del_->setEnabled(any && !scenes::locked(want) && unlock::Manager::instance().unlocked());
@@ -1612,6 +1939,15 @@ void ScenesTab::reloadList(const QString &selectName) {
 void ScenesTab::noteDeletedScene() {
     if (!hasUnappliedChanges() || scenes::names().contains(loaded_.name)) return;
     setStatus(tr("Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.").arg(loaded_.name), theme::WARN);
+}
+
+void ScenesTab::openScene(const QString &name) {
+    for (int i = 0; i < list_->count(); ++i) {
+        if (list_->item(i)->data(Qt::UserRole).toString() != name) continue;
+        if (list_->item(i)->isHidden() && sceneSearch_) sceneSearch_->clear();
+        list_->setCurrentRow(i);
+        return;
+    }
 }
 
 void ScenesTab::select(const QString &name) {
@@ -1661,12 +1997,13 @@ void ScenesTab::updateDirty() {
     fwCapture_->setDisabled(locked);
     fwClear_->setDisabled(locked || firmware_.isEmpty());
     fanClear_->setDisabled(locked || fanTable_.isEmpty());
-    for (auto *widget : editor_->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
+    for (auto *widget : editor_->findChildren<QWidget *>()) {
         if (widget->property("sceneField").toBool()) widget->setDisabled(locked);
     }
     del_->setEnabled(!locked && !loaded_.name.isEmpty() && unlock::Manager::instance().unlocked());
     save_->setEnabled(!locked && dirty && unlock::Manager::instance().unlocked());
-    editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
+    if (editorBox_) editorBox_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
+    else static_cast<SceneFlow *>(list_)->setNote(dirty ? tr("Unsaved changes") : QString());
     // Firmware limits need Custom: say so where the choice is made.
     if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom")) {
         const auto resolved = scenes::resolve(fromEditor());  // Custom may come from the parent or a layer
@@ -1837,6 +2174,12 @@ void ScenesTab::captureFanTable(const QString &note) {
 bool ScenesTab::saveCurrent() {
     if (!unlock::Manager::instance().unlocked()) { setStatus(tr("Unlock Centurion first."), theme::WARN); return false; }
     const Scene s = fromEditor();
+    const auto current = scenes::load(s.name);
+    if ((!current && QFileInfo::exists(scenes::dir() + '/' + s.name + ".json"))
+        || (current && *current != loaded_)) {
+        setStatus(tr("Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.").arg(s.name), theme::WARN);
+        return false;
+    }
     QString err;
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return false; }
     loaded_ = s;
@@ -1845,7 +2188,7 @@ bool ScenesTab::saveCurrent() {
         auto *it = list_->item(i);
         if (it->data(Qt::UserRole).toString() == s.name) { decorateCard(it,s); listed = true; }
     }
-    if (!listed) reloadList(s.name);
+    if (!listed) { reloadList(s.name); reloadAuto(); }
     updateDirty();
     win_->shortcuts()->sync();
     updateShortcutNote();
@@ -1887,6 +2230,7 @@ void ScenesTab::newScene(bool duplicate) {
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
     loaded_ = {};  // no unsaved-changes prompt for the scene we are leaving (duplicate carries them)
     reloadList(name);
+    reloadAuto();
     setStatus(duplicate ? tr("Duplicated as '%1'.").arg(name) : tr("Created '%1'. Pick what it should set, then Save.").arg(name), theme::OK);
 }
 
@@ -1931,6 +2275,15 @@ void ScenesTab::deleteScene() {
     if (QMessageBox::question(this, tr("Delete scene"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     if (!unlock::Manager::instance().canWrite(session)) return;
+    // The confirmation dialog runs an event loop. Do not overwrite a newer
+    // automatic configuration with the snapshot shown in that dialog.
+    if (a != eng_->autoConfig()) {
+        reloadAuto();
+        setStatus(tr("Automatic switching changed meanwhile. Review the scene and try deleting again."), theme::WARN);
+        return;
+    }
+    const auto original = a;
+    bool detached = false;
     // Detach automatic switching first: if that is refused, the scene stays and nothing points at a missing file.
     const auto before = a.rules.size();
     a.rules.erase(std::remove_if(a.rules.begin(), a.rules.end(), [&n](const scenes::Rule &r) { return r.scene == n; }), a.rules.end());
@@ -1941,8 +2294,20 @@ void ScenesTab::deleteScene() {
             setStatus(tr("Could not delete scene '%1': automatic switching still uses it (%2).").arg(n, err), theme::DANGER);
             return;
         }
+        detached = true;
     }
-    if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
+    if (!scenes::remove(n)) {
+        QString message = tr("Could not delete scene '%1'.").arg(n);
+        if (detached) {
+            QString err;
+            if (!eng_->setAuto(original, &err))
+                message += QLatin1Char(' ') + tr("Could not restore automatic switching: %1").arg(err);
+        }
+        reloadAuto();
+        reloadList();
+        setStatus(message, theme::DANGER);
+        return;
+    }
     QStringList kept;  // locked scenes keep their (now unused) high load reference
     for (auto it = studios.cbegin(); it != studios.cend(); ++it) {
         if (it.key() == n || it.value().value("workload").toString() != n) continue;
@@ -1987,14 +2352,49 @@ void ScenesTab::storeAuto() {
     a.onAc = onAc_->currentData().toString();
     a.onBattery = onBattery_->currentData().toString();
     QString err;
-    if (!eng_->setAuto(a, &err)) { setStatus(tr("Could not save the automatic switching setting: %1").arg(err), theme::DANGER); return; }
+    if (!eng_->setAuto(a, &err)) {
+        reloadAuto();
+        setStatus(tr("Could not save the automatic switching setting: %1").arg(err), theme::DANGER);
+        return;
+    }
     if (a.enabled && a.onAc.isEmpty() && a.onBattery.isEmpty()) setStatus(tr("Pick a scene for AC and/or battery."), theme::WARN);
     reloadList(loaded_.name);
     updatePowerLabel();
 }
 
+/// Saves rules whose scenes may be "profile:<power profile>": a plain scene is made for each of those.
+bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
+    QHash<QString, QString> created;
+    const auto resolve = [&](const QString &value) -> QString {
+        if (!value.startsWith(QLatin1String("profile:"))) return value;
+        if (created.contains(value)) return created.value(value);
+        Scene scene;
+        scene.platformProfile = value.mid(8);
+        const QString name = QStringLiteral("Power profile ") + scene.platformProfile;
+        scene.name = name;
+        const QStringList taken = scenes::names();
+        for (int i = 2; taken.contains(scene.name); ++i) scene.name = name + QStringLiteral(" %1").arg(i);
+        if (!scenes::save(scene, err)) return {};
+        created.insert(value, scene.name);
+        return scene.name;
+    };
+    a.onAc = resolve(a.onAc);
+    for (auto &rule : a.rules) {
+        if (!err->isEmpty()) break;
+        rule.scene = resolve(rule.scene);
+    }
+    if (err->isEmpty() && eng_->setAuto(a, err, applyAc)) return true;
+    for (const auto &name : std::as_const(created)) scenes::remove(name);
+    return false;
+}
+
 void ScenesTab::editRules() {
     const auto original = eng_->autoConfig();
+    if (theme::experimentalEnabled()) {
+        const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, false, err); };
+        if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
+        return;
+    }
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("sceneAppRules"));
     dlg.setWindowTitle(tr("Automatic app and game rules"));
@@ -2169,38 +2569,21 @@ void ScenesTab::editRules() {
             a.rules << rule;
         }
         QString err;
-        QHash<QString, QString> created;
-        const auto resolve = [&](const QString &value) -> QString {
-            if (!value.startsWith(QLatin1String("profile:"))) return value;
-            if (created.contains(value)) return created.value(value);
-            Scene scene;
-            scene.platformProfile = value.mid(8);
-            const QString name = QStringLiteral("Power profile ") + scene.platformProfile;
-            scene.name = name;
-            const QStringList taken = scenes::names();
-            for (int i = 2; taken.contains(scene.name); ++i) scene.name = name + QStringLiteral(" %1").arg(i);
-            if (!scenes::save(scene, &err)) return {};
-            created.insert(value, scene.name);
-            return scene.name;
-        };
-        a.onAc = resolve(ac);
-        for (auto &rule : a.rules) {
-            if (!err.isEmpty()) break;
-            rule.scene = resolve(rule.scene);
-        }
-        if (err.isEmpty() && eng_->setAuto(a, &err, applyAc->isChecked())) {
+        a.onAc = ac;
+        if (storeRules(a, applyAc->isChecked(), &err)) {
             dlg.accept();
             return;
         }
-        for (const auto &name : std::as_const(created)) scenes::remove(name);
         warn(tr("Could not save rules: %1").arg(err));
     });
-    if (dlg.exec() == QDialog::Accepted) {
-        reloadAuto();
-        reloadList(loaded_.name);
-        updatePowerLabel();
-        setStatus(tr("Automatic scene rules saved."), theme::OK);
-    }
+    if (dlg.exec() == QDialog::Accepted) rulesSaved();
+}
+
+void ScenesTab::rulesSaved() {
+    reloadAuto();
+    reloadList(loaded_.name);
+    updatePowerLabel();
+    setStatus(tr("Automatic scene rules saved."), theme::OK);
 }
 
 void ScenesTab::updatePowerLabel() {
@@ -2209,28 +2592,29 @@ void ScenesTab::updatePowerLabel() {
     QString t = !ac ? tr("Power source: unknown (no charger or battery reported)")
                     : *ac ? tr("Now on AC power") : tr("Now on battery");
     if (!active.isEmpty()) t += QStringLiteral("  ·  ") + tr("active scene: %1").arg(active);
+    // Temperature control shows nowhere else that it lowered the profile.
+    if (const auto cooling = eng_->coolingProfile(); applyCard_ && !cooling.isEmpty())
+        t += QStringLiteral("  ·  ") + tr("cooling: %1 for now").arg(HomeTab::profileLabel(cooling));
     power_->setText(t);
     if (!rulesNote_) return;
     const auto a = eng_->autoConfig();
-    if (rulesView_) {
-        rulesView_->clear();
-        for (const auto &r : a.rules)
-            rulesView_->addTopLevelItem(new QTreeWidgetItem({!r.gameMode ? tr("An app is running") : r.process.isEmpty() ? tr("Any GameMode game") : tr("A specific GameMode game"),
-                                                             r.process.isEmpty() ? QStringLiteral("—") : r.process, r.scene}));
-        if (a.rules.isEmpty()) rulesView_->addTopLevelItem(new QTreeWidgetItem({tr("No rules yet"), QStringLiteral("—"), QStringLiteral("—")}));
-        // The table is the whole answer to "what switches scenes by itself", so the power source is in it too.
-        if (a.enabled)
-            for (const auto &[when, scene] : {std::pair{tr("On AC"), a.onAc}, std::pair{tr("On battery"), a.onBattery}})
-                rulesView_->addTopLevelItem(new QTreeWidgetItem({when, QStringLiteral("—"), scene.isEmpty() ? tr("— leave as is") : scene}));
-    }
     if (a.rules.isEmpty()) rulesNote_->setText(tr("Apply a scene while an app or game runs."));
     else {
         rulesNote_->setText(tr("%n rule(s)", nullptr, a.rules.size()) + QStringLiteral(" · ") + eng_->ruleStatusText());
     }
+    if (!applyCard_) return;
+    // Experimental: the remark only when there is a rule; the rules themselves in the key's tooltip.
+    rulesNote_->setVisible(!a.rules.isEmpty());
+    QStringList list{tr("On AC power, applies a scene while an app or game runs and the scene before it when the app closes.")};
+    for (const auto &r : a.rules)
+        list << (!r.gameMode ? tr("An app is running") : r.process.isEmpty() ? tr("Any GameMode game") : tr("A specific GameMode game"))
+                    + (r.process.isEmpty() ? QString() : QStringLiteral(" · ") + r.process) + QStringLiteral(" → ") + r.scene;
+    rules_->setToolTip(list.join(QLatin1Char('\n')));
 }
 
 void ScenesTab::setStatus(const QString &msg, const char *color) {
     status_->setText(msg);
+    if (applyCard_) status_->setVisible(!msg.isEmpty());
     theme::setLiveSheet(status_, [color] { return QStringLiteral("color:%1; background:transparent;").arg(color ? color : theme::FG_DIM); });
 }
 
@@ -2241,26 +2625,27 @@ void ScenesTab::syncActivity() {
 }
 
 void ScenesTab::syncLastApply() {
+    if (applyCard_) { lastApply_->setText(state_->lastApply_); applyCard_->show(*state_); return; }
     lastApply_->setText(state_->lastApply_);
     lastApply_->setVisible(!state_->lastApply_.isEmpty());
-    if (noApply_) noApply_->setVisible(state_->lastApply_.isEmpty());
 }
 
 void SceneTabState::updateLastApply(const QString &scene) {
     using namespace sceneapplysummary;
     const auto &sum = engine_->lastComponents();
     QStringList rows;
+    steps_.clear();
+    rejected_.clear();
+    stepsHead_ = QStringLiteral("<b>%1</b> · %2 · %3").arg(scene.toHtmlEscaped(), QTime::currentTime().toString(QStringLiteral("HH:mm")), engine_->lastTrigger().toHtmlEscaped());
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
         if (c.state == "not_needed") continue;
         const char *color = b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
         const QString mark = b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗")
                            : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
-        QString detail = QString::fromStdString(c.detail);
-        if (detail.size() > 160) detail = detail.left(160) + QStringLiteral("…");
-        rows << (theme::experimentalEnabled()
-                     ? QStringLiteral("<tr><td style='color:%1; padding-right:8px'>%2</td><td style='white-space:nowrap; padding-right:14px'><b>%3</b></td><td>%4%5</td></tr>")
-                     : QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5"))
+        const QString full = QString::fromStdString(c.detail), detail = shortened(full);
+        steps_.append({scenes::stepLabel(QString::fromStdString(c.step)), QString::fromStdString(c.state), scenes::outcomeLabel(QString::fromStdString(c.state)), full.left(16384)});
+        rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
                     .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
@@ -2270,7 +2655,6 @@ void SceneTabState::updateLastApply(const QString &scene) {
         head += QStringLiteral("<br>") + ScenesTab::tr("%1 successful steps, %2 failed. See Execution Log for recovery results.")
                                              .arg(sum.count(Bucket::Applied)).arg(sum.count(Bucket::Failed));
     if (rows.isEmpty()) lastApply_ = head;
-    else if (theme::experimentalEnabled()) lastApply_ = head + QStringLiteral("<table cellspacing='4' cellpadding='0'>") + rows.join(QString()) + QStringLiteral("</table>");
     else lastApply_ = head + QStringLiteral("<br>") + rows.join(QStringLiteral("<br>"));
 }
 

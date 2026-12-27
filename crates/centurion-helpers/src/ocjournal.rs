@@ -8,7 +8,7 @@
 //!   {"t": epoch s, "boot": boot_id, "kind": "gpu_curve" | "cpu_co" | "cpu_uv", "state": "reset" | "profile:NAME" | …,
 //!    "values"?: what was written (Curve Optimizer: {"ccd.ccx.core": offset} or {"all": offset}), "fp"?: 8 hex digits}
 //!
-//! "values" and "fp" (a fingerprint of the values) tell two curves with the same name apart: a profile
+//! "values" and "fp" (a fingerprint of the values, for NVIDIA without the clocks read back) tell two curves with the same name apart: a profile
 //! edited and applied again under its old name gets another fp. Lines without them come from older versions.
 //!
 //! A reboot resets every curve (the SMU, the MSRs and the NVIDIA driver forget them), so an interval
@@ -31,8 +31,18 @@ pub fn fingerprint(values: &serde_json::Value) -> String {
 
 pub fn record(kind: &str, state: &str) { record_values(kind, state, None) }
 
-/// A journal line with the values written. Values over 8 KiB keep only their fingerprint.
-pub fn record_values(kind: &str, state: &str, values: Option<&serde_json::Value>) {
+/// Larger values keep only their fingerprint. An NVIDIA curve with its 128 points read back takes 6 to 10 KiB.
+const MAX_VALUES: usize = 16 * 1024;
+
+/// A journal line with the values written.
+pub fn record_values(kind: &str, state: &str, values: Option<&serde_json::Value>) { append(kind, state, values, values) }
+
+/// For values that hold readings next to the settings: `identity`, the part that names the curve, gives the fingerprint.
+pub fn record_identified(kind: &str, state: &str, values: &serde_json::Value, identity: &serde_json::Value) {
+    append(kind, state, Some(values), Some(identity))
+}
+
+fn append(kind: &str, state: &str, values: Option<&serde_json::Value>, identity: Option<&serde_json::Value>) {
     if unsafe { libc::geteuid() } != 0 { return; }
     // The directory must be root-owned and not writable by others: a user-owned one would let that user
     // plant symlinks that the rotation below would follow as root.
@@ -51,8 +61,8 @@ pub fn record_values(kind: &str, state: &str, values: Option<&serde_json::Value>
         "boot": crate::bootguard::boot_id(), "kind": kind, "state": state,
     });
     if let Some(v) = values.filter(|v| !v.is_null()) {
-        line["fp"] = serde_json::json!(fingerprint(v));
-        if v.to_string().len() <= 8192 { line["values"] = v.clone(); }
+        line["fp"] = serde_json::json!(fingerprint(identity.unwrap_or(v)));
+        if v.to_string().len() <= MAX_VALUES { line["values"] = v.clone(); }
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o644)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(FILE) {

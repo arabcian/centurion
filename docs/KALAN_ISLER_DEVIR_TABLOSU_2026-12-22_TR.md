@@ -2,6 +2,8 @@
 
 22 Aralık 2026 · arabcian/centurion · bütün dallar birleşik; kod denetimi `da5af3a` üzerinde, sonradan Testing T01–T05 (`317fcba`) ve ilgili düzeltmeler eklendi
 
+**24 Aralık 2026:** performans işlerinin güncel tablosu [`KALAN_ISLER_DEVIR_TABLOSU_2026-12-24_TR.md`](KALAN_ISLER_DEVIR_TABLOSU_2026-12-24_TR.md).
+
 **23 Aralık 2026:** Q-5, L-2, L-3, Z-1, T-1 ve P-1 kodlandı, satırları silindi. Sonuçlar ve donanım listesi:
 [`PLAN_VE_SONUC_2026-12-23_TR.md`](PLAN_VE_SONUC_2026-12-23_TR.md).
 

@@ -22,18 +22,20 @@ class NvidiaTab;
 class OptimizeTab;
 class RyzenTab;
 class QTabWidget;
-class QSplitter;
+
 class QToolButton;
 class QFrame;
-class QVBoxLayout;
+
 class QLabel;
 class QPushButton;
-namespace experimentalui { class PageBadge; }
+namespace shell { class Backdrop; class TopBar; }
 namespace presetapprovals { struct Report; }
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    /// Everything that waits for the user's approval, asked read-only.
+    void collectApprovals(std::function<void(const presetapprovals::Report &)> done);
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
     HomeTab *home() const { return home_; }
@@ -94,7 +96,9 @@ private:
     void showNavigationPreferences();
     void installExperimentalShell();
     void rebuildExperimentalNavigation();
-    void setExperimentalCollapsed(bool collapsed);
+    void setNavigationNamesHidden(bool hidden);
+    void syncHealthChip(int level);
+    QString navigationToolTip(const QString &id, const QString &name, int position) const;
     void syncExperimentalNavigation();
     void showQuickNavigator();
     void syncStatusChips();
@@ -116,24 +120,14 @@ private:
     QTabWidget *tabs_ = nullptr;
     int tabW_ = -1;
     QToolButton *sectionsButton_ = nullptr;  // Classic legacy positioning helper
-    QFrame *expRail_ = nullptr;
-    QSplitter *expSplitter_ = nullptr;
-    int expExpandedWidth_ = 0;
-    QVBoxLayout *expNavLayout_ = nullptr;
-    QLabel *expBrandLabel_ = nullptr;
-    experimentalui::PageBadge *expBadge_ = nullptr;
-    QLabel *expTitle_ = nullptr;
-    QLabel *expPath_ = nullptr;
-    QLabel *expHint_ = nullptr;              // top bar: one line on what the page is for
-    QFrame *expSignal_ = nullptr;            // the top bar's hairline
-    QPushButton *expToggle_ = nullptr;
-    QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;  // rail actions, same box as the lock button
-    QToolButton *lockButton_ = nullptr;  // unlock PIN (unlock.h): classic tab corner / experimental rail
+    shell::Backdrop *expShell_ = nullptr;    // Experimental: the window behind the pages
+    shell::TopBar *expBar_ = nullptr;        // brand, page keys, state chips, tools
+    QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;
+    QToolButton *lockButton_ = nullptr;  // unlock PIN (unlock.h): classic tab corner / experimental top bar
     QPushButton *expProfileChip_ = nullptr;  // top bar: current power profile
     QPushButton *expSceneChip_ = nullptr;    // top bar: active scene
     QList<QPushButton *> expNavButtons_;
-    bool expCollapsed_ = false;
-    bool expUserToggled_ = false;
+    bool expNamesHidden_ = false;            // Ctrl+B: page keys without their names
     QWidget *mark_ = nullptr;  // brand: icon + wordmark, floated over the header bezel
     HomeTab *home_;
     RyzenTab *ryzen_ = nullptr;
@@ -154,9 +148,9 @@ private:
     LidWatch *lid_ = nullptr;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;
     bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
-    bool approvalsRead_ = false, updateNotesPending_ = false, approvalListPending_ = false;
+    bool updateNotesPending_ = false;
     void checkPresetApprovals();
-    void collectApprovals(std::function<void(const presetapprovals::Report &)> done);
-    void showApprovalList(bool onlyIfWaiting = false);
+    void showApprovalList();
+    void showWhatsNew(bool atStart);
     void showUpdateNotes();
 };

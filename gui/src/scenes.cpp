@@ -35,6 +35,7 @@
 #include "ryzentab.h"
 #include "ryzenadvanced.h"
 #include "sysinfo.h"
+#include "trialbar.h"
 #include "userhelper.h"
 #include <algorithm>
 #include <utility>
@@ -85,6 +86,7 @@
 
 #ifdef CENTURION_HOME_TEST
 namespace sysinfo { extern QString testPower; }
+extern std::optional<QString> testNvidiaPci;  // hometab_test.cpp; empty = a machine without the card
 #endif
 
 namespace scenes {
@@ -329,25 +331,42 @@ QStringList cardOrder() {
 }
 
 // Resolve locally. Never inherit code, shortcuts, presentation or automatic triggers.
-std::optional<Scene> resolve(const Scene &draft, QString *error) {
+QMap<QString, QJsonValue> settings(const Scene &s) {
+    QMap<QString, QJsonValue> out;
+    const auto all = sceneObject(s);
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (it.key() == "version") continue;
+        if (it.key() == "display" || it.key() == "lighting" || it.key() == "firmware" || it.key() == "studio") {
+            const auto values = it.value().toObject();
+            for (auto v = values.constBegin(); v != values.constEnd(); ++v) out.insert(it.key() + QLatin1Char('/') + v.key(), v.value());
+        } else out.insert(it.key(), it.value());
+    }
+    return out;
+}
+
+std::optional<Scene> resolve(const Scene &draft, QString *error, QMap<QString, QString> *origin) {
+    struct Layered { QJsonObject values; QMap<QString, QString> from; };
     QSet<QString> path;
-    QMap<QString, QJsonObject> cache;
+    QMap<QString, Layered> cache;
     QString problem;
-    std::function<QJsonObject(const Scene &)> visit = [&](const Scene &s) -> QJsonObject {
+    std::function<Layered(const Scene &)> visit = [&](const Scene &s) -> Layered {
         if (path.contains(s.name) || path.size() >= 16 || cache.size() >= 128) {
             problem = QCoreApplication::translate("SceneEngine", "Circular or oversized scene graph at %1").arg(s.name);
             return {};
         }
         if (cache.contains(s.name)) return cache.value(s.name);
         path.insert(s.name);
-        QJsonObject result;
-        auto overlay = [&](QJsonObject obj) {
+        Layered layered;
+        QJsonObject &result = layered.values;
+        auto overlay = [&](const Layered &nearer) {
+            const QJsonObject &obj = nearer.values;
             // One panel choice: the nearer scene's rate replaces an inherited mode, and the other way round.
-            auto drop = [&result](const QString &group, const QString &key) {
+            auto drop = [&](const QString &group, const QString &key) {
                 if (!result.contains(group)) return;
                 auto sub = result.value(group).toObject();
                 sub.remove(key);
                 result.insert(group, sub);
+                layered.from.remove(group + QLatin1Char('/') + key);
             };
             if (obj.value("studio").toObject().contains("mode")) drop("display", "refresh");
             else if (obj.value("display").toObject().contains("refresh")) drop("studio", "mode");
@@ -355,6 +374,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
             if (const auto p = obj.value("platform_profile").toString(); !p.isEmpty() && p != "custom") {
                 result.remove("firmware");
                 result.remove("fan_table");
+                layered.from.removeIf([](const auto &entry) { return entry.key() == "fan_table" || entry.key().startsWith("firmware/"); });
             }
             for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
                 if (it.key() == "command" || it.key() == "shortcut") continue;
@@ -362,10 +382,16 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
                     auto sub = result.value(it.key()).toObject();
                     const auto values = it.value().toObject();
                     for (const auto &k : values.keys())
-                        if (it.key() != "studio" || QStringList{"amd","effect","mode","scale","hdr","colorProfile"}.contains(k))
+                        if (it.key() != "studio" || QStringList{"amd","effect","mode","scale","hdr","colorProfile"}.contains(k)) {
                             sub.insert(k, values.value(k));
+                            const QString key = it.key() + QLatin1Char('/') + k;
+                            layered.from.insert(key, nearer.from.value(key, s.name));
+                        }
                     result.insert(it.key(), sub);
-                } else result.insert(it.key(), it.value());
+                } else {
+                    result.insert(it.key(), it.value());
+                    layered.from.insert(it.key(), nearer.from.value(it.key(), s.name));
+                }
             }
         };
         const auto parent = s.studio.value("parent").toString();
@@ -378,18 +404,23 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
             overlay(visit(*child));
             if (!problem.isEmpty()) return {};
         }
-        overlay(sceneObject(s));
+        overlay({sceneObject(s), {}});
         path.remove(s.name);
-        cache.insert(s.name, result);
-        return result;
+        cache.insert(s.name, layered);
+        return layered;
     };
-    const auto obj = visit(draft);
+    const auto all = visit(draft);
     if (!problem.isEmpty()) { if (error) *error = problem; return std::nullopt; }
-    auto result = decodeScene(draft.name, obj);
+    auto result = decodeScene(draft.name, all.values);
     result.command = draft.command;
     result.shortcut = draft.shortcut;
     if (draft.studio.contains("color")) result.studio.remove("exactColor");  // it belongs to the parent's colour
     for (const auto &key : draft.studio.keys()) result.studio.insert(key, draft.studio.value(key));
+    if (origin) {
+        origin->clear();
+        const auto set = settings(result);
+        for (auto it = set.cbegin(); it != set.cend(); ++it) origin->insert(it.key(), all.from.value(it.key(), draft.name));
+    }
     return result;
 }
 
@@ -611,6 +642,18 @@ static bool finishGpuPending(const QString &id, bool partial) {
     return writeObject(stateFile(), o, nullptr);
 }
 
+// A delayed lighting failure must not mark a newer (possibly game-owned)
+// scene partial. Keep this update independent of the deferred GPU fields.
+static bool markPublishedScenePartial(const QString &id) {
+    const StateLock lock;
+    if (lock.fd < 0 || id.isEmpty()) return false;
+    QJsonObject o = readObject(stateFile());
+    if (o.value("scene_generation").toString() != id || o.value("published").toString() != id) return false;
+    o["partial"] = true;
+    o["partial_window_only"] = QJsonValue::Null;
+    return writeObject(stateFile(), o, nullptr);
+}
+
 /// The scene's Optimizations preset could not be applied under a running game (the helper keeps the game's
 /// tuning). Remember it (null preset = restore originals) so centurion-gamemode POST applies it when the last
 /// game closes. Tied to this scene's generation: a later scene switch makes the record stale.
@@ -748,6 +791,8 @@ static constexpr int VERIFY_DELAY_MS = 8000;
 // A scene's GPU curve profile is applied this long after the scene, in the background (equal to
 // centurion-gamemode's GPU_DEFER).
 static constexpr int GPU_DEFER_MS = 20000;
+/// Seconds it then waits for a trial apply (30 s, and once more after a revert that failed) to end.
+static constexpr int GPU_TRIAL_WAITS = 75;
 
 /// centurion-calibrate holds the power context while it measures (/run/centurion/calibrating.json,
 /// world-readable): a scene switched under it would be measured as if it were the knob under test, and
@@ -981,45 +1026,46 @@ static std::optional<QSet<QString>> scanRuleGameClients(const QList<int> &pids) 
     return names;
 }
 
+void scenes::queryGameModeClients(QObject *context, std::function<void(std::optional<QSet<QString>>)> done) {
+    auto msg = QDBusMessage::createMethodCall(QStringLiteral("com.feralinteractive.GameMode"),
+        QStringLiteral("/com/feralinteractive/GameMode"), QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
+    msg.setAutoStartService(false);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), context);
+    QObject::connect(watch, &QDBusPendingCallWatcher::finished, context, [context = QPointer<QObject>(context), done = std::move(done)](QDBusPendingCallWatcher *finished) {
+        const auto reply = finished->reply();
+        finished->deleteLater();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            if (reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown") ||
+                reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) done(QSet<QString>{});
+            else done(std::nullopt);
+            return;
+        }
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { done(std::nullopt); return; }
+        const auto decoded = gamemodereply::clientPids(reply);
+        if (!decoded) { done(std::nullopt); return; }
+        const QList<int> pids = *decoded;
+        if (pids.isEmpty()) { done(QSet<QString>{}); return; }
+        QThreadPool::globalInstance()->start([pids, context, done] {
+            auto sample = scanRuleGameClients(pids);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [context, done, sample = std::move(sample)]() mutable {
+                if (context) done(std::move(sample));
+            }, Qt::QueuedConnection);
+        });
+    });
+}
+
 void SceneEngine::requestRuleGameMode() {
     if (ruleGamePending_) return;
     ruleGamePending_ = true;
     const auto epoch = ruleObservationEpoch_;
     QElapsedTimer started; started.start();
-    auto msg = QDBusMessage::createMethodCall(QStringLiteral("com.feralinteractive.GameMode"),
-        QStringLiteral("/com/feralinteractive/GameMode"), QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
-    msg.setAutoStartService(false);
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, epoch, started](QDBusPendingCallWatcher *done) {
-        const auto reply = done->reply();
-        done->deleteLater();
-        if (epoch != ruleObservationEpoch_) { ruleGamePending_ = false; return; }
-        const auto complete = [self = QPointer<SceneEngine>(this), epoch, started](std::optional<QSet<QString>> sample) {
-            if (!self) return;
-            self->ruleGamePending_ = false;
-            if (epoch != self->ruleObservationEpoch_) return;
-            if (started.elapsed() > 7000) sample.reset();
-            self->ruleGameFailed_ = !sample;
-            self->ruleGameProcesses_ = std::move(sample);
-            self->ruleGameSample_ = started;
-        };
-        if (reply.type() == QDBusMessage::ErrorMessage) {
-            if (reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown") ||
-                reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) complete(QSet<QString>{});
-            else complete(std::nullopt);
-            return;
-        }
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { complete(std::nullopt); return; }
-        const auto decoded = gamemodereply::clientPids(reply);
-        if (!decoded) { complete(std::nullopt); return; }
-        const QList<int> pids = *decoded;
-        if (pids.isEmpty()) { complete(QSet<QString>{}); return; }
-        QThreadPool::globalInstance()->start([pids, complete] {
-            auto sample = scanRuleGameClients(pids);
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [complete, sample = std::move(sample)]() mutable {
-                complete(std::move(sample));
-            }, Qt::QueuedConnection);
-        });
+    scenes::queryGameModeClients(this, [this, epoch, started](std::optional<QSet<QString>> sample) {
+        ruleGamePending_ = false;
+        if (epoch != ruleObservationEpoch_) return;
+        if (started.elapsed() > 7000) sample.reset();
+        ruleGameFailed_ = !sample;
+        ruleGameProcesses_ = std::move(sample);
+        ruleGameSample_ = started;
     });
 }
 
@@ -1873,6 +1919,9 @@ bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
 /// against it can then hang in the kernel (the helper sits in D state), so a scene
 /// skips those steps instead of trying them. Directory listing only: no GPU wake-up.
 static QString nvidiaUnavailableReason() {
+#ifdef CENTURION_HOME_TEST
+    if (testNvidiaPci && testNvidiaPci->isEmpty()) return QCoreApplication::translate("SceneEngine", "No NVIDIA GPU detected on the PCI bus");
+#endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     bool onBus = false, bound = false, usable = false;
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
@@ -1890,6 +1939,21 @@ static QString nvidiaUnavailableReason() {
     if (QDir(QStringLiteral("/proc/driver/nvidia/gpus")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
         return tr("The NVIDIA driver has not initialized a GPU (no entries in /proc/driver/nvidia/gpus)");
     return {};
+}
+
+// Passive-only check for a bound NVIDIA GPU in runtime suspend. Do not use nvidia-smi here.
+static bool nvidiaRuntimeSleeping() {
+#ifdef CENTURION_HOME_TEST
+    if (testNvidiaPci && testNvidiaPci->isEmpty()) return false;
+#endif
+    const QDir d(QStringLiteral("/sys/bus/pci/devices"));
+    for (const auto &e:d.entryList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::System)) {
+        auto rd=[&](const char *f){QFile x(d.filePath(e)+QLatin1Char('/')+QLatin1String(f));return x.open(QIODevice::ReadOnly)?x.readAll().trimmed():QByteArray();};
+        if (rd("vendor")!="0x10de" || !rd("class").startsWith("0x03")) continue;
+        const auto status=rd("power/runtime_status");
+        if (status=="suspended" || status=="suspending" || status=="resuming") return true;
+    }
+    return false;
 }
 
 static bool nvidiaUsable() { return nvidiaUnavailableReason().isEmpty(); }
@@ -2075,6 +2139,8 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         return;
     }
     if (win_->intel()) {
+        // The trial's countdown would reset this profile when it ends.
+        if (win_->intel()->trialActive()) { done(false, tr("a trial apply is still running: keep or revert it first")); return; }
         QFile f(inteluv::profilesDir() + '/' + name + ".json");
         if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { done(false, tr("profile '%1' not found").arg(name)); return; }
         auto request = intelCurveRequest(QJsonDocument::fromJson(f.readAll()).object());
@@ -2685,7 +2751,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     done(true, tr("skipped (scene ownership changed before GPU reset)"));
                     return;
                 }
-                const auto reason = nvidiaUnavailableReason();
+                const auto reason = nvidiaRuntimeSleeping() ? tr("GPU is runtime suspended; no wake requested") : nvidiaUnavailableReason();
                 if (!reason.isEmpty()) {
                     stepDisposition_ = QStringLiteral("skipped");
                     done(true, tr("skipped (%1)").arg(reason));
@@ -2709,7 +2775,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     helper("nvcurve-root-helper", {{"op", "apply_named_profile"}, {"name", c.name}}, done);
                     return;
                 }
-                helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}}, [done](bool ok, const QString &m) {
+                helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}, {"origin", "scene"}}, [done](bool ok, const QString &m) {
                     done(ok, ok ? tr("reset") : m);
                 });
             });
@@ -3011,7 +3077,8 @@ void SceneEngine::finish() {
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
         gpuDeferTrigger_ = trigger_;
-        gpuDeferBusyRetries_ = 0;
+        gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = gpuDeferSleepWaits_ = 0;
+        gpuDeferSince_ = TrialBar::nowMs();
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (published && rule.held()) { ruleOwner_ = rule; ruleOwnerGeneration_ = transactionId_; }
@@ -3041,7 +3108,8 @@ void SceneEngine::finish() {
         retuneRules();
     }
     const auto outcome = sceneoutcome::terminal(ok_, gameOwns, incomplete_,
-        gpuDefer_->isActive() && gpuDeferTransactionId_ == transactionId_);
+        (gpuDefer_->isActive() && gpuDeferTransactionId_ == transactionId_) ||
+        liveTransaction_ == transactionId_);
     lastOutcome_ = QString::fromLatin1(outcome.data(), static_cast<qsizetype>(outcome.size()));
     Q_EMIT transactionState(transactionId_, current_, {}, lastOutcome_, {});
     // Local append-only transaction history for Incident Timeline; never log request secrets or command arguments.
@@ -3125,6 +3193,12 @@ void SceneEngine::watchLiveEffect(const QString &id) {
         if (mode == liveEffect_) endLiveWatch(QStringLiteral("deferred_returned_unverified"), tr("Streaming"));
         else endLiveWatch(QStringLiteral("deferred_superseded"), tr("Another live effect replaced it"));
     });
+    liveChanged_ = connect(live, &ReactiveLighting::changed, this, [this, live] {
+        // Turning a pending effect off or selecting a different effect can
+        // cancel it without ever emitting streaming or failed.
+        if (live->requestedMode() != liveEffect_)
+            endLiveWatch(QStringLiteral("deferred_superseded"), tr("Another live lighting selection replaced it"));
+    });
     liveFailed_ = connect(live, &ReactiveLighting::failed, this, [this, live](const QString &error) {
         // The stream being replaced can report its own end; the requested effect is then still on its way.
         if (live->requestedMode() == liveEffect_) return;
@@ -3136,13 +3210,27 @@ void SceneEngine::endLiveWatch(const QString &state, const QString &detail) {
     if (liveTransaction_.isEmpty()) return;
     disconnect(liveStarted_);
     disconnect(liveFailed_);
+    disconnect(liveChanged_);
     const QString id = std::exchange(liveTransaction_, QString());
     const bool running = busy_ && transactionId_ == id;
     if (transactionId_ == id) summary_.record("Reactive", state.toStdString(), detail.toStdString());
+    const bool failed = state == QLatin1String("deferred_failed");
+    const bool superseded = state == QLatin1String("deferred_superseded");
+    // The running transaction saves its own components; persist every late terminal result.
+    if (!running) {
+        saveDeferred(id, liveScene_, QStringLiteral("Reactive"), state, detail);
+        if ((failed || superseded) && markPublishedScenePartial(id)) {
+            if (transactionId_ == id) lastOutcome_ = QStringLiteral("partial");
+            if (stateTimer_) stateTimer_->start(0);
+        } else if (!failed && !superseded && transactionId_ == id && lastOutcome_ == QLatin1String("deferred_pending")
+                   && summary_.count(sceneapplysummary::Bucket::Deferred) == 0) {
+            lastOutcome_ = QStringLiteral("returned_unverified");
+        }
+    } else if (superseded) {
+        lightingIncomplete_ = true;
+    }
     Q_EMIT transactionState(id, liveScene_, QStringLiteral("Reactive"), state, detail);
-    if (state != QLatin1String("deferred_failed")) return;
-    // The running transaction saves its own components; a later failure needs a record of its own.
-    if (!running) saveDeferred(id, liveScene_, QStringLiteral("Reactive"), state, detail);
+    if (!failed) return;
     const QString line = QStringLiteral("✗ ") + tr("Live lighting of scene '%1': %2").arg(liveScene_, detail);
     // Still running: the failure joins this transaction's result, as a synchronous lighting failure would.
     if (running) { lightingFailed_ = true; log_ << line; }
@@ -3162,16 +3250,31 @@ void SceneEngine::gpuDeferredFire() {
         gpuDefer_->start(250);
         return;
     }
-    // A short NVIDIA tab read/apply can overlap the scheduled time. Retry while
-    // this exact request is still pending, without claiming it or holding the lock.
-    if (writeLock->fd >= 0 && gpuDeferBusyRetries_ < 5 && win_->nvidia() && win_->nvidia()->busy()) {
+    // A short NVIDIA tab read/apply can overlap the scheduled time, and a trial apply runs longer than the
+    // delay. Retry while this exact request is still pending, without claiming it or holding the lock.
+    const bool onTrial = win_->nvidia() && win_->nvidia()->trialActive();
+    int &waits = onTrial ? gpuDeferTrialWaits_ : gpuDeferBusyRetries_;
+    if (writeLock->fd >= 0 && waits < (onTrial ? GPU_TRIAL_WAITS : 5) && win_->nvidia() && (onTrial || win_->nvidia()->busy())) {
         const auto st = readObject(stateFile());
         if (st.value("scene_generation").toString() == gpuDeferTransactionId_
             && st.value("gpu_pending").toString() == gpuDeferTransactionId_
             && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)
                                  && !gameStarting() && gameSessions() == 0 && !gameSceneActive()))) {
-            ++gpuDeferBusyRetries_;
+            ++waits;
             gpuDefer_->start(1000);
+            return;
+        }
+    }
+    // Keep the same scene generation pending for up to five minutes while
+    // the GPU sleeps naturally; a new scene/game cancels this ownership.
+    if (writeLock->fd>=0 && nvidiaRuntimeSleeping() && gpuDeferSleepWaits_<60) {
+        const auto st=readObject(stateFile());
+        if (st.value("scene_generation").toString()==gpuDeferTransactionId_ &&
+            st.value("gpu_pending").toString()==gpuDeferTransactionId_ &&
+            !gameStarting() && gameSessions()==0 && !gameSceneActive() &&
+            (!gpuDeferAuto_ || scenepolicy::deferredGpuAllowed(gpuDeferTrigger_,auto_.enabled,auto_.rulesEnabled,auto_.paused))) {
+            ++gpuDeferSleepWaits_;
+            gpuDefer_->start(5000);
             return;
         }
     }
@@ -3201,6 +3304,12 @@ void SceneEngine::gpuDeferredFire() {
         return;
     }
     if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, tr("dropped, a game started")); return; }
+    // Kept while this curve waited, whether the trial ended before the delay was over or held the curve back.
+    if (win_->nvidia() && (win_->nvidia()->trialKeptSince(gpuDeferSince_) || (gpuDeferTrialWaits_ && win_->nvidia()->trialKept()))) {
+        report(true, tr("skipped (you kept the GPU settings under trial)"));
+        return;
+    }
+    if (nvidiaRuntimeSleeping()) { report(true,tr("skipped (GPU remained asleep or deferred ownership ended; no wake requested)")); return; }
     const auto reason = nvidiaUnavailableReason();
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();

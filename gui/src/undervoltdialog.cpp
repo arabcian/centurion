@@ -1,13 +1,14 @@
 #include "undervoltdialog.h"
 #include "glyphs.h"
+#include "pageparts.h"
 #include "theme.h"
+#include "verdict.h"
 #include "vfcurvewidget.h"
 #include "i18n.h"
 
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialogButtonBox>
-#include <QFrame>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
@@ -41,35 +42,13 @@ QString share(double part) {  // of one: "−31 %"
     return (percent > 0 ? QStringLiteral("+") : percent < 0 ? QStringLiteral("−") : QString()) + QStringLiteral("%1 %").arg(std::abs(percent));
 }
 
-enum class Mark { Fine, Problem, Watch, Unknown };
-
 }  // namespace
-
-/// One sentence on how things are, coloured by it, and a key at the right.
-class VerdictStrip final : public QFrame {
-public:
-    VerdictStrip() : row_(new QHBoxLayout(this)), text_(new QLabel) {
-        setObjectName(QStringLiteral("healthCard"));
-        row_->setContentsMargins(0, 0, 0, 0);
-        text_->setWordWrap(true);
-        row_->addWidget(text_, 1);
-    }
-    void say(Mark mark, const QString &strong, const QString &text = {}) {
-        const char *ink = mark == Mark::Fine ? theme::OK : mark == Mark::Problem ? theme::DANGER : mark == Mark::Watch ? theme::WARN : theme::FG;
-        setAccessibleName(QString(strong + QLatin1Char(' ') + text).trimmed());
-        text_->setText(QStringLiteral("<span style='color:%1;font-weight:600'>%2</span> %3")
-                           .arg(QLatin1String(ink), strong.toHtmlEscaped(), text.toHtmlEscaped()));
-    }
-    void addKey(QPushButton *key) { row_->addWidget(key); }
-private:
-    QHBoxLayout *row_;
-    QLabel *text_;
-};
 
 UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(parent), in_(in) {
     setObjectName(QStringLiteral("undervoltPlanner"));
     setWindowTitle(tr("Undervolt planner"));
     resize(1160, 680);
+    const bool studio = theme::experimentalEnabled();
     auto *layout = new QVBoxLayout(this);
     layout->setSpacing(theme::GAP_M);
 
@@ -91,9 +70,8 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
             else clock_->setValue(mhz);
         });
     }
-    auto *head = new QHBoxLayout;
-    for (auto *key : goals_) head->addWidget(key);
-    head->addStretch();
+    QWidget *goals = studio ? static_cast<QWidget *>(pageparts::rail({goals_[0], goals_[1], goals_[2]}))
+                            : pageparts::strip({goals_[0], goals_[1], goals_[2]});
     clock_ = new QSpinBox;
     const int peak = uvplan::goalClock(in_.base, in_.start, Goal::Speed);
     clock_->setRange(int(in_.base.value(in_.start).y()), peak);
@@ -108,15 +86,12 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
     top_->setItemData(0, tr("The GPU never runs faster than this clock. The most power is saved this way."), Qt::ToolTipRole);
     top_->setItemData(1, tr("Light loads may still go up to the stock clocks, with the stock voltage for them."), Qt::ToolTipRole);
     top_->setCurrentIndex(in_.top == Top::Boost ? 1 : 0);
-    head->addWidget(new QLabel(tr("Clock to hold")));
-    head->addWidget(clock_);
-    head->addSpacing(theme::GAP_L);
-    head->addWidget(new QLabel(tr("Above it")));
-    head->addWidget(top_);
-    layout->addLayout(head);
+    auto *head = new pageparts::ActionBar(goals, pageparts::strip({new QLabel(tr("Clock to hold")), clock_}),
+                                          pageparts::strip({new QLabel(tr("Above it")), top_}));
+    layout->addWidget(head->bare());
 
     // What is known, and what to do next.
-    strip_ = new VerdictStrip;
+    strip_ = new verdict::Strip;
     next_ = new QPushButton;
     next_->setAutoDefault(false);
     strip_->addKey(next_);
@@ -163,6 +138,7 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
                                "then open the planner again. It remembers what passed and what failed."));
     note->setWordWrap(true);
     note->setProperty("role", "muted");
+    if (studio) note->setAlignment(Qt::AlignCenter);
     layout->addWidget(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     accept_ = buttons->button(QDialogButtonBox::Ok);
@@ -232,7 +208,7 @@ void UndervoltDialog::fill() {
 QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **ink) const {
     QStringList out;
     if (row == applied_) { out << tr("in use now"); *ink = theme::FG; }
-    const Verdict &v = verdicts_[row];
+    const Verdict v = uvplan::judge(plans_[row], in_.evidence, in_.start, true);
     if (v.state == Verdict::State::Unknown) return out.isEmpty() ? QStringList{QStringLiteral("—")} : out;
     const Evidence &e = in_.evidence[v.evidence];
     const bool passed = v.state == Verdict::State::Passed;
@@ -243,10 +219,11 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
     if (e.kind == Evidence::Kind::Pass) {
         lines << tr("Passed a %1 minute core test, %2.").arg(e.seconds / 60).arg(when);
         if (!same) lines << tr("That curve asked for at least as much as this one.");
-        if (e.weak) lines << tr("That was an older core test without sudden load changes. Run it again: the test now has them too.");
+        if (e.weak) lines << tr("This pass has insufficient verified duration, coverage or observation. It is history only; run the complete Mix before lowering voltage.");
     } else {
         lines << (e.kind == Evidence::Kind::Crash ? tr("The machine went down during a core test, %1.").arg(when)
                   : e.kind == Evidence::Kind::Use ? tr("%1 GPU errors in %2 hours of use, the last %3.").arg(e.errors).arg(e.hours, 0, 'f', 1).arg(when)
+                  : e.timeout ? tr("A core test did not finish its work in time, %1. The curve may be the cause, but so may the driver or another program.").arg(when)
                                                   : tr("Failed a core test with %1 errors, %2.").arg(e.errors).arg(when));
         if (!same) lines << tr("That curve asked for no more than this one, so this one is expected to fail too.");
     }
@@ -257,24 +234,26 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
             lines << tr("The test ran below %1 MHz, so the voltage for that clock itself was hardly tried. Play something light as well.").arg(clock());
     }
     *tip = lines.join(QLatin1Char('\n'));
-    if (!same) out << (passed ? QStringLiteral("✓") : tr("✗ expected"));
+    if (passed && e.weak) out << tr("Weak pass (%1 min)").arg(e.seconds / 60);
+    else if (!same) out << (passed ? QStringLiteral("✓") : tr("✗ expected"));
     else if (passed) out << (e.mhz > 0 && e.watts > 0 ? QStringLiteral("✓ %1 MHz, %2 W").arg(qRound(e.mhz)).arg(qRound(e.watts)) : tr("✓ %1 min").arg(e.seconds / 60));
     else out << (e.kind == Evidence::Kind::Crash ? tr("✗ went down") : e.kind == Evidence::Kind::Use ? tr("✗ errors in use") : tr("✗ failed"));
     return out;
 }
 
 void UndervoltDialog::advise() {
+    using healthboard::Mark;
     advice_ = uvplan::advise(steps_, verdicts_);
     const bool raised = [&] {
         for (int i = in_.start; i < in_.applied.size(); ++i) if (in_.applied[i].y() > in_.base[i].y() + uvplan::TOLERANCE) return true;
         return false;
     }();
-    const Verdict inUse = uvplan::judge(in_.applied, in_.evidence, in_.start);
+    const Verdict inUse = uvplan::judge(in_.applied, in_.evidence, in_.start, true);
     const bool weak = inUse.state == Verdict::State::Passed && in_.evidence[inUse.evidence].weak;
     testFirst_ = in_.canTest && raised && (inUse.state == Verdict::State::Unknown || weak);
     next_->setText(testFirst_ ? tr("Open GPU test") : tr("Choose it"));
     if (testFirst_) {
-        strip_->say(Mark::Watch, weak ? tr("The curve in use now passed only an older core test.") : tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
+        strip_->say(Mark::Watch, weak ? tr("The curve in use has only weak test evidence.") : tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
         return;
     }
     const auto at = [this](int row) { return row >= 0 && row < steps_.size() ? mv(row) : QString(); };

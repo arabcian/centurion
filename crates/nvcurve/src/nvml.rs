@@ -22,19 +22,26 @@ pub struct Nvml {
     handles: Mutex<HashMap<u32, usize>>,
 }
 
-static NVML: OnceLock<Option<Nvml>> = OnceLock::new();
+static NVML: OnceLock<Nvml> = OnceLock::new();
 
 /// The process-wide NVML instance, or None if libnvidia-ml can't be loaded.
 pub fn get() -> Option<&'static Nvml> {
-    NVML.get_or_init(|| {
-        for name in [&b"libnvidia-ml.so.1\0"[..], &b"libnvidia-ml.so\0"[..]] {
-            let h = unsafe { libc::dlopen(name.as_ptr() as *const c_char, libc::RTLD_NOW | libc::RTLD_LOCAL) };
-            if !h.is_null() {
-                return Some(Nvml { dl: h as usize, initialized: Mutex::new(false), handles: Mutex::new(HashMap::new()) });
+    #[cfg(test)]
+    if crate::sim::installed() {
+        static SIM: OnceLock<Nvml> = OnceLock::new();
+        return Some(SIM.get_or_init(|| Nvml { dl: 0, initialized: Mutex::new(false), handles: Mutex::new(HashMap::new()) }));
+    }
+    if let Some(n)=NVML.get() { return Some(n); }
+    for name in [&b"libnvidia-ml.so.1\0"[..], &b"libnvidia-ml.so\0"[..]] {
+        let h=unsafe { libc::dlopen(name.as_ptr() as *const c_char,libc::RTLD_NOW|libc::RTLD_LOCAL) };
+        if !h.is_null() {
+            if NVML.set(Nvml { dl:h as usize, initialized:Mutex::new(false), handles:Mutex::new(HashMap::new()) }).is_err() {
+                unsafe { libc::dlclose(h); }
             }
+            return NVML.get();
         }
-        None
-    }).as_ref()
+    }
+    None
 }
 
 /// get() + ensure_init(), as a Result with a user-facing message.
@@ -93,6 +100,8 @@ pub fn unsupported(e: &str) -> bool {
 
 impl Nvml {
     fn sym(&self, name: &str) -> Option<usize> {
+        #[cfg(test)]
+        if crate::sim::installed() { return crate::sim::nvml(name); }
         let c = CString::new(name).ok()?;
         let p = unsafe { libc::dlsym(self.dl as *mut c_void, c.as_ptr()) };
         (!p.is_null()).then_some(p as usize)

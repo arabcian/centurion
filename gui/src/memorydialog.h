@@ -5,6 +5,7 @@
 
 class QLabel;
 class QTableWidget;
+namespace pageparts { class Facts; }
 
 class MemoryDialog : public QDialog {
     Q_OBJECT
@@ -16,4 +17,7 @@ private:
     QString helper_;
     QTableWidget *table_;
     QLabel *status_;
+    // Experimental: the reading as tiles, and what the BIOS holds as a table of its own.
+    QLabel *rate_ = nullptr, *clock_ = nullptr, *fabric_ = nullptr, *modules_ = nullptr;
+    pageparts::Facts *bios_ = nullptr;
 };

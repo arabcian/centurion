@@ -7,6 +7,7 @@ namespace onscreen { class PollPause; }
 // profile apply immediately (tray and scenes use the same calls).
 #include "kblayout.h"
 #include "canvasviewport.h"
+#include "keylight.h"
 #include "lighting.h"
 #include "lightingaccess.h"
 #include <QPainterPath>
@@ -22,6 +23,7 @@ class QGroupBox;
 class QHBoxLayout;
 class QLabel;
 class LightingPages;
+namespace dials { class Ring; }
 class QListWidget;
 class QPushButton;
 class QSlider;
@@ -41,7 +43,7 @@ public:
     QHash<int, QPointF> positions() const;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
-    bool hasHeightForWidth() const override { return true; }
+    bool hasHeightForWidth() const override;
     int heightForWidth(int w) const override;
     void zoomView(double factor);
     void resetView();
@@ -53,6 +55,7 @@ protected:
     void changeEvent(QEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
@@ -60,11 +63,14 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
-    struct Cell { int code; QRectF rect; bool bar; QString label; QPainterPath shape; };
+    struct Cell { int code; QRectF rect; bool bar; QString label; QPainterPath shape; QRectF foot; };
     void layoutCells();
     void updateToolTip();
     void layoutMatrix();
     void layoutPhysical();
+    double inset() const;        // the case around the keys (Experimental)
+    void layBoard();
+    void paintStudio(QPainter &p, const QRegion &dirty);
     QRectF physBounds() const;  // key units, perimeter included
     int codeAt(const QPointF &p) const;
     void touch(int code);
@@ -73,6 +79,7 @@ private:
     QList<kblayout::Key> phys_;      // empty → draw the controller matrix
     QHash<int, QString> legends_;
     QList<Cell> cells_;
+    keylight::Board board_;          // the drawing of the cells (Experimental)
     QHash<int, QColor> colors_;
     QSet<int> animated_, sel_;
     canvasviewport::View viewport_;
@@ -106,6 +113,8 @@ public:
     void addPage(QWidget *page, const QString &key, const QString &title, const QString &subtitle);
     /// Opens the section the user had open last time.
     void restorePage();
+    /// Experimental: the access line stands beside the section names.
+    void setAccess(QWidget *controls);
     /// Something else (scene, tray) changed the device: re-read unless edits are pending.
     void refreshIfClean() { if (ready_ && !busy_ && !dirty()) reload(); }
 
@@ -182,7 +191,7 @@ private:
     QColor paint_ = QColor(0xe0, 0xa4, 0x58);
 
     QLabel *banner_, *status_, *brightLabel_, *selLabel_, *budget_, *keysLabel_;
-    QLabel *layoutNote_;
+    QLabel *layoutNote_, *noteBalance_ = nullptr;
     QPushButton *apply_, *revert_, *reset_, *reloadBtn_, *fit_ = nullptr;
     QPushButton *detectLayout_;
     QComboBox *profile_, *legends_;
@@ -200,6 +209,7 @@ private:
     QTimer *previewTimer_=nullptr;
     QCheckBox *animatePreview_=nullptr;
     QElapsedTimer previewClock_;
-    QWidget *layoutEditor_=nullptr, *effectsEditor_=nullptr;
+    QList<QWidget *> editParts_;  // what edits the draft; the device's own controls follow the access alone
     LightingPages *pages_ = nullptr;
+    dials::Ring *memory_ = nullptr;  // Experimental: how full the controller's report is
 };

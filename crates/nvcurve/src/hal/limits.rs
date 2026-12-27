@@ -1,9 +1,10 @@
 //! Global limits via NVML: power limit, clock offsets, memory locked clocks.
 //! Port of hal/limits.py.
 //!
-//! Memory offsets are expressed in *effective* (data-rate) MHz everywhere in
-//! this crate. NVML's CLOCK_MEM offset is in raw half-rate MHz, so values are
-//! doubled on write and halved (round-to-nearest) on read, here and only here.
+//! Memory offsets are expressed in MHz of the memory clock (what the user types and what NVML's own clock
+//! read-out moves by) everywhere in this crate. NVML's memory *offset* counts transfer rate, twice that, so
+//! values are doubled on write and halved (round-to-nearest) on read, here and only here: +1500 MHz is
+//! +3000 in NVML's unit, not an offset applied twice.
 
 use crate::atomicio::{ensure_dir, write_json};
 use crate::nvml::{self, CLOCK_GRAPHICS, CLOCK_MEM};
@@ -40,6 +41,19 @@ pub fn get_power_limit(gpu_index: u32) -> PowerLimit {
     try_power_limit(gpu_index).unwrap_or_else(|e| { warn!("get_power_limit: {e}"); PowerLimit::default() })
 }
 
+/// Exact power baseline and restore, without integer watts truncation.
+pub fn current_power_limit_mw(gpu_index:u32)->Result<u32,String> {
+    let n=nvml::ready()?; n.power_limit_mw(n.handle(gpu_index)?)
+}
+pub fn restore_power_limit_mw(mw:u32,gpu_index:u32)->Result<(),String> {
+    let n=nvml::ready()?; let h=n.handle(gpu_index)?;
+    let (lo,hi)=n.power_limit_constraints_mw(h)?;
+    if !(lo..=hi).contains(&mw) { return Err("Previous power limit is outside live constraints".into()); }
+    n.set_power_limit_mw(h,mw)?;
+    if n.power_limit_mw(h)?!=mw { return Err("Power limit restoration readback differs".into()); }
+    Ok(())
+}
+
 const NVIDIA_SMI: &[&str] = &["/usr/bin/nvidia-smi", "/opt/bin/nvidia-smi", "/usr/sbin/nvidia-smi"];
 
 fn checked_power_mw(limit_w: u32) -> Result<u32, String> {
@@ -59,7 +73,8 @@ pub fn set_power_limit(limit_w: u32, gpu_index: u32) -> Result<(), String> {
         Ok(()) => return Ok(()),
         Err(e) => e,
     };
-    debug!("NVML set_power_limit failed: {nvml_err} — falling back to nvidia-smi");
+    if !nvml::unsupported(&nvml_err) { return Err(nvml_err); }
+    debug!("NVML set_power_limit unsupported: {nvml_err} — falling back to nvidia-smi");
 
     // Fallback with a hard timeout: a wedged driver is exactly when this fires.
     let Some(bin) = proc::find_trusted(NVIDIA_SMI) else {
@@ -137,23 +152,98 @@ pub fn set_clock_offsets(gpc_offset_mhz: Option<i32>, mem_offset_mhz: Option<i32
     if let Some(v) = gpc_offset_mhz {
         let new = if has_new { n.set_clock_offset(h, CLOCK_GRAPHICS, 0, v) } else { Err("n/a".into()) };
         if let Err(e) = new {
-            if has_new { debug!("nvmlDeviceSetClockOffsets(GRAPHICS): {e} — trying the per-domain call"); }
-            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { errs.push(format!("GPC: {e2}")); }
+            if has_new && !nvml::unsupported(&e) { return Err(format!("GPC: {e}")); }
+            if let Err(e2) = n.set_gpc_clk_vf_offset(h, v) { return Err(format!("GPC: {e2}")); }
         }
     }
     if let Some(raw) = mem_raw {
         let prefer_new = std::env::var_os("CENTURION_NVML_MEM_NEW_API").is_some();
-        let old = |n: &nvml::Nvml| n.set_mem_clk_vf_offset(h, raw);
-        let new = |n: &nvml::Nvml| n.set_clock_offset(h, CLOCK_MEM, 0, raw);
-        type ClockOffsetSetter<'a> = &'a dyn Fn(&nvml::Nvml) -> Result<(), String>;
-        let (first, second): (ClockOffsetSetter<'_>, ClockOffsetSetter<'_>) =
-            if prefer_new { (&new, &old) } else { (&old, &new) };
-        if let Err(e) = first(n) {
-            debug!("memory offset, first API: {e} — trying the other one");
-            if let Err(e2) = second(n) { errs.push(format!("MEM: {e}; {e2}")); }
-        }
+        if let Err(e) = write_memory_offset(n, h, raw, prefer_new) { errs.push(format!("MEM: {e}")); }
     }
     if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
+}
+
+/// Memory offsets (NVML's unit) of the P-states other than P0; those that cannot hold one are left out.
+fn other_memory_offsets<D: OffsetDevice>(n: &D, h: D::Handle) -> Result<Vec<(u32, i32)>, String> {
+    if !n.has_pstate_offsets() { return Ok(Vec::new()); }
+    let states = match n.supported_pstates(h) {
+        Ok(states) => states,
+        Err(e) if nvml::unsupported(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(format!("cannot inspect memory P-states: {e}")),
+    };
+    let mut out = Vec::new();
+    for s in states.into_iter().filter(|&s| s != 0) {
+        match n.offset(h, CLOCK_MEM, s) {
+            Ok(raw) => out.push((s, raw)),
+            Err(e) if nvml::unsupported(&e) => {}
+            // Any other read failure is no evidence of a clean GPU state.
+            Err(e) => return Err(format!("cannot verify P{s} memory offset: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// The deprecated NVML call sets one memory offset for the whole card: on some drivers every P-state then
+/// reports P0's offset (or less, where a state allows less). That is P0's offset, not one of its own.
+fn follows_p0(raw: i32, p0: i32) -> bool { (p0.min(0)..=p0.max(0)).contains(&raw) }
+
+fn p0_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle) -> Result<i32, String> {
+    if n.has_pstate_offsets() { if let Ok(v) = n.offset(h, CLOCK_MEM, 0) { return Ok(v); } }
+    n.legacy_offset(h, CLOCK_MEM)
+}
+
+/// One memory offset for the card, in NVML's unit. A P-state left with an offset of its own (the driver set P0
+/// alone, and another P-state still has the old value) is cleared, so that no earlier offset survives.
+fn write_memory_offset<D: OffsetDevice>(n: &D, h: D::Handle, raw: i32, prefer_new: bool) -> Result<(), String> {
+    let write = || {
+        let old = || n.set_legacy_offset(h, CLOCK_MEM, raw);
+        let new = || n.set_offset(h, CLOCK_MEM, 0, raw);
+        let first = if prefer_new { new() } else { old() };
+        first.or_else(|e| {
+            if !nvml::unsupported(&e) { return Err(e); }
+            debug!("memory offset, first API unsupported: {e} — trying the other one");
+            if prefer_new { old() } else { new() }.map_err(|e2| format!("{e}; {e2}"))
+        })
+    };
+    write()?;
+    let left: Vec<_> = other_memory_offsets(n, h)?.into_iter().filter(|o| o.1 != 0 && o.1 != raw).collect();
+    if left.is_empty() { return Ok(()); }
+    for (state, _) in left { n.set_offset(h, CLOCK_MEM, state, 0).map_err(|e| format!("P{state}: {e}"))?; }
+    // Some drivers take an offset for one P-state as one for all.
+    if p0_memory_offset(n, h)? != raw { write()?; }
+    let left: Vec<_> = other_memory_offsets(n, h)?.into_iter().filter(|o| !follows_p0(o.1, raw)).collect();
+    if left.is_empty() { Ok(()) } else { Err(format!("other P-states keep an offset of their own ({})", list_offsets(&left))) }
+}
+
+fn list_offsets(offsets: &[(u32, i32)]) -> String {
+    offsets.iter().map(|&(s, raw)| format!("P{s}: {:+} MHz", raw_mem_to_effective(raw))).collect::<Vec<_>>().join(", ")
+}
+
+/// Memory offsets that some P-state has on its own: "P2: +500 MHz, …", empty when none.
+/// Those that follow P0 are the offset set here (see `follows_p0`).
+pub fn foreign_memory_offsets(gpu_index: u32) -> Result<String, String> {
+    let n = nvml::ready()?;
+    let h = n.handle(gpu_index)?;
+    let others = other_memory_offsets(n, h)?;
+    if others.iter().all(|o| o.1 == 0) { return Ok(String::new()); }
+    let p0 = p0_memory_offset(n, h)?;
+    Ok(list_offsets(&others.into_iter().filter(|o| !follows_p0(o.1, p0)).collect::<Vec<_>>()))
+}
+
+/// The memory offset still set in any P-state (P0's first): Some(0) only when every one of them reads 0.
+pub fn active_memory_offset(gpu_index: u32) -> Option<i32> {
+    let n = nvml::ready().ok()?;
+    let h = n.handle(gpu_index).ok()?;
+    let p0 = p0_memory_offset(n, h).ok()?;
+    let raw = if p0 != 0 { p0 } else { other_memory_offsets(n, h).ok()?.into_iter().map(|o| o.1).find(|&raw| raw != 0).unwrap_or(0) };
+    Some(raw_mem_to_effective(raw))
+}
+
+/// Is this ClockBoostTable delta of a memory point exactly the NVML offset (MHz) as the driver shows it, in
+/// either unit? Anything else is a leftover of its own.
+pub fn mirrors_memory_offset(ct_khz: i64, effective_mhz: i32) -> bool {
+    let khz = i64::from(effective_mhz) * 1000;
+    ct_khz != 0 && (ct_khz == khz || ct_khz == 2 * khz)
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -380,17 +470,19 @@ pub struct MemOffsetRange {
     pub max_mem_offset_mhz: i32,
 }
 
-/// Allowed memory offset range in effective MHz; falls back to the observed
-/// RTX 5090 values (-500/+1500) if NVML can't report it.
-pub fn get_mem_offset_range(gpu_index: u32) -> MemOffsetRange {
-    let mut out = MemOffsetRange { min_mem_offset_mhz: -500, max_mem_offset_mhz: 1500 };
-    if let Ok(n) = nvml::ready() {
-        if let Ok((lo, hi)) = n.handle(gpu_index).and_then(|h| n.mem_clk_min_max_vf_offset(h)) {
-            out.min_mem_offset_mhz = raw_mem_to_effective(lo);
-            out.max_mem_offset_mhz = raw_mem_to_effective(hi);
-        }
+/// Known memory range, preferably the P0 API and otherwise the legacy API.
+pub fn known_mem_offset_range(gpu_index:u32)->Option<(i32,i32)> {
+    let n=nvml::ready().ok()?; let h=n.handle(gpu_index).ok()?;
+    if let Ok(i)=n.get_clock_offset(h,CLOCK_MEM,0) {
+        // Round inward: an odd raw limit cannot be reached exactly in effective MHz.
+        return Some((i.min_mhz.div_euclid(2)+(i.min_mhz.rem_euclid(2)!=0) as i32,i.max_mhz.div_euclid(2)));
     }
-    out
+    let (lo,hi)=n.mem_clk_min_max_vf_offset(h).ok()?;
+    Some((lo.div_euclid(2)+(lo.rem_euclid(2)!=0) as i32,hi.div_euclid(2)))
+}
+pub fn get_mem_offset_range(gpu_index:u32)->MemOffsetRange {
+    let (lo,hi)=known_mem_offset_range(gpu_index).unwrap_or((0,0));
+    MemOffsetRange { min_mem_offset_mhz:lo,max_mem_offset_mhz:hi }
 }
 
 pub fn get_supported_mem_clocks(gpu_index: u32) -> Vec<u32> {
@@ -413,49 +505,98 @@ pub fn get_current_mem_clock(gpu_index: u32) -> Option<u32> {
 
 pub fn set_mem_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    if let Err(e)=n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { mem_lock_failed(&e,gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_mem_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_memory_locked_clocks(n.handle(gpu_index)?)?;
+    if let Err(e)=n.reset_memory_locked_clocks(n.handle(gpu_index)?) { mem_lock_failed(&e,gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, None);
     Ok(())
 }
 
 pub fn set_gpu_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    if let Err(e)=n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { invalidate_lock("core_cap",gpu_index); return Err(e); }
     record_lock("core_cap", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_gpu_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_gpu_locked_clocks(n.handle(gpu_index)?)?;
+    if let Err(e)=n.reset_gpu_locked_clocks(n.handle(gpu_index)?) { invalidate_lock("core_cap",gpu_index); return Err(e); }
     record_lock("core_cap", gpu_index, None);
     Ok(())
 }
 
 const LOCK_DIR: &str = "/run/nvcurve-gui";
 
+fn lock_identity(gpu_index:u32)->Option<serde_json::Value> {
+    let n=nvml::ready().ok()?; let h=n.handle(gpu_index).ok()?;
+    Some(serde_json::json!({"uuid":n.uuid(h).ok()?,"pci":n.pci_identity(h).ok()?,"driver":n.driver_version().ok()?,"vbios":n.vbios_version(h).ok()?}))
+}
+/// A driver without VRAM locks changed nothing, so what is recorded still holds. After any other error it is unknown.
+fn mem_lock_failed(error:&str,gpu_index:u32) {
+    if !nvml::unsupported(error) { invalidate_lock("mem_lock",gpu_index); }
+}
+
+/// What an uncertain write leaves behind: `recorded_lock` reads it as unknown, and the file still tells
+/// "unknown" from "never written this boot" (`mem_lock_state`).
+const UNKNOWN_LOCK: &str = r#"{"unknown":true}"#;
+
+fn invalidate_lock(kind:&str,gpu_index:u32) {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| { c.records.remove(kind); c.unknown_records.insert(kind.to_owned()); }); }
+    let file=Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
+    let marker:serde_json::Value=serde_json::from_str(UNKNOWN_LOCK).unwrap_or_default();
+    if ensure_dir(Path::new(LOCK_DIR),0o755).and_then(|()|write_json(&file,&marker,0o644)).is_err() {
+        let _=std::fs::remove_file(&file); // no record beats a wrong one
+    }
+}
+
 /// NVML can't report an active core cap or VRAM lock. Leave the last one written here for the GUI and
 /// `profile save`, so they neither release nor omit one set elsewhere. tmpfs: a reboot clears both.
 fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| { c.unknown_records.remove(kind); c.records.insert(kind.to_owned(), range); }); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
-    let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1)});
+    let Some(identity)=lock_identity(gpu_index) else { invalidate_lock(kind,gpu_index); return; };
+    let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1),"device":identity});
     if let Err(e) = ensure_dir(Path::new(LOCK_DIR), 0o755).and_then(|()| write_json(&file, &v, 0o644)) {
         warn!("{kind} record not written: {e}");
-        let _ = std::fs::remove_file(&file); // no record beats a wrong one
+        invalidate_lock(kind, gpu_index);
     }
 }
 
 /// The lock last written through nvcurve this boot: Some(None) = released, None = never written.
 pub fn recorded_lock(kind: &str, gpu_index: u32) -> Option<Option<(u32, u32)>> {
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| c.records.get(kind).copied()); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
-    parse_lock(&crate::atomicio::read_regular(&file, 4096).ok()?)
+    let text=crate::atomicio::read_regular(&file,4096).ok()?;
+    let v:serde_json::Value=serde_json::from_str(&text).ok()?;
+    if v["device"]!=lock_identity(gpu_index)? { return None; }
+    parse_lock(&text)
+}
+
+/// The VRAM lock for comparing test conditions: Some(None) = no lock, None = unknown. A lock does not survive a
+/// reboot and neither do the records, so without a record nvcurve has set none this boot. Callers that restore a
+/// lock need `recorded_lock`, which keeps "never written" apart from "released".
+pub fn mem_lock_state(gpu_index: u32) -> Option<Option<(u32, u32)>> {
+    #[cfg(test)]
+    if crate::sim::installed() {
+        return crate::sim::card(|c| if c.unknown_records.contains("mem_lock") { None } else { Some(c.records.get("mem_lock").copied().flatten()) });
+    }
+    let file = Path::new(LOCK_DIR).join(format!("mem_lock_{gpu_index}.json"));
+    if never_written(&file) { return Some(None); }
+    recorded_lock("mem_lock", gpu_index)
+}
+
+/// Only a missing file counts: one that cannot be read is unknown.
+fn never_written(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn parse_lock(text: &str) -> Option<Option<(u32, u32)>> {
@@ -534,7 +675,17 @@ mod tests {
     fn lock_records() {
         assert_eq!(parse_lock(r#"{"min_mhz":0,"max_mhz":2490}"#), Some(Some((0, 2490))));
         assert_eq!(parse_lock(r#"{"min_mhz":null,"max_mhz":null}"#), Some(None));
-        for bad in ["", "{}", "[]", r#"{"max_mhz":"x"}"#] { assert_eq!(parse_lock(bad), None, "{bad}"); }
+        for bad in ["", "{}", "[]", r#"{"max_mhz":"x"}"#, super::UNKNOWN_LOCK] { assert_eq!(parse_lock(bad), None, "{bad}"); }
+    }
+    #[test]
+    fn only_a_missing_lock_record_means_never_written() {
+        let dir = std::env::temp_dir().join(format!("nvcurve-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mem_lock_0.json");
+        assert!(super::never_written(&file) && super::never_written(&dir.join("absent/mem_lock_0.json")));
+        std::fs::write(&file, super::UNKNOWN_LOCK).unwrap();
+        assert!(!super::never_written(&file) && !super::never_written(&file.join("not-a-directory")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn throttle_decoding() {

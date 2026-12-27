@@ -4,19 +4,28 @@
 #include "../src/bundle.h"
 #include "../src/cpustressbox.h"
 #include "../src/diagsources.h"
+#include "../src/dials.h"
 #include "../src/mainwindow.h"
+#include "../src/lightingaccess.h"
 #include "../src/notify.h"
+#include "../src/nvidiatab.h"
 #include "../src/optimizetab.h"
 #include "../src/fwattrtab.h"
 #include "../src/platformprofile.h"
 #include "../src/presetapprovals.h"
 #include "../src/privileged.h"
+#include "../src/reactivelighting.h"
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
 #include "../src/scenes.h"
+#include "../src/sceneoptionsdialog.h"
+#include "../src/scenerulesdialog.h"
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
+#include "../src/trayicons.h"
+#include "../src/traymenu.h"
+#include "../src/trialbar.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
 
@@ -34,6 +43,7 @@ extern QString fwattrTestWmiDevices;
 static QString root;
 // The window's Overview page refreshes itself in a longer test: no GPU, no helper (hometab_test.cpp).
 extern std::function<bool()> testOverviewGpu;
+extern std::optional<QString> testNvidiaPci;
 extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 
 static void put(const QString &path, const QByteArray &data) {
@@ -71,6 +81,12 @@ static int lockFile(const char *name) {
     CHECK(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0);
     return fd;
 }
+
+struct NvidiaTabTestAccess {
+    NvidiaTab &t;
+    void kept() { t.managedTrialKept_ = true; }  // what checkTrialResult() sets for a journal that says "kept"
+    void keepPressed() { t.keepPressedAt_ = TrialBar::nowMs(); }
+};
 
 /// Requests the fake `helper` received so far, oldest first.
 static QList<QJsonObject> requests(const char *helper) {
@@ -164,6 +180,7 @@ int sceneTestHelper(int, char **argv) {
 
 int sceneEngineTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
+    if (qgetenv("CENTURION_UI") == "classic") theme::offerClassicLayout();
     QTemporaryDir dir;
     CHECK(dir.isValid());
     root = dir.path();
@@ -181,6 +198,15 @@ int sceneEngineTest(int argc, char **argv) {
     put(root + "/power/ACAD/type", "Mains");
     put(root + "/power/ACAD/online", "1");
     sysinfo::testPower = root + "/power";
+
+    // The scenarios are about a machine without an NVIDIA card or a backlight, on no particular desktop. This one may
+    // have all of it, and a scene here must not reach its screen.
+    testNvidiaPci = QString();
+    qunsetenv("XDG_CURRENT_DESKTOP");
+    put(root + "/bin/centurion-display", "#!/bin/sh\nexit 1\n");
+    CHECK(QFile::setPermissions(root + "/bin/centurion-display", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    qputenv("PATH", (root + "/bin:").toUtf8() + qgetenv("PATH"));
+    CHECK(scenes::displayTool() == root + "/bin/centurion-display");
 
     testOverviewGpu = [] { return false; };
     testOverviewHelper = [](const QJsonObject &, const userhelper::Callback &) {};
@@ -338,6 +364,41 @@ int sceneEngineTest(int argc, char **argv) {
         e.apply("B", "tray");
         idle(e);
         CHECK(step(e, "AMD GPU") == "skipped" && step(e, "GPU curve") == "deferred_pending");
+    } else if (test == "gputrial") {  // a trial apply (30 s) outlasts the delay of the scene's GPU curve (20 s)
+        if (!window.nvidia_) window.nvidia_ = new NvidiaTab(&window);
+        auto *trial = window.nvidia_->findChild<TrialBar *>();
+        CHECK(trial);
+        scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"}})");
+        const auto last = [&] { return state().value("gpu_pending").toString(); };
+        for (const bool keep : {false, true}) {
+            e.apply("B", "manual");
+            idle(e);
+            CHECK(step(e, "GPU curve") == "deferred_pending" && !last().isEmpty());
+            const QString id = last();
+            trial->arm([] {});
+            for (int i = 0; i < 12; ++i) e.gpuDeferredFire();
+            // Still this scene's: neither dropped nor written over the trial.
+            CHECK(last() == id && e.gpuDefer_->isActive() && step(e, "GPU curve") == "deferred_pending");
+            child<QPushButton>(trial, keep ? "Keep" : "Revert now")->click();
+            // The tab learns "kept" from the root trial journal, not from the countdown bar.
+            if (keep) NvidiaTabTestAccess{*window.nvidia_}.kept();
+            e.gpuDeferredFire();
+            // This machine has no NVIDIA card, so the scene's curve ends at that check, unless the trial was kept.
+            CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
+            CHECK(messages.last().contains("you kept the GPU settings") == keep);
+        }
+        // Keep before the delay is over: the trial never held the curve back, and still wins over it. The next
+        // scene is the later choice: it writes its curve again.
+        for (const bool keep : {true, false}) {
+            QThread::msleep(5);
+            e.apply("B", "manual");
+            idle(e);
+            CHECK(step(e, "GPU curve") == "deferred_pending");
+            if (keep) NvidiaTabTestAccess{*window.nvidia_}.keepPressed();
+            e.gpuDeferredFire();
+            CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
+            CHECK(messages.last().contains("you kept the GPU settings") == keep);
+        }
     } else if (test == "policy") {  // SC-05
         scene("B", R"({"platform_profile":"performance","studio":{"adaptive":true}})");
         e.apply("B", "manual");
@@ -625,6 +686,19 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(!QApplication::activeModalWidget() && tab.fromEditor().command == "/bin/true edited");
         CHECK(tab.status_->text().contains("deleted outside"));
         CHECK(tab.saveCurrent() && scenes::load("C") && scenes::load("C")->command == "/bin/true edited");
+        CHECK(tab.onAc_->findData("C") >= 0 && tab.onBattery_->findData("C") >= 0);
+        // SC-41: reload clean editors; protect dirty ones from an external overwrite.
+        scene("C", R"({"command":"/bin/true external"})");
+        tab.hide();
+        tab.show();
+        CHECK(tab.fromEditor().command == "/bin/true external" && !tab.hasUnappliedChanges());
+        tab.command_->setText("/bin/true draft");
+        scene("C", R"({"command":"/bin/true newer"})");
+        tab.hide();
+        tab.show();
+        CHECK(tab.fromEditor().command == "/bin/true draft" && tab.hasUnappliedChanges());
+        CHECK(!tab.saveCurrent() && scenes::load("C")->command == "/bin/true newer");
+
     } else if (test == "import") {  // SC-15, SC-16
         scene("Game (1)", R"({"platform_profile":"balanced"})");
         put(automation, R"({"auto":false,"rules_on":true,"on_ac":"A"})");  // rules alone act on their own, too
@@ -655,6 +729,113 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(asked && QFile::exists(scenes::dir() + "/A.json") && !QFile::exists(scenes::dir() + "/v1.2.json"));
         const auto imported = QJsonDocument::fromJson(get(automation)).object();
         CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool() && imported.value("rules_on") == false);
+    } else if (test == "regression") {  // SC-35–38, SC-41–43
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        tab.openScene("A");
+        CHECK(tab.loaded_.name == "A");
+        tab.command_->setText("/bin/true draft");
+        const auto draft = tab.fromEditor();
+        const QString file = root + "/bundle.json";
+        put(file, "invalid");
+        tab.importSettings(file);
+        CHECK(tab.hasUnappliedChanges() && tab.fromEditor() == draft);
+        CHECK(tab.status_->text().contains("Import failed"));
+        put(file, R"({"format":"centurion-bundle","version":1})");
+        tab.importSettings(file);
+        CHECK(tab.fromEditor() == draft && tab.hasUnappliedChanges());
+
+        put(file, R"({"format":"centurion-bundle","version":1,"scenes":{"A":{"command":"/bin/true imported"}}})");
+        withDialog([&] { tab.importSettings(file); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            box->button(QMessageBox::Cancel)->click();
+        });
+        CHECK(tab.fromEditor() == draft && scenes::load("A")->command.isEmpty());
+        withDialog([&] { tab.importSettings(file); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            for (auto *b : box->buttons())
+                if (b->text() == "Overwrite existing" || b->text() == "Import with commands") { b->click(); return; }
+            CHECK(false);
+        });
+        CHECK(tab.fromEditor() == draft && tab.hasUnappliedChanges());
+        CHECK(scenes::load("A")->command == "/bin/true imported" && !tab.saveCurrent());
+
+        // Copy keeps the draft and both automation selectors immediately know it.
+        withDialog([&] { tab.newScene(true); }, [&](QWidget *w) {
+            auto *input = qobject_cast<QInputDialog *>(w);
+            CHECK(input);
+            input->setTextValue("Copy A");
+            input->accept();
+        });
+        CHECK(scenes::load("Copy A")->command == draft.command);
+        CHECK(tab.onAc_->findData("Copy A") >= 0 && tab.onBattery_->findData("Copy A") >= 0);
+
+        scenes::Auto a;
+        a.onAc = "Copy A";
+        a.onBattery = "Copy A";
+        a.rules = {{"example", "Copy A", false}};
+        CHECK(e.setAuto(a));
+        tab.reloadAuto();
+        // File removal is refused after the confirmation, but the original
+        // automation still refers to the scene and the disk and engine agree.
+        withDialog([&] { tab.deleteScene(); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/Copy A", true);
+            box->button(QMessageBox::Yes)->click();
+        });
+        CHECK(scenes::load("Copy A") && e.autoConfig() == a && scenes::loadAuto() == a);
+        CHECK(tab.onAc_->currentData() == a.onAc && tab.onBattery_->currentData() == a.onBattery);
+        CHECK(tab.status_->text().contains("Could not delete"));
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/Copy A");
+
+        {
+            QObject owner;
+            CHECK(privileged::acquireCoSearchLease(&owner));
+            tab.auto_->click();
+            CHECK(!tab.auto_->isChecked() && !tab.resume_->isEnabled() && e.autoConfig() == a);
+            CHECK(tab.status_->text().contains("Could not save"));
+        }
+        CHECK(!privileged::coSearchActive());
+
+        // The fixture initially exits 1. A broken interpreter additionally
+        // exercises QProcess::FailedToStart, then another visit can recover.
+        const auto settled = [&] {
+            QElapsedTimer t;
+            t.start();
+            while (tab.ratesAsked_ && t.elapsed() < 12000) wait(20);
+            CHECK(!tab.ratesAsked_);
+        };
+        settled();
+        const QString display = scenes::displayTool();
+        const auto script = [&](const QByteArray &contents) {
+            put(display, contents);
+            CHECK(QFile::setPermissions(display, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        };
+        script("#!/nonexistent-centurion-display-interpreter\n");
+        tab.queryRates();
+        settled();
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[60,165]}'\n");
+        tab.hide();
+        tab.show();
+        settled();
+        CHECK(tab.rates_ == QList<double>({60.0, 165.0}));
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[120,240]}'\n");
+        tab.queryRates();
+        tab.queryRates();  // overlapping requests must settle
+        settled();
+        wait(100);
+        settled();
+        CHECK(tab.rates_ == QList<double>({120.0, 240.0}));
+        script("#!/bin/sh\nexec sleep 30\n");
+        tab.queryRates();
+        settled();  // timeout kills the child, and frees the in-flight flag
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[60,240]}'\n");
+        tab.queryRates();
+        settled();
+        CHECK(tab.rates_ == QList<double>({60.0, 240.0}));
     } else if (test == "rules") {  // SC-25, SC-26, SC-27
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
@@ -709,6 +890,78 @@ int sceneEngineTest(int argc, char **argv) {
         tab.setStatus({});
         tab.setEditor(*scenes::load("K"));
         CHECK(!tab.status_->text().contains("need the Custom power profile"));
+    } else if (test == "ruleswindow") {  // the same rules in the Experimental window
+        scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80}})");
+        scene("GAME", R"({"display":{"brightness":90,"refresh":165},"studio":{"parent":"DAILY","after":"/bin/true"}})");
+        scene("GLOW", R"({"platform_profile":"balanced","zone4":{"effect":"wave"},"lighting":{"brightness":5}})");
+        scene("LIVE", R"({"platform_profile":"balanced","studio":{"effect":"fire","mode":"1920x1080@60"}})");
+        const auto get_ = [](const char *name) { return *scenes::resolve(*scenes::load(name)); };
+        // What the scene before does not set stays as the rule left it.
+        CHECK(scenechecks::staysAfter(get_("GAME"), get_("DAILY")) == QStringList({"Screen brightness", "Refresh rate"}));
+        CHECK(scenechecks::staysAfter(get_("GAME"), get_("LIVE")) == QStringList{"Screen brightness"});  // a mode sets the rate, and limits need Custom
+        CHECK(scenechecks::staysAfter(get_("GLOW"), get_("LIVE")).isEmpty());                            // one keyboard, whoever lights it
+        CHECK(scenechecks::staysAfter(get_("GLOW"), get_("A")) == QStringList{"Keyboard lighting"});
+        e.apply("DAILY", "manual");
+        idle(e);
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        int step_ = 0;
+        const auto edit = [&](auto fill) {
+            withDialog([&] { tab.editRules(); }, [&](QWidget *w) {
+                auto *dialog = qobject_cast<SceneRulesDialog *>(w);
+                if (!dialog || std::exchange(step_, 1)) return;
+                fill(*dialog);
+                wait(50);
+                dialog->findChild<QPushButton *>("btnAccent")->click();
+                CHECK(!dialog->isVisible());
+            });
+            step_ = 0;
+        };
+        edit([&](SceneRulesDialog &d) {
+            auto *save = d.findChild<QPushButton *>("btnAccent");
+            auto *problem = d.findChild<QLabel *>("ruleProblem");
+            CHECK(d.rows_.isEmpty() && save->isEnabled() && !d.enable_->isChecked());
+            d.findChild<QPushButton *>("addRule")->click();
+            CHECK(d.rows_.size() == 1 && d.enable_->isChecked());  // the first rule is meant to act
+            CHECK(!save->isEnabled() && problem->text() == "Rule 1 needs an app.");
+            auto *row = d.rows_.first();
+            row->app->setEditText("firefox ");
+            Q_EMIT row->app->lineEdit()->editingFinished();
+            CHECK(row->app->currentText() == "firefox" && problem->text() == "Rule 1 needs a scene.");
+            for (const char *name : {"A", "B", "DAILY", "GAME", "GLOW", "LIVE"}) CHECK(row->scene->findData(name) > 0);
+            row->scene->setCurrentIndex(row->scene->findData("GAME"));
+            CHECK(save->isEnabled() && row->notes->text().contains("because DAILY does not set it: Screen brightness, Refresh rate."));
+            CHECK(row->notes->text().contains("commands"));
+            // A second rule for the same app never acts.
+            d.findChild<QPushButton *>("addRule")->click();
+            auto *second = d.rows_.last();
+            second->app->setEditText("firefox");
+            second->scene->setCurrentIndex(second->scene->findData("B"));
+            CHECK(!save->isEnabled() && problem->text().contains("rule 1 already covers it"));
+            second->app->setEditText("a-name-longer-than-15");
+            Q_EMIT second->app->lineEdit()->editingFinished();
+            CHECK(second->app->currentText() == "a-name-longer-t" && second->notes->text().contains("Shortened"));
+            CHECK(save->isEnabled());
+            second->up->click();
+            CHECK(d.rows_.first() == second && !second->up->isEnabled() && second->number->text() == "1");
+            // What runs now.
+            d.processes_ = QSet<QString>{"firefox", "a-name-longer-t"};
+            d.showMatches();
+            CHECK(second->status->text() == "Matches" && row->status->text() == "Matches · rule 1 wins");
+            d.processes_ = QSet<QString>{"firefox"};
+            d.showMatches();
+            CHECK(second->status->text() == "Not running" && row->status->text() == "Matches");
+        });
+        CHECK(e.autoConfig().rulesEnabled && !e.autoConfig().enabled && e.autoConfig().onAc.isEmpty());
+        CHECK(e.autoConfig().rules == QList<scenes::Rule>({{"a-name-longer-t", "B", false}, {"firefox", "GAME", false}}));
+        // A scene that was deleted meanwhile; its card can be removed.
+        CHECK(QFile::remove(scenes::dir() + "/GAME.json"));
+        edit([&](SceneRulesDialog &d) {
+            CHECK(d.rows_.size() == 2 && !d.findChild<QPushButton *>("btnAccent")->isEnabled());
+            d.remove(d.rows_.last());
+            CHECK(d.findChild<QPushButton *>("btnAccent")->isEnabled());
+        });
+        CHECK(e.autoConfig().rules.size() == 1);
     } else if (test == "log") {  // SC-20, SC-29
         e.liveTransaction_ = "late";
         e.liveScene_ = "B";
@@ -718,11 +971,55 @@ int sceneEngineTest(int argc, char **argv) {
         const auto record = QJsonDocument::fromJson(saved().trimmed()).object();
         CHECK(record.value("transaction_id").toString() == "late" && record.value("outcome").toString() == "deferred_failed");
         CHECK(record.value("components").toArray().first().toObject().value("detail").toString() == "stream lost");
+        // SC-39/40: a late failure marks only the published owning generation.
+        const auto originalState = get(stateFile());
+        put(stateFile(), R"({"active":"B","scene_generation":"owned","published":"owned","partial":false,"gpu_pending":"owned"})");
+        e.liveTransaction_ = "stale";
+        e.endLiveWatch("deferred_failed", "stale failure");
+        CHECK(!state().value("partial").toBool());
+        e.liveTransaction_ = "owned";
+        e.endLiveWatch("deferred_failed", "owned failure");
+        CHECK(state().value("partial").toBool() && state().value("gpu_pending").toString() == "owned");
+        e.liveTransaction_ = "success";
+        e.endLiveWatch("deferred_returned_unverified", "Streaming");
+        e.liveTransaction_ = "superseded";
+        e.endLiveWatch("deferred_superseded", "Replaced");
+        CHECK(saved().contains("deferred_returned_unverified") && saved().contains("deferred_superseded"));
+        // Exercise the controller connections without authorizing a hardware
+        // stream: model a pending screen request whose user selects Off.
+        {
+            LightingAccess access;
+            ReactiveLighting live(access);
+            auto *previous = window.reactiveLighting_;
+            window.reactiveLighting_ = &live;
+            const auto oldId = e.transactionId_;
+            const auto oldScene = e.current_;
+            e.transactionId_ = "owned";
+            e.current_ = "B";
+            live.pending_ = lighting::LiveMode::Screen;
+            e.watchLiveEffect("screen");
+            CHECK(e.liveTransaction_ == "owned");
+            live.pending_ = lighting::LiveMode::Off;
+            Q_EMIT live.changed();
+            CHECK(e.liveTransaction_.isEmpty() && step(e, "Reactive") == "deferred_superseded");
+            e.transactionId_ = oldId;
+            e.current_ = oldScene;
+            window.reactiveLighting_ = previous;
+        }
+        if (originalState.isEmpty()) QFile::remove(stateFile());
+        else put(stateFile(), originalState);
+
         // A transaction longer than the live list: its saved record is shown whole.
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
         QJsonArray parts;
         for (int i = 0; i < 210; ++i) parts.append(QJsonObject{{"step", QStringLiteral("S%1").arg(i)}, {"state", "failed"}, {"detail", "saved"}});
+        const QJsonObject pending{{"t", QDateTime::currentSecsSinceEpoch()}, {"scene", "B"}, {"transaction_id", "late-log"}, {"outcome", "deferred_pending"},
+                                  {"components", QJsonArray{QJsonObject{{"step", "Reactive"}, {"state", "deferred_pending"}}}}};
+        CHECK(diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(pending).toJson(QJsonDocument::Compact) + '\n', 512LL << 10));
+        e.liveTransaction_ = "late-log";
+        e.liveScene_ = "B";
+        e.endLiveWatch("deferred_failed", "late archived failure");
         const QJsonObject whole{{"t", QDateTime::currentSecsSinceEpoch()}, {"scene", "B"}, {"transaction_id", "long"}, {"outcome", "partial"}, {"components", parts}};
         CHECK(diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(whole).toJson(QJsonDocument::Compact) + '\n', 512LL << 10));
         Q_EMIT e.transactionState("long", "B", {}, "started", {});
@@ -740,6 +1037,13 @@ int sceneEngineTest(int argc, char **argv) {
                 group->setExpanded(true);
                 if (!group->childCount() || group->child(0)->text(3) != "saved") return;  // the file is still being read
                 rows = group->childCount();
+                bool latePartial = false;
+                for (int j = 0; j < tree->topLevelItemCount(); ++j) {
+                    const auto *late = tree->topLevelItem(j);
+                    if (late->toolTip(0) == "late-log")
+                        latePartial = late->text(2) == scenes::outcomeLabel("partial");
+                }
+                CHECK(latePartial);
                 static_cast<QDialog *>(w)->reject();
                 return;
             }
@@ -828,6 +1132,18 @@ int sceneEngineTest(int argc, char **argv) {
         for (const auto &request : needed) steps << request.step;
         CHECK(steps == QStringList({"Firmware limits", "CPU curve", "CPU curve", "Fan curve", "Command",
                                     "Hook · before", "Hook · after", "Hook · exit"}));
+        const QJsonObject failure{{"ok", false}, {"rolled_back", false}, {"failure_stage", "restore_previous"},
+            {"previous_preset", "A"}, {"restored", QJsonObject{{"per_key", QJsonArray{QJsonObject{{"key","pci.latency_timer"}, {"deferred", 1}}}},
+                {"errors", QJsonArray{QJsonObject{{"key","vm.swappiness"},{"error","original refused"}}}}}},
+            {"rollback_errors", QJsonArray{QJsonObject{{"key","cpu.epp"},{"error","rollback refused"}}}}};
+        const auto details = window.optimize_->issueDetails({{"op","apply_preset"},{"preset","B"},{"replace",true}}, failure);
+        CHECK(details.contains("Previous preset: A") && details.contains("Requested preset: B"));
+        CHECK(details.contains("original refused") && details.contains("rollback refused") && details.contains("pci.latency_timer"));
+        CHECK(details.contains("Rollback incomplete") && details.contains("Back to stock"));
+        QString stopped;
+        window.optimize_->approveNext(0, {{"Mine", OptimizeTab::presetObject("Mine")}}, {},
+            [&](const QString &why) { stopped = why; });
+        CHECK(stopped.contains("unlock session ended"));
         auto report = collect();
         CHECK(find(report, Waiting::Scene, "A").isEmpty());  // a power profile needs no approval
         CHECK(find(report, Waiting::Scene, "B").contains("Firmware limits") && find(report, Waiting::Scene, "B").contains("Fan curve"));
@@ -863,6 +1179,97 @@ int sceneEngineTest(int argc, char **argv) {
             const auto kind = table->topLevelItem(i)->data(0, Qt::UserRole).toInt();
             CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve" : "Open Optimizations"));
         }
+    } else if (test == "optionswindow") {  // Scene options of the Experimental interface
+        scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80},"fan_table":[1,1,2,2,3,4,5,6,7,8]})");
+        scene("SILENT", R"({"platform_profile":"low-power","display":{"brightness":40}})");
+        // Every kind of value a window could spoil: an unknown icon, a mode that is not offered, an own colour, parent and layers.
+        scene("RICH", R"({"display":{"refresh":60},"studio":{"parent":"DAILY","layers":["SILENT"],"icon":"unknown","color":"#123456","exactColor":true,
+            "mode":"3840x2160@120","scale":1.1,"hdr":"on","effect":"gone","before":"no-such-program x","after":"echo a | cat","adaptive":true,"cpuLimit":90,"gpuLimit":80,"osd":true,"seconds":7}})");
+        // The table's keys are the keys of the result, and it names where each comes from.
+        QMap<QString, QString> origin;
+        const auto rich = scenes::resolve(*scenes::load("RICH"), nullptr, &origin);
+        CHECK(rich && origin.keys() == scenes::settings(*rich).keys());
+        CHECK(origin.value("display/brightness") == "SILENT" && origin.value("platform_profile") == "SILENT" && !origin.contains("firmware/ppt_pl1_spl") && !origin.contains("fan_table"));
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        tab.display_ = QJsonDocument::fromJson(R"({"ok":true,"modes":[{"width":2560,"height":1600,"refresh":60.0,"current":false},
+            {"width":2560,"height":1600,"refresh":165.0156,"current":true}],"hdr":null,"color_profile":false})").object();
+        const auto open = [&](const char *name, auto use) {
+            tab.reloadList(name);
+            bool done = false;
+            withDialog([&] { tab.editStudio(); }, [&](QWidget *w) {
+                auto *dialog = qobject_cast<SceneOptionsDialog *>(w);
+                if (!dialog || std::exchange(done, true)) return;
+                wait(50);
+                use(*dialog);
+            });
+            CHECK(done);
+        };
+        const auto stored = scenes::load("RICH")->studio;
+        open("RICH", [&](SceneOptionsDialog &d) {
+            // Nothing shifts between the tabs.
+            QSet<int> tops;
+            for (int i = 0; i < d.tabs_->count(); ++i) {
+                d.tabs_->setCurrentIndex(i);
+                wait(30);
+                tops.insert(d.tabs_->widget(i)->findChild<QWidget *>("sceneFields")->mapTo(&d, QPoint()).y());
+            }
+            CHECK(tops.size() == 1);
+            auto *mode = d.findChild<QComboBox *>("mode");
+            CHECK(mode && mode->count() == 4 && mode->currentText() == "3840x2160@120 (not offered now)" && mode->itemData(1).toString() == "2560x1600@165.0156" && mode->itemText(1).contains("(now)"));
+            CHECK(d.findChild<QLabel *>("modeNote")->text().contains("60 Hz"));
+            CHECK(d.findChild<QComboBox *>("hdr")->isEnabled() && !d.findChild<QComboBox *>("colorProfile")->isEnabled());  // a stored choice can be removed
+            CHECK(d.commandNotes_["before"]->text() == "Program not found: no-such-program" && d.commandNotes_["after"]->text().startsWith("No shell"));
+            CHECK(d.works_->text().startsWith("Has no effect"));  // the profile comes from a layer
+            CHECK(d.result_->topLevelItemCount() == scenechecks::ordered(origin.keys()).size() && d.result_->topLevelItemCount() == 7);
+            CHECK(d.ok_->isEnabled());
+            d.ok_->click();
+        });
+        CHECK(tab.studio_ == stored && tab.fromEditor() == tab.loaded_);
+        open("RICH", [&](SceneOptionsDialog &d) {
+            d.setOrder({"SILENT", "DAILY"});
+            CHECK(d.studio().value("parent").toString() == "SILENT" && d.studio().value("layers").toArray() == QJsonArray{"DAILY"});
+            CHECK(d.works_->text().contains("temperature"));  // Custom now
+            d.setOrder({"SILENT"});
+            CHECK(!d.studio().contains("layers"));
+            d.setOrder({"SILENT", "LOST"});
+            CHECK(!d.ok_->isEnabled() && d.layersProblem_->text() == "Missing scene: LOST");
+            d.setOrder({"DAILY", "SILENT"});
+            CHECK(d.studio() == stored && d.ok_->isEnabled());
+            d.tones_.at(2)->click();
+            CHECK(!d.studio().contains("exactColor") && d.studio().value("color").toString() == sceneicons::tones().at(2));
+            auto *menu = d.add_->menu();
+            Q_EMIT menu->aboutToShow();
+            QStringList offered;
+            for (auto *a : menu->actions()) offered << a->text();
+            CHECK(offered.contains("A") && !offered.contains("RICH") && !offered.contains("DAILY"));
+            d.reject();
+        });
+        CHECK(tab.studio_ == stored);
+        // Without a reply of the display tool the mode is typed, and checked.
+        tab.display_ = {};
+        open("DAILY", [&](SceneOptionsDialog &d) {
+            Q_EMIT d.add_->menu()->aboutToShow();
+            for (auto *a : d.add_->menu()->actions()) CHECK(a->text() != "RICH");  // it is built on this one: a circle
+            const auto type = [&](const char *text) { d.modeEdit_->setText(text); Q_EMIT d.modeEdit_->textEdited(text); };
+            CHECK(d.modeEdit_);
+            type("1920x1080");
+            CHECK(!d.ok_->isEnabled() && d.modeNote_->text().startsWith("Use WIDTHxHEIGHT@HZ"));
+            type("1920x1080@60");
+            CHECK(d.ok_->isEnabled() && d.works_->text().contains("Custom"));
+            // The editor was reloaded meanwhile: nothing is stored and the window stays open.
+            ++tab.editorRevision_;
+            QTimer::singleShot(100, &d, [&d] { if (auto *box = d.findChild<QMessageBox *>()) box->accept(); });
+            d.ok_->click();
+            CHECK(d.isVisible());
+            d.reject();
+        });
+        CHECK(!tab.studio_.contains("mode"));
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/DAILY", true);
+        open("DAILY", [&](SceneOptionsDialog &d) {
+            CHECK(!d.ok_->isEnabled() && !d.modeEdit_->isEnabled());
+            d.reject();
+        });
     } else if (test == "options") {  // SC-22, SC-31, K-02
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
@@ -1028,7 +1435,7 @@ int sceneEngineTest(int argc, char **argv) {
         tray.rebuild();
         QAction *entry = nullptr;
         for (auto *menu : tray.menu_->findChildren<QMenu *>())
-            for (auto *a : menu->actions()) if (a->text().endsWith("  A") && !a->icon().isNull()) entry = a;
+            for (auto *a : menu->actions()) if ((a->text() == "A" || a->text().endsWith("  A")) && !a->icon().isNull()) entry = a;
         CHECK(entry);
         entry->trigger();
         idle(e);
@@ -1038,6 +1445,103 @@ int sceneEngineTest(int argc, char **argv) {
         outside("custom");
         wait(1000);
         CHECK(n->sent.size() == 6);
+        // The desktop always gets a menu: without one a right click does nothing on Plasma.
+        CHECK(tray.contextMenu() == tray.menu_ && !tray.menu_->isEmpty() && !tray.card_);
+        if (theme::experimentalEnabled()) {  // on Plasma an empty one, and the entries on a card of our own
+            const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+            qputenv("XDG_CURRENT_DESKTOP", "KDE");
+            Tray own(&window);
+            qputenv("XDG_CURRENT_DESKTOP", desktop);
+            CHECK(own.card_ && own.contextMenu() == own.shell_ && own.shell_->isEmpty() && !own.menu_->isEmpty());
+            const auto press = [&own](int k) { QKeyEvent key(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(own.card_, &key); };
+            const auto rightClick = [&own] { wait(450); Q_EMIT own.shell_->aboutToShow(); wait(50); };
+            rightClick();
+            CHECK(own.card_->isVisible() && own.card_->drawn() && own.shell_->isEmpty());
+            QAction *scenesPage = nullptr;
+            for (auto *a : own.menu_->actions()) if (a->menu() && a->text() == "Scene") scenesPage = a;
+            CHECK(scenesPage && scenesPage->property(TrayMenu::VALUE) == e.active());
+            own.card_->activate(scenesPage);
+            CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 1);
+            press(Qt::Key_Left);
+            CHECK(own.card_->isVisible() && own.card_->path_.isEmpty());
+            press(Qt::Key_Escape);
+            CHECK(!own.card_->isVisible());
+            // Every entry on every page has a picture.
+            const auto pictured = [](const auto &self, const QMenu *menu) -> bool {
+                for (const auto *a : menu->actions())
+                    if (!a->isSeparator() && (a->icon().isNull() || (a->menu() && !self(self, a->menu())))) return false;
+                return true;
+            };
+            CHECK(pictured(pictured, own.menu_));
+            QMenu effects;
+            LightingAccess access;  // the window has none without the keyboard
+            ReactiveLighting live(access);
+            live.addMenuActions(&effects);
+            const auto known = [](const auto &self, const QMenu *menu) -> bool {
+                for (const auto *a : menu->actions())
+                    if (!a->isSeparator() && (!trayicons::find(trayicons::EFFECTS, a->data().toString()) || (a->menu() && !self(self, a->menu())))) return false;
+                return true;
+            };
+            CHECK(!effects.isEmpty() && known(known, &effects));
+            for (const char *name : {"Gaming X3D", "Intel gaming hybrid", "Competitive", "Low latency desktop", "Intel compile throughput", "CO validation",
+                                     "Quiet battery", "Auto Desktop", "Auto Gaming", "Auto Power saving", "Auto Throughput"})
+                CHECK(trayicons::preset(name).name[0]);
+            CHECK(!trayicons::preset("My own").name[0]);
+            // An entry acts, the card stays on its page and shows what changed. The entries are new ones by then.
+            rightClick();
+            own.card_->activate(own.card_->model_->actions().first());
+            const auto pauseRow = [&own]() -> QAbstractButton * {
+                for (auto *w : own.card_->rows_)
+                    if (auto *row = qobject_cast<QAbstractButton *>(w); row && row->text() == "Pause scenes") return row;
+                return nullptr;
+            };
+            const QPointer<QAbstractButton> row = pauseRow();
+            CHECK(row);
+            const bool paused = e.paused();
+            for (const bool now : {!paused, paused}) {
+                row->click();
+                wait(300);
+                CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && e.paused() == now && row && row == pauseRow());
+                QAction *entry = nullptr;
+                for (auto *a : own.card_->page()->actions()) if (a->text() == "Pause scenes") entry = a;
+                CHECK(entry && entry->isChecked() == now);
+            }
+            // The scene that is active moves with a change from outside.
+            e.apply("A", "manual");
+            idle(e);
+            wait(300);
+            CHECK(own.card_->isVisible() && own.card_->page()->menuAction()->property(TrayMenu::VALUE) == e.active());
+            // It starts at the icon and opens to the right; where the screen ends, it moves left and stays whole.
+            const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+            own.card_->popup({screen.left() + 100, screen.bottom() - 10});
+            CHECK(own.card_->geometry().left() == screen.left() + 100 - TrayPopup::ICON_HALF && own.card_->geometry().bottom() < screen.bottom() - 10);
+            own.card_->popup({screen.right() - 20, screen.bottom() - 10});
+            CHECK(screen.contains(own.card_->geometry()) && own.card_->geometry().right() > screen.right() - 20);
+            // A question on top blocks the card, which would lie over it and take every click: it closes.
+            {
+                QMessageBox question;
+                QTimer::singleShot(100, &question, &QDialog::accept);
+                bool closed = false;
+                QTimer::singleShot(50, &question, [&] { closed = !own.card_->isVisible(); });
+                question.exec();
+                CHECK(closed);
+                wait(450);
+                own.card_->popup({screen.right() - 20, screen.bottom() - 10});
+                CHECK(own.card_->isVisible());
+            }
+            // A window needs the place: its entry closes the card.
+            QAction *show = nullptr;
+            for (auto *a : own.menu_->actions()) if (a->text() == "Show window" || a->text() == "Hide window") show = a;
+            CHECK(show);
+            show->disconnect(&own);
+            own.card_->activate(show);
+            CHECK(!own.card_->isVisible());
+            // A card that never comes up: the desktop has the entries at the next right click.
+            own.giveMenuToDesktop();
+            CHECK(!own.card_ && own.contextMenu() == own.menu_ && !own.menu_->isEmpty());
+            Q_EMIT own.contextMenu()->aboutToShow();
+            CHECK(!own.menu_->isEmpty() && !own.menuOpen());
+        }
     } else if (test == "grid") {  // the scenes as tiles
         for (const char *name : {"C", "D", "E", "F", "G"}) scene(name, R"({"platform_profile":"custom","studio":{"icon":"🎮","color":"#00ff00","effect":"wave"}})");
         ScenesTab tab(&window, new SceneTabState(&e));
@@ -1047,10 +1551,69 @@ int sceneEngineTest(int argc, char **argv) {
         auto *list = tab.list_;
         CHECK(list->count() == 7);
         const auto rect = [&](int i) { return list->visualItemRect(list->item(i)); };
-        int columns = 1;
-        while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
-        CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
-        CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
+        if (theme::experimentalEnabled()) {
+            // The selected scene stands in the middle, larger than its neighbours, which mirror each other.
+            const int middle = list->currentRow(), n = list->count();
+            const QRect centre = rect(middle), before = rect((middle + n - 1) % n), after = rect((middle + 1) % n);
+            CHECK(std::abs(centre.center().x() - list->viewport()->rect().center().x()) <= 2);
+            CHECK(before.width() < centre.width() && std::abs(before.width() - after.width()) <= 1);
+            // Rejected options stand behind one key of Last Apply, with their reasons in full.
+            auto *key = tab.findChild<QPushButton *>("applyExceptions");
+            CHECK(key && key->isHidden());
+            const QString reason = QString(300, 'x') + " <refused>";
+            tab.state_->lastApply_ = "-";
+            tab.state_->stepsHead_ = "<b>C</b> · 10:56 · manual";
+            tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+            tab.syncLastApply();
+            CHECK(!key->isHidden() && key->text().contains("1") && key->toolTip().contains("Optimizations") && !key->toolTip().contains("Fan curve"));
+            const auto popup = [&]() -> QString {
+                key->click();
+                auto *open = QApplication::activePopupWidget();
+                auto *text = open ? open->findChild<QLabel *>("applyDetails") : nullptr;
+                const QString shown = text ? text->text() : QString();
+                if (open) open->close();
+                return shown;
+            };
+            CHECK(popup().contains(reason.toHtmlEscaped()));
+            tab.state_->steps_.clear();
+            tab.state_->rejected_ = "CO search is running";
+            tab.syncLastApply();
+            CHECK(!key->isHidden() && popup().contains("CO search is running"));
+            tab.state_->rejected_.clear();
+            tab.syncLastApply();
+            CHECK(key->isHidden());
+            // Last Apply: the ring on top in the middle, the key to the rejected options at the bottom edge.
+            tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+            tab.syncLastApply();
+            wait(100);
+            const auto *card = key->parentWidget();
+            const QWidget *ring = nullptr;
+            for (const auto *w : card->findChildren<QWidget *>()) if (dynamic_cast<const dials::Ring *>(w)) ring = w;
+            CHECK(ring && std::abs(ring->geometry().center().x() - card->rect().center().x()) <= 1);
+            for (const auto *w : card->findChildren<QLabel *>())
+                if (w->isVisible()) CHECK(w->y() > ring->geometry().bottom() && w->geometry().bottom() < key->y());
+            CHECK(card->contentsRect().bottom() - key->geometry().bottom() <= 2 * theme::GAP_L);
+            // The panels beside it: fields and keys at the same places, rows at the same heights.
+            const auto at = [&](const QWidget *w) { return QRect(w->mapTo(&tab, QPoint(0, 0)), w->size()); };
+            const auto inside = [&](const QWidget *w) {
+                const QWidget *box = w;
+                while (!qobject_cast<const QGroupBox *>(box)) box = box->parentWidget();
+                return at(w).translated(-at(box).topLeft());
+            };
+            const QRect profile = inside(tab.profile_), command = inside(tab.command_), clear = inside(tab.fwClear_);
+            const auto *shortcutClear = tab.shortcut_->parentWidget()->findChildren<QPushButton *>().last();
+            CHECK(profile.left() == command.left() && std::abs(profile.right() - command.right()) <= 1);
+            CHECK(clear.width() == inside(shortcutClear).width() && std::abs(clear.right() - inside(shortcutClear).right()) <= 1);
+            CHECK(std::abs(inside(tab.fwSummary_).right() - inside(tab.shortcut_).right()) <= 1);
+            const int pitch = inside(tab.fwSummary_).center().y() - profile.center().y();
+            CHECK(std::abs(inside(tab.shortcutNote_->parentWidget()).center().y() - inside(tab.shortcut_).center().y() - pitch) <= 2);
+            CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
+        } else {
+            int columns = 1;
+            while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
+            CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
+            CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
+        }
         CHECK(list->item(2)->text() == "C" && list->item(2)->toolTip() == "C\nCustom · RGB");
         // Search finds a scene by what it sets, as before.
         tab.sceneSearch_->setText("rgb");
@@ -1072,6 +1635,13 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(list->item(0)->toolTip().contains("On AC power · Locked") && list->item(0)->text() == "G");
         // Scene options offers the pictures by name and stores the character older versions know.
         withDialog([&] { tab.reloadList("D"); tab.editStudio(); }, [&](QWidget *w) {
+            if (auto *dialog = qobject_cast<SceneOptionsDialog *>(w)) {
+                const auto all = sceneicons::icons();
+                CHECK(dialog->icons_.size() == all.size() && dialog->icons_.at(all.indexOf("🎮"))->isChecked());
+                dialog->icons_.at(all.indexOf("search"))->click();
+                dialog->ok_->click();
+                return;
+            }
             for (auto *box : w->findChildren<QComboBox *>()) {
                 if (box->currentData().toString() != "🎮") continue;
                 CHECK(box->currentText() == "Gamepad" && box->count() == sceneicons::icons().size() + 1 && !box->itemIcon(1).isNull());

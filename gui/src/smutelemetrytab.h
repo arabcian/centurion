@@ -1,6 +1,7 @@
 #pragma once
 namespace onscreen { class PollPause; }
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QStringList>
@@ -26,6 +27,11 @@ public:
     // The raw PM table page. It shares this tab's helper stream, which runs
     // while either page is visible.
     QWidget *rawView() const { return rawView_; }
+
+Q_SIGNALS:
+    /// Experimental: PPT, TDC, EDC and THM of the newest sample, in the form of monitor_stream's limits; empty once
+    /// they are no longer live.
+    void limitsRead(const QJsonArray &limits);
 
 protected:
     void showEvent(QShowEvent *event) override;

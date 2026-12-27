@@ -12,7 +12,7 @@ class QPushButton;
 class QSpinBox;
 class QTableWidget;
 class VfCurveWidget;
-class VerdictStrip;
+namespace verdict { class Strip; }
 
 class UndervoltDialog final : public QDialog {
     Q_OBJECT
@@ -59,7 +59,7 @@ private:
     QPushButton *goals_[3]{};
     QSpinBox *clock_;
     QComboBox *top_;
-    VerdictStrip *strip_;
+    verdict::Strip *strip_;
     QPushButton *next_, *accept_;
     QTableWidget *table_;
     VfCurveWidget *plot_;

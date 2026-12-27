@@ -22,6 +22,8 @@ fn fail(e: String) -> i32 { eprintln!("centurion-boot-guard: {e}"); 2 }
 
 fn arm() -> i32 {
     centurion_helpers::legion_wmi::log_state("boot-state");
+    // Mounts debugfs if nothing did, so the defaults below hold its settings too, and leaves the copy users can read.
+    centurion_helpers::tune::write_debugfs_snapshot();
     // Boot defaults for autotune: before TLP and before any preset service.
     if let Err(e) = centurion_helpers::defaults::capture() { eprintln!("centurion-boot-guard: boot-default snapshot failed: {e}"); }
     // Field stability: close the previous boot (an unclean end is recorded as such; a calibration run

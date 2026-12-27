@@ -659,6 +659,10 @@ pub struct Profile {
     pub amd_igpu: bool,
     pub intel_igpu: bool,
     pub wifi: bool,
+    /// The Wi-Fi/Bluetooth power-management master switch holds power save off: nothing to decide there.
+    pub wireless_pm_locked: bool,
+    /// Wi-Fi adapters present (`bench::wifi_adapter`): a probe of another adapter does not count.
+    pub wifi_adapters: Vec<String>,
     pub kernel: (u32, u32),
     pub mglru_ttl_step_ms: i64,
     pub numa_nodes: usize,
@@ -825,6 +829,8 @@ impl Profile {
             amd_igpu: amd_i,
             intel_igpu: intel_i,
             wifi,
+            wireless_pm_locked: tune::wireless_pm_locked(),
+            wifi_adapters: crate::bench::wifi_adapters(),
             kernel: kernel_release(),
             numa_nodes,
             scx,
@@ -846,7 +852,7 @@ impl Profile {
             current,
             unusable: tune::TUNABLES.iter().filter_map(|t| {
                 if !tune::vendor_ok(t) { return Some((t.key.to_owned(), false)); }
-                (!t.debugfs && tune::files(t).is_empty()).then(|| (t.key.to_owned(), true))
+                tune::missing(t).then(|| (t.key.to_owned(), true))
             }).collect(),
             refused: RefCell::default(),
             host: true,
@@ -880,6 +886,11 @@ impl Profile {
         let Some(m) = self.calibration.as_ref().and_then(|cal| cal.get(key, reference, value, b)) else { return };
         overlay(&mut c.fx, m);
         c.why.push_str(" (effects measured on this machine)");
+    }
+    /// The Wi-Fi probe of an adapter this machine has now (`centurion-calibrate --wifi-probe`).
+    fn wifi_probe(&self) -> Option<&Value> {
+        self.calibration.as_ref()?.wifi.as_ref()
+            .filter(|w| w["lat"].is_number() && w["adapter"].as_str().is_some_and(|a| self.wifi_adapters.iter().any(|x| x == a)))
     }
     /// Whether this machine has the knob (see `unusable`).
     fn usable(&self, key: &str) -> bool { !self.unusable.contains_key(key) }
@@ -988,7 +999,7 @@ pub const LIVE_KEYS: &[&str] = &[
     "vm.zone_reclaim_mode", "vm.vfs_cache_pressure", "vm.max_map_count", tune::MGLRU_MIN_TTL,
     "zswap.enabled", "vm.dirty_bytes", "vm.dirty_background_bytes", "kernel.watchdog",
     "blk.scheduler", "blk.wbt_lat_usec", "blk.read_ahead_kb", "blk.rq_affinity", "blk.nomerges", "blk.iostats",
-    "blk.add_random", "blk.nr_requests", "kernel.nmi_watchdog", "clock.source",
+    "blk.add_random", "blk.nr_requests", "kernel.nmi_watchdog", "clock.source", "kernel.rcu_expedited",
 ];
 
 const MTHP: [(&str, u32); 7] = [("thp.mthp_16k", 16), ("thp.mthp_32k", 32), ("thp.mthp_64k", 64), ("thp.mthp_128k", 128),
@@ -1045,9 +1056,10 @@ fn json_value(v: &str) -> Value { v.parse::<i64>().map(Value::from).unwrap_or_el
 
 const DIRTY_WINDOWS: [f64; 4] = [1.0, 0.25, 0.5, 2.0];
 
-/// Value of a model knob in the calibration's terms, from the settings a plan holds (`eff`). Two model
-/// knobs are no rows of their own: "thp" (mode + mTHP) and "vm.dirty" (the window, in seconds of
-/// writeback, whose limits the two byte rows hold; None for limits no window gives). The one place
+/// Value of a model knob in the calibration's terms, from the settings a plan holds (`eff`). Three model
+/// knobs are no rows of their own: "thp" (mode + mTHP), "vm.dirty" (the window, in seconds of
+/// writeback, whose limits the two byte rows hold; None for limits no window gives) and EPP_DIES_KEY
+/// (one EPP on both CCDs; None while they differ). The one place
 /// that knows it: the joint pass's context, and the plan and the boot state of the prediction.
 fn model_value(key: &str, eff: &dyn Fn(&str) -> Option<String>, rate_bps: u64, ram_bytes: u64) -> Option<String> {
     match key {
@@ -1062,6 +1074,7 @@ fn model_value(key: &str, eff: &dyn Fn(&str) -> Option<String>, rate_bps: u64, r
             let mthp = ["thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"].iter().any(|k| eff(k).is_some_and(|v| v != "never"));
             Some(if mthp { format!("{m}+mthp") } else { m })
         }
+        EPP_DIES_KEY => eff(EPP_DIES[0]).filter(|v| eff(EPP_DIES[1]).as_ref() == Some(v)),
         _ => tune::find(key).and_then(|t| eff(t.key)),
     }
 }
@@ -1071,6 +1084,7 @@ fn group_rows(key: &str) -> &'static [&'static str] {
     match key {
         "vm.dirty" => &["vm.dirty_background_bytes", "vm.dirty_bytes"],
         "thp" => &["thp.enabled", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"],
+        EPP_DIES_KEY => &EPP_DIES,
         _ => &[],
     }
 }
@@ -1172,7 +1186,7 @@ impl<'a> Rules<'a> {
         let cal = self.p.calibration.as_ref();
         let share = self.blend();
         let seen = |v: &str| cal.and_then(|c| c.get(key, &d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-        alts.retain_mut(|c| match anchor_dist(&vstr(&c.value), &d0) {
+        alts.retain_mut(|c| match dose_dist(key, &vstr(&c.value), &d0) {
             // Measured twice or more: one more doubling is allowed.
             Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen(&vstr(&c.value)) >= 2.0) => false,
             Some(d) => { c.dev += 0.1 * d; c.fx = sub(c.fx, fx0); true }
@@ -1184,7 +1198,8 @@ impl<'a> Rules<'a> {
     }
 
     fn choose_raw(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
-        let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key);
+        let measured = self.p.calibration.as_ref().is_some_and(|c| c.key_names().iter().any(|k| k == key)) && self.seen(key)
+            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0));
         let prev = std::mem::replace(&mut self.src, if self.p.learned_risk(key).is_none() { "retired" } else if measured { "measured" }
             else if key == "vm.watermark_scale_factor" && self.p.evidence.reclaim_strength() > 0.0 { "evidence" } else { "estimate" });
         let r = self.choose_pick(key, reference, alts);
@@ -1232,7 +1247,7 @@ impl<'a> Rules<'a> {
                          else { cal.get(key, &reference, v, share)? }))
             }).collect();
             if !pts.iter().any(|(n, _)| *n == r) { pts.push((r, calib::Measured::zero())); }
-            if pts.len() >= 3 && !cal.in_unsafe_set(key) {
+            if pts.len() >= 3 && !cal.in_unsafe_set(key) && !calib::stepped(key) {
                 for (v, m) in calib::curve(&pts) {
                     if vals.iter().any(|x| x.parse::<i64>().ok() == Some(v)) { continue; }
                     let mut c = cand(v, Fx::default(), 0.2, format!("{key} = {v} (dose interpolated between measured values)."));
@@ -1352,6 +1367,9 @@ fn unseen_cost(p: &Profile, key: &str, value: &str) -> f64 {
         _ => 0.0,
     }
 }
+
+/// `anchor_dist` for a knob: None where the numbers are no doses (`calib::stepped`).
+fn dose_dist(key: &str, a: &str, b: &str) -> Option<f64> { if calib::stepped(key) { None } else { anchor_dist(a, b) } }
 
 /// log2 distance of two numeric values; None for text and for 0 against a non-zero value:
 /// 0 switches the feature off (writeback throttling, boosted reclaim, background compaction,
@@ -1588,7 +1606,7 @@ impl<'a> Rules<'a> {
             let mut dev = 0.2;
             if let Some(d0) = &d0 {
                 let seen = cal.and_then(|c| c.get(key, d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-                match anchor_dist(v, d0) {
+                match dose_dist(key, v, d0) {
                     Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen >= 2.0) => continue,
                     Some(d) => dev += 0.1 * d,
                     None => dev += 0.1,
@@ -1666,7 +1684,7 @@ fn joint_pass(r: &mut Rules) {
         let mut values = joint.values(&key);
         if boot.is_some() { values.push(reference.clone()); }
         let zero = boot.as_ref().unwrap_or(&reference);
-        let values = if cal.in_unsafe_set(&key) { values } else { model::with_mids(zero, &values, step) };
+        let values = if cal.in_unsafe_set(&key) || calib::stepped(&key) { values } else { model::with_mids(zero, &values, step) };
         let c = r.level_costs(&key, zero, &values);
         // A rule chose a value that was never measured: nothing to weigh it against, it stays.
         let ruled = r.out.iter().find(|d| d.key == key.as_str()).map(|d| vstr(&d.value));
@@ -2117,15 +2135,42 @@ fn io_rules(r: &mut Rules) {
     r.choose("blk.wbt_lat_usec", leave(), vec![
         cand(0, fx(-0.15, 0.05, 0.0, 0.0, -0.05), 0.3, "No writeback throttling: writes flush at full device speed, but reads queue behind them."),
     ]);
+    if r.is(PowerSave) {
+        r.set("fs.f2fs_cp_interval_s", 120, "F2FS checkpoints every 2 min instead of every minute: fewer background writes, longer NVMe sleep (estimate, not measured). A crash or power cut can then lose up to about 2 min of work no program synced.");
+        r.set("fs.f2fs_wb_interval_ms", 15_000, "F2FS writes cached metadata back every 15 s instead of every 5 s: fewer wake-ups (estimate, not measured).");
+    }
     if matches!(r.g, Gaming | Desktop | Throughput) {
         r.set_live("net.tcp_congestion", "bbr", "BBR models bandwidth/RTT instead of reacting to loss: steadier latency on Wi-Fi and long routes.");
         r.set_live("net.default_qdisc", "fq", "fq pacing, the qdisc BBR was designed for.");
     }
-    if p.wifi && !tune::wireless_pm_locked() {
+    if p.wifi && !p.wireless_pm_locked {
+        // A probe on this adapter replaces the estimated latency; the radio's power stays an estimate.
+        let (off, on, seen) = match p.wifi_probe() {
+            Some(w) => {
+                let half = w["lat"].as_f64().unwrap_or(0.0).clamp(-1.0, 1.0) / 2.0;
+                let ms = |k: &str| format!("{:.0} ms", w[k][1].as_f64().unwrap_or(f64::NAN));
+                (half, -half, format!(" Measured here: 9 of 10 answers of the gateway within {} with power save and {} without (the power figure is an estimate).", ms("on_ms"), ms("off_ms")))
+            }
+            None => (0.12, -0.08, String::new()),
+        };
+        if seen.is_empty() && p.calibration.as_ref().is_some_and(|c| c.wifi.is_some()) {
+            r.notes.push("Wi-Fi power save: the stored probe belongs to another adapter, the estimate stands in (centurion-calibrate --wifi-probe measures this one).".into());
+        }
         r.choose("net.wifi_power_save", leave(), vec![
-            cand("0", fx(0.12, 0.0, -0.10, 0.0, 0.0), 0.2, "Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more."),
-            cand("1", fx(-0.08, 0.0, 0.08, 0.0, 0.0), 0.2, "802.11 power save: radio dozes between beacons; ping jitter under light traffic."),
+            cand("0", fx(off, 0.0, -0.10, 0.0, 0.0), 0.2, format!("Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more.{seen}")),
+            cand("1", fx(on, 0.0, 0.08, 0.0, 0.0), 0.2, format!("802.11 power save: radio dozes between beacons; ping jitter under light traffic.{seen}")),
         ]);
+        match r.g {
+            Gaming => {
+                r.set("net.mt76_runtime_pm", "0", "The Wi-Fi adapter stays awake: no wake-up delay on the first packet after a quiet moment (estimate, not measured).");
+                r.set("net.mt76_deep_sleep", "0", "No firmware deep sleep: no wake-up delay on the first packet after a quiet moment (estimate, not measured).");
+            }
+            PowerSave => {
+                r.set("net.mt76_runtime_pm", "1", "The Wi-Fi adapter may sleep between bursts of traffic (estimate, not measured).");
+                r.set("net.mt76_deep_sleep", "1", "The Wi-Fi adapter may use firmware deep sleep between bursts of traffic (estimate, not measured).");
+            }
+            Desktop | Throughput => {}
+        }
     }
 }
 
@@ -2170,7 +2215,7 @@ fn device_rules(r: &mut Rules) {
         let on = hda.as_deref() != Some("0");
         r.set_live("snd.hda_power_save_controller", if on { "1" } else { "0" }, "Controller follows the codec's power saving.");
     }
-    if p.nvme {
+    if p.nvme && !r.measured_rule("pm.nvme_latency_us") {
         r.choose("pm.nvme_latency_us", leave(), vec![
             cand(0, fx(0.03, 0.0, -0.25, 0.0, 0.0), 0.3, "APST off: an idle NVMe never needs to wake from a deep state; ~0.5-1 W more at idle."),
             cand(100_000, fx(-0.02, 0.0, 0.15, 0.0, -0.03), 0.3, "Every APST state allowed: deepest NVMe idle; wake cost mostly hidden by the page cache."),
@@ -2271,6 +2316,30 @@ fn repair_live(r: &mut Rules) {
 
 // ── CPU and scheduler (structural rules) ─────────────────────────────────────
 
+/// The measured EPP (EPP_DIES_KEY) that beats the rule's value for this goal, with the reason. None without a
+/// measurement of the rule's own value: there is nothing to compare with then, and the rule stands.
+fn epp_dose(r: &mut Rules, rule: &str) -> Option<(String, String)> {
+    let p = r.p;
+    let cal = p.calibration.as_ref()?;
+    if !r.seen(EPP_DIES_KEY) || EPP_DIES.iter().any(|k| p.learned_risk(k).is_none()) { return None; }
+    let (stored_ref, mut vals) = cal.values(EPP_DIES_KEY, "")?;
+    if !vals.contains(&stored_ref) { vals.push(stored_ref.clone()); }
+    let blend = r.blend();
+    if rule != stored_ref && cal.get(EPP_DIES_KEY, &stored_ref, rule, blend).is_none() { return None; }
+    let measured = |v: &str, dev: f64| {
+        let mut c = cand(v, Fx::default(), dev, format!("EPP {v} on both CCDs."));
+        if v != stored_ref { p.apply_measured(blend, EPP_DIES_KEY, &stored_ref, v, &mut c); }
+        c
+    };
+    let reference = measured(rule, 0.0);
+    let alts: Vec<Cand> = vals.iter()
+        .filter(|v| *v != rule && (**v == stored_ref || cal.get(EPP_DIES_KEY, &stored_ref, v, blend).is_some()))
+        .filter(|v| !p.measured_unsafe(EPP_DIES_KEY, v) && EPP_DIES.iter().all(|k| p.refusal(k, v).is_none()))
+        .map(|v| measured(v, 0.2)).collect();
+    let c = &alts[r.pick(EPP_DIES_KEY, &reference, &alts)?];
+    Some((vstr(&c.value), format!("{} It beats the rule's {rule}. {}", c.why, c.fx.explain(&r.w, c.dev))))
+}
+
 fn cpu_rules(r: &mut Rules) {
     use Goal::*;
     let p = r.p;
@@ -2311,6 +2380,7 @@ fn cpu_rules(r: &mut Rules) {
     };
     if p.epp && !desktop_dyn {
         if p.multi_ccd() {
+            let dose = epp_dose(r, epp);
             for ccd in 0..p.ccds.len().min(2) {
                 let (gk, ek) = if ccd == 0 { ("cpu.governor_ccd0", "cpu.epp_ccd0") } else { ("cpu.governor_ccd1", "cpu.epp_ccd1") };
                 r.set(gk, "powersave", "Governor 'powersave' hands the decision to EPP (performance would pin EPP to 0 and make the EPP row moot).");
@@ -2319,7 +2389,15 @@ fn cpu_rules(r: &mut Rules) {
                 } else if r.is(Gaming) && p.x3d() && Some(ccd) == p.cache_ccd {
                     ("performance", format!("CCD{ccd} carries the 3D V-Cache and hosts the game (see launch affinity): most aggressive boost."))
                 } else { (epp, why.clone()) };
-                r.set(ek, v, w);
+                // The frequency die's EPP during a game is a role, not a dose: only the rule's own value gives way.
+                match dose.as_ref().filter(|_| v == epp) {
+                    Some((v, w)) => {
+                        let prev = std::mem::replace(&mut r.src, "measured");
+                        r.set(ek, v.clone(), w.clone());
+                        r.src = prev;
+                    }
+                    None => r.set(ek, v, w),
+                }
             }
         } else {
             r.set("cpu.governor", "powersave", "Governor 'powersave' hands the decision to EPP.");
@@ -2418,7 +2496,9 @@ fn cpu_rules(r: &mut Rules) {
     // lowest_nonlinear exists on amd-pstate only (intel_pstate offers cpuinfo_min alone; HWP stays out of
     // the inefficient range by itself): on Intel the non-power goals leave the floor as it is instead of
     // emitting a value the row refuses (it ended up in the report's "not offered" list).
-    if r.is(PowerSave) {
+    // Which floor saves power differs between machines: a measurement on this one decides where it sees an effect.
+    if r.measured_rule("cpu.min_freq") {
+    } else if r.is(PowerSave) {
         r.set("cpu.min_freq", "cpuinfo_min", "Hardware minimum floor: lowest absolute power for trickle loads.");
     } else if p.amd() {
         r.set("cpu.min_freq", "lowest_nonlinear", "Efficient floor: frequencies below lowest_nonlinear cost wake-up latency for almost no saving.");
@@ -2503,13 +2583,17 @@ fn sched_rules(r: &mut Rules) {
     if p.cur("kernel.sched_schedstats") == Some("1") && r.g != Desktop {
         r.set("kernel.sched_schedstats", "0", "Schedstats were left on by some tool: per-switch accounting cost removed.");
     }
-    // Scheduler feature bits (debugfs). NEXT_BUDDY: the kernel's stated rationale is that
-    // waker and wakee share cache-hot data, so the wakee runs next (game main <-> render /
-    // audio thread hand-offs); it became the default in the scheduler tree in Nov 2025, so
-    // on newer kernels this only pins the value. RUN_TO_PARITY (default on) is kept for
-    // goals that value fewer preemptions.
+    if p.cur("kernel.rcu_expedited") == Some("1") {
+        if p.boot_param("rcupdate.rcu_expedited").is_some() {
+            r.notes.push("RCU expedited grace periods are on because of rcupdate.rcu_expedited on the kernel command line; left as you set them.".into());
+        } else {
+            r.set("kernel.rcu_expedited", "0", "Expedited RCU was left on by some tool: every grace period interrupted all busy CPUs (kernel default restored).");
+        }
+    }
+    // Scheduler feature bits (debugfs). RUN_TO_PARITY (default on) is kept for goals that value fewer
+    // preemptions. NEXT_BUDDY has no rule: releases ship with it off, only a measurement may turn it on.
     match r.g {
-        Gaming | Desktop => r.set("sched.feat_next_buddy", "1", "Producer/consumer thread hand-offs (game <-> render/audio, compositor <-> client) run back-to-back on warm caches; the kernel commit enabling it gives exactly this reason. Not measured on X3D by this tool."),
+        Gaming | Desktop => {}
         Throughput | PowerSave => r.set("sched.feat_run_to_parity", "1", "A running task is not preempted by wakeups before its slice or lag point: fewer context switches, more work per slice (kernel default, pinned in case a tool turned it off)."),
     }
     r.set("sched.itmt", "1", "Preferred cores first: light loads run on the best-binned cores.");
@@ -2528,8 +2612,10 @@ fn sched_rules(r: &mut Rules) {
     if r.is(Throughput) {
         r.set("sched.migration_cost_ns", 5_000_000, "Tasks count as cache-hot for 5 ms (TuneD throughput value): fewer cache-destroying migrations.");
     }
-    if p.cur("wq.affinity_scope").is_some_and(|v| v != "cache") {
-        r.set("wq.affinity_scope", "cache", "Unbound kernel work stays inside the L3 domain that queued it (kernel default).");
+    // The kernel default is cache_shard since 7.1, cache before.
+    let scope = if p.kernel_at_least(7, 1) || p.cur("wq.affinity_scope") == Some("cache_shard") { "cache_shard" } else { "cache" };
+    if p.cur("wq.affinity_scope").is_some_and(|v| v != scope) {
+        r.set("wq.affinity_scope", scope, "Unbound kernel work stays inside the L3 domain that queued it (kernel default).");
     }
     // Steering: keep IRQs and unbound kernel work off the game's cores.
     if r.is(Gaming) {
@@ -2578,6 +2664,11 @@ fn sched_rules(r: &mut Rules) {
 
 /// Calibration pseudo-knob for the launch block's `slice_us` (see sched_rules / assemble).
 pub const SLICE_KEY: &str = "launch.slice_us";
+
+/// Calibration pseudo-knob: one EPP value written to both CCDs (the CCD rows are roles and are not measured).
+pub const EPP_DIES_KEY: &str = "cpu.epp_dies";
+/// The rows it stands for.
+pub const EPP_DIES: [&str; 2] = ["cpu.epp_ccd0", "cpu.epp_ccd1"];
 
 const SLACK_WHY: &str = "Timer slack 1 ns for the game's process tree: the kernel may deliver a normal thread's sleep or wait time-out up to 50 µs late (the default slack, used to batch wake-ups); frame limiters, audio and Wine's waits then wake when they asked to.";
 
@@ -3140,6 +3231,95 @@ fn predict(goal: Goal, p: &Profile, w: Weights, d: &[Decision]) -> Value {
 
 fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
 
+/// What a set of values is expected to do on this machine, from the calibration alone. `values`: row key -> value,
+/// everything else stays as it is now. Nothing is decided and nothing is stored. All numbers are model units
+/// (positive is better) as [mean, sd], per objective:
+///   change   the asked set against the live values
+///   now      the live values against the boot values
+///   then     the live values with the asked set in place, against the boot values
+///   per_key  one key's own part of the change, the rest of the set in place
+///   table    (only with `table`) every measured value of every key alone, against its boot value
+/// `unknown` lists the asked keys no objective's model can place.
+pub fn forecast(goal: Goal, p: &Profile, values: &Map<String, Value>, table: bool) -> Value {
+    let Some(cal) = p.calibration.as_ref() else { return json!({"ok": true, "calibrated": false}) };
+    let w = effective_weights(goal, &p.evidence).0;
+    let b = calib::Blend { load: w.load, io: w.storage };
+    let bytes = p.ram_kb * 1024;
+    let names: Vec<String> = cal.key_names().into_iter().filter(|k| p.usable(k)).collect();
+    let place = |k: &str, eff: &dyn Fn(&str) -> Option<String>| if group_rows(k).is_empty() { eff(k) } else { model_value(k, eff, p.io.bps, bytes) };
+    let cfg = |eff: &dyn Fn(&str) -> Option<String>| -> model::Cfg {
+        names.iter().filter_map(|k| place(k, eff).filter(|v| cal.model_ref(k).is_some_and(|r| r != *v)).map(|v| (k.clone(), v))).collect()
+    };
+    let boot = |k: &str| p.boot_default(k).map(str::to_owned);
+    let live = |k: &str| p.cur(k).map(str::to_owned).or_else(|| boot(k));
+    let want = |k: &str| values.get(k).map(vstr).or_else(|| live(k));
+    let changed: Vec<&String> = values.keys().filter(|k| want(k) != live(k)).collect();
+    let owner = |k: &str| names.iter().find(|m| *m == k || group_rows(m).contains(&k)).cloned();
+    let (now, then, stock) = (cfg(&live), cfg(&want), cfg(&boot));
+    let (mut change, mut total, mut after) = (Map::new(), Map::new(), Map::new());
+    let mut per: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut all: BTreeMap<String, BTreeMap<String, Map<String, Value>>> = BTreeMap::new();
+    let mut placed: std::collections::BTreeSet<String> = Default::default();
+    let pair = |(m, v): (f64, f64)| json!([round3(m), round3(v.max(0.0).sqrt())]);
+    for (i, n) in ["latency", "throughput", "power", "memory"].iter().enumerate() {
+        let mut u = [0.0; 4];
+        u[i] = 1.0;
+        let Some(j) = cal.joint(u, b) else { continue };
+        let known = j.keys();
+        let keep = |c: &model::Cfg| -> model::Cfg { c.iter().filter(|(k, v)| j.holds(k, v)).cloned().collect() };
+        let (then, now, stock) = (keep(&then), keep(&now), keep(&stock));
+        change.insert((*n).into(), pair(j.eval_diff(&then, &now)));
+        total.insert((*n).into(), pair(j.eval_diff(&now, &stock)));
+        after.insert((*n).into(), pair(j.eval_diff(&then, &stock)));
+        for k in &changed {
+            let Some(m) = owner(k).filter(|m| known.contains(m)) else { continue };
+            let Some(v) = place(&m, &want) else { continue };
+            if !j.holds(&m, &v) { continue; }
+            placed.insert(m.clone());
+            let without: model::Cfg = then.iter().filter(|(x, _)| *x != m).cloned().chain(now.iter().filter(|(x, _)| *x == m).cloned()).collect();
+            per.entry(m).or_default().insert((*n).into(), pair(j.eval_diff(&then, &without)));
+        }
+        if !table { continue; }
+        for k in known.iter().filter(|k| names.contains(k)) {
+            let base: model::Cfg = stock.iter().filter(|(x, _)| x == k).cloned().collect();
+            for v in j.values(k).into_iter().filter(|v| j.holds(k, v)) {
+                all.entry(k.clone()).or_default().entry(v.clone()).or_default().insert((*n).into(), pair(j.eval_diff(&[(k.clone(), v)], &base)));
+            }
+        }
+    }
+    let unknown: Vec<&&String> = changed.iter().filter(|k| owner(k).map_or(true, |m| !placed.contains(&m))).collect();
+    let mut out = json!({"ok": true, "calibrated": true, "changed": changed.len(), "change": change, "now": total, "then": after, "per_key": per, "unknown": unknown});
+    // A model row that stands for several settings, so a reader of the reply needs no list of its own.
+    let groups: Map<String, Value> = names.iter().filter(|m| !group_rows(m).is_empty()).map(|m| (m.clone(), json!(group_rows(m)))).collect();
+    if !groups.is_empty() { out["groups"] = json!(groups); }
+    if table {
+        out["table"] = json!(all);
+        out["kernel"] = json!(cal.kernel);
+        out["rows"] = json!(cal.rows.len());
+    }
+    out
+}
+
+/// The `forecast` op: `forecast` on this machine as it is now. Shares autotune's fit store, so only the first call
+/// after a calibration fits anything.
+pub fn forecast_req(req: &Value) -> Value {
+    let Some(goal) = req["goal"].as_str().and_then(Goal::parse) else {
+        return json!({"ok": false, "error": "goal must be one of powersave, gaming, throughput, desktop"});
+    };
+    let values: Map<String, Value> = match &req["values"] {
+        Value::Null => Map::new(),
+        Value::Object(m) if m.len() <= tune::TUNABLES.len() => m.iter().filter(|(k, _)| tune::find(k).is_some()).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        _ => return json!({"ok": false, "error": "values must be an object of known settings"}),
+    };
+    let mut p = Profile::gather();
+    if p.calibration.as_ref().map_or(true, |c| c.rows.is_empty()) { return json!({"ok": true, "calibrated": false}); }
+    p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
+    if let Some(c) = p.calibration.as_mut() { c.merge_hyp_cache(); c.use_fit_store(); }
+    let _ = prefit(goal, &p);
+    if let Some(c) = p.calibration.as_ref() { c.save_hyp_cache(); c.save_fit_store(); }
+    forecast(goal, &p, &values, req["table"] == true)
+}
+
 /// Puts the goal's measurement frame (power source) on the signature and fits every phase model
 /// once (one phase after another), so parallel decisions share the fits instead of each refitting.
 /// Every phase is fitted here, in Fast mode too: the decision reads all of them, and only fits made
@@ -3345,6 +3525,10 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
         run_why = Some(format!("{} {sw}", run_why.unwrap_or_default()));
     }
     if let Some(rw) = run_why { why.insert("run".into(), Value::String(rw)); }
+    let by_hand = if p.host {
+        hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
+                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v))
+    } else { Vec::new() };
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
     json!({
         "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
@@ -3357,7 +3541,38 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
                                 // decision starts from (it adds its own credit).
                                 "weights": used.to_json(), "weights_adapted": w.to_json(), "storage_write": p.io.to_json()}},
         "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
+        "advice": by_hand,
     })
+}
+
+/// At most this many rows are proposed for trying by hand.
+const HAND_ADVICE_MAX: usize = 12;
+/// What a proposal has to promise under the weights: one small step on a weight of 1.
+const HAND_ADVICE_MIN: f64 = 0.03;
+
+/// A row's live value and the one the machine booted with, where known.
+type LiveAndBoot = (Option<String>, Option<String>);
+
+/// The hand-set rows (effects.rs) whose estimated effects fit `w`: the best move of each, best first. `state` gives a
+/// row's live value and what the machine booted with. A row the user already changed is left alone, and nothing here
+/// ever enters the preset. The rows of the System tools pages are not autotune's to propose.
+fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn(&tune::Tunable, &str) -> bool) -> Vec<Value> {
+    let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
+    let covered = |key: &str| tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&key)
+        && when.is_some_and(|value| state(global).0.as_deref() == Some(value)));
+    let mut found: Vec<(f64, &'static crate::effects::Effect, &'static crate::effects::Move)> = Vec::new();
+    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && tune::home(e.key).is_empty()) {
+        let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
+        let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
+        let (Some(live), boot) = state(e.key) else { continue };
+        let untouched = match e.stock { Some(stock) => live == stock, None => boot.as_ref() == Some(&live) };
+        if !untouched || live == best.1.to || covered(e.key) || !usable(t, best.1.to) { continue; }
+        found.push((best.0, e, best.1));
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(HAND_ADVICE_MAX);
+    found.iter().map(|(u, e, m)| json!({"key": e.key, "to": m.to, "dir": m.dir.key(), "u": round3(*u), "effects": m.effects_json()})).collect()
 }
 
 /// tune::validate for Int/Bool rows; Choice rows are checked against the live
@@ -3386,6 +3601,47 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every row present, at the kernel's default (or, where that depends on the machine, at its boot value).
+    fn untouched(key: &str) -> LiveAndBoot {
+        let v = crate::effects::of(key).and_then(|e| e.stock).unwrap_or("as booted").to_owned();
+        (Some(v.clone()), Some(v))
+    }
+
+    #[test]
+    fn hand_advice_follows_the_weights() {
+        let list = |g: Goal| hand_advice(&Weights::for_goal(g), &untouched, &|_, _| true);
+        let first = |g: Goal| format!("{}={}", list(g)[0]["key"].as_str().unwrap(), list(g)[0]["to"].as_str().unwrap());
+        assert_eq!(first(Goal::Gaming), "net.tcp_rto_max_ms=10000");
+        assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
+        assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
+        assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
+        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 12, 9, 3]);
+        for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
+        for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
+    }
+
+    #[test]
+    fn hand_advice_leaves_the_users_choices_and_covered_rows_alone() {
+        let keys = |state: &dyn Fn(&str) -> LiveAndBoot| hand_advice(&Weights::for_goal(Goal::Gaming), state, &|_, _| true)
+            .iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert!(keys(&untouched).contains(&"net.tcp_rto_max_ms".to_owned()));
+        let changed = |k: &str| if k == "net.tcp_rto_max_ms" { (Some("30000".into()), Some("30000".into())) } else { untouched(k) };
+        assert!(!keys(&changed).contains(&"net.tcp_rto_max_ms".to_owned()));
+        let absent = |k: &str| if k == "net.tcp_rto_max_ms" { (None, None) } else { untouched(k) };
+        assert!(!keys(&absent).contains(&"net.tcp_rto_max_ms".to_owned()));
+        assert!(hand_advice(&Weights::for_goal(Goal::Gaming), &untouched, &|_, _| false).is_empty());
+    }
+
+    #[test]
+    fn autotune_never_sets_a_hand_set_row() {
+        for goal in Goal::ALL {
+            let out = autotune_with(goal, &legion());
+            assert!(out["advice"].as_array().unwrap().is_empty(), "another machine's rows are unknown here");
+            for k in out["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
+            for d in out["decisions"].as_array().unwrap() { assert!(!crate::effects::hand_only(d["key"].as_str().unwrap())); }
+        }
+    }
 
     #[test]
     fn active_or_unknown_sched_ext_drops_fair_class_tuning() {
@@ -3423,7 +3679,7 @@ mod tests {
             cstates: vec![CState { name: "POLL".into(), latency_us: 0 }, CState { name: "C1".into(), latency_us: 1 },
                           CState { name: "C2".into(), latency_us: 18 }, CState { name: "C3".into(), latency_us: 350 }],
             ram_kb: 32_166_484, swap: SwapKind::Zram, nvme: true, rotational: false, sata_hosts: false,
-            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true,
+            battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true, wireless_pm_locked: false, wifi_adapters: vec!["mt7925e 14c3:7925".into()],
             kernel: (7, 2), mglru_ttl_step_ms: 1, numa_nodes: 1, scx: vec!["lavd".into()], project_c: false, dynamic_epp: true, uncore: None,
             clocksources: vec!["tsc".into(), "hpet".into(), "acpi_pm".into()],
             evidence: Evidence::default(),
@@ -3800,6 +4056,100 @@ mod tests {
         assert_eq!(calib::phases_for(SLICE_KEY, "Scheduler").len(), 2);
         assert_eq!(calib::override_values(SLICE_KEY, "0", 0).unwrap(), vec!["1000", "2000", "3000"]);
     }
+    #[test]
+    fn measured_epp_replaces_the_rule_only_with_a_clear_gain() {
+        let epp = |p: &Profile, g: Goal| {
+            let d = decide(g, p);
+            EPP_DIES.map(|k| d.iter().find(|x| x.key == k).map(|x| (vstr(&x.value), x.source)))
+        };
+        let with = |gain: f64| {
+            let mut p = legion();
+            let mut cal = calib::Calibration::default();
+            sig(&mut cal, EPP_DIES_KEY, "balance_performance", "performance", false, meas(0.0, 0.0, None), 6);
+            sig(&mut cal, EPP_DIES_KEY, "balance_performance", "64", false, meas(gain, gain, None), 6);
+            p.calibration = Some(cal);
+            p
+        };
+        let rule = |v: &str| Some((v.to_owned(), "structural"));
+        assert_eq!(epp(&legion(), Goal::Gaming), [rule("performance"), rule("balance_power")]);
+        assert_eq!(epp(&with(0.3), Goal::Gaming), [Some(("64".into(), "measured")), rule("balance_power")]);
+        assert_eq!(epp(&with(0.01), Goal::Gaming), [rule("performance"), rule("balance_power")]);
+        // Without a die role the dose holds for both; a rule's value that was never measured stands.
+        assert_eq!(epp(&with(0.3), Goal::Throughput), [Some(("64".into(), "measured")), Some(("64".into(), "measured"))]);
+        assert_eq!(epp(&with(0.3), Goal::PowerSave), [rule("power"), rule("power")]);
+    }
+
+    #[test]
+    fn one_epp_for_both_dies_is_a_model_value() {
+        let at = |a: &'static str, b: &'static str| model_value(EPP_DIES_KEY, &move |k| Some(if k == EPP_DIES[0] { a } else { b }.to_owned()), 0, 0);
+        assert_eq!(at("64", "64").as_deref(), Some("64"));
+        assert_eq!(at("performance", "balance_power"), None);
+        assert_eq!(model_value(EPP_DIES_KEY, &|_| None, 0, 0), None);
+        assert_eq!(group_rows(EPP_DIES_KEY), EPP_DIES);
+    }
+
+    #[test]
+    fn workqueue_scope_goes_back_to_the_kernels_own_default() {
+        let scope = |kernel, live: &str| {
+            let mut p = legion();
+            p.kernel = kernel;
+            p.current.insert("wq.affinity_scope".into(), live.into());
+            Goal::ALL.map(|g| get(&decide(g, &p), "wq.affinity_scope").map(vstr))
+        };
+        let all = |v: Option<&str>| [(); Goal::ALL.len()].map(|_| v.map(str::to_owned));
+        assert_eq!(scope((7, 1), "cache_shard"), all(None));
+        assert_eq!(scope((7, 1), "system"), all(Some("cache_shard")));
+        assert_eq!(scope((7, 0), "system"), all(Some("cache")));
+        assert_eq!(scope((7, 0), "cache"), all(None));
+    }
+
+    #[test]
+    fn next_buddy_needs_a_measurement() {
+        for g in Goal::ALL { assert!(get(&decide(g, &legion()), "sched.feat_next_buddy").is_none(), "{g:?}"); }
+    }
+
+    #[test]
+    fn wifi_adapter_sleep_follows_the_goal() {
+        let sleep = |p: &Profile, g: Goal| ["net.mt76_runtime_pm", "net.mt76_deep_sleep"].map(|k| get(&decide(g, p), k).map(vstr));
+        let p = legion();
+        assert_eq!(sleep(&p, Goal::Gaming), [Some("0".to_owned()), Some("0".to_owned())]);
+        assert_eq!(sleep(&p, Goal::PowerSave), [Some("1".to_owned()), Some("1".to_owned())]);
+        assert_eq!(sleep(&p, Goal::Desktop), [None, None]);
+        assert_eq!(sleep(&p, Goal::Throughput), [None, None]);
+        let mut wired = legion();
+        wired.wifi = false;
+        for g in Goal::ALL { assert_eq!(sleep(&wired, g), [None, None], "{g:?}"); }
+        let mut locked = legion();
+        locked.wireless_pm_locked = true;
+        for g in Goal::ALL {
+            assert_eq!(sleep(&locked, g), [None, None], "{g:?}");
+            assert!(get(&decide(g, &locked), "net.wifi_power_save").is_none(), "{g:?}");
+        }
+    }
+
+    #[test]
+    fn f2fs_writes_less_often_only_to_save_power() {
+        for g in Goal::ALL {
+            let d = decide(g, &legion());
+            let want = (g == Goal::PowerSave).then(|| (json!(120), json!(15_000)));
+            assert_eq!(get(&d, "fs.f2fs_cp_interval_s").cloned().zip(get(&d, "fs.f2fs_wb_interval_ms").cloned()), want, "{g:?}");
+        }
+    }
+
+    #[test]
+    fn expedited_rcu_is_repaired_unless_the_command_line_asks_for_it() {
+        for g in Goal::ALL {
+            let mut p = legion();
+            assert!(get(&decide(g, &p), "kernel.rcu_expedited").is_none(), "{g:?}");
+            p.current.insert("kernel.rcu_expedited".into(), "1".into());
+            assert_eq!(get(&decide(g, &p), "kernel.rcu_expedited"), Some(&json!("0")), "{g:?}");
+            p.cmdline.push_str(" rcupdate.rcu_expedited=1");
+            let (d, _, notes) = decide_weighted(g, &p, Weights::for_goal(g));
+            assert!(get(&d, "kernel.rcu_expedited").is_none(), "{g:?}");
+            assert!(notes.iter().any(|n| n.contains("rcupdate.rcu_expedited")), "{g:?}: {notes:?}");
+        }
+    }
+
     #[test]
     fn calibration_replaces_estimates() {
         let mut p = legion();
@@ -4377,13 +4727,13 @@ mod tests {
         }
     }
 
-    /// Signature with two knobs a rule decides: split-lock mitigation (structural) and EPP boost.
+    /// Signature with two knobs a rule decides: timer migration (structural) and EPP boost.
     /// `harm`: latency effect of the rule's value of each on the synthetic machine.
-    fn ruled_signature(harm_split: f64, harm_boost: f64) -> Profile {
-        let kv = [("kernel.split_lock_mitigate", "1"), ("cpu.epp_boost", "0")];
+    fn ruled_signature(harm_timer: f64, harm_boost: f64) -> Profile {
+        let kv = [("kernel.timer_migration", "0"), ("cpu.epp_boost", "0")];
         let mut p = with_defaults(legion(), &kv);
         for (k, v) in kv { p.current.insert(k.into(), v.into()); }
-        let facs = vec![model::Factor { key: "kernel.split_lock_mitigate".into(), reference: "1".into(), values: vec!["0".into()] },
+        let facs = vec![model::Factor { key: "kernel.timer_migration".into(), reference: "0".into(), values: vec!["1".into()] },
                         model::Factor { key: "cpu.epp_boost".into(), reference: "0".into(), values: vec!["1".into()] }];
         let mut rng = model::Rng::new(5);
         let mut design = model::initial_design(&facs, 60, &mut rng);
@@ -4391,7 +4741,7 @@ mod tests {
         let n = design.len();
         let rows: Vec<calib::Row> = design.iter().enumerate().map(|(i, c)| {
             let has = |k: &str| c.iter().any(|(a, _)| a == k);
-            let y = if has("kernel.split_lock_mitigate") { harm_split } else { 0.0 } + if has("cpu.epp_boost") { harm_boost } else { 0.0 };
+            let y = if has("kernel.timer_migration") { harm_timer } else { 0.0 } + if has("cpu.epp_boost") { harm_boost } else { 0.0 };
             calib::Row { phase: calib::Phase::Load, sess: 1, pos: i as f64 / n as f64, t: 0, kernel: String::new(), cfg: c.clone(),
                          y: [y + ((rng.unit() + rng.unit()) - 1.0) * 0.04, f64::NAN, f64::NAN, f64::NAN], w: 1.0, bv: calib::BENCH_VERSION, ..Default::default() }
         }).collect();
@@ -4408,14 +4758,14 @@ mod tests {
         // effect" sent every calibrated knob back to its boot default.
         let p = ruled_signature(0.0, 0.0);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)), "{notes:?}");
+        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("rule-based choice(s) kept")), "{notes:?}");
         let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")), "desktop keeps the rule's EPP boost when nothing speaks against it");
         // Measured clearly worse than the reference on this machine: the rule's choice goes.
         let p = ruled_signature(-0.15, -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_ne!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)), "{d:?}");
+        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{d:?}");
         // EPP boost is a rule like any other: every goal follows credible harm.
         for g in [Goal::Gaming, Goal::Throughput, Goal::Desktop] {
             let (d, _, _) = decide_weighted(g, &p, Weights::for_goal(g));
@@ -4424,6 +4774,103 @@ mod tests {
         // Blind benchmarks leave the rule's EPP boost on for gaming too.
         let (d, _, _) = decide_weighted(Goal::Gaming, &ruled_signature(0.0, 0.0), Weights::for_goal(Goal::Gaming));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")));
+    }
+
+    /// Keys that left the calibration keep their rule: what an older signature measured of them (here a clear
+    /// harm of the rule's value) decides nothing any more.
+    #[test]
+    fn an_old_signature_of_an_excluded_key_does_not_overturn_its_rule() {
+        let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0"), ("vm.overcommit_memory", "0", "2"), ("vm.page_lock_unfairness", "5", "3")], 0.15);
+        let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert_eq!(get(&d, "vm.overcommit_memory"), None, "a measured gain of strict overcommit is never applied");
+        assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "the signature itself is read");
+        let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
+        let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+    }
+
+    /// A device signature: per value of the NVMe sleep limit its effect on the first read and on the machine's power.
+    fn nvme_signature(effects: &[(&str, f64, f64)]) -> Profile {
+        let key = "pm.nvme_latency_us";
+        let mut p = with_defaults(legion(), &[(key, "100000")]);
+        p.current.insert(key.into(), "100000".into());
+        let mut rng = model::Rng::new(3);
+        let mut noise = || ((rng.unit() + rng.unit()) - 1.0) * 0.02;
+        let rows: Vec<calib::Row> = (0..60).map(|i| {
+            let e = effects.get(i % (effects.len() + 1));
+            calib::Row { phase: calib::Phase::Dev, sess: 1, pos: i as f64 / 60.0, cfg: e.map(|e| vec![(key.to_owned(), e.0.to_owned())]).unwrap_or_default(),
+                         y: [e.map_or(0.0, |e| e.1) + noise(), f64::NAN, e.map_or(0.0, |e| e.2) + noise(), f64::NAN],
+                         w: 1.0, bv: calib::BENCH_VERSION, src: calib::PowerSrc::Battery, ..Default::default() }
+        }).collect();
+        let mut cal = calib::Calibration::default();
+        cal.put_session(calib::Phase::Dev, 1, rows);
+        cal.refs.insert(key.into(), "100000".into());
+        p.calibration = Some(cal);
+        p
+    }
+
+    #[test]
+    fn nvme_sleep_is_chosen_by_wake_up_and_power_together() {
+        let limit = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "pm.nvme_latency_us").cloned();
+        // A slow wake-up from the deepest state, which the middle limit avoids at almost no cost in power.
+        let p = nvme_signature(&[("0", 0.40, -0.25), ("10000", 0.38, -0.01)]);
+        assert_eq!(limit(&p, Goal::Gaming), Some(json!(10_000)), "a measured limit, not a value in between");
+        // Hardly any wake-up cost: the watts decide, also for gaming, and the drive keeps its deepest state.
+        let p = nvme_signature(&[("0", 0.02, -0.25), ("10000", 0.01, -0.15)]);
+        for g in [Goal::Gaming, Goal::PowerSave] { assert!(limit(&p, g).is_none_or(|v| v == json!(100_000)), "{g:?}"); }
+        // The same slow drive on battery life: the watts outweigh it.
+        let p = nvme_signature(&[("0", 0.40, -0.25), ("10000", 0.38, -0.20)]);
+        assert!(limit(&p, Goal::PowerSave).is_none_or(|v| v == json!(100_000)));
+    }
+
+    #[test]
+    fn a_wifi_probe_replaces_the_estimated_latency_of_power_save() {
+        let decide_with = |wifi: Value, g: Goal| {
+            let mut p = with_defaults(legion(), &[("net.wifi_power_save", "1")]);
+            let mut cal = calib::Calibration::default();
+            cal.wifi = Some(wifi);
+            p.calibration = Some(cal);
+            decide_weighted(g, &p, Weights::for_goal(g))
+        };
+        let probe = |lat: f64, adapter: &str| json!({"adapter": adapter, "lat": lat, "on_ms": [90.0, 250.0], "off_ms": [2.0, 5.0]});
+        let here = "mt7925e 14c3:7925";
+        let (d, scores, _) = decide_with(probe(0.9, here), Goal::Gaming);
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("0"), "measured"));
+        assert!(row.why.contains("250"), "the figure behind the choice: {}", row.why);
+        let off = scores["net.wifi_power_save"].as_array().unwrap().iter().find(|c| c["value"] == "0").unwrap();
+        assert_eq!(off["fx"]["latency"], json!(0.9));
+        assert!(off["fx"]["power"].as_f64().unwrap() < 0.0, "the radio's power stays an estimate");
+        // No measurable delay on this machine: nothing speaks for a radio that never sleeps.
+        let (d, _, _) = decide_with(probe(0.0, here), Goal::Gaming);
+        assert!(get(&d, "net.wifi_power_save").is_none_or(|v| v == &json!("1")), "{:?}", get(&d, "net.wifi_power_save"));
+        // The radio's estimated power decides then, and the row says estimate.
+        let mut p = with_defaults(legion(), &[("net.wifi_power_save", "0")]);
+        let mut cal = calib::Calibration::default();
+        cal.wifi = Some(probe(0.0, here));
+        p.calibration = Some(cal);
+        let (d, _, _) = decide_weighted(Goal::PowerSave, &p, Weights::for_goal(Goal::PowerSave));
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("1"), "estimate"));
+        // Another adapter's probe says nothing here: the estimate decides and says so.
+        let (d, _, _) = decide_with(probe(0.0, "iwlwifi 8086:2725"), Goal::Gaming);
+        let row = d.iter().find(|x| x.key == "net.wifi_power_save").unwrap();
+        assert_eq!((&row.value, row.source), (&json!("0"), "estimate"));
+    }
+
+    #[test]
+    fn the_frequency_floor_follows_the_measurement_and_else_the_rule() {
+        let floor = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "cpu.min_freq").cloned();
+        // Never measured, or measured without a visible effect: the rule.
+        assert_eq!(floor(&legion(), Goal::Gaming), Some(json!("lowest_nonlinear")));
+        let blind = gaining_signature(&[("cpu.min_freq", "cpuinfo_min", "lowest_nonlinear")], 0.0);
+        assert_eq!(floor(&blind, Goal::Gaming), Some(json!("lowest_nonlinear")));
+        assert_eq!(floor(&blind, Goal::PowerSave), Some(json!("cpuinfo_min")));
+        // Measured: the better floor of this machine, whichever the rule prefers. A preset leaves out a value that is live.
+        let gains = gaining_signature(&[("cpu.min_freq", "lowest_nonlinear", "cpuinfo_min")], 0.15);
+        assert_eq!(floor(&gains, Goal::Gaming), Some(json!("cpuinfo_min")));
+        let harms = gaining_signature(&[("cpu.min_freq", "cpuinfo_min", "lowest_nonlinear")], -0.15);
+        assert_ne!(floor(&harms, Goal::Gaming), Some(json!("lowest_nonlinear")));
     }
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured
@@ -4957,7 +5404,10 @@ mod perf_bench {
     use super::*;
 
     /// A full-size signature (every phase at its row cap, ~30 knobs, every objective measured).
-    pub(crate) fn big_profile(retuned: bool) -> Profile {
+    pub(crate) fn big_profile(retuned: bool) -> Profile { sized_profile(retuned, 1) }
+
+    /// The same with `part` times fewer runs, for tests that only need a model.
+    pub(crate) fn sized_profile(retuned: bool, part: usize) -> Profile {
         let idle_load: &[(&str, &str, &[&str])] = &[
             ("vm.swappiness", "60", &["100", "133", "150", "180"]), ("vm.page_cluster", "3", &["0", "1"]),
             ("vm.vfs_cache_pressure", "100", &["50", "200"]), ("vm.watermark_boost_factor", "15000", &["0", "5000"]),
@@ -4988,6 +5438,7 @@ mod perf_bench {
         let mut t = 1_000u64;
         for (phase, set, n, per) in [(calib::Phase::Idle, idle_load, 1100usize, 100usize), (calib::Phase::Load, idle_load, 1100, 100),
                                      (calib::Phase::Io, io, 600, 100), (calib::Phase::Dev, dev, 300, 60)] {
+            let n = n / part;
             let facs: Vec<model::Factor> = set.iter().filter(|(k, _, _)| tune::find(k).is_some())
                 .map(|(k, r, v)| model::Factor { key: k.to_string(), reference: r.to_string(), values: v.iter().map(|s| s.to_string()).collect() }).collect();
             let eff: BTreeMap<(String, String), [f64; 4]> = facs.iter().flat_map(|f| f.values.iter().map(|v| (f.key.clone(), v.clone()))).map(|kv| {
@@ -5119,5 +5570,39 @@ mod persist_tests {
         assert_eq!(read_seen(&seen_path)[Goal::Gaming.key()]["verdicts"]["k"], false);
         assert_eq!(read_seen(&seen_path)["desktop"]["verdicts"]["other"], true);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod forecast_tests {
+    use super::*;
+
+    fn ask(p: &Profile, values: Value, table: bool) -> Value { forecast(Goal::Gaming, p, values.as_object().unwrap(), table) }
+
+    #[test]
+    fn without_a_calibration_nothing_is_claimed() {
+        let mut p = super::perf_bench::sized_profile(true, 8);
+        p.calibration = None;
+        assert_eq!(ask(&p, json!({"vm.swappiness": 100}), true), json!({"ok": true, "calibrated": false}));
+    }
+
+    #[test]
+    fn a_plan_adds_up_and_names_what_it_cannot_place() {
+        let p = super::perf_bench::sized_profile(true, 8);
+        let none = ask(&p, json!({}), false);
+        assert_eq!(none["changed"], 0);
+        assert!(none["change"].as_object().unwrap().values().all(|v| v[0] == 0.0), "{none}");
+        let out = ask(&p, json!({"vm.swappiness": "100", "vm.page_cluster": "0", "kernel.split_lock_mitigate": "9"}), true);
+        for (n, now) in out["now"].as_object().unwrap() {
+            let mean = |v: &Value| v[0].as_f64().unwrap();
+            assert!((mean(now) + mean(&out["change"][n]) - mean(&out["then"][n])).abs() < 0.0021, "{n}: {out}");
+        }
+        let table = out["table"].as_object().unwrap();
+        assert!(!table.is_empty());
+        for key in out["per_key"].as_object().unwrap().keys() { assert!(table.contains_key(key), "{key}"); }
+        let unknown: Vec<&str> = out["unknown"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(!unknown.contains(&"vm.swappiness"), "{unknown:?}");
+        // Grouped model rows come with the settings they stand for.
+        for (model, rows) in out["groups"].as_object().into_iter().flatten() { assert_eq!(rows, &json!(group_rows(model))); }
     }
 }

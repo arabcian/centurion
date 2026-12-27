@@ -250,3 +250,17 @@ ve CO Search arayüzü ile `smu/advanced.rs`, `ryzen-co/trial.rs`, `ryzen-co/pre
 
 Curve Shaper / PBO yazma sınırları, geri alma ve onay kodunda ayrıca hata bulunmadı. PM tablosu ofsetlerinin doğruluğu
 yalnızca gerçek donanımda kontrol edilebilir; "aday" işaretli alanlar bu yüzden adaydır.
+
+## İkinci tur, 2026-12-26 (RC-25 … RC-28)
+
+Başlangıç `28b0b03`. Sayfa ile arkasındaki okuma, doğrulama, uygulama, kaydetme ve geri alma kodu baştan okundu. Dört hata düzeltildi;
+dördü de `run.sh` ile eski kodda başarısız, yeni kodda başarılı. Harness yeni sayfa kodu için onarıldı, `fused` örneği eklendi.
+
+| No | Önem | Bulgu | Düzeltme |
+|---|---|---|---|
+| RC-25 | Orta | Tüm çekirdek ofseti etkinken eksik doldurulmuş çekirdek profili kaydedilirse, profil uygulanınca boş çekirdekler sessizce 0 olur. | Kaydetmeden önce sorulur. |
+| RC-26 | Orta | Helper'ın çoktan bitirdiği deneme için Koru / Geri al başarısız olur ve geri sayım yeniden başlar. | Denemenin bittiği yazılır, canlı değerler okunur. |
+| RC-27 | Orta | Sonucu bilinmeyen başarısız yazmadan sonra sayfa eski ofsetleri canlı gibi gösterir. | Canlı değerler yeniden okunur. |
+| RC-28 | Yüksek | Kapalı çekirdekli işlemcide Linux kalanları 0'dan sıralarsa sayfa eşlemeyi doğru sanır, ofset yanlış çekirdeğe gidebilir. | SMU'nun yanıt verdiği yuvalar da karşılaştırılır; uyuşmazsa çekirdek başına yazma kapanır. |
+
+9955HX3D'de kapalı çekirdek yok, RC-28 orada görülmez. Gerçek donanımda denenmedi.

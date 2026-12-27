@@ -27,8 +27,13 @@ private:
     SceneEngine *engine_;
     QList<StepEvent> history_;
     QString status_, lastApply_;
+    QString rejected_;  // why nothing of the last apply ran
     const char *statusColor_ = nullptr;
     bool applying_ = false;
+    // The last apply step by step, for the ring and its lists (Experimental). Empty: only lastApply_ says something.
+    struct Step { QString name, state, outcome, detail; };  // detail: in full
+    QList<Step> steps_;
+    QString stepsHead_;
 };
 
 class QListWidgetItem;
@@ -37,6 +42,7 @@ class ScenesTab : public QWidget {
 public:
     ScenesTab(MainWindow *win, SceneTabState *state);
     bool hasUnappliedChanges() const;
+    void openScene(const QString &name);  ///< puts it in the editor, asking about unsaved edits first
     /// What a scene sets, in a few words ("Custom · RGB"); empty when nothing of note.
     static QString summary(const scenes::Scene &scene);
     /// What *Capture current* stores: the writable firmware attributes as they read now. `wmiUnread`: the
@@ -63,8 +69,11 @@ private:
     void reloadAuto();
     void storeAuto();
     void editRules();
+    bool storeRules(scenes::Auto a, bool applyAc, QString *err);
+    void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
+    void importSettings(const QString &path);
     void newScene(bool duplicate);
     void deleteScene();
     void captureFirmware();
@@ -79,7 +88,8 @@ private:
     SceneEngine *eng_;
     SceneTabState *state_;
     QListWidget *list_;
-    QGroupBox *editor_;
+    QWidget *editor_;
+    QGroupBox *editorBox_ = nullptr;  // Classic: the framed editor with the scene's name
     QComboBox *profile_, *cpu_ = nullptr, *gpu_, *tuning_;
     QComboBox *fan_ = nullptr;
     QComboBox *lightProfile_ = nullptr, *lightBright_ = nullptr;  // only with a Spectrum keyboard
@@ -97,7 +107,9 @@ private:
     QPushButton *zone4Capture_ = nullptr, *zone4Clear_ = nullptr;
     QJsonObject zone4_;              // editor copy of the captured 4-zone state
     QList<double> rates_;            // refresh rates the panel offers now (centurion-display list)
-    bool ratesAsked_ = false;
+    QJsonObject display_;            // the whole reply, for Scene options
+    bool ratesAsked_ = false;  // a display query is in flight
+    bool ratesRefreshPending_ = false;
     void updateZone4Label();
     void fillRefresh(double keep);
     void queryRates();
@@ -118,8 +130,12 @@ private:
     QComboBox *onAc_, *onBattery_;
     QLabel *power_, *status_, *empty_;
     QLabel *rulesNote_ = nullptr;
-    QTreeWidget *rulesView_ = nullptr;  // Experimental: the rules, readable without opening their dialog
+    QPushButton *rules_ = nullptr;
+    QWidget *shelf_ = nullptr;  // Experimental: the row of scene cards with its two arrows
     QLabel *lastApply_ = nullptr, *noApply_ = nullptr;
+    // Experimental: the last apply as a ring with its counts, what went wrong, and what went through.
+    class ApplyCard;
+    ApplyCard *applyCard_ = nullptr;
 
     QJsonObject studio_;
     void editStudio();

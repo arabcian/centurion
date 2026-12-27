@@ -46,6 +46,38 @@ fn end(lines: &[Value]) -> &Value {
 
 #[cfg(not(feature = "fault-inject"))]
 #[test]
+fn invert_and_combined_profiles_require_checked_parts() {
+    let Some(dev)=cpu_device() else { return };
+    for profile in ["invert","combo-power","combo-droop"] {
+        let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile",profile]);
+        let e=end(&lines);
+        assert_eq!(e["vram_profile"],profile);
+        assert_eq!((e["status"].as_str(),code),(Some("pass"),0),"{profile}: {lines:?}");
+        assert_eq!(e["errors"],0);
+        assert!(e["passes"].as_u64().unwrap()>=if profile=="invert" {2} else {1});
+        assert_eq!(e["coverage_complete"],true);
+        if profile.starts_with("combo-") {
+            let name=e["experiment"]["profile"].as_str().unwrap();
+            assert!(e["loads"][name]["passes"].as_u64().unwrap()>0);
+            assert!(e["loads"][name]["fma_operations"].as_u64().unwrap()>0);
+            assert_eq!(e["coverage_complete"],true);
+        }
+    }
+}
+
+#[cfg(feature = "fault-inject")]
+#[test]
+fn invert_fault_is_reported_before_repair() {
+    let Some(dev)=cpu_device() else { return };
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile","invert"]);
+    let e=end(&lines);
+    assert_eq!((e["status"].as_str(),code),(Some("fail"),1));
+    assert_eq!(e["error_stats"]["invert"]["wrong_words"],1);
+    assert_eq!(e["error_stats"]["invert"]["single_bit_words"],1);
+}
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
 fn vram_passes() {
     let Some(dev) = cpu_device() else { return };
     let (lines, code, _) = run(&["vram", "--device", &dev, "--percent", "10", "--seconds", "10"]);
@@ -55,6 +87,11 @@ fn vram_passes() {
     assert!(end(&lines)["passes"].as_u64().unwrap() > 0);
     assert_eq!(end(&lines)["errors"], 0);
     assert_measured(end(&lines));
+    let t = &end(&lines)["traffic"];
+    assert_eq!(t["schema"], 1);
+    assert!(t["written_bytes"].as_u64().unwrap() > 0 && t["read_bytes"].as_u64().unwrap() > 0);
+    assert!(t["gbps"].as_f64().unwrap() > 0.0);
+    assert_eq!(t["gbps"], end(&lines)["gbps"]);
 }
 
 #[cfg(feature = "fault-inject")]
@@ -74,6 +111,17 @@ fn vram_fault_is_found_once() {
     assert_eq!(errors[0]["actual"].as_str().unwrap(), format!("0x{flipped:08x}"));
     assert_eq!((errors[0]["pass"].as_u64(), errors[0]["pattern"].as_str()), (Some(3), Some("walk0")));
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(1)));
+    let stats = &end(&lines)["error_stats"]["walk0"];
+    assert_eq!(stats["wrong_words"], 1);
+    assert_eq!(stats["single_bit_words"], 1);
+    let bits = stats["bit_counts"].as_array().unwrap();
+    assert_eq!(bits.len(), 32);
+    assert_eq!(bits[0], 1);
+    assert!(bits[1..].iter().all(|b| *b == 0));
+    let index: u64 = word.parse().unwrap();
+    assert_eq!(stats["word_bounds"], serde_json::json!([index,index]));
+    assert_eq!(stats["bounds_exact"], true);
+
 }
 
 #[cfg(not(feature = "fault-inject"))]
@@ -138,12 +186,24 @@ fn step_passes() { if let Some(end) = known_load_passes("step") { assert!(end.ge
 fn the_mix_runs_every_load() {
     let Some(dev) = cpu_device() else { return };
     let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "10"]);
-    assert_eq!((lines[0]["load"].as_str(), lines[0]["suite"].as_u64()), (Some("mix"), Some(2)), "{stderr}");
+    assert_eq!((lines[0]["load"].as_str(), lines[0]["suite"].as_u64()), (Some("mix"), Some(3)), "{stderr}");
     let end = end(&lines);
     assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("pass"), 0, Some(0)), "{lines:?}");
+    assert!(end["submit_max_in"]["load"].is_string() && lines[0]["droop_table_mib"].as_u64().unwrap() >= 16);
     let passes = ["classic", "exact", "droop", "step"].map(|l| end["loads"][l]["passes"].as_u64().unwrap());
     assert!(passes.iter().all(|p| *p > 0), "{end}");
     assert_eq!(passes.iter().sum::<u64>(), end["passes"].as_u64().unwrap());
+}
+
+/// However short the test: a pass has every load in it.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn a_mix_of_one_second_runs_every_load() {
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "1"]);
+    let end = end(&lines);
+    assert_eq!((end["status"].as_str(), code), (Some("pass"), 0), "{lines:?}");
+    for load in ["classic", "exact", "droop", "step"] { assert!(end["loads"][load]["passes"].as_u64().unwrap() > 0, "{end}"); }
 }
 
 /// Pass 3 disturbs the f32 chain of one word: the shader's own comparison must find it. Pass 5 disturbs both
@@ -159,6 +219,12 @@ fn faults_are_found_by_the_shader_and_by_the_cpu(load: &str, name: &str) {
     }).collect();
     assert_eq!(errors, [(3, name.to_string(), named("fault-inject: word ")), (5, format!("{name}_cpu"), named("fault-inject: sampled word "))], "{lines:?}");
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(2)));
+    let stats = &end(&lines)["error_stats"];
+    for key in [name.to_string(),format!("{name}_cpu")] {
+        assert_eq!(stats[&key]["wrong_words"],1);
+        assert_eq!(stats[&key]["bit_counts"].as_array().unwrap().len(),32);
+    }
+
 }
 
 #[cfg(feature = "fault-inject")]
@@ -173,11 +239,61 @@ fn droop_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("dro
 #[test]
 fn step_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("step", "step"); }
 
-/// The mix starts with droop, so the disturbed passes are its; they count as errors of that load.
+/// In the mix each load's own third and fifth pass are disturbed, and the errors count for that load.
 #[cfg(feature = "fault-inject")]
 #[test]
 fn mix_faults_are_found() {
-    faults_are_found_by_the_shader_and_by_the_cpu("mix", "droop");
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "20"]);
+    let end = end(&lines);
+    assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("fail"), 1, Some(7)), "{lines:?}");
+    assert_eq!(["classic", "droop", "exact", "step"].map(|l| end["loads"][l]["errors"].as_u64().unwrap()), [1, 2, 2, 2]);
+    for pattern in ["core", "droop", "droop_cpu", "exact", "exact_cpu", "step", "step_cpu"] {
+        assert_eq!(lines.iter().filter(|l| l["pattern"] == pattern).count(), 1, "{pattern}: {lines:?}");
+    }
+    assert!(end["loads"]["step"]["first_error_t"].as_f64().unwrap() > end["loads"]["classic"]["first_error_t"].as_f64().unwrap());
+}
+
+const EXPERIMENTS: [&str; 8] = ["power-1", "power-2", "power-4", "power-mem64", "power-mem256", "droop-fma-control", "droop-fma-barrier", "droop-fma"];
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn experiments_pass_and_say_what_they_ran() {
+    let Some(dev) = cpu_device() else { return };
+    for load in EXPERIMENTS {
+        let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "1", "--load", load]);
+        let end = end(&lines);
+        assert_eq!((end["status"].as_str(), code, lines[0]["suite"].as_u64()), (Some("pass"), 0, Some(1)), "{load}: {lines:?}");
+        assert_eq!(end["experiment"]["profile"], load);
+        assert!(end["loads"][load]["fma_operations"].as_u64().unwrap() > 0 && end["coverage_complete"] == true);
+    }
+}
+
+/// A size the user fixes above the 100 ms the calibration aims at still runs when it stays under the limit.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn fixed_rounds_run_as_asked() {
+    let Some(dev) = cpu_device() else { return };
+    let base = ["core", "--device", &dev, "--seconds", "1", "--load", "power-1"];
+    let (lines, ..) = run(&base);
+    let rounds = end(&lines)["experiment"]["rounds"].as_u64().unwrap();
+    let asked = (rounds * 5 / 4).to_string();
+    let (lines, code, _) = run(&[&base[..], &["--rounds", &asked]].concat());
+    assert_eq!((code, end(&lines)["experiment"]["rounds"].as_u64().unwrap().to_string()), (0, asked), "{lines:?}");
+}
+
+/// The third pass writes one wrong word; droop-fma also gets a wrong read in the first, middle and last cycle.
+#[cfg(feature = "fault-inject")]
+#[test]
+fn experiment_faults_are_found() {
+    let Some(dev) = cpu_device() else { return };
+    for load in EXPERIMENTS {
+        let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", load]);
+        assert_eq!((end(&lines)["status"].as_str(), code), (Some("fail"), 1), "{load}: {lines:?}");
+        let passes: std::collections::BTreeSet<u64> = lines.iter().filter(|l| l["ev"] == "error").map(|e| e["pass"].as_u64().unwrap()).collect();
+        let want: &[u64] = if load == "droop-fma" { &[3, 4, 5, 6] } else { &[3] };
+        assert_eq!(passes.into_iter().collect::<Vec<_>>(), want, "{load}");
+    }
 }
 
 /// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing
@@ -214,4 +330,31 @@ fn bad_arguments_and_unknown_device_are_init_failed() {
         let (lines, code, _) = run(args);
         assert_eq!((end(&lines)["status"].as_str(), code), (Some("init_failed"), 3), "{args:?}");
     }
+}
+
+
+#[cfg(not(feature="fault-inject"))]
+#[test]
+fn new_coverage_profiles_pass() {
+    let Some(dev)=cpu_device() else{return};
+    for profile in ["cache","branch"] {
+        let (lines,code,_)=run(&["core","--device",&dev,"--seconds","5","--load",profile]);
+        assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0),"{profile}: {lines:?}");
+        assert_eq!(end(&lines)["coverage_complete"],true);
+    }
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","10","--vram-profile","scattered"]);
+    assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0));
+}
+#[cfg(feature="fault-inject")]
+#[test]
+fn new_coverage_profiles_detect_faults() {
+    let Some(dev)=cpu_device() else{return};
+    for profile in ["cache","branch"] {
+        let (lines,code,_)=run(&["core","--device",&dev,"--seconds","10","--load",profile]);
+        assert_eq!((end(&lines)["status"].as_str(),code),(Some("fail"),1),"{profile}: {lines:?}");
+        assert!(end(&lines)["errors"].as_u64().unwrap()>0);
+    }
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile","scattered"]);
+    assert_eq!((end(&lines)["status"].as_str(),code),(Some("fail"),1));
+    assert_eq!(end(&lines)["error_stats"]["scattered"]["wrong_words"],1);
 }

@@ -6,6 +6,7 @@
 
 #include <QWidget>
 #include <memory>
+#include <optional>
 
 class QLabel;
 class QComboBox;
@@ -22,6 +23,7 @@ public:
     explicit DiagReportView(QWidget *parent = nullptr);
     void setReport(const diag::Report &r);
     /// A line in place of a report (before the first run, while one runs, or when it could not run).
+    bool hasReport() const { return hasReport_; }
     void setMessage(const QString &text);
     const diag::Report &report() const { return report_; }
     /// Sets the findings/readings search from outside (Evidence Lab incident focus).
@@ -30,6 +32,11 @@ public:
     /// evidence tools go into one "More" menu next to Copy / Save, the search box (the page's focus drives it) and the
     /// report's description line are hidden, and the "Showing …" line appears only while something is filtered out.
     void setCompact(bool compact);
+    /// Shows one part of every report; the findings and limits of the check belong to Overview. The verdict and what is
+    /// exported stay those of the whole report. Set it before the first report.
+    void setPart(diag::ReportTab part);
+    /// Experimental: the page's own controls join the view's: `run` in the middle of the bar, `more` over the report.
+    void setRunControls(class QPushButton *run, const QList<class QPushButton *> &more, const QList<class QLabel *> &remarks);
 
 Q_SIGNALS:
     /// A finding's fix button changed the system: the owner reads the report again.
@@ -51,8 +58,10 @@ private:
     QLabel *filterInfo_, *snapshot_;
     QPushButton *preview_, *pin_, *compare_, *archive_, *evidence_, *crossBoot_;
     QWidget *more_ = nullptr;
+    QWidget *head_ = nullptr, *bar_ = nullptr;  // Experimental: the row over the report and the bar under it
     class QHBoxLayout *actions_ = nullptr;
     bool compact_ = false;
+    std::optional<diag::ReportTab> part_;
     QString capturedAt_, captureBoot_;
     std::shared_ptr<QJsonObject> hardwareTreeState_ = std::make_shared<QJsonObject>();
     std::shared_ptr<QJsonObject> acpiTreeState_ = std::make_shared<QJsonObject>();

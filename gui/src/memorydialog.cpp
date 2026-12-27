@@ -1,6 +1,7 @@
 #include "memorydialog.h"
 #include "prewrite.h"
 #include "privileged.h"
+#include "pageparts.h"
 #include "theme.h"
 #include "userhelper.h"
 #include <QHBoxLayout>
@@ -14,20 +15,26 @@
 #include <QCheckBox>
 #include <QFile>
 #include <QFormLayout>
+#include <QTabWidget>
+#include <QGroupBox>
+#include <QGridLayout>
 #include <QMessageBox>
 #include <QSpinBox>
 #include <QScrollArea>
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(parent), helper_(helper) {
-    setWindowTitle("Memory timings");
+    setWindowTitle(tr("Memory Timings"));
     setAttribute(Qt::WA_DeleteOnClose);
-    resize(760, 760);
+    const bool studio = theme::experimentalEnabled();
+    if (studio) setObjectName(QStringLiteral("memoryStudio"));  // its size is remembered apart from the classic window's
+    resize(studio ? QSize(900, 780) : QSize(760, 760));
     auto *v = new QVBoxLayout(this);
-    auto *intro = new QLabel("<b>SPD</b>: the JEDEC timings each module is rated for (stored on the module, never "
-                             "changed by BIOS tuning). <b>Running</b>: what the memory controller actually uses now, read "
-                             "from the AMD UMC through ryzen_smu. The timing table is read-only. Recovery writes a saved BIOS backup.");
+    auto *intro = new QLabel(tr("<b>SPD</b>: the JEDEC timings each module is rated for (stored on the module, never "
+                                "changed by BIOS tuning). <b>Running</b>: what the memory controller actually uses now, read "
+                                "from the AMD UMC through ryzen_smu. The timing table is read-only. Recovery writes a saved BIOS backup."));
     intro->setWordWrap(true);
     intro->setTextFormat(Qt::RichText);
     v->addWidget(intro);
@@ -36,17 +43,28 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    v->addWidget(table_, 1);
-
     status_ = new QLabel;
     status_->setWordWrap(true);
     status_->setTextFormat(Qt::RichText);
+    if (studio) {
+        auto *tiles = new pageparts::ReadingTiles;
+        rate_ = tiles->add(tr("Running at"));
+        clock_ = tiles->add(tr("Memory clock"));
+        fabric_ = tiles->add(tr("FCLK · UCLK"), nullptr, tr("Infinity Fabric and memory controller clocks, as the SMU reports them."));
+        modules_ = tiles->add(tr("Modules"));
+        v->addWidget(tiles);
+        auto *tabs = new QTabWidget;
+        tabs->addTab(table_, tr("Timings"));
+        bios_ = new pageparts::Facts({tr("Item"), tr("Value")});
+        tabs->addTab(bios_, tr("BIOS && Clocks"));
+        glyphs::tabs(tabs, {"memory", "chip"});
+        v->addWidget(tabs, 1);
+    } else v->addWidget(table_, 1);
     v->addWidget(status_);
 
-    auto *h = new QHBoxLayout;
     auto *reload = new QPushButton(tr("Reload"));
     auto *edit = new QPushButton(tr("Edit timings…"));
-    edit->setToolTip("Change BIOS memory timings (Legion Pro 7 16AFR10H only). Applied on next boot.");
+    edit->setToolTip(tr("Change BIOS memory timings (Legion Pro 7 16AFR10H only). Applied on next boot."));
     connect(edit, &QPushButton::clicked, this, &MemoryDialog::openEditor);
     // Editor is mapped for one model only; hide it elsewhere (the helper refuses too).
     auto dmi = [](const char *n) {
@@ -57,11 +75,8 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
                      && (dmi("bios_version")==QLatin1String("SMCN19WW")
                          || dmi("bios_version")==QLatin1String("SMCN20WW")));  // keep in step with AOD_VERIFIED_BIOS
     auto *close = new QPushButton(tr("Close"));
-    h->addWidget(reload);
-    h->addWidget(edit);
     auto *recover = new QPushButton(tr("Recover timing backup…"));
     recover->setVisible(dmi("product_name").startsWith("83RU"));
-    h->addWidget(recover);
     connect(recover,&QPushButton::clicked,this,[this,recover] {
         if (QMessageBox::warning(this,tr("Restore BIOS memory timings"),
             tr("Restore the most recent backup for this model and BIOS? This replaces the current memory settings on next boot. An unstable backup can prevent booting."),
@@ -74,9 +89,21 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
                 else QMessageBox::information(this,tr("Recovery"),tr("Backup verified. Reboot to use the restored settings."));
             }, privileged::FIRMWARE_TIMEOUT_MS);
     });
-    h->addStretch(1);
-    h->addWidget(close);
-    v->addLayout(h);
+    if (studio) {
+        glyphs::button(reload, "sync");
+        glyphs::button(recover, "history");
+        glyphs::button(close, "off");
+        for (auto *b : {reload, edit, recover, close}) b->setAutoDefault(false);
+        v->addWidget(new pageparts::ActionBar(reload, pageparts::strip({pageparts::primary(edit), recover}), close));
+    } else {
+        auto *h = new QHBoxLayout;
+        h->addWidget(reload);
+        h->addWidget(edit);
+        h->addWidget(recover);
+        h->addStretch(1);
+        h->addWidget(close);
+        v->addLayout(h);
+    }
     connect(reload, &QPushButton::clicked, this, &MemoryDialog::load);
     connect(close, &QPushButton::clicked, this, &QDialog::close);
     load();
@@ -111,25 +138,25 @@ void MemoryDialog::load() {
         auto ns = [](const char *k) { return [k](const QJsonObject &m) { return m.value(k).isDouble() ? QStringLiteral("%1 ns").arg(m.value(k).toDouble()) : QStringLiteral("—"); }; };
         auto none = std::function<QString(const QJsonObject &)>();
         QList<Row> rows = {
-            {"Part", [](const QJsonObject &m) { return m.value("part").toString(); }, {}},
-            {"Module maker", [](const QJsonObject &m) {
+            {tr("Part"), [](const QJsonObject &m) { return m.value("part").toString(); }, {}},
+            {tr("Module maker"), [](const QJsonObject &m) {
                  const QString n = m.value("manufacturer").toString();
                  return n.isEmpty() ? "ID " + m.value("manufacturer_id").toString() : n; }, {}},
-            {"DRAM maker", [](const QJsonObject &m) { const QString n = m.value("dram_manufacturer").toString(); return n.isEmpty() ? QStringLiteral("?") : n; }, {}},
-            {"Type", [](const QJsonObject &m) {
+            {tr("DRAM maker"), [](const QJsonObject &m) { const QString n = m.value("dram_manufacturer").toString(); return n.isEmpty() ? QStringLiteral("?") : n; }, {}},
+            {tr("Type"), [](const QJsonObject &m) {
                  if (m.value("type").toString() == "DDR4") return QStringLiteral("DDR4 ") + m.value("form").toString();
                  return QStringLiteral("DDR5 %1, %2 Gbit dies").arg(m.value("form").toString()).arg(m.value("die_density_gbit").toInt()); }, {}},
-            {"Speed", [](const QJsonObject &m) {
+            {tr("Speed"), [](const QJsonObject &m) {
                  return QStringLiteral("%1 MT/s").arg(m.value("speed_mts").toInt()); }, "__speed"},
-            {"SPD base CRC", [](const QJsonObject &m) {return m.value("crc_valid").isBool() ?
+            {tr("SPD base CRC"), [](const QJsonObject &m) {return m.value("crc_valid").isBool() ?
                 (m.value("crc_valid").toBool()?QStringLiteral("OK"):QStringLiteral("Mismatch")):QStringLiteral("—");},{}},
-            {"DDR4 organization", [](const QJsonObject &m) {
+            {tr("DDR4 organization"), [](const QJsonObject &m) {
                 QStringList parts;
                 for (const auto &key:{"capacity_mib","ranks","device_width","bus_width"})
                     if (m.value(key).isDouble()) parts<<QString::fromLatin1(key)+" "+QString::number(m.value(key).toInt());
                 return parts.isEmpty()?QStringLiteral("—"):parts.join(" · ");
             },{}},
-            {"DDR4 CAS", [](const QJsonObject &m) {
+            {tr("Supported CAS"), [](const QJsonObject &m) {
                 QStringList vals;
                 for (const auto &cl:m.value("cas_supported").toArray()) vals<<QString::number(cl.toInt());
                 return vals.isEmpty()?QStringLiteral("—"):vals.join(", ");
@@ -148,7 +175,7 @@ void MemoryDialog::load() {
             {"tSTAG", none, "tSTAG"}, {"tPHY WRD/RDL/WRL", none, "__phy"},
             {tr("Command rate"), none, "__rate"}, {tr("Gear-down mode (GDM)"), none, "__gdm"},
             {tr("Power-down"), none, "__pd"}, {tr("Refresh mode"), none, "__refresh"},
-            {"Profiles (CL / RCD / RP)", [](const QJsonObject &m) {
+            {tr("Profiles (CL / RCD / RP)"), [](const QJsonObject &m) {
                 QStringList list;
                 for (const auto &v : m.value("profiles").toArray()) {
                     const auto p=v.toObject();
@@ -158,7 +185,7 @@ void MemoryDialog::load() {
                 }
                 return list.isEmpty() ? QStringLiteral("—") : list.join(QStringLiteral(" · "));
             }, {}},
-            {"Profile timings (cycles)", [](const QJsonObject &m) {
+            {tr("Profile timings (cycles)"), [](const QJsonObject &m) {
                 QStringList rows;
                 for (auto v:m.value("profiles").toArray()) {
                     const auto profile=v.toObject();
@@ -170,11 +197,11 @@ void MemoryDialog::load() {
                 }
                 return rows.isEmpty()?QStringLiteral("—"):rows.join("\n");
             },{}},
-            {"XMP header", [](const QJsonObject &m) {
+            {tr("XMP header"), [](const QJsonObject &m) {
                 const auto x = m.value("xmp").toObject();
                 return x.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 · flags 0x%2")
                     .arg(x.value("revision").toString()).arg(x.value("flags").toInt(),2,16,QLatin1Char('0')); }, {}},
-            {"EXPO profile", [](const QJsonObject &m) { return m.value("expo").toBool() ? QStringLiteral("present") : QStringLiteral("none"); }, {}},
+            {tr("EXPO profile"), [](const QJsonObject &m) { return m.value("expo").toBool() ? tr("present") : tr("none"); }, {}},
         };
         auto iv = [&](const char *k) { return QString::number(run.value(k).toInt()); };
         auto liveText = [&](const QString &key) -> QString {
@@ -202,15 +229,19 @@ void MemoryDialog::load() {
         };
         // Drop rows with nothing to show in any column.
         rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Row &r) {
-            return (!r.spd || mods.isEmpty()) && liveText(r.live).isEmpty(); }), rows.end());
+            if (!liveText(r.live).isEmpty()) return false;
+            return !r.spd || std::all_of(mods.begin(), mods.end(), [&](const auto &m) {
+                const QString text = r.spd(m.toObject());
+                return text.isEmpty() || text == QStringLiteral("—");
+            }); }), rows.end());
 
         const int liveCol = mods.size();
         table_->clear();
         table_->setRowCount(rows.size());
         table_->setColumnCount(mods.size() + (haveRun ? 1 : 0));
         QStringList hdr;
-        for (const auto &m : mods) hdr << "SPD " + m.toObject().value("slot").toString();
-        if (haveRun) hdr << "Running";
+        for (const auto &m : mods) hdr << tr("SPD %1").arg(m.toObject().value("slot").toString());
+        if (haveRun) hdr << tr("Running");
         table_->setHorizontalHeaderLabels(hdr);
         QStringList vh;
         const QColor tightened(theme::ACCENT), dim(theme::MUTED);
@@ -220,6 +251,7 @@ void MemoryDialog::load() {
                 auto *it = new QTableWidgetItem(rows[i].spd ? rows[i].spd(mods[c].toObject()) : QStringLiteral("—"));
                 if (!rows[i].spd) it->setForeground(dim);
                 it->setToolTip(it->text());
+                if (bios_) it->setTextAlignment(Qt::AlignCenter);
                 table_->setItem(i, c, it);
             }
             if (haveRun) {
@@ -236,6 +268,7 @@ void MemoryDialog::load() {
                         it->setToolTip(tr("Tighter than the module's JEDEC %1").arg(spdClk));
                     }
                 }
+                if (bios_) it->setTextAlignment(Qt::AlignCenter);
                 table_->setItem(i, liveCol, it);
             }
         }
@@ -244,18 +277,31 @@ void MemoryDialog::load() {
 
         QStringList notes;
         for (const auto &x : r.json.value("errors").toArray()) notes << x.toString();
-        if (r.json.contains("spd_error")) notes << "SPD: " + r.json.value("spd_error").toString();
-        if (r.json.contains("umc_error")) notes << "Running: " + r.json.value("umc_error").toString();
+        if (r.json.contains("spd_error")) notes << tr("SPD: %1").arg(r.json.value("spd_error").toString());
+        if (r.json.contains("umc_error")) notes << tr("Running: %1").arg(r.json.value("umc_error").toString());
         if (haveRun && umc.value("channels_match").isBool() && !umc.value("channels_match").toBool())
-            notes << "Channel 1 runs different timings from channel 0 (showing channel 0).";
-        status_->setText(notes.isEmpty()
-            ? QStringLiteral("<span style='color:%1'>%2 module(s) read%3. Orange = tighter than the module's JEDEC profile.</span>")
-                  .arg(theme::OK).arg(mods.size()).arg(haveRun ? QStringLiteral(", live timings from the memory controller") : QString())
-            : QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::WARN, notes.join("<br>").toHtmlEscaped().replace("&lt;br&gt;", "<br>")));
+            notes << tr("Channel 1 runs different timings from channel 0 (showing channel 0).");
+        const auto coloured = [](const char *ink, const QString &text) {
+            return QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(ink), text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
+        };
+        status_->setText(!notes.isEmpty() ? coloured(theme::WARN, notes.join(QLatin1Char('\n')))
+            : haveRun ? coloured(theme::OK, tr("%n module(s) read, live timings from the memory controller.", nullptr, int(mods.size())))
+                            + QLatin1Char(' ') + coloured(theme::ACCENT, tr("In this colour: tighter than the module's JEDEC profile."))
+                      : coloured(theme::OK, tr("%n module(s) read.", nullptr, int(mods.size()))));
         QStringList electrical;
         for (const auto &x : r.json.value("electrical").toArray())
-            electrical << QStringLiteral("%1 %2").arg(x.toObject().value("name").toString()).arg(x.toObject().value("value").toInt());
+            electrical << (bios_ ? QStringLiteral("%1: %2") : QStringLiteral("%1 %2")).arg(x.toObject().value("name").toString()).arg(x.toObject().value("value").toInt());
         const auto clocks=r.json.value("memory_clocks").toObject();
+        if (rate_) {
+            const auto number = [](double value, const char *unit) {
+                return value > 0 ? pageparts::figure(QStringLiteral("%1 %2").arg(value, 0, 'f', 0).arg(QLatin1String(unit))) : QStringLiteral("—");
+            };
+            const int first = mods.isEmpty() ? 0 : mods[0].toObject().value("speed_mts").toInt();
+            rate_->setText(number(umc.value("speed_mts").toInt(first), "MT/s"));
+            clock_->setText(number(umc.value("mclk_mhz").toDouble(clocks.value("mclk").toDouble()), "MHz"));
+            fabric_->setText(clocks.isEmpty() ? QStringLiteral("—") : pageparts::figure(QStringLiteral("%1 · %2 MHz").arg(clocks["fclk"].toDouble(), 0, 'f', 0).arg(clocks["uclk"].toDouble(), 0, 'f', 0)));
+            modules_->setText(mods.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 × %2").arg(mods.size()).arg(mods[0].toObject().value("type").toString(QStringLiteral("DDR5"))));
+        }
         userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc, clocks, electrical](const QJsonObject &reply) {
             if (property("memoryReadRevision").toULongLong() != revision) return;
             const auto bios = reply.value("available").isBool() ? reply : reply.value("result").toObject();
@@ -269,7 +315,8 @@ void MemoryDialog::load() {
             }
             if (umc.value("mclk_mhz").toInt() > 0)
                 report << tr("MCLK %1 MHz (DDR %2 MT/s)").arg(umc.value("mclk_mhz").toInt()).arg(umc.value("speed_mts").toInt());
-            if (!electrical.isEmpty())
+            if (bios_) report << electrical;  // one row each, "name: raw value"
+            else if (!electrical.isEmpty())
                 report << tr("BIOS voltages, termination and drive strength (AOD, raw firmware values; voltages in mV): %1")
                     .arg(electrical.join(QStringLiteral(" · ")));
             if (!bios.value("available").toBool() || run.isEmpty()) {
@@ -294,6 +341,12 @@ void MemoryDialog::load() {
                 }
                 report << tr("Compared %1 manual timing field(s) with the first memory channel.").arg(compared);
             }
+            if (bios_) {
+                QStringList lines;
+                for (const QString &line : std::as_const(report)) lines << line.toHtmlEscaped();
+                bios_->setLines(lines.join(QStringLiteral("<br>")));
+                return;
+            }
             status_->setText(status_->text() + QStringLiteral("<br>") + report.join(QStringLiteral("\n")).toHtmlEscaped().replace(QLatin1Char(10), QStringLiteral("<br>")));
         });
     });
@@ -302,14 +355,15 @@ void MemoryDialog::load() {
 void MemoryDialog::openEditor() {
     privileged::run(helper_, QJsonObject{{"memory", "aod_get"}}, this, [this](const privileged::Result &r) {
         if (!r.ok()) {
-            QMessageBox::information(this, "Edit timings", "Editing is not available here:\n\n" + r.message());
+            QMessageBox::information(this, tr("Edit Timings"), tr("Editing is not available here:\n\n%1").arg(r.message()));
             return;
         }
         auto *dlg = new QDialog(this);
         dlg->setObjectName(QStringLiteral("editMemoryTimings"));
         dlg->setAttribute(Qt::WA_DeleteOnClose);
-        dlg->setWindowTitle("Edit memory timings");
-        dlg->resize(460, 680);
+        dlg->setWindowTitle(tr("Edit Memory Timings"));
+        const bool studio = theme::experimentalEnabled(), guarded = r.json.value("protected").toBool();
+        dlg->resize(studio ? QSize(860, 660) : QSize(460, 680));
         auto *v = new QVBoxLayout(dlg);
         auto *warn = new QLabel(tr("<span style='color:%1'><b>Warning — memory overclocking.</b></span> These values are written to the BIOS "
             "setup variable and applied on the <b>next boot</b>. Unstable timings can prevent the machine from booting, "
@@ -321,7 +375,7 @@ void MemoryDialog::openEditor() {
         warn->setWordWrap(true);
         warn->setTextFormat(Qt::RichText);
         v->addWidget(warn);
-        if (r.json.value("protected").toBool()) {
+        if (guarded) {
             auto *pl = new QLabel(tr("<span style='color:%1'><b>AMD Variable Protection is ON</b> — the firmware "
                 "will refuse the write. Disable it in the BIOS advanced menu first; it cannot be changed from the OS.</span>")
                 .arg(theme::WARN));
@@ -339,7 +393,21 @@ void MemoryDialog::openEditor() {
         auto *area = new QScrollArea;
         area->setWidgetResizable(true);
         auto *form = new QWidget;
-        auto *fl = new QFormLayout(form);
+        // Three fields beside each other where there is room: every timing in sight at once.
+        constexpr int ACROSS = 3;
+        auto *fl = studio ? nullptr : new QFormLayout(form);
+        auto *grid = studio ? new QGridLayout(form) : nullptr;
+        if (grid) {
+            area->setFrameShape(QFrame::NoFrame);
+            grid->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
+            grid->setHorizontalSpacing(theme::GAP_M);
+            grid->setVerticalSpacing(theme::GAP_S);
+            for (int c = 0; c < ACROSS; ++c) {
+                grid->setColumnStretch(3 * c + 1, 1);
+                if (c) grid->setColumnMinimumWidth(3 * c - 1, theme::GAP_L);
+            }
+        }
+        QHash<QString, QLabel *> captions;
         QList<QPair<QString, QSpinBox *>> spins;
         QHash<QString, int> orig;
         QHash<QString, int> safeMin;   // lowest value the modules' SPD / the running timings vouch for
@@ -352,56 +420,103 @@ void MemoryDialog::openEditor() {
             sp->setValue(stored);
             if (f.value("name").toString() == "tCL") sp->setSingleStep(2);
             QStringList tip;
-            if (!f.value("manual").toBool()) tip << "Currently Auto in BIOS; setting it makes it Manual.";
+            if (!f.value("manual").toBool()) tip << tr("Currently Auto in BIOS; setting it makes it Manual.");
             if (const int sm = f.value("safe_min").toInt(0); sm > 0) {
                 safeMin[f.value("name").toString()] = sm;
-                tip << QStringLiteral("Safe minimum: %1 (from the modules' SPD at this speed, or the value running now). "
-                                      "Lower values are possible but may not train; they ask for a separate confirmation.").arg(sm);
+                tip << tr("Safe minimum: %1 (from the modules' SPD at this speed, or the value running now). "
+                          "Lower values are possible but may not train; they ask for a separate confirmation.").arg(sm);
             }
             if (!tip.isEmpty()) sp->setToolTip(tip.join("\n"));
-            fl->addRow(f.value("name").toString() + (f.value("manual").toBool() ? "" : "  (auto)"), sp);
+            auto *caption = new QLabel(f.value("name").toString() + (f.value("manual").toBool() ? QString() : QStringLiteral("  (auto)")));
+            caption->setToolTip(sp->toolTip());
+            captions[f.value("name").toString()] = caption;
+            if (fl) fl->addRow(caption, sp);
+            else {
+                caption->setBuddy(sp);
+                sp->setAlignment(Qt::AlignCenter);
+                const int n = int(spins.size());
+                grid->addWidget(caption, n / ACROSS, 3 * (n % ACROSS), Qt::AlignRight | Qt::AlignVCenter);
+                grid->addWidget(sp, n / ACROSS, 3 * (n % ACROSS) + 1);
+            }
             spins << qMakePair(f.value("name").toString(), sp);
             orig[f.value("name").toString()] = stored;
         }
         area->setWidget(form);
-        v->addWidget(area, 1);
+        if (grid) {
+            int widest = 0;  // the names' columns equally wide, with room for a changed one's bold
+            for (const QLabel *caption : std::as_const(captions)) widest = std::max(widest, caption->sizeHint().width() + 10);
+            for (int c = 0; c < ACROSS; ++c) grid->setColumnMinimumWidth(3 * c, widest);
+            grid->setRowStretch(int(spins.size() + ACROSS - 1) / ACROSS, 1);
+            auto *card = new QGroupBox(tr("Timings in Clock Cycles"));
+            glyphs::title(card, "memory");
+            auto *inside = new QVBoxLayout(card);
+            inside->addWidget(area);
+            v->addWidget(card, 1);
+        } else v->addWidget(area, 1);
+        // What a write would change, before it is written.
+        auto *changes = new QLabel;
+        changes->setWordWrap(true);
+        v->addWidget(changes);
         auto *ack = new QCheckBox(tr("I understand the risks"));
-        v->addWidget(ack);
+        ack->setEnabled(!guarded);
+        v->addWidget(ack, 0, studio ? Qt::AlignHCenter : Qt::Alignment());
         auto *h = new QHBoxLayout;
+        auto *reset = new QPushButton(tr("Reset changes"));
+        reset->setToolTip(tr("Every field back to the value stored now."));
         auto *apply = new QPushButton(tr("Write to BIOS"));
         apply->setObjectName("btnDanger");
         apply->setEnabled(false);
+        if (guarded) apply->setToolTip(tr("AMD Variable Protection is on: the firmware would refuse the write."));
         auto *cancel = new QPushButton(tr("Cancel"));
+        if (studio) h->addStretch(1);
         // Undo of the last write: puts the backup taken before it back.
         if (const QString bk = r.json.value("backup").toString(); !bk.isEmpty()) {
             auto *restore = new QPushButton(tr("Restore previous…"));
-            restore->setToolTip("Write back the variable as it was before the last change (" + bk + ").\n"
-                                "The current state is backed up first. Takes effect on the next boot.");
+            restore->setToolTip(tr("Write back the variable as it was before the last change (%1).\n"
+                                   "The current state is backed up first. Takes effect on the next boot.").arg(bk));
             h->addWidget(restore);
             connect(restore, &QPushButton::clicked, dlg, [dlg, restore, bk] {
-                if (QMessageBox::question(dlg, "Restore timings",
-                        "Write back the BIOS timing variable saved in\n" + bk + "\n\nIt takes effect on the next boot.",
+                if (QMessageBox::question(dlg, tr("Restore Timings"),
+                        tr("Write back the BIOS timing variable saved in\n%1\n\nIt takes effect on the next boot.").arg(bk),
                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
                 restore->setEnabled(false);
                 privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "aod_restore"}}, dlg,
                                 [dlg, restore](const privileged::Result &w) {
                     if (w.ok()) {
-                        QMessageBox::information(dlg, "Restore timings", w.json.value("changed").toBool()
-                            ? QStringLiteral("Restored. Reboot to apply.")
-                            : QStringLiteral("The variable already matches that backup — nothing changed."));
+                        QMessageBox::information(dlg, tr("Restore Timings"), w.json.value("changed").toBool()
+                            ? tr("Restored. Reboot to apply.")
+                            : tr("The variable already matches that backup — nothing changed."));
                         dlg->close();
                     } else {
-                        QMessageBox::warning(dlg, "Restore timings", w.message());
+                        QMessageBox::warning(dlg, tr("Restore Timings"), w.message());
                         restore->setEnabled(true);
                     }
                 }, privileged::FIRMWARE_TIMEOUT_MS);
             });
         }
-        h->addStretch(1);
+        if (!studio) h->addStretch(1);
+        h->addWidget(reset);
         h->addWidget(apply);
         h->addWidget(cancel);
+        if (studio) h->addStretch(1);
         v->addLayout(h);
-        connect(ack, &QCheckBox::toggled, apply, &QPushButton::setEnabled);
+        const auto review = [=] {
+            QStringList list;
+            for (const auto &[n, sp] : spins) {
+                const bool changed = sp->value() != orig.value(n);
+                const int sm = safeMin.value(n, 0);
+                const char *ink = !changed ? nullptr : sm > 0 && sp->value() < sm ? theme::DANGER : theme::ACCENT;
+                captions[n]->setStyleSheet(ink ? QStringLiteral("color:%1; font-weight:600;").arg(QLatin1String(ink)) : QString());
+                if (changed) list << QStringLiteral("%1 %2 → %3").arg(n).arg(orig.value(n)).arg(sp->value());
+            }
+            changes->setText(list.isEmpty() ? tr("Nothing changed yet.") : tr("To be written: %1").arg(list.join(QStringLiteral("  ·  "))));
+            reset->setEnabled(!list.isEmpty());
+            apply->setEnabled(ack->isChecked() && !list.isEmpty() && !guarded);
+        };
+        for (const auto &entry : std::as_const(spins)) connect(entry.second, &QSpinBox::valueChanged, dlg, review);
+        connect(ack, &QCheckBox::toggled, dlg, review);
+        connect(reset, &QPushButton::clicked, dlg, [spins, orig] { for (const auto &[n, sp] : spins) sp->setValue(orig.value(n)); });
+        review();
         connect(cancel, &QPushButton::clicked, dlg, &QDialog::close);
         connect(apply, &QPushButton::clicked, dlg, [dlg, spins, orig, safeMin, apply] {
             QJsonObject vals;
@@ -410,17 +525,16 @@ void MemoryDialog::openEditor() {
                 if (sp->value() == orig.value(n)) continue;
                 vals[n] = sp->value();
                 if (const int sm = safeMin.value(n, 0); sm > 0 && sp->value() < sm)
-                    below << QStringLiteral("%1: %2  (safe minimum %3)").arg(n).arg(sp->value()).arg(sm);
+                    below << tr("%1: %2  (safe minimum %3)").arg(n).arg(sp->value()).arg(sm);
             }
             if (vals.isEmpty()) { dlg->close(); return; }
             QJsonObject req{{"op", "aod_set"}, {"values", vals}};
             if (!below.isEmpty()) {
                 // Asked here, before the password: the helper refuses these values without the flag.
-                if (QMessageBox::warning(dlg, "Below the safe minimum",
-                        "These values are tighter than the installed memory modules declare in their SPD and than "
-                        "what the machine runs now:\n\n" + below.join('\n') +
-                        "\n\nMemory training can fail with them: the machine may not start at all on the next boot "
-                        "(recovery: hold the power button 8–15 s to reset the overclocking settings).\n\nWrite them anyway?",
+                if (QMessageBox::warning(dlg, tr("Below the Safe Minimum"),
+                        tr("These values are tighter than the installed memory modules declare in their SPD and than "
+                           "what the machine runs now:\n\n%1\n\nMemory training can fail with them: the machine may not start at all on the next boot "
+                           "(recovery: hold the power button 8–15 s to reset the overclocking settings).\n\nWrite them anyway?").arg(below.join('\n')),
                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
                 req["confirm_below_safe"] = true;
             }
@@ -430,12 +544,12 @@ void MemoryDialog::openEditor() {
                 privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), req, dlg,
                                 [dlg, apply](const privileged::Result &w) {
                     if (w.ok()) {
-                        QMessageBox::information(dlg, "Edit timings", w.json.value("changed").toBool()
-                            ? "Written. Reboot to apply, then check the Running column.\n\nBackup: " + w.json.value("backup").toString()
-                            : QStringLiteral("Nothing changed."));
+                        QMessageBox::information(dlg, tr("Edit Timings"), w.json.value("changed").toBool()
+                            ? tr("Written. Reboot to apply, then check the Running column.\n\nBackup: %1").arg(w.json.value("backup").toString())
+                            : tr("Nothing changed."));
                         dlg->close();
                     } else {
-                        QMessageBox::warning(dlg, "Edit timings", w.message());
+                        QMessageBox::warning(dlg, tr("Edit Timings"), w.message());
                         apply->setEnabled(true);
                     }
                 }, privileged::FIRMWARE_TIMEOUT_MS);

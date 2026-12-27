@@ -1,4 +1,5 @@
 #include "presetapprovals.h"
+#include "tuneissues.h"
 #include "consolelog.h"
 #include "privileged.h"
 
@@ -171,7 +172,12 @@ static QString pageFor(int kind) {
     return kind == Waiting::Scene ? QStringLiteral("Scenes") : kind == Waiting::CpuTrial ? QStringLiteral("Ryzen Curve") : QStringLiteral("Optimizations");
 }
 
-static void openList(QWidget *parent, const Actions &actions, const Report *first) {
+void showList(QWidget *parent, const Actions &actions) {
+    if (auto *open = parent->findChild<QDialog *>(QStringLiteral("presetApprovalList"))) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
     auto *dialog = new QDialog(parent);
     dialog->setObjectName(QStringLiteral("presetApprovalList"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -201,7 +207,7 @@ static void openList(QWidget *parent, const Actions &actions, const Report *firs
     auto *steps = new QLabel(QCoreApplication::translate("PresetApprovals",
         "How to approve: unlock Centurion with your PIN (the lock button at the top), then:\n"
         "• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.\n"
-        "• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).\n"
+        "• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.\n"
         "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.\n"
         "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
         "Built-in presets that you have not used are not listed."));
@@ -251,31 +257,24 @@ static void openList(QWidget *parent, const Actions &actions, const Report *firs
     };
     QObject::connect(table, &QTreeWidget::currentItemChanged, dialog, retitle);
     QObject::connect(again, &QPushButton::clicked, dialog, refresh);
-    QObject::connect(open, &QPushButton::clicked, dialog, [openPage = actions.openPage, selected] { openPage(pageFor(selected())); });
+    QObject::connect(open, &QPushButton::clicked, dialog, [openPage = actions.openPage, review = actions.reviewPreset, selected, table, dialog] {
+        const auto kind = selected();
+        const QString name = table->currentItem() ? table->currentItem()->text(0) : QString();
+        dialog->close();
+        openPage(pageFor(kind));
+        if (review && kind == Waiting::Preset && !name.isEmpty()) review(name);
+    });
     QObject::connect(approve, &QPushButton::clicked, dialog, [ask = actions.approve, dialog, approve, refresh] {
         ask(dialog, approve->property("presets").toStringList(), [guard = QPointer<QDialog>(dialog), refresh](const QString &error) {
             if (!guard) return;
             refresh();
-            if (!error.isEmpty()) QMessageBox::warning(guard, QCoreApplication::translate("PresetApprovals", "Approve presets"), error);
+            if (!error.isEmpty()) tuneissues::show(guard, QCoreApplication::translate("PresetApprovals", "Approve presets"), error);
         });
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     retitle();
-    if (first) fill(*first); else refresh();
+    refresh();
     dialog->show();
     dialog->raise();
-}
-
-void showList(QWidget *parent, const Actions &actions, bool onlyIfWaiting) {
-    if (auto *open = parent->findChild<QDialog *>(QStringLiteral("presetApprovalList"))) {
-        open->raise();
-        open->activateWindow();
-        return;
-    }
-    if (!onlyIfWaiting) { openList(parent, actions, nullptr); return; }
-    actions.collect([parent = QPointer<QWidget>(parent), actions](const Report &report) {
-        if (parent && !report.waiting.isEmpty() && !parent->findChild<QDialog *>(QStringLiteral("presetApprovalList")))
-            openList(parent, actions, &report);
-    });
 }
 }  // namespace presetapprovals

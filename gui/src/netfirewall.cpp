@@ -1,6 +1,7 @@
 #include "netfirewall.h"
 #include "glyphs.h"
 #include "outputtables.h"
+#include "pageparts.h"
 
 #include "netrules.h"
 #include "theme.h"
@@ -157,10 +158,12 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     enabled_->setToolTip(tr("Off: the policies and rules stay saved but nothing is filtered."));
     top->addWidget(enabled_);
     top->addSpacing(14);
-    top->addWidget(new QLabel(tr("Incoming by Default")));
+    auto *inName = new QLabel(tr("Incoming by Default"));
+    top->addWidget(inName);
     inbound_ = policyBox();
     top->addWidget(inbound_);
-    top->addWidget(new QLabel(tr("Outgoing by Default")));
+    auto *outName = new QLabel(tr("Outgoing by Default"));
+    top->addWidget(outName);
     outbound_ = policyBox();
     top->addWidget(outbound_);
     pingIn_ = new QCheckBox(tr("Answer ping"));
@@ -244,6 +247,13 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     note->setProperty("role", "muted");
     note->setWordWrap(true);
     v->addWidget(note);
+
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        auto *policies = new FoldRow({enabled_, strip({inName, inbound_}), strip({outName, outbound_}), pingIn_, pingOut_});
+        tablePage(v, (new ActionBar(nullptr, policies, nullptr))->bare(HEAD_ROW), {info_, note},
+                  new ActionBar(strip({bDel, bUp, bDown, pin}), new Keys(bEdit, primary(bAdd), bToggle), strip({diff, impact, bCheck})));
+    }
 
     connect(enabled_, &QCheckBox::clicked, this, [this](bool on) {
         const auto revision = fw_;

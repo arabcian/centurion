@@ -16,7 +16,14 @@ pub mod ocjournal;
 pub mod proc;
 pub mod profiles;
 pub mod safety;
+#[cfg(test)]
+mod audit_tests;
+#[cfg(test)]
+mod sim;
+#[cfg(test)]
+mod sim_tests;
 pub mod timefmt;
+pub mod trial;
 pub mod types;
 
 pub use nvapi::{Gpu, NvError};

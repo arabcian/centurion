@@ -7,12 +7,17 @@
 #include <QKeySequenceEdit>
 #include <QLineEdit>
 #include "../src/notifyprefs.h"
+#include "../src/optimizestudio.h"
+#include <QPlainTextEdit>
 #include "../src/optimizetab.h"
+#include "../src/knobrow.h"
+#include "../src/int64spinbox.h"
 #include "../src/launcherwatch.h"
 #include "../src/smartwatch.h"
 #include <QCheckBox>
 #include <QSpinBox>
 #include <QToolTip>
+#include <QElapsedTimer>
 #include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
@@ -36,6 +41,10 @@
 #include <unistd.h>
 #include "../src/quickpanel.h"
 #include "../src/hometab.h"
+#include "../src/fancurvedialog.h"
+#include "../src/lampcanvas.h"
+#include "../src/pindialog.h"
+#include "lamplayout319.h"
 #include "../src/dbusapi.h"
 #include <QDBusConnectionInterface>
 #include <QDBusPendingReply>
@@ -63,6 +72,10 @@
 #include <QThreadPool>
 #include <atomic>
 #include <cstdio>
+#include <QScopeGuard>
+#include <utility>
+
+namespace pp { extern QString testClassDir; }
 
 namespace sysinfo {
 QString testHwmon, testPower, testPowercap, testDrm;
@@ -73,14 +86,17 @@ std::function<PresentationReading(PresentationMetric)> testReader;
 }
 std::function<QString()> testCharge;
 QString testFanHwmon;
+bool testDeviceReads = false;             // read the fan files too (homeguard_test.cpp)
+std::optional<bool> testSilentAccess;     // unset = as on this machine
+std::optional<QString> testNvidiaPci;     // unset = this machine's; empty = no NVIDIA GPU
 std::function<QHash<QString, int>()> testFirmware;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 
-static void until(auto ready) {
+static void until(auto ready, int line = __builtin_LINE()) {
     QElapsedTimer timer;
     timer.start();
     while (!ready()) {
-        CHECK(timer.elapsed() < 4000);
+        if (timer.elapsed() >= 4000) { std::fprintf(stderr, "FAIL %d: still waiting\n", line); std::abort(); }
         QApplication::processEvents();
         QThread::msleep(1);
     }
@@ -456,19 +472,20 @@ static void overviewTest() {
             }
             return used;
         };
+        const int wideColumns = theme::experimentalEnabled() ? 5 : 4;  // Experimental: two on each side of the emblem
         host.setCurrentWidget(overview);
         until([&] { return bool(reply); });
         std::exchange(reply, {})({{"ok", true}, {"cards", areas}});
         CHECK(overview->cards() == beforeShow && beforeShow.size() == areas.size());
         until([&] {
-            return areaScroll->viewport()->width() >= 1100 && usedColumns() == 4 &&
+            return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
         const int firstHeight = areaGrid->rowMinimumHeight(0);
         host.resize(1651, 850);
         QApplication::processEvents();
         QApplication::processEvents();
-        CHECK(usedColumns() == 4);
+        CHECK(usedColumns() == wideColumns);
         CHECK(qAbs(areaGrid->rowMinimumHeight(0) - firstHeight) <= overview->fontMetrics().height());
 
         // A viewport can change even if OverviewPage itself does not (e.g.
@@ -478,7 +495,7 @@ static void overviewTest() {
         until([&] { return usedColumns() == 2 && areaGrid->rowMinimumHeight(3) > 0; });
         CHECK(overview->size() == before);
         areaScroll->viewport()->setFixedWidth(1650);
-        until([&] { return usedColumns() == 4 && areaGrid->rowMinimumHeight(3) == 0; });
+        until([&] { return usedColumns() == wideColumns && areaGrid->rowMinimumHeight(3) == 0; });
 
         auto *areaFilter = overview->findChild<QComboBox *>("healthAreaFilter");
         CHECK(areaFilter);
@@ -486,7 +503,7 @@ static void overviewTest() {
         CHECK(areaGrid->count() == 0);
         for (int r = 0; r < areaGrid->rowCount(); ++r) CHECK(areaGrid->rowMinimumHeight(r) == 0);
         areaFilter->setCurrentIndex(0);
-        until([&] { return areaGrid->count() == 8 && usedColumns() == 4 && areaGrid->rowMinimumHeight(0) > 0; });
+        until([&] { return areaGrid->count() == 8 && usedColumns() == wideColumns && areaGrid->rowMinimumHeight(0) > 0; });
         host.hide();
     }
     testOverviewHelper = {};
@@ -793,7 +810,7 @@ struct HomeTabTest {
             auto *caption = new QLabel(i == 7 ? QStringLiteral("CCD başına CPU güç ayarları") : QStringLiteral("Sensor %1").arg(i + 1));
             caption->setWordWrap(true);
             sparks.append(grid.add(caption, value));
-            if (i != 7 && i != 8) for (double v : {40., 42., 45.}) sparks.last()->push(v);  // CCD, USB-C: text only
+            if (i != 7 && i != 8) for (double v : {40., 42., 45.}) { sysinfo::testClock += telemetry::Tick(2000); sparks.last()->push(v); }  // CCD, USB-C: text only
         }
         grid.show();
         auto settled = [&](int width, int height) {
@@ -863,20 +880,27 @@ struct HomeTabTest {
         }
         CHECK(widest < narrowest);
 
-        // A missing reading hides the trace (no stale endpoint); a new one brings it back.
+        // A missing reading keeps the trace without its end point; the next one starts a new piece of it.
         sparks.first()->push(std::nullopt);
-        CHECK(sparks.first()->isHidden() && sparks.first()->values_.size() == 3);
-        sparks.first()->push(46.);
-        CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
-        for (int i = 0; i < 70; ++i) sparks.first()->push(i);
+        CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 3 && sparks.first()->gap_);
+        sysinfo::testClock += telemetry::Tick(2000); sparks.first()->push(46.);
+        CHECK(sparks.first()->values_.size() == 4 && !sparks.first()->gap_ && sparks.first()->breaks_.last());
+        sparks.first()->push(47., sysinfo::testClock.count());  // the same acquisition again
+        CHECK(sparks.first()->values_.size() == 4);
+        for (int i = 0; i < 70; ++i) { sysinfo::testClock += telemetry::Tick(2000); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
         // The trace covers the same time at every refresh interval.
         sparks.first()->setStep(500);
-        for (int i = 0; i < 300; ++i) sparks.first()->push(i);
+        for (int i = 0; i < 300; ++i) { sysinfo::testClock += telemetry::Tick(500); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 240);
         sparks.first()->setStep(10000);
-        for (int i = 0; i < 20; ++i) sparks.first()->push(i);
+        for (int i = 0; i < 20; ++i) { sysinfo::testClock += telemetry::Tick(10000); sparks.first()->push(i); }
         CHECK(sparks.first()->values_.size() == 12);
+        sysinfo::testClock += telemetry::Tick(121000);  // everything left the time axis: the tile gives the place back
+        sparks.first()->push(std::nullopt);
+        CHECK(sparks.first()->values_.isEmpty() && sparks.first()->isHidden());
+        sparks.first()->push(40.);
+        CHECK(!sparks.first()->isHidden());
 
         // The dial repaints when its picture changes (a tick, the colour, the peak or the limit), not on every reading.
         struct Paints final : QObject {
@@ -907,6 +931,28 @@ struct HomeTabTest {
         const QImage hot = dial.grab().toImage();
         dial.setValue(69.99);                           // the same ticks, one step cooler
         CHECK(dial.grab().toImage() != hot);
+
+        // Ryzen red: the plain reading, the zone past the limit and the alarm are three different colours in every
+        // palette, the red is readable there, and a palette change reaches the dial.
+        const auto apart = [](const QColor &a, const QColor &b) {
+            return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+        };
+        const QString before = theme::currentTheme();
+        dial.setRedInk(theme::RYZEN);
+        dial.setLimit(89.);
+        dial.setValue(60.);
+        for (const auto &entry : theme::themes()) {
+            if (!theme::applyLivePalette(*qApp, entry.first)) continue;
+            const QColor red(theme::RYZEN);
+            CHECK(theme::contrastRatio(red, QColor(theme::BG2)) >= 4.0);
+            CHECK(dial.calm() && dial.glow() == red);
+            CHECK(apart(red, QColor(theme::WARN)) >= 60);
+        }
+        CHECK(theme::applyLivePalette(*qApp, before));
+        dial.setValue(84.);
+        CHECK(!dial.calm() && dial.glow() == QColor(theme::WARN));
+        dial.setValue(89.);
+        CHECK(!dial.calm() && dial.glow() == QColor(theme::DANGER));
     }
     static void dashboard() {
         QTemporaryDir prefs;
@@ -927,7 +973,29 @@ struct HomeTabTest {
             CHECK(file.open(QIODevice::WriteOnly));
             file.write("0");
         }
+        // Five profiles, the most a Legion offers: their keys make the profile card the widest of the three.
+        const QString profiles = prefs.filePath(QStringLiteral("platform-profile"));
+        CHECK(QDir().mkpath(profiles + QStringLiteral("/platform-profile-0")));
+        for (const auto &[name, value] : {std::pair{"name", "lenovo-wmi-gamezone"}, {"profile", "balanced"},
+                                          {"choices", "low-power balanced performance max-power custom"}}) {
+            QFile file(profiles + QStringLiteral("/platform-profile-0/") + QString::fromLatin1(name));
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write(value);
+        }
+        // And a sleeping NVIDIA GPU, so that there are three cards on every machine.
+        const QString gpu = prefs.filePath(QStringLiteral("gpu"));
+        CHECK(QDir().mkpath(gpu + QStringLiteral("/power")));
+        {
+            QFile file(gpu + QStringLiteral("/power/runtime_status"));
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write("suspended");
+        }
+        const auto machineGpu = std::exchange(testNvidiaPci, gpu);
+        const auto restoreGpu = qScopeGuard([&] { testNvidiaPci = machineGpu; });
+        const QString machineProfiles = std::exchange(pp::testClassDir, profiles);
+        const auto restoreProfiles = qScopeGuard([&] { pp::testClassDir = machineProfiles; });
         HomeTab home;
+        CHECK(home.buttons_.size() == 5 && home.gpuCard_);
         home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
@@ -1014,8 +1082,16 @@ struct HomeTabTest {
         // Just above the one-row cutoff, switch modes without issuing any hardware command.
         int required = 840;
         for (auto *card : top())
-            if (card != power) required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
-        home.resize(home.width() - host->width() + required + 20, 960);
+            required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
+        // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
+        const int around = home.width() - host->width();
+        for (int width = 800; width < required + 20; width += 20) {
+            home.resize(around + width, 960);
+            settle();
+            if (power->y() == 0) wide();
+            else CHECK(power->width() == host->width() && power->y() > home.cpuCard_->geometry().bottom());
+        }
+        home.resize(around + required + 20, 960);
         settle();
         wide();
         auto checkModes = [&] {
@@ -1044,6 +1120,19 @@ struct HomeTabTest {
             check(true, false, home.maxBannerBtn_, "6500 RPM");
             check(true, true, home.fullSpeedOffBtn_, "10000 RPM");
             check(false, false, home.maxAllBtn_, "0 RPM");
+            // An unverified Auto and a long message move nothing either; the message is whole in its tooltip.
+            const QString note(400, QLatin1Char('n'));
+            home.fanRecovery_ = true;
+            home.setMaxMode(false, false);
+            home.showStatus(note, 0);
+            settle();
+            CHECK(home.fanRetryBtn_->isVisible() && home.fanRetryBtn_->width() >= home.fanRetryBtn_->minimumSizeHint().width());
+            CHECK(home.fanRetryBtn_->parentWidget()->geometry() == actionRect && home.status_->toolTip() == note);
+            CHECK(power->geometry() == powerRect && details->geometry() == deviceRect);
+            home.fanRecovery_ = false;
+            home.setMaxMode(false, false);
+            home.showStatus(QString(), 0);
+            settle();
         };
         checkModes();
         home.resize(1440, 810);
@@ -1200,6 +1289,7 @@ struct HomeTabTest {
         CHECK(home.liveRows_.last().value->text() == "package 10.0 W");
         CHECK(home.limiterText().contains("PL1"));
 
+        sysinfo::testClock += telemetry::Tick(2000);
         home.refreshLive();
         panel.refreshLive();
         until([&] { return cpu == 2 && battery == 2 && package == 2; });
@@ -1297,10 +1387,6 @@ struct HomeTabTest {
             ++firmwareReads;
             return QHash<QString, int>{{"cpu_temp", 90}};
         };
-        auto *combo = home.charge_ = new QComboBox(&home);
-        combo->addItem("Standard", "Standard");
-        combo->addItem("Fast", "Fast");
-        combo->setCurrentIndex(1);
         QSemaphore telemetryGate, deviceGate;
         std::atomic<int> calls{}, scans{}, active{}, peak{};
         sysinfo::PresentationReading sample;
@@ -1315,14 +1401,16 @@ struct HomeTabTest {
             CHECK(telemetryGate.tryAcquire(1, 5000));
             return sample;
         };
-        testCharge = [&] {
-            int n = ++active;
+        // The second stage of a sweep: a row without a metric, read on the worker.
+        auto *second = new QLabel(&home);
+        home.liveRows_.append({new QLabel(&home), second, [&] {
+            const int n = ++active;
             peak = std::max(n, peak.load());
             ++scans;
             CHECK(deviceGate.tryAcquire(1, 5000));
             --active;
-            return QStringLiteral("[Standard] Fast");
-        };
+            return QStringLiteral("second");
+        }, {}, nullptr, {}, false});
         auto idle = [&] { return home.livePhase_ == Phase::Idle; };
         home.show();
         until([&] { return calls == 1; });
@@ -1344,27 +1432,20 @@ struct HomeTabTest {
         }
         deviceGate.release();
         until([&] { return calls == 2; });
-        CHECK(combo->currentIndex() == 1 && plot->samples_.isEmpty() && value->text().isEmpty());
+        CHECK(plot->samples_.isEmpty() && value->text().isEmpty());
         telemetryGate.release(20);
         until([&] { return scans == 2; });
-        ++home.deviceGen_;
-        ++home.devicePending_;
-        --home.devicePending_;
-        ++home.deviceGen_;
         deviceGate.release();
         until(idle);
-        CHECK(peak == 1 && scans == 2 && combo->currentIndex() == 1);
+        CHECK(peak == 1 && scans == 2);
         CHECK(firmwareReads == 1); // hidden during the first device call
         CHECK(plot->samples_.size() == 1 && plot->samples_.last().cpu == 94);
         CHECK(spark->values_ == QList<double>{94} && home.limiterTone_ == "warn");
         home.refreshLive();
         until([&] { return scans == 3; });
-        ++home.devicePending_;
         sysinfo::testClock += sample.ttl;
         deviceGate.release(4);
         until(idle);
-        CHECK(combo->currentIndex() == 1);
-        --home.devicePending_;
         auto missing = [&] {
             CHECK(!plot->samples_.last().cpu && spark->values_.size() == 1);
             CHECK(home.limiterText_.isEmpty());
@@ -1375,7 +1456,6 @@ struct HomeTabTest {
         home.refreshLive();
         until(idle);
         missing();
-        CHECK(combo->currentIndex() == 0);
         sample.values["cpu_temp_c"] = std::numeric_limits<double>::quiet_NaN();
         home.refreshLive();
         until(idle);
@@ -1411,12 +1491,10 @@ struct HomeTabTest {
         });
         home.hide();
         home.liveRows_.clear();
-        ++home.devicePending_;
         home.show();
         telemetryGate.release();
         until([&] { return deliveries == 2 && idle(); });
         CHECK(value->text() == oldText && calls == 8 && scans == 7);
-        --home.devicePending_;
 
         // Hold the only pool thread until after hide. Exercise each source
         // without requesting telemetry, so only the second stage is queued.
@@ -1432,22 +1510,71 @@ struct HomeTabTest {
         QSemaphore busy, unblock;
         pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 5000)); });
         CHECK(busy.tryAcquire(1, 3000));
-        int before = scans;
         home.show();
         until([&] { return home.livePhase_ == Phase::ReadingDevices; });
         home.hide();
         unblock.release();
         until(idle);
-        CHECK(scans == before && getters == 0 && firmwareReads == 1);
+        CHECK(getters == 0 && firmwareReads == 1);
         home.show();
         until(idle);
-        CHECK(scans == before + 1 && getters == 1 && firmwareReads == 2);
+        CHECK(getters == 1 && firmwareReads == 2);
         CHECK(value->text() == "local");
         home.hide();
         pool->waitForDone();
-        testCharge = {};
         testFirmware = {};
         sysinfo::testReader = {};
+        deviceReads();
+    }
+
+    // The device rows are read beside the sweep: one read at a time, one more for any number of requests meanwhile,
+    // and an answer older than a write, a direct read or a suspend is not shown.
+    static void deviceReads() {
+        HomeTab home(HomeTab::Isolated{});
+        auto *combo = home.charge_ = new QComboBox(&home);
+        combo->addItem("Standard", "Standard");
+        combo->addItem("Fast", "Fast");
+        combo->setCurrentIndex(1);
+        QSemaphore gate;
+        std::atomic<int> reads{}, active{}, peak{};
+        std::atomic<bool> readable{true};
+        testCharge = [&] {
+            const int n = ++active;
+            peak = std::max(n, peak.load());
+            ++reads;
+            CHECK(gate.tryAcquire(1, 5000));
+            --active;
+            return readable ? QStringLiteral("[Standard] Fast") : QString();
+        };
+        const auto done = [&] { return !home.deviceReadBusy_; };
+        const auto begin = [&] {
+            const int n = reads;
+            combo->setCurrentIndex(1);
+            home.refreshDeviceAsync();
+            until([&] { return reads == n + 1; });
+        };
+        for (int i = 0; i < 100; ++i) home.refreshDeviceAsync();
+        until([&] { return reads == 1; });
+        CHECK(home.deviceReadBusy_ && combo->currentIndex() == 1);
+        gate.release(10);
+        until(done);
+        CHECK(reads == 2 && peak == 1 && combo->currentIndex() == 0);
+        CHECK(gate.tryAcquire(gate.available()));
+
+        begin(); ++home.deviceGen_; gate.release(); until(done);          // a write since
+        CHECK(combo->currentIndex() == 1);
+        begin(); ++home.deviceReadEpoch_; gate.release(); until(done);    // a direct read since
+        CHECK(combo->currentIndex() == 1);
+        begin(); sysinfo::testSuspend += 500000000; gate.release(); until(done);
+        CHECK(combo->currentIndex() == 1);
+        begin(); sysinfo::testClock += telemetry::Tick(7000); gate.release(); until(done);
+        CHECK(combo->currentIndex() == 1);
+        begin(); gate.release(); until(done);
+        CHECK(combo->currentIndex() == 0);
+        readable = false;                                                 // unreadable is not the last known mode
+        begin(); gate.release(); until(done);
+        CHECK(combo->currentIndex() == -1);
+        testCharge = {};
     }
 };
 
@@ -2519,7 +2646,8 @@ static void optimizeLazyTest() {
     qputenv("XDG_CONFIG_HOME", root.path().toLocal8Bit());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
-    qputenv("CENTURION_UI", "experimental");
+    theme::offerClassicLayout();
+    qputenv("CENTURION_UI", "classic");
     theme::load();
     theme::apply(*qApp);
     const QString describe = root.filePath(QStringLiteral("describe.json"));
@@ -2563,70 +2691,521 @@ static void optimizeLazyTest() {
         // System tools pages live in Health in the window; here nobody owns them.
         for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
     }
+    // The Experimental page: the same rule for its rows, and the panel at the right says what the presets set.
+    qputenv("CENTURION_UI", "experimental");
+    theme::load();
+    theme::apply(*qApp);
+    CHECK(theme::experimentalEnabled());
+    const auto rows = [] {
+        QStringList keys;
+        for (QWidget *w : QApplication::allWidgets())
+            if (auto *row = qobject_cast<knobs::Row *>(w); row && row->kind() == knobs::Columns::Tuning) keys << row->face().title;
+        keys.sort();
+        return keys;
+    };
+    CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
+    for (const auto &[name, value] : {std::pair{"Mine", "60"}, std::pair{"Other", "35"}, std::pair{"Third", "35"}}) {
+        QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
+        CHECK(preset.open(QIODevice::WriteOnly));
+        preset.write(QByteArray(R"({"values":{"vm.swappiness":)") + value + "}}");
+    }
     {
         OptimizeTab tab;
+        CHECK(rows().isEmpty());  // nothing shown yet
+        tab.resize(1700, 900);
         tab.show();
         QCoreApplication::processEvents();
+        CHECK(rows() == QStringList{QStringLiteral("Frequency governor")});  // the current group: CPU
         auto *search = tab.findChild<QLineEdit *>(QStringLiteral("optimizeSettingSearch"));
-        CHECK(search && includes() == 1);
+        CHECK(search);
         search->setText(QStringLiteral("swappiness"));
-        Q_EMIT search->returnPressed();
-        QCoreApplication::processEvents();
-        CHECK(tab.findChild<QTabWidget *>()->tabText(tab.findChild<QTabWidget *>()->currentIndex()).startsWith(QStringLiteral("Memory")));
-        CHECK(includes() == 4);
-        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
-    }
-    {   // Beside the explanation panel the tooltip says what the presets set; without the panel it explains the setting.
-        CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
-        for (const auto &[name, value] : {std::pair{"Mine", "60"}, std::pair{"Other", "35"}, std::pair{"Third", "35"}}) {
-            QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
-            CHECK(preset.open(QIODevice::WriteOnly));
-            preset.write(QByteArray(R"({"values":{"vm.swappiness":)") + value + "}}");
-        }
-        OptimizeTab tab;
-        tab.resize(1700, 700);
-        tab.show();
-        QCoreApplication::processEvents();
-        auto *groups = tab.findChild<QTabWidget *>();
-        for (int i = 0; i < groups->count(); ++i)
-            if (groups->tabText(i).startsWith(QStringLiteral("Memory"))) groups->setCurrentIndex(i);
-        QCoreApplication::processEvents();
+        QElapsedTimer waited;
+        waited.start();
+        while (!rows().contains(QStringLiteral("Swap tendency")) && waited.elapsed() < 3000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        knobs::Row *found = nullptr;
+        for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible()) { CHECK(!found); found = row; }
+        CHECK(found && found->face().title == QStringLiteral("Swap tendency"));
         QWidget *editor = nullptr;
-        for (auto *spin : tab.findChildren<QAbstractSpinBox *>())
-            if (spin->property("settingKey").toString() == QStringLiteral("vm.swappiness")) editor = spin;
-        CHECK(editor && editor->toolTip().contains(QStringLiteral("vm.swappiness")));
-        const auto hover = [&] {
-            QToolTip::hideText();
-            const QPoint at = editor->rect().center();
-            QHelpEvent help(QEvent::ToolTip, at, editor->mapToGlobal(at));
-            QApplication::sendEvent(editor, &help);
-            return QToolTip::text();
-        };
-        const QString presets = hover();
-        CHECK(!presets.contains(QStringLiteral("vm.swappiness")));
-        CHECK(presets.contains(QStringLiteral("<b>60 (live)</b>")) && presets.contains(QStringLiteral("Mine</td>")));  // built-in presets come first
-        CHECK(presets.contains(QStringLiteral("<b>35</b></td><td>Other, Third")));
-        CHECK(presets.contains(QStringLiteral("Allowed range: 0 – 200")));
-        tab.resize(900, 700);
+        for (auto *spin : found->findChildren<QAbstractSpinBox *>()) editor = spin;
+        CHECK(editor);
+        Q_EMIT found->picked(true);
         QCoreApplication::processEvents();
-        CHECK(hover() == editor->toolTip());
-        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
+        QStringList said;
+        for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible()) said << l->text();
+        CHECK(said.contains(QStringLiteral("Value in the presets")) && said.contains(QStringLiteral("Other, Third")));
+        CHECK(std::any_of(said.cbegin(), said.cend(), [](const QString &t) { return t.endsWith(QStringLiteral("Mine")); }));  // built-in presets come first
+        CHECK(said.contains(QStringLiteral("0 – 200")));
+        // The key names as many settings as Apply takes: none while nothing differs, then the changed one.
+        const auto counted = [&] {
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QStringLiteral("Apply 1 "))) return true;
+            return false;
+        };
+        CHECK(!counted());
+        auto *number = qobject_cast<Int64SpinBox *>(editor);
+        CHECK(number);
+        number->setValue(35);
+        QCoreApplication::processEvents();
+        CHECK(counted());
+        number->setValue(60);
+        QCoreApplication::processEvents();
+        CHECK(!counted());
+        // One frame: the three panels and the names of the columns stand at one place in every view and on every page of it.
+        search->clear();
+        const auto settle = [] { for (int i = 0; i < 5; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };
+        const auto frame = [&tab] {
+            QStringList at;
+            for (auto *panel : tab.findChildren<QFrame *>(QStringLiteral("tunePanel")))
+                if (panel->isVisible()) at << QStringLiteral("%1,%2 %3x%4").arg(panel->mapTo(&tab, QPoint()).x()).arg(panel->mapTo(&tab, QPoint()).y()).arg(panel->width()).arg(panel->height());
+            auto *field = tab.findChild<QLineEdit *>(QStringLiteral("optimizeSettingSearch"));
+            return at << QString::number(field->mapTo(&tab, QPoint()).y()) << QString::number(field->width());
+        };
+        QTabBar *views = nullptr;
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) views = bar;
+        CHECK(views);
+        settle();
+        const QStringList first = frame();
+        CHECK(first.size() == 5);  // three panels, then the row over them
+        int namesAt = -1;
+        const auto same = [&](const QString &where) {
+            settle();
+            if (frame() != first) std::fprintf(stderr, "%s: %s, not %s\n", qPrintable(where), qPrintable(frame().join(QStringLiteral(" | "))), qPrintable(first.join(QStringLiteral(" | "))));
+            CHECK(frame() == first);
+            for (auto *w : tab.findChildren<QWidget *>())
+                if (dynamic_cast<knobs::Heads *>(w) && w->isVisible()) {
+                    const int y = w->mapTo(&tab, QPoint()).y();
+                    if (namesAt < 0) namesAt = y;
+                    CHECK(y == namesAt);
+                }
+        };
+        const auto open = [&](const char *name) {
+            for (auto *key : tab.findChildren<QPushButton *>(QStringLiteral("groupKey")))
+                if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); same(QString::fromLatin1(name)); return; }
+            CHECK(!"no such key");
+        };
+        same(QStringLiteral("Settings"));
+        open("Game Launch");
+        // Its drop-downs are as wide as their column, whatever choices they hold.
+        QSet<int> widths;
+        for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible() && row->kind() == knobs::Columns::Launch) for (auto *box : row->findChildren<QComboBox *>()) widths << box->width();
+        CHECK(widths.size() == 1);
+        open("Boot Options");
+        open("CPU");
+        for (int i = 1; i < views->count(); ++i) {
+            views->setCurrentIndex(i);
+            same(views->tabText(i));
+            if (i == 1) { open("Game measurements"); open("Calibration"); open("Gaming"); }
+        }
+        QList<QWidget *> owned;  // all of them first: a new page reads the boot line of the others
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
+    }
+    // What the first design of the page had left out: each is reachable where its subject stands.
+    CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"ok":true,"state":{"active":true,"keys":["vm.swappiness"]},"boot":{"preset":"Gone","values":{"vm.swappiness":35}},
+        "conflicts":[{"kind":"swap","message":"Disk swap first"},{"kind":"power","message":"EPP mismatch"}],"tunables":[
+        {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"35","min":0,"max":200},
+        {"key":"vm.max_map_count","group":"Memory","home":"","label":"Max map count","kind":"int","available":false,"current":"","min":0,"max":100}]})");
+    f.close();
+    {
+        OptimizeTab tab;
+        tab.resize(1700, 900);
+        tab.show();
+        const auto settle = [] { for (int i = 0; i < 8; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } };
+        settle();
+        auto *page = tab.findChild<optimizestudio::Page *>();
+        CHECK(page);
+        const auto button = [&](const char *name) {
+            QPushButton *found = nullptr;
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
+            return found;
+        };
+        const auto label = [&](const char *part) {
+            QLabel *found = nullptr;
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
+            return found;
+        };
+        const auto press = [&](QLabel *l) { CHECK(l); Q_EMIT l->linkActivated(QStringLiteral("x")); settle(); };
+        auto *conflicts = label("conflicts");
+        CHECK(conflicts);
+        Q_EMIT conflicts->linkActivated(QStringLiteral("conflicts"));
+        settle();
+        auto *issues = page->findChild<QDialog *>("optimizationIssues");
+        CHECK(issues && issues->isVisible());
+        auto *body = issues->findChild<QPlainTextEdit *>();
+        CHECK(body && body->toPlainText().contains("Disk swap first") && body->toPlainText().contains("EPP mismatch"));
+        issues->close();
+        settle();
+        // The values can be read again without knowing the F5 key.
+        CHECK(label("Read the values again"));
+        // Settings this computer does not have are counted, and shown when they are asked for.
+        button("All")->click();
+        settle();
+        CHECK(!label("Not on this kernel or hardware"));
+        press(label("Show them"));
+        CHECK(label("Not on this kernel or hardware"));
+        press(label("Hide them"));
+        CHECK(!label("Not on this kernel or hardware"));
+        // What another program changed can be accepted.
+        page->setDrift({QStringLiteral("vm.swappiness")}, {});
+        button("Changed")->click();
+        settle();
+        CHECK(label("Changed by another program afterwards"));
+        press(label("Leave it and hide the notice"));
+        CHECK(!label("Changed by another program afterwards") && label("Away from stock"));
+        // A quick search: its other balances can still be worked out, and the whole report opens.
+        const auto report = [](const char *more) {
+            return QJsonDocument::fromJson(QByteArray(R"({"ok":true,"goal":"gaming","goal_label":"Gaming","name":"Autotune Gaming","rationale":{"vm.swappiness":"why","run":"why"},
+                "preset":{"values":{"vm.swappiness":10},"run":{"nice":-5,"affinity":"none","timerslack_ns":1}},"decisions":[{"key":"vm.swappiness","source":"measured"}])") + more + "}").object();
+        };
+        const QJsonObject quick = report(R"(,"explore_available":true)"), deep = report(R"j(,"alternatives":[{"label":"Leaner memory (x)","weights":{"memory":2.0},"changes":[{"key":"vm.swappiness","from":"10","value":"20"}],"predicted":{}}],
+            "sensitivity":[{"key":"vm.swappiness","value":"10","flips":["power -30 % -> 60","latency +30 % -> (leave)"]}],"sensitivity_untried":["memory"])j");
+        CHECK(!quick.isEmpty() && !deep.isEmpty());
+        auto bad = quick;
+        bad["preset"] = QJsonObject{{"values", QJsonObject{{"vm.swappiness", 250}, {"vm.max_map_count", 55}, {"old.setting", 17}}}};
+        page->showReport(bad);
+        settle();
+        CHECK(!label("Every setting of this proposal is in place already."));
+        press(label("Show excluded values"));
+        issues = page->findChild<QDialog *>("optimizationIssues");
+        CHECK(issues && issues->isVisible());
+        body = issues->findChild<QPlainTextEdit *>();
+        CHECK(body && body->toPlainText().contains("vm.swappiness") && body->toPlainText().contains("250")
+              && body->toPlainText().contains("0…200") && body->toPlainText().contains("old.setting")
+              && body->toPlainText().contains("vm.max_map_count"));
+        issues->close();
+        settle();
+        page->showReport(quick);
+        settle();
+        CHECK(button("Full report…") && label("launch boost: priority (nice) -5 · precise timers"));
+        CHECK(!label("Close calls") && !button("Use these weights"));
+        page->showReport(deep);
+        settle();
+        CHECK(!button("Explore…"));
+        press(label("Close calls"));
+        CHECK(label("less") && label("left alone") && label("Not tried: the weights of"));
+        CHECK(!button("Use these weights"));  // the proposal has the weights already
+        button("Less memory")->click();
+        settle();
+        CHECK(button("Use these weights"));
+        // Values written at boot that belong to no preset of the list can still be stopped.
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
+        settle();
+        CHECK(button("Written at every boot"));
+        auto *filter = tab.findChild<QLineEdit *>("optimizeSettingSearch");
+        CHECK(filter);
+        page->openPreset("Mine");
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        CHECK(button("Apply anyway…"));
+        filter->setText("NoSuchOptimizationPreset");
+        settle();
+        CHECK(!button("Apply 1 change(s)") && !button("Approve…"));
+        filter->setText("Mine");
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        bool checked = false;
+        QObject::connect(&tab, &OptimizeTab::presetApprovalCheckRequested, &tab, [&] { checked = true; });
+        press(label("Check the approvals again"));
+        CHECK(checked && label("Checking preset approvals"));
+        tab.setPresetApprovalCheck(false, false);
+        settle();
+        CHECK(label("Some approvals could not be checked"));
+        QList<QWidget *> owned;
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
+    }
+    // A setting for all with narrower ones beside it: "mixed" is a choice that hands it over to them, never a value to write.
+    CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"j({"ok":true,"state":{"active":true,"keys":["pci.aspm_links","irq.affinity"],"originals":{"irq.affinity":"all"}},"boot":{},
+        "shadows":[{"global":"irq.affinity","when":null,"keys":["irq.nvme"]}],"refines":[{"global":"cpu.boost","keys":["cpu.boost_ccd0","cpu.boost_ccd1"]}],"tunables":[
+        {"key":"cpu.boost","group":"CPU","home":"","label":"Boost","kind":"bool","available":true,"current":"mixed"},
+        {"key":"cpu.boost_ccd0","group":"CPU","home":"","label":"Boost CCD0","kind":"bool","available":true,"current":"1"},
+        {"key":"cpu.boost_ccd1","group":"CPU","home":"","label":"Boost CCD1","kind":"bool","available":true,"current":"0"},
+        {"key":"irq.affinity","group":"CPU","home":"","label":"IRQ","kind":"choice","available":true,"current":"ccd1","options":[{"value":"all","label":"all"},{"value":"ccd1","label":"ccd1"}]},
+        {"key":"irq.nvme","group":"CPU","home":"","label":"IRQ NVMe","kind":"choice","available":true,"current":"ccd1","options":[{"value":"all","label":"all"},{"value":"ccd1","label":"ccd1"}]},
+        {"key":"pci.aspm_links","group":"CPU","home":"","label":"ASPM","kind":"choice","available":true,"current":"stock (per driver)","options":[{"value":"l1","label":"l1"},{"value":"l1ss","label":"l1ss"}]},
+        {"key":"vm.max_map_count","group":"CPU","home":"","label":"Max map count","kind":"int","available":true,"current":"mixed","min":0,"max":100}]})j");
+    f.close();
+    {
+        QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/Auto.json"));
+        CHECK(preset.open(QIODevice::WriteOnly));
+        preset.write(R"j({"values":{"cpu.boost":"mixed","cpu.boost_ccd1":"1","irq.affinity":"mixed","pci.aspm_links":"stock (per driver)"}})j");
+    }
+    {
+        OptimizeTab tab;
+        tab.resize(1700, 1000);
+        tab.show();
+        const auto settle = [] { for (int i = 0; i < 8; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } };
+        settle();
+        auto *page = tab.findChild<optimizestudio::Page *>();
+        CHECK(page);
+        const auto button = [&](const char *name) {
+            QPushButton *found = nullptr;
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
+            return found;
+        };
+        const auto label = [&](const char *part) {
+            QLabel *found = nullptr;
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
+            return found;
+        };
+        button("All")->click();
+        settle();
+        const auto combo = [&](const char *key) {
+            CHECK(page->reveal(QString::fromLatin1(key)));
+            settle();
+            QComboBox *found = nullptr;
+            for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible() && row->face().chosen) found = row->findChild<QComboBox *>();
+            CHECK(found);
+            return found;
+        };
+        const auto choose = [&](QComboBox *box, const char *value) {
+            const int i = box->findData(QString::fromLatin1(value));
+            CHECK(i >= 0);
+            box->setCurrentIndex(i);
+            Q_EMIT box->activated(i);
+            settle();
+        };
+        // The CCDs disagree: that is what the setting for all says, and its parts can be turned.
+        QComboBox *boost = combo("cpu.boost");
+        CHECK(boost->currentData().toString() == QStringLiteral("mixed") && boost->currentText() == QStringLiteral("Mixed · one by one"));
+        CHECK(label("One by one") && button("Nothing to apply") == nullptr);
+        CHECK(combo("cpu.boost_ccd0")->isEnabled());
+        choose(combo("cpu.boost_ccd1"), "1");
+        CHECK(button("Apply 1 change(s)"));
+        choose(boost, "0");
+        CHECK(button("Apply 2 change(s)"));
+        choose(boost, "mixed");  // takes the value for all back, what waits for a part stays
+        CHECK(button("Apply 1 change(s)"));
+        choose(combo("cpu.boost_ccd1"), "0");
+        CHECK(!button("Apply 1 change(s)"));
+        // One that covers its parts frees them.
+        CHECK(combo("irq.nvme")->isEnabled());  // written once and not waiting: it covers nothing
+        QComboBox *irq = combo("irq.affinity");
+        choose(irq, "all");
+        CHECK(!combo("irq.nvme")->isEnabled());
+        choose(irq, "mixed");
+        CHECK(!button("Apply 1 change(s)"));  // nothing to write by itself
+        CHECK(combo("irq.nvme")->isEnabled());
+        choose(combo("irq.nvme"), "all");
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        CHECK(combo("irq.affinity")->currentData().toString() == QStringLiteral("ccd1") && combo("irq.nvme")->isEnabled());
+        // Held, and every device had a value of its own: only the way back is known, and it is offered.
+        QComboBox *aspm = combo("pci.aspm_links");
+        CHECK(aspm->findData(QStringLiteral("mixed")) < 0 && aspm->findData(QStringLiteral("@stock")) >= 0);
+        choose(aspm, "@stock");
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        // A number box shows the word until a number is chosen.
+        CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+        settle();
+        Int64SpinBox *number = nullptr;
+        for (auto *box : tab.findChildren<Int64SpinBox *>()) if (box->isVisible()) number = box;
+        CHECK(number && number->hasWord());
+        number->setValue(7);
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        CHECK(number->hasWord());
+        // A preset saved with such words is valid: they are left out, the part it names stays.
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
+        page->openPreset(QStringLiteral("Auto"));
+        settle();
+        CHECK(!label("mixed") && !label("stock (per driver)"));
+        // A refusal has a way on where the user may decide, and only there.
+        const QJsonObject refused{{"ok", false}, {"rolled_back", true}, {"results", QJsonArray{QJsonObject{{"key", "cpu.boost"}, {"error", "EBUSY"}}}}};
+        const QJsonObject apply{{"op", "apply_preset"}, {"preset", "Auto"}, {"replace", true}};
+        CHECK(page->wayOn(apply, refused).first == QStringLiteral("Apply anyway"));
+        QJsonObject again = apply, stuck = refused, fine = refused;
+        again["allow_partial"] = true;
+        stuck["rolled_back"] = false;
+        fine["ok"] = true;
+        CHECK(page->wayOn(again, refused).first.isEmpty() && page->wayOn(apply, stuck).first.isEmpty() && page->wayOn(apply, fine).first.isEmpty());
+        CHECK(page->wayOn({{"op", "apply"}}, refused).first.isEmpty());
+        // Autotune: what the user switched off stays off for its goal, whatever is opened or worked out in between.
+        const auto proposal = [](const char *goal, const char *boost0, const char *irqs) {
+            return QJsonObject{{"ok", true}, {"goal", goal}, {"name", QStringLiteral("Autotune %1").arg(QLatin1String(goal))},
+                {"preset", QJsonObject{{"values", QJsonObject{{"cpu.boost_ccd0", boost0}, {"cpu.boost_ccd1", "1"}, {"irq.affinity", irqs}, {"pci.aspm_links", "l1"}}}}}};
+        };
+        const auto taken = [&] {
+            int n = 0;
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) n += row->isVisible() && row->face().take.value_or(false);
+            return n;
+        };
+        const auto flip = [&] {
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) if (row->isVisible() && row->face().take.value_or(false)) {
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+                QCoreApplication::sendEvent(row, &press);
+                settle();
+                return;
+            }
+            CHECK(!"nothing to switch off");
+        };
+        const auto goal = [&](const char *name) {
+            for (auto *key : tab.findChildren<QPushButton *>(QStringLiteral("groupKey"))) if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); settle(); return; }
+            CHECK(!"no such goal");
+        };
+        page->showReport(proposal("gaming", "0", "all"));
+        settle();
+        const int all = taken();
+        CHECK(all >= 2);
+        flip();
+        CHECK(taken() == all - 1);
+        goal("Desktop");
+        goal("Gaming");
+        CHECK(taken() == all - 1);
+        page->showReport(proposal("gaming", "0", "all"));
+        settle();
+        CHECK(taken() == all - 1);
+        // A changed weight makes the proposal old, and the page says so.
+        CHECK(!label("Changed since this proposal"));
+        QSettings().setValue(QStringLiteral("autotune/weights/gaming"), QByteArray(R"({"latency":2.5})"));
+        page->optionsChanged();
+        settle();
+        CHECK(label("Changed since this proposal") && label("Yours: "));
+        QSettings().remove(QStringLiteral("autotune/weights/gaming"));
+        page->optionsChanged();
+        settle();
+        CHECK(!label("Changed since this proposal") && label("The usual weights of this goal"));
+        QList<QWidget *> owned;
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
     }
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+// Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
+static void studioWidgetsTest() {
+    CHECK(theme::experimentalEnabled());
+    using Curve = QVector<int>;
+    CHECK(fancurve::valid({1, 1, 2, 2, 3, 3, 4, 4, 6, 8}));
+    CHECK(!fancurve::valid({1, 1, 2, 2, 3, 3, 4, 2, 6, 8}) && !fancurve::valid({1, 2, 3}) && !fancurve::valid({1, 1, 1, 1, 1, 1, 1, 1, 1, 1}));
+    CHECK(fancurve::valid(fancurve::legal({9, 1, 0, 20, 3, 3, 3, 3, 3, 3})));
+    CHECK(fancurve::fromText(QStringLiteral("[1, 1, 2, 2, 3, 3, 4, 4, 6, 8]")) == Curve({1, 1, 2, 2, 3, 3, 4, 4, 6, 8}));
+    CHECK(fancurve::fromText(QStringLiteral("1 1 2 2 3 3 4 4 6")).isEmpty() && fancurve::fromText(QStringLiteral("not a curve")).isEmpty());
+
+    FanCurveWidget chart;
+    chart.resize(700, 320);
+    const Curve held{1, 1, 2, 2, 3, 3, 4, 4, 6, 8};
+    chart.setLevels(held);
+    CHECK(!chart.canUndo() && !chart.canRedo());
+    const auto type = [&](int key) {
+        QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(&chart, &down);
+    };
+    type(Qt::Key_Home);
+    type(Qt::Key_Up);
+    CHECK(chart.levels().first() == 2 && fancurve::valid(chart.levels()) && chart.canUndo());
+    type(Qt::Key_PageUp);
+    CHECK(chart.levels() == chart.shifted(0) && fancurve::valid(chart.levels()) && chart.levels() != held);
+    while (chart.canUndo()) chart.undo();
+    CHECK(chart.levels() == held && chart.canRedo());
+    chart.redo();
+    CHECK(chart.levels().first() == 2);
+    chart.setDraft(held);
+    CHECK(chart.canUndo() && !chart.canRedo());
+    CHECK(fancurve::valid(chart.shifted(-20)) && fancurve::valid(chart.shifted(20)));
+    chart.setReadOnly(true);
+    type(Qt::Key_Up);
+    CHECK(chart.levels() == held);
+
+    // An older four-digit PIN still unlocks, a new one needs six digits; both wait for the button, because a PIN
+    // may be longer. A new PIN is asked twice in the same window.
+    const auto enter = [](const QStringList &pins, bool create) {
+        QTimer::singleShot(50, qApp, [pins] {
+            QWidget *window = QApplication::activeModalWidget();
+            CHECK(window);
+            const auto boxes = window->findChildren<QLineEdit *>(QStringLiteral("pinField"));
+            CHECK(boxes.size() == pins.size());
+            CHECK(boxes.first() == window->focusWidget());
+            for (int i = 0; i < pins.size(); ++i)
+                for (const QChar c : pins[i]) {
+                    QKeyEvent down(QEvent::KeyPress, Qt::Key_0 + c.digitValue(), Qt::NoModifier, QString(c));
+                    QApplication::sendEvent(boxes[i], &down);
+                }
+            QPushButton *go = nullptr;
+            for (auto *button : window->findChildren<QPushButton *>()) if (button->isDefault()) go = button;
+            CHECK(go && window->isVisible());
+            if (go->isEnabled()) { go->click(); return; }
+            // What was refused stays open.
+            if (window->isVisible()) QTimer::singleShot(0, window, [window] { static_cast<QDialog *>(window)->reject(); });
+        });
+        return pindialog::ask(nullptr, {}, create);
+    };
+    CHECK(enter({QStringLiteral("2580")}, false) == QStringLiteral("2580"));
+    CHECK(enter({QStringLiteral("258")}, false).isEmpty() && enter({QStringLiteral("25803")}, false).isEmpty());
+    CHECK(enter({QStringLiteral("2580"), QStringLiteral("2580")}, true).isEmpty());
+    CHECK(enter({QStringLiteral("258014"), QStringLiteral("258015")}, true).isEmpty());
+    CHECK(enter({QStringLiteral("258014"), QStringLiteral("258014")}, true) == QStringLiteral("258014"));
+
+    // A keyboard whose colours changed in part looks like one that was drawn at once, and a hidden one keeps no drawing.
+    const auto layout = lighting::streamLayout(lamps319());
+    QVector<QRgb> first(layout.lamps.size()), second;
+    for (qsizetype i = 0; i < first.size(); ++i) first[i] = QColor::fromHsv(int(i * 7 % 360), 220, 255).rgb();
+    second = first;
+    for (int i = 20; i < 26; ++i) second[i] = qRgb(255, 0, 0);
+    LampCanvas live, whole;
+    for (LampCanvas *canvas : {&live, &whole}) {
+        canvas->setAttribute(Qt::WA_DontShowOnScreen);
+        canvas->resize(900, 480);
+        canvas->setLampLayout(layout);
+        canvas->show();
+    }
+    whole.setColors(second);
+    live.setColors(first);
+    QImage kept(live.size(), QImage::Format_ARGB32_Premultiplied);
+    kept.fill(Qt::black);
+    live.render(&kept, {}, {}, {});
+    struct Region : QObject {
+        QRegion painted;
+        bool eventFilter(QObject *, QEvent *e) override {
+            if (e->type() == QEvent::Paint) painted += static_cast<QPaintEvent *>(e)->region();
+            return false;
+        }
+    } region;
+    QApplication::processEvents();
+    live.installEventFilter(&region);
+    live.setColors(second);
+    QApplication::processEvents();
+    const QRegion part = region.painted;
+    CHECK(!part.isEmpty() && part.boundingRect().width() < live.width() / 2);  // only around the changed keys
+    live.render(&kept, part.boundingRect().topLeft(), part, {});
+    QImage expected(whole.size(), QImage::Format_ARGB32_Premultiplied);
+    expected.fill(Qt::black);
+    whole.render(&expected, {}, {}, {});
+    qsizetype off = 0;
+    for (int y = 0; y < kept.height(); ++y)
+        for (int x = 0; x < kept.width(); ++x) {
+            const QRgb a = kept.pixel(x, y), b = expected.pixel(x, y);
+            off += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 12;
+        }
+    CHECK(off == 0);
+}
+
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
-void healthAlertTest();  // healthalert_test.cpp
 
+void healthAlertTest();  // healthalert_test.cpp
 void healthNavigationTest();  // healthnavigation_test.cpp
 void systemInfoTest();
+int homeGuardHelper(char **argv);  // homeguard_test.cpp
+int homeGuardTest(int argc, char **argv);
 
 int main(int argc, char **argv) {
+    if (argc > 1 && qEnvironmentVariableIsSet("CENTURION_GUARD_TEST_ROOT") && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return homeGuardHelper(argv);
+    if (argc > 1 && QByteArray(argv[1]) == "--guard") return homeGuardTest(argc, argv);
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
+    // The settings of whoever runs this (refresh rates, theme) are not part of any test here.
+    QTemporaryDir settings;
+    CHECK(settings.isValid() && qputenv("XDG_CONFIG_HOME", settings.path().toUtf8()));
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
+    else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();

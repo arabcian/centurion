@@ -17,6 +17,8 @@ public:
     explicit TrialBar(const QString &key, Mode mode = Mode::Stock, QWidget *parent = nullptr);
     bool wanted() const;
     bool running() const;
+    /// The last stock trial ended with Keep.
+    bool kept() const { return kept_; }
     /// For a place in an action bar, which must keep its height and its one row: while a trial or its result is
     /// shown the words are short, the tick and `beside` make room, and a result goes away after a few seconds.
     void fitBar(QWidget *beside = nullptr);
@@ -41,7 +43,7 @@ private:
     void countdown(const QString &full, const QString &shorter, qint64 seconds);
     void makeRoom();
     void fadeResult();
-    bool inBar_ = false;
+    bool inBar_ = false, kept_ = false;
     QWidget *beside_ = nullptr;
     int said_ = 0;  // counts texts, so an old result's timer leaves a newer one alone
     QString key_;

@@ -12,10 +12,12 @@
 #include "healthcenter.h"
 #include "monitorstatus.h"
 #include "evidencereports.h"
+#include "pageparts.h"
 #include "privileged.h"
 #include "ryzentab.h"
 #include "systemdiagnostics.h"
 #include "theme.h"
+#include "healthboard.h"
 #include "workspacestate.h"
 #include "toolcatalog.h"
 
@@ -186,6 +188,8 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         section_->addItem(healthcenter::sectionName(section), QString::number(int(section)));
     section_->addItem(tr("Presets"), QStringLiteral("presets"));
     glyphs::items(section_, {"lens", "note", "star", "notice", "checklist", "overview", "moon", "history", "wrench", "save"});
+    // Experimental: alone in its row the group picker stands in the middle.
+    if (theme::experimentalEnabled()) section_->setFixedWidth(230);
     top->addWidget(section_);
     feature_ = new QComboBox;
     feature_->setObjectName(QStringLiteral("healthCheck"));
@@ -204,7 +208,8 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     scan_ = new QPushButton(tr("Run"));
     glyphs::button(scan_, "play");
     top->addWidget(scan_);
-    v->addLayout(top);
+    const bool studio = theme::experimentalEnabled();
+    if (!studio) v->addLayout(top);
     auto *actions = new QHBoxLayout;
     gpuQuery_ = new QPushButton(tr("Query ECC (wakes the GPU)"));
     glyphs::button(gpuQuery_, "card");
@@ -220,7 +225,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     glyphs::button(deletePreset_, "trash");
     actions->addWidget(deletePreset_);
     actions->addStretch();
-    v->addLayout(actions);
+    if (!studio) v->addLayout(actions);
     message_ = new QLabel;
     message_->setWordWrap(true);
     message_->setProperty("role", "muted");
@@ -231,12 +236,28 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     related_->hide();
     actions->insertWidget(0, related_);
     // A symptom's report replaces the symptoms: this leads back to them.
-    allSymptoms_ = new QPushButton(tr("All symptoms"));
-    allSymptoms_->setObjectName(QStringLiteral("healthAllSymptoms"));
-    glyphs::button(allSymptoms_, "undo");
-    allSymptoms_->hide();
-    connect(allSymptoms_, &QPushButton::clicked, this, &AdvancedHealthPage::updateMode);
-    actions->insertWidget(0, allSymptoms_);
+    // Experimental keeps the symptoms over the report.
+    if (!studio) {
+        allSymptoms_ = new QPushButton(tr("All symptoms"));
+        allSymptoms_->setObjectName(QStringLiteral("healthAllSymptoms"));
+        glyphs::button(allSymptoms_, "undo");
+        allSymptoms_->hide();
+        connect(allSymptoms_, &QPushButton::clicked, this, &AdvancedHealthPage::updateMode);
+    }
+    if (studio) {
+        // One row: which check and its Run key in the middle, what belongs to a finished one after them.
+        using namespace pageparts;
+        for (QComboBox *box : {feature_, category_}) box->setMinimumWidth(320);
+        auto *pick = strip({section_, feature_, category_, scan_});
+        auto *aside = strip({related_, gpuQuery_, hcAction_, newPreset_, deletePreset_});
+        delete top;
+        delete actions;
+        v->insertWidget(0, (new ActionBar(nullptr, pick, aside))->bare(HEAD_ROW));
+        message_->setAlignment(Qt::AlignCenter);
+        scan_->setObjectName(QStringLiteral("btnAccent"));
+    } else {
+        actions->insertWidget(0, allSymptoms_);
+    }
 
     stack_ = new QStackedWidget;
     view_ = new DiagReportView;
@@ -247,6 +268,42 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     auto *start = new QScrollArea;
     start->setWidgetResizable(true);
     start->setFrameShape(QFrame::NoFrame);
+    if (studio) {
+        // The symptoms around the question; each of them runs its check.
+        const auto symptoms = advanceddiagnostics::triageCategories();
+        static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+        QList<std::pair<QString, QString>> subjects;
+        for (const auto &c : symptoms)
+            subjects.append({QString::fromLatin1(pictures[std::min<int>(int(subjects.size()), 6)]), QCoreApplication::translate("advanceddiagnostics", c.shortLabel)});
+        deck_ = new healthboard::Deck(subjects, tr("What is happening?"),
+            tr("Select a symptom to check existing records. These checks leave settings unchanged and let a sleeping GPU stay asleep."), nullptr);
+        for (int i = 0; i < symptoms.size(); ++i) {
+            auto *cell = deck_->cells().at(i);
+            cell->setCheckable(true);
+            cell->setToolTip(QCoreApplication::translate("advanceddiagnostics", symptoms.at(i).label));
+            connect(cell, &QPushButton::clicked, this, [this, key = symptoms.at(i).key] { startTriage(key); });
+        }
+        // Under them the report, at the height it has on This boot.
+        auto *page = new QWidget;
+        auto *column = new QVBoxLayout(page);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(theme::GAP_S);
+        auto *panel = new QFrame;
+        panel->setObjectName(QStringLiteral("healthRail"));
+        panel->setMinimumHeight(270);
+        auto *inside = new QVBoxLayout(panel);
+        inside->setContentsMargins(16, 10, 16, 10);
+        inside->setSpacing(theme::GAP_S);
+        inside->addWidget(stack_, 1);
+        inside->addWidget(message_);
+        column->addWidget(deck_);
+        column->addWidget(panel, 1);
+        start->setWidget(page);
+        pageparts::even(start);
+        v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
+        v->setSpacing(theme::GAP_S);
+        v->addWidget(start, 1);
+    } else {
     auto *panel = new QWidget;
     auto *choices = new QVBoxLayout(panel);
     choices->setSpacing(10);
@@ -271,11 +328,6 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         button->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(42);
-        if (theme::experimentalEnabled()) {
-            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
-            button->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(index, 6)]), glyphs::Engine::Tile));
-            button->setIconSize({26, 26});
-        }
         connect(button, &QPushButton::clicked, this, [this, key = c.key] { startTriage(key); });
         const bool lastAlone = index == categories.size() - 1 && index % 2 == 0;
         grid->addWidget(button, index / 2, lastAlone ? 1 : (index % 2) * 2, 1, 2);
@@ -286,6 +338,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     start->setWidget(panel);
     symptoms_ = start;
     stack_->addWidget(symptoms_);
+    }
     // H17: incidents on the left, what one means and its note on the right.
     incidentPage_ = new QWidget;
     auto *ih = new QVBoxLayout(incidentPage_);
@@ -371,7 +424,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     ih->addWidget(split, 1);
     stack_->addWidget(incidentPage_);
     new PageRefresh(incidentPage_, this, [this] { refreshIncidents(); });
-    v->addWidget(stack_, 1);
+    if (!studio) v->addWidget(stack_, 1);
 
     connect(section_, &QComboBox::currentIndexChanged, this, [this] { populateChecks(); });
     connect(category_, &QComboBox::currentIndexChanged, this, [this] {
@@ -472,7 +525,9 @@ void AdvancedHealthPage::updateMode() {
     feature_->setToolTip(feature_->currentText());
     scan_->setVisible(!guided && !code.isEmpty());
     newPreset_->setVisible(section_->currentData().toString() == QStringLiteral("presets"));
-    stack_->setCurrentWidget(guided ? symptoms_ : incidents ? incidentPage_ : static_cast<QWidget *>(view_));
+    stack_->setCurrentWidget(guided && symptoms_ ? symptoms_ : incidents ? incidentPage_ : static_cast<QWidget *>(view_));
+    if (deck_) deck_->setVisible(guided);
+    markSymptom(-1);
     hcAction_->setVisible(code == QStringLiteral("HC45") || code == QStringLiteral("HC47"));
     hcAction_->setText(code == QStringLiteral("HC45") ? tr("Add maintenance…") : tr("Mark as checked"));
     hcAction_->setToolTip(code == QStringLiteral("HC45") ? tr("Records a fan cleaning, new thermal paste or a replaced part with its date.")
@@ -482,9 +537,10 @@ void AdvancedHealthPage::updateMode() {
     gpuQuery_->setVisible(code == QStringLiteral("H16"));
     gpuQuery_->setEnabled(false);  // after the passive part has run
     related_->setVisible(false);
-    allSymptoms_->hide();
+    if (allSymptoms_) allSymptoms_->hide();
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
+    if (guided && deck_) view_->setMessage(QCoreApplication::translate("DiagnosticsPage", "Choose a symptom or run a specific check using saved records."));
     if (!incidents && !guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
                                                      : tr("Press Run to read the sources of this investigation."));
 }
@@ -519,9 +575,10 @@ void AdvancedHealthPage::run() {
     for (const QString &c : codes) for (const QString &op : investigations::opsFor(c)) if (!ops.contains(op)) ops << op;
     setBusy(true);
     if (code == QStringLiteral("H18")) {
-        category_->show();
-        scan_->show();
+        category_->setVisible(!deck_);
+        scan_->setVisible(!deck_);
         stack_->setCurrentWidget(view_);
+        markSymptom(category_->currentIndex());
     }
     related_->hide();
     view_->setMessage(tr("Reading…"));
@@ -565,7 +622,7 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
     setBusy(false);
     lastEvidence_ = data.value(QStringLiteral("diagnostics"));
     view_->setReport(report);
-    allSymptoms_->setVisible(code == QStringLiteral("H18"));
+    if (allSymptoms_) allSymptoms_->setVisible(code == QStringLiteral("H18"));
     if (code == QStringLiteral("H18")) showRelated(toolcatalog::relatedFor(category));
     // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
     else if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});
@@ -582,6 +639,7 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
 void AdvancedHealthPage::startTriage(const QString &category) {
     if (busy_) {
         message_->setText(tr("A check is still running. Choose the symptom again when it finishes."));
+        markSymptom(symptom_);  // the press has switched its key
         return;
     }
     const int c = category_->findData(category);
@@ -589,6 +647,12 @@ void AdvancedHealthPage::startTriage(const QString &category) {
     section_->setCurrentIndex(section_->findData(QStringLiteral("guided")));
     category_->setCurrentIndex(c);
     run();
+}
+
+/// Experimental: the key of the symptom whose report is shown stays pressed. -1 = none.
+void AdvancedHealthPage::markSymptom(int index) {
+    symptom_ = index;
+    if (deck_) for (int i = 0; i < deck_->cells().size(); ++i) deck_->cells().at(i)->setChecked(i == index);
 }
 
 void AdvancedHealthPage::showCheck(healthcenter::Section section, const QString &code) {

@@ -21,6 +21,7 @@
 //!   sudo centurion-calibrate --verify-race NAME1,NAME2[,NAME3,NAME4] --goal G [--rounds N]
 //!                                               diagnostic idle ABBA race, no Apply receipt
 //!   sudo centurion-calibrate --gpu-coupling [--secs S]   CPU-GPU power coupling while a GPU-bound load runs
+//!   sudo centurion-calibrate --wifi-probe [--secs S]     what Wi-Fi power save adds to the way to the gateway
 //!   sudo centurion-calibrate --field LOG... [--game NAME] import game sessions' frame-time logs (FLM / MangoHud)
 //!   sudo centurion-calibrate --schedule-boot [--sessions N] [--budget MIN] [--scene NAME] | --cancel-boot
 //!   centurion-calibrate --status                boot calibration status
@@ -31,7 +32,7 @@
 //! the session holds the power context (calibration hold), the fan at full speed on AC when
 //! asked (--fan-max; by default the fans follow their own curve, as in use), waits for the die between runs, reads the battery at its own cadence, and from
 //! the "crowd" stage on varies heat as a design factor (--heat / --no-heat). On battery the DEV
-//! phase measures device power states (whole-machine idle power).
+//! phase measures device power states (whole-machine idle power; the NVMe limit also by its wake-up).
 //!
 //! Default mode = sequential experimental design. Every run changes a balanced random set
 //! of knobs together; a Bayesian model (src/model.rs) learns each knob's effect (dose-response
@@ -71,7 +72,7 @@
 //! Optimizations → Restore originals first.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
-use centurion_helpers::autotune::{Goal, Weights, MARGIN};
+use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, MARGIN};
 use centurion_helpers::field::t_crit;
 use centurion_helpers::bench;
 use centurion_helpers::calib::{self, Benches, Calibration, Metric, Objective, Phase, Row, Sample};
@@ -192,6 +193,30 @@ impl JournalEntry {
 #[derive(Default)]
 struct Journal { entries: Vec<JournalEntry> }
 
+/// How long a written value may take to show (ms between the readings, 1 s in all). cpufreq passes
+/// `scaling_min_freq` / `scaling_max_freq` to a kernel worker, so the file shows the old value for a moment
+/// after the write returned.
+const SETTLE_MS: [u64; 7] = [2, 8, 20, 70, 200, 300, 400];
+
+/// Which of `n` written values are not in effect. All are read again in each round, so that the last round
+/// saw every one of them right at the same time; a value that never arrives is still an error.
+fn unsettled(n: usize, mut confirm: impl FnMut(usize) -> bool, mut pause: impl FnMut(Duration)) -> Vec<usize> {
+    let mut waits = SETTLE_MS.iter();
+    loop {
+        let bad: Vec<usize> = (0..n).filter(|i| !confirm(*i)).collect();
+        if bad.is_empty() { return bad; }
+        let Some(ms) = waits.next() else { return bad };
+        pause(Duration::from_millis(*ms));
+    }
+}
+
+/// What a phase ends with when a value did not read back in `restore_settled`.
+const RESTORE_INCOMPLETE: &str = "calibration restore incomplete; stop measurements";
+/// The phase errors once the session's last restore confirmed every value: "incomplete" is over by then.
+fn after_final_restore(errors: Vec<String>) -> Vec<String> {
+    errors.into_iter().map(|e| e.replace(RESTORE_INCOMPLETE, "a restored value could not be confirmed at once, so the phase ended early; everything is back now")).collect()
+}
+
 impl Journal {
     fn load() -> Result<Journal, String> {
         let text = match centurion_helpers::read_root_file(JOURNAL, 8 << 20) {
@@ -279,12 +304,12 @@ impl Journal {
         self.entries.extend(pending);
         if let Err(e) = self.save() { self.entries.truncate(old_len); return Err(e); }
         for (f, data, stamp) in &writes { Self::write(t, f, data, stamp.as_ref())?; }
-        for (f, data, stamp) in &writes {
-            if !Self::confirmed(t, f, data, stamp.as_ref()) {
-                return Err(format!("{key} {}: candidate readback not confirmed", f.display()));
-            }
-        }
-        Ok(())
+        let late = unsettled(writes.len(), |i| { let (f, data, stamp) = &writes[i]; Self::confirmed(t, f, data, stamp.as_ref()) }, std::thread::sleep);
+        late.first().map_or(Ok(()), |i| {
+            let (f, data, _) = &writes[*i];
+            Err(format!("{key} {}: candidate readback not confirmed (set {data}, reads {})", f.display(),
+                        tune::baseline_value(t, f).as_deref().unwrap_or("nothing")))
+        })
     }
     fn restore(&mut self) -> Vec<String> {
         self.restore_with(JournalEntry::restore, JournalEntry::confirmed, |journal| journal.save(), || {
@@ -293,7 +318,7 @@ impl Journal {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.to_string()),
             }
-        })
+        }, std::thread::sleep)
     }
 
     // A later scheduler restore can reset queue values that succeeded this
@@ -304,6 +329,7 @@ impl Journal {
         mut confirm: impl FnMut(&JournalEntry) -> bool,
         persist: impl FnOnce(&Self) -> Result<(), String>,
         unlink: impl FnOnce() -> Result<(), String>,
+        pause: impl FnMut(Duration),
     ) -> Vec<String> {
         let mut errs = Vec::new();
         let mut written = vec![false; self.entries.len()];
@@ -318,10 +344,9 @@ impl Journal {
             }
         }
         // A later write may have reset an earlier one. Verify only after the batch.
-        for (entry, wrote) in self.entries.iter().zip(written) {
-            if wrote && !confirm(entry) {
-                errs.push(format!("{} {}: restore readback not confirmed", entry.key, entry.path.display()));
-            }
+        let wrote: Vec<&JournalEntry> = self.entries.iter().zip(written).filter(|(_, w)| *w).map(|(e, _)| e).collect();
+        for i in unsettled(wrote.len(), |i| confirm(wrote[i]), pause) {
+            errs.push(format!("{} {}: restore readback not confirmed", wrote[i].key, wrote[i].path.display()));
         }
         if errs.is_empty() {
             match unlink() {
@@ -352,6 +377,7 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
             bench::PROBE_SLICE_US.store(value.parse().map_err(|_| "bad slice")?, Ordering::SeqCst);
             Ok(())
         }
+        EPP_DIES_KEY => EPP_DIES.iter().try_for_each(|k| j.set(k, value)),
         "thp" => {
             let (mode, mthp) = value.split_once('+').map_or((value, false), |(m, _)| (m, true));
             j.set("thp.enabled", mode)?;
@@ -372,6 +398,24 @@ fn reset_probe_state() {
     bench::PROBE_SLICE_US.store(0, Ordering::SeqCst);
 }
 
+/// Live EPP of both CCDs.
+fn dies_epp() -> Option<[String; 2]> {
+    let cur = |k: &str| tune::find(k).and_then(tune::current);
+    Some([cur(EPP_DIES[0])?, cur(EPP_DIES[1])?])
+}
+
+/// Why one EPP for both CCDs cannot be measured now (None = it can). `governors`: of the two CCD rows.
+fn dies_epp_blocked(governors: [Option<String>; 2], dynamic_epp: Option<String>) -> Option<&'static str> {
+    if governors.iter().any(|g| g.as_deref() == Some("performance")) { return Some("governor 'performance' pins EPP: set powersave first"); }
+    if dynamic_epp.as_deref() == Some("enabled") { return Some("dynamic EPP is on: the kernel owns EPP"); }
+    None
+}
+
+/// Why the frequency floor cannot be measured from its live value (None = it can).
+fn floor_blocked(live: &str) -> Option<&'static str> {
+    (!["lowest_nonlinear", "cpuinfo_min"].contains(&live)).then_some("the live floor is neither of the two settings (another tool set it, or the cores differ): choose one first")
+}
+
 /// Live value of a group, as one of its labels. A Storage row whose disks disagree ("mixed",
 /// e.g. a USB stick next to the NVMe drives) takes the value of the disk the suite measures.
 fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
@@ -386,6 +430,8 @@ fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
     match key {
         "vm.dirty" => Some("1".into()),
         "launch.slice_us" => Some("0".into()),
+        // CCDs that differ have no value of their own: the runs start from this one (`Runner::base`).
+        EPP_DIES_KEY => Some(match dies_epp()? { [a, b] if a == b && a != "mixed" => a, _ => "balance_performance".into() }),
         "thp" => {
             let m = cur("thp.enabled")?;
             if m != "always" && m != "madvise" && m != "never" { return None; }
@@ -625,8 +671,9 @@ fn finish_probe<S>(state: &mut S, phase: Phase, error: Option<&str>,
 }
 
 /// One run of the DEV phase (battery): the devices settle into their idle power states, then the
-/// whole machine's idle power over at least ten seconds and four fresh battery readings.
-fn run_dev(c: &Ctx) -> Result<Sample, String> {
+/// whole machine's idle power over at least ten seconds and four fresh battery readings. The drive's
+/// wake-up reads (`b.io`) come after that window: they would wake what the window measures asleep.
+fn run_dev(b: Benches, c: &Ctx) -> Result<Sample, String> {
     std::thread::sleep(ms(c, 3000));
     let mut s = Sample::new();
     let (e0, t0) = (bench::battery_energy_uwh(), Instant::now());
@@ -637,13 +684,15 @@ fn run_dev(c: &Ctx) -> Result<Sample, String> {
         if bench::battery_estimates_disagree(w, we) { eprintln!("\nbattery: power reading {w:.1} W, energy counter {we:.1} W (> 20 % apart)"); }
     }
     s.insert(Metric::IdleW, w);
+    if b.io { if let Some(us) = bench::dev_wake_us() { s.insert(Metric::DevWakeUs, us); } }
     Ok(s)
 }
 
 /// Seconds per run (default windows; --thorough scales them).
 fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
     let s = match ph {
-        Phase::Dev => 13.5,
+        // Two wake-up reads after 2.5 s each, now and then a third wait.
+        Phase::Dev => 13.5 + if b.io { 6.0 } else { 0.0 },
         Phase::Idle => 0.3 + if b.io || b.cpu_mem { 0.8 } else { 0.0 } + if b.idle { 2.8 } else { 0.0 } + if b.cpu || b.cpu_mem { 1.1 } else { 0.0 }
             + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 },
         Phase::Load => 1.9 + if b.cpu { 3.5 } else { 0.0 } + if b.cpu_mem { 1.0 } else { 0.0 } + if b.io { 2.0 } else { 0.0 },
@@ -696,6 +745,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     let mut keys: Vec<(String, &'static str)> = vec![("vm.dirty".into(), "Memory"), ("thp".into(), "Memory")];
     if tune::slice_supported() { keys.push((centurion_helpers::autotune::SLICE_KEY.into(), "Scheduler")); }
     else { skipped.push((centurion_helpers::autotune::SLICE_KEY.into(), "slice request needs EEVDF on 6.12+ (not sched_ext / Project C)".into())); }
+    // One chip-wide EPP on a multi-CCD CPU: the global row is hidden there and the CCD rows are roles.
+    if tune::ccx_groups().len() > 1 && EPP_DIES.iter().all(|k| tune::find(k).is_some_and(|t| !tune::files(t).is_empty())) {
+        let cur = |k: &str| tune::find(k).and_then(tune::current);
+        match dies_epp_blocked([cur("cpu.governor_ccd0"), cur("cpu.governor_ccd1")], cur("cpu.dynamic_epp")) {
+            Some(why) => skipped.push((EPP_DIES_KEY.into(), why.into())),
+            None => keys.push((EPP_DIES_KEY.into(), "CPU")),
+        }
+    }
     let scx_active = centurion_helpers::scx::active();
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
@@ -703,9 +760,9 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             continue;
         }
         // These hardware-targeted controls are manual: the calibration runner must not
-        // churn disk firmware latency, garbage collection, zram limits or IRQ routing.
+        // churn one drive's sleep limit, garbage collection, zram limits or IRQ routing.
         // Even --only KEY cannot override this safety policy.
-        const MANUAL: &[&str] = &["blk.nvme", "pm.nvme", "f2fs.fs", "zram.",
+        const MANUAL: &[&str] = &["blk.nvme", "pm.nvme1", "pm.nvme2", "f2fs.fs", "zram.",
             "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia",
             "net.rps_cpus", "net.xps_cpus"];
         if tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix)) {
@@ -714,14 +771,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
         if calib::dev_key(t.key) {
             if !battery { skipped.push((t.key.to_owned(), "device power state: measured on battery only (RAPL cannot see it)".into())); continue; }
-            if !t.debugfs && tune::files(t).is_empty() { skipped.push((t.key.to_owned(), "not on this machine/kernel".into())); continue; }
+            if tune::missing(t) { skipped.push((t.key.to_owned(), "not on this machine/kernel".into())); continue; }
             keys.push((t.key.to_owned(), "Devices"));
             continue;
         }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
-        if let Some((_, why)) = calib::EXCLUDED.iter().find(|(k, _)| *k == t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
+        if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
-            else if !t.debugfs && tune::files(t).is_empty() { Some("not on this machine/kernel") }
+            else if tune::missing(t) { Some("not on this machine/kernel") }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
             else if (t.key == "vm.swappiness" || t.key == "vm.page_cluster") && !swap { Some("no swap") }
             else if (t.key == "kernel.numa_balancing" || t.key == "vm.zone_reclaim_mode") && numa <= 1 { Some("single NUMA node") }
@@ -735,11 +792,16 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         if key.starts_with("kernel.sched_burst_") && live_label("kernel.sched_bore", None).as_deref() == Some("0") {
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
         }
-        let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else { skipped.push((key, "live value unreadable".into())); continue };
+        let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else {
+            let root_only = tune::find(&key).is_some_and(tune::needs_root) && unsafe { libc::geteuid() } != 0;
+            skipped.push((key, if root_only { "readable by root only: refresh the Optimize page once, then try again" } else { "live value unreadable" }.into()));
+            continue;
+        };
         if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(&reference, tune::mglru_ttl_step_ms()) {
             skipped.push((key, "live TTL cannot be confirmed as restorable at this kernel's tick resolution".into()));
             continue;
         }
+        if let Some(why) = (key == "cpu.min_freq").then(|| floor_blocked(&reference)).flatten() { skipped.push((key, why.into())); continue; }
         let t = tune::find(&key);
         let mut opts: Vec<String> = t.map(|t| tune::options(t).into_iter().map(|(v, _)| v).collect()).unwrap_or_default();
         // "≤ POLL" (no real idle state) is never benchmarked.
@@ -749,6 +811,12 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             "thp" => vec!["never".into(), "madvise".into(), "always".into(), "madvise+mthp".into(), "always+mthp".into()],
             _ => calib::override_values(&key, &reference, ram / 1024).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
         };
+        // No row of its own: what both CCD rows offer.
+        if key == EPP_DIES_KEY {
+            let mut both = EPP_DIES.iter().filter_map(|k| tune::find(k)).map(|t| tune::options(t).into_iter().map(|(v, _)| v).collect::<Vec<_>>());
+            opts = both.next().unwrap_or_default();
+            for other in both { opts.retain(|o| other.contains(o)); }
+        }
         let mut values = Vec::new();
         for v in raw {
             let vs = if v == "@wsf" {
@@ -757,6 +825,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             } else { vec![v] };
             for x in vs {
                 if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                if key == EPP_DIES_KEY && !opts.contains(&x) { continue; }
                 // Outside the key's own range: refused later, in the middle of a run.
                 if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
                 if x != reference && !values.contains(&x) { values.push(x); }
@@ -1327,7 +1396,7 @@ impl Runner<'_> {
         let errs = self.j.restore();
         self.restore_s += t.elapsed().as_secs_f64();
         for e in &errs { eprintln!("\nrestore: {e}"); }
-        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err("calibration restore incomplete; stop measurements".into()) }
+        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err(RESTORE_INCOMPLETE.into()) }
     }
     /// One run of `cfg` (all other knobs at their reference). None = a value could not be written,
     /// or the run was thrown away. `BARREN_MAX` thrown-away runs in a row end the phase (Err).
@@ -1455,7 +1524,7 @@ impl Runner<'_> {
         let tele0 = self.runtel.snapshot();
         let tele_t = Instant::now();
         let (r, oom_seen) = match phase { Phase::Idle => (run_idle(b, self.c), bench::Oom::None), Phase::Load => run_load(b, self.c),
-                                          Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(self.c), bench::Oom::None) };
+                                          Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(b, self.c), bench::Oom::None) };
         let mut tele = self.runtel.finish(tele0, tele_t.elapsed().as_secs_f64());
         let measured_at = now();
         let _ = self.budget_meter.sample();
@@ -1680,7 +1749,7 @@ fn goal_wts(g: Goal, phase: Phase) -> [f64; 4] {
 }
 
 fn phase_weights(w: Weights, phase: Phase) -> [f64; 4] {
-    if phase == Phase::Dev { return [0.0, 0.0, w.power, 0.0]; }
+    if phase == Phase::Dev { return calib::dev_weights([w.latency, w.throughput, w.power, w.footprint], w.storage); }
     let k = if phase == Phase::Io { w.storage } else { 1.0 };
     [w.latency * k, w.throughput * k, w.power * k, w.footprint * k]
 }
@@ -2023,6 +2092,7 @@ fn ladder(factors: &mut [Factor], optima: &[(Goal, Cfg, f64, f64)], bad: &[Cfg],
         for (k, v) in cfg {
             if out.len() >= max { return out; }
             let Some(f) = factors.iter_mut().find(|f| f.key == *k) else { continue };
+            if calib::stepped(k) { continue; }
             let Ok(x) = v.parse::<f64>() else { continue };
             let mut lv: Vec<f64> = std::iter::once(&f.reference).chain(&f.values).filter_map(|s| s.parse().ok()).collect();
             if lv.len() < 2 { continue; }
@@ -2409,9 +2479,10 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let heat_f = Factor { key: "ctx.heat".into(), reference: "cool".into(), values: vec!["hot".into()] };
     let design_factors = |fs: &[Factor], refused: &[(String, String)]| -> Vec<Factor> { let mut v = writable(fs, refused); if heat { v.push(heat_f.clone()); } v };
     // vm.dirty's reference is window "1" (what autotune reads it as), not the live limits: every run of
-    // this phase starts from it, so the reference runs are what the label says.
+    // this phase starts from it, so the reference runs are what the label says. The same for one EPP on both
+    // CCDs, whose live values may differ.
     let dirty_ok = tune::find("vm.dirty_bytes").is_some_and(|t| !tune::files(t).is_empty());
-    rn.base = factors.iter().filter(|f| f.key == "vm.dirty" && dirty_ok).map(|f| (f.key.clone(), f.reference.clone())).collect();
+    rn.base = factors.iter().filter(|f| (f.key == "vm.dirty" && dirty_ok) || f.key == EPP_DIES_KEY).map(|f| (f.key.clone(), f.reference.clone())).collect();
     let cost = run_cost_hint(cal, phase, &rn.c.cx, est_secs(phase, bs, rn.c.scale).max(1.0));
     let heat_secs = rn.c.heat_secs;
     let run_cost = move |c: &Cfg| cost + if is_hot(c) { heat_secs } else { 0.0 };
@@ -3073,6 +3144,8 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     let restore_error = rn.restore_settled().err();
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if let Some(e) = restore_error { return Err(e); }
+    let phase_errors = after_final_restore(phase_errors);
+    for e in phase_errors.iter().filter(|e| e.contains("everything is back now")) { eprintln!("\n{e}"); }
     cal.prune_contexts(&ctx.cx);
     if rn.gate_s >= 10.0 { eprintln!("\nwaited {:.0} s in all for the die (and the drive in the IO phase) to cool back to its starting temperature between runs", rn.gate_s); }
     // Everything is restored here: a signature that cannot be stored is a failed session, not a success.
@@ -3141,6 +3214,11 @@ fn show(c: &Calibration) {
                 }
             }
         }
+    }
+    if let Some(w) = &c.wifi {
+        let ms = |k: &str, i: usize| w[k][i].as_f64().unwrap_or(f64::NAN);
+        println!("\nWi-Fi power save ({}): gateway answers typical / 9 of 10 within {:.1} / {:.1} ms on, {:.1} / {:.1} ms off",
+                 w["adapter"].as_str().unwrap_or("?"), ms("on_ms", 0), ms("on_ms", 1), ms("off_ms", 0), ms("off_ms", 1));
     }
     show_model(c);
     let ev = c.evidence_lines();
@@ -3250,7 +3328,7 @@ fn main() {
         calib::Loaded::Damaged(why) => { eprintln!("signature damaged ({why}) and no usable backup: a new one starts (the damaged file is kept)"); (Calibration::new(calib::Fingerprint::current()), Prior::SetAside("damaged")) }
     };
     if flag("--show") {
-        if cal.keys.is_empty() && cal.rows.is_empty() { println!("no signature yet (sudo centurion-calibrate)"); } else { show(&cal); }
+        if nothing_measured(&cal) { println!("no signature yet (sudo centurion-calibrate)"); } else { show(&cal); }
         return;
     }
     let thorough = flag("--thorough");
@@ -3288,6 +3366,8 @@ fn main() {
         .find(|d| bench::disk_of(d).is_ok()).unwrap_or(&"/var/tmp").to_string());
     let disk = bench::disk_of(&dir);
     let battery_now = bench::power_source() == "battery";
+    // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
+    if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
     let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &disk, battery_now);
     let total_secs: f64 = items.iter().map(|i| i.secs).sum();
     let depth_opt = opt("--depth");
@@ -3490,7 +3570,8 @@ fn main() {
     if let Some(n) = bench::forced_idle_cpus().filter(|n| *n > 0) {
         eprintln!("note: the firmware is forcing {n} CPU(s) idle right now (ACPI processor aggregator): runs measured while it does are discarded");
     }
-    cal.on_battery = src == "battery";
+    // The probe measures no phase: the power source on record stays that of the calibration.
+    if !flag("--wifi-probe") { cal.on_battery = src == "battery"; }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
     if let Some((names, goal, rounds)) = race {
         let r = verify_race(&cal, &ctx, &names, goal, rounds, rate, ram, &kernel);
@@ -3519,6 +3600,12 @@ fn main() {
     }
     if flag("--gpu-coupling") {
         if let Err(e) = coupling_main(&mut cal, secs.unwrap_or(120)) { drop(td); die(&format!("--gpu-coupling: {e}")); }
+        drop(td); ensure_recovery_clear();
+        return;
+    }
+
+    if flag("--wifi-probe") {
+        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180)) { drop(td); die(&format!("--wifi-probe: {e}")); }
         drop(td); ensure_recovery_clear();
         return;
     }
@@ -3599,7 +3686,7 @@ fn main() {
                     continue;
                 }
                 let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, &ctx), bench::Oom::None), Phase::Load => run_load(it.benches, &ctx),
-                                                Phase::Io => (run_io(&ctx), bench::Oom::None), Phase::Dev => (run_dev(&ctx), bench::Oom::None) };
+                                                Phase::Io => (run_io(&ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
                 // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
                 // run that measured is laid on the value it changed; the others are reported, not pinned.
                 match (r, oom) {
@@ -3980,7 +4067,7 @@ enum Standing { InEffect, Differs, Unknown }
 /// A value the verification may not write counts as in effect only when every target it would be
 /// written to already reads as it: a summary of several files is not enough where nothing gets tested.
 fn standing(t: &'static tune::Tunable, val: &str) -> Standing {
-    if !t.debugfs && tune::files(t).is_empty() { return Standing::Unknown; }
+    if tune::missing(t) { return Standing::Unknown; }
     let live = tune::current(t);
     if !NOT_IN_VERIFY.contains(&t.key) { return if live.as_deref() == Some(val) { Standing::InEffect } else { Standing::Differs }; }
     if live.is_none() { return Standing::Unknown; }
@@ -4295,7 +4382,9 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // drifted from it (a new kernel default, a tool) would turn every row into a measurement against
     // another baseline under the old labels.
     let drifted: Vec<String> = cal.refs.keys().filter(|k| !calib::io_key(k) && !calib::dev_key(k))
-        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false })
+        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false }
+            // Here the reference runs are the live state: CCDs that differ are no single value.
+            || (*k == EPP_DIES_KEY && dies_epp().is_some_and(|[a, b]| a != b)))
         .cloned().collect();
     // The main phase: idle, or load (under the memory ballast, like the design's load phase).
     let main = if load { Phase::Load } else { Phase::Idle };
@@ -4731,6 +4820,119 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     save(cal)
 }
 
+/// Whether the signature holds no result at all, the side measurements (coupling, Wi-Fi) included.
+fn nothing_measured(c: &Calibration) -> bool {
+    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none()
+}
+
+// ── Wi-Fi power save ────────────────────────────────────────────────────────
+
+/// What a probe measured: `lat` = how much shorter the answers are without power save (log-ratio against a
+/// frame, + = better without; 0 = no difference the probe can tell); per state the typical answer and
+/// the one 9 of 10 stay under (ms).
+struct WifiEffect { lat: f64, on: [f64; 2], off: [f64; 2], sent: usize, lost: usize }
+
+/// How long an answer is waited for; a lost one counts as this long.
+const PING_WAIT_MS: f64 = 1000.0;
+/// Share of lost answers in a state above which the gateway or the radio link is no measure of power save.
+const WIFI_MAX_LOSS: f64 = 0.10;
+/// How far from zero a 95 % interval may reach and still show that power save makes no difference (log-ratio).
+const WIFI_NONE: f64 = 0.1;
+/// Blocks of one probe per four: off, on, on, off, so a slow drift hits both states alike.
+fn wifi_block_on(b: usize) -> bool { b % 4 == 1 || b % 4 == 2 }
+
+/// Typical and 90 % answer time of `v` (sorted here).
+fn ping_levels(v: &mut [f64]) -> [f64; 2] {
+    v.sort_by(|a, b| a.total_cmp(b));
+    let at = |q: f64| v.get(((v.len() as f64 - 1.0) * q).round() as usize).copied().unwrap_or(f64::NAN);
+    [at(0.5), at(0.9)]
+}
+
+/// The effect of a probe's blocks (power save on?, answer times). Neighbouring blocks are compared in pairs;
+/// a 95 % interval that holds zero says "none" only when it is narrow, and nothing at all when it is wide.
+fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String> {
+    if blocks.len() < 8 { return Err(format!("only {} block(s) measured", blocks.len())); }
+    let (mut all, mut sent, mut lost) = ([Vec::new(), Vec::new()], [0usize; 2], [0usize; 2]);
+    let mut level = Vec::with_capacity(blocks.len());
+    for (on, pings) in blocks {
+        let i = usize::from(*on);
+        sent[i] += pings.len();
+        lost[i] += pings.iter().filter(|p| p.is_none()).count();
+        let mut ms: Vec<f64> = pings.iter().map(|p| p.unwrap_or(PING_WAIT_MS)).collect();
+        if ms.is_empty() { return Err("a block without pings".into()); }
+        let frame = calib::FRAME_US / 1000.0;
+        level.push(ping_levels(&mut ms).iter().map(|x| (x + frame).ln()).sum::<f64>() / 2.0);
+        all[i].extend(ms);
+    }
+    for i in 0..2 {
+        if sent[i] == 0 || lost[i] as f64 > WIFI_MAX_LOSS * sent[i] as f64 {
+            return Err(format!("the gateway left {} of {} pings unanswered with power save {}", lost[i], sent[i], if i == 1 { "on" } else { "off" }));
+        }
+    }
+    let diffs: Vec<f64> = blocks.chunks_exact(2).zip(level.chunks_exact(2)).filter(|(b, _)| b[0].0 != b[1].0)
+        .map(|(b, l)| if b[0].0 { l[0] - l[1] } else { l[1] - l[0] }).collect();
+    let p = paired_stats(&diffs).ok_or("too few pairs of blocks")?;
+    let lat = if p.lo > 0.0 || p.hi < 0.0 { p.mean.clamp(-1.0, 1.0) }
+        else if p.lo >= -WIFI_NONE && p.hi <= WIFI_NONE { 0.0 }
+        else { return Err("the answer times were too noisy to tell (keep the network idle, or measure longer with --secs)".into()) };
+    let [mut off, mut on] = all;
+    Ok(WifiEffect { lat, on: ping_levels(&mut on), off: ping_levels(&mut off), sent: sent[0] + sent[1], lost: lost[0] + lost[1] })
+}
+
+/// `--wifi-probe`: 802.11 power save off and on in 15 s blocks, while the local gateway (and nothing else) is
+/// pinged about twice a second: what a packet after a quiet moment waits for the radio. Autotune takes it in place
+/// of its estimate. The setting goes back whatever happens; the network's name and addresses are not stored.
+fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
+    const KEY: &str = "net.wifi_power_save";
+    let t = tune::find(KEY).ok_or("no Wi-Fi power save setting")?;
+    if tune::wireless_pm_locked() { return Err("the wireless power management switch holds power save off: turn the switch off first".into()); }
+    let live = tune::current(t).ok_or("power save cannot be read (is iw installed, and Wi-Fi on?)")?;
+    if live != "0" && live != "1" { return Err("the Wi-Fi interfaces differ in power save: set one value first".into()); }
+    let route = || std::fs::read_to_string("/proc/net/route").ok().and_then(|r| bench::wireless_gateway(&r, &bench::is_wireless));
+    let (iface, gw) = route().ok_or("no IPv4 gateway behind a Wi-Fi interface: connect to a Wi-Fi network first")?;
+    let adapter = bench::wifi_adapter(&iface).ok_or("the Wi-Fi adapter's driver cannot be read")?;
+    // Counts every loss and return of the link: a reconnect in between compares two different links.
+    let link = || std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier_changes")).ok();
+    let link0 = link();
+    let wait = Duration::from_millis(PING_WAIT_MS as u64);
+    let mut pinger = bench::Pinger::new(&iface, gw)?;
+    if (0..5).filter(|_| pinger.ping(wait).is_some()).count() < 3 { return Err("the gateway does not answer pings: nothing can be measured on this network".into()); }
+    let n = ((secs / 15).max(8) / 4 * 4) as usize;
+    eprintln!("wifi: {n} blocks of 15 s, power save off / on alternating on {iface}; only the gateway is pinged. Leave the network idle");
+    let mut rng = Rng::new(now());
+    let mut j = Journal::default();
+    let mut blocks = Vec::with_capacity(n);
+    let mut failed = None;
+    for b in 0..n {
+        if STOP.load(Ordering::SeqCst) { failed = Some("interrupted: nothing stored".to_owned()); break; }
+        let (on, t0) = (wifi_block_on(b), Instant::now());
+        let v = if on { "1" } else { "0" };
+        if let Err(e) = j.set(KEY, v) { failed = Some(format!("{KEY}: {e}")); break; }
+        std::thread::sleep(Duration::from_secs(2));
+        let mut pings = Vec::new();
+        while t0.elapsed() < Duration::from_secs(15) && !STOP.load(Ordering::SeqCst) {
+            pings.push(pinger.ping(wait));
+            // Uneven gaps: an even one could always meet the same point between two beacons.
+            std::thread::sleep(Duration::from_millis(400 + (rng.unit() * 200.0) as u64));
+        }
+        if tune::current(t).as_deref() != Some(v) { failed = Some("another program changed power save during the probe: nothing stored".into()); break; }
+        if link() != link0 || route().as_ref() != Some(&(iface.clone(), gw)) { failed = Some("the Wi-Fi connection changed during the probe: nothing stored".into()); break; }
+        blocks.push((on, pings));
+        eprint!("\r  block {}/{n}", b + 1);
+    }
+    eprintln!();
+    let errs = j.restore();
+    if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
+    if let Some(e) = failed { return Err(e); }
+    if STOP.load(Ordering::SeqCst) { return Err("interrupted: nothing stored".into()); }
+    let e = wifi_effect(&blocks).map_err(|e| format!("{e}: nothing stored"))?;
+    println!("gateway answers, typical / 9 of 10 within: power save on {:.1} / {:.1} ms, off {:.1} / {:.1} ms ({} pings, {} lost)", e.on[0], e.on[1], e.off[0], e.off[1], e.sent, e.lost);
+    println!("{}", if e.lat > 0.0 { "power save makes the first packet after a quiet moment wait; autotune weighs that against the radio's power (an estimate)" }
+             else if e.lat < 0.0 { "answers were faster with power save on" } else { "no difference this probe can tell" });
+    cal.wifi = Some(json!({"adapter": adapter, "lat": round3(e.lat), "on_ms": e.on.map(round3), "off_ms": e.off.map(round3), "sent": e.sent, "lost": e.lost, "t": now()}));
+    save(cal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4785,18 +4987,44 @@ mod tests {
         }, |j| {
             assert_eq!(j.encode().unwrap(), bytes);
             Err("disk full".into())
-        }, || panic!("partial restore must not unlink"));
-        assert_eq!(calls.into_inner(), ["write /b", "write /d", "write /c", "write /a", "read /a", "read /b", "read /d"]);
+        }, || panic!("partial restore must not unlink"), |_| ());
+        let calls = calls.into_inner();
+        assert_eq!(calls.iter().filter(|c| *c == "read /a").count(), SETTLE_MS.len() + 1, "a value that never arrives ends the wait");
+        assert_eq!(calls[..7], ["write /b", "write /d", "write /c", "write /a", "read /a", "read /b", "read /d"]);
         assert_eq!(errors, ["cpu.boost /c: busy", "cpu.boost /a: restore readback not confirmed", "journal: disk full"]);
         assert_eq!(journal.encode().unwrap(), bytes);
-        let errors = journal.restore_with(|_| Ok(()), |_| true, |_| panic!(), || Err("unlink failed".into()));
+        let errors = journal.restore_with(|_| Ok(()), |_| true, |_| panic!(), || Err("unlink failed".into()), |_| panic!("nothing to wait for"));
         assert_eq!(errors, ["journal: unlink failed"]);
         assert_eq!(journal.encode().unwrap(), bytes);
         let mut retried = 0;
-        let errors = journal.restore_with(|_| { retried += 1; Ok(()) }, |_| true, |_| panic!(), || Ok(()));
+        let errors = journal.restore_with(|_| { retried += 1; Ok(()) }, |_| true, |_| panic!(), || Ok(()), |_| ());
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    /// scaling_min_freq shows the old value until a kernel worker has run.
+    #[test]
+    fn a_value_that_shows_late_is_confirmed_and_one_that_never_shows_is_not() {
+        let mut journal = Journal::decode(&json!([["cpu.min_freq", "/p0", "1506850", null], ["cpu.min_freq", "/p1", "1506850", null]]).to_string()).unwrap();
+        let waited = std::cell::Cell::new(Duration::ZERO);
+        let errs = journal.restore_with(|_| Ok(()), |e| e.path.ends_with("p0") || waited.get() >= Duration::from_millis(25),
+                                        |_| panic!("nothing failed"), || Ok(()), |d| waited.set(waited.get() + d));
+        assert!(errs.is_empty() && journal.entries.is_empty(), "{errs:?}");
+        assert!(waited.get() < Duration::from_millis(200), "{:?}", waited.get());
+        waited.set(Duration::ZERO);
+        assert_eq!(unsettled(3, |i| i != 1, |d| waited.set(waited.get() + d)), [1]);
+        assert_eq!(waited.get(), Duration::from_secs(1));
+        // Right at first, reset by a later write while another one was awaited: not confirmed.
+        let round = std::cell::Cell::new(0);
+        assert_eq!(unsettled(2, |i| if i == 0 { round.get() == 0 } else { round.get() > 0 }, |_| round.set(round.get() + 1)), [0]);
+    }
+
+    #[test]
+    fn a_restore_that_succeeded_in_the_end_is_not_reported_as_incomplete() {
+        let e = after_final_restore(vec![format!("idle: {RESTORE_INCOMPLETE}"), "load: interrupted".into()]);
+        assert!(!e[0].contains("incomplete") && e[0].starts_with("idle: ") && e[0].contains("everything is back"), "{}", e[0]);
+        assert_eq!(e[1], "load: interrupted");
     }
 
     /// In a process of its own: signal handlers and STOP are process-wide.
@@ -5320,6 +5548,17 @@ mod tests {
         assert!(!dependency_due(true, false, 0, 1, false));
     }
 
+    #[test]
+    fn one_epp_for_both_dies_waits_for_a_governor_that_leaves_it_free() {
+        let g = |a: &str, b: &str| [Some(a.to_owned()), Some(b.to_owned())];
+        assert_eq!(dies_epp_blocked(g("powersave", "powersave"), Some("disabled".into())), None);
+        assert_eq!(dies_epp_blocked(g("powersave", "powersave"), None), None);
+        assert!(dies_epp_blocked(g("powersave", "performance"), None).unwrap().contains("pins EPP"));
+        assert!(dies_epp_blocked(g("powersave", "powersave"), Some("enabled".into())).unwrap().contains("dynamic EPP"));
+        assert_eq!(calib::override_values(EPP_DIES_KEY, "balance_performance", 0).unwrap(), ["performance", "64", "balance_power", "power"]);
+        assert_eq!(calib::group_of(EPP_DIES_KEY, "CPU"), "cpu");
+    }
+
     /// The probes' slice request is not a file the journal restores: every run starts from the reference
     /// (no request) again, and only a run that tries the knob sets it.
     #[test]
@@ -5330,6 +5569,104 @@ mod tests {
         assert!(j.entries.is_empty(), "nothing system-wide is written for it");
         reset_probe_state();
         assert_eq!(bench::PROBE_SLICE_US.load(Ordering::SeqCst), 0);
+    }
+
+    /// A drive that wakes in 8 ms instead of 0.1 ms is noticed (half a frame), not eighty times worse.
+    #[test]
+    fn a_drive_wake_up_is_judged_against_a_frame() {
+        let dev = |cfg: Cfg, wake: f64| run(cfg, &[(Metric::IdleW, 8.0), (Metric::DevWakeUs, wake)]);
+        let mut runs: Vec<Run> = (0..4).map(|_| dev(Vec::new(), 8000.0)).collect();
+        runs.push(dev(vec![("pm.nvme_latency_us".into(), "0".into())], 100.0));
+        runs.push(dev(vec![("pm.nvme_latency_us".into(), "10000".into())], 7900.0));
+        let rows = compute_rows(&runs, Phase::Dev, 1, "", 6, &meta());
+        assert!((rows[4].y[0] - 0.386).abs() < 0.005, "ln(24.67 / 16.77): {}", rows[4].y[0]);
+        assert!(rows[5].y[0].abs() < 0.01, "0.1 ms is nothing: {}", rows[5].y[0]);
+    }
+
+    #[test]
+    fn the_device_search_weighs_wake_ups_like_the_decision() {
+        let w = Weights { latency: 1.2, storage: 0.8, power: 0.58, ..Weights::for_goal(Goal::Gaming) };
+        let got = phase_weights(w, Phase::Dev);
+        assert!((got[0] - 0.96).abs() < 1e-12 && got[1] == 0.0 && got[2] == 0.58 && got[3] == 0.0, "{got:?}");
+    }
+
+    #[test]
+    fn only_a_session_with_the_nvme_limit_pays_for_the_wake_up_reads() {
+        let item = |k: &str| { let (phase, benches) = calib::phases_for(k, "Devices")[0]; Item { key: k.into(), phase, benches, reference: "1".into(), values: vec!["0".into()], secs: 1.0 } };
+        let (nvme, usb) = (item("pm.nvme_latency_us"), item("pm.usb_runtime"));
+        let with = est_secs(Phase::Dev, union_benches(Phase::Dev, &[&usb, &nvme]), 1.0);
+        let without = est_secs(Phase::Dev, union_benches(Phase::Dev, &[&usb]), 1.0);
+        assert!((without - 13.5).abs() < 1e-9 && with >= without + 5.0, "{without} {with}");
+    }
+
+    /// Blocks of an A/B probe: power save on in the 2nd and 3rd of every four.
+    fn wifi_blocks(on_ms: f64, off_ms: f64, lost_every: usize) -> Vec<(bool, Vec<Option<f64>>)> {
+        (0..12).map(|b| {
+            let on = b % 4 == 1 || b % 4 == 2;
+            let ms = if on { on_ms } else { off_ms };
+            (on, (0..25).map(|i| (lost_every == 0 || i % lost_every != 0).then(|| ms * (1.0 + ((i * 7 + b * 3) % 10) as f64 * 0.02))).collect())
+        }).collect()
+    }
+
+    #[test]
+    fn a_wifi_probe_reports_only_a_difference_it_can_tell() {
+        let clear = wifi_effect(&wifi_blocks(100.0, 2.0, 0)).unwrap();
+        assert!(clear.lat > 0.9, "{}", clear.lat);
+        assert!(clear.on[0] > 100.0 && clear.on[1] > clear.on[0] && clear.off[1] < 3.0);
+        assert_eq!(wifi_effect(&wifi_blocks(2.0, 2.0, 0)).unwrap().lat, 0.0);
+        // One slow block out of six is not power save's doing.
+        let mut one = wifi_blocks(2.0, 2.0, 0);
+        one[1].1.iter_mut().for_each(|v| *v = Some(40.0));
+        assert!(wifi_effect(&one).is_err_and(|e| e.contains("noisy")), "neither a delay nor its absence was shown");
+        // The same way round, power save may even measure faster.
+        assert!(wifi_effect(&wifi_blocks(2.0, 30.0, 0)).unwrap().lat < -0.5);
+    }
+
+    #[test]
+    fn a_wifi_probe_without_enough_answers_gives_no_result() {
+        assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 5)).is_err(), "a fifth lost");
+        assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 1)).is_err(), "no answer at all");
+        assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 0)[..6]).is_err(), "stopped half-way");
+        assert!(wifi_effect(&wifi_blocks(100.0, 2.0, 24)).is_ok(), "a few lost replies are normal on radio");
+    }
+
+    #[test]
+    fn a_signature_with_only_a_side_measurement_is_not_empty() {
+        let mut c = Calibration::default();
+        assert!(nothing_measured(&c));
+        c.wifi = Some(json!({"lat": 0.0}));
+        assert!(!nothing_measured(&c));
+        let mut c = Calibration::default();
+        c.coupling = Some(json!({"c": 1.0}));
+        assert!(!nothing_measured(&c));
+    }
+
+    #[test]
+    fn the_nvme_limit_is_planned_on_battery_and_single_drives_stay_manual() {
+        let only = Some(vec!["@dev".to_owned(), "pm.nvme1_latency_us".to_owned()]);
+        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), battery).1;
+        let why = |v: &[(String, String)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, w)| w.clone()).unwrap_or_default();
+        assert!(why(&left_out(false), "pm.nvme_latency_us").contains("on battery only"));
+        assert!(!why(&left_out(true), "pm.nvme_latency_us").contains("manual"));
+        for k in ["pm.nvme1_latency_us", "pm.nvme2_latency_us"] { assert!(why(&left_out(true), k).contains("manual"), "{k}"); }
+    }
+
+    /// `--only KEY` cannot bring back a setting the calibration must not write.
+    #[test]
+    fn strict_overcommit_is_listed_as_left_out_even_when_asked_for() {
+        let only = Some(vec!["vm.overcommit_memory".to_owned()]);
+        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), false);
+        assert!(items.iter().all(|i| i.key != "vm.overcommit_memory"));
+        assert!(skipped.iter().any(|(k, why)| k == "vm.overcommit_memory" && why.contains("refuse")), "{skipped:?}");
+    }
+
+    /// Per-core floors that differ have no single value a run could go back to as its reference.
+    #[test]
+    fn a_frequency_floor_that_is_no_single_setting_is_not_measured() {
+        assert_eq!(floor_blocked("lowest_nonlinear"), None);
+        assert_eq!(floor_blocked("cpuinfo_min"), None);
+        assert!(floor_blocked("mixed").is_some());
+        assert!(floor_blocked("1100000 kHz").is_some());
     }
 
     #[test]

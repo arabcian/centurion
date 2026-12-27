@@ -22,6 +22,7 @@ pub struct ApplyOutcome {
 }
 
 fn checked_limits(idx: u32, p: &ProfileData) -> Result<(), String> {
+    p.validate_structure()?;
     let limits = Limits { power_limit_w: p.power_limit_w, mem_offset_mhz: p.mem_offset_mhz,
         mem_locked_min_mhz: p.mem_locked_min_mhz, mem_locked_max_mhz: p.mem_locked_max_mhz,
         gpu_clock_cap_mhz: p.gpu_clock_cap_mhz };
@@ -56,31 +57,6 @@ fn checked_limits(idx: u32, p: &ProfileData) -> Result<(), String> {
         return Err("mem_locked_min_mhz requires mem_locked_max_mhz".into());
     }
     Ok(())
-}
-
-/// Non-P0 memory offsets from LACT/other tools must not silently survive a
-/// profile switch. Do not clear third-party P-state settings without asking.
-pub fn nonzero_other_memory_pstates(idx: u32) -> Result<Vec<String>, String> {
-    let nv = crate::nvml::ready()?;
-    let h = nv.handle(idx)?;
-    if !nv.has("nvmlDeviceGetClockOffsets") { return Ok(Vec::new()); }
-    let states = match nv.supported_pstates(h) {
-        Ok(states) => states,
-        Err(e) if crate::nvml::unsupported(&e) => return Ok(Vec::new()),
-        Err(e) => return Err(format!("cannot inspect memory P-states before profile apply: {e}")),
-    };
-    let mut stale = Vec::new();
-    for s in states.into_iter().filter(|&s| s != 0) {
-        match nv.get_clock_offset(h, crate::nvml::CLOCK_MEM, s) {
-            Ok(o) if o.offset_mhz != 0 => stale.push(format!("P{s}: {:+} raw MHz", o.offset_mhz)),
-            Ok(_) => {},
-            // A P-state without offset support cannot hold one. Any other read
-            // failure is no evidence of a clean GPU state.
-            Err(e) if crate::nvml::unsupported(&e) => {},
-            Err(e) => return Err(format!("cannot verify P{s} memory offset: {e}")),
-        }
-    }
-    Ok(stale)
 }
 
 /// Build one full *logical* clock-table request from the currently active
@@ -178,13 +154,6 @@ fn memory_points(state: &CurveState, deltas: &vfcurve::PointDeltas) -> vfcurve::
         .map(|(&i, &d)| (i, d)).collect()
 }
 
-/// Is this CT memory delta exactly the NVML offset (effective MHz) as the driver shows it, in the
-/// effective or in NVML's doubled unit? Anything else is a leftover of its own and gets cleared.
-fn mirrors_memory_offset(ct_khz: i64, effective_mhz: i32) -> bool {
-    let khz = i64::from(effective_mhz) * 1000;
-    ct_khz != 0 && (ct_khz == khz || ct_khz == 2 * khz)
-}
-
 /// Memory points after the NVML write: 0 (the driver keeps the offset elsewhere) or the requested offset,
 /// which the driver may clamp here. Another sign, or more than was asked for, is a second offset on top.
 fn verify_memory_points(memory: &vfcurve::PointDeltas, readback: &[i32], effective_mhz: i32) -> Vec<String> {
@@ -234,11 +203,15 @@ fn running_cap_holds(error: &str, recorded: Option<Option<(u32, u32)>>,
     crate::nvml::unsupported(error) || recorded.is_some_and(|cap| write(cap).is_ok())
 }
 
+/// The limits before an apply. `old_power` in mW; the locks from nvcurve's own record, None = never written.
+#[derive(Clone, Copy)]
+struct OldLimits { old_mem: Option<i32>, old_power: Option<u32>, old_cap: Option<Option<(u32, u32)>>, old_mem_lock: Option<Option<(u32, u32)>> }
+
 /// Best-effort rollback, not an ACID guarantee. NVML does not expose clock locks: the previous core cap
 /// is known only from nvcurve's own record (`old_cap`, see `limits::recorded_lock`), taken before the apply.
 fn revert_profile(g: Gpu, t: Target, previous: &vfcurve::PointDeltas,
-                  old_mem: Option<i32>, old_power: Option<u32>, old_cap: Option<Option<(u32, u32)>>,
-                  changed_locks: &Changed) -> String {
+                  old: OldLimits, changed_locks: &Changed) -> String {
+    let OldLimits { old_mem, old_power, old_cap, old_mem_lock } = old;
     let idx = t.nvml;
     let mut errors = Vec::new();
     // Stock first when the core cap changed: neither the failed curve nor the previous one may run under
@@ -291,14 +264,16 @@ fn revert_profile(g: Gpu, t: Target, previous: &vfcurve::PointDeltas,
     }
     if changed_locks.power {
         if let Some(old) = old_power {
-            if let Err(e) = limits::set_power_limit(old, idx) { errors.push(format!("power limit restore: {e}")); }
+            if let Err(e) = limits::restore_power_limit_mw(old, idx) { errors.push(format!("power limit restore: {e}")); }
         } else { errors.push("previous power limit unknown".into()); }
     }
     if changed_locks.memory_lock {
-        if let Err(e) = limits::reset_mem_locked_clocks(idx) {
-            errors.push(format!("could not release new VRAM clock lock: {e}"));
-        }
-        errors.push("previous VRAM clock-lock range cannot be restored (NVML does not expose it)".into());
+        let restored=match old_mem_lock {
+            Some(Some((lo,hi)))=>limits::set_mem_locked_clocks(lo,hi,idx),
+            Some(None)=>limits::reset_mem_locked_clocks(idx),
+            None=>Err("Prior VRAM lock range unknown; cannot restore it without guessing".into())
+        };
+        if let Err(e)=restored { errors.push(format!("VRAM lock rollback: {e}")); }
     }
     if errors.is_empty() { "previous offsets restored and verified".into() }
     else { format!("rollback INCOMPLETE: {}", errors.join("; ")) }
@@ -329,14 +304,26 @@ fn preflight_profile(gpu_index: usize, p: &ProfileData, cfg: &Config,
     if !p.gpu_name.is_empty() && p.gpu_name != gname {
         return Err(format!("profile GPU {:?} differs from actual GPU {:?}", p.gpu_name, gname));
     }
-    let stale = nonzero_other_memory_pstates(idx)?;
-    if !stale.is_empty() {
-        return Err(format!("nonzero memory offsets in other P-states ({}); reset them explicitly before applying", stale.join(", ")));
+    // An offset one P-state has on its own (another tool, a reset that failed halfway) must not survive a profile
+    // switch unnoticed, nor be cleared without asking. The one set here for the whole card is replaced below.
+    let foreign = limits::foreign_memory_offsets(idx)?;
+    if !foreign.is_empty() {
+        return Err(format!("some P-states have a memory offset of their own ({foreign}), from another tool or an incomplete reset; clear it with Reset All, then apply again"));
     }
     if let Some((_, _, device)) = expected {
         if &gpu::curve_device_identity(gpu_index,g,&gname)? != device { return Err("GPU device identity changed; read the curve again".into()); }
     }
     let (state, raw) = vfcurve::read_curve_with_raw_ct(g, &gname)?;
+    if let (Some(uuid),Some(layout))=(&p.gpu_uuid,&p.voltage_layout) {
+        let identity=gpu::curve_device_identity(gpu_index,g,&gname)?;
+        let live:Vec<_>=state.points.iter().filter(|pt|pt.domain==Domain::Gpu && (pt.freq_khz>0 || pt.volt_uv>0)).map(|pt|(pt.index,pt.volt_uv)).collect();
+        if !identity["uuid"].as_str().is_some_and(|s|s.eq_ignore_ascii_case(uuid)) || &live!=layout {
+            return Err("Saved GPU UUID or voltage layout does not match the active GPU".into());
+        }
+    } else if expected.is_none() {
+        out.warnings.push("Legacy profile has no GPU UUID/layout binding; re-save it after verifying the live GPU".into());
+    }
+
     if let Some((expected_gpu, expected_points, _)) = expected {
         let points: Vec<_> = state.points.iter()
             .filter(|pt| pt.domain == Domain::Gpu && (pt.freq_khz > 0 || pt.volt_uv > 0))
@@ -387,7 +374,7 @@ fn preflight_profile(gpu_index: usize, p: &ProfileData, cfg: &Config,
     if latest != previous_offsets { return Err("CT changed during preflight; refusing stale write".into()); }
     if old_deltas(&deltas, &previous_offsets).len() != deltas.len() { return Err("cannot capture complete CT rollback baseline".into()); }
     let old_mem = limits::get_clock_offsets(idx).mem_offset_mhz;
-    let old_power = limits::get_power_limit(idx).power_limit_w;
+    let old_power = limits::current_power_limit_mw(idx).ok();
     // All fallible range checks and reads above happen before any GPU write.
     if old_mem.is_none() {
         return Err("cannot capture previous NVML memory offset; refusing unverified memory reset".into());
@@ -439,6 +426,10 @@ pub fn apply_profile(gpu_index: usize, name: &str, cfg: &Config) -> Result<Apply
 /// actual preflight, not only a preliminary check in the root helper.
 pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     expected: Option<(&str, &serde_json::Value, &serde_json::Value)>) -> Result<ApplyOutcome, String> {
+    apply_checked(gpu_index, p, cfg, expected, true)
+}
+fn apply_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
+    expected: Option<(&str, &serde_json::Value, &serde_json::Value)>, may_reset: bool) -> Result<ApplyOutcome, String> {
     let PreparedProfile { gpu: g, gpu_name: gname, raw, state, previous_offsets, deltas,
         old_mem, old_power, warnings, .. } = preflight_profile(gpu_index, p, cfg, expected, &mut Vec::new())?;
     let idx = gpu_index as u32;
@@ -447,33 +438,51 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let core: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !memory.contains_key(i)).map(|(&i, &d)| (i, d)).collect();
     // Memory points that show the active NVML offset are NVML's to change: writing 0 there would drop it.
     let mirrored = |i: &i64| memory.contains_key(i) && usize::try_from(*i).ok().and_then(|i| previous_offsets.get(i))
-        .is_some_and(|&ct| mirrors_memory_offset(i64::from(ct), old_mem.unwrap_or(0)));
+        .is_some_and(|&ct| limits::mirrors_memory_offset(i64::from(ct), old_mem.unwrap_or(0)));
     let own: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !mirrored(i)).map(|(&i, &d)| (i, d)).collect();
     let mut changes = changed_points(&deltas, &previous_offsets);
     changes.retain(|i, _| !mirrored(i));
     // Every point, not only the changed ones: the memory offset can drop those the apply leaves alone.
     let previous = old_deltas(&own, &previous_offsets);
     let old_cap = limits::recorded_lock("core_cap", idx);
+    let old_mem_lock = limits::recorded_lock("mem_lock", idx);
+    let old_limits = OldLimits { old_mem, old_power, old_cap, old_mem_lock };
+    // Raising an unknown cap could expose the running curve, so that one goes to stock first (below).
+    let stock_first = p.gpu_clock_cap_mhz.is_some() && old_cap.is_none()
+        && (state.points.iter().any(|pt| pt.domain == Domain::Gpu && pt.delta_khz != 0) || previous_offsets.iter().enumerate().any(|(i,&d)|d!=0 && !state.points.iter().any(|pt|pt.index==i && pt.domain==Domain::Memory)));
     if cfg.auto_snapshot && snapshot::save(g, &gname, &cfg.snapshot_dir, Some(cfg.max_snapshots), Some(raw.bytes())).is_none() {
         warn!("Auto-snapshot failed");
     }
     if let Some((_, _, device)) = expected {
         if &gpu::curve_device_identity(gpu_index,g,&gname)? != device { return Err("GPU identity changed before write".into()); }
-        if vfcurve::read_clock_offsets(g)? != previous_offsets { return Err("CT changed before write".into()); }
     }
+    // Named/CLI profiles also take snapshots; their CT baseline can become stale during that I/O.
+    if vfcurve::read_clock_offsets(g)? != previous_offsets { return Err("CT changed before write".into()); }
     gpu::require_single_profile_target(gpu_index)?;
     if gpu::get_gpu(gpu_index).map_err(|e| e.to_string())?.0 != g {
         return Err("GPU handle changed before profile write".into());
+    }
+    if stock_first {
+        // The cap of a curve another tool set, or one lost with a refused cap write, is not known.
+        if !may_reset { return Err("the running curve changed again after its reset to stock".into()); }
+        crate::ops::reset_vf_offsets_verified(gpu_index, None)?;
+        const NOTE: &str = "The core cap of the running curve was not known, so that curve was reset to stock first.";
+        let mut done = apply_checked(gpu_index, p, cfg, expected, false)
+            .unwrap_or_else(|e| ApplyOutcome { errors: vec![e], ..ApplyOutcome::default() });
+        if done.errors.is_empty() { done.warnings.push(NOTE.into()); } else { done.errors.push(NOTE.into()); }
+        return Ok(done);
     }
     let target = Target { nvapi: gpu_index, nvml: idx };
     let mut changed_locks = Changed::default();
     // The core cap goes in BEFORE the curve it belongs to: a curve that relies on its cap (flatten, high
     // points raised) must never run, even for a moment, under the old cap or none. The cap of the curve
     // being replaced is unreadable, so a failure from here on returns to stock (see revert_profile).
-    // A profile without a cap releases the old one at the end instead: the new curve then runs under the
-    // old, tighter limit until then.
+    // The curve being replaced relies on its cap just as much: where that one is known to be lower, it stays
+    // until the new curve is in, and only then the cap goes up. A profile without a cap releases the old one
+    // at the end likewise: the new curve then runs under the old, tighter limit until then.
     let cap = p.gpu_clock_cap_mhz.map(|v| (v + p.gpu_clock_comp_mhz.unwrap_or(0)) as u32);
-    if let Some(max) = cap {
+    let first_cap = cap.map(|new| old_cap.flatten().map_or(new, |(_, old)| old.min(new)));
+    if let Some(max) = first_cap {
         changed_locks.core_lock = true; // setter can partially succeed
         if let Err(e) = limits::set_gpu_locked_clocks(0, max, idx) {
             // The curve has not been touched: when its own cap is certain to hold, leave it running.
@@ -484,7 +493,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
                 out.errors.push(format!("core clock cap failed before the curve was written: {e}; the running curve and its core cap were kept"));
                 return Ok(out);
             }
-            let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
+            let rollback = revert_profile(g, target, &previous, old_limits, &changed_locks);
             out.errors.push(format!("core clock cap failed before the curve was written: {e}; {rollback}"));
             return Ok(out);
         }
@@ -494,7 +503,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let (rc, reason) = if changes.is_empty() { (0, String::new()) }
                        else { vfcurve::write_prepared_offsets(g, &changes, raw.bytes()) };
     if rc != 0 {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_limits, &changed_locks);
         out.errors.push(format!("CT write failed {rc}: {reason}; {rollback}"));
         return Ok(out);
     }
@@ -506,7 +515,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         _ => None,
     };
     if let Some(e) = first_error {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_limits, &changed_locks);
         out.errors.push(format!("{e}; {rollback}"));
         return Ok(out);
     }
@@ -541,23 +550,26 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         // overrode the cTGP / Dynamic Boost the scene's firmware step had just set, or failed and
         // rolled the whole curve back.
         if let Some(wanted) = p.power_limit_w.map(|v| v as u32) {
-            if old_power != Some(wanted) {
+            if old_power != Some(wanted * 1000) {
                 changed_locks.power = true;
                 limits::set_power_limit(wanted, idx)?;
             }
         }
-        // A profile with a cap set it before the curve (above); one without releases the old cap last.
+        // Last: the cap goes up to the profile's own, or away when it has none.
         if cap.is_none() {
+            changed_locks.core_lock = true; // can fail and still have released it
             match limits::reset_gpu_locked_clocks(idx) {
-                Ok(()) => changed_locks.core_lock = true,
-                Err(e) if e.contains("Not Supported") || e.contains("not found") => {},
+                Ok(()) => {},
+                Err(e) if crate::nvml::unsupported(&e) => changed_locks.core_lock = false,
                 Err(e) => return Err(format!("reset GPU lock: {e}")),
             }
+        } else if let Some(max) = cap.filter(|_| cap != first_cap) {
+            limits::set_gpu_locked_clocks(0, max, idx).map_err(|e| format!("core clock cap: {e}"))?;
         }
         Ok(())
     })();
     if let Err(e) = apply_limits {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_limits, &changed_locks);
         out.errors.push(format!("NVML apply failure: {e}; {rollback}"));
         return Ok(out);
     }
@@ -576,15 +588,20 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let final_error = final_error.or_else(|| {
         let wanted = p.mem_offset_mhz.unwrap_or(0) as i32;
         let got = limits::get_clock_offsets(idx).mem_offset_mhz;
-        (got != Some(wanted)).then(|| format!("NVML memory offset mismatch: requested {wanted}, read {got:?}"))
+        if got != Some(wanted) { return Some(format!("NVML memory offset mismatch: requested {wanted}, read {got:?}")); }
+        match limits::foreign_memory_offsets(idx) {
+            Ok(left) if left.is_empty() => None,
+            Ok(left) => Some(format!("memory offsets left in other P-states ({left})")),
+            Err(e) => Some(e),
+        }
     });
     let final_error = final_error.or_else(|| {
         let wanted = p.power_limit_w.map(|w| w as u32);
-        let got = limits::get_power_limit(idx).power_limit_w;
-        wanted.and_then(|w| (got != Some(w)).then(|| format!("power limit mismatch: requested {w}, read {got:?}")))
+        let got = limits::current_power_limit_mw(idx).ok();
+        wanted.and_then(|w| (got != Some(w * 1000)).then(|| format!("power limit mismatch: requested {w} W, read {got:?} mW")))
     });
     if let Some(e) = final_error {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_limits, &changed_locks);
         out.errors.push(format!("Final verification: {e}; {rollback}"));
         return Ok(out);
     }
@@ -668,13 +685,15 @@ pub fn run_autoload(cfg: &Config) -> i32 {
     let mut plan: BTreeMap<usize, (&str, &str)> = BTreeMap::new();
     for (key, prof) in &cfg.auto_load_profiles {
         if prof.is_empty() { continue; }
-        let by_index = key.strip_prefix("idx:").and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| gpus.iter().any(|g| g.index == *n));
-        match (key_to_idx.get(key), by_index) {
-            (Some(&idx), _) => { plan.insert(idx, (key, prof)); }
-            (None, Some(idx)) => { plan.entry(idx).or_insert((key, prof)); }
-            (None, None) => warn!("Auto-load: no GPU found with key {key:?} — skipping"),
+        match key_to_idx.get(key) {
+            Some(&idx) if key.starts_with("GPU-") => { plan.insert(idx, (key, prof)); }
+            _ => warn!("Auto-load: no verified GPU UUID for key {key:?} — reselect the default profile"),
         }
+    }
+    if plan.is_empty() {
+        error!("Auto-load: no configured profile matched the detected GPU");
+        crate::hal::monitoring::shutdown_nvml();
+        return 1;
     }
     let (mut failed, mut write_failed) = (0usize, Vec::new());
     for (&idx, &(key, prof)) in &plan {
@@ -807,6 +826,7 @@ mod tests {
         assert!(!ok(1_500_000, 500) && !ok(-500_000, 500) && !ok(500_000, 0));
         assert!(!verify_memory_points(&mem, &[0, 0], 500).is_empty());
         // A leftover delta is not taken for the active NVML offset and gets cleared.
+        use limits::mirrors_memory_offset;
         assert!(mirrors_memory_offset(500_000, 500) && mirrors_memory_offset(500_000, 250));
         assert!(!mirrors_memory_offset(400_000, 500) && !mirrors_memory_offset(500_000, 0) && !mirrors_memory_offset(0, 0));
     }

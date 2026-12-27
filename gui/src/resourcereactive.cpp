@@ -1,4 +1,5 @@
 #include "resourcereactive.h"
+#include "pageparts.h"
 #include "glyphs.h"
 #include "lightingaccess.h"
 #include "onscreen.h"
@@ -371,7 +372,7 @@ protected:
         QLinearGradient fill(reverse ? r.topRight() : r.topLeft(), reverse ? r.topLeft() : r.topRight());
         for (double at : {0.0, 1.0 / 3, style_.midpoint / 100.0, 2.0 / 3, 1.0})
             fill.setColorAt(at, QColor(scaleColor(live_ ? *p_ : at, battery_, style_)));
-        painter.setBrush(fill);
+        painter.setBrush(theme::richGraphics() ? QBrush(fill) : QBrush(QColor(scaleColor(*p_, battery_, style_))));
         const double width = r.width() * (solid ? 1.0 : *p_);
         painter.setClipRect(QRectF(reverse ? r.right() - width : r.left(), r.top(), width, r.height()));
         painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
@@ -403,6 +404,14 @@ private:
 };
 
 QString cardSheet() {
+    // Experimental: a glass card on the panel; the chosen one is lit and rimmed in the accent.
+    if (theme::experimentalEnabled())
+        return QStringLiteral(
+                   "QFrame#rrIndicator{background:rgba(%1,18);border:1px solid rgba(%1,30);border-radius:14px}"
+                   "QFrame#rrIndicator[selected=\"true\"]{background:rgba(%1,34);border:1px solid %2}"
+                   "QFrame#rrIndicator QLabel{background:transparent;border:none}")
+            .arg([] { const QColor c = dials::light() ? QColor(255, 255, 255) : dials::token(theme::FG);
+                      return QStringLiteral("%1,%2,%3").arg(c.red()).arg(c.green()).arg(c.blue()); }(), theme::ACCENT);
     return QStringLiteral(
                "QFrame#rrIndicator{background:%1;border:1px solid %2;border-radius:10px}"
                "QFrame#rrIndicator[selected=\"true\"]{background:%3;border:2px solid %4}"
@@ -778,14 +787,17 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     sources_.watch(page);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::GAP_M);
+    root->setSpacing(theme::experimentalEnabled() ? theme::GAP_S : theme::GAP_M);
 
     // ── top: start / stop, response and background ──
     auto *top = new QGroupBox(tr("Resource Reactive"), page);
     glyphs::title(top, "pulse");
-    auto *topRow = new QHBoxLayout(top);
-    topRow->setSpacing(theme::GAP_M);
-    topRow->addWidget(header, 1);
+    const bool studio = theme::experimentalEnabled();
+    auto *topRow = studio ? nullptr : new QHBoxLayout(top);
+    if (topRow) {
+        topRow->setSpacing(theme::GAP_M);
+        topRow->addWidget(header, 1);
+    }
     auto *responseLabel = new QLabel(tr("Response"), top);
     responseLabel->setProperty("role", "muted");
     auto *instant = new QPushButton(tr("Instant"), top), *smooth = new QPushButton(tr("Smooth"), top);
@@ -815,13 +827,15 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         const QColor color = QColorDialog::getColor(QColor(config_.background), page, tr("Background colour"));
         if (color.isValid()) setBackground(color.rgb());
     });
-    for (QWidget *w : std::initializer_list<QWidget *>{responseLabel, instant, smooth}) topRow->addWidget(w);
-    topRow->addSpacing(theme::GAP_M);
-    topRow->addWidget(backgroundLabel);
-    topRow->addWidget(background);
+    if (topRow) {
+        for (QWidget *w : std::initializer_list<QWidget *>{responseLabel, instant, smooth}) topRow->addWidget(w);
+        topRow->addSpacing(theme::GAP_M);
+        topRow->addWidget(backgroundLabel);
+        topRow->addWidget(background);
+    }
     connect(instant, &QPushButton::clicked, this, [this] { setSmooth(false); });
     connect(smooth, &QPushButton::clicked, this, [this] { setSmooth(true); });
-    root->addWidget(top);
+    if (!studio) root->addWidget(top);
 
     // ── body: indicators | keyboard ──
     auto *body = new QHBoxLayout;
@@ -829,7 +843,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     auto *left = new QGroupBox(tr("Indicators"), page);
     glyphs::title(left, "list");
     left->setObjectName(QStringLiteral("rrIndicators"));
-    left->setFixedWidth(400);
+    if (!studio) left->setFixedWidth(400);
     auto *leftLayout = new QVBoxLayout(left);
     leftLayout->setSpacing(theme::GAP_XS);
     auto *add = new QPushButton(tr("Add source…"), left);
@@ -837,15 +851,15 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     auto *addMenu = new QMenu(add);
     add->setMenu(addMenu);
     leftLayout->addWidget(add);
-    auto *scroll = new QScrollArea(left);
+    auto *scroll = studio ? pageparts::even(new QScrollArea(left)) : new QScrollArea(left);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *cards = new QWidget(scroll);
     cards->setObjectName(QStringLiteral("rrCards"));
     auto *cardList = new QVBoxLayout(cards);
-    cardList->setContentsMargins(0, 0, 4, 0);
-    cardList->setSpacing(6);
+    cardList->setContentsMargins(0, 0, studio ? 0 : 4, 0);
+    cardList->setSpacing(studio ? theme::GAP_S : 6);
     theme::setLiveSheet(cards, cardSheet);
     scroll->setWidget(cards);
     leftLayout->addWidget(scroll, 1);
@@ -853,13 +867,15 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     empty->setWordWrap(true);
     empty->setProperty("role", "muted");
     leftLayout->addWidget(empty);
-    body->addWidget(left);
+    if (!studio) body->addWidget(left);
 
-    auto *right = new QGroupBox(tr("Keys"), page);
-    glyphs::title(right, "keyboard");
+    auto *right = new QGroupBox(studio ? QString() : tr("Keys"), page);
+    if (!studio) glyphs::title(right, "keyboard");
+    right->setAccessibleName(tr("Keys"));
     auto *rightLayout = new QVBoxLayout(right);
     rightLayout->setSpacing(theme::GAP_S);
-    auto *editing = new QLabel(right);
+    auto *editing = studio ? new pageparts::Note(520) : new QLabel(right);
+    editing->setParent(right);
     editing->setObjectName(QStringLiteral("rrEditing"));
     editing->setTextFormat(Qt::RichText);
     editing->setWordWrap(true);
@@ -869,13 +885,17 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     canvas->setPlaceholder(tr("The key layout is read when a live effect starts. Start Resource Reactive once to "
                               "choose keys."));
     rightLayout->addWidget(canvas, 1);
-    auto *tools = new QHBoxLayout;
-    tools->setSpacing(theme::GAP_XS);
+    // Experimental: the key groups stand in a panel of their own, right of the keys as the indicators are left of them.
+    auto *groups = studio ? new QGroupBox(tr("Key groups"), page) : nullptr;
+    if (groups) glyphs::title(groups, "table");
+    QBoxLayout *tools = studio ? static_cast<QBoxLayout *>(new QVBoxLayout(groups)) : new QHBoxLayout;
+    tools->setSpacing(studio ? theme::GAP_S : theme::GAP_XS);
     QList<QPushButton *> groupButtons;
     for (const auto &[name, test] : keyGroups()) {
         auto *button = new QPushButton(name, right);
         button->setToolTip(tr("Give these keys to the selected indicator, or take them away if it has them all."));
-        tools->addWidget(button, 1);
+        if (!studio) tools->addWidget(button, 1);
+        button->setProperty("usageGroup", int(groupButtons.size()));
         groupButtons.append(button);
         connect(button, &QPushButton::clicked, this, [this, test = test] {
             QList<int> keys;
@@ -890,34 +910,83 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     frontStrip->setObjectName(QStringLiteral("rrFrontStrip"));
     for (auto *button : {rearStrip, frontStrip}) {
         button->setToolTip(tr("Give every light of this strip to the selected indicator, or take them away if it has them all. The lights can also be chosen one by one on the drawing; together they show the whole gauge."));
-        tools->addWidget(button, 1);
+        if (!studio) tools->addWidget(button, 1);
         groupButtons.append(button);
         connect(button, &QPushButton::clicked, this, [this, strip = button == rearStrip ? lampcanvas::RearStrip : lampcanvas::FrontStrip] { toggleKeys(lightsOf(strip)); });
     }
     auto *clear = new QPushButton(tr("Clear"), right);
     clear->setObjectName(QStringLiteral("rrClear"));
     clear->setToolTip(tr("Take every key away from the selected indicator."));
-    tools->addWidget(clear, 1);
+    if (studio) {  // tiles as on the live effects page; a lit one belongs to the selected indicator as a whole
+        auto *grid = new QGridLayout;
+        grid->setSpacing(theme::GAP_S);
+        for (int i = 0; i < groupButtons.size(); ++i) {
+            QPushButton *tile = groupButtons[i];
+            tile->setCheckable(true);
+            tile->setProperty("tile", true);
+            tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+            tile->setMinimumHeight(34);
+            tile->setMaximumHeight(96);
+            const bool last = i + 1 == groupButtons.size() && i % 2 == 0;  // an odd one takes the whole row
+            grid->addWidget(tile, i / 2, i % 2, 1, last ? 2 : 1);
+        }
+        for (int c = 0; c < 2; ++c) grid->setColumnStretch(c, 1);
+        tools->addLayout(grid, 1);
+        tools->addStretch(0);
+    }
+    tools->addWidget(clear, studio ? 0 : 1);
     connect(clear, &QPushButton::clicked, this, [this] {
         if (selected_ < 0 || selected_ >= config_.indicators.size()) return;
         const int target = selected_;
         update([target](Config &c) { c.indicators[target].keys.clear(); });
     });
-    tools->addSpacing(theme::GAP_M);
-    auto *zoomOut = new QToolButton(right), *zoomIn = new QToolButton(right), *fit = new QToolButton(right);
+    if (!studio) tools->addSpacing(theme::GAP_M);
+    const auto zoomKey = [&]() -> QAbstractButton * { return studio ? static_cast<QAbstractButton *>(new QPushButton(right)) : new QToolButton(right); };
+    auto *zoomOut = zoomKey(), *zoomIn = zoomKey(), *fit = zoomKey();
     zoomOut->setText(QStringLiteral("−"));
     zoomIn->setText(QStringLiteral("+"));
     fit->setText(tr("Fit"));
     zoomOut->setToolTip(tr("Zoom out (Ctrl+wheel)"));
     zoomIn->setToolTip(tr("Zoom in (Ctrl+wheel)"));
     fit->setToolTip(tr("Show the whole keyboard (double click beside the keys)"));
-    for (auto *b : {zoomOut, zoomIn, fit}) tools->addWidget(b);
-    connect(zoomOut, &QToolButton::clicked, canvas, [canvas] { canvas->zoomBy(1 / 1.2); });
-    connect(zoomIn, &QToolButton::clicked, canvas, [canvas] { canvas->zoomBy(1.2); });
-    connect(fit, &QToolButton::clicked, canvas, &LampCanvas::fit);
-    rightLayout->addLayout(tools);
-    body->addWidget(right, 1);
-    root->addLayout(body, 1);
+    if (studio) {
+        // The rows above and below the keys stand as on the other two pages, so the keyboard keeps its place.
+        using namespace pageparts;
+        right->setProperty("bare", true);
+        rightLayout->removeWidget(editing);
+        rightLayout->insertWidget(0, (new ActionBar(nullptr, editing, strip({zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
+        editing->setAlignment(Qt::AlignCenter);
+        auto *hint = new Note(560);
+        hint->setText(tr("Click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order."));
+        hint->setProperty("role", "muted");
+        hint->setAlignment(Qt::AlignCenter);
+        rightLayout->addWidget((new ActionBar(nullptr, hint, nullptr))->bare(HEAD_ROW));
+    } else {
+        for (auto *b : {zoomOut, zoomIn, fit}) tools->addWidget(b);
+    }
+    connect(zoomOut, &QAbstractButton::clicked, canvas, [canvas] { canvas->zoomBy(1 / 1.2); });
+    connect(zoomIn, &QAbstractButton::clicked, canvas, [canvas] { canvas->zoomBy(1.2); });
+    connect(fit, &QAbstractButton::clicked, canvas, &LampCanvas::fit);
+    if (studio) {
+        using namespace pageparts;
+        delete body;
+        canvas->setMinimumHeight(240);
+        scroll->setMinimumHeight(210);
+        auto *deck = even(new QScrollArea(page));
+        deck->setFrameShape(QFrame::NoFrame);
+        deck->setWidgetResizable(true);
+        deck->setWidget(new Flanks(left, right, groups, KEYBOARD_SIDE, KEYBOARD_MIDDLE));
+        root->addWidget(deck, 1);
+        for (auto *b : {instant, smooth}) b->setProperty("segmented", true);
+        QWidget *state = nullptr;
+        for (QWidget *w : header->findChildren<QWidget *>()) if (w->property("rrState").toBool()) state = w;
+        root->addWidget(new ActionBar(state, header, strip({responseLabel, instant, smooth, backgroundLabel, background})));
+        top->deleteLater();
+    } else {
+        rightLayout->addLayout(tools);
+        body->addWidget(right, 1);
+        root->addLayout(body, 1);
+    }
 
     // A press on a key decides what the drag does: add the keys it passes over, or take them away.
     auto adding = std::make_shared<bool>(true);
@@ -959,6 +1028,17 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         const bool granted = access_.granted();
         for (QWidget *w : std::initializer_list<QWidget *>{instant, smooth, background, add, cards, clear}) w->setEnabled(granted);
         for (auto *b : groupButtons) b->setEnabled(granted && !config_.indicators.isEmpty() && !caps_.isEmpty());
+        if (theme::experimentalEnabled()) {
+            const auto &tests = keyGroups();
+            const auto mine = config_.indicators.isEmpty() ? QList<int>() : config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)].keys;
+            for (auto *b : groupButtons) {
+                QList<int> keys;
+                if (b == rearStrip || b == frontStrip) keys = lightsOf(b == rearStrip ? lampcanvas::RearStrip : lampcanvas::FrontStrip);
+                else for (const auto &cap : caps_)
+                    if (cap.usage && std::next(tests.begin(), b->property("usageGroup").toInt())->second(cap.usage)) keys.append(cap.id);
+                b->setChecked(!keys.isEmpty() && std::all_of(keys.cbegin(), keys.cend(), [&](int key) { return mine.contains(key); }));
+            }
+        }
         clear->setEnabled(granted && !config_.indicators.isEmpty());
         rearStrip->setVisible(!lightsOf(lampcanvas::RearStrip).isEmpty());
         frontStrip->setVisible(!lightsOf(lampcanvas::FrontStrip).isEmpty());
@@ -1040,6 +1120,29 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 count->setProperty("role", "muted");
                 count->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
                 count->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the card
+                if (theme::experimentalEnabled()) {
+                    // Three even rows: whose card it is, its gauge, the range in the middle; what it lights stands under it.
+                    grid->setContentsMargins(12, 10, 12, 10);
+                    grid->setVerticalSpacing(theme::GAP_S);
+                    auto *head = new QHBoxLayout;
+                    for (QWidget *w : std::initializer_list<QWidget *>{chip, name}) head->addWidget(w);
+                    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                    head->setStretch(1, 1);
+                    head->addWidget(value);
+                    head->addWidget(remove);
+                    auto *limits = new QHBoxLayout;
+                    range->hide();
+                    low->setToolTip(tr("Range"));
+                    high->setToolTip(tr("Range"));
+                    limits->addWidget(low, 1);
+                    limits->addWidget(dash);
+                    limits->addWidget(high, 1);
+                    count->setAlignment(Qt::AlignCenter);
+                    grid->addLayout(head, 0, 0);
+                    grid->addWidget(gauge, 1, 0);
+                    grid->addLayout(limits, 2, 0);
+                    grid->addWidget(count, 3, 0);
+                } else {
                 grid->addWidget(chip, 0, 0);
                 grid->addWidget(name, 0, 1, 1, 4);
                 grid->addWidget(value, 0, 5);
@@ -1050,15 +1153,17 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 grid->addWidget(dash, 2, 3);
                 grid->addWidget(high, 2, 4);
                 grid->addWidget(count, 2, 5, 1, 2);
+                grid->setColumnStretch(1, 1);
+                grid->setColumnStretch(5, 1);
+                }
                 auto *appearance = new QPushButton(tr("Colours and fill…"), card);
                 appearance->setObjectName(QStringLiteral("style:") + id);
                 connect(appearance, &QPushButton::clicked, this, [this, id, cards, n] {
                     select(n);
                     editStyle(id, cards);
                 });
-                grid->addWidget(appearance, 3, 0, 1, 7);
-                grid->setColumnStretch(1, 1);
-                grid->setColumnStretch(5, 1);
+                if (theme::experimentalEnabled()) grid->addWidget(appearance, 4, 0);
+                else grid->addWidget(appearance, 3, 0, 1, 7);
                 cardList->addWidget(card);
             }
             cardList->addStretch(1);
@@ -1136,6 +1241,9 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         canvas->setMarks(marks);
         if (config_.indicators.isEmpty()) {
             editing->setText(tr("No indicators yet. Use <b>Add source…</b> on the left."));
+        } else if (theme::experimentalEnabled()) {
+            editing->setText(QStringLiteral("<span style='color:%1'>●</span> <b>%2</b>")
+                                 .arg(lampcanvas::identity(selected_).name(), sources_.title(config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)].id).toHtmlEscaped()));
         } else {
             const auto &i = config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)];
             editing->setText(tr("<span style='color:%1'>●</span> <b>%2</b> — click keys or strip lights to add or remove them, or "

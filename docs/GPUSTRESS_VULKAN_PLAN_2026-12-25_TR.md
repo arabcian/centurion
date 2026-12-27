@@ -126,6 +126,8 @@ sayıyor. Bu yüzden:
   bugünkü çekirdek, K2 onun yerini alana kadar `--load classic` olarak kalır.
 - `mix` dilimlere ayrılır: dilim süresi `min(15 s, süre / 4)`. Böylece 5 saniyelik arama adımı da her türü görür.
 
+**Tarihsel, artık geçerli değil** (geçerli paylar bölüm 6, Faz 2 ölçümü):
+
 | `core` profili | exact | power | droop | step |
 |---|---|---|---|---|
 | Hızlı (≤ 60 s) | %20 | %20 | %40 | %20 |
@@ -157,9 +159,36 @@ ve undervolt eğrisinde `classic` ile `exact` (10'ar dakika) da hatasız geçti;
 burada yok. AMD ve Intel'de ve kararsız olduğu bilinen bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
 
 **Faz 2 durumu (2026-12-25):** K3 (`droop`), K4 (`step`), `mix` (varsayılan) ve A9 (`suite`, `loads`) yazıldı; `power` (K2) gelene kadar
-payını `classic` alıyor. Dilimler en çok 12 s. Yalnız lavapipe'ta (yazılımsal Vulkan) denendi: bu, denetimin doğru çalıştığını gösterir;
-yükün gerilimi gerçekten düşürdüğünü göstermez. Bitiş ölçütü **açık**: bilinen kararsız bir eğride `classic` ile `mix`in hata bulma süresi
-gerçek kartta karşılaştırılmalı. K4'ün ölçütü (kaydedilen saat aralığı) de ölçülmedi.
+payını `classic` alıyor.
+
+**Faz 2 ölçümü (2026-12-26, abaecdd):** aynı kart ve sürücü. Kullanıcının çıktıları.
+
+| Eğri | Test | Süre | Tur | Hata | İlk hata | `gpu_busy_pct` | `submit_ms_max` |
+|---|---|---|---|---|---|---|---|
+| belirtilmedi | `droop` | 120 s | 1473 | 0 | - | 99,97 | 121,3 |
+| belirtilmedi | `step` | 120 s | 774 | 0 | - | - | 96,5 |
+| belirtilmedi | `mix` | 120 s | 1255 | 0 | - | 99,97 | 114,1 |
+| kararsız | `classic` | 600 s | 6027 | 278 | 10,1 s | 99,98 | 112,7 |
+| kararsız | `mix` (ilk paylar) | 600 s | 7126 | 105 | 41,4 s | 99,95 | 1292,5 |
+
+`mix` içindeki 105 hatanın tamamı `classic`te (178 s GPU süresi); `droop` 238 s, `exact` 59 s, `step` 34 s'de hata bulmadı. Sonuç:
+
+- Faz 2 ölçütü (karşılaştırma) yapıldı ve yeni testler bu kartta **yarar göstermedi**; ilk paylarla `mix` eski testten geç buldu.
+- K3'ün kendi ölçütü sağlanmadı. Bölüm 4'teki kural gereği payı düşürüldü: `classic` %60 (ve ilk sırada), `droop` %20, `exact` %10, `step` %10,
+  her sürede aynı. Bölüm 5'teki tablo artık geçerli değil. Yeni paylar gerçek kartta henüz ölçülmedi.
+- Olası neden (**doğrulanmadı**): `droop` ve `step`in hesap kısmı `exact` adımıdır; çoğu tamsayı işidir ve f32 sonuçları hep tam sayıdır. `classic`
+  yoğun, yuvarlamalı FMA yapar. K3 yoğun hesapla (K2 ya da `classic` adımı) yeniden denenmeli.
+- Tek bir kart ve eğridir; `droop`un başka yerde işe yaramayacağını göstermez. Aynı nedenle A9'un eski `classic` geçişlerini zayıf sayması da
+  bu ölçümle desteklenmiyor.
+- 1292,5 ms'lik gönderim 250 ms sınırının üstünde; nedeni bilinmiyor. `end` artık her yükün en uzun gönderimini ayrı yazıyor.
+- Kararsız koşuda çekirdek +390 ile birlikte bellek ofseti de açıktı. `classic` hatalarının yazılan 200'ü 10-23 bit farklı, yan yana adres yok: hesap
+  hatasına uyuyor, bellek hatasına değil. Ofsetleri ayıran test henüz yapılmadı.
+- K4'ün ölçütü (kaydedilen saat aralığı) ölçülmedi.
+
+**Faz 2 incelemesi (ChatGPT, 28b0b03, 2026-12-26):** 11 bulgu kodda doğrulandı ve düzeltildi, şunlar dışında: (a) A9 sıralaması süreye bakmıyor, uzun
+eski `classic` kaydı kısa yeni `mix`in arkasında kalır; (b) salt `timeout` ve adresi olmayan çekirdek olayı hâlâ eğrinin aleyhine sayılıyor (bilerek: kararsız eğri
+GPU'yu kilitleyebilir), planlayıcı artık başka nedenin de olabileceğini söylüyor; (c) gönderim başına tam kayıt yerine en uzun işin yükü ve aşaması
+yazılıyor; (d) K3'ün yoğun FMA'lı deney profili yazılmadı. 1292,5 ms'nin nedeni hâlâ bilinmiyor.
 
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.
@@ -201,3 +230,30 @@ Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnin
 - Intel xe varsayılanları: <https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/xe/Kconfig.profile>
 - Micron TN-ED-03 (GDDR6): <https://mouser.com/pdfDocs/tned03_gddr6-4.pdf>
 - OCCT, uyarlanabilir GPU testi: <https://www.ocbase.com/news/occt-gpu-stress-testing-modern-adaptive-approach>
+
+## K2/K3 ek tasarım düzeltmeleri
+
+K2 ve Droop-FMA seçilebilir deney profilleri olarak uygulandı; otomatik güç birincisi seçimi ve donanım kabulü henüz yapılmadı. K2 taramasında aday başına 5 saniye yerleşme ve en az 30 saniye ölçüm, en az 20 geçerli güç örneği ve %80 kapsama kullan. Pencere ortalaması tüm ölçüm aralıklarından hesaplanır; eksik değer sıfır değildir. Adaylar ayrı koşularda ölçülür.
+
+K3 karşılaştırması aynı başlangıç, çağrı sayısı ve toplam FMA adımına sahip üç varyant içermeli: yalnız hesap; aynı hesap + grup bariyeri + beklenen tablo hesabı; bunlara ek bağımlı maskeli tablo okumaları. Sağlıklı durumda okunan ile beklenen değerin XOR farkı sıfırdır. Farkı geri beslemeye kat, ilk uyuşmazlığı ayrıca kalıcı kaydet. Böylece hatasız hesap girdisi korunur. Gözlem tamponları ve referansları eşleştir, derleyicinin işlemleri kaldırmadığını doğrula. Bu tasarım yeni experimental.wgsl için geçerlidir; mevcut Exact tabanlı droop değiştirilmez. Yeni profiller varsayılan mix listesine kendiliğinden eklenmez.
+
+**Uygulama:** power-1/2/4, power-mem64/256 ve droop-fma-control/barrier/fma ayrı yüklerdir. GUI seçim ve sonuç kaydı, CLI parametreleri ve tamamlanan iş sayaçları bulunur. Mix ağırlıkları ve suite 3 değişmedi. Gerçek kartta güç/gerilim kabulü, eşit iş şekliyle A/B/C karşılaştırması ve otomatik aday seçimi açık kalır.
+
+**Yama incelenirken değiştirilenler (2026-12-26):** Her yükün en az bir kez çalışması, süre dolsa da korunur; yoksa Intel voltaj aramasının kısa testleri başarısız sayılırdı. Tek deney yükünün geçmesi planlayıcıda kanıt sayılmaz, hata bulması sayılır. Hiç eğri yazılmamış ya da yarım satır kalmış günlük, eğrinin değiştiği anlamına gelmez. Elle verilen `--rounds`, ölçülen süreye göre 250 ms sınırına sığıyorsa çalışır.
+
+## A4–A7 ve A9 takip değişikliği
+
+A4: AMD/Intel PCI'ye bağlı salt-okunur telemetri, etkin çalışma durumu kontrolü ve Intel enerji farkı; A5: ayrı bellek saat örnekleri; A6: tamamlanan mantıksal VRAM trafiği, aynı koşullara yakın geçmişle karşılaştırma ve yalnız uyarı; A7: örnek satır sınırından bağımsız tüm raporlanan hata sözcükleri için bit histogramı, tek bit oranına temel sayı ve adres sınırları. A9: eksik süre/kapsam/ölçüm içeren geçiş sadece geçmiş olarak görünür, daha düşük voltaj önerisini desteklemez. Kesin başarısızlıklar önceliklidir. Ölçütler GPUSTRESS.md'de; gerçek kart doğrulaması ve sonraki fazların yeni çekirdekleri açık kalır.
+
+
+## V1 ve V4 takip uygulaması
+
+V1: `vram --vram-profile invert` tek ilk doldurmadan sonra okuma + doğrulama + beklenen değerin tersini yazma işlemlerini birleştirir. Sonraki tur ters sırada doğrular; iki tam doğrulanmış tur olmadan geçiş verilmez. Eski beş desen varsayılan kalır.
+
+V4: `combo-power` ve `combo-droop` hesap yükünün belleğini önce ayırır, kalan bütçede VRAM'i doldurur, aynı Vulkan kuyruğunda uçuşta iş bırakmadan FMA/parçalı VRAM işlerini dönüşümlü yürütür. Tam VRAM turu ve hesap turu olmadan geçiş yoktur. Eşzamanlı çalıştığı veya daha çok güç/ısı ürettiği iddia edilmez; gerçek kart kabul ölçümü açıktır. V1 hız karşılaştırması da gerçek kartta yapılacaktır.
+
+**A4–A7/A9, V1, V4 yaması incelenirken değiştirilenler (2026-12-26):** i915 saat dosyaları PCI aygıtında değil DRM kart düğümündedir, oradan okunur. VRAM hız karşılaştırması eğri günlüğünün hiç olmamasını dışlama sebebi saymaz (`curve_unchanged` yeter). Aynı boyuttaki birkaç yavaş gönderim deney yükünü bir kez yarıya indirir ve sonraki ölçüm yeniden büyütebilir; önceden üst üste yarılanıp küçük kalıyordu (RTX 5080'de `power-4` 8,8 ms'ye düşmüştü).
+
+## Kapsam takip paketi
+
+V2 scattered ve V3 retention opt-in profilleri; K5 cache (4 KiB workgroup + 1 MiB storage) ve K6 branch (bounded branch, ayrı select kontrolü ve CPU örnekleri) opt-in yükleri. A8 ayrı, kullanıcı stok onayına dayanan sabit parametreli CLI capture/verify; tam çıktı ve kimlik saklanır, GUI referans yönetimi açık. K2-S geçmişteki eş koşullu iki tekrarın güvenli önerisi, otomatik tarama orkestrasyonu açık. X1 yalnız özellik sorgulama; özel shader/cihaz etkinleştirme ve toolchain kararı açık. K3-C gerçek kart eş iş/eş süre karşılaştırması ve bütün gerçek GPU kabul ölçümleri açık. Mix ve standart VRAM varsayılanları korunur.

@@ -36,6 +36,10 @@ public:
     /// Builds the table that holds fan level `hold` (1..10) at the CPU limit `limit` °C, level 1 up to step `rampFrom` (0..9).
     static QVector<int> shape(double limit, int hold, int rampFrom, const QVector<int> &stepTemps);
 
+    /// The user's presets file, when there is one; otherwise the built-in presets. An unreadable or invalid file sets
+    /// `error` and the built-in presets are used.
+    static QVector<FanPreset> presets(QString *error);
+
 private:
     struct Limit {
         QString path;              // firmware-attributes current_value; empty = not exposed here
@@ -46,6 +50,7 @@ private:
     void apply();
     void applyPreset();  // the CPU limit's range follows the preset
     const FanCurveFan *cpuFan() const;
+    void showNote(const char *color, const QString &text);
 
     QVector<FanCurveFan> fans_;
     QVector<FanPreset> presets_;
@@ -54,4 +59,5 @@ private:
     QComboBox *noise_;
     QLabel *status_;
     QPushButton *use_;
+    FanCurveWidget *preview_ = nullptr;
 };

@@ -25,11 +25,6 @@ inline constexpr int AudioBands = 16;
 /// The largest keyboard streamLayout() accepts.
 inline constexpr int MaxLamps = 1024;
 
-/// The backdrop level for screen colour sync. A key the effect leaves dark glows at this
-/// level in a contrasting colour instead of going black (about a fifth of full drive once the LED
-/// curve has lifted it), so the keyboard stays readable and lit keys stand out against it.
-inline constexpr double AmbientLevel = 0.075;
-
 /// The effects' fades and drifts were tuned at 20 frames/s. They are applied per second, so they
 /// look the same at any controller update rate; one tick is this many seconds.
 inline constexpr double EffectTick = 0.05;
@@ -37,9 +32,9 @@ inline constexpr double EffectTick = 0.05;
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
                       PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass,
-                      // screeneffects.cpp: the block from ColourRiver to ScreenShockwave stays together.
                       ColourRiver, MotionComet, PaintSplash, RisingBubbles, FlipMosaic, RadarSweep, MirrorPrism,
                       HeatCamera, WaterTank, FlashBolt, Fireflies, ColourVortex, ScreenPulse, ScreenBars, ScreenShockwave,
+                      FallingBlocks, KoiPond,
                       ResourceReactive,
                       BeatWipe, SoundWave, DiscoFloor, Thunderstorm, Volcano, NorthernLights, LavaLamp, Kaleidoscope,
                       LaserShow, Fireworks, Heartbeat, DrumKit, Ocean, Zigzag, Snake, LightTunnel, DnaHelix, Glitch };
@@ -99,36 +94,12 @@ struct AudioLevels {
 };
 
 struct MotionHistory {
-    /// Time since the previous frame; the caller sets it before each frame.
+    /// Time since the previous frame and what the "screen and sound" effects hear; the caller sets them before each frame.
     double seconds = EffectTick;
-    QImage previous;
-    /// Seconds since the picture last changed: a shift over that time gives the pan's speed.
-    double unchanged = 0;
-    std::array<double, 96> heat{};
-    /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
-    std::array<QRgb, 12> drapes{}, drapesFrom{};
-    double curtain = 1;
-    // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
-    std::array<QRgb, 16> edgeColors{};
-    std::array<double, 16> waveAge{}, wavePower{};
-    bool edgeReady = false, edgeMoving = false;
-    /// Rain glass: the drops on their way (age and fall time in seconds), how many have fallen, the share of the next
-    /// one, and how much the picture moves (0..1).
-    struct Drop { double x = 0, age = 1000, fall = 1; };
-    std::array<Drop, 24> drops{};
-    unsigned dropCount = 0;
-    double nextDrop = 0, gust = 0;
-    bool curtainFromRight = false;
-    std::optional<QPointF> focus;
-    QPointF direction;
-    /// The pan's band phase, its strength (0..1) and the picture's speed in thumbnail pixels per second.
-    double drift = 0, strength = 0, speed = 0;
-    /// The screen scenes' own history, and what they hear.
-    SceneState scene;
     SceneSound sound;
-    /// The mode the history belongs to: another mode starts from a clean history (a previous image left by
-    /// a mode switch read as a burst of motion, and the heat cells of an eight-column grid as four zones).
-    std::optional<LiveMode> mode;
+    /// The running effect with its own history. Another mode starts a new one.
+    LiveMode mode{};
+    std::unique_ptr<ScreenShow> show;
 };
 
 LampLayout streamLayout(const QJsonObject &status);

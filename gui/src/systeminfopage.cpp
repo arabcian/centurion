@@ -1,8 +1,11 @@
 #include "systeminfopage.h"
+#include "onscreen.h"
+#include "refreshrate.h"
 
 #include "deviceinfodialog.h"
 #include "glyphs.h"
 #include "pagerefresh.h"
+#include "pageparts.h"
 #include "privileged.h"
 #include "telemetryservice.h"
 #include "theme.h"
@@ -11,8 +14,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QGridLayout>
-#include <QGroupBox>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -27,7 +28,6 @@
 
 namespace {
 
-constexpr int LIVE_MS = 2000;       // the readings at the top, while the page is on screen
 constexpr int CARD_WIDTH = 400;     // least width of a card before the page drops a column
 constexpr int LABEL_WIDTH = 118;    // the names of all cards share one column
 
@@ -52,6 +52,7 @@ Look lookOf(const QString &key) {
 
 SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLabel, QWidget *parent)
     : QWidget(parent), targetLabel_(std::move(targetLabel)) {
+    using namespace pageparts;
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
     root->setSpacing(theme::GAP_S);
@@ -63,24 +64,17 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     filter_->setProperty("pill", true);
     filter_->setMinimumWidth(420);
     connect(filter_, &QLineEdit::textChanged, this, &SystemInfoPage::applyFilter);
-    root->addWidget(filter_, 0, Qt::AlignHCenter);
+    root->addWidget((new ActionBar(nullptr, filter_, nullptr))->bare());
 
-    auto *tiles = new QHBoxLayout;
-    tiles->setSpacing(theme::GAP_S);
+    auto *tiles = new ReadingTiles;
     const auto reading = [&](const QString &key, const QString &caption, const char *glyph) {
-        auto *card = new QGroupBox(caption);
-        glyphs::title(card, glyph);
-        auto *value = new QLabel(QStringLiteral("—"));
-        value->setAlignment(Qt::AlignCenter);
-        (new QVBoxLayout(card))->addWidget(value);
-        tiles->addWidget(card);
-        live_.insert(key, value);
+        live_.insert(key, tiles->add(caption, new dials::GlyphTile(QString::fromLatin1(glyph), 34)));
     };
     reading(QStringLiteral("cpu"), tr("CPU temperature"), "temp");
     reading(QStringLiteral("power"), tr("CPU power"), "boost");
     reading(QStringLiteral("fans"), tr("Fans"), "fan");
     reading(QStringLiteral("drive"), tr("Warmest drive"), "disk");
-    root->addLayout(tiles);
+    root->addWidget(tiles);
 
     board_ = new QWidget;
     grid_ = new QGridLayout(board_);
@@ -96,7 +90,7 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     column->addWidget(empty_);
     column->addWidget(board_);
     column->addStretch(1);
-    scroll_ = new QScrollArea;
+    scroll_ = even(new QScrollArea);
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -104,8 +98,7 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     scroll_->viewport()->installEventFilter(this);
     root->addWidget(scroll_, 1);
 
-    copy_ = new QPushButton(tr("Copy All"));
-    copy_->setObjectName(QStringLiteral("btnAccent"));
+    copy_ = primary(new QPushButton(tr("Copy All")));
     copy_->setToolTip(tr("Copies every section as text, for a support request. Network addresses are left out."));
     copy_->setEnabled(false);
     connect(copy_, &QPushButton::clicked, this, &SystemInfoPage::copy);
@@ -123,18 +116,15 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     auto *again = new QPushButton(tr("Refresh"));
     glyphs::button(again, "sync");
     connect(again, &QPushButton::clicked, this, &SystemInfoPage::refresh);
-    auto *keys = new QHBoxLayout;
-    keys->addStretch();
-    for (auto *key : {firmware, copy_, again}) keys->addWidget(key);
-    keys->addStretch();
-    root->addLayout(keys);
+    root->addWidget(new ActionBar(nullptr, new Keys(firmware, copy_, again), nullptr));
 
     liveTimer_ = new QTimer(this);
-    liveTimer_->setInterval(LIVE_MS);
+    refreshrate::follow(liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(liveTimer_, &QTimer::timeout, this, [this] {
-        if (isVisible()) updateLive();
-        else liveTimer_->stop();
+        if (!isVisible()) liveTimer_->stop();
+        else if (!pause_->skip()) updateLive();
     });
+    pause_ = new onscreen::PollPause(this, [this] { liveTimer_->stop(); }, [this] { if (isVisible()) { updateLive(); liveTimer_->start(); } });
     visit_ = new PageRefresh(this, this, [this] {
         refresh();
         updateLive();
@@ -182,16 +172,17 @@ QFrame *SystemInfoPage::makeCard(const systeminfo::Section &section, Card *card)
     frame->setObjectName(QStringLiteral("healthCard"));
     frame->setProperty("tint", QString::fromLatin1(look.tint));
     frame->setProperty("section", section.key);
-    theme::setLiveSheet(frame, [] {
-        return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
-                              "QFrame#healthCard QLabel{border:none;background:transparent}").arg(theme::BG2, theme::BORDER);
-    });
+    if (!theme::experimentalEnabled())
+        theme::setLiveSheet(frame, [] {
+            return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
+                                  "QFrame#healthCard QLabel{border:none;background:transparent}").arg(theme::BG2, theme::BORDER);
+        });
     auto *column = new QVBoxLayout(frame);
     column->setContentsMargins(14, 10, 14, 10);
     column->setSpacing(0);
     auto *head = new QHBoxLayout;
     head->setSpacing(theme::GAP_S);
-    head->addWidget(new glyphs::Tile(QString::fromLatin1(look.glyph), 30));
+    head->addWidget(new dials::GlyphTile(QString::fromLatin1(look.glyph), 30));
     auto *title = new QLabel(section.title);
     title->setProperty("role", "cardTitle");
     head->addWidget(title, 1);

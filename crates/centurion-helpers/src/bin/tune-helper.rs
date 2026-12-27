@@ -11,6 +11,8 @@
 //!   {"op":"autotune_defaults"}                         any user: every goal's default objective weights
 //!       ({"keys": Weights::KEYS, "goals": {goal: [weight per key]}, "adapted": {goal: {"weights": [..], "why": {key: note}}}};
 //!       the GUI's weight editor reads them; "adapted" = leaned towards this machine's history, as autotune uses them)
+//!   {"op":"forecast","goal":"gaming","values":{k:v,..},"table":bool}   any user: what the calibration expects of these
+//!       values on this machine, against the live and the boot values (autotune::forecast); decides and writes nothing
 //!   {"op":"audit"}                                     any user: safety audit of the root preset store + boot preset
 //!   {"op":"preset_check"}                              any user: whether each approved preset copy is still what
 //!                                                      this version approves ({"presets":{name:{current,sha256,reason}}});
@@ -28,6 +30,13 @@
 //!       "replace":true (manual only): first restore every knob this request
 //!       does not set, so switching presets never leaves the previous one's
 //!       extra keys behind; refused while a game session holds game mode
+//!       "release":[k,..] (manual, without replace): these knobs go back to their originals under the same lock
+//!       "trial_ms":5000..60000 (manual, no game running; also on apply_preset): atomic by default.
+//!       Values stay only if tune_keep arrives in time (src/bin/tune/trial.rs); the reply and describe carry "trial":{id,deadline_ms}
+//!       "allow_partial":true (approved preset by hand, with replace or trial_ms): "Apply anyway". What this computer
+//!       refuses is left out and reported, what was written stays; without it one failure takes the whole preset back
+//!       "origin":"autotune"|"undo": what the history record names as the source (centurion_helpers::tunehistory)
+//!   {"op":"tune_keep"|"tune_revert","id":ID}           end that trial: the new values stay / the old ones come back
 //!   {"op":"apply_preset","mode":"game","scene_only":true,"preset":null,"owner_pid":N}  track only
 //!   {"op":"release","owner_pid":N}                     game POST: end one session, restore at 0
 //!   {"op":"prune"}                                     end sessions whose launcher died
@@ -98,10 +107,14 @@ use std::fs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+#[path = "tune/trial.rs"]
+mod trial;
+
 /// Sized for the largest request: preset_save with 64 presets of every knob.
-const MAX_STDIN_BYTES: usize = 2 * 1024 * 1024;
+const MAX_STDIN_BYTES: usize = 4 * 1024 * 1024;
 const RUN_DIR: &str = "/run/centurion";
 const STATE_DIR: &str = "/run/centurion/tune";
 const STATE_FILE: &str = "/run/centurion/tune/state.json";
@@ -148,7 +161,32 @@ const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
 /// Ops tune-profile-helper serves as root. None can put a value on the kernel that the user has not approved:
 /// stored presets by name, restoring saved originals, game-session bookkeeping, fixed read-only tools, and the
 /// root-owned boot preset. (Read-only ops that need no root are answered before this check.)
-const PROFILE_OPS: &[&str] = &["pin_status", "scene_approvals", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "zram", "tool", "boot"];
+const PROFILE_OPS: &[&str] = &["pin_status", "scene_approvals", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "tune_keep", "tune_revert", "boost", "isolate_join", "zram", "tool", "boot"];
+
+/// The operation this process serves, for its history record (tunehistory). `origin`: what the window says it applies.
+#[derive(Default)]
+struct OpInfo { op: String, origin: Option<&'static str>, game: bool }
+static OP: OnceLock<OpInfo> = OnceLock::new();
+
+impl OpInfo {
+    fn of(req: &Value) -> OpInfo {
+        // Only these two: every other source follows from the operation itself.
+        let origin = match req["origin"].as_str() { Some("autotune") => Some("autotune"), Some("undo") => Some("undo"), _ => None };
+        OpInfo { op: req["op"].as_str().unwrap_or("").to_owned(), origin, game: req["mode"] == "game" }
+    }
+    fn source(&self) -> &'static str {
+        match self.op.as_str() {
+            "apply_scene_preset" => "scene",
+            "release" | "prune" => "game",
+            "boot" => "boot",
+            "trial" | "tune_revert" => "trial",
+            GUARD_OP => "guard",
+            "restore" | "restore_defaults" | "calibrate_now" => "defaults",
+            _ if self.game => "game",
+            _ => self.origin.unwrap_or("user"),
+        }
+    }
+}
 
 struct Lock(#[allow(dead_code)] fs::File);
 
@@ -342,7 +380,7 @@ impl State {
         }
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn to_json(&self) -> Result<Value, String> {
         let origins: Map<String, Value> = self.origins.iter()
             .filter(|(k, _)| self.baseline.iter().any(|(b, _, _)| b == *k)).map(|(k, o)| (k.clone(), json!(o))).collect();
         let game = self.game.as_ref().map(|g| json!({"scene_only": g.scene_only, "preset": g.preset, "source": g.source, "fresh": g.fresh,
@@ -350,13 +388,16 @@ impl State {
         let storage_stamps: Map<String, Value> = self.storage_stamps.iter()
             .filter(|(p, _)| self.has(p)).map(|(p, v)| Ok((p.to_str().ok_or("invalid storage path encoding")?.to_owned(), v.clone())))
             .collect::<Result<_, &str>>()?;
-        let v = json!({
+        Ok(json!({
             "version": 2, "origins": origins, "game": game, "storage_stamps": storage_stamps,
             "baseline": self.baseline.iter().map(|(k, p, v)| json!([k, p, v])).collect::<Vec<_>>(),
                       "refcount": self.refcount(), "preset": self.preset, "source": self.source,
                       "sessions": self.sessions.iter().map(|(p, t)| json!({"pid": p, "start": t})).collect::<Vec<_>>(),
-        });
-        let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+        }))
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(&self.to_json()?).map_err(|e| e.to_string())?;
         if bytes.len() > (8 << 20) || self.baseline.len() > MAX_BASELINE {
             return Err("optimization state exceeds the readable limit; originals preserved".into());
         }
@@ -380,7 +421,13 @@ fn summary(st: &State) -> Value {
     let mut keys: Vec<&str> = Vec::new();
     for (k, _, _) in &st.baseline { if !keys.contains(&k.as_str()) { keys.push(k); } }
     let tlp: Vec<&String> = st.origins.iter().filter(|(k, o)| *o == "tlp" && keys.contains(&k.as_str())).map(|(k, _)| k).collect();
-    json!({"active": !st.baseline.is_empty() || st.game.is_some(), "refcount": st.refcount(), "preset": st.preset,
+    // The value before the first change, in the row's own terms; left out where no single value describes it.
+    let mut originals = Map::new();
+    for key in keys.iter().filter(|k| !tune::is_hotplug(k)) {
+        let saved: Vec<(&Path, &str)> = st.baseline.iter().filter(|(k, _, _)| k == key).map(|(_, p, v)| (p.as_path(), v.as_str())).collect();
+        if let Some(v) = tune::find(key).and_then(|t| tune::original(t, &saved)) { originals.insert((*key).to_owned(), json!(v)); }
+    }
+    json!({"active": !st.baseline.is_empty() || st.game.is_some(), "refcount": st.refcount(), "preset": st.preset, "originals": originals,
         "pending_game_restore": st.game.is_some() && st.sessions.is_empty(),
         "source": st.source, "saved_files": st.baseline.len(), "keys": keys, "tlp_originals": tlp})
 }
@@ -394,7 +441,8 @@ fn hardware_policy_overlap(values: &Map<String, Value>) -> Option<String> {
     let advanced = |key: &str| -> bool {
         key.starts_with("blk.nvme") || key.starts_with("pm.nvme1") || key.starts_with("pm.nvme2")
             || key.starts_with("cpu.wake_latency_ccd") || key.starts_with("irq.nvme")
-            || key.starts_with("irq.network") || key.starts_with("irq.nvidia")
+            || key.starts_with("irq.network") || key.starts_with("irq.nvidia") || key.starts_with("pci.aspm_n")
+            || key.starts_with("nvme1.") || key.starts_with("nvme2.")
     };
     let mut seen: std::collections::BTreeMap<PathBuf, &'static str> = std::collections::BTreeMap::new();
     for t in TUNABLES {
@@ -446,6 +494,9 @@ fn gc_sleep_order(values: &Map<String, Value>, resolve: impl Fn(&tune::Tunable) 
     Ok(rows)
 }
 
+/// A preset's value as a word: presets hold numbers, booleans and strings alike.
+fn setting_word(v: &Value) -> String { v.as_str().map_or_else(|| v.to_string(), str::to_owned) }
+
 /// A replacing scene/preset must be completely valid before any earlier
 /// optimization is restored. Resolve planned sysfs writes without touching
 /// hardware and reject conflicts, invalid values and audit failures up front.
@@ -475,7 +526,7 @@ fn preflight_replace(values: &Map<String, Value>) -> Result<Vec<(String, PathBuf
             errors.push(json!({"key": t.key, "ok": false, "error": format!("refused by the safety audit: {}", issue.msg)}));
             continue;
         }
-        if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() { continue; }
+        if tune::wireless_pm_blocks(t.key, &setting_word(raw)) { continue; }
         // Unavailable features are intentionally skipped by apply_values for
         // cross-hardware presets; do not mount debugfs just for validation.
         let files = tune::files(t);
@@ -624,7 +675,11 @@ fn last_writes<'a>(checks: &'a [Readback], results: &mut [Value]) -> Vec<&'a Rea
 /// `game`: the writes belong to the game layer (see GameLayer); any other apply made while a game runs
 /// takes the files it writes out of that layer, so the game's end leaves them alone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StorageReview { Live, Preset, Boot }
+enum StorageReview {
+    Live, Preset, Boot,
+    /// A preset approved or applied in spite of refusals: a drive that is gone or another one is left out.
+    Forced,
+}
 
 /// Validate selected slots against the reviewed values before any preset
 /// restoration. Skip legacy unbound rows, expired session targets and boot targets unavailable at boot.
@@ -660,7 +715,7 @@ fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: S
         };
         // A session-scoped target expires with its boot or mount by design: skip and report it like an
         // unbound row. A changed device-scoped target still stops the whole apply.
-        let expired = review == StorageReview::Preset && expected.starts_with("session-");
+        let expired = review == StorageReview::Forced || (review == StorageReview::Preset && expected.starts_with("session-"));
         if let Some((path, stamp)) = matched {
             stamps.insert(path, stamp);
         } else if review == StorageReview::Boot || expired {
@@ -677,9 +732,25 @@ fn apply_values(st: &mut State, values: &Map<String, Value>, game: bool) -> (Vec
     apply_values_checked(st, values, game, None, &StorageStamps::new())
 }
 
+// PCIe functions often hardwire the legacy latency byte to 00. Do not leave a
+// new restore obligation for a successful write that demonstrably did nothing.
+// Keep every older original, game layer, ambiguous write and unavailable device.
+fn forget_unchanged_latency(st: &mut State, written: &std::collections::HashSet<PathBuf>,
+                            read: impl Fn(&Path) -> Option<String>) {
+    if written.is_empty() || st.game.is_some() { return; }
+    st.baseline.retain(|(k, p, original)| {
+        !(k == "pci.latency_timer" && original == "00" && written.contains(p)
+          && read(p).as_deref() == Some("00"))
+    });
+    if !st.baseline.iter().any(|(k, _, _)| k == "pci.latency_timer") {
+        st.origins.remove("pci.latency_timer");
+    }
+}
+
 fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                         replacement: Option<&ReplaceSnapshot>, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
-    let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
+    // A boot preset or a scene of an earlier version can say "mixed" for a row: the narrower rows decide.
+    let combined = match centurion_helpers::scx::combine(&tune::without_summaries(values), centurion_helpers::scx::current().as_deref()) {
         Ok(v) => v, Err(error) => return (vec![json!({"key":"sched.ext","ok":false,"error":error})], false),
     };
     let values = &combined;
@@ -714,6 +785,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     let mut recorded: std::collections::HashSet<PathBuf> = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
     // (result index, tunable, file, value it should hold): read back once all rows are written.
     let mut verify = Vec::new();
+    let mut fresh_latency = std::collections::HashSet::new();
     // Table order except for paired GC intervals: pstate first, hot-plug last.
     let order = match gc_sleep_order(values, tune::files) {
         Ok(order) => order,
@@ -727,7 +799,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             all_ok = false;
             continue;
         }
-        if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() {
+        if tune::wireless_pm_blocks(t.key, &setting_word(raw)) {
             // controlled_by: the user turned the switch on themselves, so a scene must not report this row as partial.
             results.push(json!({"key": t.key, "ok": true, "controlled_by": "wireless_pm_lock", "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
             continue;
@@ -743,6 +815,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             continue;
         }
         let fs = tune::files(t);
+        let before = tune::reading(t);
         if let Some(snapshot) = replacement.filter(|_| tune::scoped_storage(t)) {
             let expected = snapshot.targets.get(t.key);
             let actual = fs.iter().collect::<std::collections::BTreeSet<_>>();
@@ -771,6 +844,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         let park_cpus: Vec<usize> = plan.iter().filter(|(_, d)| d == "0")
         .filter_map(|(f, _)| f.parent()?.file_name()?.to_str()?.strip_prefix("cpu")?.parse().ok()).collect();
         let (mut written, mut refused, mut errs) = (0, 0, Vec::new());
+        let mut write_errors = 0usize;
         // Pass 1: read every original, record the fresh ones. They are
         // persisted in ONE state save *before* any write, so a crash or kill
         // mid-batch still leaves every touched file restorable — without
@@ -847,6 +921,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         // the kernel left the original untouched. Keep those originals for recovery.
         let mut unchanged: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         let mut fw_owned = false;
+        let mut held: Vec<PathBuf> = Vec::new();  // IRQs the kernel places itself
         // nvidia-powerd must be gone before any CPU goes offline (see tune::powerd_pause).
         let mut powerd_note = None;
         if todo.iter().any(|(_, d, _)| tune::offlines_cpus(t.key, d)) {
@@ -876,7 +951,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 }
             }
         }
-        for (f, data, _fresh) in todo {
+        for (f, data, fresh) in todo {
             let result = if tune::scoped_storage(t) {
                 // A dynamic slot may have moved since planning. Never silently
                 // follow its new device or apply to a target no longer in the row.
@@ -887,6 +962,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             match result {
                 Ok(()) => {
                     written += 1;
+                    if fresh && !game && t.key == "pci.latency_timer" { fresh_latency.insert(f.clone()); }
                     checks.push((f.clone(), data.clone()));
                     if !game { if let Some(g) = st.game.as_mut() { g.fresh.remove(&f); g.prev.retain(|(_, q, _)| *q != f); } }
                 }
@@ -894,7 +970,16 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                     // A timed-out or rejected operation can have side effects.
                     // Do not remove the saved original on an ambiguous failure.
                     if tune::firmware_owned(t, &e) { fw_owned = true; }
-                    else if tune::best_effort(t) { refused += 1; } else { errs.push(e); }
+                    else if tune::irq_held(&f, &e) {
+                        if fresh { unchanged.insert(f.clone()); }
+                        held.push(f);
+                    }
+                    else if tune::best_effort(t) { refused += 1; } else {
+                        if !tune::scoped_storage(t) && !tune::is_hotplug(t.key) && t.key != "sched.ext" {
+                            write_errors += 1;
+                        }
+                        errs.push(e);
+                    }
                 }
             }
         }
@@ -903,6 +988,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             if let Some(g) = st.game.as_mut() { for f in &unchanged { g.fresh.remove(f); } }
             for f in &unchanged { recorded.remove(f); }
         }
+        if !held.is_empty() { tune::remember_held_irqs(&held); }
         // Nothing was changed after all: no restore will ever start irqbalance again.
         if irq_paused && !st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) {
             irq_note = Some(match tune::irqbalance_resume() {
@@ -926,14 +1012,16 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             results.push(json!({"key": t.key, "ok": true, "skipped": "firmware owns PCIe ASPM (FADT / _OSC); the policy cannot be changed from Linux"}));
             continue;
         }
-        let mut r = json!({"key": t.key, "value": v, "written": written});
+        let mut r = json!({"key": t.key, "value": v, "written": written, "before": before});
         if refused > 0 { r["refused"] = json!(refused); }
+        if !held.is_empty() { r["kept_by_kernel"] = json!(held.len()); }
         if let Some(n) = powerd_note { r["note"] = json!(n); }
         if let Some(n) = irq_note { r["note"] = json!(match r["note"].as_str() { Some(p) => format!("{p}; {n}"), None => n }); }
         if errs.is_empty() {
             r["ok"] = json!(true);
         } else {
             all_ok = false;
+            if errs.len() == write_errors { r["write_refused"] = json!(true); }
             errs.truncate(4);
             r["ok"] = json!(false);
             r["error"] = json!(errs.join("; "));
@@ -958,8 +1046,13 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     // A later row may deliberately overwrite a file an earlier one wrote (per-CCD rows follow the global
     // row): only the last row to write a file is judged by what it reads back.
     let verify = last_writes(&verify, &mut results);
-    if !verify.is_empty() {
+    if !verify.is_empty() || !fresh_latency.is_empty() {
         std::thread::sleep(VERIFY_SETTLE);
+        if !fresh_latency.is_empty() {
+            if let Some(t) = tune::find("pci.latency_timer") {
+                forget_unchanged_latency(st, &fresh_latency, |p| tune::baseline_value(t, p));
+            }
+        }
         let mut bad: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
         for Readback { row: i, tunable: t, path: f, expected: data, stamp } in verify {
             let live = checked_readback(t, f, stamp.as_ref());
@@ -969,7 +1062,12 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 if tune::scoped_storage(t) || t.key=="sched.ext" || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
                 continue;
             };
-            if !tune::same_value(t, &live, data) {
+            let capped = t.key == "cpu.min_freq" && tune::nonlinear_capped(f, data, &live);
+            if capped {
+                let n = results[*i]["capped_policies"].as_u64().unwrap_or(0);
+                results[*i]["capped_policies"] = json!(n + 1);
+            }
+            if !capped && !tune::same_value(t, &live, data) {
                 bad.entry(*i).or_default().push(format!("{}: set {data}, reads {live}", f.display()));
                 if tune::scoped_storage(t) || t.key=="sched.ext" || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
             } else {
@@ -1030,7 +1128,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
         // Master switch outranks restore, but do not discard an original that
         // has not been restored. It can be retried after the switch is off.
         if let Some(w) = &wireless {
-            if key == "net.wifi_power_save" || w.iter().any(|d| f.starts_with(d.join("power")) || f.starts_with(d.join("link"))) {
+            if tune::wireless_pm_blocks(key, orig) || w.iter().any(|d| f.starts_with(d.join("power")) || f.starts_with(d.join("link"))) {
                 evidence[i] = RestoreEvidence::PolicySkipped; continue;
             }
         }
@@ -1064,8 +1162,9 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
             // Best-effort rows (IRQs, PCI/USB devices): not an error, but the
             // original stays recorded for the next restore instead of being lost.
             // Unless the kernel refuses a knob that already holds its original (a managed IRQ never moved):
-            // nothing is left to restore, and deferring it would keep a stale game record alive forever.
-            Err(_) if tune::find(key).is_some_and(|t| tune::best_effort(t) && tune::baseline_value(t, f).is_some_and(|live| tune::same_value(t, &live, orig))) => { evidence[i] = RestoreEvidence::WrittenUnknown; }
+            // nothing is left to restore, and deferring it would keep a stale game record alive forever. The same for any
+            // other row whose write was refused in the first place: one such row would block every later preset.
+            Err(_) if tune::find(key).is_some_and(|t| !tune::scoped_storage(t) && tune::baseline_value(t, f).is_some_and(|live| tune::same_value(t, &live, orig))) => { evidence[i] = RestoreEvidence::WrittenUnknown; }
             Err(_) if tune::find(key).is_some_and(tune::best_effort) => { evidence[i] = RestoreEvidence::Deferred; }
             Err(e) => { errs.push(json!({"key": key, "error": e})); }
         }
@@ -1077,18 +1176,43 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
         std::thread::sleep(VERIFY_SETTLE);
         for (i, (key, f, orig)) in items.iter().enumerate() {
             if evidence[i] != RestoreEvidence::WrittenUnknown { continue; }
+            let mut detail = None;
             if let Some(t) = tune::find(key) {
                 if let Some(live) = checked_readback(t, f, stamps.get(f)) {
-                    evidence[i] = if tune::same_value(t, &live, orig) || tune::restore_moot(t, f) { RestoreEvidence::Matched } else { RestoreEvidence::Mismatch };
+                    evidence[i] = if tune::same_value(t, &live, orig)
+                        || (t.key == "cpu.min_freq" && tune::nonlinear_capped(f, orig, &live))
+                        || tune::restore_moot(t, f) { RestoreEvidence::Matched } else {
+                            if key == "cpu.min_freq" {
+                                detail = Some(format!("restore requested {orig} kHz, reads {live} kHz; check the policy maximum"));
+                            }
+                            RestoreEvidence::Mismatch
+                        };
                 }
             }
-            if evidence[i] != RestoreEvidence::Matched { errs.push(json!({"key":key,"error":"restore readback missing or different"})); }
+            if evidence[i] != RestoreEvidence::Matched { errs.push(json!({"key":key,"error":detail.as_deref().unwrap_or("restore readback missing or different")})); }
         }
     }
     // The daemon comes back with the affinity it would have fought (only if we stopped it).
     // irqbalance resume belongs after state.baseline has dropped the last pinned IRQ entry.
     // Restarting here would race a still-active per-device pin.
-    RestoreReport::new(items, evidence, errs)
+    let mut report = RestoreReport::new(items, evidence, errs);
+    // A deferral is deliberately not a hard write error. Supply the exact PCI
+    // function without opening config space or waking the device for diagnostics.
+    for row in &mut report.per_key {
+        if row["key"] != "pci.latency_timer" || row["deferred"] == 0 { continue; }
+        let devices: Vec<Value> = items.iter().zip(&report.evidence).filter_map(|((k, f, _), result)| {
+            if k != "pci.latency_timer" || *result != RestoreEvidence::Deferred { return None; }
+            let dev = f.parent()?;
+            let id = dev.file_name()?.to_str()?;
+            if !dev.starts_with("/sys/devices") || id.len() != 12 ||
+                !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.') { return None; }
+            let status = std::fs::read_to_string(dev.join("power/runtime_status")).unwrap_or_default();
+            let audio = std::fs::read_to_string(dev.join("class")).is_ok_and(|v| v.starts_with("0x0403"));
+            Some(json!({"pci":id, "runtime":status.trim(), "audio":audio}))
+        }).take(16).collect();
+        if !devices.is_empty() { row["deferred_devices"] = Value::Array(devices); }
+    }
+    report
 }
 
 /// Evidence stays in request order even when hotplug rows are written first.
@@ -1138,7 +1262,15 @@ impl State {
     }
 
     fn restore_batch(&mut self, items: &[(String, PathBuf, String)], indices: &[usize], teardown: bool) -> RestoreReport {
+        let read = |k: &str| json!(tune::find(k).and_then(tune::reading));
+        let mut was = Map::new();
+        for (k, _, _) in items { if !was.contains_key(k) { was.insert(k.clone(), read(k)); } }
         let mut report = write_back(items, &self.storage_stamps);
+        for row in &mut report.per_key {
+            let Some(k) = row["key"].as_str().map(str::to_owned) else { continue };
+            row["before"] = was[&k].clone();
+            row["after"] = read(&k);
+        }
         if teardown {
             if let Err(e) = centurion_helpers::isolate::teardown() {
                 report.errors.push(json!({"key": "game partition", "error": e}));
@@ -1230,7 +1362,17 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
             let saved = st.save().err();
             return json!({"ok": false, "error": "stale game restoration incomplete; retry restore before applying new settings", "stale_game_released": stale, "state_error": saved, "state": summary(&st)});
         }
+        record_history("game", None, &stale, &stale, None);
     }
+    // A trial nobody kept in time goes back first, whatever became of its timer.
+    if let Some(t) = trial::load().filter(|t| t.left_ms() <= 0) {
+        let preset = st.preset.clone();
+        let reverted = t.revert(&mut st);
+        if let Err(e) = st.save() { return json!({"ok": false, "error": e, "state": summary(&st)}); }
+        record_history("trial", preset, &reverted, &reverted, None);
+    }
+    let info = OP.get();
+    let preset_before = st.preset.clone();
     let previous_refs = st.refcount();
     let mut out = f(&mut st);
     let wrote = out["results"].as_array().is_some_and(|a| a.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0 || r["restored"].as_u64().unwrap_or(0) > 0))
@@ -1242,12 +1384,53 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
     let save_error = st.save().err();
     // A refused PRE may still see another launcher's positive refcount.
     // A partial apply, conversely, may have acquired a reference that needs POST.
+    // Whatever wrote on top of a running trial, or a game that started on it, built on its values: they stay.
+    let own_trial = out["trial"]["id"].as_str().map(str::to_owned);
+    if own_trial.is_none() && out.get("rolled_back").is_none() && (wrote || out["applied"] == true || st.refcount() > 0) { trial::clear(); }
     if st.refcount() > 0 {
         out["game_acquired"] = json!(st.refcount() > previous_refs && save_error.is_none());
     }
     record_lock_outcome(&mut out, stale, save_error);
+    if let Some(info) = info {
+        let source = info.source();
+        // A game's end, a restore and a trial's end name the preset that was in place.
+        let preset = if matches!(info.op.as_str(), "release" | "prune" | "restore" | "restore_defaults" | "tune_revert") { preset_before } else { st.preset.clone() };
+        let mut rows = Vec::new();
+        collect_rows(&out, &mut rows);
+        if let Some(e) = record_history(source, preset, &Value::Array(rows), &out, own_trial.as_deref()) { out["history_error"] = json!(e); }
+    }
     out["state"] = summary(&st);
     out
+}
+
+/// Every per-key row of a reply, in the order the values were written: restores before the values set on top of them.
+fn collect_rows(out: &Value, rows: &mut Vec<Value>) {
+    if out.get("rolled_back").is_some() {
+        rows.extend(out["reverted"].as_array().into_iter().flatten().cloned());
+        return;
+    }
+    rows.extend(out["restored"]["per_key"].as_array().into_iter().flatten().cloned());
+    for r in out["results"].as_array().into_iter().flatten() {
+        match r["per_key"].as_array() { Some(a) => rows.extend(a.iter().cloned()), None => rows.push(r.clone()) }
+    }
+    rows.extend(out["applied"].as_array().into_iter().flatten().cloned());
+}
+
+/// One line for what `rows` changed (none when nothing did). Returns why it could not be written.
+fn record_history(source: &str, preset: Option<String>, rows: &Value, reply: &Value, trial: Option<&str>) -> Option<String> {
+    let mut nested = Vec::new();
+    let rows = match rows.as_array() { Some(a) => a, None => {
+        nested.extend(reply["reverted"].as_array().or(reply["per_key"].as_array()).into_iter().flatten().cloned());
+        &nested
+    } };
+    let (changes, refused) = centurion_helpers::tunehistory::changes(rows);
+    if changes.is_empty() { return None; }
+    let mut record = json!({"t": receipt_time().unwrap_or(0), "boot": centurion_helpers::bootguard::boot_id(),
+        "op": OP.get().map_or("", |i| i.op.as_str()), "source": source, "preset": preset,
+        "ok": refused.is_empty() && reply["ok"] != false, "changes": changes, "refused": refused});
+    if let Some(id) = trial.or(reply["trial"].as_str()) { record["trial"] = json!(id); }
+    if let Some(why) = reply["reason"].as_str() { record["reason"] = json!(why); }
+    centurion_helpers::tunehistory::append(&record).err()
 }
 
 fn record_lock_outcome(out: &mut Value, stale: Value, save_error: Option<String>) {
@@ -1331,10 +1514,57 @@ fn apply_scene_values(
            "error": (!ok).then_some("some settings could not be applied")})
 }
 
+/// The request's `release`: keys that go back to their original value under the same lock as `values`.
+fn released(req: &Value, values: &Map<String, Value>, mode: &str, replace: bool) -> Result<Vec<String>, String> {
+    if req["release"].is_null() { return Ok(Vec::new()); }
+    let a = req["release"].as_array().filter(|a| a.len() <= TUNABLES.len()).ok_or("release must be an array of known keys")?;
+    if mode != "manual" || replace { return Err("release is only valid in manual mode, without replace".into()); }
+    let mut keys: Vec<String> = Vec::new();
+    for v in a {
+        let k = v.as_str().filter(|k| tune::find(k).is_some()).ok_or("release: unknown key")?;
+        if values.contains_key(k) { return Err(format!("{k} is both set and released")); }
+        if keys.iter().any(|x| x == k) { return Err(format!("{k} is released twice")); }
+        keys.push(k.to_owned());
+    }
+    Ok(keys)
+}
+
+/// The preflight again without the settings `errors` name. An error that belongs to no single setting stands.
+fn preflight_without(values: &mut Map<String, Value>, errors: &[Value]) -> Result<Vec<(String, PathBuf, String)>, Vec<Value>> {
+    let named = |values: &Map<String, Value>, e: &Value| e["key"].as_str().is_some_and(|k| values.contains_key(k));
+    let general: Vec<Value> = errors.iter().filter(|e| !named(values, e)).cloned().collect();
+    if !general.is_empty() { return Err(general); }
+    for key in errors.iter().filter_map(|e| e["key"].as_str()) { values.remove(key); }
+    preflight_replace(values)
+}
+
+/// Settings of a plan whose present value cannot be saved: they could not be taken back.
+fn unreadable_rows(plan: &[(String, PathBuf, String)]) -> Vec<Value> {
+    let keys: std::collections::BTreeSet<&str> = plan.iter().map(|(k, _, _)| k.as_str()).collect();
+    keys.into_iter().filter_map(|key| {
+        let rows: Vec<_> = plan.iter().filter(|(k, _, _)| k == key).cloned().collect();
+        let error = match snapshot_replace(&State::default(), &rows).err()? {
+            ReplaceSnapshotError::Rejected(e) => e,
+            ReplaceSnapshotError::StorageIdentityUnavailable(_) => "storage target identity unavailable".into(),
+        };
+        Some(json!({"key": key, "ok": false, "error": error}))
+    }).collect()
+}
+
+// A trial may tolerate individual device refusals, never audit, identity,
+// snapshot or state errors. Require a real, independently confirmed gain.
+fn partial_trial_possible(rows: &[Value]) -> bool {
+    rows.iter().any(|r| apply_readback_confirmed(r) && r["written"].as_u64().unwrap_or(0) > 0)
+        && rows.iter().all(|r| r["ok"] == true || (
+            r["readback_missing"] == 0 && r["key"] != "sched.ext"
+            && (r["write_refused"] == true || (r.get("error").is_none()
+                && r["mismatch_count"].as_u64().unwrap_or(0) > 0))))
+}
+
 /// Core of direct `apply` and the approved-preset operations.
 fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
               targets: &Value, review: StorageReview) -> Value {
-    let mut values = values.clone();
+    let mut values = tune::without_summaries(values);
     let (approved_storage, omitted) = match storage_preflight(&mut values, targets, review) {
         Ok(approved) => approved,
         Err(error) => return json!({"ok": false, "applied": false, "no_write_reason": "storage_target_changed", "error": error}),
@@ -1346,9 +1576,17 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
     let preset = valid_preset(&req["preset"]);
     let replace = scene_apply || req["replace"].as_bool().unwrap_or(false);
     if replace && mode != "manual" { return json!({"ok": false, "error": "replace is only valid in manual mode"}); }
+    let release = match released(req, values, mode, replace) { Ok(k) => k, Err(e) => return json!({"ok": false, "applied": false, "error": e}) };
+    let trial_ms = match trial::asked(req) { Ok(ms) => ms, Err(e) => return json!({"ok": false, "applied": false, "error": e}) };
+    if trial_ms.is_some() && (scene_apply || mode != "manual") { return json!({"ok": false, "applied": false, "error": "trial_ms is only valid in manual mode"}); }
     let owner = if mode == "game" { session_owner(req) } else { (None, None) };
     let base = autotune::Pressure::sample();
     let verified = req["require_verified"].as_bool() == Some(true);
+    let allow_partial = req["allow_partial"] == true;
+    if allow_partial && (req["op"] != "apply_preset" || scene_apply || verified || mode != "manual"
+        || !(replace || trial_ms.is_some()) || !release.is_empty() || preset.is_none()) {
+        return json!({"ok":false,"applied":false,"error":"partial application requires an approved preset applied by hand"});
+    }
     let mut out = locked(|st| claim_guard((|| {
         if verified {
             if mode != "manual" || replace || st.refcount() != 0 || st.game.is_some() || st.baseline.iter().any(|(k, _, _)| k != "pci.latency_timer") {
@@ -1357,9 +1595,15 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             let Some(name) = preset.as_deref() else { return json!({"ok":false,"applied":false,"error":"verified Apply requires a named preset"}); };
             if let Err(e) = abverify::authorize(name, values, &req["verified_for"]) { return json!({"ok":false,"applied":false,"error":e}); }
         }
+        if trial_ms.is_some() && (st.refcount() > 0 || st.game.is_some()) {
+            return json!({"ok": false, "applied": false, "game_active": true, "error": "a trial is not possible while a game runs; nothing changed"});
+        }
         let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
             Ok(v) => v, Err(error) => return json!({"ok":false,"applied":false,"error":error}),
         };
+        let mut combined = combined;
+        let named = combined.clone();
+        let mut left_out: Vec<Value> = Vec::new();
         let values = &combined;
         let unwind_scx = replace && scene_apply && !values.contains_key("sched.ext")
             && values.keys().any(|k| centurion_helpers::scx::fair_key(k))
@@ -1395,9 +1639,22 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                     |st, values| apply_values_checked(st, values, false, None, &approved_storage));
             }
         }
-        // A verified preset was measured as a whole: like a replacement, it holds entirely or not at all.
-        if replace || verified {
-            let plan = match preflight_replace(values) {
+        // A verified preset was measured as a whole: like a replacement, it holds entirely or not at all. So does a
+        // trial, which needs the way back anyway.
+        if replace || verified || trial_ms.is_some() {
+            let mut plan = preflight_replace(values);
+            if let (true, Err(errors)) = (allow_partial, &plan) {
+                left_out = errors.clone();
+                plan = preflight_without(&mut combined, &left_out);
+            }
+            if let (true, Ok(rows)) = (allow_partial, &plan) {
+                let unread = unreadable_rows(rows);
+                if !unread.is_empty() {
+                    plan = preflight_without(&mut combined, &unread);
+                    left_out.extend(unread);
+                }
+            }
+            let plan = match plan {
                 Ok(p) => p,
                 Err(errors) => return json!({"ok": false, "applied": false, "error": "preflight rejected values; nothing changed", "results": errors}),
             };
@@ -1410,14 +1667,20 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                               "error": "storage target changed during replacement preflight"});
             }
             before = Some(st.clone());
-            if replace { restored = restore_obsolete(st, values); }
-            if !obsolete_restore_ok(&restored) {
+            let preset_before_restore = st.preset.clone();
+            // A setting the preset names and this computer refuses is not obsolete: it stays as it is.
+            if replace { restored = restore_obsolete(st, &named); }
+            else if !release.is_empty() { restored = restore_entries(st, Some(&release)); }
+            if !allow_partial && !obsolete_restore_ok(&restored) {
                 return rollback_replace(st, before.take().unwrap(), &saved, json!({
                     "ok": false, "applied": false, "error": "could not restore obsolete settings before replacement",
+                    "failure_stage": "restore_previous", "previous_preset": preset_before_restore,
                     "restored": restored,
                 }));
             }
-            st.preset = preset.clone();
+            if replace || verified { st.preset = preset.clone(); }
+        } else if !release.is_empty() {
+            restored = restore_entries(st, Some(&release));
         }
         if mode == "game" {
             if let Some(reply) = begin_game(st, owner, false) { return reply; }
@@ -1433,17 +1696,44 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             if !replace { st.preset = preset.clone().or(st.preset.take()); }
             st.source = Some(mode.to_owned());
         }
-        let (results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
+        let values = &combined;
+        let (mut results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
         // Best-effort per-device refusals (managed IRQs, suspended PCI/USB devices) stay "refused" in
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.
-        ok &= obsolete_restore_ok(&restored);
+        if allow_partial {
+            let whole = ok && left_out.is_empty() && obsolete_restore_ok(&restored);
+            if !(replace && whole) { st.preset = None; } // A part must never claim to be the complete preset.
+            if !ok { ok = partial_trial_possible(&results); }
+            else if restored["restored"].as_u64().unwrap_or(0) == 0 && !results.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0) {
+                results.extend(left_out);
+                return rollback_replace(st, before.take().unwrap(), &saved, json!({
+                    "ok":false, "applied":false, "results":results,
+                    "error":"Nothing was written. Values already match, were skipped or were refused."
+                }));
+            }
+        }
+        if !allow_partial { ok &= obsolete_restore_ok(&restored); }
+        let mut partial = allow_partial && ok && (!left_out.is_empty() || !obsolete_restore_ok(&restored));
+        results.extend(left_out);
         if values.is_empty() && st.baseline.is_empty() && st.refcount() == 0 { st.source = None; }
-        let result = json!({"ok": ok, "applied": ok, "results": results, "restored": restored,
+        partial |= allow_partial && ok && results.iter().any(|r| r["ok"] != true
+            || r.get("skipped").is_some() || r["refused"].as_u64().unwrap_or(0) > 0);
+        let result = json!({"ok": ok, "applied": ok, "partial": partial, "results": results, "restored": restored,
             "error": (!ok).then_some("some settings could not be applied")});
         match before {
             Some(before) if !ok => rollback_replace(st, before, &saved, result),
-            _ => result,
+            Some(before) => match trial_ms.map(|ms| trial::arm(&before, &saved, ms)) {
+                None => result,
+                Some(Ok(running)) => { let mut result = result; result["trial"] = running; result }
+                // Without the timer there is no trial: the values go back at once.
+                Some(Err(e)) => {
+                    let mut out = rollback_replace(st, before, &saved, result);
+                    if out["rolled_back"] == true { out["error"] = json!(e); }
+                    out
+                }
+            },
+            None => result,
         }
     })()));
     if !omitted.is_empty() { out["storage_omitted_keys"] = json!(omitted); }
@@ -1579,8 +1869,11 @@ fn guard_run(base: autotune::Pressure, applied: &[(String, Option<String>)], gen
                     Err(e) => json!({"error": e}),
                     Ok(_) if suspects.is_empty() => json!({"skipped": "settings changed before guard acquired the lock"}),
                     Ok(mut st) => {
+                        let preset = st.preset.clone();
                         let mut r = restore_entries(&mut st, Some(&suspects));
                         if let Err(e) = st.save() { r["state_error"] = json!(e); }
+                        r["reason"] = json!(v);
+                        if let Some(e) = record_history("guard", preset, &Value::Null, &r, None) { r["history_error"] = json!(e); }
                         r
                     }
                 }
@@ -1954,7 +2247,8 @@ fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
     };
     let stripped = strip_auto_home(&req["preset"], &mut values);
     let parked = if mode == "game" && req["soft_park"].as_bool().unwrap_or(false) { tune::soft_park_values(&mut values) } else { None };
-    let mut r = apply_with(&values, req, scene_apply, &storage_targets, StorageReview::Preset);
+    let review = if req["allow_partial"] == true { StorageReview::Forced } else { StorageReview::Preset };
+    let mut r = apply_with(&values, req, scene_apply, &storage_targets, review);
     if let (Some(role), true) = (parked, r.is_object()) { r["parked"] = json!(role); }
     let mut omitted = omitted;
     omitted.extend(r["storage_omitted_keys"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
@@ -1963,6 +2257,7 @@ fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
 }
 
 /// tune-helper only: validates and stores presets (all-or-nothing). One preset {name, values} or a batch {presets: {name: values}}.
+/// "force":true (one preset): refused values are left out and reported in "dropped" instead of refusing the preset.
 fn op_preset_save(req: &Value) -> Value {
     let mut items: Vec<(String, &Map<String, Value>)> = Vec::new();
     if let Some(ps) = req["presets"].as_object() {
@@ -1976,13 +2271,15 @@ fn op_preset_save(req: &Value) -> Value {
     } else {
         return json!({"ok": false, "error": "values must be an object (or presets an object of objects)"});
     }
+    let force = req["force"] == true;
+    if force && req["presets"].is_object() { return json!({"ok": false, "error": "only one preset at a time can be approved with force"}); }
     let mut prepared: Vec<(String, Vec<u8>)> = Vec::new();
     let mut dropped = Vec::new();
     for (n, m) in &items {
         let Some(file) = preset_file(n) else { return json!({"ok": false, "error": format!("invalid preset name '{n}'")}) };
         if m.len() > TUNABLES.len() { return json!({"ok": false, "error": format!("{n}: too many values")}); }
         let bindings = if req["presets"].is_object() { &req["preset_storage_targets"][n] } else { &req["storage_targets"] };
-        match approval_record(m, bindings) {
+        match approval_record(m, bindings, force) {
             Ok(Approval { record, dropped: d, .. }) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
                 let body = serde_json::to_vec_pretty(&record).unwrap();
@@ -2015,14 +2312,16 @@ struct Approval {
 
 /// The approval record preset_save stores for these submitted values and storage bindings, as this version
 /// builds it: validation, safety audit and storage review. Err is the refusal sent back.
-fn approval_record(submitted: &Map<String, Value>, bindings: &Value) -> Result<Approval, Value> {
-    let (mut c, d) = clean_values(submitted).map_err(|rej| json!({"ok": false, "error": "invalid values", "results": rej}))?;
-    let (_, omitted) = storage_preflight(&mut c, bindings, StorageReview::Preset)
+/// `force`: what this computer refuses is left out, as the user decided. The record says so, to be judged the same way later.
+fn approval_record(submitted: &Map<String, Value>, bindings: &Value, force: bool) -> Result<Approval, Value> {
+    let (mut c, d) = if force { tune::clean_values_forced(submitted) } else { clean_values(submitted) }.map_err(|rej| json!({"ok": false, "error": "invalid values", "results": rej}))?;
+    let (_, omitted) = storage_preflight(&mut c, bindings, if force { StorageReview::Forced } else { StorageReview::Preset })
         .map_err(|error| json!({"ok": false, "error": error}))?;
     let mut dropped: Vec<Value> = omitted.iter().map(|key| json!({"key": key, "error": "storage target needs review"})).collect();
     dropped.extend(d);
     let targets = storage_targets_for(&c, bindings);
     let mut record = json!({"values": c, "storage_targets": targets});
+    if force { record["forced"] = json!(true); }
     if record["values"].as_object() != Some(submitted) {
         record["submitted_values_json"] = json!(serde_json::to_string(submitted).unwrap());
     }
@@ -2043,7 +2342,7 @@ fn stale_approval(record: &Value) -> Result<Option<String>, &'static str> {
     };
     if submitted.len() > TUNABLES.len() { return Ok(Some("too many values".into())); }
     let stored_targets = record["storage_targets"].as_object().cloned().unwrap_or_default();
-    let now = match approval_record(&submitted, &record["storage_targets"]) {
+    let now = match approval_record(&submitted, &record["storage_targets"], record["forced"] == true) {
         Ok(now) => now,
         Err(refusal) => {
             let keys: Vec<&str> = refusal["results"].as_array().into_iter().flatten().filter_map(|r| r["key"].as_str()).collect();
@@ -2171,7 +2470,8 @@ fn op_set_boot(req: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": format!("{BOOT_FILE}: {e}")}),
         },
         Value::Object(values) => {
-            let (mut clean, mut dropped) = match clean_values(values) {
+            let force = req["force"] == true;
+            let (mut clean, mut dropped) = match if force { tune::clean_values_forced(values) } else { clean_values(values) } {
                 Ok(x) => x,
                 Err(rejected) => return json!({"ok": false, "error": "invalid values", "results": rejected}),
             };
@@ -2360,6 +2660,7 @@ fn autotune_defaults() -> Value {
 fn run() -> Value {
     let req = match read_request(MAX_STDIN_BYTES) { Ok(v) => v, Err(e) => return e };
     let op = req["op"].as_str().unwrap_or("");
+    let _ = OP.set(OpInfo::of(&req));
     if op == "describe" {
         let mut d = tune::describe_with(req["light"].as_bool().unwrap_or(false));
         d["state"] = match State::load() {
@@ -2368,6 +2669,7 @@ fn run() -> Value {
         };
         d["boot"] = boot_preset().unwrap_or(Value::Null);
         d["root"] = json!(is_root());
+        d["trial"] = trial::describe();
         d["wireless_pm_lock"] = json!(tune::wireless_pm_locked());
         d["isolation"] = centurion_helpers::isolate::status();
         return d;
@@ -2391,6 +2693,7 @@ fn run() -> Value {
             None => json!({"ok": false, "error": "goal must be one of powersave, gaming, throughput, desktop"}),
         },
         "autotune_defaults" => return autotune_defaults(),
+        "forecast" => return centurion_helpers::autotune::forecast_req(&req),
         "audit" => return op_audit(),
         "preset_check" => return op_preset_check(),
         "profile" => {
@@ -2446,6 +2749,8 @@ fn run() -> Value {
         "prune" => locked(|_| json!({"ok": true})),
         "restore" | "restore_keys" => op_restore(&req),
         "restore_defaults" => op_restore_defaults(),
+        "tune_keep" => trial::decide(&req, true),
+        "tune_revert" => trial::decide(&req, false),
         "boost" => op_boost(&req),
         "isolate_join" => op_isolate_join(&req),
         // Fixed, bounded writes (no value from the request): game start marks, game end recompresses.
@@ -2503,9 +2808,9 @@ fn run() -> Value {
         _ => json!({"ok": false, "error": "unknown op"}),
     };
     // Unprivileged describe reads the debugfs values from this copy (debugfs stays root-only).
-    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "boot" | "prune") { tune::write_debugfs_snapshot(); }
+    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot" | "prune") { tune::write_debugfs_snapshot(); }
     // The master switch is enforced while holding the tune lock, not here.
-    if matches!(op, "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "boot") {
+    if matches!(op, "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot") {
         // Field stability record: which knobs are changed from now on (see centurion_helpers::stability).
         centurion_helpers::stability::record_now();
     }
@@ -2524,12 +2829,40 @@ fn run() -> Value {
 
 pub(crate) fn main() {
     init();
+    // The rollback timer of a trial, started by the apply itself (never through pkexec).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [arg, id] = args.as_slice() {
+        if arg == trial::WORKER_ARG { std::process::exit(trial::worker(id)); }
+    }
     std::process::exit(finish(run()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn originals_speak_the_terms_of_the_row() {
+        let summary_of = |rows: &[(&str, &str, &str)]| summary(&State {
+            baseline: rows.iter().map(|(k, p, v)| (k.to_string(), PathBuf::from(p), v.to_string())).collect(), ..Default::default() })["originals"].clone();
+        // no_turbo = 0 means turbo on.
+        assert_eq!(summary_of(&[("cpu.boost", "/sys/devices/system/cpu/intel_pstate/no_turbo", "0")]), json!({"cpu.boost": "1"}));
+        assert_eq!(summary_of(&[("cpu.boost", "/sys/devices/system/cpu/cpufreq/boost", "1")]), json!({"cpu.boost": "1"}));
+        assert_eq!(summary_of(&[("vm.swappiness", "/proc/sys/vm/swappiness", "60")]), json!({"vm.swappiness": "60"}));
+        // Files that differed have no common value.
+        assert_eq!(summary_of(&[("cpu.boost", "/a/policy0/boost", "1"), ("cpu.boost", "/a/policy1/boost", "0")]), json!({}));
+    }
+
+    #[test]
+    fn partial_trial_requires_success_and_never_ignores_preflight_errors() {
+        let success = json!({"ok":true,"written":1,"readback_expected":1,"readback_matched":1,"readback_missing":0,"mismatch_count":0});
+        let mismatch = json!({"key":"cpu.min_freq","ok":false,"mismatch_count":1,"readback_missing":0});
+        assert!(!partial_trial_possible(std::slice::from_ref(&mismatch)));
+        assert!(partial_trial_possible(&[success.clone(), mismatch]));
+        assert!(partial_trial_possible(&[success.clone(), json!({"ok":false,"write_refused":true,"readback_missing":0})]));
+        assert!(!partial_trial_possible(&[success.clone(), json!({"ok":false,"error":"audit"})]));
+        assert!(!partial_trial_possible(&[success, json!({"ok":false,"readback_missing":1,"mismatch_count":1})]));
+    }
 
     #[test]
     fn preset_check_reports_the_startup_copy_only_when_one_is_set() {
@@ -2640,6 +2973,22 @@ mod tests {
 
     fn original(path: &str) -> (String, PathBuf, String) {
         ("vm.swappiness".into(), PathBuf::from(path), "60".into())
+    }
+
+    #[test]
+    fn only_new_unchanged_latency_bytes_can_be_forgotten() {
+        let mut st = State::default();
+        for path in ["fixed", "changed", "asleep", "older", "nonzero"] {
+            st.baseline.push(("pci.latency_timer".into(), PathBuf::from(path),
+                if path == "nonzero" { "20".into() } else { "00".into() }));
+        }
+        let written = ["fixed", "changed", "asleep", "nonzero"].map(PathBuf::from).into_iter().collect();
+        forget_unchanged_latency(&mut st, &written, |p| match p.to_str().unwrap() {
+            "changed" => Some("20".into()), "asleep" => None, "older" => panic!("existing record"),
+            _ => Some("00".into())
+        });
+        assert_eq!(st.baseline.iter().map(|(_, p, _)| p.to_str().unwrap()).collect::<Vec<_>>(),
+                   ["changed", "asleep", "older", "nonzero"]);
     }
 
     #[test]
@@ -2829,7 +3178,7 @@ mod tests {
         let submitted: Map<String, Value> = serde_json::from_value(json!({
             "cpu.max_freq_ccd0": "4000000", "cpu.epp_ccd0": "balance_performance"})).unwrap();
         // What preset_save stores now is current, with or without an empty target map (older records).
-        let record = approval_record(&submitted, &Value::Null).unwrap().record;
+        let record = approval_record(&submitted, &Value::Null, false).unwrap().record;
         assert_eq!(stale_approval(&record), Ok(None));
         let mut legacy = record.clone();
         legacy.as_object_mut().unwrap().remove("storage_targets");
@@ -2842,6 +3191,17 @@ mod tests {
         let mut unknown = record.clone();
         unknown["values"]["no.such.key"] = json!("1");
         assert!(stale_approval(&unknown).unwrap().unwrap().contains("no.such.key"));
+        // Approved in spite of a value this computer refuses: current as long as the same value is refused.
+        let mut refused = submitted.clone();
+        refused.insert("no.such.key".into(), json!("1"));
+        assert!(approval_record(&refused, &Value::Null, false).is_err());
+        let forced = approval_record(&refused, &Value::Null, true).unwrap();
+        assert!(forced.dropped.iter().any(|d| d["key"] == "no.such.key"));
+        assert_eq!(forced.record["values"], record["values"]);
+        assert_eq!(stale_approval(&forced.record), Ok(None));
+        let mut unforced = forced.record.clone();
+        unforced.as_object_mut().unwrap().remove("forced");
+        assert!(stale_approval(&unforced).unwrap().is_some());
         assert!(stale_approval(&json!({"storage_targets": {}})).is_err());
         assert!(stale_approval(&json!({"values": {}, "submitted_values_json": 7})).is_err());
     }

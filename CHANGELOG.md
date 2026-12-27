@@ -5,6 +5,145 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### New page layout, drawn plainly
+- The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
+  glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
+
+### Calibration: the frequency floor is measured again
+- **`cpu.min_freq` gave no result** and the session could end with "restore incomplete; stop measurements" although every setting was back. The kernel
+  sets a new frequency limit a moment after the write returns; the calibration read it back at once and saw the old value. It now reads again for up to
+  one second. A value that has not arrived by then is still an error, and the message says what was set and what was read.
+- **A restore that succeeded on the second try** is reported as such, not as incomplete.
+
+### Home: three equal cards with five power profiles
+- Where the machine offers five profiles, the profile card was wider than the processor and graphics cards in a narrow window. It now gets a row of
+  its own as soon as three equal cards no longer fit.
+
+### Optimize: what a setting does to the weights, as six bars
+- **"Effect on the weights"** in the panel at the right: latency, throughput, power, memory, stability and storage. The bars follow the editor at once,
+  before Apply, also for settings the calibration and Autotune never touch. Right is better; for power that means less of it.
+- **Solid is measured on this computer, hatched is an estimate.** An estimate is marked "≈" and never stands beside a measurement on the same bar. A value
+  nobody has described says "unknown" and has no bar.
+- **One line says what it comes to** under the weights of the chosen goal, your own ones included. Load share, heat share and the CPU→GPU budget are
+  named below it: they decide how measurements count and are no effect of a setting.
+- **Several waiting changes** are shown together. Their estimates are not added up: each bar names the setting with the strongest effect in either direction.
+
+### Safe mode from the terminal gives the fans back
+- **`centurion-safe-mode` hands a fixed fan speed back to the embedded controller.** The window's own safe mode did this already; the terminal
+  command left the fixed speed in place. Not tried on a real Legion yet.
+
+### NVIDIA Curve: core tests count again, and one profile is one row in the history
+- **Test results reach the profile marks and the undervolt planner** when no VRAM lock was written since boot. That state was taken for unknown and
+  the result left out. A lock write that failed is still unknown. Results recorded before this change without a lock record still do not count:
+  test the curve again.
+- **A profile no longer gets a new row in Curve stability each time it is applied.** The clocks read back were part of its fingerprint, and they move
+  with the temperature. Another offset, memory offset, power limit, lock or driver is still another row. Rows written before stay as they are.
+- The curve journal keeps the values of a curve with all its points read back, up to 16 KiB instead of 8.
+
+### Fine settings, and what each is expected to do
+- **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
+  encryption, NVMe, network shares, memory, Intel and AMD graphics, USB, virtual machines. A setting whose file this computer lacks is not shown.
+  189 are on Optimize under All. 34 that change neither speed nor power, or belong to a switch there, are on the Network, Storage and Kernel tuning pages.
+- **"If you change it":** each of them says what raising, lowering or switching it off is expected to do to latency, throughput, power, memory,
+  stability and storage. These are estimates from the kernel's source, not measurements. Press one to put the value in the draft.
+- **Autotune lists settings to try by hand** that fit the goal's weights. It never writes them and the calibration does not measure them.
+- Early memory reclaim (DAMON) shows its value again: only root can read that file, so it is now read through root's copy.
+
+### NVIDIA Curve: the page no longer jumps while the live V/F is on
+- The live reading under the graph grew longer when the card idled on points that share one clock. The row then folded into two and pushed the graph
+  up. The readings now use the room beside the keys and never change the layout. Where the room is short they end in "…", with all of it in the tooltip.
+
+### Optimize: interrupts on the CCD you choose, and every NVMe drive by itself
+- **The CCD choice for interrupts shows what it did.** It moved the interrupts that can be moved, but the row kept reading "mixed", stayed in the
+  waiting list and reported refused targets: it counted in those the kernel places itself, above all the queues of NVMe drives. These are left out
+  now. The panel says how many can be moved and how many the kernel keeps. On kernels that do not mark them they are learned from the first refusal.
+- **One row per NVMe drive** under "Mixed · one by one": interrupts, PCIe link sleep and the temperature alarm. Link sleep has a row for the network
+  adapters too, and these rows can also switch it off for that device alone. The panel names the drive behind "NVMe 1".
+- Moving an NVMe drive's interrupts changes little: only its control interrupt can be moved, the queues follow the core that asked for the data.
+
+### Optimize and Autotune: more kernel settings
+- **EPP has steps in between:** 64, 96 and 160 where the driver takes numbers (amd-pstate since 7.1, intel_pstate with HWP EPP). On CPUs with two
+  CCDs the calibration now measures EPP, and Autotune can use the result. This needs a new calibration.
+- **New settings:** 64 KB pages for shared memory, the F2FS checkpoint interval, the F2FS metadata writeback (kernel 7.4+), and the two RCU switches.
+- **MediaTek Wi-Fi sleep** (mt76) moved from System tools to Optimize. Autotune keeps the adapter awake for gaming and lets it sleep to save power.
+  The wireless power-management switch keeps both sleep settings from being turned on.
+- **Autotune no longer turns NEXT_BUDDY on by rule.** The kernel switched it off again in January 2026; only a measurement turns it on now.
+- **Workqueue scope** knows `cache_shard`, the kernel default since 7.1. Autotune replaced it with `cache` and called that the default.
+- Expedited RCU left on by a tool is switched off. Set on the kernel command line it is kept and only noted.
+- To save power Autotune lets F2FS write less often. After a crash up to about two minutes of work that no program synced can be lost.
+
+### Calibration: what it no longer tries, and the lowest clock
+- **Strict memory overcommit is never tried any more.** The calibration set `vm.overcommit_memory` to 2 on its own, which can stop games, browsers
+  and Wine from starting while memory is free. Eight more settings no benchmark can judge are out too, so a session has more time for the rest.
+  `--list` names each with its reason. What an older signature holds about them is no longer applied by Autotune.
+- **The lowest CPU clock is measured:** the efficient floor against the hardware minimum, by idle power, frame time and power while gaming. Autotune
+  follows the result where an effect is seen and keeps its rule otherwise.
+- **NVMe sleep is judged by its wake-up too.** On battery the calibration now measures the NVMe sleep limit: the power it saves and how long the
+  first read waits for the drive. It never lets a drive sleep deeper than it did at boot. Goals that weigh latency and storage can now pick a
+  shallower sleep instead of none.
+- **`centurion-calibrate --wifi-probe`** measures in about 3 minutes what Wi-Fi power save adds to the way to your gateway. Autotune uses it in
+  place of its estimate. No network name or address is stored.
+
+### Calibration: scheduler settings that only root can read
+- The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value
+  unreadable" and left out, among them the cache-aware scheduling epochs, the scheduler feature switches and the base slice.
+- A setting this kernel does not have is now named as such, and Autotune no longer proposes one from debugfs that is not there.
+
+### Optimize: "mixed", your own decision, and Autotune that remembers
+- **"Mixed" is a choice.** Where every CCD, device or drive can have its own value, the setting for all of them offers **Mixed · one by one**: it
+  writes nothing itself and frees the narrower settings. A preset that holds "mixed" or "stock (per driver)" is valid; the words are left out and the
+  narrower values stay. A setting whose devices each had a value of their own offers **Stock · each its own**.
+- **Approve without them:** a preset with values this computer refuses can be approved all the same. The refused values are left out and named.
+- **Apply anyway:** when one refused setting would take a whole preset back, the report and the page offer to keep all the others. The rollback stays
+  the default. A refused setting that never moved no longer blocks the next preset.
+- **Undo last change** skips a trial that went back and what the guard took away: undoing those wrote the failed values again.
+- **Autotune:** what you switched off stays off for its goal, also after another goal, another balance or a new search. A search can be cancelled. The
+  page says when the weights, the power profile or the depth changed since the proposal. The weights stand first, with a plain explanation of each.
+- Values set by hand are no longer saved as an older proposal of Autotune. The panel in History shows an entry of the list, not a hidden one.
+- "Also at boot" no longer stored 0 for a number that read "mixed".
+
+### GPU test: experimental core loads
+- **Power** and **Droop-FMA** loads can be chosen for the core test, to compare how hard each one works the card. Mix stays the default. A pass
+  of one load alone is not used as evidence by the Undervolt planner; a failure is.
+- The test can run for 1 minute. The average power counts only while the load is running, without its first 5 seconds, and says when there were too
+  few readings.
+- A result is tied to a curve only when no other curve was applied during the test. A result file that cannot be read is no longer overwritten.
+
+### Home: fans, GPU mode and firmware state
+- **All fans to Auto counts as done only when the firmware reads back as Auto.** Until then Home shows it, fixed speeds stay blocked and
+  **Retry Auto** asks again. The background check tries twice more, and never asks for a password.
+- The fan guard now needs the processor temperature and, while the NVIDIA GPU is awake, the GPU temperature as well. It also reacts to a firmware
+  temperature target below 90 °C. A Full Speed that is on stays on when the guard steps in.
+- Closing Centurion with a fixed fan speed below the maximum asks to return the fans to Auto first. If the firmware never confirms it, **Exit
+  anyway** closes the application.
+- What cannot be read is shown as unknown instead of Auto, off, a maximum of 6000 RPM or a guessed GPU mode.
+- The power profile on screen is the one read back after a switch. "Limiting now" gave a diagnosis the readings do not allow; the line now says
+  which measured values are near their firmware target.
+- The Cooling page's fan test does not start when the earlier fan targets cannot be read, and sets fixed speeds again only after Auto is confirmed.
+
+### Screen effects
+- **27 screen effects, each a picture of its own.** Many looked alike before: washed-out copies of the picture. Now each has its own shapes,
+  colours and movement: a fire, a church window, velvet curtains, a fogged window, a radar scope, a plasma ball, a thermal camera and more.
+  Dark parts stay dark, so the colours are pure, and all but Screen color sync go on moving while the picture stands still.
+- New: Color river, Motion comet, Paint splash, Rising bubbles, Flip mosaic, Radar sweep, Prism, Heat camera, Water tank, Plasma ball,
+  Fireflies, Color vortex, **Falling blocks** and **Koi pond**.
+- **Pop art, Screen bars and Screen shockwave** also move with the beat of the playing sound (without a playback monitor they follow the
+  picture alone).
+- **Neon contour** is the new name of Ink contour. A saved effect keeps running.
+- Fixed: a frame held back by the limit of three whole-keyboard flashes a second came out brighter than it was drawn.
+
+### Curve Optimizer and Intel undervolt: second review
+- **Curve Optimizer:** the page says when a fused-off core makes the core numbers unsafe to use (seen only from the slots the CPU answers for),
+  a trial the helper had already ended no longer comes back as a countdown, a failed write whose result is unknown makes the page read the
+  live values again, and saving a per-core profile asks when it would leave cores at 0 that an all-core offset covers now.
+- **Intel, reset stays:** after Reset (page, tray) or the crash guard, the boot service no longer writes its own limits back within seconds and
+  its voltages at the next plug change or resume. Store a boot profile again, or restart, to hand the CPU back to it.
+- **Intel, resume without the service:** the values of a scene come back, not the boot profile.
+- **Intel, locked by the BIOS:** a refused voltage write is reported as "nothing changed", not as an unknown state.
+- **Intel page:** ticking PL1, PL2 or the TCC offset starts from the live value instead of a fixed one, a failed read keeps what is on the page,
+  a profile from the tray waits for a running trial, and the ThrottleStop import says when it had to limit a value.
+- **Simulated Intel CPUs** (`docs/qa/intel-uv-2026-12-26/run.sh`) run the real helper, service, search tool and page without the hardware.
+
 ### Lighting and live keyboard effects
 - **28 sound effects**, each with its own shapes, movement and colors, driven by the beat (several ideas come from KeyGlow).
   **Rotate colors** takes a sound effect through three sets of colors made for it.

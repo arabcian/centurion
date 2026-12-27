@@ -49,12 +49,12 @@ struct Actions {
     std::function<void(std::function<void(const Report &)>)> collect;
     /// Gets the page id: "Optimizations", "Scenes" or "Ryzen Curve".
     std::function<void(const QString &page)> openPage;
+    std::function<void(const QString &name)> reviewPreset;
     /// Shows the values of these presets over `window` and approves the ones the user confirms, then calls `done`
     /// with what went wrong (empty: nothing). A user who cancels gets no call.
     std::function<void(QWidget *window, const QStringList &names, std::function<void(const QString &error)> done)> approve;
 };
 
 /// The list of everything waiting for approval, with the steps to approve it (non-modal; an open one is raised).
-/// With `onlyIfWaiting` the window opens only when `collect` finds something, otherwise at once.
-void showList(QWidget *parent, const Actions &actions, bool onlyIfWaiting = false);
+void showList(QWidget *parent, const Actions &actions);
 }  // namespace presetapprovals

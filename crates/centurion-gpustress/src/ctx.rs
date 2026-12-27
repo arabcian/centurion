@@ -3,7 +3,7 @@
 //! after a test and the driver frees everything.
 use crate::device::{self, Gpu};
 use ash::{ext, vk, Device, Instance};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::time::Instant;
 
@@ -29,10 +29,14 @@ pub struct Ctx {
     tick_ns: f64,
     tick_mask: u64,
     meter: RefCell<Meter>,
+    doing: Cell<Doing>,
 }
 
+/// (load, phase) of a submission of the core test, to say what the longest one was. Empty when not told.
+pub type Doing = (&'static str, &'static str);
+
 /// What one submission in flight needs for itself.
-struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence }
+struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence, sent: Cell<Option<Instant>> }
 
 /// GPU time of the submissions, from the timestamps at the start and end of each, oldest first.
 #[derive(Default, Clone)]
@@ -41,6 +45,7 @@ pub struct Meter {
     busy: u64,     // ticks inside submissions
     idle: u64,     // ticks between one's end and the next one's start
     longest: f64,  // seconds of the longest submission
+    longest_in: Doing,
     invalid: u64,  // submissions whose time could not be read
 }
 
@@ -48,6 +53,7 @@ pub struct Meter {
 pub struct Measured {
     pub busy: Option<f64>,  // 0..1; None without timestamps
     pub longest: f64,       // seconds
+    pub longest_in: Doing,
     pub gpu_clock: bool,    // timestamps, else the host's clock
     pub invalid: u64,
 }
@@ -87,7 +93,52 @@ pub struct Buf {
 /// Index of word `i` of a region.
 pub fn word(region: usize, i: usize) -> usize { region * (REGION / 4) as usize + i }
 
+/// Counts every reported mismatch, independent of the 16 example slots.
+#[derive(Clone, Debug, Default)]
+pub struct ErrorStats {
+    pub words: u64, pub bits: [u64; 32], pub single: u64,
+    pub bounds: Option<(u64, u64)>, pub exact: bool,
+}
+
+impl ErrorStats {
+    pub fn add(&mut self, word: u64, expected: u32, got: u32) {
+        let diff = expected ^ got;
+        let mut one = Self { words: 1, single: u64::from(diff.count_ones() == 1),
+            bounds: Some((word, word)), exact: true, ..Self::default() };
+        for (bit, count) in one.bits.iter_mut().enumerate() { *count = u64::from((diff >> bit) & 1); }
+        self.merge(&one);
+    }
+    pub fn merge(&mut self, other: &Self) {
+        if other.words == 0 { return; }
+        self.exact = (self.words == 0 || self.exact) && other.exact;
+        self.words = self.words.saturating_add(other.words);
+        self.single = self.single.saturating_add(other.single);
+        for (a, b) in self.bits.iter_mut().zip(other.bits) { *a = a.saturating_add(b); }
+        self.bounds = match (self.bounds, other.bounds) {
+            (None, b) => b, (a, None) => a,
+            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+        };
+    }
+}
+
 impl Buf {
+    /// All result counters belong to the slot returned by its fence. Minima use a sentinel.
+    pub fn reset_findings(&self, region: usize) {
+        self.set(word(region, 0), 0);
+        for i in 65..=101 { self.set(word(region, i), if i == 98 || i == 100 { u32::MAX } else { 0 }); }
+    }
+    pub fn error_stats(&self, region: usize) -> ErrorStats {
+        let at = |i| self.get(word(region, i)) as u64;
+        let words = at(0);
+        if words == 0 { return ErrorStats::default(); }
+        ErrorStats {
+            words, bits: std::array::from_fn(|i| at(65+i)), single: at(97),
+            // Portable u32 atomics: separate high/low extrema give conservative enclosing
+            // bounds when the region crosses a 2^32-word boundary, exact otherwise.
+            bounds: Some(((at(100)<<32)|at(98), (at(101)<<32)|at(99))),
+            exact: at(100)==at(101),
+        }
+    }
     pub fn get(&self, i: usize) -> u32 {
         assert!(!self.ptr.is_null() && (i as u64) * 4 < self.size);
         // SAFETY: inside a mapped, coherent allocation; callers only touch regions of a slot that `wait` has returned.
@@ -120,7 +171,7 @@ impl Ctx {
             let pool = dev.create_command_pool(&vk::CommandPoolCreateInfo::default()
                 .queue_family_index(fam).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None)?;
             let cmds = dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(DEPTH as u32))?;
-            let slots = cmds.into_iter().map(|cmd| Ok(Slot { cmd, fence: dev.create_fence(&vk::FenceCreateInfo::default(), None)? }))
+            let slots = cmds.into_iter().map(|cmd| Ok(Slot { cmd, fence: dev.create_fence(&vk::FenceCreateInfo::default(), None)?, sent: Cell::new(None) }))
                 .collect::<Result<_, vk::Result>>()?;
             let bits = fams[fam as usize].timestamp_valid_bits;
             let queries = if bits == 0 { None } else {
@@ -134,6 +185,7 @@ impl Ctx {
                 tick_ns: p2.properties.limits.timestamp_period as f64,
                 tick_mask: if bits >= 64 { u64::MAX } else { (1 << bits) - 1 },
                 meter: RefCell::default(),
+                doing: Cell::default(),
                 mem: instance.get_physical_device_memory_properties(gpu.phys),
                 limits: p2.properties.limits, max_alloc: m3.max_memory_allocation_size,
             })
@@ -243,7 +295,7 @@ impl Ctx {
     /// again once `wait` returned for it.
     pub fn send(&self, slot: usize, record: impl FnOnce(&Device, vk::CommandBuffer)) -> Result<(), vk::Result> {
         let d = &self.dev;
-        let Slot { cmd, fence } = self.slots[slot];
+        let Slot { cmd, fence, .. } = self.slots[slot];
         let first = 2 * slot as u32;
         // SAFETY: see `new`; the slot's command buffer is idle because its last submission was waited for.
         unsafe {
@@ -264,6 +316,7 @@ impl Ctx {
             d.end_command_buffer(cmd)?;
             d.reset_fences(&[fence])?;
             let cmds = [cmd];
+            self.slots[slot].sent.set(Some(Instant::now()));
             d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], fence)
         }
     }
@@ -271,10 +324,12 @@ impl Ctx {
     /// How many submissions may be in flight. Without timestamps only one: the host cannot tell when a
     /// submission began that waited behind another, and a guess would size the next one wrong.
     pub fn depth(&self) -> usize { if self.queries.is_some() { DEPTH } else { 1 } }
+    pub fn gpu_clock(&self) -> bool { self.queries.is_some() }
 
     /// Waits for the submission of `slot` (the oldest in flight) and returns how many seconds it ran on the
     /// GPU, None when that could not be measured. Without timestamps it is the time since `sent`.
     pub fn wait(&self, slot: usize, sent: Instant) -> Result<Option<f64>, vk::Result> {
+        let sent = self.slots[slot].sent.take().unwrap_or(sent);
         // SAFETY: see `new`; the queries were written by the submission whose fence has signalled.
         let stamps = unsafe {
             self.dev.wait_for_fences(&[self.slots[slot].fence], true, FENCE_TIMEOUT_NS)?;
@@ -292,7 +347,8 @@ impl Ctx {
             None => Some(sent.elapsed().as_secs_f64()),
         };
         match took {
-            Some(t) => m.longest = m.longest.max(t),
+            Some(t) if t > m.longest => (m.longest, m.longest_in) = (t, self.doing.get()),
+            Some(_) => {}
             None => { m.invalid += 1; m.last_end = None; }  // the gap before the next one is unknown as well
         }
         Ok(took)
@@ -309,13 +365,17 @@ impl Ctx {
     /// Starts the occupancy measurement over: the start-up's single submissions are not the test.
     pub fn reset_meter(&self) { *self.meter.borrow_mut() = Meter::default(); }
 
+    /// What the submissions waited for from now on are.
+    pub fn doing(&self, load: &'static str, phase: &'static str) { self.doing.set((load, phase)); }
+    pub fn phase(&self, phase: &'static str) { self.doing.set((self.doing.get().0, phase)); }
+
     /// The time until the next submission is a pause on purpose, not a gap to report.
     pub fn pause(&self) { self.meter.borrow_mut().last_end = None; }
 
     /// The submissions since `reset_meter`; None when there was none.
     pub fn measured(&self) -> Option<Measured> {
         let m = self.meter.borrow();
-        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, gpu_clock: self.queries.is_some(), invalid: m.invalid })
+        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, longest_in: m.longest_in, gpu_clock: self.queries.is_some(), invalid: m.invalid })
     }
 }
 
@@ -356,24 +416,39 @@ mod tests {
         assert_eq!(free(8000, None), 6000);
     }
 
+    #[test]
+    fn error_statistics_merge_without_sample_cap() {
+        let mut full = ErrorStats::default();
+        for i in 0..200 { full.add(i, 0, 1 << (i%32)); }
+        let mut more = ErrorStats::default();
+        more.add(1<<33, 1, 2);
+        full.merge(&more);
+        assert_eq!(full.words, 201);
+        assert_eq!(full.single, 200);
+        assert_eq!(full.bits.iter().sum::<u64>(),202);
+        assert_eq!(full.bounds, Some((0,1<<33)));
+        assert!(full.exact);
+    }
+
     /// The atomics of the built modules are plain relaxed ones (see build.rs).
     #[test]
     fn shader_atomics_have_no_storage_class_semantics() {
         for (name, spv) in [("core", &include_bytes!(concat!(env!("OUT_DIR"), "/core.spv"))[..]),
                             ("vram", &include_bytes!(concat!(env!("OUT_DIR"), "/vram.spv"))[..]),
-                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..])] {
+                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..]),
+                            ("experimental", &include_bytes!(concat!(env!("OUT_DIR"), "/experimental.spv"))[..])] {
             let w: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
             let (mut constants, mut atomics, mut i) = (std::collections::HashMap::new(), 0, 5);
             while i < w.len() {
                 match w[i] & 0xffff {
                     43 => { constants.insert(w[i + 2], w[i + 3]); }  // OpConstant
-                    234 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
+                    234 | 237 | 239 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
                     227..=242 => panic!("{name}: another atomic: check its semantics too"),
                     _ => {}
                 }
                 i += (w[i] >> 16) as usize;
             }
-            assert_eq!(atomics, 1, "{name}");
+            assert_eq!(atomics, 7, "{name}");
         }
     }
 

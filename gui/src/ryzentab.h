@@ -14,11 +14,12 @@ namespace onscreen { class PollPause; }
 class QButtonGroup;
 class QBoxLayout;
 class QCheckBox;
+class QGridLayout;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
-class QProgressBar;
+namespace dials { class Ring; }
 namespace livetiles { class Sparkline; }
 class QTabWidget;
 class QPushButton;
@@ -33,7 +34,10 @@ struct Layout {
     QSet<int> parked;                  // CCDs parked by Optimizations (from tune-helper's park record)
     QMap<int, int> l3Kib;              // per CCD: L3 size (KiB) - hardware identity, e.g. the V-Cache die
     QList<int> offline;                // present CPUs that are offline and not part of a parked CCD
+    QMap<int, QList<int>> smuSlots;    // per CCD, ascending: the slots the SMU answered for (last live read; empty = none yet)
 };
+/// What a live read found; detect() returns it from then on (a fuse map does not change).
+void rememberSmuSlots(const QMap<int, QList<int>> &slots);
 /// CPUs of the CCD parked by Optimizations, if the park is still in effect.
 QList<int> parkedCpus();
 Layout detect();
@@ -81,13 +85,25 @@ protected:
 private:
     onscreen::PollPause *pause_ = nullptr;
     void updateCurveMonitor();
+    /// The live readings are on screen. Experimental: they stand over every page, not only the curve's.
+    bool monitorShown() const;
+    QWidget *readings_ = nullptr;      // Experimental: the strip that holds them
     void ensureCores();
     void fitCoreScroll();
-    void fitOffsetRow();
+    /// Experimental: CCD0 | all cores | CCD1 where they fit, else the middle above them, else all in one column.
+    void placeCores();
+    /// Experimental: gives the slot rows their share of the window's height (curvefit.h).
+    void fitCurvePage();
+    void queueFit();
+    bool eventFilter(QObject *o, QEvent *e) override;
+    int slotsOpened_ = 0, fieldWide_ = 0;  // what the slot rows of one CCD have above curvefit::BASE
+    bool fitQueued_ = false, fitting_ = false;
+    QWidget *logBox_ = nullptr;
     QWidget *curveControls_;
-    QBoxLayout *offsetRow_ = nullptr, *telemetryRows_ = nullptr;
-    QTabWidget *pages_ = nullptr;
-    QWidget *profileHost_ = nullptr, *offsetHint_ = nullptr;
+    QWidget *curvePage_ = nullptr;     // Experimental: the scrolled page over its action bar
+    QBoxLayout *centre_ = nullptr;     // Experimental: the dial beside or over its keys
+    QWidget *centreBox_ = nullptr;
+    int coreShape_ = -1;
     QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {
@@ -138,7 +154,7 @@ private:
     QList<Slot> slots_;
     QSet<int> activeCcds_;
     QMap<int, QWidget *> ccdColumns_;
-    QBoxLayout *coreCards_ = nullptr;
+    QGridLayout *coreCards_ = nullptr;
     bool coresBuilt_ = false;
     QList<QWidget *> slotAnchors_;  // search targets of the slots until the cards exist
     std::function<void(bool unlocked)> refreshLock_;
@@ -180,7 +196,7 @@ private:
     QLabel *monitorDetails_ = nullptr;
     QMap<QString, QLabel *> limitReadings_;
     QHash<QLabel *, livetiles::Sparkline *> traces_;      // Experimental: the last minutes beside each reading
-    QMap<QString, QProgressBar *> limitBars_;  // Experimental: how much of each limit is in use
+    QMap<QString, dials::Ring *> limitRings_;  // Experimental: how much of each limit is in use
     double peakMhz_ = 0, peakWatts_ = 0;       // highest core readings since the page was opened
     QMap<int, QLabel *> ccdTemps_, ccdPowers_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)

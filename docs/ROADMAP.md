@@ -83,10 +83,10 @@ olmadığı için düğme *Device info…*'nun yanında).
   onu `source` eder; `DESTDIR` çıktısı öncekiyle birebir aynı). Paketler `POLKIT_RULESDIR` ile
   kuralı `/usr/share/polkit-1/rules.d`'ye koyar; `/etc/polkit-1/rules.d`'deki aynı adlı kopya onu
   geçersiz kılar (yerel güvenlik seviyesi). Paket varsayılanı seviye 3.
-- **AUR:** `packaging/arch/centurion` (sürüm etiketi `v$pkgver`) ve `centurion-git`. Servis
+- **AUR:** `packaging/arch/centurion-experimental-git` (kararlı `centurion` paketi main dalında). Servis
   etkinleştirilmez, `.install` yalnızca bilgi verir; kaldırırken `tune-helper restore` çalışır.
   Yayından önce: `updpkgsums` ve `.SRCINFO`.
-- **COPR:** `packaging/fedora/centurion.spec`, `make-dist.sh` tarball'u (crate'ler vendored,
+- **COPR:** `packaging/fedora/centurion-experimental.spec`, `make-dist.sh` tarball'u (crate'ler vendored,
   çevrimdışı derleme), `%systemd_post` / `%udev_rules_update`. `-march=native` / PGO kapalı,
   LTO ve sertleştirme Fedora bayraklarından. SELinux: helper'lar varsayılan `bin_t`.
 - Gentoo ebuild'i hâlâ kendi listesini kuruyor; `install-files.sh`'ye taşınabilir.

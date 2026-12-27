@@ -1,6 +1,7 @@
 #include "ryzenadvanced.h"
 #include "cpuinventoryview.h"
 #include "experimentalui.h"
+#include "pageparts.h"
 #include "glyphs.h"
 #include "platformprofile.h"
 #include "pagerefresh.h"
@@ -312,18 +313,26 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     keep_->setObjectName("keepAdvanced");
     approve_->setObjectName("approveAdvanced");
     undo_ = new QPushButton(tr("Revert now"));
-    // One row: what is selected and what happened on the left, every action on the right; the policy under it.
-    auto *texts = new QVBoxLayout;
-    texts->setSpacing(0);
-    texts->addWidget(summary_);
-    texts->addWidget(status_);
-    auto *line = new QHBoxLayout;
-    line->setSpacing(8);
-    line->addWidget(read_);
-    line->addLayout(texts, 1);
-    for (QWidget *w : QList<QWidget *>{offsets_, clear_, test_, approve_, keep_, undo_}) line->addWidget(w);
-    actions->addLayout(line);
-    actions->addWidget(modeNote_);
+    if (merged_) {
+        // The words over the page's action bar: reading at the left, the trial in the middle, the choices at the right.
+        actions->setSpacing(theme::GAP_XS);
+        for (QLabel *l : {summary_, status_, modeNote_}) { l->setAlignment(Qt::AlignCenter); actions->addWidget(l); }
+        auto *trial = pageparts::strip({test_, keep_, undo_, approve_});
+        actions->addWidget(new pageparts::ActionBar(read_, trial, pageparts::strip({offsets_, clear_}, theme::GAP_M)));
+    } else {
+        // One row: what is selected and what happened on the left, every action on the right; the policy under it.
+        auto *texts = new QVBoxLayout;
+        texts->setSpacing(0);
+        texts->addWidget(summary_);
+        texts->addWidget(status_);
+        auto *line = new QHBoxLayout;
+        line->setSpacing(8);
+        line->addWidget(read_);
+        line->addLayout(texts, 1);
+        for (QWidget *w : QList<QWidget *>{offsets_, clear_, test_, approve_, keep_, undo_}) line->addWidget(w);
+        actions->addLayout(line);
+        actions->addWidget(modeNote_);
+    }
     modeNote_->setProperty(merged_ ? "role" : "tone", merged_ ? "muted" : "dim");
     for (auto *l : {summary_, status_, modeNote_}) l->setWordWrap(true);
     outer->addWidget(footer_);
