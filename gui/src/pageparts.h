@@ -5,6 +5,7 @@
 #include "livetiles.h"
 #include "theme.h"
 
+#include <cmath>
 #include <QComboBox>
 #include <QStyleOption>
 #include <QStylePainter>
@@ -511,6 +512,8 @@ public:
         place();
         return value;
     }
+    /// The longest text a live value takes (as set on the label): its room is kept from the start.
+    void reserve(QLabel *value, const QString &longest) { longest_[value] = longest; place(); }
     QSize minimumSizeHint() const override {
         const int rows = tileRows();
         return {2 * 120, rows * tall() + std::max(0, rows - 1) * theme::GAP_S};
@@ -533,6 +536,8 @@ public:
     }
 protected:
     bool event(QEvent *e) override {
+        // Only another font, style or visit measures the tiles anew; see place().
+        if (e->type() == QEvent::Show || e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) widest_ = 0;
         if (isVisible() && (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest)) place();
         return QWidget::event(e);
     }
@@ -558,14 +563,28 @@ private:
     }
     int shown() const { return int(std::count_if(tiles_.begin(), tiles_.end(), [](const QWidget *t) { return !dropped(t); })); }
     int tall() const { return std::max(floorTall(), wish_); }
+    /// What the longest text of a value needs beyond the text it shows now.
+    int spare(const QLabel *value) const {
+        const auto longest = longest_.constFind(value);
+        if (longest == longest_.cend()) return 0;
+        const auto wide = [value](const QString &text) {
+            QTextDocument d;
+            d.setDocumentMargin(0);
+            d.setDefaultFont(value->font());
+            d.setHtml(text);
+            return int(std::ceil(d.idealWidth()));
+        };
+        return std::max(0, wide(*longest) - wide(value->text()));
+    }
     void place() {
         const int count = shown();
         if (!count) return;
         // Enlarged contents must not push tiles into a second row, where they would shrink and fit again.
-        if (tall() == floorTall() || !widest_) {
-            widest_ = 0;
-            for (const QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest_ = std::max(widest_, t->layout()->minimumSize().width());
-        }
+        // Nor may a live value: "27%" is a pixel wider than "26%", and at the wrong window width each reading would
+        // move the whole page. So the width only grows while the page is open.
+        if (count != placed_) widest_ = 0;
+        if (tall() == floorTall() || !widest_)
+            for (QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest_ = std::max(widest_, t->layout()->minimumSize().width() + spare(values_.value(t)));
         const int widest = widest_;
         const int fit = std::max(1, (width() + theme::GAP_S) / (std::max(widest, 150) + theme::GAP_S));
         int columns = count;
@@ -590,6 +609,7 @@ private:
     QList<QWidget *> tiles_;
     QHash<QWidget *, QLabel *> values_;
     QHash<QWidget *, dials::Ring *> rings_;
+    QHash<const QLabel *, QString> longest_;
     int columns_ = 0, placed_ = 0, wish_ = 0, widest_ = 0;
 };
 

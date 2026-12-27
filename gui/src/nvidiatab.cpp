@@ -308,6 +308,11 @@ static void setMetric(QLabel *label, const char *name, const QString &value) {
     if (label->text() != text) label->setText(text);
 }
 
+/// "0% · memory 26%" for the Load tile.
+static QString loadFigure(const QString &gpu, const QString &memory) {
+    return pageparts::figure(gpu + QStringLiteral(" · ") + NvidiaTab::tr("memory %1").arg(memory).replace(QLatin1Char(' '), QChar(0xa0)));
+}
+
 // Dedicated metric hues remain distinguishable even in monochrome/custom
 // palettes. Choose the light/dark shade against the current card surface.
 static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true) {
@@ -399,6 +404,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                  {memClock_, tr("Memory clock"), "clock", &theme::OK}, {power_, tr("Power"), "power", &theme::ACCENT},
                  {usage_, tr("Load"), "load", &theme::PURPLE}, {throttle_, tr("Held back by"), "limit", &theme::OK}})
             tiles->add(caption, new dials::GlyphTile(QString::fromLatin1(glyph), 36, ink), value->toolTip(), value, value == clock_ ? state_ : nullptr);
+        tiles->reserve(usage_, loadFigure(QStringLiteral("100%"), QStringLiteral("100%")));  // the widest tile, and it changes every second
     } else {
         stats->addWidget(usage_);
         stats->addSpacing(8);
@@ -1081,7 +1087,7 @@ void NvidiaTab::curveWrittenByScene() {
 
 void NvidiaTab::showUsage(const QString &gpu, const QString &memory) {
     if (!theme::experimentalEnabled()) usage_->setText(QStringLiteral("GPU %1 · MEM %2").arg(gpu, memory));
-    else usage_->setText(gpu == QStringLiteral("—") ? gpu : pageparts::figure(gpu + QStringLiteral(" · ") + tr("memory %1").arg(memory).replace(QLatin1Char(' '), QChar(0xa0))));
+    else usage_->setText(gpu == QStringLiteral("—") ? gpu : loadFigure(gpu, memory));
 }
 
 void NvidiaTab::showState(const QString &state) { state_->setText(theme::experimentalEnabled() ? QStringLiteral("· ") + state : state); }
