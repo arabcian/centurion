@@ -63,6 +63,9 @@ int main(int argc, char **argv) {
     }
     board->add(level(QStringLiteral("Power sub-level")), true);
     board->add(level(QStringLiteral("White backlight level")), true);
+    // Room for three across whatever font the machine has.
+    const int wide = std::max(1770, 3 * (board->width(3) + 2 * theme::GAP_XL));
+    window.resize(wide, 240);
     for (int i = 0; i < 5; ++i) app.processEvents();
     if (argc > 1) window.grab().save(QString::fromLocal8Bit(argv[1]));
     const auto sameLine = [&] {
@@ -89,7 +92,7 @@ int main(int argc, char **argv) {
     CHECK(fans->verticalSpacing() == experimentalui::SwitchBoard::ROW_GAP && power->verticalSpacing() == fans->verticalSpacing());
     CHECK(bottom(fans, &window) < bottom(power, &window) && bottom(power, &window) < bottom(board, &window));
     // And back.
-    window.resize(1770, 240);
+    window.resize(wide, 240);
     for (int i = 0; i < 5; ++i) app.processEvents();
     CHECK(sameLine());
 

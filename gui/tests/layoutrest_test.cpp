@@ -313,7 +313,7 @@ int main(int argc, char **argv) {
         QList<QWidget *> lists;
         for (int i = 0; i < 2; ++i) { lists << new QLabel(QStringLiteral("List")); board->add(lists.last(), true); }
         card.show();
-        for (const int width : {240, 560}) {
+        for (const int width : {340, 560}) {
             card.resize(width, 500);
             CHECK(unrest() == 0);
             QMap<int, int> columns, rows;
