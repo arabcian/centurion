@@ -355,6 +355,14 @@ that adapter is present; what the radio draws stays an estimate. The result hold
 point it was measured with: run it again on another network. The probe refuses to run
 while the wireless power-management switch is on, and it needs IPv4 and `iw`.
 
+With `--only KEY` the same probe measures the adapter's own sleep: `net.rtw88_no_deep_sleep`,
+`net.rtw89_no_sleep` (PCI cards) or `net.iwlwifi_uapsd` (its access-point bit). The drivers read these
+only when they start or connect, so the probe starts the interface again at every change, for
+rtw89 the driver on its card, and waits up to 45 s for the connection. Wi-Fi is gone for
+those seconds, about eight times in all. 802.11 power save must be on: the adapter sleeps only
+under it. Autotune decides such a row only after its probe; until then it stays a suggestion
+for trying by hand. The probe has not been tried on such an adapter yet.
+
 ## CPU-GPU budget
 
 On a laptop whose GPU takes what the CPU leaves (NVIDIA Dynamic Boost), a watt the CPU
@@ -693,6 +701,17 @@ while CPUs are offline and started again afterwards.
 *After a kill.* Every calibration has a guard process in a session of its own. When the calibration ends in
 any way, SIGKILL included, and a journal is left, the guard runs `--restore`. After a crash of the whole
 machine these settings are back by themselves, and the in-flight record keeps the value from being tried again.
+
+**Interrupts of the NVMe drives.** `irq.nvme`, `irq.nvme1` and `irq.nvme2` are tried the same way in
+the storage phase, a numbered row only for the drive the suite reads from (`--dir PATH` picks
+the other one). The kernel places the disk queues itself, so only a drive's control interrupt
+moves and an effect is unlikely; the data will show it and leave the rows out. Autotune uses
+`irq.nvme` where its own rule only repeats the stock spread, never in Gaming, and never
+chooses a numbered row: the number may name another drive later.
+
+**Floor under a power limit.** `cpu.floor_freq` is tried in the load phase, where the package can reach its
+limit. Gaming keeps the rule's value, because a game shares the limit with the graphics card
+and no benchmark loads that. The row exists only on CPUs with AMD's CPPC Performance Priority.
 
 **Rows with an estimate that are measured.** `effects::MEASURED` names rows of the hand-set
 table the existing benchmarks can see: long kernel jobs and wait accounting, the 16 KB to
@@ -1213,6 +1232,7 @@ sudo centurion-calibrate --scene Gaming            # measure in the Gaming scene
 sudo centurion-calibrate --verify "Auto Gaming"    # the whole preset against the boot state (ABBA)
 sudo centurion-calibrate --gpu-coupling            # while a GPU-bound game runs: CPU-GPU power coupling
 sudo centurion-calibrate --wifi-probe              # connected to Wi-Fi: what power save adds to the way to the gateway
+sudo centurion-calibrate --wifi-probe --only net.iwlwifi_uapsd   # the same for the adapter's own sleep (Intel, Realtek)
 sudo centurion-calibrate --field ~/flm/*.csv       # import game sessions' frame-time logs (A/B)
 sudo centurion-calibrate --schedule-boot --sessions 4   # calibrate at the next boot (idle, on AC)
 centurion-calibrate --status                       # boot calibration status
@@ -1257,7 +1277,7 @@ All options:
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
 | `--verify NAME [--rounds N] [--io] [--phase load] [--goal G\|all] [--sequential]` | the whole preset NAME against the boot state, ABBA |
 | `--gpu-coupling [--secs S]` | CPU-GPU power coupling while a GPU-bound load runs |
-| `--wifi-probe [--secs S]` | answer times of the local gateway with Wi-Fi power save on and off (default 180 s) |
+| `--wifi-probe [--only KEY] [--secs S]` | answer times of the local gateway with Wi-Fi power save, or the adapter's own sleep switch KEY, on and off (default 180 s) |
 | `--field LOG... [--game NAME]` | import game sessions' frame-time logs (see *Field evidence*) |
 | `--schedule-boot [--sessions N] [--budget MIN] [--scene NAME]`, `--cancel-boot` | calibration at the next boot |
 | `--status` | boot calibration status (JSON) |
@@ -1327,8 +1347,8 @@ is `{"ok":true}` or `ok` false with `error`. It is refused while a calibration r
 | `kernel.nmi_watchdog` | scored: off saves a performance counter per CPU and its NMIs, and costs the hard-lockup trace. The estimate alone never clears the margin; a measured idle-power gain can. `nowatchdog` / `nmi_watchdog=` on the command line wins. The soft-lockup detector (`kernel.watchdog`) is still never turned off |
 | `sched.feat_sis_util`, `sched.feat_ttwu_queue`, `sched.feat_cache_hot_buddy`, `sched.feat_wakeup_preemption`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline` | measured only (no rule): wake-up search width, remote wake-ups by IPI or directly, buddies kept on their cache, batch behaviour |
 | `sched.feat_pick_buddy`, `sched.feat_delay_zero`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_wa_bias`, `sched.feat_util_est`, `sched.feat_ni_random` | measured only (no rule): honouring the next buddy, lag clipping of delayed dequeues, wake-affine idle / load / bias steps, utilisation estimates for frequency ramp-up, new-idle balancing by random draw. Idle and load phases like the other EEVDF bits |
-| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate` | measured only (no rule): idle and load phases like the other EEVDF bits |
-| `sched.feat_hrtick_dl`, `sched.feat_paranoid_avg` | never tested and never set (`calib::EXCLUDED`): bookkeeping or deadline-class switches whose effect a run cannot resolve. Manual only (Optimizations → Scheduler) |
+| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_paranoid_avg` | measured only (no rule): idle and load phases like the other EEVDF bits |
+| `sched.feat_hrtick_dl` | never tested and never set (`calib::EXCLUDED`): only programs of the deadline class feel it, and the benchmarks have none. Manual only (Optimizations → Scheduler) |
 | `blk.max_sectors_kb` | measured in the IO phase: ¼ and ½ of the live request size, jointly with read-ahead and the elevator |
 | `clock.source` | structural: switched back to `tsc` when another clock is in use and the kernel still lists the TSC. Never benchmarked |
 | launch block `timerslack_ns` | Gaming: 1 ns for the game's process tree (`centurion-gamemode RUN` / `WRAP`); in the GUI: Game launch → *Precise timers* |

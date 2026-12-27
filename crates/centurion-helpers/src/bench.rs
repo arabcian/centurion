@@ -790,6 +790,24 @@ fn is_echo_reply(p: &[u8], from: std::net::Ipv4Addr, id: u16, seq: u16) -> bool 
     first >> 4 == 4 && h >= 20 && p[12..16] == from.octets() && icmp[0] == 0 && icmp[4..6] == id.to_be_bytes() && icmp[6..8] == seq.to_be_bytes()
 }
 
+/// Switches an interface on or off, as `ip link set` does.
+pub fn set_link_up(iface: &str, up: bool) -> Result<(), String> {
+    use std::os::fd::FromRawFd;
+    let err = || format!("{iface}: cannot switch the interface {}: {}", if up { "on" } else { "off" }, std::io::Error::last_os_error());
+    let raw = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+    if raw < 0 { return Err(err()); }
+    let _fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
+    let mut req: libc::ifreq = unsafe { std::mem::zeroed() };
+    if iface.len() >= req.ifr_name.len() { return Err(format!("{iface}: no interface name")); }
+    for (to, from) in req.ifr_name.iter_mut().zip(iface.bytes()) { *to = from as libc::c_char; }
+    if unsafe { libc::ioctl(raw, libc::SIOCGIFFLAGS as _, &mut req) } != 0 { return Err(err()); }
+    let flag = libc::IFF_UP as libc::c_short;
+    let now = unsafe { req.ifr_ifru.ifru_flags };
+    req.ifr_ifru.ifru_flags = if up { now | flag } else { now & !flag };
+    if unsafe { libc::ioctl(raw, libc::SIOCSIFFLAGS as _, &req) } != 0 { return Err(err()); }
+    Ok(())
+}
+
 /// Pings one host through one interface (needs CAP_NET_RAW).
 pub struct Pinger { fd: std::os::fd::OwnedFd, to: std::net::Ipv4Addr, id: u16, seq: u16 }
 

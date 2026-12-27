@@ -5,6 +5,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: schedulers, SMT, the clock driver's mode and NVIDIA interrupts
+- **Every installed sched_ext scheduler is measured**, with the modes that start it differently, and so are SMT off and the other modes of the clock
+  driver. Each gets runs of its own, at most 15 % of the time. Results are in the report; autotune does not choose any of them for you.
+- **NVIDIA interrupts** have a new short benchmark: how long a program waits for the card beyond the work itself (0.3 s per run, on AC).
+- **The real-time limit** (`sched_rt_runtime_us`) is only compared with no limit, on kernel 6.12 or newer.
+- **Everything comes back, also after a kill.** What SMT or a driver mode resets (governor, limits, EPP, sleep states, interrupts) is recorded before
+  the switch. If the calibration is killed, a guard process restores right away; before, that took `--restore` by hand.
+- **Not measured:** the NPU's power mode. Centurion has no benchmark that loads an NPU.
+- None of this has run on real hardware yet.
+
+### Calibration: eight more settings
+- **NVMe interrupts** (all drives, and each drive on its own) are measured in the storage phase, **PARANOID_AVG** with the other scheduler bits, and the
+  **floor under a power limit** in the load phase on CPUs that have it. No new benchmark.
+- **Realtek and Intel Wi-Fi sleep** (rtw88, rtw89, U-APSD): `centurion-calibrate --wifi-probe --only KEY`, only with such an adapter. Wi-Fi reconnects
+  about eight times during it. Not tried on such hardware yet.
+- **Still set by hand:** HRTICK_DL, extra huge pages on demand, smaller huge page records and the hardware error check. Nothing a benchmark runs feels them.
+
 ### NVIDIA page: one reset button
 - **Reset All replaces Reset Curve and Reset All.** It puts everything back to stock without a question first: curve, core cap, VRAM offset and lock,
   power limit and PowerMizer. The old Reset Curve left the VRAM offset on the card. The tray's *GPU Curve* menu does the same.
@@ -25,16 +42,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Autotune acts on smaller gains
 - **A change has to win by 0.016 instead of 0.03** (estimates) **or 0.02** (measured settings). Expect a few more changes than before. In simulation this gave
   2.4 % more real gain, and 2 of 198 changes were wrong ones. How the calibration chooses its runs stays as it was.
-
-### Calibration: schedulers, SMT, the clock driver's mode and NVIDIA interrupts
-- **Every installed sched_ext scheduler is measured**, with the modes that start it differently, and so are SMT off and the other modes of the clock
-  driver. Each gets runs of its own, at most 15 % of the time. Results are in the report; autotune does not choose any of them for you.
-- **NVIDIA interrupts** have a new short benchmark: how long a program waits for the card beyond the work itself (0.3 s per run, on AC).
-- **The real-time limit** (`sched_rt_runtime_us`) is only compared with no limit, on kernel 6.12 or newer.
-- **Everything comes back, also after a kill.** What SMT or a driver mode resets (governor, limits, EPP, sleep states, interrupts) is recorded before
-  the switch. If the calibration is killed, a guard process restores right away; before, that took `--restore` by hand.
-- **Not measured:** the NPU's power mode. Centurion has no benchmark that loads an NPU.
-- None of this has run on real hardware yet.
 
 ### Calibration: settings without an effect are left out
 - **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per

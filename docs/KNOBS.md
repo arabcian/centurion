@@ -92,7 +92,7 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 
 Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effects::MEASURED` listesindeki 30 satır da ölçülür ve autotune sonucu izler): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
-Özet: 265 knob · kalibre + autotune 145 · yalnız autotune kuralı 45 · hiçbiri 75
+Özet: 266 knob · kalibre + autotune 146 · yalnız autotune kuralı 45 · hiçbiri 75 (son iki gruptan 7 satır ölçülür, sonucu yalnız raporda görünür)
 
 ## CPU (38)
 
@@ -106,7 +106,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `cpu.epp_boost` | evet [Amd] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.boost` | evet [X3D'de hayır: frekans CCD'si ölçülür] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.min_freq` | evet | idle[cpu+power] | kural + ölçüm |  |
-| `cpu.floor_freq` | hayır | — | yalnız kural | floor, power only |
+| `cpu.floor_freq` | evet [CPPC Performance Priority] | load[cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `cpu.governor_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.governor_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.epp_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
@@ -266,12 +266,13 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `sched.feat_ni_random` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_ni_rate` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_hrtick_dl` | hayır | — | — | SCHED_DEADLINE entities only |
-| `sched.feat_paranoid_avg` | hayır | — | — | bookkeeping check, not a policy |
+| `sched.feat_paranoid_avg` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `wq.affinity_scope` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `wq.cpumask` | evet [X3D veya hibrit] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `irq.affinity` | evet [X3D veya hibrit; irqbalance çalışmıyorken] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `irq.nvidia` | evet [`irq.affinity` gibi; prizde, NVIDIA kartı uyanıkken] | idle[güç+GPU beklemesi] | ölçüm (Gaming: yok) |  |
-| `irq.nvme1`, `irq.nvme2` | hayır | — | — | `irq.nvme` seçiliyse atlanır; yalnız taşınabilen kesmeler yazılır |
+| `irq.nvme` | evet [X3D veya hibrit; irqbalance çalışmıyorken] | io[storage] | ölçüm (Gaming: seçilmez) | yalnız taşınabilen kesmeler yazılır |
+| `irq.nvme1`, `irq.nvme2` | evet [birden çok sürücü; yalnız test edilen disk] | io[storage] | — | ölçülür, seçimi elle; `irq.nvme` seçiliyse atlanır |
 | `sched.llc_epoch_period` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_epoch_affinity_timeout` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.numa_scan_size_mb` | hayır | — | — | single NUMA node: no effect |
@@ -325,6 +326,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `net.tcp_congestion` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `net.default_qdisc` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `net.wifi_power_save` | ayrı komut | `--wifi-probe` | kural + ölçüm | ana oturumda ölçülmez |
+| `net.rtw88_no_deep_sleep`, `net.rtw89_no_sleep`, `net.iwlwifi_uapsd` | ayrı komut [bu sürücülerde] | `--wifi-probe --only ANAHTAR` | yalnız ölçüm | ana oturumda ölçülmez; her değişiklikte Wi-Fi yeniden bağlanır |
 | `net.tcp_slow_start_after_idle` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.tcp_mtu_probing` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.netdev_max_backlog` | hayır | — | — | grup kalibrasyon kapsamı dışında |
@@ -762,7 +764,7 @@ kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayım
 | `npu.power_mode` | default | low → işlem hacmi −1, güç +1; high → işlem hacmi +1, güç −1; turbo → işlem hacmi +1, güç −2 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/accel/amdxdna/aie2_pm.c) |
 | `mce.check_interval` | 300 | 10 → kararlılık +1 | [belge](https://docs.kernel.org/admin-guide/abi-testing.html) |
 
-### Etkisi bilinmeyenler (106)
+### Etkisi bilinmeyenler (107)
 
 Yönünü destekleyen güvenilir bir kaynak bulunamadı ya da yön makineye veya iş yüküne göre değişiyor. Bunlara tahmin yazılmadı:
-`cpu.pstate_status`, `cpu.intel_pstate_status`, `cpu.dynamic_epp`, `cpu.floor_freq`, `cpu.x3d_mode`, `cpu.idle_governor`, `cpu.ccd_park`, `clock.source`, `vm.swappiness`, `vm.zone_reclaim_mode`, `vm.page_lock_unfairness`, `vm.stat_interval`, `vm.percpu_pagelist_high_fraction`, `vm.extfrag_threshold`, `mm.tlb_single_page_flush_ceiling`, `mm.swap_vma_readahead`, `f2fs.fs1.live.iostat_enable`, `f2fs.fs1.live.gc_idle`, `f2fs.fs1.live.gc_min_sleep_time`, `f2fs.fs2.live.iostat_enable`, `f2fs.fs2.live.gc_idle`, `f2fs.fs2.live.gc_min_sleep_time`, `fs.f2fs_cp_interval_s`, `fs.f2fs_wb_interval_ms`, `sched.ext`, `kernel.numa_balancing`, `sched.migration_cost_ns`, `sched.cgroup_mode`, `sched.llc_imb_pct`, `sched.llc_overload_pct`, `sched.llc_epoch_period`, `sched.llc_epoch_affinity_timeout`, `kernel.sched_burst_inherit_type`, `kernel.sched_burst_smoothness`, `kernel.sched_burst_cache_lifetime`, `kernel.sched_burst_penalty_offset`, `kernel.sched_burst_penalty_scale`, `kernel.infinity_smt_divisor`, `sched.feat_delay_dequeue`, `sched.feat_delay_zero`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline`, `sched.feat_wa_bias`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_hrtick`, `sched.feat_next_buddy`, `sched.feat_pick_buddy`, `net.rps_cpus`, `wq.affinity_scope`, `sched.feat_ni_random`, `kernel.sched_rr_timeslice_ms`, `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `kernel.yield_type`, `sched.mc_imbalance_pct`, `sched.mc_min_interval`, `sched.mc_max_interval`, `sched.mc_busy_factor`, `sched.pkg_imbalance_pct`, `sched.pkg_min_interval`, `sched.pkg_max_interval`, `sched.pkg_busy_factor`, `wq.cpumask`, `irq.affinity`, `irq.nvme`, `irq.nvme1`, `irq.nvme2`, `irq.network`, `irq.nvidia`, `net.xps_cpus`, `net.mt76_runtime_pm`, `net.mt76_idle_timeout`, `net.mt76_deep_sleep`, `net.wol`, `blk.nomerges`, `blk.iostats`, `blk.add_random`, `blk.nr_requests`, `blk.max_sectors_kb`, `blk.nvme1.nomerges`, `blk.nvme1.iostats`, `blk.nvme1.nr_requests`, `blk.nvme1.max_sectors_kb`, `blk.nvme2.nomerges`, `blk.nvme2.iostats`, `blk.nvme2.nr_requests`, `blk.nvme2.max_sectors_kb`, `pm.freeze_filesystems`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `pm.disk_events_poll_ms`, `pci.latency_timer`, `snd.acp_pdm_gain`, `nvme.temp_warn_c`, `nvme1.temp_warn_c`, `nvme2.temp_warn_c`, `rf.bluetooth`, `rf.wwan`, `gpu.intel_max_mhz`, `gpu.intel_min_mhz`, `gpu.intel_slpc_profile`.
+`cpu.pstate_status`, `cpu.intel_pstate_status`, `cpu.dynamic_epp`, `cpu.floor_freq`, `cpu.x3d_mode`, `cpu.idle_governor`, `cpu.ccd_park`, `clock.source`, `vm.swappiness`, `vm.zone_reclaim_mode`, `vm.page_lock_unfairness`, `vm.stat_interval`, `vm.percpu_pagelist_high_fraction`, `vm.extfrag_threshold`, `mm.tlb_single_page_flush_ceiling`, `mm.swap_vma_readahead`, `f2fs.fs1.live.iostat_enable`, `f2fs.fs1.live.gc_idle`, `f2fs.fs1.live.gc_min_sleep_time`, `f2fs.fs2.live.iostat_enable`, `f2fs.fs2.live.gc_idle`, `f2fs.fs2.live.gc_min_sleep_time`, `fs.f2fs_cp_interval_s`, `fs.f2fs_wb_interval_ms`, `sched.ext`, `kernel.numa_balancing`, `sched.migration_cost_ns`, `sched.cgroup_mode`, `sched.llc_imb_pct`, `sched.llc_overload_pct`, `sched.llc_epoch_period`, `sched.llc_epoch_affinity_timeout`, `kernel.sched_burst_inherit_type`, `kernel.sched_burst_smoothness`, `kernel.sched_burst_cache_lifetime`, `kernel.sched_burst_penalty_offset`, `kernel.sched_burst_penalty_scale`, `kernel.infinity_smt_divisor`, `sched.feat_delay_dequeue`, `sched.feat_delay_zero`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline`, `sched.feat_wa_bias`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_hrtick`, `sched.feat_next_buddy`, `sched.feat_pick_buddy`, `net.rps_cpus`, `wq.affinity_scope`, `sched.feat_ni_random`, `kernel.sched_rr_timeslice_ms`, `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_paranoid_avg`, `kernel.yield_type`, `sched.mc_imbalance_pct`, `sched.mc_min_interval`, `sched.mc_max_interval`, `sched.mc_busy_factor`, `sched.pkg_imbalance_pct`, `sched.pkg_min_interval`, `sched.pkg_max_interval`, `sched.pkg_busy_factor`, `wq.cpumask`, `irq.affinity`, `irq.nvme`, `irq.nvme1`, `irq.nvme2`, `irq.network`, `irq.nvidia`, `net.xps_cpus`, `net.mt76_runtime_pm`, `net.mt76_idle_timeout`, `net.mt76_deep_sleep`, `net.wol`, `blk.nomerges`, `blk.iostats`, `blk.add_random`, `blk.nr_requests`, `blk.max_sectors_kb`, `blk.nvme1.nomerges`, `blk.nvme1.iostats`, `blk.nvme1.nr_requests`, `blk.nvme1.max_sectors_kb`, `blk.nvme2.nomerges`, `blk.nvme2.iostats`, `blk.nvme2.nr_requests`, `blk.nvme2.max_sectors_kb`, `pm.freeze_filesystems`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `pm.disk_events_poll_ms`, `pci.latency_timer`, `snd.acp_pdm_gain`, `nvme.temp_warn_c`, `nvme1.temp_warn_c`, `nvme2.temp_warn_c`, `rf.bluetooth`, `rf.wwan`, `gpu.intel_max_mhz`, `gpu.intel_min_mhz`, `gpu.intel_slpc_profile`.

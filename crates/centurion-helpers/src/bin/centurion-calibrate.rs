@@ -25,7 +25,8 @@
 //!   sudo centurion-calibrate --verify-race NAME1,NAME2[,NAME3,NAME4] --goal G [--rounds N]
 //!                                               diagnostic idle ABBA race, no Apply receipt
 //!   sudo centurion-calibrate --gpu-coupling [--secs S]   CPU-GPU power coupling while a GPU-bound load runs
-//!   sudo centurion-calibrate --wifi-probe [--secs S]     what Wi-Fi power save adds to the way to the gateway
+//!   sudo centurion-calibrate --wifi-probe [--only KEY] [--secs S]     what Wi-Fi power save, or the adapter's own
+//!                                               sleep switch KEY (calib::WIFI_KEYS), adds to the way to the gateway
 //!   sudo centurion-calibrate --field LOG... [--game NAME] import game sessions' frame-time logs (FLM / MangoHud)
 //!   sudo centurion-calibrate --schedule-boot [--sessions N] [--budget MIN] [--scene NAME] | --cancel-boot
 //!   centurion-calibrate --status                boot calibration status
@@ -479,9 +480,9 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
 /// clock, which would be recorded as the original.
 fn write_rank(key: &str) -> u8 {
     // A switch comes last, so that the restore, which goes backwards, puts it back first.
-    if calib::switch_key(key) { 3 } else if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
-    else if tune::REFINES.iter().any(|(_, k)| k.contains(&key)) || tune::SHADOWS.iter().any(|(_, when, k)| when.is_none() && k.contains(&key)) { 2 }
-    else { 1 }
+    if calib::switch_key(key) { u8::MAX } else if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
+    // One step later for every wider row: a drive's interrupts come after those of all drives, and those after all.
+    else { 1 + (tune::REFINES.iter().filter(|(_, k)| k.contains(&key)).count() + tune::SHADOWS.iter().filter(|(_, when, k)| when.is_none() && k.contains(&key)).count()) as u8 }
 }
 
 /// Puts what `apply` sets outside the journal back to its reference before a run's writes: the
@@ -862,7 +863,7 @@ fn topology_values(key: &str, live: &str, dies: &[tune::Ccx], ecores: bool, unco
             let i = usize::from(key.ends_with('1'));
             if i == cache.index { below(centurion_helpers::autotune::CACHE_DIE_CAP_KHZ) } else if i == freq.index { below(freq.max_khz * 7 / 10) } else { Vec::new() }
         }
-        "wq.cpumask" | "irq.affinity" | "irq.nvidia" => {
+        "wq.cpumask" | "irq.affinity" | "irq.nvidia" | "irq.nvme" | "irq.nvme1" | "irq.nvme2" => {
             let Some(aside) = x3d.map(|(_, f)| format!("ccd{}", f.index)).or_else(|| ecores.then(|| "ecore".into())) else { return Some(Vec::new()) };
             // "mixed" or a set of CPUs of its own is no value a run could go back to as its reference.
             if live == "all" { vec![aside] } else if live == aside { vec!["all".into()] } else { Vec::new() }
@@ -882,6 +883,15 @@ fn file_row_blocked(key: &str, volume: Option<&(String, String)>, files: &[PathB
     if !on("f2fs") { return Some("the storage suite's directory is not on F2FS (--dir PATH)"); }
     let here = |f: &PathBuf| f.parent().and_then(|d| d.file_name()).is_some_and(|n| volume.is_some_and(|(_, dev)| n.to_string_lossy() == *dev));
     (key.starts_with("f2fs.fs") && !files.iter().any(here)).then_some("another F2FS volume than the storage suite's (--dir PATH)")
+}
+
+/// Why a drive interrupt row is not measured: the storage suite must read from the drive it moves. `drives` in the
+/// order of the numbered rows.
+fn nvme_irq_blocked(key: &str, disk: &str, drives: &[String]) -> Option<&'static str> {
+    let Some(at) = drives.iter().position(|d| d == disk) else { return Some("the storage suite's disk is not an NVMe drive (--dir PATH)") };
+    let slot = match key { "irq.nvme1" => 0, "irq.nvme2" => 1, _ => return None };
+    if drives.len() == 1 { return Some("the only drive: irq.nvme is measured instead"); }
+    (at != slot).then_some("another drive than the storage suite's (--dir PATH)")
 }
 
 fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, dir: &str, disk: &Result<String, String>, battery: bool, margin: f64) -> (Vec<Item>, Vec<(String, String)>) {
@@ -910,16 +920,17 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     let (cache_ccd, freq_ccd) = (role("cache"), role("frequency"));
     let hybrid = tune::hybrid().is_some();
     let (volume, rcu_ok) = (bench::volume_of(dir), bench::rcu_wait_supported());
+    let nvme_drives = tune::nvme_slots();
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
             skipped.push((t.key.into(), "sched_ext active: fair-class scheduler knob excluded".into()));
             continue;
         }
         // These hardware-targeted controls are manual: the calibration runner must not
-        // churn one drive's sleep limit, garbage collection, zram limits or IRQ routing.
+        // churn one drive's sleep limit, garbage collection, zram limits or network interrupts.
         // Even --only KEY cannot override this safety policy.
         const MANUAL: &[&str] = &["blk.nvme", "pm.nvme1", "pm.nvme2", "f2fs.fs", "zram.",
-            "cpu.wake_latency_ccd0", "irq.nvme", "irq.network",
+            "cpu.wake_latency_ccd0", "irq.network",
             "net.rps_cpus", "net.xps_cpus"];
         if !calib::file_key(t.key) && (tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix))) {
             skipped.push((t.key.to_owned(), "manual hardware control: excluded from unattended calibration".into()));
@@ -931,6 +942,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             keys.push((t.key.to_owned(), "Devices"));
             continue;
         }
+        if calib::WIFI_KEYS.contains(&t.key) && !tune::missing(t) { skipped.push((t.key.to_owned(), "a probe of its own: --wifi-probe --only KEY".into())); }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
         if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
         if let Some(why) = boost_blocked(t.key, cache_ccd, freq_ccd) { skipped.push((t.key.to_owned(), why.into())); continue; }
@@ -940,13 +952,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             else if t.key == "sched.ext" && tune::missing(t) { Some("no sched_ext scheduler is installed (or the kernel has no sched_ext)") }
             else if t.key == "cpu.smt" && tune::current(t).as_deref() != Some("on") { Some("SMT is not on: it is only ever switched off for a run") }
             else if t.key == "kernel.sched_rt_runtime_us" && tune::kernel_version() < (6, 12) { Some("before kernel 6.12 nothing else protects the machine from a runaway real-time thread") }
-            else if ["irq.affinity", "irq.nvidia"].contains(&t.key) && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
+            else if (["irq.affinity", "irq.nvidia"].contains(&t.key) || calib::NVME_IRQ_KEYS.contains(&t.key)) && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
             else if calib::gpu_key(t.key) && battery { Some("measured on AC only: the benchmark keeps the NVIDIA card awake") }
             else if calib::gpu_key(t.key) && bench::nvidia_asleep() { Some("the NVIDIA card is asleep: the benchmark would wake it") }
             else if calib::gpu_key(t.key) && centurion_helpers::intel_uv_search::gpustress().is_none() { Some("centurion-gpustress is not installed") }
             else if calib::rcu_key(t.key) && !rcu_ok { Some("this kernel refuses the call that waits for a grace period (nohz_full)") }
             else if calib::file_key(t.key) { file_row_blocked(t.key, volume.as_ref(), &tune::files(t), calib::scoped_io_enabled()) }
+            else if let (true, Ok(d)) = (calib::NVME_IRQ_KEYS.contains(&t.key), disk) { nvme_irq_blocked(t.key, d, &nvme_drives) }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
             else if ["vm.swappiness", "vm.page_cluster", "thp.khp_max_ptes_swap"].contains(&t.key) && !swap { Some("no swap") }
             else if calib::collapse_key(t.key) && !bench::khugepaged_on() { Some("huge pages are off: khugepaged does not run") }
@@ -3437,9 +3450,9 @@ fn show(c: &Calibration) {
             }
         }
     }
-    if let Some(w) = &c.wifi {
+    for (what, w) in c.wifi.iter().map(|w| ("Wi-Fi power save", w)).chain(c.wifi_rows.iter().map(|(k, w)| (k.as_str(), w))) {
         let ms = |k: &str, i: usize| w[k][i].as_f64().unwrap_or(f64::NAN);
-        println!("\nWi-Fi power save ({}): gateway answers typical / 9 of 10 within {:.1} / {:.1} ms on, {:.1} / {:.1} ms off",
+        println!("\n{what} ({}): gateway answers typical / 9 of 10 within {:.1} / {:.1} ms with the sleep, {:.1} / {:.1} ms without",
                  w["adapter"].as_str().unwrap_or("?"), ms("on_ms", 0), ms("on_ms", 1), ms("off_ms", 0), ms("off_ms", 1));
     }
     show_model(c);
@@ -3882,7 +3895,8 @@ fn main() {
     }
 
     if flag("--wifi-probe") {
-        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180)) { drop(td); die(&format!("--wifi-probe: {e}")); }
+        let key = opt("--only");
+        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180), key.as_deref().unwrap_or(WIFI_PS)) { drop(td); die(&format!("--wifi-probe: {e}")); }
         drop(td); ensure_recovery_clear();
         return;
     }
@@ -5120,7 +5134,7 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
 
 /// Whether the signature holds no result at all, the side measurements (coupling, Wi-Fi) included.
 fn nothing_measured(c: &Calibration) -> bool {
-    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none()
+    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none() && c.wifi_rows.is_empty()
 }
 
 // ── Wi-Fi power save ────────────────────────────────────────────────────────
@@ -5132,6 +5146,8 @@ struct WifiEffect { lat: f64, on: [f64; 2], off: [f64; 2], sent: usize, lost: us
 
 /// How long an answer is waited for; a lost one counts as this long.
 const PING_WAIT_MS: f64 = 1000.0;
+/// How long a restarted adapter may take to connect again.
+const WIFI_BACK: Duration = Duration::from_secs(45);
 /// Share of lost answers in a state above which the gateway or the radio link is no measure of power save.
 const WIFI_MAX_LOSS: f64 = 0.10;
 /// How far from zero a 95 % interval may reach and still show that power save makes no difference (log-ratio).
@@ -5164,7 +5180,7 @@ fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String
     }
     for i in 0..2 {
         if sent[i] == 0 || lost[i] as f64 > WIFI_MAX_LOSS * sent[i] as f64 {
-            return Err(format!("the gateway left {} of {} pings unanswered with power save {}", lost[i], sent[i], if i == 1 { "on" } else { "off" }));
+            return Err(format!("the gateway left {} of {} pings unanswered {} the sleep", lost[i], sent[i], if i == 1 { "with" } else { "without" }));
         }
     }
     let diffs: Vec<f64> = blocks.chunks_exact(2).zip(level.chunks_exact(2)).filter(|(b, _)| b[0].0 != b[1].0)
@@ -5177,26 +5193,92 @@ fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String
     Ok(WifiEffect { lat, on: ping_levels(&mut on), off: ping_levels(&mut off), sent: sent[0] + sent[1], lost: lost[0] + lost[1] })
 }
 
+const WIFI_PS: &str = "net.wifi_power_save";
+
+/// What makes a changed setting count: nothing more, a new start of the interface (it connects again), or of the driver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WifiRestart { No, Interface, Driver }
+
+/// The two values a probe compares, [sleep off, sleep on], and what makes them count. `adapter` as `bench::wifi_adapter`
+/// names it: driver, and on PCI the model.
+fn wifi_states(key: &str, adapter: &str, live: &str) -> Result<([String; 2], WifiRestart), String> {
+    let (driver, pci) = (adapter.split(' ').next().unwrap_or(""), adapter.contains(' '));
+    let two = |off: &str, on: &str| [off.to_owned(), on.to_owned()];
+    match key {
+        WIFI_PS => Ok((two("0", "1"), WifiRestart::No)),
+        "net.rtw88_no_deep_sleep" if driver.starts_with("rtw_") => Ok((two("1", "0"), WifiRestart::Interface)),
+        // The driver has this sleep on PCI cards only, and settles it once, when it takes the card over.
+        "net.rtw89_no_sleep" if driver.starts_with("rtw89_") && pci => Ok((two("1", "0"), WifiRestart::Driver)),
+        "net.iwlwifi_uapsd" if driver == "iwlwifi" => {
+            // Bit 0: not towards an access point. The other bit is about direct links and stays as it is.
+            let bits: u8 = live.parse().ok().filter(|b| *b <= 3).ok_or("its live value cannot be read")?;
+            Ok((two(&(bits | 1).to_string(), &(bits & !1).to_string()), WifiRestart::Interface))
+        }
+        k if calib::WIFI_KEYS.contains(&k) => Err(format!("{k} does nothing for this adapter ({adapter})")),
+        k => Err(format!("{k} is no Wi-Fi sleep setting (one of {})", calib::WIFI_KEYS.join(", "))),
+    }
+}
+
+/// Starts the interface, or the driver on its card, again. The network manager connects as it does after a wake-up.
+fn wifi_restart(iface: &str, how: WifiRestart, card: &std::path::Path, driver: &std::path::Path) -> Result<(), String> {
+    match how {
+        WifiRestart::No => Ok(()),
+        WifiRestart::Interface => {
+            bench::set_link_up(iface, false)?;
+            std::thread::sleep(Duration::from_millis(500));
+            bench::set_link_up(iface, true)
+        }
+        WifiRestart::Driver => {
+            let id = card.file_name().and_then(|n| n.to_str()).ok_or("no device name")?;
+            let bound = || card.join("driver").exists();
+            if bound() { std::fs::write(driver.join("unbind"), id).map_err(|e| format!("{id}: cannot let go of the driver: {e}"))?; }
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(500));
+                let _ = std::fs::write(driver.join("bind"), id);
+                if bound() { return Ok(()); }
+            }
+            Err(format!("{id}: the driver did not take the card back; Wi-Fi returns with the next start of the computer"))
+        }
+    }
+}
+
 /// `--wifi-probe`: 802.11 power save off and on in 15 s blocks, while the local gateway (and nothing else) is
 /// pinged about twice a second: what a packet after a quiet moment waits for the radio. Autotune takes it in place
 /// of its estimate. The setting goes back whatever happens; the network's name and addresses are not stored.
-fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
-    const KEY: &str = "net.wifi_power_save";
-    let t = tune::find(KEY).ok_or("no Wi-Fi power save setting")?;
+/// With one of `calib::WIFI_KEYS` the same for the adapter's own sleep, which needs a new connection at every change.
+fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> {
+    let t = tune::find(WIFI_PS).ok_or("no Wi-Fi power save setting")?;
+    let row = tune::find(key).ok_or_else(|| format!("{key}: no such setting"))?;
     if tune::wireless_pm_locked() { return Err("the wireless power management switch holds power save off: turn the switch off first".into()); }
     let live = tune::current(t).ok_or("power save cannot be read (is iw installed, and Wi-Fi on?)")?;
     if live != "0" && live != "1" { return Err("the Wi-Fi interfaces differ in power save: set one value first".into()); }
+    if key != WIFI_PS && live != "1" { return Err("Wi-Fi power save is off, and the adapter sleeps only while it is on: turn it on first".into()); }
     let route = || std::fs::read_to_string("/proc/net/route").ok().and_then(|r| bench::wireless_gateway(&r, &bench::is_wireless));
     let (iface, gw) = route().ok_or("no IPv4 gateway behind a Wi-Fi interface: connect to a Wi-Fi network first")?;
     let adapter = bench::wifi_adapter(&iface).ok_or("the Wi-Fi adapter's driver cannot be read")?;
+    let (values, restart) = wifi_states(key, &adapter, &tune::current(row).ok_or_else(|| format!("{key} is not on this machine"))?)?;
+    let card = std::fs::canonicalize(format!("/sys/class/net/{iface}/device")).map_err(|e| format!("{iface}: {e}"))?;
+    let driver = std::fs::canonicalize(card.join("driver")).map_err(|e| format!("{iface}: {e}"))?;
     // Counts every loss and return of the link: a reconnect in between compares two different links.
     let link = || std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier_changes")).ok();
-    let link0 = link();
+    let mut link0 = link();
     let wait = Duration::from_millis(PING_WAIT_MS as u64);
     let mut pinger = bench::Pinger::new(&iface, gw)?;
     if (0..5).filter(|_| pinger.ping(wait).is_some()).count() < 3 { return Err("the gateway does not answer pings: nothing can be measured on this network".into()); }
     let n = ((secs / 15).max(8) / 4 * 4) as usize;
-    eprintln!("wifi: {n} blocks of 15 s, power save off / on alternating on {iface}; only the gateway is pinged. Leave the network idle");
+    eprintln!("wifi: {n} blocks of 15 s, {} off / on alternating on {iface}; only the gateway is pinged. Leave the network idle", if key == WIFI_PS { "power save" } else { "the adapter's sleep" });
+    if restart != WifiRestart::No { eprintln!("wifi: the connection drops for some seconds at every change, {} times in all", n / 2 + 2); }
+    let connected = || -> Option<bench::Pinger> {
+        let t0 = Instant::now();
+        while t0.elapsed() < WIFI_BACK && !STOP.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(500));
+            if route() != Some((iface.clone(), gw)) { continue; }
+            if let Some(p) = bench::Pinger::new(&iface, gw).ok().and_then(|mut p| p.ping(wait).map(|_| p)) { return Some(p); }
+        }
+        None
+    };
+    // The value the adapter runs with; what it started with is not known.
+    let mut running: Option<&str> = None;
     let mut rng = Rng::new(now());
     let mut j = Journal::default();
     let mut blocks = Vec::with_capacity(n);
@@ -5204,8 +5286,17 @@ fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     for b in 0..n {
         if STOP.load(Ordering::SeqCst) { failed = Some("interrupted: nothing stored".to_owned()); break; }
         let (on, t0) = (wifi_block_on(b), Instant::now());
-        let v = if on { "1" } else { "0" };
-        if let Err(e) = j.set(KEY, v) { failed = Some(format!("{KEY}: {e}")); break; }
+        let v = values[usize::from(on)].as_str();
+        if let Err(e) = j.set(key, v) { failed = Some(format!("{key}: {e}")); break; }
+        let mut t0 = t0;
+        if restart != WifiRestart::No && running != Some(v) {
+            running = Some(v);
+            if let Err(e) = wifi_restart(&iface, restart, &card, &driver) { failed = Some(e); break; }
+            let Some(p) = connected() else { failed = Some(format!("Wi-Fi did not connect again within {} s: nothing stored", WIFI_BACK.as_secs())); break };
+            pinger = p;
+            link0 = link();
+            t0 = Instant::now();
+        }
         std::thread::sleep(Duration::from_secs(2));
         let mut pings = Vec::new();
         while t0.elapsed() < Duration::from_secs(15) && !STOP.load(Ordering::SeqCst) {
@@ -5213,21 +5304,31 @@ fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
             // Uneven gaps: an even one could always meet the same point between two beacons.
             std::thread::sleep(Duration::from_millis(400 + (rng.unit() * 200.0) as u64));
         }
-        if tune::current(t).as_deref() != Some(v) { failed = Some("another program changed power save during the probe: nothing stored".into()); break; }
+        if tune::current(row).as_deref() != Some(v) || (key != WIFI_PS && tune::current(t).as_deref() != Some("1")) {
+            failed = Some("another program changed power save during the probe: nothing stored".into()); break;
+        }
         if link() != link0 || route().as_ref() != Some(&(iface.clone(), gw)) { failed = Some("the Wi-Fi connection changed during the probe: nothing stored".into()); break; }
         blocks.push((on, pings));
         eprint!("\r  block {}/{n}", b + 1);
     }
     eprintln!();
     let errs = j.restore();
+    // The adapter still runs with the last value tried.
+    let back = if running.is_some() { wifi_restart(&iface, restart, &card, &driver) } else { Ok(()) };
     if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
+    back?;
     if let Some(e) = failed { return Err(e); }
     if STOP.load(Ordering::SeqCst) { return Err("interrupted: nothing stored".into()); }
     let e = wifi_effect(&blocks).map_err(|e| format!("{e}: nothing stored"))?;
-    println!("gateway answers, typical / 9 of 10 within: power save on {:.1} / {:.1} ms, off {:.1} / {:.1} ms ({} pings, {} lost)", e.on[0], e.on[1], e.off[0], e.off[1], e.sent, e.lost);
-    println!("{}", if e.lat > 0.0 { "power save makes the first packet after a quiet moment wait; autotune weighs that against the radio's power (an estimate)" }
-             else if e.lat < 0.0 { "answers were faster with power save on" } else { "no difference this probe can tell" });
-    cal.wifi = Some(json!({"adapter": adapter, "lat": round3(e.lat), "on_ms": e.on.map(round3), "off_ms": e.off.map(round3), "sent": e.sent, "lost": e.lost, "t": now()}));
+    println!("gateway answers, typical / 9 of 10 within: with the sleep {:.1} / {:.1} ms, without {:.1} / {:.1} ms ({} pings, {} lost)", e.on[0], e.on[1], e.off[0], e.off[1], e.sent, e.lost);
+    println!("{}", if e.lat > 0.0 { "the sleep makes the first packet after a quiet moment wait; autotune weighs that against the radio's power (an estimate)" }
+             else if e.lat < 0.0 { "answers were faster with the sleep on" } else { "no difference this probe can tell" });
+    let mut found = json!({"adapter": adapter, "lat": round3(e.lat), "on_ms": e.on.map(round3), "off_ms": e.off.map(round3), "sent": e.sent, "lost": e.lost, "t": now()});
+    if key == WIFI_PS { cal.wifi = Some(found); } else {
+        found["awake"] = json!(values[0]);
+        found["asleep"] = json!(values[1]);
+        cal.wifi_rows.insert(key.to_owned(), found);
+    }
     save(cal)
 }
 
@@ -5305,7 +5406,7 @@ mod tests {
     /// on the way gets a second pass.
     #[test]
     fn a_switch_is_put_back_before_what_it_reset() {
-        for k in calib::SWITCH_KEYS { assert_eq!(write_rank(k), 3, "{k}"); assert!(calib::why_excluded(k).is_none(), "{k}"); }
+        for k in calib::SWITCH_KEYS { assert_eq!(write_rank(k), u8::MAX, "{k}"); assert!(calib::why_excluded(k).is_none(), "{k}"); }
         assert!(!resets_others("sched.ext") && resets_others("cpu.smt") && !resets_others("cpu.boost"));
         let hit = |p: &str, irqs| reset_by_switch(std::path::Path::new(p), irqs);
         assert!(hit("/sys/devices/system/cpu/cpufreq/policy3/scaling_governor", false) && hit("/sys/kernel/debug/sched/domains/cpu0/domain1/imbalance_pct", false));
@@ -5971,6 +6072,30 @@ mod tests {
     }
 
     #[test]
+    fn an_adapters_sleep_is_probed_only_where_its_driver_has_it() {
+        let states = |k: &str, a: &str, live: &str| wifi_states(k, a, live).map(|(v, r)| (v.join(" "), r));
+        assert_eq!(states(WIFI_PS, "mt7925e 14c3:7925", "1"), Ok(("0 1".into(), WifiRestart::No)));
+        assert_eq!(states("net.rtw88_no_deep_sleep", "rtw_8822bu", "0"), Ok(("1 0".into(), WifiRestart::Interface)));
+        assert_eq!(states("net.rtw89_no_sleep", "rtw89_8852be 10ec:b852", "0"), Ok(("1 0".into(), WifiRestart::Driver)));
+        assert!(states("net.rtw89_no_sleep", "rtw89_8852bu", "0").is_err(), "no such sleep on USB");
+        // The bit for direct links stays.
+        for (live, want) in [("3", "3 2"), ("2", "3 2"), ("1", "1 0"), ("0", "1 0")] { assert_eq!(states("net.iwlwifi_uapsd", "iwlwifi 8086:2725", live), Ok((want.into(), WifiRestart::Interface))); }
+        for k in calib::WIFI_KEYS { assert!(states(k, "mt7925e 14c3:7925", "0").is_err_and(|e| e.contains("does nothing")), "{k}"); }
+        assert!(states("vm.swappiness", "iwlwifi 8086:2725", "0").is_err());
+    }
+
+    #[test]
+    fn drive_interrupts_are_measured_on_the_drive_that_is_read() {
+        let two = ["nvme1n1".to_owned(), "nvme0n1".to_owned()];
+        let ok = |disk: &str, drives: &[String]| calib::NVME_IRQ_KEYS.map(|k| nvme_irq_blocked(k, disk, drives).is_none());
+        assert_eq!(ok("nvme1n1", &two), [true, true, false]);
+        assert_eq!(ok("nvme0n1", &two), [true, false, true]);
+        assert_eq!(ok("nvme0n1", &two[1..]), [true, false, false], "one drive: the same as all drives");
+        assert_eq!(ok("sda", &two), [false; 3]);
+        assert!(write_rank("irq.affinity") < write_rank("irq.nvme") && write_rank("irq.nvme") < write_rank("irq.nvme2"));
+    }
+
+    #[test]
     fn a_signature_with_only_a_side_measurement_is_not_empty() {
         let mut c = Calibration::default();
         assert!(nothing_measured(&c));
@@ -6040,7 +6165,7 @@ mod tests {
         assert_eq!(v("cpu.max_freq_ccd0", "5450000", &x3d), ["4400000"], "the cap of the Desktop rule");
         assert_eq!(v("cpu.max_freq_ccd1", "5450000", &x3d), ["3815000"]);
         assert!(v("cpu.max_freq_ccd1", "2500000", &x3d).is_empty() && v("cpu.max_freq_ccd1", "mixed", &x3d).is_empty());
-        for k in ["wq.cpumask", "irq.affinity", "irq.nvidia"] {
+        for k in ["wq.cpumask", "irq.affinity", "irq.nvidia", "irq.nvme", "irq.nvme2"] {
             assert_eq!(v(k, "all", &x3d), ["ccd1"]);
             assert_eq!(v(k, "ccd1", &x3d), ["all"]);
             assert!(v(k, "mixed", &x3d).is_empty() && v(k, "all", &equal).is_empty());
