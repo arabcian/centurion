@@ -142,7 +142,9 @@ impl Phase {
 }
 
 /// Keys measured by the storage suite (IO phase only).
-pub fn io_key(key: &str) -> bool { key == "vm.dirty" || key.starts_with("blk.") }
+pub fn io_key(key: &str) -> bool {
+    key.starts_with("blk.") || matches!(key, "vm.dirty" | "disk.bdi_strict_limit" | "disk.bdi_max_ratio" | "nvme.sgl_threshold" | "wq.writeback_nice" | "wq.writeback_strict")
+}
 
 /// Device power-state rows the DEV phase measures (battery only, whole-machine idle power). Left out
 /// on purpose: PCIe ASPM policy and per-link ASPM (they reach the NVIDIA dGPU's links - a D3cold
@@ -512,10 +514,9 @@ pub fn group_of(key: &str, table: &str) -> &'static str {
 pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.pstate_status", "driver switch"), ("cpu.intel_pstate_status", "driver switch"), ("cpu.smt", "takes CPUs offline"),
     ("cpu.ccd_park", "takes CPUs offline"), ("cpu.rapl_pl1", "firmware power limit"), ("cpu.rapl_pl2", "firmware power limit"),
-    ("cpu.tcc_offset", "thermal limit"), ("cpu.uncore_max_khz", "Intel uncore limit"), ("cpu.uncore_min_khz", "Intel uncore limit"),
+    ("cpu.tcc_offset", "thermal limit"), 
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
     ("cpu.epp_ccd0", "CCD role (structural)"), ("cpu.epp_ccd1", "CCD role (structural)"),
-    ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
     ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
@@ -525,15 +526,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
-    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
+    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"),
     ("kernel.cfs_bandwidth_slice_us", "only with CPU quotas"), ("kernel.sched_util_clamp_min_rt_default", "RT tasks only"),
-    ("wq.cpumask", "topology (structural)"), ("irq.affinity", "topology (structural)"),
     ("vm.dirty_writeback_centisecs", "periodic flush every 5-15 s: longer than a run, unmeasurable"),
     ("vm.dirty_expire_centisecs", "30-60 s data age: longer than a run, unmeasurable"),
-    // Frequency ceilings/floors are roles the goal sets (cap the idle die, quiet desktop), not doses
-    // to search: three levels per die cost a third of the CPU plan and told nothing a rule does not know.
-    ("cpu.max_freq_ccd0", "frequency cap: a role set by the goal, not a dose"), ("cpu.max_freq_ccd1", "frequency cap: a role set by the goal, not a dose"),
-    ("cpu.max_perf_pct", "frequency cap: a role set by the goal, not a dose"), ("cpu.min_perf_pct", "frequency floor, power only"),
     // Flipping it rewrites every policy's EPP behind the journal's back (the kernel owns EPP while it is
     // on and leaves its own default when it goes off): the run measured an EPP change, and every later
     // run of the session started from another EPP than the reference.
@@ -551,13 +547,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
     // spinners, so the probes got the lower-ranked cores and "on" measured worse than it is.
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
-    // Feature bits with no effect a run-length benchmark can resolve: deadline-class only, a bookkeeping check,
-    // accounting accuracy, a filter for nearly idle tasks, or an undocumented companion switch. Manual only.
+    // Feature bits with no effect a run-length benchmark can resolve: deadline-class only, a bookkeeping check.
     // Scheduler/memory knobs added from a full /sys dump: the rest are measured with the generic doses.
     ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("kernel.sched_rt_runtime_us", "halving it throttles real-time audio and input threads"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
     ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"), ("sched.feat_paranoid_avg", "bookkeeping check, not a policy"),
-    ("sched.feat_attach_age_load", "load-tracking accuracy, not a lever"), ("sched.feat_nontask_capacity", "capacity accounting, not a lever"),
-    ("sched.feat_lb_min", "filter for nearly idle tasks: below what a run resolves"), ("sched.feat_ni_rate", "undocumented companion of NI_RANDOM"),
     ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
     ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
     // "write through" tells the kernel to stop flushing: on a drive with a volatile cache that risks data at a power cut.
@@ -569,7 +562,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("btrfs.discard_iops_limit", "background TRIM pacing: the storage suite never waits for it"),
     ("btrfs.discard_kbps_limit", "background TRIM pacing: the storage suite never waits for it"),
     ("btrfs.discard_max_size", "background TRIM pacing: the storage suite never waits for it"),
-    ("kernel.yield_type", "Project C kernels only: manual"),
     ("fs.inotify.max_queued_events", "new inotify instances only"), ("fs.aio_max_nr", "system-wide AIO limit"),
     ("fs.inotify.max_user_instances", "a limit, not a cost"), ("fs.inotify.max_user_watches", "a limit, not a cost"),
     ("thp.khp_max_ptes_shared", "khugepaged: minutes"), ("mm.ksm_advisor", "no effect without mergeable memory"),
@@ -625,7 +617,7 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // deny/force are the kernel's emergency/testing switches, not settings.
         "thp.shmem_enabled" => Some(["always", "within_size", "advise", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         // Wasted memory is nothing this measurement sees, so "always" is left out.
-        "thp.mthp_shmem_64k" => Some(["within_size", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        k if k == "thp.mthp_shmem_64k" || k.starts_with("thp.shmem_") => Some(["within_size", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         // Four doses across the range (64 only where the driver takes numbers); "default" and "dynamic" are no doses.
         "cpu.epp" | crate::autotune::EPP_DIES_KEY => Some(["performance", "64", "balance_performance", "balance_power", "power"].iter()
             .filter(|x| **x != live).take(4).map(|x| x.to_string()).collect()),
@@ -655,6 +647,16 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // up/tasks are test modes with wrong weight distribution, not candidates.
         "sched.cgroup_mode" => Some(["smp", "concur", "max"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         "cpu.wake_latency_us" => v(&[0, 20, 200]),
+        "cpu.wake_latency_ccd1" => v(&[20, 200]),
+        // One step up from the hardware's floor: half of it is below what the hardware takes.
+        "cpu.min_perf_pct" => v(&[(r * 2).clamp(1, 60)]),
+        // The cap that takes the least efficient turbo steps away.
+        "cpu.max_perf_pct" => v(&[70]),
+        "cpu.epp_pcore" | "cpu.epp_ecore" => Some(["performance", "balance_performance", "balance_power"].iter()
+            .filter(|x| **x != live).take(2).map(|x| x.to_string()).collect()),
+        "kernel.yield_type" => v(&[0, 1, 2].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
+        // Its estimate names 10, more than autotune's trust region around the stock 1 allows.
+        "cpu.ondemand_down_factor" => v(&[5]),
         // 0 = the kernel sizes the per-CPU free lists itself (between a low-watermark share and 1/8 of
         // the zone); a fraction pins them: 8 is the largest the kernel accepts, 1..7 are refused.
         "vm.percpu_pagelist_high_fraction" => v(&[8, 32, 128]),
@@ -673,6 +675,9 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "pm.ahci_runtime_timeout" => v(&[5000, 15_000, 60_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         // min_power occasionally errors on older drives: never tried unattended.
         "pm.sata_alpm" => Some(["max_performance", "med_power_with_dipm"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // The rows with an estimate: the values it speaks about.
+        k if crate::effects::MEASURED.contains(&k) => crate::effects::of(k)
+            .map(|e| e.moves.iter().map(|m| m.to).filter(|x| *x != live).take(2).map(str::to_owned).collect()),
         _ => None,
     }
 }
@@ -698,15 +703,15 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
     if dev_key(key) { return vec![(Phase::Dev, b(false, key == "pm.nvme_latency_us", true, false))]; }
     match key {
         // THP modes change TLB reach (idle and loaded) and fault/compaction cost (loaded, fragmented).
-        k if k == "thp" || k == "thp.shmem_enabled" || k.starts_with("thp.mthp_") =>
+        k if k == "thp" || k.starts_with("thp.shmem_") || k.starts_with("thp.mthp_") =>
             vec![(Phase::Idle, b(true, false, false, false)), (Phase::Load, b(true, false, false, false))],
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
         // The floor only holds while a core has little to do: under load the governor is far above it.
-        "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
+        "cpu.min_freq" | "cpu.min_perf_pct" => vec![(Phase::Idle, b(false, false, true, true))],
         // Which die new threads go to first. Under load the ballast's spinners take that die, so the probes
         // would measure the other one (as with sched.itmt).
-        // One die's boost: the spinners fill both dies and hide which of them the probes got.
-        "cpu.x3d_mode" | "cpu.boost_ccd0" | "cpu.boost_ccd1" => vec![(Phase::Idle, b(false, false, true, true))],
+        // One die's boost, clock cap or sleep limit: the spinners fill both dies and hide which of them the probes got.
+        "cpu.x3d_mode" | "cpu.boost_ccd0" | "cpu.boost_ccd1" | "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" | "cpu.wake_latency_ccd1" => vec![(Phase::Idle, b(false, false, true, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -2740,9 +2745,10 @@ mod tests {
                 measured += 1;
             }
         }
-        // 12 bits were measured before; PICK_BUDDY, DELAY_ZERO, WA_IDLE, WA_WEIGHT, WA_BIAS, UTIL_EST, NI_RANDOM joined them.
-        assert_eq!(measured, 12 + 7);
-        for k in ["sched.feat_hrtick_dl", "sched.feat_paranoid_avg", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate"] {
+        // 12 bits were measured before; PICK_BUDDY, DELAY_ZERO, WA_IDLE, WA_WEIGHT, WA_BIAS, UTIL_EST, NI_RANDOM joined them,
+        // then ATTACH_AGE_LOAD, NONTASK_CAPACITY, LB_MIN, NI_RATE.
+        assert_eq!(measured, 12 + 7 + 4);
+        for k in ["sched.feat_hrtick_dl", "sched.feat_paranoid_avg"] {
             assert!(excluded(k), "{k}");
         }
     }
@@ -2854,9 +2860,7 @@ mod tests {
         assert!(generic_values(&Kind::Int { min: 0, max: 50 }, "0", &[]).is_empty());
         assert_eq!(generic_values(&Kind::Bool, "1", &[]), vec!["0"]);
         assert_eq!(generic_values(&Kind::Choice, "b", &["a".into(), "b".into(), "c".into()]), vec!["a", "c"]);
-        // Frequency caps are roles, not doses: no ladder, and never in the plan.
-        assert!(override_values("cpu.max_freq_ccd0", "5200000", 0).is_none());
-        assert!(excluded("cpu.max_freq_ccd0") && excluded("cpu.max_freq_ccd1") && excluded("cpu.dynamic_epp") && !excluded("cpu.boost"));
+        assert!(excluded("cpu.dynamic_epp") && !excluded("cpu.boost"));
         assert_eq!(override_values("vm.percpu_pagelist_high_fraction", "0", 0).unwrap(), vec!["8", "32", "128"]);
         assert_eq!(override_values("blk.max_sectors_kb", "1280", 0).unwrap(), vec!["320", "640"]);
         assert_eq!(phases_for("kernel.nmi_watchdog", "Scheduler"), vec![(Phase::Idle, Benches { idle: true, cpu: true, ..Default::default() })]);
@@ -3782,6 +3786,33 @@ mod tests {
         let ph = phases_for("cpu.min_freq", "CPU");
         assert_eq!(ph.len(), 1);
         assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "idle power, frame time and game-loop power");
+    }
+
+    /// Rows the existing benchmarks see: at most two values each, none of them the live one, in a phase that fits.
+    #[test]
+    fn newly_measured_rows_have_few_values_and_a_phase() {
+        let vals = |k: &str, live: &str| override_values(k, live, 32 << 20).unwrap_or_else(|| {
+            let t = crate::tune::find(k).unwrap();
+            generic_values(&t.kind, live, &[])
+        });
+        let more = ["cpu.wake_latency_ccd1", "cpu.min_perf_pct", "cpu.max_perf_pct", "cpu.epp_pcore", "cpu.epp_ecore", "kernel.yield_type",
+                    "kernel.sched_schedstats", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate"];
+        for k in crate::effects::MEASURED.iter().chain(&more) {
+            let t = crate::tune::find(k).unwrap();
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert_eq!(crate::tune::home(k), "", "{k}: autotune drops the rows of the System tools pages");
+            let live = crate::effects::of(k).and_then(|e| e.stock).unwrap_or("1");
+            let v = vals(k, live);
+            assert!(!v.is_empty() && v.len() <= 2 && !v.iter().any(|x| x == live), "{k}: {v:?}");
+            assert!(!phases_for(k, t.group).is_empty(), "{k}");
+            assert_eq!(phases_for(k, t.group)[0].0 == Phase::Io, io_key(k), "{k}");
+        }
+        assert_eq!(vals("thp.shmem_16k", "never"), ["within_size"], "always wastes memory this measurement does not see");
+        for k in ["cpu.max_freq_ccd0", "cpu.max_freq_ccd1", "cpu.wake_latency_ccd1", "cpu.min_perf_pct"] {
+            let ph = phases_for(k, "CPU");
+            assert!(ph.len() == 1 && ph[0].0 == Phase::Idle, "{k}");
+        }
+        for k in ["wq.cpumask", "irq.affinity", "cpu.uncore_max_khz", "cpu.uncore_min_khz"] { assert_eq!(why_excluded(k), None, "{k}"); }
     }
 
     /// Under load the ballast's spinners take the preferred die, so the probes would measure the other one.
