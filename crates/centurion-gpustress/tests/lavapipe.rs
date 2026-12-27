@@ -27,7 +27,7 @@ fn cpu_device() -> Option<Device> {
     let pci = list.iter().find(|d| d["type"] == "cpu").map(|d| d["pci"].as_str().unwrap().to_string());
     // CI installs lavapipe and sets this: there, a skipped test would be a silent pass.
     assert!(pci.is_some() || std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_none(), "no CPU Vulkan device");
-    if pci.is_none() { eprintln!("skipped: no CPU Vulkan device (install Mesa lavapipe)"); }
+    if pci.is_none() { eprintln!("skipped: no CPU Vulkan device (install Mesa lavapipe): {}", String::from_utf8_lossy(&out.stderr).trim()); }
     pci.map(|pci| Device(pci, guard))
 }
 

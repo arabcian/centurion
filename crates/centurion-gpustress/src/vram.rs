@@ -669,11 +669,8 @@ mod tests {
 
     #[test]
     fn invert_shader_checks_previous_write_and_repairs_only_after_reporting() {
-        let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
-        let Ok((_entry, instance)) = device::open() else { assert!(!require); return; };
-        let gpus=device::list(&instance).unwrap();
-        let Some(gpu)=gpus.iter().find(|g|g.kind=="cpu") else { assert!(!require); return; };
-        let ctx=Ctx::new(&instance,gpu).unwrap();
+        let Some((_entry, instance, gpu)) = device::test_cpu_device() else { return; };
+        let ctx=Ctx::new(&instance, &gpu).unwrap();
         const WORDS:u32=4096;
         let chunks: Vec<_>=(0..2).map(|_|ctx.buffer(WORDS as u64*4,vk::BufferUsageFlags::STORAGE_BUFFER,Mem::Host).unwrap()).collect();
         let rig=Rig::new(ctx,chunks,WORDS).unwrap();
@@ -868,10 +865,8 @@ mod tests {
         for pattern in [0, 4] {
             assert_ne!(value(pattern, 5, 1, 0), value(pattern, 5 + (1 << 32), 1, 0), "pattern {pattern}: words 2^32 apart must differ");
         }
-        let Ok((_entry, instance)) = device::open() else { eprintln!("skipped: no Vulkan"); return; };
-        let gpus = device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { eprintln!("skipped: no CPU Vulkan device"); return; };
-        let ctx = Ctx::new(&instance, gpu).unwrap();
+        let Some((_entry, instance, gpu)) = device::test_cpu_device() else { return; };
+        let ctx = Ctx::new(&instance, &gpu).unwrap();
         const WORDS: u32 = 1 << 16;
         // Not a power of two, and 2 x STRIDE is 200 words short of 2^32: chunk 2 straddles the 2^32 boundary and
         // chunk 3 lies above it, so the carry and a nonzero base_hi are both exercised.
@@ -923,10 +918,8 @@ mod tests {
     /// region. In the fault-inject build pass 3 has one wrong word, and no other pass may show it.
     #[test]
     fn one_submission_spans_many_passes() {
-        let Ok((_entry, instance)) = device::open() else { eprintln!("skipped: no Vulkan"); return; };
-        let gpus = device::list(&instance).unwrap();
-        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { eprintln!("skipped: no CPU Vulkan device"); return; };
-        let ctx = Ctx::new(&instance, gpu).unwrap();
+        let Some((_entry, instance, gpu)) = device::test_cpu_device() else { return; };
+        let ctx = Ctx::new(&instance, &gpu).unwrap();
         const WORDS: u32 = 1 << 16;
         let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
         let chunks: Vec<Buf> = (0..3).map(|_| ctx.buffer(WORDS as u64 * 4, usage, Mem::Host).unwrap()).collect();
