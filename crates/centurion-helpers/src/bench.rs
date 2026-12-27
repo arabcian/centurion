@@ -437,11 +437,8 @@ fn tmpfile(dir: &str, direct: bool) -> std::io::Result<std::fs::File> {
 
 fn dev_split(dev: u64) -> (u64, u64) { (((dev >> 8) & 0xfff) | ((dev >> 32) & !0xfff), (dev & 0xff) | ((dev >> 12) & !0xff)) }
 
-/// Whole disk (nvme0n1, sda, ...) holding `dir`'s file system: the mount from mountinfo
-/// (btrfs and overlay report an anonymous st_dev), through device-mapper / md slaves (LUKS,
-/// LVM, RAID: the first member) and partitions. Err for tmpfs, network and other file systems
-/// without a local disk: the storage benchmark would measure RAM or the network there.
-pub fn disk_of(dir: &str) -> Result<String, String> {
+/// The mount `dir` is on: device number ("259:2"), file system type and source.
+fn mount_of(dir: &str) -> Result<(String, String, String), String> {
     let path = std::fs::canonicalize(dir).map_err(|e| format!("{dir}: {e}"))?;
     let mi = std::fs::read_to_string("/proc/self/mountinfo").map_err(|e| format!("mountinfo: {e}"))?;
     let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
@@ -456,7 +453,22 @@ pub fn disk_of(dir: &str) -> Result<String, String> {
         // Later lines win on the same mount point (stacked mounts).
         if best.as_ref().map_or(true, |b| mp.len() >= b.0) { best = Some((mp.len(), f[2].to_owned(), g[0].to_owned(), unesc(g[1]))); }
     }
-    let (_, majmin, fstype, source) = best.ok_or_else(|| format!("{dir}: no mount found"))?;
+    best.map(|(_, majmin, fstype, source)| (majmin, fstype, source)).ok_or_else(|| format!("{dir}: no mount found"))
+}
+
+/// The file system type and the volume (nvme0n1p2, dm-0) that hold `dir`, as /sys/fs names them.
+pub fn volume_of(dir: &str) -> Option<(String, String)> {
+    let (majmin, fstype, _) = mount_of(dir).ok()?;
+    let node = std::fs::canonicalize(format!("/sys/dev/block/{majmin}")).ok()?;
+    Some((fstype, node.file_name()?.to_string_lossy().into_owned()))
+}
+
+/// Whole disk (nvme0n1, sda, ...) holding `dir`'s file system: the mount from mountinfo
+/// (btrfs and overlay report an anonymous st_dev), through device-mapper / md slaves (LUKS,
+/// LVM, RAID: the first member) and partitions. Err for tmpfs, network and other file systems
+/// without a local disk: the storage benchmark would measure RAM or the network there.
+pub fn disk_of(dir: &str) -> Result<String, String> {
+    let (majmin, fstype, source) = mount_of(dir)?;
     if ["tmpfs", "ramfs", "devtmpfs", "overlay", "nfs", "nfs4", "cifs", "smb3", "9p", "virtiofs", "zfs", "squashfs", "fuse"].contains(&fstype.as_str()) {
         return Err(format!("{dir} is on {fstype}, not on a local disk"));
     }
@@ -799,6 +811,145 @@ pub fn io(dir: &str, size: usize, s: &mut Sample) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ── grace periods ──────────────────────────────────────────────────────────
+
+/// membarrier(2) commands (linux/membarrier.h).
+const MEMBARRIER_QUERY: libc::c_int = 0;
+const MEMBARRIER_GLOBAL: libc::c_int = 1;
+fn membarrier(cmd: libc::c_int) -> libc::c_long { unsafe { libc::syscall(libc::SYS_membarrier, cmd, 0, 0) } }
+
+/// Whether `rcu_wait_ms` can work: a kernel with nohz_full CPUs does not offer the call.
+pub fn rcu_wait_supported() -> bool {
+    let offered = membarrier(MEMBARRIER_QUERY);
+    offered > 0 && offered & libc::c_long::from(MEMBARRIER_GLOBAL) != 0
+}
+
+/// Mean wait (ms) for an RCU grace period: the global membarrier is `synchronize_rcu()` and nothing else, the same
+/// wait that loading a module or changing a network namespace or a cgroup sits through. One thread computes
+/// alongside, because on an empty machine the first check finds every CPU idle and the later ones never happen.
+/// Every wait starts at another point of the tick: started back to back they lock to it and only ever last a whole
+/// number of ticks, now one more and now one less.
+pub fn rcu_wait_ms(dur: Duration) -> Option<f64> {
+    if !rcu_wait_supported() { return None; }
+    let stop = Arc::new(AtomicBool::new(false));
+    let s2 = stop.clone();
+    let busy = std::thread::spawn(move || { let mut x = 1; while !s2.load(Ordering::Relaxed) { x = std::hint::black_box(spin(20_000, x)); } });
+    std::thread::sleep(Duration::from_millis(20));
+    let r = mean_wait(dur, || membarrier(MEMBARRIER_GLOBAL) == 0);
+    stop.store(true, Ordering::Relaxed);
+    let _ = busy.join();
+    r
+}
+
+/// Mean of the waits that fit in `dur`: 8 to 64 of them, 0 to 4 ms apart. None when one fails.
+fn mean_wait(dur: Duration, mut wait: impl FnMut() -> bool) -> Option<f64> {
+    let (t0, mut x, mut n, mut sum) = (Instant::now(), 0x5EED_0601u64, 0u32, 0.0);
+    while n < 8 || (n < 64 && t0.elapsed() < dur) {
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        std::thread::sleep(Duration::from_micros(x % 4000));
+        let a = Instant::now();
+        if !wait() { return None; }
+        sum += a.elapsed().as_secs_f64() * 1000.0;
+        n += 1;
+    }
+    Some(sum / f64::from(n))
+}
+
+// ── small files ────────────────────────────────────────────────────────────
+
+const TREE_DIRS: usize = 64;
+const TREE_FILES: usize = 128;
+const TREE_PREFIX: &str = ".centurion-files-";
+
+/// The session's file tree on the measured disk: 8192 empty files in 64 directories, for the cold listing. Made
+/// once, because making it writes far more than listing it does. It has names, so unlike the other benchmark
+/// files it must be removed: when the session ends, or by the next one after a crash.
+struct FileTree(std::path::PathBuf);
+impl Drop for FileTree { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+static TREE: std::sync::Mutex<Option<FileTree>> = std::sync::Mutex::new(None);
+
+impl FileTree {
+    fn new(dir: &str) -> std::io::Result<FileTree> {
+        use std::os::unix::ffi::OsStringExt;
+        remove_stale_trees(dir);
+        // A fresh private directory: `dir` may be writable by everyone.
+        let mut name = format!("{dir}/{TREE_PREFIX}{}-XXXXXX\0", std::process::id()).into_bytes();
+        if unsafe { libc::mkdtemp(name.as_mut_ptr().cast()) }.is_null() { return Err(std::io::Error::last_os_error()); }
+        name.pop();
+        let tree = FileTree(std::ffi::OsString::from_vec(name).into());
+        for d in 0..TREE_DIRS {
+            let sub = tree.0.join(format!("dir-{d:02}"));
+            std::fs::create_dir(&sub)?;
+            for f in 0..TREE_FILES { std::fs::File::create(sub.join(format!("file-{f:03}")))?; }
+        }
+        Ok(tree)
+    }
+    /// Reads every name and every file's record; the number of files.
+    fn list(&self) -> std::io::Result<usize> {
+        let mut n = 0;
+        for d in 0..TREE_DIRS {
+            for e in std::fs::read_dir(self.0.join(format!("dir-{d:02}")))? { std::hint::black_box(e?.metadata()?); n += 1; }
+        }
+        Ok(n)
+    }
+    /// Milliseconds until 256 new files are on the disk: 192 of 4 KiB, 48 of 32 KiB, 16 of 128 KiB (the sizes on both
+    /// sides of ext4's small-file limit), one in eight fsynced as a program saving its state does, the rest committed
+    /// together as an unpacked archive is. The median of three rounds, 13 MiB in all.
+    fn write_small(&self) -> std::io::Result<f64> {
+        let mut x = 0x5EED_0701u64;
+        let buf: Vec<u8> = (0..128 * 1024).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
+        let root = std::fs::File::open(&self.0)?;
+        let commit = || if unsafe { libc::syncfs(root.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+        commit()?;  // what the storage suite left behind
+        let mut ms = Vec::new();
+        for r in 0..3 {
+            let sub = self.0.join(format!("new-{r}"));
+            let t = Instant::now();
+            std::fs::create_dir(&sub)?;
+            for i in 0..256 {
+                let len = if i % 16 == 0 { 128 } else if i % 4 == 0 { 32 } else { 4 } * 1024;
+                let mut f = std::fs::File::create(sub.join(format!("file-{i:03}")))?;
+                f.write_all(&buf[..len])?;
+                if i % 8 == 7 { f.sync_all()?; }
+            }
+            commit()?;
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        for r in 0..3 { std::fs::remove_dir_all(self.0.join(format!("new-{r}")))?; }
+        Ok(crate::calib::median(&mut ms).unwrap_or(f64::NAN))
+    }
+}
+
+/// Trees of calibrations that no longer run. Only our own directories: `dir` may be writable by everyone.
+fn remove_stale_trees(dir: &str) {
+    use std::os::unix::fs::MetadataExt;
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix(TREE_PREFIX)?.split('-').next()?.parse::<u32>().ok()) else { continue };
+        let ours = e.path().symlink_metadata().is_ok_and(|m| m.is_dir() && m.uid() == unsafe { libc::geteuid() });
+        if ours && !std::path::Path::new(&format!("/proc/{pid}")).exists() { let _ = std::fs::remove_dir_all(e.path()); }
+    }
+}
+
+fn with_tree<T>(f: impl FnOnce(&FileTree) -> std::io::Result<T>) -> Result<T, String> {
+    let tree = TREE.lock().unwrap_or_else(|e| e.into_inner());
+    f(tree.as_ref().ok_or("small files: no file tree")?).map_err(|e| format!("small files: {e}"))
+}
+
+/// Makes the session's file tree in `dir` unless it is there. Before the page cache is dropped.
+pub fn file_tree(dir: &str) -> Result<(), String> {
+    let mut tree = TREE.lock().unwrap_or_else(|e| e.into_inner());
+    if tree.is_none() { *tree = Some(FileTree::new(dir).map_err(|e| format!("small files in {dir}: {e}"))?); }
+    Ok(())
+}
+pub fn drop_file_tree() { TREE.lock().unwrap_or_else(|e| e.into_inner()).take(); }
+
+/// Milliseconds to list the tree with every file's record. Cold only right after the global page-cache drop.
+pub fn file_scan_ms() -> Result<f64, String> {
+    with_tree(|t| { let t0 = Instant::now(); t.list()?; Ok(t0.elapsed().as_secs_f64() * 1000.0) })
+}
+pub fn small_files_ms() -> Result<f64, String> { with_tree(FileTree::write_small) }
 
 /// Power source: battery discharge rate (whole machine) or the RAPL package
 /// counter (CPU only; device power states are invisible there).
@@ -1927,6 +2078,35 @@ mod tests {
         let mut w: Vec<f64> = (1..=8).map(|x| x as f64).collect();
         assert!((tail_mean(&mut w).unwrap() - 6.0).abs() < 1e-9);
         assert_eq!(tail(&mut w), None);
+    }
+
+    #[test]
+    fn grace_period_waits_are_averaged_over_a_bounded_number() {
+        let count = |dur| { let mut n = 0; assert!(mean_wait(dur, || { n += 1; true }).is_some_and(|m| m >= 0.0)); n };
+        assert_eq!(count(Duration::ZERO), 8, "never fewer, however long one takes");
+        assert_eq!(count(Duration::from_secs(60)), 64, "expedited waits end at once");
+        let mut left = 3;
+        assert_eq!(mean_wait(Duration::ZERO, || { left -= 1; left > 0 }), None, "a refused call is no measurement");
+        assert_eq!(rcu_wait_ms(Duration::ZERO).is_some(), rcu_wait_supported());
+    }
+
+    #[test]
+    fn small_files_are_measured_and_nothing_stays_behind() {
+        let mut base = *b"/tmp/centurion-tree-test-XXXXXX\0";
+        assert!(!unsafe { libc::mkdtemp(base.as_mut_ptr().cast()) }.is_null());
+        let base = std::str::from_utf8(&base[..base.len() - 1]).unwrap();
+        // A crashed calibration's tree goes (no process has this number), a running one's and other names stay.
+        for d in ["4194305-dead", "1-live", "x"] { std::fs::create_dir_all(format!("{base}/{TREE_PREFIX}{d}/dir-00")).unwrap(); }
+        let names = || { let mut v: Vec<_> = std::fs::read_dir(base).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); v.sort(); v };
+        let tree = FileTree::new(base).unwrap();
+        assert_eq!(names().len(), 3);
+        assert_eq!(tree.list().unwrap(), TREE_DIRS * TREE_FILES);
+        assert!(tree.write_small().unwrap() > 0.0);
+        assert_eq!(std::fs::read_dir(&tree.0).unwrap().count(), TREE_DIRS, "the new files are gone");
+        drop(tree);
+        assert_eq!(names(), [format!("{TREE_PREFIX}1-live"), format!("{TREE_PREFIX}x")]);
+        std::fs::remove_dir_all(base).unwrap();
+        assert!(FileTree::new("/nonexistent").is_err());
     }
 
     /// Other I/O during the wait kept the drive awake: that read says nothing about waking it.

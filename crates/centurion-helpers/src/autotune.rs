@@ -1275,7 +1275,8 @@ impl<'a> Rules<'a> {
             "cpu.max_perf_pct" => self.is(Goal::Gaming) || self.is(Goal::Throughput),
             // What stays off the game's cores, and which core type the game runs on.
             "wq.cpumask" | "irq.affinity" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
-            _ => false,
+            // A numbered F2FS slot may name another volume later: measured for the report, chosen by hand.
+            k => calib::file_key(k) && tune::find(k).is_some_and(tune::bound_storage),
         }
     }
     /// Value in effect after this rule set: decided, else live.
@@ -4956,6 +4957,18 @@ mod tests {
         let gain = gaining_signature(&[(cap, "5450000", "4400000"), ("irq.affinity", "ccd1", "all"), ("wq.cpumask", "ccd1", "all")], 0.15);
         for g in [Goal::Gaming, Goal::Throughput, Goal::PowerSave] { assert_eq!(of(&gain, g, cap), None, "{g:?}"); }
         for k in ["irq.affinity", "wq.cpumask"] { assert_eq!(of(&gain, Goal::Gaming, k).as_deref(), Some("ccd1"), "{k}"); }
+    }
+
+    /// The slot's number may name another volume later, and a preset with such a row needs the user's review.
+    #[test]
+    fn a_measured_f2fs_slot_is_never_chosen() {
+        let p = gaining_signature(&[("f2fs.fs1.live.iostat_enable", "1", "0"), ("kernel.rcu_wake_from_gp", "0", "1")], 0.15);
+        for g in Goal::ALL {
+            let d = decide_weighted(g, &p, Weights::for_goal(g)).0;
+            assert!(get(&d, "f2fs.fs1.live.iostat_enable").is_none(), "{g:?}");
+        }
+        let d = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop)).0;
+        assert_eq!(get(&d, "kernel.rcu_wake_from_gp").map(vstr).as_deref(), Some("1"));
     }
 
     #[test]

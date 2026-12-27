@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: RCU waits and small files
+- **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
+  files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these
+  settings is being measured, and measurements you already have keep their full weight.
+- **File system settings are measured only where the test files are** (`--dir`), and never on another volume. The two settings that belong to a
+  numbered F2FS volume appear in the report, but autotune does not choose them.
+- The F2FS part has not been tried on a real F2FS disk yet.
+
 ### Calibration: 40 more settings, measured by the existing benchmarks
 - **On this kind of laptop:** a clock cap per die, the sleep limit of CCD1, which CPUs do kernel work and take interrupts, long kernel jobs, shared
   memory pages from 16 KB to 1 MB, two accounting switches, four scheduler switches, and for disks the limits per disk, the NVMe scatter list and the
