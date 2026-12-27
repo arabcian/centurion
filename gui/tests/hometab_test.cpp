@@ -2890,6 +2890,7 @@ static void optimizeLazyTest() {
         for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
         settle();
         CHECK(button("Written at every boot"));
+        CHECK(label("No preset is loaded"));  // none runs, so none is shown
         auto *filter = tab.findChild<QLineEdit *>("optimizeSettingSearch");
         CHECK(filter);
         page->openPreset("Mine");

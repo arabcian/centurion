@@ -1431,7 +1431,8 @@ void Page::fillPresets() {
     }
     if (preset_.isEmpty() || (!mine.contains(preset_) && !ready.contains(preset_))) {
         const QStringList all = mine + ready;
-        preset_ = all.contains(active) ? active : all.contains(game) ? game : all.isEmpty() ? QString() : all.first();
+        // Nothing runs from a preset: none is shown until one is picked. A search shows its first find.
+        preset_ = all.contains(active) ? active : query.isEmpty() || all.isEmpty() ? QString() : all.contains(game) ? game : all.first();
         presetSignature_.clear();
     }
     QMap<QString, QStringList> used;
@@ -1502,7 +1503,9 @@ void Page::fillPreset() {
         aboutPreset();
         presetSignature_.clear();
         presetHeads_->hide();
-        presetList_->arrange({presetList_->empty(QStringLiteral("archive"), search_->text().isEmpty() ? tr("No preset") : tr("No preset has this name."))});
+        const bool searched = !search_->text().trimmed().isEmpty();
+        presetList_->arrange({presetList_->empty(QStringLiteral("archive"), searched ? tr("No preset has this name.") : tr("No preset is loaded"),
+                                                 searched ? QString() : tr("Pick one from the list to see what it changes."))});
         return;
     }
     const bool stock = against_->index() == 1;

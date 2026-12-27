@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
   where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
 
+### Profile lists are empty while no profile is loaded
+- **CPU, Intel, AMD GPU and Optimize showed the first saved profile** as if it were loaded, also right after a restart. The field is now empty until a
+  profile is loaded or applied, and empty again after a reset. NVIDIA Curve already did this.
+- **Ryzen: the list follows the offsets read from the processor.** It names the saved profile they belong to, or none. A profile with advanced
+  settings is only named after it was loaded here, because the read says nothing about those.
+- **AMD GPU: saving under a name that exists asks first.** It replaced the old profile without a word.
+
 ### Plain graphics
 - The painting can be switched to plain: the same pages and controls, drawn without light, gradients, glass or
   animation, with the plain palettes and the older icons. It is off here. `CENTURION_GRAPHICS=plain` turns it on,
