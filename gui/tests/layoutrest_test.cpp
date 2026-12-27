@@ -199,6 +199,44 @@ int main(int argc, char **argv) {
     CHECK(unrest() == 0);
     CHECK(boxes[2]->y() == boxes[0]->y() && boxes[3]->y() > boxes[0]->y());
 
+    // Live values never move the page: at no width may another reading change the number of rows.
+    pageparts::ReadingTiles readingTiles;
+    QLabel *load = nullptr;
+    for (int i = 0; i < 8; ++i) load = readingTiles.add(QStringLiteral("Load"), new dials::GlyphTile(QStringLiteral("load"), 36));
+    const auto share = [](const char *gpu, const char *memory) {
+        return pageparts::figure(QStringLiteral("%1% · memory\u00a0%2%").arg(QLatin1String(gpu), QLatin1String(memory)));
+    };
+    load->setText(share("0", "11"));
+    readingTiles.reserve(load, share("100", "100"));
+    readingTiles.resize(2400, 80);
+    readingTiles.show();
+    run(20);
+    bool one = false, two = false;
+    for (int width = 2400; width >= 1200; width -= 3) {
+        readingTiles.resize(width, 80);
+        load->setText(share("0", "11"));
+        run(1);
+        const int rows = readingTiles.tileRows();
+        (rows == 1 ? one : two) = true;
+        for (const auto &text : {share("0", "26"), share("100", "100"), share("0", "11")}) {
+            load->setText(text);
+            run(1);
+            CHECK(readingTiles.tileRows() == rows);
+        }
+    }
+    CHECK(one && two);
+    // A text longer than expected may fold the tiles once; they do not unfold and fold again with every reading.
+    readingTiles.resize(2400, 80);
+    run(20);
+    CHECK(readingTiles.tileRows() == 1);
+    load->setText(QString(60, QLatin1Char('8')));
+    run(20);
+    const int folded = readingTiles.tileRows();
+    CHECK(folded > 1);
+    load->setText(share("0", "11"));
+    run(20);
+    CHECK(readingTiles.tileRows() == folded);
+
     // A note above the bar of a page grows with its text.
     QWidget footed;
     auto *lines = new QVBoxLayout(&footed);

@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA page no longer jumps while it measures
+- **Live readings no longer move the page.** At some window widths a load reading one pixel wider folded the tiles from one row into two and back,
+  and the V/F graph jumped with them. The tiles now keep room for the longest load reading; the other pages with such tiles fold at most once per visit.
+
 ### Undervolt planner: a clean core test counts again
 - **A full Mix of 5 minutes or more is accepted as evidence.** The planner wanted more GPU time from the Step load than its pauses leave room for,
   so on an RTX 5080 Laptop every clean test was called weak. Results already in the history are judged anew.
