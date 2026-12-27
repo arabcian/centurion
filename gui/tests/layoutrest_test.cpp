@@ -63,6 +63,48 @@ int main(int argc, char **argv) {
     theme::load();
     CHECK(theme::experimentalEnabled());
     theme::apply(app);
+    // After a short window grows, the scrollbar itself must not keep a row folded.
+    {
+        auto *page = new QWidget;
+        auto *box = new QVBoxLayout(page);
+        box->setContentsMargins(0, 0, 0, 0);
+        auto *row = new pageparts::WrapRow;
+        for (int i = 0; i < 2; ++i) {
+            auto *key = new QWidget;
+            key->setFixedSize(200, 150);
+            row->addWidget(key);
+        }
+        box->addLayout(row);
+        pageparts::LowPage view(page);
+        const int width = 400 + row->spacing();
+        view.resize(width, 125);
+        view.show();
+        CHECK(unrest() == 0);
+        CHECK(view.verticalScrollBar()->maximum() > 0);
+        view.resize(width, 210);
+        CHECK(unrest() == 0);
+        CHECK(view.verticalScrollBar()->maximum() == 0);
+        CHECK(page->size() == view.viewport()->size());
+    }
+
+    // Explicit minima can exceed the hints. Cross both breakpoints in both directions.
+    for (bool flanks : {true, false}) {
+        auto *a = new QWidget, *b = new QWidget, *c = new QWidget;
+        for (auto *w : {a, b, c}) w->setMinimumSize(200, 40);
+        QWidget *panel = flanks ? static_cast<QWidget *>(new pageparts::Flanks(a, b, c, 100, 100))
+                                : new pageparts::Triptych(a, b, c);
+        panel->show();
+        const int three = 600 + 2 * theme::GAP_M, two = 400 + theme::GAP_M;
+        for (int width : {three, three - 1, two, two - 1, two, three}) {
+            panel->resize(width, 300);
+            CHECK(unrest() == 0);
+            CHECK((a->y() == b->y()) == (width >= three));
+            CHECK((a->y() == c->y()) == (width >= two));
+            for (auto *w : {a, b, c}) CHECK(panel->rect().contains(w->geometry()));
+        }
+        delete panel;
+    }
+
 
     shell::TopBar bar;
     auto *chip = new QPushButton(QStringLiteral("Firmware controlled"));
