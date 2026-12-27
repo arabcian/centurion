@@ -71,7 +71,7 @@ Canlı değerin üzerinde bekleyin. F2FS üst sınırında okunabilen boş ve ki
 | Kernel Tuning | `fs.aio_max_nr` | Linux AIO için 65.536–1.048.576 istek, io_uring kapsam dışı |
 | Network Tuning | `net.tcp_moderate_rcvbuf` | TCP alım tamponunu otomatik büyütme, 0 veya 1 |
 | Network Tuning | `net.tcp_min_tso_segs`, `net.tcp_tso_win_divisor` | 1–64, TCP gönderim gruplarını etkiler |
-| Storage Tuning | `f2fs.fs{1,2}.readdir_ra` | Her F2FS bölümünde dizin okurken inode ön okuması, 0 veya 1 |
+| Storage Tuning | `f2fs.fs{1,2}.readdir_ra` | Her F2FS bölümünde dizin okurken inode ön okuması, 0 veya 1. Kalibrasyon, `live.iostat_enable` ile birlikte, yalnız `--dir` klasörünün durduğu bölümde ölçer; autotune seçmez |
 | Storage Tuning | `f2fs.fs{1,2}.gc_idle_interval`, `f2fs.fs{1,2}.discard_idle_interval` | Bölüm başına 1–60 saniye. Discard satırının etkisi arka plan discard desteğine bağlıdır. |
 
 Genel `blk.nomerges` ve `blk.wbt_lat_usec` satırları seçilirse karşılık gelen disk satırları atlanır. NVMe sırası denetleyici seri numarası ve ad alanına göre belirlenir. Linux aygıt numarasına bakarak tahmin etmeyin.
@@ -90,9 +90,9 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 - **Autotune**: *ölçüm (joint)* = ortak modelden seçilir; *kural + ölçüm* = kural ön bilgidir, ölçüm güvenle aksini gösterirse ezer; *yalnız kural* = ölçülmeden kuralla; — = hiç ayarlanmaz (yalnız elle).
 - Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`, `cpu.epp_dies`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı; `cpu.epp_dies` birden çok CCD varken iki CCD'nin EPP'si, idle+load.
 
-Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effects::MEASURED` listesindeki 23 satır da ölçülür ve autotune sonucu izler): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
+Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effects::MEASURED` listesindeki 30 satır da ölçülür ve autotune sonucu izler): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
-Özet: 265 knob · kalibre + autotune 140 · yalnız autotune kuralı 48 · hiçbiri 77
+Özet: 265 knob · kalibre + autotune 142 · yalnız autotune kuralı 47 · hiçbiri 76
 
 ## CPU (38)
 
@@ -214,8 +214,8 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `kernel.split_lock_mitigate` | hayır | — | yalnız kural | no split locks in the benchmarks: unmeasurable |
 | `kernel.watchdog` | hayır | — | yalnız kural | never disabled |
 | `kernel.nmi_watchdog` | evet | idle[cpu+power] | kural + ölçüm |  |
-| `kernel.rcu_expedited` | hayır | — | yalnız kural | grace-period waits do not occur in the benchmarks: unmeasurable |
-| `kernel.rcu_normal` | hayır | — | — | grace-period waits do not occur in the benchmarks: unmeasurable |
+| `kernel.rcu_expedited` | evet (nohz_full yoksa) | idle[RCU+power] | kural + ölçüm |  |
+| `kernel.rcu_normal` | evet (nohz_full yoksa) | idle[RCU+power] | ölçüm (joint) |  |
 | `kernel.numa_balancing` | evet (tek NUMA düğümünde atlanır) | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.timer_migration` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.sched_autogroup` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
@@ -406,7 +406,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 
 ## Elle ayarlanan satırlar (223)
 
-`crates/centurion-helpers/src/effects.rs` tablosu. `effects::MEASURED` listesindeki 23 satır dışında kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
+`crates/centurion-helpers/src/effects.rs` tablosu. `effects::MEASURED` listesindeki 30 satır dışında kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
 makinede ölçülmedi**: −3…+3, artı her zaman daha iyi demektir (güç +1 = daha az güç). "Varsayılan" çekirdeğin kendi değeridir; "—" makineye göre değişir. Dosyası olmayan makinede satır
 görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir anahtarın parçaları Sistem araçları'ndadır (34 satır), gerisi Optimize → Tümü'dedir (189 satır).
 

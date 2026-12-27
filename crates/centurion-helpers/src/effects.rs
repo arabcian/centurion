@@ -79,6 +79,8 @@ pub const MEASURED: &[&str] = &[
     "cpu.umwait_c02", "cpu.umwait_max_time", "cpu.intel_c1_demotion",
     "cpu.ondemand_up_threshold", "cpu.ondemand_sampling_us", "cpu.ondemand_down_factor", "cpu.ondemand_io_busy",
     "cpu.conservative_up_threshold", "cpu.conservative_down_threshold", "cpu.conservative_freq_step",
+    "kernel.rcu_first_fqs", "kernel.rcu_next_fqs", "kernel.rcu_wake_from_gp",
+    "fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
 ];
 
 /// Rows that are set by hand only: neither the calibration nor autotune touches them.

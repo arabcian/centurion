@@ -918,6 +918,20 @@ have on a wake-up.
 A CPU run now takes about 7.9 s idle and 5.4 s loaded (with the burst-job tail); the plan has
 fewer levels to cover. Rows of benchmark set 4 are kept and count 60 %.
 
+**RCU wait** (idle phase, only in a session with one of the five `kernel.rcu_*` rows, about
+0.4 s per run). `membarrier(MEMBARRIER_CMD_GLOBAL)` is `synchronize_rcu()` and nothing else:
+the wait that loading a module, starting a container or changing a cgroup sits through. The
+mean of up to 64 waits in 350 ms, each started at another point of the tick (back to back they
+lock to it and last a whole number of ticks), next to one computing thread (on an empty
+machine the first check ends every wait and the later-check row could never show). It is read
+against 100 ms, the time in which an action feels immediate: a wait of 8 ms cut to nothing is
+worth 7 % of its family, not a thousandfold gain. Not measured under load, where the wait flips
+between two lengths with where the threads happen to sit, nor on `nohz_full` kernels, which
+refuse the call. What the interrupts of expedited waits cost other programs is not measured.
+
+Both groups are families of their own, and an objective sums over families, so the other rows
+keep their scale and the benchmark set numbers stay as they are.
+
 **Storage suite** (IO phase, `size` = 256 MiB, 512 with `--thorough`; unlinked
 temp files):
 
@@ -929,6 +943,21 @@ temp files):
 | the same from several threads | IOPS (thr), busy CPU per read incl. irq (pwr) | iostats, add_random, nomerges, rq_affinity, scheduler |
 | random reads while a second writer streams and commits | read tail under writes (lat) | writeback throttling, scheduler, queue depth, dirty window |
 | sparse first touches of a cold mmap | mmap fault tail (lat), page cache brought in (mem) | read-ahead (fault read-around) |
+
+With a small-file row in the session (`calib::FILE_KEYS`: three ext4 rows, four F2FS rows of
+the two slots and the F2FS memory share) two more steps run, about 0.2 s per run:
+
+| step | metric (objective) | what moves it |
+|---|---|---|
+| list 8192 files in 64 directories with every file's record, straight after the cache drop | cold file listing ms (thr) | ext4 inode read-ahead, F2FS directory read-ahead |
+| write 256 files of 4, 32 and 128 KiB, every 8th fsynced, then commit; median of 3 rounds | small files written ms (thr) | ext4 small-file limit and preallocation, F2FS accounting |
+
+The listed files are made once per session, in a private `.centurion-files-*` directory in
+`--dir`. It is removed when the session ends; after a crash the next session removes it. The
+new files add 13 MiB of writes per run. A row is left out when `--dir` is on another file
+system or another F2FS volume, or with `CENTURION_IO_SCOPED_CACHE` (no global cache drop, so
+no cold listing). The rows of a numbered F2FS slot are measured for the report only: the
+number may name another volume later, so autotune does not pick them.
 
 The disk is the one holding `--dir` (default: the first of `/var/tmp`,
 `/var/cache`, `/home`, `/` on a local disk; found through mountinfo, LUKS/LVM
@@ -1249,7 +1278,7 @@ picks it; a shallow cap with a real measured latency gain can still win for gami
   Jan 2026, and releases ship with it off. Only a measurement turns it on.
 - `wq.affinity_scope` goes back to the kernel's default: `cache_shard` since 7.1, `cache` before.
 - `kernel.rcu_expedited` left at 1 is set to 0, unless `rcupdate.rcu_expedited` is on the kernel
-  command line: then it is your choice and only noted. `kernel.rcu_normal` is manual.
+  command line: then it is your choice and only noted. A measurement can overrule it.
 
 ## Storage
 

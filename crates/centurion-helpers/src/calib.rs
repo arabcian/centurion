@@ -80,6 +80,8 @@ const HYP_CACHE_VERSION: u64 = 2;
 
 /// One frame at 60 Hz (µs): what a rare wait is measured against (`Metric::eps`, `--wifi-probe`).
 pub const FRAME_US: f64 = 16_667.0;
+/// An action answered within this time (ms) feels immediate: what a wait inside one is measured against.
+pub const ACTION_MS: f64 = 100.0;
 
 /// One benchmark metric and its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,6 +124,9 @@ pub enum Metric {
     GameW,          // CPU package power while the game loop delivers its fixed frames (power, lower better)
     DevWakeUs,      // first 4 KiB read of an NVMe drive left alone for 2.5 s: what waking it costs (latency, lower better)
     BurstJobTailMs, // short processes started while every CPU is taken: start-to-exit tail - what BORE's penalty and its inheritance decide (latency, lower better)
+    RcuWaitMs,      // mean wait for an RCU grace period next to one busy thread (latency, lower better)
+    FileScanMs,     // cold listing of 8192 files: names and records (throughput, lower better)
+    SmallFilesMs,   // 256 new files of 4 to 128 KiB, some fsynced, all on the disk (throughput, lower better)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,8 +148,17 @@ impl Phase {
 
 /// Keys measured by the storage suite (IO phase only).
 pub fn io_key(key: &str) -> bool {
-    key.starts_with("blk.") || matches!(key, "vm.dirty" | "disk.bdi_strict_limit" | "disk.bdi_max_ratio" | "nvme.sgl_threshold" | "wq.writeback_nice" | "wq.writeback_strict")
+    key.starts_with("blk.") || file_key(key) || matches!(key, "vm.dirty" | "disk.bdi_strict_limit" | "disk.bdi_max_ratio" | "nvme.sgl_threshold" | "wq.writeback_nice" | "wq.writeback_strict")
 }
+
+/// Rows whose effect only the small-file benchmarks see (`Benches::files`).
+pub const FILE_KEYS: &[&str] = &["fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
+    "f2fs.fs1.live.iostat_enable", "f2fs.fs2.live.iostat_enable", "f2fs.fs1.readdir_ra", "f2fs.fs2.readdir_ra"];
+pub fn file_key(key: &str) -> bool { FILE_KEYS.contains(&key) }
+
+/// Rows whose effect only the grace-period wait sees (`Benches::rcu`).
+pub const RCU_KEYS: &[&str] = &["kernel.rcu_expedited", "kernel.rcu_normal", "kernel.rcu_first_fqs", "kernel.rcu_next_fqs", "kernel.rcu_wake_from_gp"];
+pub fn rcu_key(key: &str) -> bool { RCU_KEYS.contains(&key) }
 
 /// Device power-state rows the DEV phase measures (battery only, whole-machine idle power). Left out
 /// on purpose: PCIe ASPM policy and per-link ASPM (they reach the NVIDIA dGPU's links - a D3cold
@@ -194,20 +208,20 @@ pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
 const MIN_PWR_ROWS: usize = 12;
 
 impl Metric {
-    pub const ALL: [Metric; 38] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
+    pub const ALL: [Metric; 41] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
         Metric::PingPongP99Us, Metric::StallsPerSec, Metric::MemBwGbs, Metric::AllocMs, Metric::WriteMbs, Metric::ReadMbs,
         Metric::ThpPct, Metric::CpuSingle, Metric::CpuMulti, Metric::IdleW, Metric::PkgW, Metric::CpuEff, Metric::ProbeRssMib,
         Metric::TlbRandNs, Metric::TlbHugeNs, Metric::ShmRandNs, Metric::FaultHugeP99Us, Metric::FrameP99Us, Metric::MixedReadP99Us,
         Metric::MmapFaultP99Us, Metric::IopsK, Metric::IoCpuUs, Metric::RaFootprintMib, Metric::FrameMedUs, Metric::GameFrameMs,
         Metric::GameTailMs, Metric::BusyFrameP99Us, Metric::JobsPerSec, Metric::CacheFrameMs, Metric::CacheTailMs, Metric::GameJitterUs,
-        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs];
+        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs, Metric::RcuWaitMs, Metric::FileScanMs, Metric::SmallFilesMs];
     pub fn objective(self) -> Objective {
         use Metric::*;
         match self {
             WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | StallsPerSec | FaultHugeP99Us | FrameP99Us
-            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs => Objective::Lat,
+            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs | RcuWaitMs => Objective::Lat,
             MemBwGbs | AllocMs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | TlbRandNs | TlbHugeNs | ShmRandNs | IopsK
-            | GameFrameMs | JobsPerSec | CacheFrameMs => Objective::Thr,
+            | GameFrameMs | JobsPerSec | CacheFrameMs | FileScanMs | SmallFilesMs => Objective::Thr,
             IdleW | PkgW | CpuEff | IoCpuUs | GameW => Objective::Pwr,
             ProbeRssMib | RaFootprintMib => Objective::Mem,
         }
@@ -226,12 +240,15 @@ impl Metric {
             FsyncP99Ms | MixedReadP99Us => "lat.io_write",
             RandReadP99Us | MmapFaultP99Us => "lat.io_read",
             DevWakeUs => "lat.device",
+            RcuWaitMs => "lat.kernel_wait",
             CpuSingle | CpuMulti => "thr.compute",
             GameFrameMs | CacheFrameMs => "thr.game",
             JobsPerSec | AllocMs => "thr.process",
             TlbRandNs | TlbHugeNs | ShmRandNs | ThpPct | MemBwGbs => "thr.memory",
             WriteMbs => "thr.io_write",
             ReadMbs | IopsK => "thr.io_read",
+            FileScanMs => "thr.files_read",
+            SmallFilesMs => "thr.files_write",
             IdleW => "pwr.idle",
             PkgW | GameW | CpuEff => "pwr.loaded",
             IoCpuUs => "pwr.io",
@@ -244,12 +261,13 @@ impl Metric {
     pub fn noise_floor(self) -> f64 {
         use Metric::*;
         match self { WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | FaultHugeP99Us | FrameP99Us | MixedReadP99Us
-                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs | DevWakeUs => 0.05, _ => 0.02 }
+                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs | DevWakeUs | FileScanMs | SmallFilesMs => 0.05, _ => 0.02 }
     }
     /// Offset inside the log-ratio: keeps counters that can be zero finite, and sets the scale below which a
     /// change does not matter. A drive's wake-up spans 0.1 to 25 ms, but it is one wait now and then: it is
-    /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse.
-    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, _ => 0.0 } }
+    /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse. A grace period
+    /// is waited for once in an action (a module loads, a container starts), so it is read against `ACTION_MS`.
+    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, _ => 0.0 } }
     pub fn higher_better(self) -> bool {
         use Metric::*;
         matches!(self, MemBwGbs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | CpuEff | IopsK | JobsPerSec)
@@ -268,6 +286,7 @@ impl Metric {
             BusyFrameP99Us => "frame tail, CPUs taken", JobsPerSec => "short jobs",
             CacheFrameMs => "cache-bound frame time", CacheTailMs => "cache-bound frame tail", GameJitterUs => "game frame pacing",
             GameW => "game-loop power", DevWakeUs => "drive wake-up", BurstJobTailMs => "short-job tail, CPUs taken",
+            RcuWaitMs => "RCU wait", FileScanMs => "cold file listing", SmallFilesMs => "small files written",
         }
     }
 }
@@ -386,6 +405,10 @@ const IO_GAIN_V3: [f64; 4] = [2.0, 1.5, 1.0, 1.0];
 /// Which benchmark groups a knob can influence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool,
+                     /// The grace-period wait, and the small-file benchmarks: they run only in a session that
+                     /// measures a row of theirs. An objective is the sum over its families (`objective_gain`), so
+                     /// the other rows keep their scale with or without them, and `BENCH_VERSION` stays.
+                     pub rcu: bool, pub files: bool,
                      /// The idle run settles (page cache, compaction) as a run with the heap or I/O probes
                      /// does, though it leaves them out: a fast-scan run measures its idle power after the same
                      /// settling as the full runs it is compared with.
@@ -436,9 +459,11 @@ pub fn metric_effects(refs: &[Sample], cands: &[Sample]) -> BTreeMap<Metric, f64
         let c: Vec<f64> = cands.iter().filter_map(|s| s.get(&m).copied()).collect();
         let (Some(mr), Some(mc)) = (median(&mut r.clone()), median(&mut c.clone())) else { continue };
         if mr <= 0.0 || !mr.is_finite() || !mc.is_finite() { continue; }
-        let raw = mc / mr - 1.0;
+        // On the scale of `Metric::eps`, like the design's log-ratios.
+        let scale = mr / (mr + m.eps());
+        let raw = (mc / mr - 1.0) * scale;
         let delta = if m.higher_better() { raw } else { -raw };
-        let noise = (2.0 * rel_mad(&r).max(rel_mad(&c))).max(m.noise_floor());
+        let noise = (2.0 * scale * rel_mad(&r).max(rel_mad(&c))).max(m.noise_floor());
         out.insert(m, if delta.abs() <= noise { 0.0 } else { delta.clamp(-1.0, 1.0) });
     }
     out
@@ -572,8 +597,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_pages_to_scan", "no effect without mergeable memory"), ("mm.ksm_sleep_ms", "no effect without mergeable memory"),
     ("fs.f2fs_cp_interval_s", "periodic checkpoint every 60 s: longer than a run, unmeasurable"),
     ("fs.f2fs_wb_interval_ms", "periodic metadata writeback: too rare for a run to resolve"),
-    ("kernel.rcu_expedited", "grace-period waits do not occur in the benchmarks: unmeasurable"),
-    ("kernel.rcu_normal", "grace-period waits do not occur in the benchmarks: unmeasurable"),
     ("mm.damon_reclaim", "reclaims pages idle for 2 min: longer than a run, unmeasurable"),
 ];
 
@@ -675,6 +698,8 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "pm.ahci_runtime_timeout" => v(&[5000, 15_000, 60_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         // min_power occasionally errors on older drives: never tried unattended.
         "pm.sata_alpm" => Some(["max_performance", "med_power_with_dipm"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // Stock depends on the tick rate; 0 is a check at once, not a dose.
+        "kernel.rcu_first_fqs" | "kernel.rcu_next_fqs" => v(&[r / 2, r.max(1) * 2].into_iter().filter(|x| *x > 0 && *x != r).collect::<Vec<_>>()),
         // The rows with an estimate: the values it speaks about.
         k if crate::effects::MEASURED.contains(&k) => crate::effects::of(k)
             .map(|e| e.moves.iter().map(|m| m.to).filter(|x| *x != live).take(2).map(str::to_owned).collect()),
@@ -697,8 +722,11 @@ pub fn generic_values(kind: &crate::tune::Kind, live: &str, options: &[String]) 
 
 /// Phases and benchmarks for a key, by what it can influence.
 pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
-    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, settle: false };
-    if io_key(key) { return vec![(Phase::Io, b(false, true, false, false))]; }
+    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, ..Default::default() };
+    if io_key(key) { return vec![(Phase::Io, Benches { files: file_key(key), ..b(false, true, false, false) })]; }
+    // Idle power is the other side of these rows: more checks and direct wake-ups cost CPU time. Under load the
+    // wait flips between two lengths with where the threads happen to sit.
+    if rcu_key(key) { return vec![(Phase::Idle, Benches { rcu: true, ..b(false, false, true, false) })]; }
     // `io`: the wake-up reads, which only the drive's own limit is worth the time of.
     if dev_key(key) { return vec![(Phase::Dev, b(false, key == "pm.nvme_latency_us", true, false))]; }
     match key {
@@ -3813,6 +3841,39 @@ mod tests {
             assert!(ph.len() == 1 && ph[0].0 == Phase::Idle, "{k}");
         }
         for k in ["wq.cpumask", "irq.affinity", "cpu.uncore_max_khz", "cpu.uncore_min_khz"] { assert_eq!(why_excluded(k), None, "{k}"); }
+    }
+
+    /// The grace-period wait and the small-file benchmarks join a session only for the rows that need them.
+    #[test]
+    fn rcu_and_small_file_rows_bring_their_own_benchmark() {
+        for k in RCU_KEYS.iter().chain(FILE_KEYS) {
+            let t = crate::tune::find(k).unwrap();
+            assert_eq!(why_excluded(k), None, "{k}");
+            let ph = phases_for(k, t.group);
+            assert_eq!(ph.len(), 1, "{k}");
+            let (phase, b) = ph[0];
+            assert_eq!((phase, b.rcu, b.files, b.io), if rcu_key(k) { (Phase::Idle, true, false, false) } else { (Phase::Io, false, true, true) }, "{k}");
+        }
+        assert!(TUNABLES_WITHOUT_THEM.iter().all(|k| phases_for(k, "Storage").iter().all(|(_, b)| !b.rcu && !b.files)));
+        assert_eq!(override_values("kernel.rcu_first_fqs", "3", 0).unwrap(), ["1", "6"]);
+        assert_eq!(override_values("kernel.rcu_first_fqs", "0", 0).unwrap(), ["2"]);
+        assert_eq!(override_values("kernel.rcu_next_fqs", "1", 0).unwrap(), ["2"], "0 is refused by the row");
+        assert_eq!(override_values("fs.ext4_inode_readahead", "32", 0).unwrap(), ["128", "8"]);
+    }
+    const TUNABLES_WITHOUT_THEM: &[&str] = &["vm.dirty", "blk.scheduler", "disk.bdi_max_ratio", "vm.swappiness"];
+
+    /// 8 ms less in an action is a small gain, not a thousandfold one; and a session with these benchmarks puts
+    /// every other row on the same scale as one without.
+    #[test]
+    fn new_families_do_not_move_the_scale_of_other_rows() {
+        let wait = |ms| s(&[(Metric::RcuWaitMs, ms)]);
+        let e = metric_effects(&[wait(8.0), wait(8.1), wait(7.9)], &[wait(0.02), wait(0.03)])[&Metric::RcuWaitMs];
+        assert!((0.06..0.09).contains(&e), "{e}");
+        let mut fx: BTreeMap<Metric, f64> = [(Metric::WakeP99Us, 0.1), (Metric::GameTailMs, 0.0), (Metric::ReadMbs, 0.1), (Metric::WriteMbs, 0.0)].into();
+        let before = fold(&fx);
+        fx.extend([(Metric::RcuWaitMs, 0.0), (Metric::FileScanMs, 0.0), (Metric::SmallFilesMs, 0.0)]);
+        let after = fold(&fx);
+        for (a, b) in [(before.lat, after.lat), (before.thr, after.thr)] { assert!((a.unwrap() - b.unwrap()).abs() < 1e-12, "{a:?} {b:?}"); }
     }
 
     /// Under load the ballast's spinners take the preferred die, so the probes would measure the other one.
