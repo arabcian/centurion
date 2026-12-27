@@ -4,6 +4,7 @@
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
 //!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s> [--vram-profile patterns|invert|combo-power|combo-droop|scattered|retention]
 //!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step|cache|branch|power-1|power-2|power-4|power-mem64|power-mem256|droop-fma-control|droop-fma-barrier|droop-fma]
+//!   centurion-gpustress wait --device <pci>                            time a program waits for the GPU, once per line of stdin
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
 //! diagnostics go to stderr. Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad
@@ -18,6 +19,7 @@ mod droop;
 mod exact;
 mod experimental;
 mod vram;
+mod wait;
 
 use ash::vk;
 use serde_json::{json, Value};
@@ -245,6 +247,9 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().map(String::as_str) == Some("list") {
         std::process::exit(list());
+    }
+    if let [mode, flag, pci] = argv.as_slice() {
+        if mode == "wait" && flag == "--device" { std::process::exit(wait::run(pci)); }
     }
     match parse(&argv) {
         Ok(a) => {

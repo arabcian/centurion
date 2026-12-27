@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: schedulers, SMT, the clock driver's mode and NVIDIA interrupts
+- **Every installed sched_ext scheduler is measured**, with the modes that start it differently, and so are SMT off and the other modes of the clock
+  driver. Each gets runs of its own, at most 15 % of the time. Results are in the report; autotune does not choose any of them for you.
+- **NVIDIA interrupts** have a new short benchmark: how long a program waits for the card beyond the work itself (0.3 s per run, on AC).
+- **The real-time limit** (`sched_rt_runtime_us`) is only compared with no limit, on kernel 6.12 or newer.
+- **Everything comes back, also after a kill.** What SMT or a driver mode resets (governor, limits, EPP, sleep states, interrupts) is recorded before
+  the switch. If the calibration is killed, a guard process restores right away; before, that took `--restore` by hand.
+- **Not measured:** the NPU's power mode. Centurion has no benchmark that loads an NPU.
+- None of this has run on real hardware yet.
+
 ### Calibration: eight more settings
 - **NVMe interrupts** (all drives, and each drive on its own) are measured in the storage phase, **PARANOID_AVG** with the other scheduler bits, and the
   **floor under a power limit** in the load phase on CPUs that have it. No new benchmark.
