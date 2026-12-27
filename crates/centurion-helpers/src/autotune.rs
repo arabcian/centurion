@@ -925,8 +925,9 @@ impl Profile {
         c.why.push_str(" (effects measured on this machine)");
     }
     /// The Wi-Fi probe of an adapter this machine has now (`centurion-calibrate --wifi-probe`).
-    fn wifi_probe(&self) -> Option<&Value> {
-        self.calibration.as_ref()?.wifi.as_ref()
+    fn wifi_probe(&self, key: &str) -> Option<&Value> {
+        let c = self.calibration.as_ref()?;
+        if key == "net.wifi_power_save" { c.wifi.as_ref() } else { c.wifi_rows.get(key) }
             .filter(|w| w["lat"].is_number() && w["adapter"].as_str().is_some_and(|a| self.wifi_adapters.iter().any(|x| x == a)))
     }
     /// Whether this machine has the knob (see `unusable`).
@@ -1173,7 +1174,7 @@ impl<'a> Rules<'a> {
     fn measured_score(&self, key: &str) -> bool {
         let key = if key == "vm.dirty_bytes" { "vm.dirty" } else { key };
         self.p.calibration.as_ref().is_some_and(|c| c.has_key(key)) && self.seen(key)
-            || key == "net.wifi_power_save" && self.p.wifi_probe().is_some_and(|w| w["lat"] != json!(0.0))
+            || self.p.wifi_probe(key).is_some_and(|w| w["lat"] != json!(0.0))
     }
     fn pick_margin(&self, key: &str) -> f64 { self.p.margins.for_measurement(self.measured_score(key)) }
     /// Index of the winning alternative, None = the reference stays.
@@ -1324,8 +1325,11 @@ impl<'a> Rules<'a> {
             "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" => !(self.p.x3d() && self.is(Goal::Desktop)),
             "cpu.max_perf_pct" => self.is(Goal::Gaming) || self.is(Goal::Throughput),
             // What stays off the game's cores, and which core type the game runs on.
-            "wq.cpumask" | "irq.affinity" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
-            // A numbered F2FS slot may name another volume later: measured for the report, chosen by hand.
+            "wq.cpumask" | "irq.affinity" | "irq.nvme" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
+            // A game shares the power limit with the graphics card, which no benchmark loads.
+            "cpu.floor_freq" => self.is(Goal::Gaming),
+            // A numbered slot may name another drive or volume later: measured for the report, chosen by hand.
+            "irq.nvme1" | "irq.nvme2" => true,
             k => calib::file_key(k) && tune::find(k).is_some_and(tune::bound_storage),
         }
     }
@@ -1496,6 +1500,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     r.src = "joint";
     joint_pass(&mut r);
     settle_dies(&mut r.out);
+    settle_irqs(&mut r.out);
     r.src = "audit";
     repair_live(&mut r);
     if p.cur("sched.ext").is_some_and(|s|s!="none") {
@@ -2209,7 +2214,7 @@ fn io_rules(r: &mut Rules) {
     }
     if p.wifi && !p.wireless_pm_locked {
         // A probe on this adapter replaces the estimated latency; the radio's power stays an estimate.
-        let (off, on, seen) = match p.wifi_probe() {
+        let (off, on, seen) = match p.wifi_probe("net.wifi_power_save") {
             Some(w) => {
                 let half = w["lat"].as_f64().unwrap_or(0.0).clamp(-1.0, 1.0) / 2.0;
                 let ms = |k: &str| format!("{:.0} ms", w[k][1].as_f64().unwrap_or(f64::NAN));
@@ -2224,6 +2229,18 @@ fn io_rules(r: &mut Rules) {
             cand("0", fx(off, 0.0, -0.10, 0.0, 0.0), 0.2, format!("Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more.{seen}")),
             cand("1", fx(on, 0.0, 0.08, 0.0, 0.0), 0.2, format!("802.11 power save: radio dozes between beacons; ping jitter under light traffic.{seen}")),
         ]);
+        // The adapter's own sleep switches are the user's until a probe has shown what they cost here.
+        for key in calib::WIFI_KEYS {
+            let Some(w) = p.wifi_probe(key) else { continue };
+            let (Some(awake), Some(asleep)) = (w["awake"].as_str(), w["asleep"].as_str()) else { continue };
+            let half = w["lat"].as_f64().unwrap_or(0.0).clamp(-1.0, 1.0) / 2.0;
+            let ms = |k: &str| w[k][1].as_f64().unwrap_or(f64::NAN);
+            let seen = format!("Measured here: 9 of 10 answers of the gateway within {:.0} ms with this sleep and {:.0} ms without (the power figure is an estimate). Counts once Wi-Fi has been restarted.", ms("on_ms"), ms("off_ms"));
+            r.choose(key, leave(), vec![
+                cand(awake, fx(half, 0.0, -0.06, 0.0, 0.0), 0.2, seen.clone()),
+                cand(asleep, fx(-half, 0.0, 0.05, 0.0, 0.0), 0.2, seen),
+            ]);
+        }
         match r.g {
             Gaming => {
                 r.set("net.mt76_runtime_pm", "0", "The Wi-Fi adapter stays awake: no wake-up delay on the first packet after a quiet moment (estimate, not measured).");
@@ -2388,6 +2405,15 @@ fn settle_dies(out: &mut Vec<Decision>) {
     let Some(limit) = val(out, die) else { return };
     let hidden = limit == "0" || val(out, chip).is_some_and(|v| v != "0");
     out.retain(|d| d.key != if hidden { die } else { chip });
+}
+
+/// The row of every interrupt hides the one of the drives. Where it only repeats the stock spread, a measured place for
+/// the drives' interrupts takes its turn; anywhere else it stands.
+fn settle_irqs(out: &mut Vec<Decision>) {
+    let val = |k: &str| out.iter().find(|d| d.key == k).map(|d| vstr(&d.value));
+    let (Some(every), Some(drives)) = (val("irq.affinity"), val("irq.nvme")) else { return };
+    let hidden = if every == "all" && drives != "all" { "irq.affinity" } else { "irq.nvme" };
+    out.retain(|d| d.key != hidden);
 }
 
 /// Live values that fail [`audit`] get their fix, unless a rule already decided the key.
@@ -2567,7 +2593,7 @@ fn cpu_rules(r: &mut Rules) {
     // throttles to first under a power/thermal limit. Absent on most CPUs (row
     // is then filtered). Nominal is the kernel default and the right sustained
     // floor for anything that wants performance; power saving lets it fall.
-    if p.amd() {
+    if p.amd() && !r.measured_rule("cpu.floor_freq") {
         if r.is(PowerSave) {
             r.set("cpu.floor_freq", "cpuinfo_min", "Under a power or thermal limit firmware may throttle all the way to the hardware minimum: lowest package power, and there is no sustained-performance goal to protect.");
         } else {
@@ -3620,8 +3646,11 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
     }
     if let Some(rw) = run_why { why.insert("run".into(), Value::String(rw)); }
     let by_hand = if p.host {
-        hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
-                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v))
+        let mut v = hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
+                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v));
+        // A probed row is decided above, not proposed on an estimate.
+        v.retain(|a| a["key"].as_str().is_none_or(|k| p.wifi_probe(k).is_none()));
+        v
     } else { Vec::new() };
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
     json!({
@@ -5043,6 +5072,44 @@ mod tests {
         }
         let d = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop)).0;
         assert_eq!(get(&d, "kernel.rcu_wake_from_gp").map(vstr).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn drive_interrupts_follow_the_measurement_only_beside_the_stock_spread() {
+        let left = |every: &str, drives: &str| {
+            let mut out = vec![Decision::new("irq.affinity", json!(every), String::new(), "rule"), Decision::new("irq.nvme", json!(drives), String::new(), "joint")];
+            settle_irqs(&mut out);
+            out.iter().map(|d| d.key).collect::<Vec<_>>()
+        };
+        assert_eq!(left("all", "ccd1"), ["irq.nvme"]);
+        assert_eq!(left("all", "all"), ["irq.affinity"]);
+        assert_eq!(left("ccd1", "all"), ["irq.affinity"]);
+        let p = gaining_signature(&[("irq.nvme", "all", "ccd1"), ("irq.nvme1", "all", "ccd1")], 0.15);
+        for g in Goal::ALL {
+            let d = decide_weighted(g, &p, Weights::for_goal(g)).0;
+            assert!(get(&d, "irq.nvme1").is_none(), "{g:?}: a numbered drive is chosen by hand");
+            assert!(!(get(&d, "irq.nvme").is_some() && get(&d, "irq.affinity").is_some()), "{g:?}");
+            if g == Goal::Gaming { assert!(get(&d, "irq.nvme").is_none()); }
+        }
+    }
+
+    #[test]
+    fn an_adapters_sleep_switch_is_decided_only_after_its_probe() {
+        const KEY: &str = "net.rtw88_no_deep_sleep";
+        let decided = |adapter: &str, lat: Option<f64>, locked: bool| {
+            let mut p = with_defaults(legion(), &[(KEY, "0")]);
+            p.wifi_adapters = vec!["rtw_8822ce 10ec:c822".into()];
+            p.wireless_pm_locked = locked;
+            let mut cal = calib::Calibration::default();
+            if let Some(lat) = lat { cal.wifi_rows.insert(KEY.into(), json!({"adapter": adapter, "lat": lat, "awake": "1", "asleep": "0", "on_ms": [20.0, 60.0], "off_ms": [2.0, 5.0]})); }
+            p.calibration = Some(cal);
+            let d = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming)).0;
+            d.into_iter().find(|x| x.key == KEY).map(|x| (vstr(&x.value), x.source))
+        };
+        let here = "rtw_8822ce 10ec:c822";
+        assert_eq!(decided(here, Some(0.5), false), Some(("1".into(), "measured")));
+        assert_eq!(decided(here, Some(0.0), false).map(|x| x.0).as_deref(), Some("0"), "no delay: nothing speaks for a radio that stays awake");
+        for none in [decided(here, None, false), decided("iwlwifi 8086:2725", Some(0.5), false), decided(here, Some(0.5), true)] { assert_eq!(none, None); }
     }
 
     #[test]

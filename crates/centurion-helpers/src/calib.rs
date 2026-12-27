@@ -153,7 +153,15 @@ impl Phase {
 /// Keys measured by the storage suite (IO phase only).
 pub fn io_key(key: &str) -> bool {
     key.starts_with("blk.") || file_key(key) || matches!(key, "vm.dirty" | "disk.bdi_strict_limit" | "disk.bdi_max_ratio" | "nvme.sgl_threshold" | "wq.writeback_nice" | "wq.writeback_strict")
+        || NVME_IRQ_KEYS.contains(&key)
 }
+
+/// Where the drives' interrupts go: all drives, then the numbered ones.
+pub const NVME_IRQ_KEYS: [&str; 3] = ["irq.nvme", "irq.nvme1", "irq.nvme2"];
+
+/// Wi-Fi sleep switches the drivers read only when they start or connect: no row of a session, each has its own
+/// probe (`centurion-calibrate --wifi-probe --only KEY`).
+pub const WIFI_KEYS: [&str; 3] = ["net.rtw88_no_deep_sleep", "net.rtw89_no_sleep", "net.iwlwifi_uapsd"];
 
 /// Rows whose effect only the small-file benchmarks see (`Benches::files`).
 pub const FILE_KEYS: &[&str] = &["fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
@@ -557,7 +565,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
     ("cpu.epp_ccd0", "CCD role (structural)"), ("cpu.epp_ccd1", "CCD role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
-    ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
     ("thp.khugepaged_defrag", "acts only when no free 2 MB block is left: a run cannot bring that about safely"),
     ("thp.khp_pages_to_scan", "khugepaged's pace: huge pages build up over minutes, longer than a run"),
@@ -587,10 +594,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
     // spinners, so the probes got the lower-ranked cores and "on" measured worse than it is.
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
-    // Feature bits with no effect a run-length benchmark can resolve: deadline-class only, a bookkeeping check.
+    // A feature bit with no effect a run-length benchmark can resolve: deadline-class only.
     // Scheduler/memory knobs added from a full /sys dump: the rest are measured with the generic doses.
     ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("kernel.sched_rt_runtime_us", "halving it throttles real-time audio and input threads"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
-    ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"), ("sched.feat_paranoid_avg", "bookkeeping check, not a policy"),
+    ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"),
     ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
     ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
     // "write through" tells the kernel to stop flushing: on a drive with a volatile cache that risks data at a power cut.
@@ -757,6 +764,8 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
         // The floor only holds while a core has little to do: under load the governor is far above it.
         "cpu.min_freq" | "cpu.min_perf_pct" => vec![(Phase::Idle, b(false, false, true, true))],
+        // What firmware throttles to first: nothing to see until every core works and the package is at its limit.
+        "cpu.floor_freq" => vec![(Phase::Load, b(false, false, false, true))],
         // Which die new threads go to first. Under load the ballast's spinners take that die, so the probes
         // would measure the other one (as with sched.itmt).
         // One die's boost, clock cap or sleep limit: the spinners fill both dies and hide which of them the probes got.
@@ -1086,6 +1095,8 @@ pub struct Calibration {
     pub coupling: Option<Value>,
     /// What Wi-Fi power save does to the way to the gateway (`centurion-calibrate --wifi-probe`).
     pub wifi: Option<Value>,
+    /// The same for the adapter's own sleep switches (`WIFI_KEYS`), by key.
+    pub wifi_rows: Map<String, Value>,
     /// Reference levels of the last sessions (watts of the reference runs: "game_w", "pkg_w", "idle_w").
     pub ref_w: BTreeMap<String, f64>,
     /// Whole-preset A/B checks (`centurion-calibrate --verify`), newest last.
@@ -2119,7 +2130,7 @@ impl Calibration {
     /// Every field of the signature but the two large ones, `keys` and `rows`.
     fn meta_json(&self) -> Map<String, Value> {
         let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
-               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling, "wifi": self.wifi,
+               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling, "wifi": self.wifi, "wifi_rows": self.wifi_rows,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
@@ -2196,6 +2207,7 @@ impl Calibration {
         }
         if v["coupling"].is_object() { c.coupling = Some(v["coupling"].clone()); }
         if v["wifi"].is_object() { c.wifi = Some(v["wifi"].clone()); }
+        for (k, x) in v["wifi_rows"].as_object().into_iter().flatten() { if x.is_object() && WIFI_KEYS.contains(&k.as_str()) { c.wifi_rows.insert(k.clone(), x.clone()); } }
         for (k, x) in v["ref_w"].as_object().into_iter().flatten() { if let Some(f) = x.as_f64() { c.ref_w.insert(k.clone(), f); } }
         c.verify = v["verify"].as_array().cloned().unwrap_or_default();
         c.field_sessions = v["fs"].as_array().cloned().unwrap_or_default();
@@ -2832,11 +2844,9 @@ mod tests {
             }
         }
         // 12 bits were measured before; PICK_BUDDY, DELAY_ZERO, WA_IDLE, WA_WEIGHT, WA_BIAS, UTIL_EST, NI_RANDOM joined them,
-        // then ATTACH_AGE_LOAD, NONTASK_CAPACITY, LB_MIN, NI_RATE.
-        assert_eq!(measured, 12 + 7 + 4);
-        for k in ["sched.feat_hrtick_dl", "sched.feat_paranoid_avg"] {
-            assert!(excluded(k), "{k}");
-        }
+        // then ATTACH_AGE_LOAD, NONTASK_CAPACITY, LB_MIN, NI_RATE, and PARANOID_AVG.
+        assert_eq!(measured, 12 + 7 + 4 + 1);
+        assert!(excluded("sched.feat_hrtick_dl"));
     }
 
     #[test]
@@ -3867,6 +3877,18 @@ mod tests {
     }
 
     #[test]
+    fn nvme_interrupts_are_a_storage_row_and_the_throttle_floor_a_load_row() {
+        for k in NVME_IRQ_KEYS {
+            let ph = phases_for(k, "Scheduler");
+            assert!(ph.len() == 1 && ph[0].0 == Phase::Io && ph[0].1.io && !ph[0].1.files, "{k}");
+            assert_eq!((why_excluded(k), group_of(k, "Scheduler")), (None, "storage"), "{k}");
+        }
+        let ph = phases_for("cpu.floor_freq", "CPU");
+        assert!(ph.len() == 1 && ph[0].0 == Phase::Load && ph[0].1.cpu);
+        assert_eq!(why_excluded("cpu.floor_freq"), None);
+    }
+
+    #[test]
     fn the_frequency_floor_is_measured_on_a_quiet_machine_only() {
         assert_eq!(why_excluded("cpu.min_freq"), None);
         let ph = phases_for("cpu.min_freq", "CPU");
@@ -3882,7 +3904,7 @@ mod tests {
             generic_values(&t.kind, live, &[])
         });
         let more = ["cpu.wake_latency_ccd1", "cpu.min_perf_pct", "cpu.max_perf_pct", "cpu.epp_pcore", "cpu.epp_ecore", "kernel.yield_type",
-                    "kernel.sched_schedstats", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate"];
+                    "kernel.sched_schedstats", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate", "sched.feat_paranoid_avg"];
         for k in crate::effects::MEASURED.iter().chain(&more) {
             let t = crate::tune::find(k).unwrap();
             assert_eq!(why_excluded(k), None, "{k}");
@@ -4008,6 +4030,8 @@ mod tests {
         assert!(c.wifi.is_none() && c.coupling.is_some());
         let mut c = c;
         c.wifi = Some(json!({"adapter": "mt7925e", "lat": 0.4}));
+        c.wifi_rows.insert("net.iwlwifi_uapsd".into(), json!({"adapter": "iwlwifi", "lat": 0.1}));
+        assert_eq!(Calibration::from_json(&c.to_json()).wifi_rows, c.wifi_rows);
         assert_eq!(Calibration::from_json(&c.to_json()).wifi, c.wifi);
         assert_eq!(serde_json::from_slice::<Value>(&c.file_body().unwrap()).unwrap()["wifi"]["lat"], json!(0.4), "the file too");
     }

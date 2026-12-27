@@ -350,7 +350,7 @@ mod tests {
         "sched.feat_delay_dequeue", "sched.feat_delay_zero", "sched.feat_place_lag", "sched.feat_place_deadline_initial",
         "sched.feat_place_rel_deadline", "sched.feat_wa_bias", "sched.feat_wa_idle", "sched.feat_wa_weight",
         "sched.feat_hrtick", "sched.feat_next_buddy", "sched.feat_pick_buddy", "net.rps_cpus", "wq.affinity_scope", "sched.feat_ni_random", "kernel.sched_rr_timeslice_ms",
-        "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate", "kernel.yield_type",
+        "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate", "sched.feat_paranoid_avg", "kernel.yield_type",
         "sched.mc_imbalance_pct", "sched.mc_min_interval", "sched.mc_max_interval", "sched.mc_busy_factor",
         "sched.pkg_imbalance_pct", "sched.pkg_min_interval", "sched.pkg_max_interval", "sched.pkg_busy_factor",
         "wq.cpumask", "irq.affinity", "irq.nvme", "irq.nvme1", "irq.nvme2", "irq.network", "irq.nvidia",

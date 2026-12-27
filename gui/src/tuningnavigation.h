@@ -186,7 +186,7 @@ inline constexpr Entry entries[] = {
     {"sched.feat_ni_random", "Scheduler", "NI_RANDOM (debugfs)", ""},
     {"sched.feat_ni_rate", "Scheduler", "NI_RATE (debugfs)", ""},
     {"sched.feat_hrtick_dl", "Scheduler", "HRTICK_DL (debugfs)", "kernel"},
-    {"sched.feat_paranoid_avg", "Scheduler", "PARANOID_AVG (debugfs)", "kernel"},
+    {"sched.feat_paranoid_avg", "Scheduler", "PARANOID_AVG (debugfs)", ""},
     {"sched.llc_epoch_period", "Scheduler", "llc epoch_period (debugfs, 7.2+)", ""},
     {"sched.llc_epoch_affinity_timeout", "Scheduler", "llc epoch_affinity_timeout (debugfs, 7.2+)", ""},
     {"sched.numa_scan_size_mb", "Scheduler", "scan_size_mb (debugfs)", "kernel"},

@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: eight more settings
+- **NVMe interrupts** (all drives, and each drive on its own) are measured in the storage phase, **PARANOID_AVG** with the other scheduler bits, and the
+  **floor under a power limit** in the load phase on CPUs that have it. No new benchmark.
+- **Realtek and Intel Wi-Fi sleep** (rtw88, rtw89, U-APSD): `centurion-calibrate --wifi-probe --only KEY`, only with such an adapter. Wi-Fi reconnects
+  about eight times during it. Not tried on such hardware yet.
+- **Still set by hand:** HRTICK_DL, extra huge pages on demand, smaller huge page records and the hardware error check. Nothing a benchmark runs feels them.
+
 ### NVIDIA page: one reset button
 - **Reset All replaces Reset Curve and Reset All.** It puts everything back to stock without a question first: curve, core cap, VRAM offset and lock,
   power limit and PowerMizer. The old Reset Curve left the VRAM offset on the card. The tray's *GPU Curve* menu does the same.
