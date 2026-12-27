@@ -896,6 +896,9 @@ if(CENTURION_BUILD_TESTS)
     set(_steady_env "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
     add_test(NAME gpucurve-steady COMMAND centurion-gpucurve-test --steady)
     set_tests_properties(gpucurve-steady PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
+    # A hand on the graph: dragging, undo, reset, unsaved edits.
+    add_test(NAME gpucurve-edit COMMAND centurion-gpucurve-test --edit)
+    set_tests_properties(gpucurve-edit PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
     # The page made as small as it goes, over and over.
     add_test(NAME gpucurve-shrink COMMAND centurion-gpucurve-test --shrink)
     set_tests_properties(gpucurve-shrink PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")

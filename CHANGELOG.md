@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA page: editing the V/F curve
+- **A click on a selected point no longer moves it.** One pixel of trembling could shift it by up to 169 MHz. A dragged point now moves exactly as far
+  as the mouse and stops at the offset limit; raised points can be dragged further up.
+- **Dragging the whole curve** against a limit and back gives the same curve again, is one undo step instead of one for each pixel, and is not thrown
+  off by the wheel or a key. The curve stays in the frame. Esc takes a drag back.
+- **Reset Graph also resets the core cap, memory offset and VRAM lock boxes.** A flatten's cap stayed there, and the next Apply sent it.
+- **What the graph shows is what Apply sends**, also when a drag is cut off by a lock, a page change or a new read.
+- **Zoom and selection stay** after Read Curve and Apply on the same card, and the live view no longer resets the zoom.
+- **Undo survives** a failed or unrelated operation (PowerMizer, locks), and a typed number is one step.
+- A profile, cap or lock that was just written no longer counts as an unsaved edit, and a scene's change during another operation is read afterwards.
+- The selected point's values are whole at every width; Load shows "—" when the driver hangs; the live mark leaves no pieces of an old box behind.
+
 ### NVIDIA and Firmware pages: crashes in a small window are fixed
 - **Centurion no longer crashes when the window is made about 1050 px wide on the NVIDIA page.** The three cards under the graph asked for less room
   beside each other than under each other, so they turned back and forth without end until the program ran out of stack. At which width, and whether

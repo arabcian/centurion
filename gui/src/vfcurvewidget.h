@@ -7,6 +7,7 @@
 // every edit path (drag, group drag, arrow keys, spin box) going through
 // one place, unlike the Python widget where arrow-key edits changed only
 // the plotted points and were lost on the next recompute.
+#include <QEvent>
 #include <QPointF>
 #include <QPixmap>
 #include <QFont>
@@ -31,6 +32,13 @@ public:
     void setAnalysis(bool enabled) { analysis_ = enabled; update(); }
     /// Measured or inferred live points independent of draft edits and selection.
     void setLivePoints(const QVector<QPointF> &points);
+    /// Brings the live marks into view once if the zoomed graph does not show them. Zoom and pan stay alone after that.
+    void revealLive();
+    /// Offsets the owner accepts: a dragged point stops there instead of jumping back on release.
+    void setOffsetRange(int lowestMhz, int highestMhz) { lowest_ = lowestMhz; highest_ = highestMhz; }
+    void select(const QSet<int> &points, int current);
+    /// Ends a drag that cannot finish. A single point goes back to where it stood: its move was only a preview.
+    void cancelDrag();
     /// Full view of the curve; also resets zoom and pan.
     void fitAxes();
     void setReferenceCurves(const QVector<QPointF> &base, const QVector<QPointF> &readback);
@@ -62,11 +70,14 @@ Q_SIGNALS:
     void viewChanged();
     /// Single point dragged to `freqMhz` (emitted on release).
     void pointEdited(int index, int freqMhz);
-    /// Whole selection shifted by `deltaMhz` (group drag / arrow keys).
+    /// Whole selection shifted by `deltaMhz` (arrow keys).
     void selectionShifted(int deltaMhz);
+    /// The whole curve stands `totalMhz` from where it was at the press; `first` is the first step of a drag.
+    void curveDragged(int totalMhz, bool first);
 
 protected:
-    void hideEvent(QHideEvent *e) override { background_ = QPixmap(); QWidget::hideEvent(e); }
+    void changeEvent(QEvent *e) override { if (e->type() == QEvent::EnabledChange && !isEnabled()) cancelDrag(); QWidget::changeEvent(e); }
+    void hideEvent(QHideEvent *e) override { cancelDrag(); background_ = QPixmap(); QWidget::hideEvent(e); }
     bool event(QEvent *) override;
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
@@ -92,6 +103,8 @@ private:
     QPointF toValue(QPointF px) const;
     int hitTest(QPointF px) const;
     void applyView();
+    bool dragging() const { return dragIndex_ >= 0 || groupDrag_ || band_; }
+    bool liveInView(const QVector<QPointF> &points) const;
 
     QVector<QPointF> pts_, baseRef_, readRef_;
     bool analysis_ = false;
@@ -105,8 +118,11 @@ private:
     int dragIndex_ = -1;
     int hover_ = -1;  // point under the cursor (no button held)
     bool groupDrag_ = false;
-    double groupStartY_ = 0;
     int groupApplied_ = 0;
+    QPointF pressAt_;
+    bool moved_ = false;      // the press has become a drag
+    bool revealLive_ = false;
+    int lowest_ = -100000, highest_ = 100000;
     double dragFreq_ = 0, dragStart_ = 0;
     int anchor_ = 0;          // Shift+click range start (last plain / Ctrl click)
     bool band_ = false;       // Ctrl/Shift + drag on empty space: rubber-band selection
