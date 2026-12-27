@@ -100,10 +100,17 @@ static QString objectiveName(const QString &key) {
     if(key=="memory")return CalibrationReportPage::tr("Memory");
     return key;
 }
+static QString goalName(const QString &key) {
+    if(key=="gaming")return CalibrationReportPage::tr("Gaming");
+    if(key=="desktop")return CalibrationReportPage::tr("Desktop");
+    if(key=="throughput")return CalibrationReportPage::tr("Throughput");
+    if(key=="powersave")return CalibrationReportPage::tr("Power saving");
+    return CalibrationReportPage::tr("Your weights");
+}
 static void addPhases(QComboBox *box) {
     for(const auto &s:{QStringLiteral("idle"),QStringLiteral("load"),QStringLiteral("io"),QStringLiteral("dev")})box->addItem(phaseName(s),s);
 }
-CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QWidget(parent),program_(std::move(program)) {
+CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program,TakeBack takeBack):QWidget(parent),program_(std::move(program)),takeBack_(std::move(takeBack)) {
     auto *root=new QVBoxLayout(this);
     auto *bar=new QHBoxLayout;root->addLayout(bar);
     refresh_=new QPushButton(tr("Refresh model"));bar->addWidget(refresh_);
@@ -184,14 +191,26 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QW
             if(const auto *item=t->item(t->currentRow(),0))detail->setPlainText(item->data(Qt::UserRole).toString());
         });
     }
+    page(tabs,tr("Left out"),layout);
+    parked_=table({tr("Setting"),tr("Reason"),tr("Values tried"),tr("Data"),tr("Largest effect seen"),tr("Since")});
+    parked_->setObjectName("calibrationParkedTable");parked_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    parkedNote_=new QLabel;parkedNote_->setObjectName("calibrationParkedNote");
+    parkedState_=new QLabel;parkedState_->setObjectName("calibrationParkedState");
+    for(auto *l:{parkedNote_,parkedState_}){l->setWordWrap(true);l->setTextFormat(Qt::PlainText);}
+    parkedState_->hide();
+    parkedBack_=new QPushButton(tr("Measure again"));parkedBack_->setObjectName("calibrationParkedBack");parkedBack_->setEnabled(false);
+    parkedBack_->setToolTip(tr("The selected settings are measured again from the next calibration on. Nothing is applied and no measurement starts now."));
+    layout->addWidget(parkedNote_);layout->addWidget(parked_,1);layout->addWidget(parkedState_);layout->addWidget(parkedBack_,0,Qt::AlignLeft);
+    connect(parked_,&QTableWidget::itemSelectionChanged,this,[this]{parkedBack_->setEnabled(takeBack_&&!parked_->selectedItems().isEmpty());});
+    connect(parkedBack_,&QPushButton::clicked,this,[this]{takeBackSelected();});
     page(tabs,tr("Current plan"),layout);
     planSummary_=readOnly();layout->addWidget(planSummary_,1);
     planRows_=table({tr("Phase"),tr("Setting"),tr("Reference"),tr("Values"),tr("Estimated seconds"),tr("Coverage / reason")});layout->addWidget(planRows_,2);
-    connect(refresh_,&QPushButton::clicked,this,[this]{request(false);});
+    connect(refresh_,&QPushButton::clicked,this,[this]{request(false);requestParked();});
     connect(planButton_,&QPushButton::clicked,this,[this]{tabs_->setCurrentIndex(tabs_->count()-1);request(true);});
     if(theme::experimentalEnabled())arrangeStudio();
     displayEffects();
-    QTimer::singleShot(0,this,[this]{request(false);});
+    QTimer::singleShot(0,this,[this]{request(false);requestParked();});
 }
 // The widgets the constructor made, in a new order. Every tab starts with a drawing that answers its question; the
 // numbers behind it are one key away and the records behind those come last.
@@ -311,6 +330,15 @@ void CalibrationReportPage::arrangeStudio() {
          {tr("Prediction checks"),tr("Bar: what the model expected, with its 90% range. Diamond: what was measured. The newest checks come first."),
           column({{scrolled(predictions_),3},{pred_,2},{facts(predDetail_),1}})}},verifyRefresh_);
 
+    spread(parked_,{0,1,2,3,5});
+    parkedNote_->setProperty("role","muted");parkedNote_->setAlignment(Qt::AlignCenter);
+    tab(tr("Left out"),tr("Which settings are no longer measured?\n"
+        "A setting that showed no effect in enough sessions is left out, so that calibration spends its time on the others. Too little data is never a reason.\n"
+        "Largest effect seen: the widest result over all goals and phases, with its 80 % range. + is better.\n"
+        "Measure again brings the selected settings back. The data can leave them out again only after new sessions.\n"
+        "Autotune keeps its rule for these settings. What is excluded for safety is not on this list and cannot be brought back here."),nullptr,
+        {{QString(),tr("Settings that calibration skips, and why. Select one or more to measure them again."),column({{parkedNote_,0},{parked_,1},{parkedState_,0}})}},parkedBack_);
+
     tab(tr("Current plan"),tr("What would the next calibration measure?\n"
         "One row per setting, with the values it would try and the time that takes. Reading the plan starts nothing."),nullptr,
         {{QString(),tr("What the next calibration would measure and how long it takes."),column({{facts(planSummary_),1},{planRows_,2}})}},planButton_);
@@ -380,11 +408,24 @@ void CalibrationReportPage::request(bool plan,bool history){
     if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."),history);return;}
     refresh_->setEnabled(false);planButton_->setEnabled(false);verifyRefresh_->setEnabled(false);
     setStatus(plan,history?tr("Reading verification history…"):plan?tr("Reading plan…"):tr("Fitting calibration models in background…"),history);
+    process_=read({history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")},
+                  [this,plan,history](const std::optional<QByteArray> &bytes,bool timedOut){
+        process_.clear();
+        refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);
+        if(pendingHistory_){pendingHistory_=false;QTimer::singleShot(0,this,[this]{request(false,true);});}
+        else if(pendingModel_){pendingModel_=false;QTimer::singleShot(0,this,[this]{request(false);});}
+        const auto r=bytes?(history?calibrationreport::parseHistory(*bytes):calibrationreport::parse(*bytes,plan)):std::nullopt;
+        if(!r){setStatus(plan,timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."),history);return;}
+        setStatus(plan,signatureState(*r),history);
+        if(history){historyFresh_=true;displayVerifyHistory(r->value("verify").toObject());}
+        else if(plan)displayPlan(*r);else displayReport(*r);
+    });
+}
+QProcess *CalibrationReportPage::read(const QStringList &args,std::function<void(const std::optional<QByteArray> &,bool)> answer){
     // The process outlives the widget if it is being destroyed. Its connections
     // to this page are automatically disconnected and its finished handler reaps it.
     auto *p=new QProcess(QCoreApplication::instance());
     consolelog::watch(p);
-    process_=p;
     auto bytes=std::make_shared<QByteArray>();
     auto oversized=std::make_shared<bool>(false), timedOut=std::make_shared<bool>(false), finished=std::make_shared<bool>(false);
     const auto drain=[=]{
@@ -395,24 +436,74 @@ void CalibrationReportPage::request(bool plan,bool history){
     };
     connect(p,&QProcess::readyReadStandardOutput,p,drain);
     connect(p,&QProcess::readyReadStandardError,p,[p]{p->readAllStandardError();});
-    const auto done=[=,this](bool ok){
+    const auto done=[=](bool ok){
         if(*finished)return;
-        *finished=true;drain();process_.clear();
-        refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);
-        if(pendingHistory_){pendingHistory_=false;QTimer::singleShot(0,this,[this]{request(false,true);});}
-        else if(pendingModel_){pendingModel_=false;QTimer::singleShot(0,this,[this]{request(false);});}
-        const auto r=ok&&!*oversized&&!*timedOut?(history?calibrationreport::parseHistory(*bytes):calibrationreport::parse(*bytes,plan)):std::nullopt;
-        if(!r){setStatus(plan,*timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."),history);return;}
-        setStatus(plan,signatureState(*r),history);
-        if(history){historyFresh_=true;displayVerifyHistory(r->value("verify").toObject());}
-        else if(plan)displayPlan(*r);else displayReport(*r);
+        *finished=true;drain();
+        answer(ok&&!*oversized&&!*timedOut?std::optional(*bytes):std::nullopt,*timedOut);
     };
     connect(p,&QProcess::finished,this,[done](int code,QProcess::ExitStatus st){done(code==0&&st==QProcess::NormalExit);});
     connect(p,&QProcess::errorOccurred,this,[done](QProcess::ProcessError e){if(e==QProcess::FailedToStart)done(false);});
     connect(p,&QProcess::finished,p,&QObject::deleteLater);
     connect(p,&QProcess::errorOccurred,p,[p](QProcess::ProcessError e){if(e==QProcess::FailedToStart)p->deleteLater();});
     QTimer::singleShot(180000,p,[p,timedOut]{if(p->state()!=QProcess::NotRunning){*timedOut=true;p->kill();}});
-    p->start(program_,{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")});
+    p->start(program_,args);
+    return p;
+}
+void CalibrationReportPage::requestParked(){
+    if(parkedProcess_)return;
+    if(simulationguard::active.load()){parkedNote_->setText(tr("Live calibration reports are disabled in simulation."));return;}
+    if(!QFileInfo(program_).isExecutable()){parkedNote_->setText(tr("Calibration helper not installed or executable."));return;}
+    parkedProcess_=read({QStringLiteral("--parked"),QStringLiteral("--json")},[this](const std::optional<QByteArray> &bytes,bool){
+        parkedProcess_.clear();
+        const auto r=bytes?calibrationreport::parseParked(*bytes):std::nullopt;
+        if(r)displayParked(*r);
+        else {parked_->setRowCount(0);parkedNote_->setText(tr("The list of settings left out could not be read."));}
+    });
+}
+void CalibrationReportPage::displayParked(const QJsonObject &r){
+    const auto name=[](const QJsonObject &o){
+        const auto label=o.value("label").toString();
+        return label.isEmpty()?o.value("key").toString():QCoreApplication::translate("OptimizationLabels",label.toUtf8().constData());
+    };
+    const auto percent=[this](double utility){return QString(utility>=0?QStringLiteral("+"):QStringLiteral("−"))+locale().toString(std::abs(100.0*utility),'f',1);};
+    parked_->setRowCount(0);
+    for(const auto &v:r.value("parked").toArray()){
+        const auto o=v.toObject();const auto e=o.value("effect").toObject();
+        const bool byData=o.value("by").toString()==QLatin1String("data");
+        const auto since=QDateTime::fromSecsSinceEpoch(o.value("t").toInteger()).toString(QStringLiteral("yyyy-MM-dd"));
+        append(parked_,{name(o),
+            !o.value("active").toBool()?tr("Measured again: the benchmarks changed"):byData?tr("No effect seen"):tr("Left out by you"),
+            byData?QStringLiteral("%1 → %2").arg(value(o.value("reference")),words(o.value("values"))):QStringLiteral("—"),
+            byData?tr("%1 sessions, %2 runs").arg(value(o.value("sessions")),value(o.value("runs"))):QStringLiteral("—"),
+            e.isEmpty()?QStringLiteral("—"):tr("%1 % (%2 to %3 %) · %4 · %5").arg(percent(e.value("mean").toDouble()),percent(e.value("lo").toDouble()),
+                percent(e.value("hi").toDouble()),goalName(e.value("goal").toString()),phaseName(e.value("phase").toString())),
+            o.value("other_kernel").toBool()?tr("%1, kernel %2").arg(since,o.value("kernel").toString()):since});
+        const int row=parked_->rowCount()-1;
+        parked_->item(row,0)->setData(Qt::UserRole,o.value("key"));
+        for(int c=0;c<parked_->columnCount();++c)parked_->item(row,c)->setToolTip(c==0?o.value("key").toString():parked_->item(row,c)->text());
+    }
+    if(!theme::experimentalEnabled())parked_->resizeColumnsToContents();
+    QStringList note;
+    if(r.value("signature_status").toString()!=QLatin1String("current"))note<<signatureState(r);
+    note<<(parked_->rowCount()?tr("%n setting(s) left out.",nullptr,parked_->rowCount())
+        :tr("No setting is left out. One appears here once every value was measured in at least %1 sessions without an effect.").arg(value(r.value("min_sessions"))));
+    QStringList back;
+    for(const auto &v:r.value("taken_back").toArray())back<<name(v.toObject());
+    if(!back.isEmpty())note<<tr("Measured again because you asked: %1").arg(back.join(QStringLiteral(", ")));
+    parkedNote_->setText(note.join(QLatin1Char('\n')));
+}
+void CalibrationReportPage::takeBackSelected(){
+    QStringList keys;
+    for(const auto &i:parked_->selectionModel()->selectedRows())keys<<parked_->item(i.row(),0)->data(Qt::UserRole).toString();
+    if(keys.isEmpty()||!takeBack_)return;
+    parked_->setEnabled(false);parkedBack_->setEnabled(false);
+    parkedState_->setText(tr("Saving…"));parkedState_->show();
+    takeBack_(keys,this,[this](const QString &error){
+        parked_->setEnabled(true);
+        parkedBack_->setEnabled(!parked_->selectedItems().isEmpty());
+        parkedState_->setText(tr("Not changed: %1").arg(error));parkedState_->setVisible(!error.isEmpty());
+        if(error.isEmpty())requestParked();
+    });
 }
 void CalibrationReportPage::displayReport(const QJsonObject &r){
     report_=r;models_->setRowCount(0);interactions_->setRowCount(0);

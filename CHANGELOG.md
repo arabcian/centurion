@@ -13,7 +13,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per
   value and an interval inside the margin for every goal; too little data is not "no effect". Autotune's rules and the stored measurements stay.
 - **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
-  again. One taken back is only left out again after 3 new sessions. The page for it comes separately.
+  again. One taken back is only left out again after 3 new sessions.
+- **Calibration → Left out** shows the same list with the reason, the data and the largest effect seen. *Measure again* brings the selected settings
+  back from the next calibration on. What is excluded for safety is not on it.
 
 ### Calibration: RCU waits and small files
 - **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
