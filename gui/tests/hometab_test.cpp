@@ -2724,6 +2724,14 @@ static void optimizeLazyTest() {
         knobs::Row *found = nullptr;
         for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible()) { CHECK(!found); found = row; }
         CHECK(found && found->face().title == QStringLiteral("Swap tendency"));
+        CHECK(!found->face().live.isEmpty());
+        // The running value has a column of its own wherever there is room, also before anything is edited.
+        for (const int width : {1000, 1200, 1700}) {
+            const auto c = knobs::Columns::setting(width);
+            CHECK(c.now() >= 90 && c.now() + c.editor == c.value && c.stock > 0);
+            CHECK(width - 2 * knobs::PAD - c.stock - c.value - c.undo - c.effects >= 220);  // the name stays readable
+        }
+        CHECK(knobs::Columns::setting(800).now() == 0 && knobs::Columns::setting(1700, knobs::Columns::Launch).now() == 0);
         QWidget *editor = nullptr;
         for (auto *spin : found->findChildren<QAbstractSpinBox *>()) editor = spin;
         CHECK(editor);
