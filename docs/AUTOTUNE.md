@@ -627,7 +627,7 @@ hardware fingerprint (DMI product, CPU model, RAM ±2 %; a signature of other
 hardware is set aside, not merged).
 
 **Plan.** Generated from the tunable table (CPU, Scheduler, Memory, Storage groups),
-minus keys that are structural or unsafe to flip — CCD/core-type roles,
+minus keys that are structural or unsafe to flip — CCD governor and EPP roles,
 CPU offlining, driver switches, firmware power/thermal limits, the watchdog,
 khugepaged pacing (needs minutes), the periodic writeback interval and data age
 (5–60 s: longer than a run, so a run cannot see them) and the like
@@ -639,14 +639,27 @@ per-key ladders where that is wrong (swappiness 60…180, watermark headroom
 only, …). Ladders stay inside autotune's trust region: a dose it could never pick
 is a wasted run.
 
-**No frequency ladders.** `cpu.max_freq_ccd0/1` (and Intel's `max_perf_pct` /
-`min_perf_pct`) are out of the plan: a cap is a role the goal sets (the idle die
-while gaming, a quiet desktop), not a dose to search, and three levels per die
-were more than a third of the CPU plan on a two-CCD machine. `cpu.dynamic_epp`
-is out too: switching it lets the kernel rewrite every policy's EPP behind the
-journal, so the run measured an EPP change and later runs started from another
-EPP than the reference. Rows an older version logged for these keys stay in the
-model as context; they never decide the key (the goal's rule does).
+**Frequency caps.** One value per row, not a ladder. On an X3D chip each die's cap is tried
+on the quiet machine: 4.4 GHz on the V-Cache die (the desktop rule's cap) and 70 % of the
+maximum on the frequency die. Only the Desktop goal uses the result, and a measured loss
+takes its cap back; the other goals keep their own rule. A cap on a die whose boost ends up
+off is left out, because the base clock is lower. On Intel `max_perf_pct` is tried at 70
+(ignored by Gaming and Throughput) and `min_perf_pct` at twice its live value.
+`cpu.dynamic_epp` is out of the plan: switching it lets the kernel rewrite every policy's EPP
+behind the journal, so the run measured an EPP change and later runs started from another
+EPP than the reference. Rows an older version logged for it stay in the model as context.
+
+**Kernel work and interrupts.** `wq.cpumask` and `irq.affinity` are tried on every CPU against
+the frequency die (X3D) or the E-cores (Intel hybrid). Gaming keeps them off the game's
+cores whatever was measured. `irq.affinity` is skipped while irqbalance runs.
+
+**Rows with an estimate that are measured.** `effects::MEASURED` names rows of the hand-set
+table the existing benchmarks can see: long kernel jobs and wait accounting, the 16 KB to
+1 MB shared-memory pages (`always` is left out: the wasted memory is not seen), and in the
+storage phase the limits per disk, the NVMe scatter-list threshold and the writeback
+threads. On other hardware: UMWAIT, C1 demotion, and the ondemand / conservative rows while
+that governor is in use. At most two values each. `cpu.wake_latency_ccd1` is tried at 20 and
+200 µs; when autotune picks it, the limit of the whole chip leaves the preset.
 
 **Settings the benchmarks cannot judge.** `vm.overcommit_memory` with its companions
 (`vm.overcommit_ratio`, `vm.user_reserve_kbytes`, `vm.admin_reserve_kbytes`),
@@ -1178,7 +1191,8 @@ centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep 
 | `kernel.nmi_watchdog` | scored: off saves a performance counter per CPU and its NMIs, and costs the hard-lockup trace. The estimate alone never clears the margin; a measured idle-power gain can. `nowatchdog` / `nmi_watchdog=` on the command line wins. The soft-lockup detector (`kernel.watchdog`) is still never turned off |
 | `sched.feat_sis_util`, `sched.feat_ttwu_queue`, `sched.feat_cache_hot_buddy`, `sched.feat_wakeup_preemption`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline` | measured only (no rule): wake-up search width, remote wake-ups by IPI or directly, buddies kept on their cache, batch behaviour |
 | `sched.feat_pick_buddy`, `sched.feat_delay_zero`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_wa_bias`, `sched.feat_util_est`, `sched.feat_ni_random` | measured only (no rule): honouring the next buddy, lag clipping of delayed dequeues, wake-affine idle / load / bias steps, utilisation estimates for frequency ramp-up, new-idle balancing by random draw. Idle and load phases like the other EEVDF bits |
-| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_hrtick_dl`, `sched.feat_paranoid_avg` | never tested and never set (`calib::EXCLUDED`): accounting or deadline-class switches whose effect a run cannot resolve. Manual only (Optimizations → Scheduler) |
+| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate` | measured only (no rule): idle and load phases like the other EEVDF bits |
+| `sched.feat_hrtick_dl`, `sched.feat_paranoid_avg` | never tested and never set (`calib::EXCLUDED`): bookkeeping or deadline-class switches whose effect a run cannot resolve. Manual only (Optimizations → Scheduler) |
 | `blk.max_sectors_kb` | measured in the IO phase: ¼ and ½ of the live request size, jointly with read-ahead and the elevator |
 | `clock.source` | structural: switched back to `tsc` when another clock is in use and the kernel still lists the TSC. Never benchmarked |
 | launch block `timerslack_ns` | Gaming: 1 ns for the game's process tree (`centurion-gamemode RUN` / `WRAP`); in the GUI: Game launch → *Precise timers* |
@@ -1192,7 +1206,7 @@ centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep 
 | launch block `zram_recompress` | manual: game start marks every zram page idle, the POST that ends game mode recompresses the pages still idle (`type=idle`, at most 16384 pages per device). Needs a recompression algorithm from the boot zram configuration: the kernel refuses `recomp_algorithm` on an initialised device, so it is not a knob |
 | `blk.kyber_*`, `blk.dl_*`, `blk.bfq_*` | manual (`EXCLUDED`): `queue/iosched/*` of the active elevator; the rows exist only where that elevator runs and come after `blk.scheduler` in the table, so apply writes them once it is active |
 | `btrfs.discard_*` | manual (`EXCLUDED`): async discard pacing of every mounted btrfs file system |
-| `kernel.yield_type` | manual (`EXCLUDED`), Project C kernels only. On such a kernel the profile says so and the scheduler rules (`sched.*`, `kernel.sched_*`) are dropped |
+| `kernel.yield_type` | measured only (no rule), Project C kernels only. On such a kernel the profile says so and the scheduler rules (`sched.*`, `kernel.sched_*`) are dropped |
 | `net.tcp_notsent_lowat`, `net.tcp_fastopen`, `net.gro_flush_timeout`, `net.napi_defer_hard_irqs`, `net.busy_poll`, `net.busy_read`, `net.napi_threaded` | manual (Network group: no network benchmark). Per-interface rows cover every physical interface. NAPI threads are ordinary kthreads: the soft-park partition moves them off the game CCD by itself |
 | `thp.use_zero_page`, `vm.compact_unevictable_allowed` | measured in the load phase (generic flip) |
 | `thp.khp_max_ptes_shared`, `mm.ksm_advisor`, `vm.dirtytime_expire_seconds` | manual (`EXCLUDED`, same reasons as their khugepaged / KSM / dirty-expire siblings) |

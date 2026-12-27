@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: 40 more settings, measured by the existing benchmarks
+- **On this kind of laptop:** a clock cap per die, the sleep limit of CCD1, which CPUs do kernel work and take interrupts, long kernel jobs, shared
+  memory pages from 16 KB to 1 MB, two accounting switches, four scheduler switches, and for disks the limits per disk, the NVMe scatter list and the
+  writeback threads. At most two values each. Autotune follows the results.
+- **Gaming stays as it was** for clock caps, kernel work and interrupts: a game keeps the V-Cache die to itself, whatever was measured.
+- **On other hardware:** Intel performance limits, uncore clock, EPP per core type, UMWAIT and C1 demotion, the ondemand and conservative governors,
+  and the yield type of Project C kernels. None of these has been tried on real hardware.
+- **Five rows moved to the Optimize page** from the kernel tuning page, because autotune can set them now: four scheduler switches and the yield type.
+
 ### Calibration: which die comes first on X3D processors
 - **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
   where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
