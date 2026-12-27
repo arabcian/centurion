@@ -588,7 +588,7 @@ fn snapshot_replace(st: &State, plan: &[(String, PathBuf, String)]) -> Result<Re
             }
             stamps.insert(path.clone(), stamp);
         }
-        let Some(live) = tune::baseline_value(t, path) else {
+        let Some(live) = tune::original_value(t, path) else {
             // apply_values never writes an unreadable best-effort file (counted as refused): nothing to roll back.
             if tune::best_effort(t) { continue; }
             return Err(ReplaceSnapshotError::Rejected(format!("cannot snapshot {} before replacing preset; nothing changed", path.display())));
@@ -887,6 +887,8 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 errs.push("storage identity changed during original read".into()); continue;
             }
             if tune::same_value(t, &orig, &data) { checks.push((f, data)); continue; }
+            // The live value decided whether to write; the record holds what to go back to.
+            let orig = if tune::scoped_storage(t) { orig } else { tune::original_value(t, &f).unwrap_or(orig) };
             let fresh = !recorded.contains(&f);
             if fresh {
                 if st.baseline.len() >= MAX_BASELINE { errs.push("baseline full".into()); break; }
@@ -1181,6 +1183,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
                 if let Some(live) = checked_readback(t, f, stamps.get(f)) {
                     evidence[i] = if tune::same_value(t, &live, orig)
                         || (t.key == "cpu.min_freq" && tune::nonlinear_capped(f, orig, &live))
+                        || tune::boost_capped(f, orig, &live)
                         || tune::restore_moot(t, f) { RestoreEvidence::Matched } else {
                             if key == "cpu.min_freq" {
                                 detail = Some(format!("restore requested {orig} kHz, reads {live} kHz; check the policy maximum"));
