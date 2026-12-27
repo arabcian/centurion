@@ -3649,7 +3649,7 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
         let mut v = hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
                     &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v));
         // A probed row is decided above, not proposed on an estimate.
-        v.retain(|a| a["key"].as_str().is_none_or(|k| p.wifi_probe(k).is_none()));
+        v.retain(|a| a["key"].as_str().and_then(|k| p.wifi_probe(k)).is_none());
         v
     } else { Vec::new() };
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
