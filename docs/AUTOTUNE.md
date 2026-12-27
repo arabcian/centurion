@@ -4,6 +4,29 @@ Autotune profiles the machine and proposes an Optimizations preset for one of
 four goals: **Power saving**, **Gaming**, **Bare throughput**, **Optimal desktop**.
 Nothing is written until you press *Apply checked* (or save it into a preset/scene).
 
+## Manual win thresholds
+
+In Optimize → Autotune → **Weights and thresholds…**, set two independent
+score margins (0.001–0.200, both default 0.016):
+
+- **Autotune**: minimum gain over the reference for estimated, scored choices.
+- **Calibration**: minimum gain for measured decisions, including joint-model
+  selection and calibration's automatic no-effect parking. Lowering it makes
+  settings automatically parked at a larger margin eligible for measurement
+  again; manual parks stay in effect. Existing measurements are not deleted.
+
+These are global decision preferences, not percentage performance gains.
+Safety refusals, uncertainty checks, benchmark acquisition (SEARCH_AT = 0.03),
+and verification thresholds remain separate. Changes apply on the next
+Autotune or calibration run; the report records the thresholds actually used.
+Restore Defaults returns both to 0.016.
+
+CLI: `centurion-autotune gaming --estimate-margin 0.010 --measured-margin 0.025`;
+`centurion-calibrate --list --json --measured-margin 0.025` (also for calibration
+runs and `--schedule-boot`). Helper requests accept
+`"margins":{"estimate":0.010,"measured":0.025}` for Autotune, and
+`"options":{"measured_margin":0.025}` for calibration.
+
 ## How a value is chosen
 
 There are two kinds of rules.

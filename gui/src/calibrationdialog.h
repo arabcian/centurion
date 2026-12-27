@@ -2,6 +2,7 @@
 // The calibration menu: what to measure (automatic, or groups of settings picked from a list that shows where data
 // is missing), how to measure it, and when. It starts nothing itself: request() is what the helper gets.
 #include "calibrationplan.h"
+#include "decisionmargins.h"
 
 #include <QDialog>
 #include <QLocale>
@@ -23,6 +24,7 @@ public:
         bool scheduled = false;       ///< one is scheduled already
         bool canStart = true;         ///< false while a calibration runs
         QString goal, goalName;       ///< the goal whose own weights are offered
+        double measuredMargin = decisionmargins::DEFAULT;
         QJsonObject ownWeights;       ///< empty: none
         QList<QPair<QString, QString>> scenes;  ///< (shown name, name)
         int changed = 0;              ///< settings that differ from the boot defaults

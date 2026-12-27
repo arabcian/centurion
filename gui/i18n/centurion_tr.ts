@@ -124,7 +124,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Sets as many sessions as the missing data of the chosen groups takes, twelve at most.</source><translation>Oturum sayısını seçili grupların eksik verisine yetecek kadar ayarlar, en çok on iki.</translation></message>
         <message><source>Steadier temperatures, but loud. Not needed for a good result.</source><translation>Sıcaklık daha sabit kalır ama gürültülüdür. İyi sonuç için şart değildir.</translation></message>
         <message><source>Finds predictions that are too good to be true.</source><translation>Fazla iyimser tahminleri ortaya çıkarır.</translation></message>
-    </context>
+            <message>
+            <source>Measured win threshold: %1 (change in Weights and thresholds).</source>
+            <translation>Ölçülen kazanma eşiği: %1 (Ağırlıklar ve eşikler bölümünden değiştirilebilir).</translation>
+        </message>
+</context>
     <context>
         <name>BatteryPage</name>
         <message><source>&lt;span style=&apos;color:%1&apos;&gt;One sample per day the app runs; the trend shows after the second day.&lt;/span&gt;</source><translation>&lt;span style=&apos;color:%1&apos;&gt;Uygulamanın çalıştığı her gün için bir örnek alınır; eğilim ikinci günden sonra görünür.&lt;/span&gt;</translation></message>
@@ -18668,6 +18672,34 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>None of the %1 interrupts can be moved: the kernel places them itself.</source><translation>%1 kesmenin hiçbiri taşınamaz: yerlerini çekirdek kendisi belirler.</translation></message>
         <message><source>They belong to the disk queues and answer on the core that asked for the data.</source><translation>Bunlar disk kuyruklarına aittir ve veriyi isteyen çekirdekte yanıt verir.</translation></message>
         <message><source>&lt;br&gt;&lt;i&gt;The current value can only be read by root.&lt;/i&gt;</source><translation>&lt;br&gt;&lt;i&gt;Şu anki değeri yalnızca root okuyabilir.&lt;/i&gt;</translation></message>
+        <message>
+            <source>Weights and thresholds…</source>
+            <translation>Ağırlıklar ve eşikler…</translation>
+        </message>
+        <message>
+            <source>Weights and thresholds — %1</source>
+            <translation>Ağırlıklar ve eşikler — %1</translation>
+        </message>
+        <message>
+            <source>Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply.</source>
+            <translation>Kazanma eşikleri tüm hedefler için geçerlidir. Düşük değerler daha küçük puan kazançlarını kabul eder ve ölçüm gürültüsüne daha duyarlı olabilir; güvenlik kontrolleri geçerliliğini korur.</translation>
+        </message>
+        <message>
+            <source>Autotune win threshold (estimated)</source>
+            <translation>Autotune kazanma eşiği (tahmini)</translation>
+        </message>
+        <message>
+            <source>Calibration win threshold (measured)</source>
+            <translation>Kalibrasyon kazanma eşiği (ölçülen)</translation>
+        </message>
+        <message>
+            <source>Win thresholds saved; run Autotune again to use them.</source>
+            <translation>Kazanma eşikleri kaydedildi; kullanmak için Autotune’u yeniden çalıştırın.</translation>
+        </message>
+        <message>
+            <source>Win thresholds: Autotune %1 · Calibration %2</source>
+            <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -54836,7 +54868,19 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>You can try by hand</source><translation>Elle deneyebileceklerin</translation></message>
         <message><source>These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.</source><translation>Bunlar kaynaktan çıkarılmış tahminlerdir, ölçülmedi. Autotune bunları kendisi yazmaz. Bir değere basarsan taslağa eklenir.</translation></message>
         <message><source>waiting</source><translation>bekliyor</translation></message>
-    </context>
+            <message>
+            <source>Weights and thresholds…</source>
+            <translation>Ağırlıklar ve eşikler…</translation>
+        </message>
+        <message>
+            <source>Win thresholds: Autotune %1 · Calibration %2</source>
+            <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
+        <message>
+            <source>Proposal used: Autotune %1 · Calibration %2</source>
+            <translation>Öneride kullanılan: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
+</context>
     <context>
         <name>TuneReasons</name>
         <message><source>64 KB folios off (kernel default): no partially used large folios.</source><translation>64 KB sayfa öbekleri kapalı (çekirdek varsayılanı): yarım kullanılan büyük öbek kalmaz.</translation></message>

@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 #include "calibrationreportpage.h"
 #include "abcoverage.h"
 #include "consolelog.h"
@@ -408,7 +409,8 @@ void CalibrationReportPage::request(bool plan,bool history){
     if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."),history);return;}
     refresh_->setEnabled(false);planButton_->setEnabled(false);verifyRefresh_->setEnabled(false);
     setStatus(plan,history?tr("Reading verification history…"):plan?tr("Reading plan…"):tr("Fitting calibration models in background…"),history);
-    process_=read({history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")},
+    process_=read(QStringList{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")}
+                  +(plan?decisionmargins::calibrationArgs(decisionmargins::settings().value("measured").toDouble()):QStringList{}),
                   [this,plan,history](const std::optional<QByteArray> &bytes,bool timedOut){
         process_.clear();
         refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);

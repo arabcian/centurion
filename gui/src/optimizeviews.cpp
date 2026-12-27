@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 // What the four views of the Optimize page show. The frame around them is in optimizestudio.cpp.
 #include "autotunereport.h"
 #include "bootadvisor.h"
@@ -415,7 +416,7 @@ void Page::aboutWeights(const Row &r) {
                                : (waiting ? tr("Weights of “%1”: the change is for the worse (%2).") : tr("Weights of “%1”: worse than stock (%2)."))).arg(name, worth);
         if (t->partly) said += QLatin1Char(' ') + tr("Not every bar could be counted.");
     }
-    QLabel *l = words(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights…")));
+    QLabel *l = words(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights and thresholds…")));
     l->setTextFormat(Qt::RichText);
     connect(l, &QLabel::linkActivated, this, [this] { tab_->editAutotuneWeights(); });
     if (guess(r, r.current).known && !weightgraph::estimate(r.effects, stock, stock, r.kind == QLatin1String("int")).known)
@@ -874,7 +875,7 @@ QWidget *Page::buildAutotune() {
     };
     caption(options, tr("How it is worked out"));
     // First: it is the one choice that says what the user wants.
-    loan_.weights->setText(tr("Weights…"));
+    loan_.weights->setText(tr("Weights and thresholds…"));
     loan_.weights->setToolTip(tr("What counts how much for this goal: latency, throughput, power, memory and more."));
     loan_.weights->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     glyphs::button(loan_.weights, "sliders");
@@ -1105,7 +1106,13 @@ void Page::fillReport() {
     QStringList own;
     const QJsonObject weights = tab_->autotuneWeights(goal_);
     for (auto it = weights.constBegin(); it != weights.constEnd(); ++it) own << autotunereport::objectiveName(it.key()) + QLatin1Char(' ') + QLocale(i18n::effective()).toString(it.value().toDouble());
-    tell(weightsNote_, own.isEmpty() ? tr("The usual weights of this goal") : tr("Yours: %1").arg(own.join(QStringLiteral(", "))));
+    const auto margins = decisionmargins::settings();
+    auto thresholds = tr("Win thresholds: Autotune %1 · Calibration %2")
+        .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3);
+    if (const auto used = report_.d.value("margins").toObject(); !used.isEmpty() && used != margins)
+        thresholds += QLatin1Char('\n') + tr("Proposal used: Autotune %1 · Calibration %2")
+            .arg(used.value("estimate").toDouble(), 0, 'f', 3).arg(used.value("measured").toDouble(), 0, 'f', 3);
+    tell(weightsNote_, (own.isEmpty() ? tr("The usual weights of this goal") : tr("Yours: %1").arg(own.join(QStringLiteral(", ")))) + QLatin1Char('\n') + thresholds);
     const bool old = !report_.d.isEmpty() && !report_.options.isEmpty() && report_.options != tab_->autotuneOptions(goal_) && !tab_->autoRunning_ && !tab_->busy_;
     if (old) tell(optionsNote_, tr("Changed since this proposal.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("again"), tr("Work out again")));
     optionsNote_->setVisible(old);
@@ -1341,7 +1348,7 @@ void Page::askNeed() {
         updateSoon();
     });
     QTimer::singleShot(120000, p, [p] { p->kill(); });
-    p->start(program, {QStringLiteral("--list"), QStringLiteral("--json"), QStringLiteral("--need")});
+    p->start(program, QStringList{QStringLiteral("--list"), QStringLiteral("--json"), QStringLiteral("--need")} + decisionmargins::calibrationArgs(decisionmargins::settings().value("measured").toDouble()));
 }
 
 /// Names the groups that lack data the most, and how many of the proposal's rules a measurement of them could replace.

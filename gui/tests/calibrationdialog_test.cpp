@@ -115,6 +115,13 @@ int main(int argc, char **argv) {
     named<QRadioButton>(d, "At next boot")->setChecked(true);
     CHECK(d.atBoot() && d.request()["op"] == "calibrate_on_boot" && d.request()["cancel"] == false);
 
+    setup.measuredMargin = 0.035;
+    CalibrationDialog custom(setup);
+    CHECK(custom.request()["options"].toObject()["measured_margin"] == 0.035);
+    named<QRadioButton>(custom, "At next boot")->setChecked(true);
+    CHECK(custom.request()["options"].toObject()["measured_margin"] == 0.035 && custom.atBoot());
+    CHECK(decisionmargins::calibrationArgs(0.035) == QStringList({"--measured-margin", "0.035"}));
+
     setup.program = dir.filePath("missing");  // without the state of the data the menu still works
     setup.atBoot = setup.scheduled = true;
     CalibrationDialog b(setup);
