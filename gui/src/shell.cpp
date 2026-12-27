@@ -14,6 +14,7 @@
 #include <QStyle>
 #include <QToolButton>
 #include <QMenu>
+#include <QTimer>
 #include <QAction>
 #include <QVBoxLayout>
 
@@ -80,7 +81,7 @@ void Backdrop::hideEvent(QHideEvent *event) {
 }
 
 TopBar::TopBar(QWidget *parent)
-    : QFrame(parent), left_(new QWidget(this)), right_(new QWidget(this)), nav_(new QFrame(this)),
+    : QFrame(parent), left_(new QWidget(this)), right_(new QWidget(this)), nav_(new QFrame(this)), pill_(new QFrame(nav_)),
       navRow_(new QHBoxLayout(nav_)), rightRow_(new QHBoxLayout(right_)), model_(new QLabel), words_(new QWidget),
       health_(new QPushButton), overflow_(new QToolButton(nav_)) {
     setObjectName(QStringLiteral("expTopbar"));
@@ -89,6 +90,15 @@ TopBar::TopBar(QWidget *parent)
     nav_->setObjectName(QStringLiteral("expNav"));
     navRow_->setContentsMargins(4, 4, 4, 4);
     navRow_->setSpacing(3);
+    pill_->setObjectName(QStringLiteral("expNavPill"));
+    pill_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    pill_->hide();
+    glide_.setParent(this);
+    glide_.setStartValue(0.0);
+    glide_.setEndValue(1.0);
+    glide_.setDuration(theme::richGraphics() ? 220 : 0);
+    glide_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&glide_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { if (!fitting_) glide(v.toDouble()); });
     overflow_->setText(QObject::tr("More"));
     overflow_->setAccessibleName(QObject::tr("More pages"));
     overflow_->setPopupMode(QToolButton::InstantPopup);
@@ -148,6 +158,7 @@ void TopBar::addTool(QWidget *key) { rightRow_->addWidget(key); }
 
 void TopBar::setNavigation(const QList<QPushButton *> &keys) {
     keys_ = keys;
+    lit_ = nullptr;
     for (QPushButton *key : keys_) navRow_->addWidget(key);
     navRow_->addWidget(overflow_);
     level_ = -1;
@@ -202,6 +213,13 @@ void TopBar::apply(int level) {
     words_->setVisible(level < 4);
     int widest = 0;
     for (QPushButton *key : std::as_const(keys_)) {
+        // The only key with a name opens from its picture to the right, so the picture has to stay at the left.
+        const bool solo = !names_ || level >= 5;
+        if (key->property("solo").toBool() != solo) {
+            key->setProperty("solo", solo);
+            key->style()->unpolish(key);
+            key->style()->polish(key);
+        }
         bare(key, !names_ ? !key->isChecked() || level >= 6 : level >= 6 || (level == 5 && !key->isChecked()), "navLabel");
         // The current page's name is heavier and the style's size does not count that: every key has the room for it.
         key->ensurePolished();
@@ -224,6 +242,13 @@ int TopBar::navWidth() const {
 void TopBar::refit() {
     if (fitting_ || keys_.isEmpty() || width() < 100) return;
     fitting_ = true;
+    // Where everything stands now, also in the middle of a move: the next one starts from there.
+    glide_.stop();
+    navFrom_ = nav_->geometry();
+    pillFrom_ = pill_->geometry();
+    widthFrom_.clear();
+    for (const QPushButton *key : std::as_const(keys_)) widthFrom_ << key->width();
+    const bool whole = overflow_->isHidden();
     const int margin = theme::GAP_L, gap = theme::GAP_M;
     int left = 0, right = 0, middle = 0;
     for (auto *key : keys_) key->show();
@@ -256,6 +281,34 @@ void TopBar::refit() {
     for (QWidget *w : {left_, right_}) w->layout()->activate();  // a group of the same width still moves its parts
     fitted_ = parts();
     fitting_ = false;
+
+    navTo_ = nav_->geometry();
+    widthTo_.clear();
+    for (const QPushButton *key : std::as_const(keys_)) widthTo_ << key->width();
+    const auto on = std::find_if(keys_.cbegin(), keys_.cend(), [](const QPushButton *key) { return key->isChecked() && !key->isHidden(); });
+    QPushButton *const before = std::exchange(lit_, on == keys_.cend() ? nullptr : *on);
+    pill_->setVisible(lit_);
+    // The keyboard's frame does not stay behind on a page that was left with a click or a shortcut.
+    if (before && lit_ && before != lit_)
+        for (QPushButton *key : std::as_const(keys_)) if (key != lit_ && key->hasFocus()) key->clearFocus();
+    // Only a change of page moves; a new size, font or word puts the pill in its place at once.
+    const bool moves = isVisible() && before && lit_ && before != lit_ && whole && overflow_->isHidden() && glide_.duration() > 0;
+    glide(moves ? 0 : 1);
+    // The new page is drawn first: a slow one would eat the first frames.
+    if (moves) QTimer::singleShot(0, this, [this, to = lit_] { if (lit_ == to && pill_->geometry() != to->geometry()) glide_.start(); });
+}
+
+void TopBar::glide(double part) {
+    if (!lit_) return;
+    const auto at = [part](int from, int to) { return from + int(std::lround((to - from) * part)); };
+    if (part < 1 || nav_->geometry() != navTo_) {
+        for (int i = 0; i < keys_.size(); ++i) keys_[i]->setFixedWidth(at(widthFrom_[i], widthTo_[i]));
+        const int wide = navWidth();
+        nav_->setGeometry((at(2 * navFrom_.x() + navFrom_.width(), 2 * navTo_.x() + navTo_.width()) - wide) / 2, navTo_.y(), wide, navTo_.height());
+        navRow_->activate();
+    }
+    const QRect to = lit_->geometry();
+    pill_->setGeometry(at(pillFrom_.x(), to.x()), to.y(), at(pillFrom_.width(), to.width()), to.height());
 }
 
 }  // namespace shell

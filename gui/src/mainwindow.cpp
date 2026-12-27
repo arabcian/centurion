@@ -674,6 +674,7 @@ void MainWindow::rebuildExperimentalNavigation() {
         button->setObjectName(QStringLiteral("expNavButton"));
         button->setCheckable(true);
         button->setAutoExclusive(true);
+        button->setFocusPolicy(Qt::TabFocus);  // a click has the pill; the focus frame is for the keyboard
         button->setProperty("navLabel", label);
         button->setProperty("pageId", id);
         button->setIconSize(QSize(20, 20));

@@ -133,6 +133,30 @@ int main(int argc, char **argv) {
     CHECK(unrest() == 0);
     CHECK(chip->width() > before && chip->width() >= chip->sizeHint().width());
 
+    // The mark of the current page slides to the chosen one; choices in quick succession end under the last.
+    bar.setNamesWanted(false);
+    const auto *mark = bar.findChild<QFrame *>(QStringLiteral("expNavPill"));
+    CHECK(mark && mark->geometry() == keys.first()->geometry());
+    const auto choose = [&](int page) {
+        for (int i = 0; i < keys.size(); ++i) keys[i]->setChecked(i == page);
+        bar.refit();
+    };
+    choose(6);
+    CHECK(mark->geometry() != keys[6]->geometry());  // on its way, not there at once
+    for (const int page : {3, 7, 1, 4}) {
+        run(40);
+        const int stood = mark->x();
+        choose(page);
+        CHECK(mark->x() == stood);  // from where it was, without a jump
+    }
+    run(400);
+    CHECK(mark->geometry() == keys[4]->geometry());
+    CHECK(unrest() == 0);
+    choose(2);
+    bar.resize(1500, shell::TopBar::HEIGHT);  // a new size puts it in its place at once
+    CHECK(mark->geometry() == keys[2]->geometry());
+    CHECK(unrest() == 0);
+
     QWidget page;
     auto *row = new QHBoxLayout(&page);
     auto *value = new QLabel(QStringLiteral("71 °C"));

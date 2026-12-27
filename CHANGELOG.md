@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Top bar: the page mark slides
+- The mark of the current page **slides to the chosen page** (0.22 s) and its name opens from the picture; before, both jumped. Quick clicks turn it
+  on its way, and pages open as fast as before. The focus frame on a page key is now for the keyboard only.
+
 ### Calibration: schedulers, SMT, the clock driver's mode and NVIDIA interrupts
 - **Every installed sched_ext scheduler is measured**, with the modes that start it differently, and so are SMT off and the other modes of the clock
   driver. Each gets runs of its own, at most 15 % of the time. Results are in the report; autotune does not choose any of them for you.
