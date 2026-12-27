@@ -358,3 +358,23 @@ fn new_coverage_profiles_detect_faults() {
     assert_eq!((end(&lines)["status"].as_str(),code),(Some("fail"),1));
     assert_eq!(end(&lines)["error_stats"]["scattered"]["wrong_words"],1);
 }
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn wait_answers_every_line_and_ends_with_stdin() {
+    use std::io::Write;
+    let Some(dev) = cpu_device() else { return };
+    let mut c = Command::new(BIN).args(["wait", "--device", &dev]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(c.stdout.take().unwrap()).lines().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+    let mut input = c.stdin.take().unwrap();
+    assert_eq!(out.next().unwrap()["ev"], "ready");
+    for _ in 0..2 {
+        writeln!(input).unwrap();
+        let v = out.next().unwrap();
+        assert_eq!(v["ev"], "wait", "{v}");
+        assert!(v["us"].as_f64().unwrap() >= 0.0 && v["waits"].as_u64().unwrap() >= 48, "{v}");
+    }
+    drop(input);
+    assert!(out.next().is_none());
+    assert_eq!(c.wait().unwrap().code(), Some(0));
+}

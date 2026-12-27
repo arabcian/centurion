@@ -199,7 +199,7 @@ pub(super) fn plan_data(
 ) -> Value {
     let phases: Vec<_>=split(items,scale,budget).into_iter().map(|(ph,its,secs)|{
         let cost=est_secs(ph,union_benches(ph,&its),scale).max(1.0);
-        let p=progress(c,ph,&phase_factors(&its));
+        let p=progress(c,ph,&mixed_factors(&its));
         let d=progressive.then(||Depth::progressive(p.stage(),its.len(),p.polish,surprise_rate(c,ph).is_some_and(|r|r>SURPRISE_HIGH)));
         json!({"phase":ph.name(),"knobs":its.len(),"seconds_per_run":cost,"budget_seconds":finite(secs),
                "max_runs":((secs/cost) as usize).clamp(12,dp.cap),"logged":c.rows.iter().filter(|r|r.phase==ph).count(),

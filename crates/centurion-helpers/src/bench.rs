@@ -406,6 +406,66 @@ pub fn collapse_child(exe: &std::path::Path, s: &mut Sample) -> Result<(), Strin
     Ok(())
 }
 
+/// The `wait` mode of centurion-gpustress on the NVIDIA card, kept open between runs: a line in, a result out.
+struct GpuWait { ask: std::process::ChildStdin, answers: std::sync::mpsc::Receiver<Value> }
+enum GpuState { Closed, Open(GpuWait), Failed }
+static GPU: std::sync::Mutex<GpuState> = std::sync::Mutex::new(GpuState::Closed);
+
+impl GpuWait {
+    fn open() -> Result<GpuWait, String> {
+        let tool = || crate::intel_uv_search::gpustress().ok_or("centurion-gpustress is not installed");
+        let list = tool()?.arg("list").output().map_err(|e| e.to_string())?;
+        let pci = serde_json::from_slice(&list.stdout).ok().as_ref().and_then(nvidia_in).ok_or("no NVIDIA card with a Vulkan driver")?;
+        let mut child = tool()?.args(["wait", "--device", &pci]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+        let (Some(ask), Some(out)) = (child.stdin.take(), child.stdout.take()) else { return Err("no pipe".into()) };
+        let (tx, answers) = std::sync::mpsc::channel();
+        // Ends with the child, which ends when `ask` is closed.
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(serde_json::from_str(&l).unwrap_or(Value::Null)).is_err() { break; }
+            }
+            let _ = child.wait();
+        });
+        let w = GpuWait { ask, answers };
+        w.answer("ready")?;
+        Ok(w)
+    }
+    /// Its own timeout for a hung GPU is 10 s.
+    fn answer(&self, kind: &str) -> Result<Value, String> {
+        let v = self.answers.recv_timeout(Duration::from_secs(15)).map_err(|_| "no answer from the GPU")?;
+        if v["ev"] == kind { Ok(v) } else { Err(v["msg"].as_str().unwrap_or("unexpected answer").to_owned()) }
+    }
+    fn measure(&mut self) -> Result<f64, String> {
+        self.ask.write_all(b"\n").map_err(|e| e.to_string())?;
+        self.answer("wait")?["us"].as_f64().ok_or_else(|| "unexpected answer".into())
+    }
+}
+
+/// PCI address of the NVIDIA card in `centurion-gpustress list`.
+fn nvidia_in(list: &Value) -> Option<String> {
+    list.as_array()?.iter().find(|g| g["vendor_id"] == 0x10de)?["pci"].as_str().map(str::to_owned)
+}
+
+/// What a program waits for the NVIDIA card beyond the work itself (about 0.3 s). None when it cannot be measured, which
+/// is said once: the session goes on without it.
+pub fn gpu_wait_us() -> Option<f64> {
+    let mut g = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(*g, GpuState::Closed) { *g = GpuWait::open().map_or_else(gpu_failed, GpuState::Open); }
+    let GpuState::Open(w) = &mut *g else { return None };
+    match w.measure() { Ok(us) => Some(us), Err(e) => { *g = gpu_failed(e); None } }
+}
+fn gpu_failed(e: String) -> GpuState { eprintln!("\nthe wait for the GPU is not measured: {e}"); GpuState::Failed }
+
+/// Whether the NVIDIA card is in runtime sleep, which a benchmark must not end.
+pub fn nvidia_asleep() -> bool {
+    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().any(|d| {
+        let rd = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default();
+        rd("vendor").trim() == "0x10de" && rd("class").starts_with("0x03") && rd("power/runtime_status").trim() == "suspended"
+    })
+}
+
 /// Whether khugepaged runs: huge pages are on for all programs or for those that ask.
 pub fn khugepaged_on() -> bool {
     std::path::Path::new(KHUGEPAGED).exists()

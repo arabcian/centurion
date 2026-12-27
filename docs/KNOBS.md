@@ -98,8 +98,8 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
-| `cpu.pstate_status` | hayır | — | yalnız kural | driver switch |
-| `cpu.intel_pstate_status` | hayır | — | yalnız kural | driver switch |
+| `cpu.pstate_status` | evet [tek başına] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
+| `cpu.intel_pstate_status` | evet [tek başına] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
 | `cpu.dynamic_epp` | hayır | — | yalnız kural | hands EPP to the kernel: rewrites every EPP row (structural) |
 | `cpu.governor` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
@@ -134,7 +134,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `cpu.wake_latency_us` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.schedutil_rate_limit_us` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `clock.source` | hayır | — | yalnız kural | repair only (structural) |
-| `cpu.smt` | hayır | — | yalnız kural | takes CPUs offline |
+| `cpu.smt` | evet [tek başına; yalnız açıkken] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
 | `cpu.ccd_park` | hayır | — | yalnız kural | takes CPUs offline |
 
 ## Memory (64)
@@ -210,7 +210,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
-| `sched.ext` | hayır | — | yalnız kural | needs a userspace scheduler |
+| `sched.ext` | evet [tek başına; scx_* kuruluysa; modlarıyla: `lavd.gaming` …] | idle[güç+cpu] load[mem+cpu] | — (ölçüm raporda) |  |
 | `kernel.split_lock_mitigate` | hayır | — | yalnız kural | no split locks in the benchmarks: unmeasurable |
 | `kernel.watchdog` | hayır | — | yalnız kural | never disabled |
 | `kernel.nmi_watchdog` | evet | idle[cpu+power] | kural + ölçüm |  |
@@ -270,6 +270,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `wq.affinity_scope` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `wq.cpumask` | evet [X3D veya hibrit] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `irq.affinity` | evet [X3D veya hibrit; irqbalance çalışmıyorken] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
+| `irq.nvidia` | evet [`irq.affinity` gibi; prizde, NVIDIA kartı uyanıkken] | idle[güç+GPU beklemesi] | ölçüm (Gaming: yok) |  |
 | `irq.nvme1`, `irq.nvme2` | hayır | — | — | `irq.nvme` seçiliyse atlanır; yalnız taşınabilen kesmeler yazılır |
 | `sched.llc_epoch_period` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_epoch_affinity_timeout` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
@@ -279,7 +280,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `sched.numa_scan_delay_ms` | hayır | — | — | single NUMA node: no effect |
 | `sched.numa_hot_threshold_ms` | hayır | — | — | memory tiering only |
 | `sched.rseq_slice_ext_nsec` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `kernel.sched_rt_runtime_us` | hayır | — | — | halving it throttles real-time audio and input threads |
+| `kernel.sched_rt_runtime_us` | evet [6.12+; yalnız 950000 ile sınırsız] | idle[cpu] load[mem+cpu] | — (ölçüm raporda) |  |
 | `kernel.sched_rr_timeslice_ms` | hayır | — | — | SCHED_RR programs only: none in the benchmarks |
 | `sched.mc_imbalance_pct` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.mc_min_interval` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |

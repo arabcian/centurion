@@ -676,6 +676,24 @@ EPP than the reference. Rows an older version logged for it stay in the model as
 the frequency die (X3D) or the E-cores (Intel hybrid). Gaming keeps them off the game's
 cores whatever was measured. `irq.affinity` is skipped while irqbalance runs.
 
+**Switches** (`calib::SWITCH_KEYS`): `sched.ext`, `cpu.smt`, `cpu.pstate_status`, `cpu.intel_pstate_status`. Each
+replaces what other rows act on, so a run changes one of them and nothing else, and the design never combines them.
+Their runs stand next to the space-filling ones, take at most 15 % of a phase (one run at least), least measured first,
+and stop after 6 runs per value. `sched.ext` tries every installed scheduler and the modes that start it with
+other arguments (`lavd.gaming`), so `sched.ext_mode` has no runs of its own; it is skipped while a scheduler
+runs already. SMT is only ever switched off, for a run. Autotune does not follow these results: they are in
+`--show`, and the choice stays yours. The same holds for `kernel.sched_rt_runtime_us`, whose stock limit is compared
+with none, on 6.12+ only, where the kernel keeps time for ordinary tasks by itself.
+
+*What they reset.* A new driver mode starts every policy with its own governor, limits and EPP, and SMT takes
+CPUs away. Before such a write every CPU row's files, the scheduler domains' and (SMT) the interrupts' go into the
+journal. The restore puts the switch back first and then writes what differs. nvidia-powerd is stopped
+while CPUs are offline and started again afterwards.
+
+*After a kill.* Every calibration has a guard process in a session of its own. When the calibration ends in
+any way, SIGKILL included, and a journal is left, the guard runs `--restore`. After a crash of the whole
+machine these settings are back by themselves, and the in-flight record keeps the value from being tried again.
+
 **Rows with an estimate that are measured.** `effects::MEASURED` names rows of the hand-set
 table the existing benchmarks can see: long kernel jobs and wait accounting, the 16 KB to
 1 MB shared-memory pages (`always` is left out: the wasted memory is not seen), and in the
@@ -951,6 +969,11 @@ against 100 ms, the time in which an action feels immediate: a wait of 8 ms cut 
 worth 7 % of its family, not a thousandfold gain. Not measured under load, where the wait flips
 between two lengths with where the threads happen to sit, nor on `nohz_full` kernels, which
 refuse the call. What the interrupts of expedited waits cost other programs is not measured.
+
+**Wait for the GPU** (idle phase, only in a session with `irq.nvidia`, about 0.3 s per run). `centurion-gpustress
+wait` sends the NVIDIA card pieces of work of about 0.5 ms and takes the GPU's own time off what the program waited:
+submission, interrupt and wake-up are left (*GPU wait*, latency). It is read against a tenth of a 60 Hz frame. On AC only
+and never on a sleeping card, because the open device keeps the card awake. There is no such benchmark for an NPU.
 
 **Collapse probe** (idle phase, only in a session with one of the three khugepaged limits
 `thp.khp_max_ptes_none`, `_shared`, `_swap`, about 0.1 s per run). A heap filled with small pages asks
@@ -1228,7 +1251,7 @@ All options:
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
 | `--parked [--verdicts] [--json]` | settings left out of calibration and why; `--verdicts` also judges the others (no root needed, see *Settings left out of calibration*) |
 | `--park K1,K2,…` / `--unpark K1,K2,…` | leave settings out of the calibrations to come / measure them again |
-| `--restore` | put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
+| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
 | `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |

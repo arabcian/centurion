@@ -958,7 +958,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Upper bound (ns) of the time-slice extension a user thread may request through rseq: a thread inside a short critical section can ask to finish it before being preempted. Stock 5000. 0 effectively refuses the request. Only matters for programs that use the extension; the kernel clamps what it accepts, so a rejected value is reported by the write.",
       int(0, 100_000), NO, Target::File("/sys/kernel/debug/rseq/slice_ext_nsec"))),
     warn(t("kernel.sched_rt_runtime_us", "Scheduler", "sched_rt_runtime_us",
-      "How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. Never part of a calibration: a halved value would throttle them.",
+      "How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.",
       int(-1, 1_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_runtime_us"))),
     t("kernel.sched_rr_timeslice_ms", "Scheduler", "sched_rr_timeslice_ms",
       "Time slice (ms) of SCHED_RR real-time tasks of equal priority before the next one runs. Stock 100. Only affects programs that run threads in SCHED_RR; ordinary and SCHED_FIFO tasks ignore it.",
@@ -2763,11 +2763,15 @@ pub fn set_thread_slice_us(us: u64) -> std::io::Result<()> {
 
 /// The slice request means something: EEVDF (6.12+) is the scheduler, not sched_ext or Project C.
 pub fn slice_supported() -> bool {
+    kernel_version() >= (6, 12) && !Path::new("/proc/sys/kernel/yield_type").exists()
+        && !crate::scx::active()
+}
+
+/// (major, minor) of the running kernel.
+pub fn kernel_version() -> (u32, u32) {
     let rel = read(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
     let mut it = rel.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());
-    let ver = (it.next().unwrap_or(0), it.next().unwrap_or(0));
-    ver >= (6, 12) && !Path::new("/proc/sys/kernel/yield_type").exists()
-        && !crate::scx::active()
+    (it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
 // ── zram recompression ──────────────────────────────────────────────────
