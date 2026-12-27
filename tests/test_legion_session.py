@@ -44,7 +44,9 @@ class Session(unittest.TestCase):
 
     def test_expiry_is_restored(self):
         end = ls.boot_ms() + 500
-        self.assertEqual(self.follow((0.1, "pending", end), (0.1, "active", end), (0.4, "restored", end)), 0)
+        # Restored about 0.1 s late: far inside this limit, also on a busy machine. The limit itself is tested in verdict().
+        with mock.patch.object(ls, "LATE_MS", 3000):
+            self.assertEqual(self.follow((0.1, "pending", end), (0.1, "active", end), (0.4, "restored", end)), 0)
 
     def test_a_trial_that_never_ends_fails(self):
         end = ls.boot_ms() + 300
