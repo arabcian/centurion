@@ -95,7 +95,8 @@ Columns Columns::setting(int width, Kind kind) {
     Columns c;
     if (kind == Option) { c.stock = width >= 560 ? 120 : 0; c.value = c.editor = 40; return c; }
     if (kind == Launch) { c.value = c.editor = width >= 780 ? 300 : width >= 560 ? 220 : 170; return c; }
-    if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
+    if (width >= 1200) { c.stock = 160; c.value = 362; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
+    else if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
     else if (width >= 780) { c.stock = 84; c.value = 190; c.editor = 156; c.effects = 216; c.undo = 46; }
     else { c.value = 200; c.editor = 150; c.effects = width >= 600 ? 180 : 0; c.undo = c.effects ? 46 : 36; }
     return c;
@@ -252,11 +253,18 @@ void Row::paintEvent(QPaintEvent *) {
     p.drawText(QRectF(PAD, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(face_.brief, Qt::ElideRight, room));
     p.setFont(font());
     const QFontMetricsF fm(font());
-    const double stockRoom = face_.staged ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
+    const double stockRoom = face_.staged || c.now() ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
     if (face_.stockInk) p.setPen(dials::token(face_.stockInk));
     const QString stock = fm.elidedText(face_.stock.isEmpty() ? QStringLiteral("—") : face_.stock, Qt::ElideRight, stockRoom);
     if (c.stock) p.drawText(QRectF(stockX, 0, stockRoom, height()), Qt::AlignLeft | Qt::AlignVCenter, stock);
-    if (face_.staged) {  // the running value may use what the stock value leaves free
+    if (kind_ == Columns::Tuning && c.now()) {
+        const double w = c.now() - 10;
+        const QString arrow = face_.staged ? QStringLiteral(" →") : QString();
+        const bool away = !face_.live.isEmpty() && !face_.stock.isEmpty() && face_.live != face_.stock;
+        p.setPen(dials::token(away ? theme::WARN : theme::FG_DIM));
+        p.drawText(QRectF(valueX, 0, w, height()), Qt::AlignLeft | Qt::AlignVCenter,
+                   fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - fm.horizontalAdvance(arrow)) + arrow);
+    } else if (face_.staged) {  // the running value may use what the stock value leaves free
         const double from = c.stock ? std::min(valueX, stockX + fm.horizontalAdvance(stock) + 14) : valueX, w = editorX - from - 8;
         p.setPen(dials::token(theme::FG_DIM));
         p.drawText(QRectF(from, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - 20) + QStringLiteral(" →"));
@@ -449,6 +457,7 @@ void Heads::paintEvent(QPaintEvent *) {
         const double effectX = span() - PAD - c.effects, valueX = effectX - c.undo - c.value;
         put(PAD, valueX - c.stock - PAD, kind_ == Options ? tr("Option") : tr("Setting"));
         put(valueX - c.stock, c.stock, kind_ == Options ? tr("State") : tr("Stock"));
+        if (kind_ == Settings) put(valueX, c.now(), tr("Now"));
         put(effectX - c.undo - c.editor, c.editor, kind_ == Options ? tr("Add") : tr("Value"));
         objectives(effectX, c.effects);
         return;

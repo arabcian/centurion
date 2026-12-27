@@ -54222,6 +54222,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
         <message><source>Setting</source><translation>Ayar</translation></message>
         <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
         <message><source>Value</source><translation>Değer</translation></message>
         <message><source>Take</source><translation>Al</translation></message>
         <message><source>Now → proposed</source><translation>Şimdi → önerilen</translation></message>
