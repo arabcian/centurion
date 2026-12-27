@@ -50,6 +50,9 @@ const DRIFT_SD: f64 = 0.06;
 const OU_TAU: f64 = 150.0;
 /// Risk aversion of decisions: gain must exceed the margin by this many posterior sds.
 pub const RISK_Z: f64 = 0.5;
+/// Share of a contrast's prior variance the runs must have resolved before `Joint::eval_diff_data` reads
+/// anything from them (below it the division blows rounding up).
+const DATA_INFO_MIN: f64 = 0.02;
 /// Conservative extra risk, in posterior SD units, from independent, held-out
 /// confirmation errors (prediction minus observation, divided by total check SD).
 /// Winsorise outliers, require sustained optimism, and shrink the lower confidence
@@ -1810,6 +1813,26 @@ impl Joint {
         let (mut mu, mut var) = (0.0, 0.0);
         for w in 0..4 { if let Some(m) = self.model(w) { let f = sub(&self.feats(a, w), &self.feats(b, w)); mu += m.mean(&f); var += m.var(&f); } }
         (mu, var)
+    }
+    /// The utility of `a` over `b` as the runs alone tell it: (mean, sd) with the prior's pull taken out of
+    /// every objective (mean / information, variance / information; see `seen_contrast`). A tight prior makes
+    /// an unmeasured knob look like one without effect, this does not. None where an objective that counts
+    /// learned next to nothing about it.
+    pub fn eval_diff_data(&self, a: &[(String, String)], b: &[(String, String)]) -> Option<(f64, f64)> {
+        let (mut mu, mut var, mut any) = (0.0, 0.0, false);
+        for w in 0..4 {
+            let Some(m) = self.model(w) else { continue };
+            let f = sub(&self.feats(a, w), &self.feats(b, w));
+            for (_, wt, fit) in m.parts() {
+                let (post, prior) = (fit.var(&f), fit.prior(&f, &f) * fit.var_scale);
+                let info = 1.0 - post / prior;
+                if !(post > 0.0 && info >= DATA_INFO_MIN) { return None; }
+                mu += wt * fit.mean(&f) / info;
+                var += wt * wt * post / info;
+                any = true;
+            }
+        }
+        (any && mu.is_finite() && var.is_finite()).then(|| (mu, var.sqrt()))
     }
     /// `eval_diff` on one objective alone (its own scale, no goal weight), over the phases whose model
     /// weighs that objective for this goal. None = no such model measured it.

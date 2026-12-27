@@ -1095,6 +1095,12 @@ pub struct Calibration {
     /// took ("busy", "irq", "display", ...). The row holds only their product. A weakened row without an
     /// entry is from before the causes were kept: unknown.
     pub row_why: BTreeMap<(u64, u64), BTreeMap<String, f64>>,
+    /// Settings that new sessions leave out, with why (`calibrate/park.rs`): `{"by": "data"|"user", "t",
+    /// "kernel", ..}`; a record by data also holds the benchmark set of each phase it was judged on (`bv`).
+    /// Their rows stay, and autotune goes on using them.
+    pub parked: BTreeMap<String, Value>,
+    /// Settings the user took back, and when: only sessions after that can leave them out by data again.
+    pub unparked: BTreeMap<String, u64>,
     /// Current kernel (major.minor) and time used to weight records.
     pub kernel: String,
     pub now: u64,
@@ -1992,6 +1998,27 @@ impl Calibration {
     pub fn row_say(&self, r: &Row) -> f64 {
         r.w * if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 } * self.row_env_weight(r.sess)
     }
+    /// Whether new sessions leave `key` out. What the data showed holds for the benchmarks that showed it: a
+    /// phase with another set may see the setting, so it is measured again. The user's word always holds.
+    pub fn is_parked(&self, key: &str) -> bool {
+        self.parked.get(key).is_some_and(|p| p["by"] == "user" || p["bv"].as_object().is_some_and(|m|
+            Phase::ALL.iter().all(|ph| m.get(ph.name()).map_or(true, |bv| *bv == json!(bench_version(*ph))))))
+    }
+    /// Takes a setting back into calibration; false when it was not parked.
+    pub fn unpark(&mut self, key: &str, now: u64) -> bool {
+        let was = self.parked.remove(key).is_some();
+        if was { self.unparked.insert(key.to_owned(), now); }
+        was
+    }
+    /// Designed sessions and runs that set `key` to `value` in `phase` after the user last took the key back,
+    /// on the benchmark set the phase's model is built for.
+    pub fn sessions_with(&self, key: &str, value: &str, phase: Phase) -> (usize, usize) {
+        let (bv, since) = (self.active_bv(phase), self.unparked.get(key).copied().unwrap_or(0));
+        let (mut sess, mut runs) = (BTreeSet::new(), 0);
+        for r in self.rows.iter().filter(|r| r.phase == phase && !r.field && r.bv == bv && r.w > 0.0 && r.t > since
+            && r.cfg.iter().any(|(k, v)| k == key && v == value)) { sess.insert(r.sess); runs += 1; }
+        (sess.len(), runs)
+    }
     /// Whether `kernel` is the running one (major.minor); an unknown current kernel tells nothing apart.
     pub fn this_kernel(&self, kernel: &str) -> bool { self.kernel.is_empty() || major_minor(kernel) == major_minor(&self.kernel) }
     /// Causes of the weakened design rows of `phase`: (cause, rows, mean factor), "unknown" for rows
@@ -2070,6 +2097,8 @@ impl Calibration {
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
         }
+        if !self.parked.is_empty() { signature["parked"] = json!(self.parked); }
+        if !self.unparked.is_empty() { signature["unparked"] = json!(self.unparked); }
         if !self.row_why.is_empty() {
             signature["row_why"] = self.row_why.iter().map(|((s, t), w)| (format!("{s}.{t}"), json!(w))).collect::<Map<_, _>>().into();
         }
@@ -2163,6 +2192,8 @@ impl Calibration {
             if let (Ok(s), Some(h)) = (s.parse::<u64>(), h.as_str()) { c.sess_env.insert(s, h.to_owned()); }
         }
         c.predcheck = v["predcheck"].as_array().cloned().unwrap_or_default();
+        for (k, p) in v["parked"].as_object().into_iter().flatten() { if p.is_object() { c.parked.insert(k.clone(), p.clone()); } }
+        for (k, t) in v["unparked"].as_object().into_iter().flatten() { if let Some(t) = t.as_u64() { c.unparked.insert(k.clone(), t); } }
         // Only for rows still in the log (the oldest are dropped from it).
         let rows: BTreeSet<(u64, u64)> = c.rows.iter().map(|r| (r.sess, r.t)).collect();
         for (id, w) in v["row_why"].as_object().into_iter().flatten() {

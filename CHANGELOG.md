@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: settings without an effect are left out
+- **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per
+  value and an interval inside the margin for every goal; too little data is not "no effect". Autotune's rules and the stored measurements stay.
+- **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
+  again. One taken back is only left out again after 3 new sessions. The page for it comes separately.
+
 ### Calibration: RCU waits and small files
 - **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
   files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these

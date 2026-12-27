@@ -1161,6 +1161,8 @@ sudo centurion-calibrate --only @io --dir /mnt/games   # storage only, measured 
 sudo centurion-calibrate --budget 30 --phase load  # load phase only
 sudo centurion-calibrate --seed 7 --no-confirm     # other random design; skip the confirmation runs
 sudo centurion-calibrate --oat                     # legacy one-knob-at-a-time flow
+centurion-calibrate --parked --verdicts            # settings left out of calibration, and what the data say about the others
+sudo centurion-calibrate --park KEY                # leave a setting out; --unpark KEY measures it again
 centurion-calibrate --show                         # effects per value (n = evidence), pair/triple interactions, model quality
 ```
 
@@ -1184,6 +1186,8 @@ All options:
 | `--list` | the plan: knobs and values, excluded keys and why, depth or progressive stage per phase, runs and time, rows logged (no root needed) |
 | `--list --json [--need]` | the same as data, with the state of every group: coverage, minutes the first look still takes, knobs still open. `--need` also fits the model and ranks the groups by the expected loss of deciding with today's knowledge |
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
+| `--parked [--verdicts] [--json]` | settings left out of calibration and why; `--verdicts` also judges the others (no root needed, see *Settings left out of calibration*) |
+| `--park K1,K2,…` / `--unpark K1,K2,…` | leave settings out of the calibrations to come / measure them again |
 | `--restore` | put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
 | `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
@@ -1210,6 +1214,45 @@ the doubt is. Offline check of the design against a noisy synthetic machine
 (same number of runs, same decision rule, net utility): `cargo test -p
 centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep is
 `cargo test --release -p centurion-helpers --bin centurion-calibrate sweep -- --ignored --nocapture`.
+
+### Settings left out of calibration
+
+A session that ends normally judges every setting of the whole plan and stops measuring those the data show to
+have no effect, so later sessions spend their time on the rest. Only the measuring stops: the rows stay, and
+autotune keeps its rule for the setting and what the model knows about it.
+
+"No effect" and "not measured enough" are kept apart. A setting is left out by data only when
+
+- every value the plan offers was measured in at least 3 sessions, in every phase the setting belongs to;
+- every objective that counts has a model (one that no run of the phase could measure is named in `unmeasured`);
+- for every value, goal (and your own weights, if the session was given them) and measured context, the 80 % interval
+  of the effect lies inside the joint pass's margin, for the setting alone and on top of the goal's best configuration.
+
+The interval is what the runs alone say, without the model's prior. The prior expects small effects, so with it a
+setting that was hardly measured looks like one without any. The rule was chosen on synthetic machines
+(`calsim::parking_rates`, an ignored test, repeats the check on others).
+
+A setting you take back is measured again and can be left out by data only after 3 new sessions. One left out by data
+also comes back by itself when a phase's benchmark set changes, because the new one may see it. One you leave out
+stays out until you take it back. `--only KEY` measures a setting that is left out, without taking it back. What is
+excluded for safety or never offered here is not on this list and cannot be brought in with it (`--list` says why).
+
+`centurion-calibrate --parked --json` needs no root (`schema` 1, `kind` "calibration_parked"):
+
+- `parked[]`: `key`, `label` (null for the families without a row of their own), `by` ("data" or "user"), `t`,
+  `kernel`, `other_kernel` (recorded on another kernel version), `active` (false: measured again because the
+  benchmarks changed). By data also `reference`, `values`, `sessions` (of the least measured value), `runs`, `margin`,
+  `unmeasured` and `effect`, the widest one: `value`, `phase`, `goal`, `mean`, `lo`, `hi`, as utility (0.01 is about
+  1 %, + is better).
+- `taken_back[]`: `key`, `label`, `t`.
+- `verdicts`: null, or with `--verdicts` (fits the models, which takes seconds on a long log) one per setting still
+  measured: `verdict` "no_effect" (left out at the end of the next session), "effect" or "open", and for "open" `why`:
+  "sessions" (too few), "objective" (one that counts has no model yet), "precision" (the interval reaches over the
+  margin) or "combination" (it does so only on top of a goal's best configuration); `effect` can be null.
+- `margin`, `interval` and `min_sessions`: the rule's numbers.
+
+The window changes the list through tune-helper: `{"op":"calibration_park","park":[key,..]}` or `"unpark"`; the answer
+is `{"ok":true}` or `ok` false with `error`. It is refused while a calibration runs.
 
 ## Settings added with benchmark set 5
 
