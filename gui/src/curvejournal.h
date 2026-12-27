@@ -50,7 +50,7 @@ inline QJsonObject inspect(const QJsonObject &request, const QJsonObject &result
     const auto deltas = data.value("curve_deltas").toObject();
     const auto op = request.value("op").toString();
     const bool edited = op == QStringLiteral("apply_gpu_offsets");
-    const bool reset = op == QStringLiteral("reset_gpu_curve");
+    const bool reset = op == QStringLiteral("reset_all") || op == QStringLiteral("reset_gpu_curve");  // the latter: older entries
     const auto flat = data.value("flatten_from");
     bool mismatch = false, unresolved = false;
     if (edited) {

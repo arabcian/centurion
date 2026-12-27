@@ -57,7 +57,7 @@ public:
     /// `done` gets the outcome for a caller that does not see this page (the tray).
     using Told = std::function<void(bool ok, const QString &error)>;
     void applyNamedProfile(const QString &name, Told done = {});
-    void resetCurve(Told done = {});
+    void resetAll(Told done = {});
 
 Q_SIGNALS:
     void profilesChanged();
@@ -245,5 +245,4 @@ private:
     qint64 keepPressedAt_ = 0;  // TrialBar::nowMs()
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
-    void resetCurveImpl(bool fromTrial, const Told &done = {});
 };

@@ -78,7 +78,7 @@ fn capture(power:bool, mem_lock:bool) -> Result<Value,String> {
     let mask = vfcurve::get_boost_mask(g)?;
     let memory = limits::get_clock_offsets(0).mem_offset_mhz.ok_or("VRAM offset unavailable")?;
     if !limits::foreign_memory_offsets(0)?.is_empty() { return Err("Foreign memory P-state offsets; trial refused".into()); }
-    let core = limits::recorded_lock("core_cap",0).ok_or("Prior core lock unknown; use explicit Reset Curve before Trial")?;
+    let core = limits::recorded_lock("core_cap",0).ok_or("Prior core lock unknown; use Reset All before Trial")?;
     let lock = if mem_lock { limits::recorded_lock("mem_lock",0).ok_or("Prior memory lock unknown; unlock VRAM before Trial")? } else { None };
     let pw = if power { Some(power_mw()?) } else { None };
     if gpu::curve_device_identity(0,g,&name)? != device || vfcurve::read_clock_offsets(g)? != ct {

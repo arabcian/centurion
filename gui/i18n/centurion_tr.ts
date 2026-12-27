@@ -10273,9 +10273,10 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
         <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
         <message><source>not applied</source><translation>uygulanmadı</translation></message>
         <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
-        <message><source>Resetting the curve…</source><translation>Eğri sıfırlanıyor…</translation></message>
-        <message><source>The curve is back to stock.</source><translation>Eğri stok değerlere döndü.</translation></message>
-        <message><source>The curve was not reset: %1</source><translation>Eğri sıfırlanamadı: %1</translation></message>
+        <message><source>Resetting the GPU…</source><translation>GPU sıfırlanıyor…</translation></message>
+        <message><source>The GPU is back to stock.</source><translation>GPU stok değerlere döndü.</translation></message>
+        <message><source>The GPU was not fully reset: %1</source><translation>GPU tam sıfırlanamadı: %1</translation></message>
+        <message><source>Reset All</source><translation>Tümünü sıfırla</translation></message>
         <message><source>see the GPU Curve page</source><translation>GPU Eğrisi sayfasına bakın</translation></message>
         <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
         <message><source>Max</source><translation>Azami</translation></message>
@@ -15308,10 +15309,6 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
         <message>
             <source>Apply Offsets</source>
             <translation>Ofsetleri uygula</translation>
-        </message>
-        <message>
-            <source>Reset Curve</source>
-            <translation>Eğriyi sıfırla</translation>
         </message>
         <message>
             <source>Reset All</source>
