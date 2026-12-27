@@ -139,6 +139,23 @@ pub fn recover() -> Result<(), String> {
     let text = String::from_utf8_lossy(&out.stderr);
     Err(format!("calibration recovery incomplete: {}", text.trim().lines().last().unwrap_or("no detail")))
 }
+/// Leaves settings out of calibration (`{"park": [key]}`) or takes them back (`{"unpark": [key]}`): what
+/// `centurion-calibrate --park` / `--unpark` does, whose own checks decide which keys are allowed.
+pub fn park(req: &Value) -> Result<(), String> {
+    root()?;
+    let args = park_args(req)?;
+    if !crate::trusted_path(Path::new(EXE)) { return Err("centurion-calibrate executable is missing or unsafe".into()); }
+    let out = command().args(args).output().map_err(|e| format!("centurion-calibrate: {e}"))?;
+    if out.status.success() { return Ok(()); }
+    let text = String::from_utf8_lossy(&out.stderr);
+    Err(text.trim().lines().last().map_or("centurion-calibrate failed", |l| l.trim_start_matches("centurion-calibrate: ")).to_owned())
+}
+fn park_args(req: &Value) -> Result<[String; 2], String> {
+    let (flag, keys) = match (&req["park"], &req["unpark"]) { (k, Value::Null) => ("--park", k), (Value::Null, k) => ("--unpark", k), _ => return Err("either park or unpark".into()) };
+    let known = |k: &str| k.starts_with(|c: char| c.is_ascii_lowercase()) && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+    let keys: Option<Vec<&str>> = keys.as_array().filter(|a| (1..=500).contains(&a.len())).and_then(|a| a.iter().map(|k| k.as_str().filter(|k| known(k))).collect());
+    Ok([flag.into(), keys.ok_or("park / unpark need a list of settings")?.join(",")])
+}
 fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
     let name = preset_name(&req["preset"])?;
     let goal = req["goal"].as_str().filter(|s| crate::autotune::Goal::ALL.iter().any(|g| g.key() == *s))
@@ -432,6 +449,15 @@ pub fn phase(name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn park_requests_name_settings_and_nothing_else() {
+        assert_eq!(park_args(&json!({"park":["vm.swappiness","thp.shmem_64k"]})).unwrap(), ["--park", "vm.swappiness,thp.shmem_64k"]);
+        assert_eq!(park_args(&json!({"unpark":["thp"]})).unwrap()[0], "--unpark");
+        for bad in [json!({}), json!({"park":[]}), json!({"park":"thp"}), json!({"park":["--restore"]}), json!({"park":["a,b"]}), json!({"park":["a b"]}),
+                    json!({"park":[1]}), json!({"park":["thp"],"unpark":["thp"]})] {
+            assert!(park_args(&bad).is_err(), "{bad}");
+        }
+    }
     #[test]
     fn verification_snapshot_only_accepts_exact_approved_values_and_bounded_metadata() {
         let id = "0123456789abcdef0123456789abcdef";

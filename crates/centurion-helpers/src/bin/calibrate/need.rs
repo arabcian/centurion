@@ -36,8 +36,7 @@ fn losses(cal: &Calibration, phase: Phase, factors: &[Factor], base: &Cfg) -> BT
     let goals = models.len().max(1) as f64;
     for (_, m) in models {
         let (known, new): (Vec<&Factor>, Vec<&Factor>) = factors.iter().partition(|f| pf.set.space.has(&f.key));
-        let mut j = Joint { idle: None, load: None, io: None, dev: None, share: 0.5, ctxs: if base.is_empty() { Vec::new() } else { vec![(1.0, base.clone())] } };
-        match phase { Phase::Idle => j.idle = Some(m), Phase::Load => j.load = Some(m), Phase::Io => j.io = Some(m), Phase::Dev => j.dev = Some(m) }
+        let j = phase_joint(phase, m, base.clone());
         let cands = known.iter().map(|f| std::iter::once((f.reference.clone(), 0.0))
             .chain(f.values.iter().map(|v| (v.clone(), model::modest_cost_at(SEARCH_AT.1, &f.reference, v)))).collect()).collect();
         let p = Problem::new(&j, known.iter().map(|f| f.key.clone()).collect(), cands, Vec::new(), model::RISK_Z, SEARCH_AT.0, cal.unsafe_sets.clone());
