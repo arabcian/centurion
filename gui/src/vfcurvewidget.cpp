@@ -248,6 +248,8 @@ void VfCurveWidget::clearSelection() {
     Q_EMIT selectionChanged();
 }
 
+static constexpr double TITLE = 17;  ///< the strip at the left that the upright title of the axis takes
+
 QRectF VfCurveWidget::plotRect() const {
     const QFontMetrics fm(font());
     const int left = std::max(52, fm.horizontalAdvance(QStringLiteral("00000")) + fm.height() + 12);
@@ -281,6 +283,38 @@ int VfCurveWidget::hitTest(QPointF px) const {
     return best;
 }
 
+/// Where the numbers of the axes stand, and the boxes with the measured point's values. A number that a box would cover is
+/// left out, and the box at the left starts beside the upright title of the axis.
+VfCurveWidget::Scale VfCurveWidget::scale() const {
+    Scale out;
+    const QRectF r = plotRect();
+    QFont small = font();
+    small.setPointSizeF(7.5);
+    const QFontMetricsF fm(small);
+    if (live_.size() == 1 && r.contains(toPixel(live_.first(), r))) {
+        const QPointF v = live_.first(), at = toPixel(v, r);
+        const QString clock = QString::number(v.y(), 'f', 0), volts = QString::number(v.x(), 'f', 1);
+        const double high = fm.height() + 4, left = std::min(r.left() - TITLE, fm.horizontalAdvance(clock) + 8), wide = std::min(76., fm.horizontalAdvance(volts) + 8);
+        out.tags = {{QRectF(r.left() - left, at.y() - high / 2, left, high), clock},
+                    {QRectF(std::clamp(at.x() - wide / 2, 0., std::max(0., width() - wide)), r.bottom() + 1, wide, 15), volts}};
+    }
+    const auto add = [&](const QRectF &box, const QString &number) {
+        if (std::none_of(out.tags.cbegin(), out.tags.cend(), [&](const auto &tag) { return tag.first.intersects(box); })) out.numbers.append({box, number});
+    };
+    const double xs = niceStep(xMax_ - xMin_, 10), ys = niceStep(yMax_ - yMin_, 8);
+    for (double x = std::ceil(xMin_ / xs) * xs; x <= xMax_; x += xs) {
+        const QString number = QString::number(x, 'f', 0);
+        const double wide = fm.horizontalAdvance(number) + 4;
+        add(QRectF(toPixel({x, 0}, r).x() - wide / 2, r.bottom() + 2, wide, 14), number);
+    }
+    for (double y = std::ceil(yMin_ / ys) * ys; y <= yMax_; y += ys) {
+        const QString number = QString::number(y, 'f', 0);
+        const double wide = fm.horizontalAdvance(number) + 2;
+        add(QRectF(r.left() - 4 - wide, toPixel({0, y}, r).y() - 7, wide, 14), number);
+    }
+    return out;
+}
+
 void VfCurveWidget::paintBackground(QPainter &p) {
     p.setRenderHint(QPainter::Antialiasing);
     const bool glass = theme::experimentalEnabled();  // the card behind shows through; no frame, a faint grid
@@ -297,26 +331,21 @@ void VfCurveWidget::paintBackground(QPainter &p) {
     f.setPointSizeF(7.5);
     p.setFont(f);
 
-    // grid + tick labels
+    // The numbers at the lines change with the measured point and are not part of this picture: scale().
     const double xs = niceStep(xMax_ - xMin_, 10), ys = niceStep(yMax_ - yMin_, 8);
+    p.setPen(QPen(grid, 1));
     for (double x = std::ceil(xMin_ / xs) * xs; x <= xMax_; x += xs) {
         const double px = pixel({x, 0}).x();
-        p.setPen(QPen(grid, 1));
         p.drawLine(QPointF(px, r.top()), QPointF(px, r.bottom()));
-        p.setPen(words);
-        p.drawText(QRectF(px - 30, r.bottom() + 2, 60, 14), Qt::AlignHCenter | Qt::AlignTop, QString::number(x, 'f', 0));
     }
     for (double y = std::ceil(yMin_ / ys) * ys; y <= yMax_; y += ys) {
         const double py = pixel({0, y}).y();
-        p.setPen(QPen(grid, 1));
         p.drawLine(QPointF(r.left(), py), QPointF(r.right(), py));
-        p.setPen(words);
-        p.drawText(QRectF(0, py - 7, r.left() - 4, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(y, 'f', 0));
     }
     p.setPen(glass ? words : C(theme::WARN));
     p.drawText(QRectF(r.left(), r.bottom() + 16, r.width(), 14), Qt::AlignHCenter, tr("Voltage (mV)"));
     p.save();
-    p.translate(10, r.center().y());
+    p.translate(10, r.center().y());  // within TITLE
     p.rotate(-90);
     p.drawText(QRectF(-60, -8, 120, 14), Qt::AlignCenter, tr("Frequency (MHz)"));
     p.restore();
@@ -446,6 +475,14 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     }
     QPainter p(this);
     p.drawPixmap(0,0,background_);
+    const Scale marks = scale();
+    {
+        QFont numbers = font();
+        numbers.setPointSizeF(7.5);
+        p.setFont(numbers);
+        p.setPen(C(theme::experimentalEnabled() ? theme::FG_DIM : theme::MUTED));
+        for (const auto &[box, number] : marks.numbers) p.drawText(box, Qt::AlignCenter, number);
+    }
     if (pts_.isEmpty()) return;
     p.setRenderHint(QPainter::Antialiasing);
     const auto r = plotRect();
@@ -550,8 +587,8 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
             p.drawPolygon(QPolygonF{pos+QPointF(-5,-16),pos+QPointF(5,-16),pos+QPointF(0,-8)});
         }
     }
-    if (live_.size() == 1 && r.contains(pixel(live_.first()))) {
-        const auto v = live_.first(), pos = pixel(v);
+    if (!marks.tags.isEmpty()) {
+        const auto pos = pixel(live_.first());
         p.save();
         p.setClipping(false);
         p.setPen(QPen(C(theme::OK), 1.2, Qt::DashLine));
@@ -562,12 +599,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
             p.setPen(C(theme::OK));
             p.drawText(box, Qt::AlignCenter, text);
         };
-        tag({0,pos.y()-9,r.left(),18},QString::number(v.y(),'f',0));
-        // Experimental: no wider than the text, so the axis title and the neighbouring labels stay whole.
-        const QString volts = QString::number(v.x(),'f',1);
-        const bool studio = theme::experimentalEnabled();
-        const double wide = studio ? std::min(76., p.fontMetrics().horizontalAdvance(volts) + 8.) : 76.;
-        tag({std::clamp(pos.x()-wide/2,0.,std::max(0.,width()-wide)),r.bottom()+1,wide,studio ? 15. : 18.}, volts);
+        for (const auto &[box, number] : marks.tags) tag(box, number);
         p.restore();
     }
     // Keep the point centre free for selection and validation markers.

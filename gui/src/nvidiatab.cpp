@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "tablefit.h"
 #include "smartwatch.h"
 #include "onscreen.h"
 #include "platformprofile.h"
@@ -602,7 +603,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         table->setHorizontalHeaderLabels({tr("Index"), tr("Voltage (mV)"), tr("Reference (MHz)"), tr("Last read (MHz)"), tr("Draft (MHz)"), tr("Draft offset (MHz)")});
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->verticalHeader()->hide();
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        TableFit::apply(table);
         for (int i = 0; i < base_.size(); ++i) {
             const QStringList cells{QString::number(pointIds_.value(i, i)), QString::number(base_[i].x()), QString::number(base_[i].y()),
                 i < readFreq_.size() ? QString::number(readFreq_[i]) : QStringLiteral("—"),
@@ -1330,7 +1331,7 @@ void NvidiaTab::showCurveTransactions() {
     table->setHorizontalHeaderLabels({tr("Time"),tr("Operation"),tr("Evidence"),tr("GPU UUID")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    TableFit::apply(table);
     auto *detail = new QPlainTextEdit(dlg); detail->setReadOnly(true);
     layout->addWidget(table,1); layout->addWidget(detail,1);
     if (entries) for (qsizetype i=entries->size();i>0;--i) {

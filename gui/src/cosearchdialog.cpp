@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "tablefit.h"
 #include "consolelog.h"
 #include "unlock.h"
 #include "cosearchdialog.h"
@@ -206,7 +207,7 @@ static void showEvidence(QWidget *parent, const QJsonObject &record) {
             i->setForeground(QBrush(QColor(state==0?theme::OK:state==2?theme::DANGER:theme::WARN)));
         }
     });
-    map->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    TableFit::apply(map);
     tabs->addTab(heat,tr("Isolated probe heatmap"));
     auto *timeline=new QWidget; auto *tv=new QVBoxLayout(timeline);
     auto *filter=new QLineEdit; filter->setPlaceholderText(tr("Filter event ID, boot, core, decision or result…")); filter->setClearButtonEnabled(true); tv->addWidget(filter);
@@ -1233,7 +1234,7 @@ void CoSearchDialog::showSessionArchive() {
     auto *filter = new QLineEdit; filter->setPlaceholderText(tr("Filter CCD, core or candidate…")); filter->setClearButtonEnabled(true); layout->addWidget(filter);
     auto *table = new QTableWidget; table->setColumnCount(6);
     table->setHorizontalHeaderLabels({tr("CCD"), tr("Core"), tr("Logical CPUs"), tr("CO"), tr("Walk state"), tr("Last failed")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers); TableFit::apply(table);
     layout->addWidget(table, 1);
     auto *details = new QPlainTextEdit; details->setReadOnly(true); layout->addWidget(details, 1);
     auto refill = [&] {

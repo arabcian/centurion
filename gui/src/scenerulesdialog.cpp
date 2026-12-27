@@ -1,4 +1,5 @@
 #include "scenerulesdialog.h"
+#include "dialoglook.h"
 #include "dials.h"
 #include "glyphs.h"
 #include "hometab.h"
@@ -171,9 +172,8 @@ SceneRulesDialog::SceneRulesDialog(MainWindow *win, SceneEngine *engine, Store s
     foot->setSpacing(theme::GAP_S);
     foot->addWidget(add_);
     foot->addWidget(problem_, 1);
-    foot->addWidget(cancel);
-    foot->addWidget(save_);
     page->addLayout(foot);
+    page->addLayout(dialoglook::foot({save_}, cancel, false));
 
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(save_, &QPushButton::clicked, this, &SceneRulesDialog::accept);

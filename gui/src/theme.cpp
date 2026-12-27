@@ -1007,6 +1007,9 @@ QCheckBox::indicator { border-radius: 4px; } QRadioButton::indicator { border-ra
 QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @ACCENT; background: @ACCENT_TINT; }
 QCheckBox::indicator:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT_HI, stop:1 @ACCENT); border-color: @ACCENT_SOFT; border-top-color: @ACCENT_TOP; image: url(:/theme/check.png); }
 QCheckBox::indicator:indeterminate { background: @ACCENT_SOFT; border-color: @ACCENT_SOFT; }
+QAbstractItemView::indicator { width: 14px; height: 14px; margin-right: 4px; border: 1px solid @MUTED; border-radius: 4px; background: @WELL; }
+QAbstractItemView::indicator:checked { background: @ACCENT; border-color: @ACCENT_SOFT; image: url(:/theme/check.png); }
+QAbstractItemView::indicator:disabled { border-color: @BORDER_SOFT; }
 QRadioButton::indicator:checked { border-color: @ACCENT;
   background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 @ACCENT_HI, stop:0.40 @ACCENT, stop:0.50 @WELL, stop:1 @WELL); }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: transparent; border-color: @BORDER_SOFT; }
@@ -1297,6 +1300,10 @@ QCheckBox::indicator:checked { background: @TRACK_ON; border-color: @ACCENT_SOFT
 QCheckBox::indicator:indeterminate { background: @ACCENT_TINT; border-color: @ACCENT_SOFT; image: url(:/theme/knob-mid.png); }
 QCheckBox::indicator:disabled { background: @HILITE; border-color: @RIM; image: url(:/theme/knob-off-dim.png); }
 QCheckBox::indicator:checked:disabled { background: @TRACK_OFF; border-color: @RIM; image: url(:/theme/knob-on-dim.png); }
+/* Boxes inside lists, tables and trees: without this an empty one is black on black. */
+QAbstractItemView::indicator { width: 14px; height: 14px; margin-right: 4px; border: 1px solid @MUTED; border-radius: 4px; background: @WELL; }
+QAbstractItemView::indicator:checked { background: @ACCENT; border-color: @ACCENT_SOFT; image: url(:/theme/check.png); }
+QAbstractItemView::indicator:disabled { border-color: @RIM; }
 QRadioButton::indicator { border: 1px solid @BORDER; }
 QRadioButton::indicator:hover { border-color: @ACCENT; background: @WELL; }
 QRadioButton::indicator:checked { border-color: @ACCENT;

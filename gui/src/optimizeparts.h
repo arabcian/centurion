@@ -187,8 +187,11 @@ protected:
         const double w = (width() - 3 * 8) / 4.0, inset = w < 160 ? 9 : 11;
         // Boxes too narrow for both say the name; the bar and its colour say the rest.
         bool both = true;
-        for (int i = 0; i < 4 && state_.word.isEmpty(); ++i)
+        for (int i = 0; i < 4; ++i)
             both = both && QFontMetricsF(small).horizontalAdvance(effectwords::objective(i)) + QFontMetricsF(strong).horizontalAdvance(wording(i)) + 5 <= w - 1 - 2 * inset;
+        bool dash = !both && !state_.word.isEmpty();  // the tooltip says the word whole
+        for (int i = 0; i < 4; ++i)
+            dash = dash && QFontMetricsF(small).horizontalAdvance(effectwords::objective(i)) + QFontMetricsF(strong).horizontalAdvance(QStringLiteral("–")) + 5 <= w - 1 - 2 * inset;
         for (int i = 0; i < 4; ++i) {
             const QRectF box(i * (w + 8) + 0.5, 0.5, w - 1, height() - 1);
             p.setPen(QPen(dials::alpha(dials::token(theme::FG), 0.06), 1));
@@ -200,9 +203,9 @@ protected:
             const QRectF line = box.adjusted(inset, 5, -inset, -(box.height() - 24));
             const auto &shown = then ? then : now;
             const effectwords::Verdict v = shown ? effectwords::judge(*shown, effectwords::STATE) : effectwords::Verdict{};
-            const QString word = both ? wording(i) : QString();
+            const QString word = both ? wording(i) : dash ? QStringLiteral("–") : QString();
             p.setFont(strong);
-            const double wordWidth = std::min(state_.word.isEmpty() ? line.width() : line.width() * 0.62, QFontMetricsF(strong).horizontalAdvance(word));
+            const double wordWidth = std::min(line.width(), QFontMetricsF(strong).horizontalAdvance(word));
             p.setPen(dials::token(!state_.word.isEmpty() || !shown || !v.arrows ? theme::FG_DIM : v.arrows > 0 ? theme::OK : theme::WARN));
             p.drawText(line, Qt::AlignRight | Qt::AlignVCenter, QFontMetricsF(strong).elidedText(word, Qt::ElideRight, wordWidth + 1));
             p.setFont(small);

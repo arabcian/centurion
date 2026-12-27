@@ -10,11 +10,13 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QStyle>
 
 #include <algorithm>
+#include <initializer_list>
 
 namespace dialoglook {
 
@@ -83,6 +85,20 @@ private:
         }
     }
 };
+
+/// The row of keys under a dialog that has no QDialogButtonBox: in the middle too in the experimental interface. In the
+/// classic one the closing key stays at the right end, the others too unless they stand `apart` from it.
+inline QHBoxLayout *foot(std::initializer_list<QWidget *> keys, QWidget *close, bool apart = true) {
+    auto *row = new QHBoxLayout;
+    row->setSpacing(theme::GAP_S);
+    const bool middle = theme::experimentalEnabled();
+    if (middle || !apart) row->addStretch(1);
+    for (QWidget *key : keys) row->addWidget(key);
+    if (!middle && apart) row->addStretch(1);
+    row->addWidget(close);
+    if (middle) row->addStretch(1);
+    return row;
+}
 
 inline void install(QApplication &app) {
     if (theme::experimentalEnabled()) app.installEventFilter(new Filter(&app));

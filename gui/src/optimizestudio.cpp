@@ -147,7 +147,7 @@ QWidget *Page::panel(QWidget *content, int margin) {
 
 QWidget *Page::buildBand() {
     ring_ = new dials::Ring(theme::INFO, 54);
-    head_ = new pageparts::Line;
+    head_ = new pageparts::TwoLines;
     head_->setProperty("role", "title");
     head_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     head_->setTextFormat(Qt::PlainText);
@@ -244,7 +244,9 @@ void Page::showEvent(QShowEvent *e) { QWidget::showEvent(e); arrange(); update_(
 /// Two equal panels beside the middle one in every view, so that whatever stands in the middle of it stands on the
 /// axis of the page: under the four boxes and the tabs, over the primary key.
 void Page::arrange() {
-    const int side = width() >= ROOMY ? 264 : 212;
+    // The longest key of the panel at the right decides with the font how narrow it can be.
+    const int key = loan_.weights ? loan_.weights->sizeHint().width() + 2 * 14 + 4 : 0;
+    const int side = std::max(width() >= ROOMY ? 264 : 212, key);
     const bool room = width() >= SIDE_PANEL, names = width() >= NAMES;
     leftPanel_->setFixedWidth(names ? side : 64);
     leftPanel_->layout()->setContentsMargins(names ? 8 : 6, 8, names ? 8 : 6, 8);

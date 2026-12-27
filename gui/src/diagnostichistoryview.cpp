@@ -1,4 +1,5 @@
 #include "diagnostichistoryview.h"
+#include "tablefit.h"
 #include "diagnosticlogarchive.h"
 #include "diagreport.h"
 #include "diagsources.h"
@@ -181,7 +182,7 @@ static bool openHistory(QWidget *owner) {
     scopes->addWidget(boots, 1);
     layout->addLayout(scopes);
     auto *split=new QSplitter(Qt::Horizontal);layout->addWidget(split,1);
-    auto *tree=new QTreeWidget;tree->setHeaderLabels({tr("Boot / report / event"),tr("Relationship")});tree->setUniformRowHeights(true);tree->header()->setSectionResizeMode(0,QHeaderView::Stretch);split->addWidget(tree);
+    auto *tree=new QTreeWidget;tree->setHeaderLabels({tr("Boot / report / event"),tr("Relationship")});tree->setUniformRowHeights(true);TableFit::apply(tree,0);split->addWidget(tree);
     auto *detail=new QPlainTextEdit;detail->setReadOnly(true);split->addWidget(detail);split->setStretchFactor(1,2);
     auto *bar=new QHBoxLayout;auto *left=new QComboBox;auto *right=new QComboBox;auto *diff=new QPushButton(tr("Compare snapshots"));bar->addWidget(left,1);bar->addWidget(right,1);bar->addWidget(diff);layout->addLayout(bar);
     constexpr int recordIdentityRole = Qt::UserRole + 1;

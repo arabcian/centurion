@@ -21,6 +21,7 @@
 #include "dials.h"
 #include "pageparts.h"
 #include "tunerail.h"
+#include "tablefit.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
 #include "calibrationjobstatus.h"
@@ -490,7 +491,7 @@ void OptimizeTab::buildUi() {
     conflictBanner_->hide();
     auto *conflictRow = new QHBoxLayout;
     conflictRow->addWidget(conflictBanner_, 1);
-    auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…"));
+    auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…").replace(QLatin1Char('&'), QStringLiteral("&&")));
     connect(sourceInspector, &QPushButton::clicked, this, &OptimizeTab::sourceWorkspace);
     if (!studio) { conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow); }
 
@@ -3682,7 +3683,7 @@ void OptimizeTab::showAutotuneHistory() {
         const QStringList cells{record.value("started").toString(),req.value("goal").toString(),req.value("mode").toString(),label,profilediff::display(record.value("elapsed_ms")),record.value("boot").toString(),id};
         const int r=table->rowCount(); table->insertRow(r); for(int c=0;c<cells.size();++c)table->setItem(r,c,new QTableWidgetItem(cells.at(c)));
     }
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive); table->setSortingEnabled(true); layout->addWidget(table,1);
+    TableFit::apply(table); table->setSortingEnabled(true); layout->addWidget(table,1);
     auto *detail=new QPlainTextEdit; detail->setReadOnly(true); layout->addWidget(detail,1);
     connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,detail,byId] {
         const int r=table->currentRow(); if(r<0 || !table->item(r,6)) {detail->clear();return;}
@@ -4611,7 +4612,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         auto *layout = new QVBoxLayout(page);
         layout->setSpacing(6);
         scroll->setWidget(page);
-        tabs->addTab(scroll, studio_ ? QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : title);
+        tabs->addTab(scroll, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
         return layout;
     };
     auto *v = scrollPage(tr("Summary & evidence"));
@@ -5965,7 +5966,7 @@ void OptimizeTab::sourceWorkspace() {
         const int n = table->rowCount(); table->insertRow(n);
         for (int c = 0; c < cells.size(); ++c) table->setItem(n, c, new QTableWidgetItem(cells.at(c)));
     }
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
+    TableFit::apply(table); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
     connect(search, &QLineEdit::textChanged, table, [table](const QString &q) { for (int r = 0; r < table->rowCount(); ++r) { bool match = q.isEmpty(); for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r,c)->text().contains(q, Qt::CaseInsensitive); table->setRowHidden(r, !match); } });
     auto *relations = new QTableWidget(0, 3); relations->setHorizontalHeaderLabels({tr("Covering setting"),tr("Required value"),tr("Covered setting")}); relations->setEditTriggers(QAbstractItemView::NoEditTriggers);
     for (const auto &entry : shadows_) {
@@ -5974,12 +5975,12 @@ void OptimizeTab::sourceWorkspace() {
             for (int c = 0; c < cells.size(); ++c) relations->setItem(r,c,new QTableWidgetItem(cells.at(c)));
         }
     }
-    relations->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); relations->horizontalHeader()->setStretchLastSection(true); tabs->addTab(relations,tr("Coverage rules"));
+    TableFit::apply(relations); tabs->addTab(relations,tr("Coverage rules"));
     auto *conflicts = new QPlainTextEdit; conflicts->setReadOnly(true); QStringList lines;
     for (const auto &entry : reportedConflicts_) { const auto o = entry.toObject(); lines << o.value("kind").toString() + QStringLiteral(": ") + o.value("message").toString(); }
     if (lines.isEmpty()) lines << tr("No conflict messages in the last response; this does not prove there are no conflicts.");
     if (!reportedDrift_.isEmpty()) { lines << QString() << tr("Last observed drift:") << reportedDrift_; if (!reportedDriftCandidates_.isEmpty()) lines << tr("Possible competing services: %1").arg(reportedDriftCandidates_); }
-    conflicts->setPlainText(lines.join(QLatin1Char('\n'))); tabs->addTab(conflicts,tr("Conflict & drift"));
+    conflicts->setPlainText(lines.join(QLatin1Char('\n'))); tabs->addTab(conflicts,tr("Conflict & drift").replace(QLatin1Char('&'), QStringLiteral("&&")));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *semantic = buttons->addButton(tr("Live / Boot / Preset Diff…"),QDialogButtonBox::ActionRole);
     connect(semantic,&QPushButton::clicked,this,&OptimizeTab::showSemanticDiff);
@@ -6014,7 +6015,7 @@ void OptimizeTab::showSemanticDiff() {
     auto *different=new QCheckBox(tr("Hide verified equal rows")); auto *checked=new QCheckBox(tr("Checked draft only"));
     controls->addWidget(preset,1);controls->addWidget(filter,2);controls->addWidget(different);controls->addWidget(checked);layout->addLayout(controls);
     auto *table=new QTableWidget(0,9);table->setHorizontalHeaderLabels({tr("Setting"),tr("Live"),tr("Boot preset"),tr("Selected preset"),tr("Checked draft"),tr("Live / Boot"),tr("Live / Preset"),tr("Boot / Preset"),tr("Scope / Coverage")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);layout->addWidget(table,1);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);table->horizontalHeader()->setStretchLastSection(true);layout->addWidget(table,1);
     auto *summary=new QLabel;layout->addWidget(summary);
     const auto relation=[](Relation r){switch(r){case Relation::Equal:return tr("Match");case Relation::Different:return tr("Different");case Relation::LeftMissing:return tr("Left missing");case Relation::RightMissing:return tr("Right missing");case Relation::BothMissing:return tr("Both missing");case Relation::Invalid:return tr("Invalid value");default:return tr("Unknown");}};
     // JSON integers are converted losslessly by Qt, never through double or QVariant rounding.
@@ -6048,13 +6049,15 @@ void OptimizeTab::showSemanticDiff() {
     const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("optimization/semantic-diff"));const auto state=workspace::read(stateKey);
     auto *header=table->horizontalHeader();const int count=table->columnCount();const auto order=workspace::integers(state.value("order")),widths=workspace::integers(state.value("widths"));
     if(workspacefields::permutation(order,count))for(int i=0;i<count;++i)header->moveSection(header->visualIndex(order[i]),i);
-    if(workspacefields::widths(widths,count,header->minimumSectionSize()))for(int i=0;i<count;++i)table->setColumnWidth(i,widths[i]);
+    // Names and values whole at first; a very long value stops at a third of the window. The last column takes what is left.
+    const auto ownWidths=[=]{table->resizeColumnsToContents();for(int i=0;i<count;++i)table->setColumnWidth(i,std::max(header->sectionSizeHint(i),std::min(table->columnWidth(i),360)));};
+    if(workspacefields::widths(widths,count,header->minimumSectionSize()))for(int i=0;i<count;++i)table->setColumnWidth(i,widths[i]);else ownWidths();
     const auto optionalColumn=[](int i){return (i>=1 && i<=4)||i==8;};
     const auto hidden=state.value("hidden").toArray();if(hidden.size()==count)for(int i=1;i<count;++i)if(optionalColumn(i)&&hidden.at(i).isBool())table->setColumnHidden(i,hidden.at(i).toBool());
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);auto *columnButton=buttons->addButton(tr("Columns"),QDialogButtonBox::ActionRole);auto *menu=new QMenu(columnButton);
     QList<QAction*> columnActions;
     for(int i=1;i<count;++i){if(!optionalColumn(i))continue;auto *action=menu->addAction(table->horizontalHeaderItem(i)->text());columnActions<<action;action->setCheckable(true);action->setChecked(!table->isColumnHidden(i));connect(action,&QAction::toggled,table,[table,i](bool on){table->setColumnHidden(i,!on);});}columnButton->setMenu(menu);
-    menu->addSeparator();auto *reset=menu->addAction(tr("Reset columns"));connect(reset,&QAction::triggered,&dlg,[=]{for(auto *action:columnActions)action->setChecked(true);for(int i=0;i<count;++i){header->moveSection(header->visualIndex(i),i);table->setColumnWidth(i,header->defaultSectionSize());}});
+    menu->addSeparator();auto *reset=menu->addAction(tr("Reset columns"));connect(reset,&QAction::triggered,&dlg,[=]{for(auto *action:columnActions)action->setChecked(true);for(int i=0;i<count;++i){header->moveSection(header->visualIndex(i),i);}ownWidths();});
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);layout->addWidget(buttons);dlg.exec();
     if(!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")){QJsonArray o,w,h;for(int i=0;i<count;++i){o.append(header->logicalIndex(i));w.append(table->isColumnHidden(i)?std::max(header->minimumSectionSize(),header->defaultSectionSize()):table->columnWidth(i));h.append(table->isColumnHidden(i));}workspace::write(stateKey,QJsonObject{{"order",o},{"widths",w},{"hidden",h}});}
 }

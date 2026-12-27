@@ -1006,8 +1006,13 @@ void Tray::rebuild() {
             add(tr("Auto"), 0);
             sub->addSeparator();
             const int start = std::max(100, (f.min + 99) / 100 * 100);
-            for (int r = start; r <= top; r += 100) add(tr("%1 RPM").arg(r), r);
-            if (top % 100) add(tr("%1 RPM (max)").arg(top), top);
+            // About ten steps, so the menu fits a small screen; Overview takes any speed. The one that is set is always among them.
+            const int step = std::max(100, ((top - start) / 10 + 99) / 100 * 100);
+            QList<int> speeds;
+            for (int r = start; r < top; r += step) speeds.append(r);
+            if (f.target > 0 && f.target < top && !speeds.contains(f.target)) speeds.insert(std::lower_bound(speeds.begin(), speeds.end(), f.target), f.target);
+            for (int r : std::as_const(speeds)) add(tr("%1 RPM").arg(r), r);
+            if (top > 0) add(top % 100 ? tr("%1 RPM (max)").arg(top) : tr("%1 RPM").arg(top), top);
         }
         fm->setEnabled(!home->fanBusy());
     }

@@ -1470,8 +1470,11 @@ void HomeTab::showReading(const LiveRow &live, const QString &text) {
         card->setDetail(live.detail, QString(rest).replace(QStringLiteral("  ·  "), QStringLiteral(" · ")));
         return;
     }
-    live.detail->setText(rest);
     live.detail->setToolTip(rest);  // the line is cut where the tile is narrow
+    // The voltage of a resting battery stays in the tooltip: with it the line does not fit its tile.
+    static const QRegularExpression volts(QStringLiteral("\\s*·\\s*\\d+\\.\\d+V$"));
+    if (live.metric == sysinfo::PresentationMetric::Battery) rest.remove(volts);
+    live.detail->setText(rest);
     live.detail->setVisible(!rest.isEmpty());
 }
 
