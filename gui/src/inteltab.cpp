@@ -1396,7 +1396,8 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
         else log(r.message().isEmpty() ? tr("%1 failed").arg(op) : tr("%1 failed: %2").arg(op, r.message()), "err");
         // Only a confirmed write takes over (or ends) the revert responsibility; a cancelled password
         // prompt or a failed reset keeps the running trial and its revert.
-        if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); profileCombo_->setCurrentIndex(-1); }
+        if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }
+        if (r.ok() && op == QLatin1String("reset")) profileCombo_->setCurrentIndex(-1);
         if (r.ok() && j.value("boot_profile").toBool()) {
             if (op == QLatin1String("reset") && held)
                 log(tr("The boot service leaves these values alone until you store a boot profile again or restart the computer."));
