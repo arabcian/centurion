@@ -11,7 +11,7 @@ arayüzdeki **GPU Test** kutusu. Bu belge işin geçmişini bilmeyen birinin dev
 - Planın kodunun çoğu `experimental`de. Eksik kod: X1, A8'in arayüzü ve K2'nin otomatik taraması.
 - Gerçek kartta yalnız 727e803 ve öncesi çalıştı. **PR 63 ve sonrasında eklenen hiçbir şey hiçbir gerçek GPU'da çalıştırılmadı.** AMD ve Intel hiç denenmedi.
 - Kararsız eğride şimdiye kadarki bütün hataları eski yük (`classic`) buldu. Yeni yüklerin ondan iyi olduğunu gösteren bir ölçüm yok.
-- **İlk düzeltilecek şey B-1:** Undervolt planlayıcısı bu kartta hatasız bir karma testi bile "zayıf" sayıyor.
+- Undervolt planlayıcısının hatasız karma testi "zayıf" sayması (B-1) düzeltildi; kartta bir arayüz testiyle doğrulanmalı.
 
 ## 1. Bu işe nereden bakılır
 
@@ -47,7 +47,7 @@ arayüzdeki **GPU Test** kutusu. Bu belge işin geçmişini bilmeyen birinin dev
 | - | `classic` | Yoğun, yuvarlamalı FMA; sonucu ilk iki koşudan alınan referansla karşılaştırır | Faz 1 öncesi | Kararsız eğride 600 s'de 278 hata, ilki 10,1 s'de | Karmada K2'nin yerini tutuyor |
 | K1 | `exact` | Sonucu önceden bilinen f32 işi, referans istemez | e9f65dc | Stokta 0 hata; kararsız eğride de hata bulamadı | Gerçek bir hatayı yakaladığı hiç görülmedi |
 | K3 | `droop` | Yoğun iş, bellek beklemesi, yeniden iş; ani akım değişimi | abaecdd | Kararsız eğride 238 GPU saniyesinde 0 hata | Kendi ölçütü sağlanmadı, payı bu yüzden düşürüldü |
-| K4 | `step` | 1-200 ms boşluklarla değişen büyüklükte işler | abaecdd | Kararsız eğride 34 GPU saniyesinde 0 hata | Saat aralığı ölçütü hiç ölçülmedi; B-1 |
+| K4 | `step` | 1-200 ms boşluklarla değişen büyüklükte işler | abaecdd | Kararsız eğride 34 GPU saniyesinde 0 hata | Saat aralığı ölçütü hiç ölçülmedi |
 | K2 | `power-1/2/4`, `power-mem64/256` | Farklı yoğunlukta FMA zincirleri | 46dab48, düzeltme 5d720ac | Beşi de 60 s hatasız; çoğu yaklaşık 139 W güç sınırında | `power-4` ve `power-mem256` yeniden ölçülmeli (B-4); kazanan seçilmedi |
 | K3-C | `droop-fma-control/barrier/fma` | Yoğun FMA ile `droop`, iki kontrol yüküyle | 46dab48 | Üçü de 60 s hatasız | Eşit iş ve eşit sürede karşılaştırma |
 | K5 | `cache` | Paylaşılan bellek ve 1 MiB çalışma alanı | 7aaff22, yavaş cihaz düzeltmesi 2f385c3 (PR 67) | Çalışmadı (yazılımsal) | Kartta ilk koşu |
@@ -76,7 +76,7 @@ arayüzdeki **GPU Test** kutusu. Bu belge işin geçmişini bilmeyen birinin dev
 | A6 | VRAM hızı ve %5 düşüş uyarısı (yalnız uyarı) | 63583f3 | kod | Art arda iki koşu %2 içinde mi |
 | A7 | Hata özeti: bit sayaçları, adres sınırları | 63583f3 | kod, yazılımsal | Kararsız eğride gerçek hatayla |
 | A8 | Stok referansı al ve doğrula | 7aaff22 | kod | Kartta ilk koşu; arayüzü yok |
-| A9 | `suite`, yük başına süre ve hata, "güçlü geçiş" ölçütü | abaecdd, 63583f3 | kod | **B-1** |
+| A9 | `suite`, yük başına süre ve hata, "güçlü geçiş" ölçütü | abaecdd, 63583f3 | kod, GUI testi | Arayüzden bir kart testi (B-1) |
 | K2-S | "Compare power runs" düğmesi | 7aaff22 | kod | Her `power` yükünden iki geçerli koşu ister; testleri kendisi başlatmaz |
 
 ## 4. Kartta ölçülenler
@@ -108,7 +108,7 @@ daha eski koşular ev dizininde (`~/gpu-*.txt`, `~/gpu-*.jsonl`, `~/kararsiz-*.j
 
 | No | Bulgu | Kanıt | Öneri |
 |---|---|---|---|
-| **B-1** | **Planlayıcı bu kartta hatasız karma testi "zayıf" sayıyor ve voltaj önerisinde kullanmıyor.** `gradePass` her yükten istenen sürenin en az %3,5'i kadar GPU süresi istiyor. `step`in karmadaki sırası %10 ve çoğu bilerek boş geçiyor: 300 s'de 9,1 ve 9,7 s ölçüldü, eşik 10,5 s. Pay süreyle aynı oranda arttığı için testi uzatmak düzeltmez | Stok koşusunun GPU süreleri `uvevidence::fromTest`e verildi, diğer koşullar sağlanmış sayıldı: 9,7 s zayıf, 10,6 s güçlü. `piece()` dizisinden hesap: 100 ms'lik tam işte pay yaklaşık %3,55, 90 ms'de %3,3; kurulum süresi bunu daha da düşürür. Karttaki gerçek kayıt dosyasıyla denenmedi | `step` için ayrı ve daha düşük eşik (örneğin %2) ya da GPU süresi yerine geçiş sayısı. `uvplan_test.cpp` bugün 600 s'de 40 s `step` varsayıyor, kart yaklaşık 19 s verir; teste ölçülen sayılar konmalı |
+| B-1 | **Düzeltildi (27.12).** Planlayıcı bu kartta hatasız karma testi "zayıf" sayıyordu: `gradePass` `step`ten istenen sürenin %3,5'i kadar GPU süresi istiyordu, kart 300 s'de 9,1 ve 9,7 s verdi (eşik 10,5 s). `step` için eşik artık %1,5 | `uvplan_test.cpp` kartta ölçülen sayıları kullanıyor. Arayüzden yapılmış gerçek bir kayıtla henüz denenmedi | Bölüm 7, 4. adımdaki testten sonra planlayıcıda geçişin "zayıf" görünmediğine bak |
 | B-2 | GAMING eğrisi kararsız görünüyor; düzeltilmiş eğri henüz yok | kart | cian eğriyi düşürür (tahmin: tamamı 45 MHz aşağı), sonra 15 dk `mix` |
 | B-3 | Bazı işler çok uzun sürdü: 1292, 618 ve 534 ms (sınır 250). Nedeni bilinmiyor | kart | `end` satırındaki `submit_max_in` yükü ve aşamayı yazar; tekrarında buna ve o andaki saatlere bak |
 | B-4 | `power-4` ve `power-mem256` yavaş bir işten sonra küçülmüş yükle ölçüldü. Kod düzeltildi (5d720ac) | kod, birim testi | Kartta yeniden ölç. Eski sayıları diğerleriyle karşılaştırma |
@@ -129,7 +129,7 @@ daha eski koşular ev dizininde (`~/gpu-*.txt`, `~/gpu-*.jsonl`, `~/kararsiz-*.j
 | `mix` içinde `classic` %60 ve ilk sırada | Ölçülen kararsız eğrilerde hataları yalnız o buldu; ilk paylarla `mix` eski testten geç buldu | 26.12, tek kartın ölçümü |
 | Yeni yükler ve VRAM profilleri isteğe bağlı; `mix` ve beş desen varsayılan, `suite` 3 | Kartta yararı gösterilmeden varsayılan değişmez | 26.12 |
 | Tek yükün geçmesi planlayıcıda kanıt sayılmaz (`classic` zayıf geçiş olarak görünür), hata bulması sayılır | Tek yük eğrinin tamamını sınamaz | 26.12 |
-| "Güçlü geçiş": tam `mix`, en az 5 dk, eğri değişmemiş, çekirdek günlüğü okunmuş, süreler GPU saatinden | Eksik kanıtla voltaj düşürülmesin. PR 63'ten önceki bütün geçişler zayıf sayılır | PR 63. Eşik hatası için B-1 |
+| "Güçlü geçiş": tam `mix`, en az 5 dk, eğri değişmemiş, çekirdek günlüğü okunmuş, süreler GPU saatinden | Eksik kanıtla voltaj düşürülmesin. PR 63'ten önceki bütün geçişler zayıf sayılır | PR 63; `step` eşiği B-1 ile düşürüldü |
 | Yalnız zaman aşımı eğri aleyhine kanıt sayılmaz; test sonucu yine "kaldı" görünür | Nedeni sürücü ya da başka program olabilir | PR 63, önceki kararın yerine geçti |
 | Karma testte her yük süre dolsa da en az bir kez çalışır | Yoksa Intel aramasının kısa testleri boş yere başarısız sayılır | 26.12 |
 | VRAM hız düşüşü uyarıdır, "kaldı" vermez | Soğutma ve başka programlar da düşürür | PR 63 |
@@ -137,7 +137,7 @@ daha eski koşular ev dizininde (`~/gpu-*.txt`, `~/gpu-*.jsonl`, `~/kararsiz-*.j
 
 ## 7. Sıradaki adımlar
 
-1. **B-1'i düzelt.** Kart istemez, küçük bir değişiklik; yapılmadan karttaki yeni uzun testler planlayıcıda işe yaramaz.
+1. B-1 düzeltildi; karttaki testlerden önce bu düzeltmeyi içeren sürümü kur.
 2. **Günlükleri kopyala** (bölüm 4), bilgisayar açıkken.
 3. **Güncel sürümü kur ve kartta stokta çalıştır.** Sıra: yeni yükler birer dakika, sonra VRAM profilleri, sonra 5 dakikalık `mix`. Komutlar aşağıda.
 4. **Düzeltilmiş GAMING eğrisiyle 15 dakika `mix`** (B-2). Arayüzden çalıştırılırsa sonuç planlayıcıya da kaydedilir; komut satırı kaydetmez.
