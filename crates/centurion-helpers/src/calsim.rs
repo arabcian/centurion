@@ -950,5 +950,6 @@ fn parking_rates() {
     let [effect, none] = sum.into_inner().unwrap();
     eprintln!("PARK all: with an effect {}/{} left out, without {}/{}", effect[0], effect[1], none[0], none[1]);
     assert!(effect[0] * 50 <= effect[1], "more than 2 % of the settings with an effect left out");
-    assert!(std::env::var("CENTURION_SIM_MACHINE").is_ok() || none[0] * 3 >= none[1], "too few settings without an effect found");
+    // A smaller margin takes more runs to prove: 156 of 286 at 0.02, 85 of 286 at 0.016 (and 3 of 299, 0 of 323 wrongly).
+    assert!(std::env::var("CENTURION_SIM_MACHINE").is_ok() || none[0] * 5 >= none[1], "too few settings without an effect found");
 }
