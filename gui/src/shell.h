@@ -5,6 +5,7 @@
 #include <QList>
 #include <QPixmap>
 #include <QString>
+#include <QVariantAnimation>
 
 class QHBoxLayout;
 class QLabel;
@@ -49,9 +50,11 @@ protected:
 private:
     void apply(int level);
     int navWidth() const;
+    /// The mark of the current page at a part of its way to that page's key; 1 is the arrangement at rest.
+    void glide(double part);
     QStringList parts() const;
     QWidget *left_, *right_;
-    QFrame *nav_;
+    QFrame *nav_, *pill_;
     QHBoxLayout *navRow_, *rightRow_;
     QLabel *model_;
     QWidget *words_;
@@ -61,6 +64,10 @@ private:
     bool names_ = true, fitting_ = false;
     int level_ = -1;
     QStringList fitted_;
+    QPushButton *lit_ = nullptr;  // the key the pill stands under, or moves to
+    QVariantAnimation glide_;
+    QRect navFrom_, navTo_, pillFrom_;
+    QList<int> widthFrom_, widthTo_;
 };
 
 }  // namespace shell

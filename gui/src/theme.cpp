@@ -1084,9 +1084,12 @@ QPushButton#expNavButton { color: @FG_DIM; background: transparent; border: 1px 
     border-radius: 21px; font-weight: 500; padding: 0 10px; min-height: 40px; }
 QPushButton#expNavButton:hover { background: @HILITE; color: @FG; }
 QPushButton#expNavButton:pressed { background: @HILITE2; }
-QPushButton#expNavButton:checked { color: @FG; background: @NAV_ON; border-color: @ACCENT_RIM; border-top-color: @NAV_LIT; font-weight: 600; }
+QPushButton#expNavButton:checked { color: @FG; background: transparent; font-weight: 600; }
+/* The mark of the current page: it stands under the keys and moves to the one that is chosen. */
+QFrame#expNavPill { background: @NAV_ON; border: 1px solid @ACCENT_RIM; border-top-color: @NAV_LIT; border-radius: 21px; }
 QPushButton#expNavButton:disabled { color: @MUTED; }
 QPushButton#expNavButton[bare="true"] { padding: 0; min-width: 40px; }
+QPushButton#expNavButton[solo="true"] { padding: 0 10px; min-width: 20px; text-align: left; }
 QPushButton#expRound, QToolButton#lockButton { background: transparent; border: 1px solid @RIM; border-radius: 18px;
     padding: 0; min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; }
 QPushButton#expRound:hover, QToolButton#lockButton:hover { background: @HILITE2; border-color: @EDGE; }
