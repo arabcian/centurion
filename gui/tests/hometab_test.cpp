@@ -2839,6 +2839,13 @@ static void optimizeLazyTest() {
             for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
             return found;
         };
+        const auto level = [&](int i) {  // Essential, Changed, All
+            QComboBox *levels = nullptr;
+            for (auto *box : tab.findChildren<QComboBox *>()) if (box->isVisible() && box->count() == 3 && box->itemText(2) == QLatin1String("All")) levels = box;
+            CHECK(levels);
+            levels->setCurrentIndex(i);
+            Q_EMIT levels->activated(i);
+        };
         const auto label = [&](const char *part) {
             QLabel *found = nullptr;
             for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
@@ -2858,7 +2865,7 @@ static void optimizeLazyTest() {
         // The values can be read again without knowing the F5 key.
         CHECK(label("Read the values again"));
         // Settings this computer does not have are counted, and shown when they are asked for.
-        button("All")->click();
+        level(2);
         settle();
         CHECK(!label("Not on this kernel or hardware"));
         press(label("Show them"));
@@ -2867,7 +2874,7 @@ static void optimizeLazyTest() {
         CHECK(!label("Not on this kernel or hardware"));
         // What another program changed can be accepted.
         page->setDrift({QStringLiteral("vm.swappiness")}, {});
-        button("Changed")->click();
+        level(1);
         settle();
         CHECK(label("Changed by another program afterwards"));
         press(label("Leave it and hide the notice"));
@@ -2965,12 +2972,19 @@ static void optimizeLazyTest() {
             for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
             return found;
         };
+        const auto level = [&](int i) {  // Essential, Changed, All
+            QComboBox *levels = nullptr;
+            for (auto *box : tab.findChildren<QComboBox *>()) if (box->isVisible() && box->count() == 3 && box->itemText(2) == QLatin1String("All")) levels = box;
+            CHECK(levels);
+            levels->setCurrentIndex(i);
+            Q_EMIT levels->activated(i);
+        };
         const auto label = [&](const char *part) {
             QLabel *found = nullptr;
             for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
             return found;
         };
-        button("All")->click();
+        level(2);
         settle();
         const auto combo = [&](const char *key) {
             CHECK(page->reveal(QString::fromLatin1(key)));

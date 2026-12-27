@@ -972,6 +972,7 @@ static int widget() {
         for (const int left : {40, 0}) {
             dragged.setPoints(base);
             const QPointF at = d.pixel(120);
+            d.select(120, 120);  // a press on a selected point starts the drag
             const auto mouse = [&](QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons held) {
                 QMouseEvent e(type, pos, dragged.mapToGlobal(pos), button, held, Qt::NoModifier);
                 QApplication::sendEvent(&dragged, &e);
