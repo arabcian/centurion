@@ -670,7 +670,7 @@ void MainWindow::rebuildExperimentalNavigation() {
             : id == QLatin1String("Optimizations") ? tr("Optimize")
             : id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ? QStringLiteral("CPU")
             : id == QLatin1String("NVIDIA Curve") ? QStringLiteral("GPU") : tabs_->tabText(i);
-        auto *button = new QPushButton;
+        auto *button = new shell::NavigationButton;
         button->setObjectName(QStringLiteral("expNavButton"));
         button->setCheckable(true);
         button->setAutoExclusive(true);
