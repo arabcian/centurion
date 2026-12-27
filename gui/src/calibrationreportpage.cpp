@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 #include "calibrationreportpage.h"
 #include "abcoverage.h"
 #include "consolelog.h"
@@ -412,7 +413,7 @@ void CalibrationReportPage::request(bool plan,bool history){
     connect(p,&QProcess::finished,p,&QObject::deleteLater);
     connect(p,&QProcess::errorOccurred,p,[p](QProcess::ProcessError e){if(e==QProcess::FailedToStart)p->deleteLater();});
     QTimer::singleShot(180000,p,[p,timedOut]{if(p->state()!=QProcess::NotRunning){*timedOut=true;p->kill();}});
-    p->start(program_,{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")});
+    p->start(program_, QStringList{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")} + (plan ? decisionmargins::calibrationArgs(decisionmargins::settings().value("measured").toDouble()) : QStringList{}));
 }
 void CalibrationReportPage::displayReport(const QJsonObject &r){
     report_=r;models_->setRowCount(0);interactions_->setRowCount(0);

@@ -924,10 +924,10 @@ fn parking_rates() {
             let (ps, fits) = fit(&sc.factors, &b.rows).expect("simulation fit failed");
             let goals: Vec<_> = goal_models(&ps.space, &fits, Phase::Load).into_iter().map(|(g, m)| {
                 let j = phase_joint(Phase::Load, m, Cfg::new());
-                let best = park::best_of(&j, &sc.factors, &[]);
+                let best = park::best_of(&j, &sc.factors, &[], JOINT_MARGIN);
                 (g.key(), vec![j], best)
             }).collect();
-            left.retain(|f| !matches!(park::judge_values(&goals, Phase::Load, f), park::Verdict::Nothing(_)));
+            left.retain(|f| !matches!(park::judge_values(&goals, Phase::Load, f, JOINT_MARGIN), park::Verdict::Nothing(_)));
         }
         let (mut effect, mut none) = ([0; 2], [0; 2]);
         for f in &sc.factors {

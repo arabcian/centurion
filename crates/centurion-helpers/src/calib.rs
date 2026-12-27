@@ -2000,9 +2000,15 @@ impl Calibration {
     }
     /// Whether new sessions leave `key` out. What the data showed holds for the benchmarks that showed it: a
     /// phase with another set may see the setting, so it is measured again. The user's word always holds.
-    pub fn is_parked(&self, key: &str) -> bool {
-        self.parked.get(key).is_some_and(|p| p["by"] == "user" || p["bv"].as_object().is_some_and(|m|
-            Phase::ALL.iter().all(|ph| m.get(ph.name()).map_or(true, |bv| *bv == json!(bench_version(*ph))))))
+    pub fn is_parked(&self, key: &str) -> bool { self.is_parked_at(key, crate::autotune::JOINT_MARGIN) }
+    /// A smaller winning margin asks for more precision. Data-parked keys
+    /// must be eligible again if the old evidence used a larger margin;
+    /// a key explicitly parked by the user is never silently taken back.
+    pub fn is_parked_at(&self, key: &str, margin: f64) -> bool {
+        self.parked.get(key).is_some_and(|p| p["by"] == "user" ||
+            p["margin"].as_f64().is_some_and(|old| crate::autotune::valid_margin(old) && old <= margin) &&
+            p["bv"].as_object().is_some_and(|m|
+                Phase::ALL.iter().all(|ph| m.get(ph.name()).map_or(true, |bv| *bv == json!(bench_version(*ph))))))
     }
     /// Takes a setting back into calibration; false when it was not parked.
     pub fn unpark(&mut self, key: &str, now: u64) -> bool {
