@@ -1,0 +1,3 @@
+#!/bin/sh
+# centurion-collect: hardware report for adding or improving a model (lpm-collect.sh; --help lists the modes).
+exec bash @LIBEXEC@/collect/lpm-collect.sh "$@"

@@ -3427,8 +3427,8 @@ Kernel uptime: %2
             <translation>1 araç</translation>
         </message>
         <message>
-            <source>What this computer is: model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery.</source>
-            <translation>Bu bilgisayarın bilgileri: model, donanım yazılımı, çekirdek, işlemci, bellek, grafik, ekranlar, diskler, ağ ve pil.</translation>
+            <source>Model, firmware, processor, memory, graphics, displays, drives, network and battery of this computer.</source>
+            <translation>Bu bilgisayarın modeli, donanım yazılımı, işlemcisi, belleği, grafiği, ekranları, diskleri, ağı ve pili.</translation>
         </message>
         <message>
             <source>Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), parts (fan, battery). Turkish or English. Enter opens the best match.</source>

@@ -16,6 +16,7 @@ done
 [[ $(stat -c '%u %a' /usr/libexec/centurion/nvcurve-root-helper) == '0 700' ]] || { echo "nvcurve helper owner or mode is wrong" >&2; bad=1; }
 [[ -f /usr/share/polkit-1/rules.d/49-centurion.rules && -f /usr/share/polkit-1/actions/com.centurion.policy ]] || { echo "polkit files missing" >&2; bad=1; }
 if compgen -G '/etc/systemd/system/*.wants/*' | grep -E 'centurion|nvcurve'; then echo "a boot service was enabled" >&2; bad=1; fi
+centurion-collect --help >/dev/null || { echo "the report tool does not start" >&2; bad=1; }
 export QT_QPA_PLATFORM=offscreen
 [[ $(centurion --version) == "centurion-experimental $version" ]] || { echo "wrong version" >&2; bad=1; }
 # The window opens and stays up: timeout has to end it.

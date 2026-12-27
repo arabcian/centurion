@@ -904,7 +904,10 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         hint->setWordWrap(true); layout->addWidget(hint);
         if (!trafficValid_) {
             auto *warning = new QLabel(tr("Traffic ledger is unavailable or invalid. No measurements can be displayed."));
-            warning->setWordWrap(true); layout->addWidget(warning); dlg.exec(); return;
+            warning->setWordWrap(true); layout->addWidget(warning); layout->addStretch(1);
+            auto *close = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(close);
+            connect(close, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+            dlg.resize(560, 0); dlg.exec(); return;
         }
         auto *range = new QHBoxLayout;
         auto *first = new QDateEdit; auto *last = new QDateEdit;

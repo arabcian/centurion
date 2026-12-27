@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Start, exit and hardware report
+- **A laptop that is not in the model list gets its tray icon at once.** The question whether to report the model held up the start: until it was
+  answered there was no tray icon, and a logout or `kill` in that time was lost, so Centurion had to be killed. It no longer waits for the answer.
+- **`centurion-collect`** makes the hardware report of `lpm-collect.sh` from an installed Centurion, without a copy of the repository.
+- System Information keeps "Related tools" beside its title at 1280 px, and Daily Traffic Charts has a Close key when there is no traffic record.
+
 ### NVIDIA and Firmware pages: crashes in a small window are fixed
 - **Centurion no longer crashes when the window is made about 1050 px wide on the NVIDIA page.** The three cards under the graph asked for less room
   beside each other than under each other, so they turned back and forth without end until the program ran out of stack. At which width, and whether
