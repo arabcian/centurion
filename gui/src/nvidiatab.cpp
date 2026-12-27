@@ -899,38 +899,22 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(bValidate, &QPushButton::clicked, this, &NvidiaTab::validateDraft);
     for (auto *spin : {coreCapSpin_, capCompSpin_, memSpin_, lockMinSpin_, lockMaxSpin_})
         connect(spin, &QSpinBox::valueChanged, vf_, [this] { vf_->setInvalidPoints({}); });
-    resetBtn_ = new QPushButton(tr("Reset Curve"));
+    resetBtn_ = new QPushButton(tr("Reset All"));
     resetBtn_->setObjectName("btnDanger");
-    connect(resetBtn_, &QPushButton::clicked, this, [this] { resetCurve(); });
-    auto *bResetAll = new QPushButton(tr("Reset All"));
-    bResetAll->setObjectName("btnDanger");
-    bResetAll->setToolTip(tr("Everything back to stock: curve offsets, NVML offsets in every P-state (other tools\n"
-                          "can leave some in P2/P5), core and VRAM clock locks, power limit, PowerMizer → Auto."));
-    connect(bResetAll, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Reset All", "Put every NVIDIA setting back to stock?") != QMessageBox::Yes) return;
-        runHelper({{"op", "reset_all"}}, "Everything is back to stock.", "Reset All incomplete",
-                  [this](bool ok, const QJsonObject &reply) {
-                      clearReleasedLocks(reply);  // partial results: clear only what the helper verified
-                      if (ok) { ++trialId_; managedTrialKept_ = false; trial_->cancel(); }
-                      if (ok) {  // the helper released the locks and the cap: the boxes must say so too
-                          coreCapSpin_->setValue(0);
-                          profiles_->setCurrentIndex(-1);
-                      }
-                      syncPowerMizer();
-                      readCurve();  // memory offset comes back from NVML
-                  });
-    });
+    connect(resetBtn_, &QPushButton::clicked, this, [this] { resetAll(); });
+    resetBtn_->setToolTip(tr("Everything back to stock: curve offsets, NVML offsets in every P-state (other tools\n"
+                             "can leave some in P2/P5), core and VRAM clock locks, power limit, PowerMizer → Auto."));
     if (experimental) {
         powerMizer_->setMinimumWidth(120);
         auto *foot = new QHBoxLayout;
         foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, theme::GAP_S);
         QWidget *mizer = pageparts::strip({lbl("PowerMizer", theme::MUTED), powerMizer_});
         trial_->fitBar(mizer);
-        foot->addWidget(new pageparts::ActionBar(pageparts::strip({resetBtn_, bResetAll}), new pageparts::Keys(readBtn_, bApply, bValidate),
+        foot->addWidget(new pageparts::ActionBar(pageparts::strip({resetBtn_}), new pageparts::Keys(readBtn_, bApply, bValidate),
                                                  pageparts::strip({mizer, trial_})));
         frame->addLayout(foot);
     } else {
-        for (auto *button : {readBtn_, bValidate, bApply, resetBtn_, bResetAll}) ch2->addWidget(button);
+        for (auto *button : {readBtn_, bValidate, bApply, resetBtn_}) ch2->addWidget(button);
     }
 
     if (theme::experimentalEnabled()) {
@@ -942,7 +926,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     } else {
         root->addWidget(ctl);
     }
-    actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_, bResetAll};
+    actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_};
     for (auto *button : {bSave, bDef, bLock, bCap, bApply, bDel}) button->setProperty("requiresUnlock", true);
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     setBusy(false);
@@ -1386,7 +1370,7 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
     setBusy(true);
     const auto requestId = payload.value("request_id").toString();
     const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !requestId.isEmpty() &&
-        (op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile") || op == QStringLiteral("reset_gpu_curve"));
+        (op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile") || op == QStringLiteral("reset_all"));
     const auto journalPath = tracked ? curveJournalPath() : QString();
     QJsonObject tx;
     if (tracked) tx = {{"id",requestId},{"operation",op},{"time",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
@@ -1399,7 +1383,7 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
     const auto timedOut = std::make_shared<bool>(false);
     const auto reply = [=, this](const privileged::Result &r) mutable {
         if (journaled) {
-            const auto file = op == QStringLiteral("reset_gpu_curve") ? QStringLiteral("nvcurve_reset_result.json") : QStringLiteral("nvcurve_apply_result.json");
+            const auto file = op == QStringLiteral("reset_all") ? QStringLiteral("nvcurve_reset_result.json") : QStringLiteral("nvcurve_apply_result.json");
             const auto observed = r.ok() ? curvejournal::readResult(RUN_DIR + '/' + file) : QJsonObject{};
             tx["completed"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
             tx["evidence"] = curvejournal::inspect(payload,observed,r.reached,r.ok());
@@ -1989,8 +1973,7 @@ bool NvidiaTab::trialActive() const {
 bool NvidiaTab::trialKept() const { return managedTrialKept_; }
 bool NvidiaTab::trialKeptSince(qint64 ms) const { return managedTrialKept_ && keepPressedAt_ >= ms; }
 
-void NvidiaTab::resetCurve(Told done) { resetCurveImpl(false, done); }
-void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {
+void NvidiaTab::resetAll(Told done) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE") || busy_) {
         const auto why = tr("Reset is unavailable while another operation or fixture is active.");
         log(why); if (done) done(false, why); return;
@@ -1999,32 +1982,23 @@ void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {
     // prompt or a failed reset must not leave the trial's curve unprotected).
     resetBtn_->setText(tr("Resetting…"));
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}, {"trial_request_id",fromTrial ? trialRequestId_ : QString()}}, "Reset successful.", "Reset failed", [this, t0, fromTrial, done](bool ok, const QJsonObject &reply) {
+    runHelper({{"op", "reset_all"}, {"request_id", t0}}, "Everything is back to stock.", "Reset All incomplete", [this, t0, done](bool ok, const QJsonObject &reply) {
         if (done) done(ok, reply.value("error").toString());
-        resetBtn_->setText(tr("Reset Curve"));
-        // A trial reset also releases the VRAM lock. Clear the lock boxes only when the helper verified the
-        // release (or the GPU has no lock API), so the next Apply does not send the trial's lock again.
-        if (fromTrial) clearReleasedLocks(reply);
-        if (!ok) {
-            // The tested curve may still be active: count down again and retry, until it is reset or kept.
-            if (fromTrial) {
-                log(tr("Trial revert failed or was superseded. Read the current GPU state and use an explicit reset if needed; no blind retry."));
-                trialRequestId_.clear();
-            }
-            return;
-        }
+        resetBtn_->setText(tr("Reset All"));
+        clearReleasedLocks(reply);  // partial results: clear only what the helper verified
+        syncPowerMizer();
+        if (!ok) { readCurve(); return; }
         curveReadbackValid_ = false;
         ++trialId_;
         managedTrialKept_ = false;  // what was kept is gone
         trial_->cancel();
         flatFrom_ = -1;
         profiles_->setCurrentIndex(-1);
-        // The op resets the curve and the core cap. Memory offset and VRAM lock are untouched on the GPU,
-        // so the memory box follows NVML (below) and the lock boxes keep showing the lock that is still active.
         restoringCurve_ = true; coreCapSpin_->setValue(0); restoringCurve_ = false;
+        // The boxes and the graph show what was read back, not an assumed reset.
         QJsonArray pts;
         if (loadCurveFile("nvcurve_reset_result.json", t0, &pts)) takeGpuPoints(pts, true);
-        // Keep the last observed curve rather than presenting an assumed reset.
+        else readCurve();
     });
 }
 

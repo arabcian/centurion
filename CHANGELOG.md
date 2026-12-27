@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA page: one reset button
+- **Reset All replaces Reset Curve and Reset All.** It puts everything back to stock without a question first: curve, core cap, VRAM offset and lock,
+  power limit and PowerMizer. The old Reset Curve left the VRAM offset on the card. The tray's *GPU Curve* menu does the same.
+
+### GPU trial: the rollback also works after a sleep
+- **A trial that ran out while the laptop slept is taken back after waking up.** The card was read once, right at the resume, did not read back as the
+  trial had left it, and the trial's settings stayed. It is now read again for up to 15 seconds. A change made by another program is still never
+  overwritten, and the journal now names the value that differed.
+
 ### NVIDIA page no longer jumps while it measures
 - **Live readings no longer move the page.** At some window widths a load reading one pixel wider folded the tiles from one row into two and back,
   and the V/F graph jumped with them. The tiles now keep room for the longest load reading; the other pages with such tiles fold at most once per visit.

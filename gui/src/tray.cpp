@@ -911,11 +911,11 @@ void Tray::rebuild() {
             if (claimCooldown()) applyGpuProfile(tr("GPU Curve"), n);
         });
     nm->addSeparator();
-    connect(nm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset curve")), &QAction::triggered, this, [this, nv] {
+    connect(nm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset All")), &QAction::triggered, this, [this, nv] {
         if (!claimCooldown()) return;
-        notify(tr("GPU Curve"), tr("Resetting the curve…"));
-        nv->resetCurve([this](bool ok, const QString &error) {
-            notify(tr("GPU Curve"), ok ? tr("The curve is back to stock.") : tr("The curve was not reset: %1").arg(error.isEmpty() ? tr("see the GPU Curve page") : error));
+        notify(tr("GPU Curve"), tr("Resetting the GPU…"));
+        nv->resetAll([this](bool ok, const QString &error) {
+            notify(tr("GPU Curve"), ok ? tr("The GPU is back to stock.") : tr("The GPU was not fully reset: %1").arg(error.isEmpty() ? tr("see the GPU Curve page") : error));
         });
     });
     nm->setEnabled(!nv->busy());  // greyed while an NVIDIA helper call is in flight
