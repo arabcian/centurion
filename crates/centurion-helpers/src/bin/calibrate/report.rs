@@ -177,6 +177,12 @@ pub(super) fn show_data(c: &Calibration, status: &str, reason: Option<&str>) -> 
            "evidence":c.evidence_lines()})
 }
 
+/// The measured context most like the present one: without root the live one cannot be read in full.
+pub(super) fn live_context(c: &Calibration) -> String {
+    let power=if centurion_helpers::power::on_ac()==Some(false) {"battery"} else {"ac"};
+    c.context_like(centurion_helpers::calctx::current_profile().as_deref(),power).map_or_else(String::new,|d|Calibration::context_id(&d))
+}
+
 pub(super) fn plan_data(
     c: &Calibration,
     items: &[Item],
@@ -199,9 +205,8 @@ pub(super) fn plan_data(
                "max_runs":((secs/cost) as usize).clamp(12,dp.cap),"logged":c.rows.iter().filter(|r|r.phase==ph).count(),
                "benchmark_version":calib::bench_version(ph),"progress":progress_data(&p),"strategy":d.as_ref().map_or(dp.name,|d|d.name)})
     }).collect();
-    // The measured context most like the present one: without root the live one cannot be read in full.
     let power=if centurion_helpers::power::on_ac()==Some(false) {"battery"} else {"ac"};
-    let cx=c.context_like(centurion_helpers::calctx::current_profile().as_deref(),power).map_or_else(String::new,|d|Calibration::context_id(&d));
+    let cx=live_context(c);
     if models { c.use_fit_store(); }
     let (groups,judged)=need::groups(c,items,&cx,models,scale);
     if models { c.save_fit_store(); }

@@ -13,6 +13,9 @@
 //!                                               groups lack data most, judged by the model (calibrate/need.rs)
 //!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
 //!   centurion-calibrate --verify-history --json  read-only ABBA history without model fitting
+//!   centurion-calibrate --parked [--verdicts] [--json]  settings left out of calibration (calibrate/park.rs);
+//!                                               --verdicts: also what the data say about every other one
+//!   sudo centurion-calibrate --park KEY[,KEY] | --unpark KEY[,KEY]   leave settings out, or measure them again
 //!   sudo centurion-calibrate --restore          put back what an interrupted run changed
 //!   sudo centurion-calibrate --restore --drop   same, and give up originals that cannot be written back
 //!   sudo centurion-calibrate --scene NAME [...] measure in a scene's power context (profile, limits, fan)
@@ -91,6 +94,8 @@ use std::time::{Duration, Instant};
 mod report;
 #[path = "calibrate/need.rs"]
 mod need;
+#[path = "calibrate/park.rs"]
+mod park;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
@@ -802,6 +807,10 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     }
     for (key, group) in keys {
         if only.as_ref().is_some_and(|o| !o.iter().any(|x| selects(x, &key, group))) { continue; }
+        // Named on its own by --only, it is measured all the same.
+        if cal.is_parked(&key) && !only.as_ref().is_some_and(|o| o.contains(&key)) {
+            skipped.push((key, "left out of calibration (centurion-calibrate --parked; --unpark KEY measures it again)".into())); continue;
+        }
         if calib::io_key(&key) { if let Err(e) = disk { skipped.push((key, format!("no storage suite: {e} (--dir PATH on a local disk)"))); continue; } }
         if key.starts_with("kernel.sched_burst_") && live_label("kernel.sched_bore", None).as_deref() == Some("0") {
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
@@ -1771,6 +1780,13 @@ fn phase_weights(w: Weights, phase: Phase) -> [f64; 4] {
 /// Every goal's utility over one phase's per-objective fits (no refit per goal).
 fn goal_models(space: &Arc<model::Space>, fits: &[Option<Arc<model::Fit>>; 4], phase: Phase) -> Vec<(Goal, Model)> {
     Goal::ALL.iter().filter_map(|&g| Model::new(space.clone(), fits.clone(), goal_wts(g, phase)).map(|m| (g, m))).collect()
+}
+
+/// One phase's model on its own, read in the context `cx` (`Calibration::ctx_cfg`).
+fn phase_joint(phase: Phase, m: Model, cx: Cfg) -> Joint {
+    let mut j = Joint { idle: None, load: None, io: None, dev: None, share: 0.5, ctxs: if cx.is_empty() { Vec::new() } else { vec![(1.0, cx)] } };
+    match phase { Phase::Idle => j.idle = Some(m), Phase::Load => j.load = Some(m), Phase::Io => j.io = Some(m), Phase::Dev => j.dev = Some(m) }
+    j
 }
 
 /// How one candidate run is chosen: its expected cost in seconds (`cost`), and whether the design varies
@@ -3301,8 +3317,8 @@ fn main() {
         if centurion_helpers::caljob::managed_child() { die("preset race is not a managed verification option"); }
         Some(race_options(&args).unwrap_or_else(|e| die(&e)))
     } else { None };
-    if flag("--json") && ["--show", "--list", "--verify-history"].iter().filter(|f| flag(f)).count() != 1 {
-        die("--json requires exactly one read-only command: --show, --list or --verify-history");
+    if flag("--json") && ["--show", "--list", "--verify-history", "--parked"].iter().filter(|f| flag(f)).count() != 1 {
+        die("--json requires exactly one read-only command: --show, --list, --parked or --verify-history");
     }
     if flag("--verify-history") && !flag("--json") { die("--verify-history requires --json"); }
     if flag("--status") {
@@ -3315,7 +3331,7 @@ fn main() {
     }
     // The signature must be loaded AFTER acquiring the lock, not before. Read-only
     // commands and the boot supervisor never hold a lock across a child run.
-    let _lock = if flag("--show") || flag("--list") || flag("--verify-history") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
+    let _lock = if flag("--show") || flag("--list") || flag("--parked") || flag("--verify-history") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
         None
     } else {
         if unsafe { libc::geteuid() } != 0 { die("needs root (sudo centurion-calibrate)"); }
@@ -3383,6 +3399,25 @@ fn main() {
     // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
     if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
     let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &disk, battery_now);
+    if flag("--parked") {
+        let d = if flag("--verdicts") {
+            cal.use_fit_store();
+            let judged = park::judge(&cal, &items, &report::live_context(&cal), own_weights);
+            cal.save_fit_store();
+            park::data(&cal, signature_status, Some(&judged))
+        } else { park::data(&cal, signature_status, None) };
+        if flag("--json") { println!("{d}"); } else { park::print(&d); }
+        return;
+    }
+    if flag("--park") || flag("--unpark") {
+        // Without a signature of this machine there is nothing to change in; a session sets the other file aside.
+        if matches!(prior, Prior::SetAside(_)) { die("the stored signature is not this machine's or is damaged: run a calibration first"); }
+        let keys = |f: &str| opt(f).filter(|s| !s.starts_with('-')).unwrap_or_else(|| die(&format!("{f} KEY[,KEY]"))).split(',').map(str::to_owned).collect::<Vec<_>>();
+        let done = if flag("--park") { park::by_user(&mut cal, &keys("--park"), &items, now()) } else { park::take_back(&mut cal, &keys("--unpark"), now()) };
+        if let Err(e) = done.and_then(|()| save(&cal)) { die(&e); }
+        park::print(&park::data(&cal, signature_status, None));
+        return;
+    }
     let total_secs: f64 = items.iter().map(|i| i.secs).sum();
     let depth_opt = opt("--depth");
     if let Some(d) = &depth_opt { if !["lean", "deep", "max"].contains(&d.as_str()) { die("--depth: lean, deep or max"); } }
@@ -3645,6 +3680,17 @@ fn main() {
         // The teardown runs first (process::exit skips destructors).
         centurion_helpers::caljob::phase("restoring");
         drop(td); ensure_recovery_clear();
+        // Everything is measured, stored and put back: what the data show to have no effect is left out from
+        // the next session on. The whole plan is judged, whatever this session was told to measure.
+        if power_ok && !STOP.load(Ordering::SeqCst) {
+            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
+            let judged = park::judge(&cal, &all, &ctx.cx, own_weights);
+            let out = park::apply(&mut cal, &judged, now());
+            if !out.is_empty() {
+                if let Err(e) = save(&cal) { die(&e); }
+                println!("no effect found, left out of the next calibrations: {} (centurion-calibrate --parked shows why, --unpark KEY takes one back)", out.join(", "));
+            }
+        }
         if !power_ok { std::process::exit(EXIT_POWER); }
         if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
         return;

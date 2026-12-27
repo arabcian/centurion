@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: settings without an effect are left out
+- **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per
+  value and an interval inside the margin for every goal; too little data is not "no effect". Autotune's rules and the stored measurements stay.
+- **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
+  again. One taken back is only left out again after 3 new sessions. The page for it comes separately.
+
 ### Calibration: which die comes first on X3D processors
 - **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
   where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.

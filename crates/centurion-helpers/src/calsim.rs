@@ -898,3 +898,57 @@ fn seen_dump() {
         }
     }
 }
+
+/// What `park` leaves out, against the truth, over twelve sessions of 78 runs with a look after every
+/// fourth: settings with an effect of the margin or more (alone or on top of a goal's true optimum, for any
+/// goal) must stay, and most of those without any effect should go. Machines that had no say in the rule
+/// (it was chosen on 7, 19, 43, 101, 211, 307 and 503 ... 617). One per process with `CENTURION_SIM_MACHINE`.
+#[test]
+#[ignore]
+fn parking_rates() {
+    use centurion_helpers::autotune::JOINT_MARGIN;
+    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => vec![701, 709, 719, 727, 733, 739, 743, 751] };
+    let put = |b: &Cfg, k: &str, v: &str| -> Cfg { b.iter().filter(|(a, _)| a != k).cloned().chain([kv(k, v)]).collect() };
+    let one = |sc: &Scenario, seed: u64| -> ([usize; 2], [usize; 2]) {
+        let opt: Vec<Cfg> = Goal::ALL.iter().map(|g| sc.optimum(*g)).collect();
+        let truth = |f: &Factor| Goal::ALL.iter().zip(&opt).flat_map(|(g, o)| [(g, Cfg::new()), (g, o.clone())]).flat_map(|(g, b)| f.values.iter().map(move |v| (g, b.clone(), v)))
+            .map(|(g, b, v)| { let (w, x, y) = (goal_wts(*g, Phase::Load), sc.visible(&put(&b, &f.key, v)), sc.visible(&put(&b, &f.key, &f.reference)));
+                               (0..4).map(|o| w[o] * (x[o] - y[o])).sum::<f64>().abs() }).fold(0.0, f64::max);
+        let (mut b, mut rng, mut left) = (Bench::new(sc, seed), Rng::new(seed ^ 0x77), sc.factors.clone());
+        for sess in 1..=12 {
+            b.session();
+            b.run(&Cfg::new());
+            let prior: Vec<Cfg> = b.rows.iter().map(|r| r.cfg.clone()).collect();
+            for (i, c) in model::design(&left, 67, &mut rng, &Mix::lean(), &prior).into_iter().enumerate() { b.run(&c); if ref_due(i) { b.run(&Cfg::new()); } }
+            if sess % 4 != 0 { continue; }
+            let (ps, fits) = fit(&sc.factors, &b.rows).expect("simulation fit failed");
+            let goals: Vec<_> = goal_models(&ps.space, &fits, Phase::Load).into_iter().map(|(g, m)| {
+                let j = phase_joint(Phase::Load, m, Cfg::new());
+                let best = park::best_of(&j, &sc.factors, &[]);
+                (g.key(), vec![j], best)
+            }).collect();
+            left.retain(|f| !matches!(park::judge_values(&goals, Phase::Load, f), park::Verdict::Nothing(_)));
+        }
+        let (mut effect, mut none) = ([0; 2], [0; 2]);
+        for f in &sc.factors {
+            let (t, gone) = (truth(f), usize::from(!left.contains(f)));
+            if t >= JOINT_MARGIN { effect[0] += gone; effect[1] += 1; } else if t == 0.0 { none[0] += gone; none[1] += 1; }
+        }
+        (effect, none)
+    };
+    let jobs: Vec<(u64, bool)> = machines.iter().flat_map(|m| [(*m, false), (*m, true)]).collect();
+    let (next, sum) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new([[0usize; 2]; 2]));
+    std::thread::scope(|s| for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+        s.spawn(|| while let Some((m, small)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let sc = if *small { Scenario::realistic(*m).scaled(0.4) } else { Scenario::realistic(*m) };
+            let (effect, none) = one(&sc, m * 10 + 1);
+            eprintln!("PARK {m}{}: with an effect {}/{} left out, without {}/{}", if *small { " small" } else { "" }, effect[0], effect[1], none[0], none[1]);
+            let mut t = sum.lock().unwrap();
+            for i in 0..2 { t[0][i] += effect[i]; t[1][i] += none[i]; }
+        });
+    });
+    let [effect, none] = sum.into_inner().unwrap();
+    eprintln!("PARK all: with an effect {}/{} left out, without {}/{}", effect[0], effect[1], none[0], none[1]);
+    assert!(effect[0] * 50 <= effect[1], "more than 2 % of the settings with an effect left out");
+    assert!(std::env::var("CENTURION_SIM_MACHINE").is_ok() || none[0] * 3 >= none[1], "too few settings without an effect found");
+}

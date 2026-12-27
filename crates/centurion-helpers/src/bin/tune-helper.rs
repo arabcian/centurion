@@ -71,6 +71,8 @@
 //!   {"op":"calibrate_now","sessions":N,"budget":MIN,"scene":"..","own":{..},"options":{..},"restore":"defaults"|"originals",
 //!    "recover":bool,"reapply":bool}                   tune-admin-helper only: start a calibration in the background, after
 //!       taking the settings back if asked (start_calibration); options: centurion_helpers::caljob::option_args
+//!   {"op":"calibration_park","park":[key]|"unpark":[key]}   tune-helper only: leave settings out of the calibrations to
+//!       come, or measure them again (centurion_helpers::caljob::park); the list: centurion-calibrate --parked --json
 //!   {"op":"flight_interval","seconds":N}               tune-helper only: flight recorder sample / sync interval
 //!       (5, 10, 30 or 60 s; omit "seconds" to query), see centurion_helpers::flight
 //!   {"op":"pstore_clear"}                              tune-helper only: copy every /sys/fs/pstore record (address-scrubbed) to
@@ -2799,6 +2801,10 @@ fn run() -> Value {
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
+        "calibration_park" => match centurion_helpers::caljob::park(&req) {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         // Calibration at the next boot (GUI): the caller's scene, if any, is resolved in its own home.
         "calibrate_on_boot" => {
             let user = std::env::var("PKEXEC_UID").ok().and_then(|u| centurion_helpers::calctx::user_of(&u));
@@ -3119,7 +3125,7 @@ mod tests {
         for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set", "testing_preset_boot"] {
             assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
         }
-        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore", "testing_preset_save", "testing_preset_apply", "testing_preset_delete"] {
+        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore", "testing_preset_save", "testing_preset_apply", "testing_preset_delete", "calibration_park"] {
             assert!(!ADMIN_OPS.contains(&op) && !PROFILE_OPS.contains(&op), "{op} must stay in tune-helper, behind the PIN");
         }
     }
