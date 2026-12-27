@@ -22,9 +22,9 @@ using Effects = std::array<std::optional<Effect>, 4>;
 /// One setting alone, or the whole state of the machine. All limits stand here.
 /// `floor`: smaller is not an effect; `two`, `three`: from here two and three arrows; `same`: an uncertain value
 /// inside this margin is "no difference", outside it "unclear"; `full`: where a bar reaches its end.
-/// 0.02 is JOINT_MARGIN of the solver (worth changing alone), 0.03 is MARGIN.
+/// 0.016 is JOINT_MARGIN of the solver (worth changing alone).
 struct Limits { double floor, two, three, same, full; };
-inline constexpr Limits KNOB{0.005, 0.02, 0.06, 0.02, 0.10}, STATE{0.01, 0.03, 0.10, 0.03, 0.15};
+inline constexpr Limits KNOB{0.005, 0.016, 0.06, 0.016, 0.10}, STATE{0.01, 0.03, 0.10, 0.03, 0.15};
 
 struct Verdict {
     int arrows = 0;        ///< -3..3, positive is better, 0 is "no difference seen"

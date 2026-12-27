@@ -146,7 +146,7 @@ static void shadowed() {
 static void words() {
     using namespace effectwords;
     CHECK(judge({0.07, 0.005}, KNOB) == (Verdict{3, false}) && judge({-0.03, 0.005}, KNOB) == (Verdict{-2, false}) && judge({0.01, 0.002}, KNOB) == (Verdict{1, false}));
-    CHECK(judge({0.004, 0.001}, KNOB) == Verdict{} && judge({0.01, 0.01}, KNOB) == Verdict{});
+    CHECK(judge({0.004, 0.001}, KNOB) == Verdict{} && judge({0.01, 0.009}, KNOB) == Verdict{});
     CHECK(judge({0.01, 0.05}, KNOB) == (Verdict{0, true}));
     CHECK(judge({0.07, 0.005}, STATE).arrows == 2);
     CHECK(word({3, false}) == "very good" && word({-1, false}) == "slightly bad" && word({0, true}) == "unclear" && word({}) == "same");

@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Autotune acts on smaller gains
+- **A change has to win by 0.016 instead of 0.03** (estimates) **or 0.02** (measured settings). Expect a few more changes than before. In simulation this gave
+  2.4 % more real gain, and 2 of 198 changes were wrong ones. How the calibration chooses its runs stays as it was.
+
 ### Calibration: RCU waits and small files
 - **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
   files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these

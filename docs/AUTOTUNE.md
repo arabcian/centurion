@@ -30,8 +30,8 @@ has an effect vector over five objectives relative to the reference
 | stability  | risk of hangs, resume failures, OOM kills (always a cost) |
 
 `U = Σ weight × effect − 0.10 × deviation`. A candidate is written only if it
-beats the reference by 0.03 — otherwise the setting is left alone. (The joint pass over
-calibrated knobs uses a modesty of 0.05 and a margin of 0.02, see *Decisions*.) Effects are
+beats the reference by 0.016 — otherwise the setting is left alone. (The joint pass over
+calibrated knobs uses a modesty of 0.05 and the same margin (0.016), see *Decisions*.) Effects are
 ordinal estimates taken from kernel documentation plus this machine's evidence;
 a knob that fixes a problem the machine does not show earns nothing.
 
@@ -972,7 +972,7 @@ runs the I/O benchmark, so a full session writes less than before.
 **Objective scale.** An objective used to be the mean of its metrics. A knob moves
 the one or two metrics it acts on, so every benchmark added made every knob look
 smaller: a 10 % better frame tail among eight latency metrics came out as 1.3 %,
-under the 0.03 margin whatever the evidence. An objective is the gain *summed*
+under the 0.03 margin of that time whatever the evidence. An objective is the gain *summed*
 over its scenarios, counted as if two of them carried it (mean × k/2, never below
 the mean): that frame tail is worth 5 %, and a knob lands on the same scale whether
 or not the session also ran the memory probes.
@@ -1079,7 +1079,7 @@ process per objective (Bayesian regression in kernel form):
 - then a **joint pass** searches the best combination of all calibrated knobs
   together — coordinate ascent, joint moves of coupled pairs, restarts — on the
   posterior mean minus 0.5 sd, minus modesty and learned rollback risk, and a
-  margin (0.02) that every change must pay by itself. Modesty counts half here
+  margin (0.016) that every change must pay by itself. Modesty counts half here
   (0.05 × deviation): these are measured values, not estimates, and with 0.03 and
   0.10 a knob needed a gain of about 6 %, so many small gains were lost one by one.
   The calibration still chooses its runs with
@@ -1089,7 +1089,9 @@ process per objective (Bayesian regression in kernel form):
   On eight simulated machines that were not used to choose the values (`calsim.rs`,
   `joint_thresholds`) this took 233 changes instead of 132 and 42 % more true gain, and
   still none where no knob had an effect; with effects 0.4 times as large, 21 instead of
-  2. 3 of these 254 changes made things worse. Not checked on hardware: verify a preset
+  2. 3 of these 254 changes made things worse. That was with a margin of 0.02; 0.016 on four of
+  the machines took 198 changes instead of 183, 2.4 % more true gain, still none where no knob
+  had an effect, and 2 changes that made things worse instead of none. Not checked on hardware: verify a preset
   as a whole with `centurion-calibrate --verify`. The per-knob choices are
   the starting point, so the outcome is never worse under the model; a rule's
   choice among them is held unless the model credibly contradicts it (see
