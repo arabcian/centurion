@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: which die comes first on X3D processors
+- **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
+  where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
+
 ### Profile lists are empty while no profile is loaded
 - **CPU, Intel, AMD GPU and Optimize showed the first saved profile** as if it were loaded, also right after a restart. The field is now empty until a
   profile is loaded or applied, and empty again after a reset. NVIDIA Curve already did this.

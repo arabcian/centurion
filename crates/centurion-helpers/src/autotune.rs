@@ -2462,7 +2462,7 @@ fn cpu_rules(r: &mut Rules) {
             r.set(k(c, "cpu.max_freq_ccd0", "cpu.max_freq_ccd1"), 4_400_000, format!("CCD{c} capped at 4.4 GHz: the 3D V-Cache carries desktop responsiveness; the top bins only add heat and fan noise."));
             r.set(k(f, "cpu.boost_ccd0", "cpu.boost_ccd1"), "0", format!("CCD{f} (frequency die) without boost: background work at base clock, less heat and power."));
         }
-        if p.x3d_driver { r.set("cpu.x3d_mode", "cache", "New threads prefer the boosted V-Cache die."); }
+        if p.x3d_driver && !r.measured_rule("cpu.x3d_mode") { r.set("cpu.x3d_mode", "cache", "New threads prefer the boosted V-Cache die."); }
     }
     // schedutil only: how soon the clock follows a load change.
     if p.schedutil() {
@@ -2521,7 +2521,7 @@ fn cpu_rules(r: &mut Rules) {
     }
 
     // X3D scheduler preference.
-    if p.x3d() && p.x3d_driver {
+    if p.x3d() && p.x3d_driver && !r.measured_rule("cpu.x3d_mode") {
         match r.g {
             Gaming => r.set("cpu.x3d_mode", "cache", "Games have large working sets: new threads prefer the V-Cache die."),
             Throughput => r.set("cpu.x3d_mode", "frequency", "Parallel compute (builds, encoders) benefits more from the higher-clocked die first."),
@@ -4871,6 +4871,21 @@ mod tests {
         assert_eq!(floor(&gains, Goal::Gaming), Some(json!("cpuinfo_min")));
         let harms = gaining_signature(&[("cpu.min_freq", "cpuinfo_min", "lowest_nonlinear")], -0.15);
         assert_ne!(floor(&harms, Goal::Gaming), Some(json!("lowest_nonlinear")));
+    }
+
+    #[test]
+    fn the_v_cache_preference_follows_the_measurement_and_else_the_rule() {
+        let mode = |p: &Profile, g: Goal| get(&decide_weighted(g, p, Weights::for_goal(g)).0, "cpu.x3d_mode").cloned();
+        let blind = gaining_signature(&[("cpu.x3d_mode", "frequency", "cache")], 0.0);
+        for p in [legion(), blind] {
+            assert_eq!(mode(&p, Goal::Gaming), Some(json!("cache")));
+            assert_ne!(mode(&p, Goal::Throughput), Some(json!("cache")));
+        }
+        let cache = gaining_signature(&[("cpu.x3d_mode", "frequency", "cache")], 0.15);
+        assert_eq!(mode(&cache, Goal::Throughput), Some(json!("cache")));
+        let clock = gaining_signature(&[("cpu.x3d_mode", "cache", "frequency")], 0.15);
+        assert_eq!(mode(&clock, Goal::Gaming), Some(json!("frequency")));
+        assert_eq!(mode(&clock, Goal::Desktop), Some(json!("frequency")));
     }
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured
