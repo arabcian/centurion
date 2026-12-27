@@ -92,7 +92,7 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 
 Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effects::MEASURED` listesindeki 30 satır da ölçülür ve autotune sonucu izler): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
-Özet: 265 knob · kalibre + autotune 142 · yalnız autotune kuralı 47 · hiçbiri 76
+Özet: 265 knob · kalibre + autotune 145 · yalnız autotune kuralı 45 · hiçbiri 75
 
 ## CPU (38)
 
@@ -144,7 +144,7 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `thp.enabled` | hayır | — | yalnız kural (birleşik knob üzerinden) | tested as the thp group |
 | `thp.shmem_enabled` | evet | idle[mem] load[mem] | ölçüm (joint) |  |
 | `thp.defrag` | evet | load[mem] | kural + ölçüm |  |
-| `thp.khugepaged_defrag` | hayır | — | — | khugepaged: minutes |
+| `thp.khugepaged_defrag` | hayır | — | — | acts only when no free 2 MB block is left |
 | `thp.mthp_16k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
 | `thp.mthp_32k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
 | `thp.mthp_64k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
@@ -153,16 +153,16 @@ Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effect
 | `thp.mthp_512k` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_1m` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_shmem_64k` | evet | idle[mem] load[mem] | ölçüm (joint) |  |
-| `thp.khp_max_ptes_none` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_pages_to_scan` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_scan_sleep_ms` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_max_ptes_swap` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_alloc_sleep_ms` | hayır | — | — | khugepaged: minutes |
+| `thp.khp_max_ptes_none` | evet (THP kapalıysa atlanır) | idle[khugepaged] | kural + ölçüm |  |
+| `thp.khp_pages_to_scan` | hayır | — | yalnız kural | khugepaged's pace: minutes |
+| `thp.khp_scan_sleep_ms` | hayır | — | yalnız kural | khugepaged's pace: minutes |
+| `thp.khp_max_ptes_swap` | evet (THP kapalıysa veya takas yoksa atlanır) | idle[khugepaged] | kural + ölçüm |  |
+| `thp.khp_alloc_sleep_ms` | hayır | — | — | a pause of a minute |
 | `mm.lru_gen` | evet | idle[mem+cpu] load[mem+cpu] | kural + ölçüm |  |
 | `mm.lru_gen_min_ttl` | evet | load[mem] | kural + ölçüm |  |
 | `mm.ksm_run` | hayır | — | yalnız kural | no effect without mergeable memory |
 | `mm.ksm_advisor` | hayır | — | — | no effect without mergeable memory |
-| `thp.khp_max_ptes_shared` | hayır | — | — | khugepaged: minutes |
+| `thp.khp_max_ptes_shared` | evet (THP kapalıysa atlanır) | idle[khugepaged] | ölçüm (joint) |  |
 | `thp.use_zero_page` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.compact_unevictable_allowed` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.dirtytime_expire_seconds` | hayır | — | — | 12 h timestamp age: longer than a run, unmeasurable |
@@ -636,7 +636,7 @@ görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir
 | `amd.pmf_actions_ms` | AMD Smart PC: karar aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
 | `snd.acp_power_gating` | AMD mikrofon: boştayken kapat | Optimize | 0 | 1 → güç +1, gecikme −1 |
 
-## Araştırılmış etkiler (155)
+## Araştırılmış etkiler (156)
 
 `crates/centurion-helpers/src/effects_tuned.rs` tablosu: kalibrasyonun ölçebildiği satırlar ve yalnızca ağırlık grafiğinde görünecek olanlar. Değerler belgelerden ve yayımlanmış testlerden
 çıkarılmış **tahmindir, hiçbiri bu makinede ölçülmedi**; gerçek ölçüm varsa o geçerlidir. Kaynak yönü destekler, büyüklük (−3…+3) yorumdur. Artı her zaman daha iyidir. Bu satırlar
@@ -676,6 +676,7 @@ kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayım
 | `thp.khp_pages_to_scan` | 4096 | 16384 → işlem hacmi +1, güç −1; 1024 → işlem hacmi −1, güç +1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.khp_scan_sleep_ms` | 10000 | 60000 → işlem hacmi −1, güç +1; 1000 → işlem hacmi +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.khp_max_ptes_swap` | 64 | 0 → işlem hacmi −1, bellek +1, depolama +1; 256 → işlem hacmi +1, bellek −1, depolama −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_max_ptes_shared` | 256 | 0 → işlem hacmi −1, bellek +1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.use_zero_page`, `thp.shrink_underused` | 1 | 0 → bellek −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `mm.lru_gen` | 7 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
 | `mm.lru_gen_min_ttl` | 0 | 1000 → gecikme +2, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
