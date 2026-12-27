@@ -1276,6 +1276,7 @@ excluded for safety or never offered here is not on this list and cannot be brou
   margin) or "combination" (it does so only on top of a goal's best configuration); `effect` can be null.
 - `margin`, `interval` and `min_sessions`: the rule's numbers.
 
+The page is Optimize → Calibration → Left out (`calibrationreportpage.cpp`): the list, and *Measure again* for the selected settings.
 The window changes the list through tune-helper: `{"op":"calibration_park","park":[key,..]}` or `"unpark"`; the answer
 is `{"ok":true}` or `ok` false with `error`. It is refused while a calibration runs.
 

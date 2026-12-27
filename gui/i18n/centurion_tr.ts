@@ -50817,6 +50817,40 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>Weak</source><translation>Zayıf</translation></message>
         <message><source>Weighted historical effects (without posterior intervals): %1</source><translation>Ağırlıklı geçmiş etkiler (posterior aralık yok): %1</translation></message>
         <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>Left out</source><translation>Dışarıda kalanlar</translation></message>
+        <message><source>Reason</source><translation>Neden</translation></message>
+        <message><source>Values tried</source><translation>Denenen değerler</translation></message>
+        <message><source>Data</source><translation>Veri</translation></message>
+        <message><source>Largest effect seen</source><translation>Görülen en büyük etki</translation></message>
+        <message><source>Since</source><translation>Tarih</translation></message>
+        <message><source>Measure again</source><translation>Yeniden dahil et</translation></message>
+        <message><source>The selected settings are measured again from the next calibration on. Nothing is applied and no measurement starts now.</source><translation>Seçilen ayarlar bir sonraki kalibrasyondan itibaren yeniden ölçülür. Şu anda hiçbir şey uygulanmaz ve ölçüm başlamaz.</translation></message>
+        <message><source>Which settings are no longer measured?
+A setting that showed no effect in enough sessions is left out, so that calibration spends its time on the others. Too little data is never a reason.
+Largest effect seen: the widest result over all goals and phases, with its 80 % range. + is better.
+Measure again brings the selected settings back. The data can leave them out again only after new sessions.
+Autotune keeps its rule for these settings. What is excluded for safety is not on this list and cannot be brought back here.</source><translation>Hangi ayarlar artık ölçülmüyor?
+Yeterli sayıda oturumda etkisi görülmeyen ayar dışarıda bırakılır, böylece kalibrasyon süresini diğerlerine harcar. Verinin az olması hiçbir zaman neden değildir.
+Görülen en büyük etki: bütün amaçlar ve fazlar içindeki en geniş sonuç, % 80 aralığıyla. + daha iyidir.
+Yeniden dahil et, seçilen ayarları geri getirir. Veri onları ancak yeni oturumlardan sonra tekrar dışarıda bırakabilir.
+Autotune bu ayarlar için kuralını korur. Güvenlik nedeniyle dışlananlar bu listede yoktur ve buradan geri getirilemez.</translation></message>
+        <message><source>Settings that calibration skips, and why. Select one or more to measure them again.</source><translation>Kalibrasyonun atladığı ayarlar ve nedenleri. Yeniden ölçülmesi için bir veya daha fazlasını seçin.</translation></message>
+        <message><source>The list of settings left out could not be read.</source><translation>Dışarıda kalan ayarların listesi okunamadı.</translation></message>
+        <message><source>Measured again: the benchmarks changed</source><translation>Yeniden ölçülüyor: testler değişti</translation></message>
+        <message><source>No effect seen</source><translation>Etkisi görülmedi</translation></message>
+        <message><source>Left out by you</source><translation>Siz çıkardınız</translation></message>
+        <message><source>%1 sessions, %2 runs</source><translation>%1 oturum, %2 koşu</translation></message>
+        <message><source>%1 % (%2 to %3 %) · %4 · %5</source><translation>%1 % (%2 ile %3 % arası) · %4 · %5</translation></message>
+        <message><source>%1, kernel %2</source><translation>%1, çekirdek %2</translation></message>
+        <message><source>No setting is left out. One appears here once every value was measured in at least %1 sessions without an effect.</source><translation>Dışarıda kalan ayar yok. Bir ayar, her değeri en az %1 oturumda ölçülüp etkisi görülmediğinde burada belirir.</translation></message>
+        <message><source>Measured again because you asked: %1</source><translation>İsteğinizle yeniden ölçülenler: %1</translation></message>
+        <message><source>Saving…</source><translation>Kaydediliyor…</translation></message>
+        <message><source>Not changed: %1</source><translation>Değiştirilemedi: %1</translation></message>
+        <message><source>Gaming</source><translation>Oyun</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>Power saving</source><translation>Güç tasarrufu</translation></message>
+        <message><source>Your weights</source><translation>Sizin ağırlıklarınız</translation></message>
+        <message numerus="yes"><source>%n setting(s) left out.</source><translation><numerusform>%n ayar dışarıda.</numerusform></translation></message>
     </context>
     <context>
         <name>ryzenverification</name>

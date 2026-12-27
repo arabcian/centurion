@@ -2120,7 +2120,12 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     groups_->addTab(buildLaunchPage(), tr("Game Launch"));
     groups_->addTab(new LazyWidget([] { return new BootAdvisor; }), tr("Boot Options"));  // built on first open
     if(!calibrationPage){
-        calibrationPage=new LazyWidget([]{return new CalibrationReportPage;});
+        calibrationPage=new LazyWidget([]{
+            return new CalibrationReportPage(nullptr,CALIBRATE,[](const QStringList &keys,QObject *context,std::function<void(const QString &)> done){
+                privileged::run(helperPath(),QJsonObject{{"op","calibration_park"},{"unpark",QJsonArray::fromStringList(keys)}},context,
+                                [done](const privileged::Result &r){done(r.ok()?QString():r.message());});
+            });
+        });
         calibrationPage->setProperty("calibrationReportTab",true);
     }
     groups_->addTab(calibrationPage,tr("Calibration"));
