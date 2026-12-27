@@ -1463,8 +1463,10 @@ int sceneEngineTest(int argc, char **argv) {
             CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 1);
             press(Qt::Key_Left);
             CHECK(own.card_->isVisible() && own.card_->path_.isEmpty());
+            // Closing before the watchdog fires must not leave it armed for a later popup.
+            own.cardCheck_.start();
             press(Qt::Key_Escape);
-            CHECK(!own.card_->isVisible());
+            CHECK(own.card_ && !own.card_->isVisible() && !own.cardCheck_.isActive());
             // Every entry on every page has a picture.
             const auto pictured = [](const auto &self, const QMenu *menu) -> bool {
                 for (const auto *a : menu->actions())
@@ -1512,7 +1514,9 @@ int sceneEngineTest(int argc, char **argv) {
             CHECK(own.card_->isVisible() && own.card_->page()->menuAction()->property(TrayMenu::VALUE) == e.active());
             // It starts at the icon and opens to the right; where the screen ends, it moves left and stays whole.
             const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+            own.cardCheck_.start();
             own.card_->popup({screen.left() + 100, screen.bottom() - 10});
+            CHECK(own.card_ && !own.cardCheck_.isActive());
             CHECK(own.card_->geometry().left() == screen.left() + 100 - TrayPopup::ICON_HALF && own.card_->geometry().bottom() < screen.bottom() - 10);
             own.card_->popup({screen.right() - 20, screen.bottom() - 10});
             CHECK(screen.contains(own.card_->geometry()) && own.card_->geometry().right() > screen.right() - 20);
@@ -1521,9 +1525,12 @@ int sceneEngineTest(int argc, char **argv) {
                 QMessageBox question;
                 QTimer::singleShot(100, &question, &QDialog::accept);
                 bool closed = false;
-                QTimer::singleShot(50, &question, [&] { closed = !own.card_->isVisible(); });
+                QTimer::singleShot(50, &question, [&] {
+                    CHECK(own.card_);
+                    closed = !own.card_->isVisible();
+                });
                 question.exec();
-                CHECK(closed);
+                CHECK(closed && own.card_ && !own.cardCheck_.isActive());
                 wait(450);
                 own.card_->popup({screen.right() - 20, screen.bottom() - 10});
                 CHECK(own.card_->isVisible());
@@ -1536,8 +1543,14 @@ int sceneEngineTest(int argc, char **argv) {
             own.card_->activate(show);
             CHECK(!own.card_->isVisible());
             // A card that never comes up: the desktop has the entries at the next right click.
+            own.cardCheck_.start();
+            own.cardRefresh_.start();
+            own.openCard();  // a queued right click must be harmless after fallback
             own.giveMenuToDesktop();
-            CHECK(!own.card_ && own.contextMenu() == own.menu_ && !own.menu_->isEmpty());
+            own.giveMenuToDesktop();  // fallback is idempotent
+            wait(50);
+            CHECK(!own.card_ && !own.cardCheck_.isActive() && !own.cardRefresh_.isActive());
+            CHECK(own.contextMenu() == own.menu_ && !own.menu_->isEmpty());
             Q_EMIT own.contextMenu()->aboutToShow();
             CHECK(!own.menu_->isEmpty() && !own.menuOpen());
         }
