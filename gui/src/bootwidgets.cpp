@@ -345,7 +345,7 @@ void Calendar::paintEvent(QPaintEvent *) {
         } else {
             p.setPen(Qt::NoPen);
             const double full = b.end == End::Clean ? piece.boot == hover_ ? 0.72 : 0.52 : piece.boot == hover_ ? 1.0 : 0.86;
-            if (b.end == End::Running && piece.last && box.height() > 8) {  // it goes on
+            if (theme::richGraphics() && b.end == End::Running && piece.last && box.height() > 8) {  // it goes on
                 QLinearGradient open(box.topLeft(), box.bottomLeft());
                 open.setColorAt(0, dials::alpha(ink, full));
                 open.setColorAt(std::max(0.0, 1 - 16 / box.height()), dials::alpha(ink, full));

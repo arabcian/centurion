@@ -65,7 +65,7 @@ protected:
                 face.setColorAt(0, dials::alpha(ink, on ? (light ? 0.95 : 0.24) : (light ? 0.45 : 0.08)));
                 face.setColorAt(1, dials::alpha(ink, on ? (light ? 0.80 : 0.10) : (light ? 0.45 : 0.08)));
                 p.setPen(on ? QPen(dials::alpha(themed(light ? theme::ACCENT : theme::FG), light ? 0.35 : 0.30), 1) : QPen(Qt::NoPen));
-                p.setBrush(face);
+                p.setBrush(theme::shade(face));
                 p.drawRoundedRect(r, round, round);
             }
             if (hasFocus() && keyboardFocus_) {

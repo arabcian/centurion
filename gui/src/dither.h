@@ -14,6 +14,8 @@
 #include <QRgba64>
 #include <QTransform>
 
+#include "theme.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -147,6 +149,11 @@ inline QImage flatten(const QImage &deep, double ground) {
 
 /// Fills `shape` with a gradient from `top` at `y0` to `bottom` at `y1`, without steps.
 inline void fill(QPainter &p, const QPainterPath &shape, double y0, double y1, const QColor &top, const QColor &bottom, double ground) {
+    if (!theme::richGraphics()) {
+        p.fillPath(shape, QColor((top.red() + bottom.red()) / 2, (top.green() + bottom.green()) / 2,
+                                 (top.blue() + bottom.blue()) / 2, (top.alpha() + bottom.alpha()) / 2));
+        return;
+    }
     const QTransform at = p.deviceTransform();
     const double scale = at.m22();
     const int height = int(std::ceil((y1 - y0) * scale));
@@ -180,6 +187,7 @@ inline void fill(QPainter &p, const QPainterPath &shape, double y0, double y1, c
 
 /// The same for any other gradient: `box` is filled with it, within `shape`.
 inline void fill(QPainter &p, const QPainterPath &shape, const QRectF &box, const QBrush &gradient, double ground) {
+    if (!theme::richGraphics()) return;  // light on a panel: decoration only
     const QTransform at = p.deviceTransform();
     const QRect pixels = at.mapRect(box).toAlignedRect();
     if (pixels.isEmpty() || at.type() > QTransform::TxScale || qint64(pixels.width()) * pixels.height() > 4'000'000) {

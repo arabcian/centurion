@@ -665,7 +665,7 @@ protected:
         drop.setColorAt(0.7, QColor(0, 0, 0, light ? 40 : 120));
         drop.setColorAt(1, QColor(0, 0, 0, 0));
         p.setBrush(drop);
-        p.drawEllipse(c + QPointF(0, s * 0.03), r * 1.25, r * 1.25);
+        if (theme::richGraphics()) p.drawEllipse(c + QPointF(0, s * 0.03), r * 1.25, r * 1.25);
         const QColor ground = light ? QColor(Qt::white) : dials::token(theme::BG0);
         QRadialGradient face(c - QPointF(0, r * 0.7), r * 1.9);
         face.setColorAt(0, dials::blend(ground, light ? dials::token(theme::BG2) : QColor(Qt::white), light ? 0.10 : 0.16));
@@ -673,8 +673,8 @@ protected:
         QLinearGradient rim(c - QPointF(0, r), c + QPointF(0, r));
         rim.setColorAt(0, dials::alpha(dials::token(theme::FG), light ? 0.30 : 0.50));
         rim.setColorAt(1, dials::alpha(dials::token(theme::FG), 0.10));
-        p.setBrush(face);
-        p.setPen(QPen(field_->hasFocus() ? QBrush(ink) : QBrush(rim), s * 0.018));
+        p.setBrush(theme::shade(face));
+        p.setPen(QPen(field_->hasFocus() ? QBrush(ink) : theme::shade(rim), s * 0.018));
         p.drawEllipse(c, r, r);
         if (!has) return;
         const QPointF d(std::cos(angle(now)), std::sin(angle(now)));

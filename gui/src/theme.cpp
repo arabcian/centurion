@@ -226,7 +226,7 @@ bool plasmaSession() {
 QStringList plasmaPalette(QStringList *sources = nullptr);
 
 std::span<const Palette> palettes() {
-    if (g_experimental) return STUDIO_PALETTES;
+    if (g_experimental && richGraphics()) return STUDIO_PALETTES;
     return PALETTES;
 }
 } // namespace
@@ -323,6 +323,58 @@ QIcon themePreviewIcon(const QString &id) {
 }
 
 bool experimentalEnabled() { return g_experimental; }
+
+// What this build draws unless CENTURION_GRAPHICS says otherwise.
+static constexpr bool RICH_BY_DEFAULT = true;
+
+bool richGraphics() {
+    static const bool rich = [] {
+        const QByteArray wanted = qgetenv("CENTURION_GRAPHICS").trimmed().toLower();
+        return wanted == "plain" ? false : wanted == "rich" ? true : RICH_BY_DEFAULT;
+    }();
+    return rich;
+}
+
+static QColor between(const QColor &a, const QColor &b) {
+    return QColor((a.red() + b.red()) / 2, (a.green() + b.green()) / 2, (a.blue() + b.blue()) / 2, (a.alpha() + b.alpha()) / 2);
+}
+
+QBrush shade(const QGradient &g) {
+    const QGradientStops stops = g.stops();
+    if (richGraphics() || stops.isEmpty()) return QBrush(g);
+    return QBrush(between(stops.first().second, stops.last().second));
+}
+
+QString flat(QString sheet) {
+    if (richGraphics()) return sheet;
+    // alternate-background-color keeps its gradient: it carries a panel's face to PanelFaces, which fills it flat.
+    static const QRegularExpression gradient(QStringLiteral(
+        R"((alternate-background-color:\s*)?qlineargradient\((?:[^()]|\([^()]*\))*\))"));
+    static const QRegularExpression stop(QStringLiteral(R"(stop:\s*[\d.]+\s+(rgba?\([^)]*\)|#[0-9a-fA-F]+|\w+))"));
+    const auto colour = [](const QString &text) {
+        if (!text.startsWith(QLatin1String("rgb"))) return QColor(text);
+        const QStringList part = text.section(QLatin1Char('('), 1).section(QLatin1Char(')'), 0, 0).split(QLatin1Char(','));
+        if (part.size() < 3) return QColor();
+        const double a = part.size() > 3 ? part[3].trimmed().toDouble() : 1;
+        QColor c(part[0].trimmed().toInt(), part[1].trimmed().toInt(), part[2].trimmed().toInt());
+        c.setAlpha(a > 1 ? int(a) : int(a * 255 + 0.5));
+        return c;
+    };
+    for (qsizetype from = 0;;) {
+        const auto m = gradient.match(sheet, from);
+        if (!m.hasMatch()) return sheet;
+        from = m.capturedEnd();
+        if (!m.captured(1).isEmpty()) continue;
+        QList<QColor> colours;
+        for (auto it = stop.globalMatch(m.captured()); it.hasNext();) colours.append(colour(it.next().captured(1)));
+        if (colours.isEmpty()) continue;
+        // Three stops and more hold one tone and fade at the end: the held one. Two: between them.
+        const QColor c = colours.size() > 2 ? colours[1] : between(colours.first(), colours.last());
+        const QString one = QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha());
+        sheet.replace(m.capturedStart(), m.capturedLength(), one);
+        from = m.capturedStart() + one.size();
+    }
+}
 
 static bool readExperimentalChoice() {
     const QByteArray overrideMode = qgetenv("CENTURION_UI").trimmed().toLower();
@@ -1509,7 +1561,7 @@ QHeaderView::section { padding: 3px 5px; }
         for (auto i = changes.crbegin(); i != changes.crend(); ++i) s.replace(i->first, i->second.first, i->second.second);
     }
     if (!g_numericFamily.isEmpty()) s += QStringLiteral("\nQAbstractSpinBox { font-family: \"%1\"; }\n").arg(g_numericFamily);
-    return s;
+    return flat(s);
 }
 
 namespace {
@@ -1672,7 +1724,7 @@ void applyBase(QApplication &app) {
         if (validFontName(chosen)) g_numericFamily = chosen;
     }
     // The display faces ship with the program (data/fonts). A family chosen in the preferences is used everywhere.
-    if (g_experimental && g_displayFamily.isEmpty()) {
+    if (g_experimental && richGraphics() && g_displayFamily.isEmpty()) {
         const auto family = [](const char *file) {
             const int id = QFile::exists(QString::fromLatin1(file)) ? QFontDatabase::addApplicationFont(QString::fromLatin1(file)) : -1;
             return id < 0 ? QString() : QFontDatabase::applicationFontFamilies(id).value(0);
@@ -1858,7 +1910,7 @@ public:
                          [this, widget](quint64) { refresh(widget); });
     }
     void refresh(QWidget *widget) const {
-        if (render) setSheet(widget, render());
+        if (render) setSheet(widget, flat(render()));
     }
     std::function<QString()> render;
 };

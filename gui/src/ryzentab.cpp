@@ -982,7 +982,7 @@ protected:
         fill.setColorAt(0, dials::alpha(ink, 0.45));
         fill.setColorAt(1, ink);
         p.setPen(Qt::NoPen);
-        p.setBrush(fill);
+        p.setBrush(theme::richGraphics() ? QBrush(fill) : QBrush(ink));
         p.drawRoundedRect(rail, tall / 2 - 1, tall / 2 - 1);
     }
 private:

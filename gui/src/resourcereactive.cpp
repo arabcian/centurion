@@ -372,7 +372,7 @@ protected:
         QLinearGradient fill(reverse ? r.topRight() : r.topLeft(), reverse ? r.topLeft() : r.topRight());
         for (double at : {0.0, 1.0 / 3, style_.midpoint / 100.0, 2.0 / 3, 1.0})
             fill.setColorAt(at, QColor(scaleColor(live_ ? *p_ : at, battery_, style_)));
-        painter.setBrush(fill);
+        painter.setBrush(theme::richGraphics() ? QBrush(fill) : QBrush(QColor(scaleColor(*p_, battery_, style_))));
         const double width = r.width() * (solid ? 1.0 : *p_);
         painter.setClipRect(QRectF(reverse ? r.right() - width : r.left(), r.top(), width, r.height()));
         painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);

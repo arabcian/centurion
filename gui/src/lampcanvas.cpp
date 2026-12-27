@@ -516,7 +516,7 @@ void LampCanvas::paintEvent(QPaintEvent *e) {
     deckFill.setColorAt(0, themed(theme::WELL));
     deckFill.setColorAt(1, themed(theme::BG1));
     painter.setPen(QPen(themed(theme::BORDER), 1));
-    painter.setBrush(deckFill);
+    painter.setBrush(theme::shade(deckFill));
     painter.drawRoundedRect(plate, 14, 14);
 
     const double gap = std::max(1.2, place(bounds_).height() * 0.0055);  // the space between caps, half on each side
@@ -530,7 +530,7 @@ void LampCanvas::paintEvent(QPaintEvent *e) {
         const auto light = color(k);
         const bool lit = light.has_value();
         const QColor fill = light.value_or(themed(theme::BG3));
-        if (lit && luminance(fill) > 0.04) {
+        if (theme::richGraphics() && lit && luminance(fill) > 0.04) {
             // A soft halo around a lit cap, as the LED light spills around a real key.
             QColor halo = fill;
             halo.setAlphaF(0.22);
@@ -542,7 +542,7 @@ void LampCanvas::paintEvent(QPaintEvent *e) {
         face.setColorAt(0, fill.lighter(lit ? 112 : 118));
         face.setColorAt(1, fill.darker(lit ? 108 : 104));
         painter.setPen(QPen(lit ? fill.darker(135) : themed(theme::BORDER), 1));
-        painter.setBrush(face);
+        painter.setBrush(theme::shade(face));
         painter.drawPath(outline(cap, foot, 0, radius));
         if (k.id == hover_ && interactive_ && isEnabled()) {
             painter.setPen(QPen(themed(theme::ACCENT), 2));

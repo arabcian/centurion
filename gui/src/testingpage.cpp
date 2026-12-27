@@ -289,9 +289,11 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         if (tabs_->currentWidget() == panes_[Wmi].widget) showWmi();
     });
 
-    auto *lockedAppearance = new QGraphicsOpacityEffect(this);
-    lockedAppearance->setOpacity(0.55);
-    setGraphicsEffect(lockedAppearance);
+    if (theme::richGraphics()) {
+        auto *lockedAppearance = new QGraphicsOpacityEffect(this);
+        lockedAppearance->setOpacity(0.55);
+        setGraphicsEffect(lockedAppearance);
+    }
     timer_->setInterval(SampleIntervalMs);
     connect(timer_, &QTimer::timeout, this, &TestingPage::tick);
     wmiTimer_->setSingleShot(true);

@@ -176,7 +176,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
             QLinearGradient wash(0, r.top(), 0, height());
             wash.setColorAt(0, tint);
             wash.setColorAt(1, none);
-            p.fillPath(area, wash);
+            p.fillPath(area, theme::shade(wash));
         }
         if (theme::experimentalEnabled()) dials::glow(p, path, ink, 1.7, 0.8);
         else p.strokePath(path, QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
@@ -311,7 +311,7 @@ void CrestDial::paintEvent(QPaintEvent *) {
     p.setPen(QPen(dials::alpha(QColor(light ? theme::BORDER : theme::FG), light ? 0.8 : 0.24), 1));
     p.setBrush(light ? QColor(255, 255, 255, 190) : QColor(0, 0, 0, 120));
     p.drawEllipse(c, disc, disc);
-    if (!light) {
+    if (!light && theme::richGraphics()) {
         QRadialGradient sheen(c - QPointF(0, disc * 0.8), disc * 1.9);
         sheen.setColorAt(0, dials::alpha(QColor(theme::FG), 0.17));
         sheen.setColorAt(0.6, dials::alpha(QColor(theme::FG), 0.03));

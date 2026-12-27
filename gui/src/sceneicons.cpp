@@ -204,7 +204,7 @@ const Mode MODES[] = {
     {"balanced", "scales", "cream", "#cdd6e8"}, {"balanced-performance", "gauge", "yellow", "#ffcb57"},
     {"performance", "bolt", "red", "#ff6577"}, {"max-power", "flame", "orange", "#f277c6"}, {"custom", "sliders", "purple", "#c08cff"}};
 
-bool fresh() { return theme::experimentalEnabled(); }
+bool fresh() { return theme::experimentalEnabled() && theme::richGraphics(); }
 
 QByteArray glyph(const char *name) {
     for (const Glyph &g : fresh() ? std::span<const Glyph>(LINES) : std::span<const Glyph>(GLYPHS))

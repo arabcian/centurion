@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Plain graphics
+- The painting can be switched to plain: the same pages and controls, drawn without light, gradients, glass or
+  animation, with the plain palettes and the older icons. It is off here. `CENTURION_GRAPHICS=plain` turns it on,
+  which is how the two can be compared on one computer.
+
 ### Calibration: the frequency floor is measured again
 - **`cpu.min_freq` gave no result** and the session could end with "restore incomplete; stop measurements" although every setting was back. The kernel
   sets a new frequency limit a moment after the write returns; the calibration read it back at once and saw the old value. It now reads again for up to
