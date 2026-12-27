@@ -35521,6 +35521,8 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>AmdGpuTab</name>
+        <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
+        <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
         <message>
             <source>Capabilities…</source>
             <translation>Yetenekler…</translation>
@@ -54539,7 +54541,8 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Mine</source><translation>Benimkiler</translation></message>
         <message><source>Ready-made</source><translation>Hazır olanlar</translation></message>
         <message><source>Waiting for approval</source><translation>Onay bekliyor</translation></message>
-        <message><source>No preset</source><translation>Ön ayar yok</translation></message>
+        <message><source>No preset is loaded</source><translation>Yüklü ön ayar yok</translation></message>
+        <message><source>Pick one from the list to see what it changes.</source><translation>Neyi değiştirdiğini görmek için listeden birini seçin.</translation></message>
         <message><source>No preset has this name.</source><translation>Bu adda ön ayar yok.</translation></message>
         <message numerus="yes"><source>%n setting(s) differ from now</source><translation><numerusform>%n ayar şimdikinden farklı</numerusform></translation></message>
         <message><source>This is how the computer runs now</source><translation>Bilgisayar şimdi zaten böyle çalışıyor</translation></message>

@@ -1940,6 +1940,12 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     }
     updateStateBanner();
     reloadPresets(presetCombo_->currentData().toString(), true);
+    // The list names the preset that runs, or none; one picked by hand stays.
+    const QString active = state_.value("active").toBool() ? state_.value("preset").toString() : QString();
+    if (const QString before = std::exchange(activePreset_, active); before != active) {
+        const QString shown = presetCombo_->currentData().toString();
+        if (shown.isEmpty() || shown == before) presetCombo_->setCurrentIndex(active.isEmpty() ? -1 : presetCombo_->findData(active));
+    }
     // Out of the describe callback: it may open a question.
     if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
@@ -2992,7 +2998,7 @@ void OptimizeTab::reloadPresets(const QString &select, bool poll) {
             const int index = presetCombo_->count();
             presetCombo_->addItem(label, name);
             model->item(index)->setEnabled(enabled);
-            if (enabled && (current < 0 || name == keep)) current = index;
+            if (enabled && name == keep) current = index;
         }
         presetCombo_->setCurrentIndex(current);
     }

@@ -21,5 +21,19 @@ int main(int argc,char **argv){
     CHECK(ryzenprofilediff::normalize(x));CHECK(ryzenprofilediff::normalize(x)==ryzenprofilediff::normalize(y));
     y["cores"]=QJsonArray{c1,c1};CHECK(!ryzenprofilediff::normalize(y));
     c2["coper"]=1.25;y["cores"]=QJsonArray{c1,c2};CHECK(!ryzenprofilediff::normalize(y));
+    {   // Which saved profile the processor runs with: none after a reboot, when every offset is 0.
+        using ryzenprofilediff::Match; using ryzenprofilediff::compare;
+        const QMap<QPair<int,int>,int> stock{{{0,0},0},{{0,1},0},{{1,0},0}}, tuned{{{0,0},-20},{{0,1},-10},{{1,0},0}}, all{{{0,0},-20},{{0,1},-20},{{1,0},-20}};
+        const auto slot=[](int ccd,int n,QJsonValue v,bool off=false){return QJsonObject{{"ccd",ccd},{"ccx",0},{"slot",n},{"coper",v},{"disabled",off}};};
+        const QJsonObject perCore{{"coall",-20},{"cores",QJsonArray{slot(0,0,-20),slot(0,1,-10),slot(1,0,-30,true)}}};
+        CHECK(compare(perCore,stock)==Match::No&&compare(perCore,all)==Match::No&&compare(perCore,tuned)==Match::Yes);
+        const QJsonObject allCore{{"coall",-20},{"cores",QJsonArray{slot(0,0,QJsonValue::Null)}}};
+        CHECK(compare(allCore,all)==Match::Yes&&compare(allCore,stock)==Match::No&&compare(allCore,{})==Match::No);
+        CHECK(compare({{"coall",0}},stock)==Match::Yes);
+        // A parked CCD does not answer; the rest decides.
+        auto parked=perCore;parked["cores"]=QJsonArray{slot(0,0,-20),slot(0,1,-10),slot(1,0,-30)};
+        CHECK(compare(parked,tuned)==Match::No&&compare(parked,{{{0,0},-20},{{0,1},-10}})==Match::Yes);
+        CHECK(compare({{"coall",QJsonValue::Null},{"advanced",QJsonObject{{"ppt",80}}}},stock)==Match::NoOffsets);
+    }
     return 0;
 }

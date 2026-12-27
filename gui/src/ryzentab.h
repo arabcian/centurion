@@ -141,6 +141,8 @@ private:
     void trackOffsetEdits(QLineEdit *entry);
 
     void reloadProfiles();
+    /// Selects the saved profile the processor runs with, or none.
+    void showActiveProfile(const QMap<QPair<int, int>, int> &live);
     void updateVerified();
     QJsonObject namedProfile(const QString &op);
     static QString profileOp(const QJsonObject &state);

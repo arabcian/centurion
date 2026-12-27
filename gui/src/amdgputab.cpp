@@ -507,6 +507,7 @@ void AmdGpuTab::selectCard(int) {
     lastLive_ = {}; lastLiveTime_.clear(); lastLiveBootMs_ = -1;
     snap_ = read(*card());
     rebuildForm();
+    profileCombo_->setCurrentIndex(-1);
     const QJsonObject now = settingsOf(snap_);
     fill(now);
     // First sight of this card: what the driver reports is the stock state.
@@ -1324,6 +1325,7 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
         if (sameDevice(selected)) {
             snap_ = read(selected);
             fill(settingsOf(snap_));
+            if (r.ok() && !keep) profileCombo_->setCurrentIndex(-1);
         }
         const auto details = rollbackDetails(fields.toArray());
         if (!r.ok()) {
@@ -1370,6 +1372,7 @@ void AmdGpuTab::resetCard() {
         if (!sameDevice(selected)) { status(tr("AMD GPU identity changed."), theme::WARN); return; }
         snap_ = read(selected);
         fill(settingsOf(snap_));
+        profileCombo_->setCurrentIndex(-1);
         // Fresh stock reference for the presets.
         QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stock/") + selected.pciId + '/' + selected.name,
                              QString::fromUtf8(QJsonDocument(settingsOf(snap_)).toJson(QJsonDocument::Compact)));
@@ -1421,6 +1424,7 @@ QStringList AmdGpuTab::savedProfileNames() const {
 void AmdGpuTab::reloadProfiles() {
     profileCombo_->clear();
     for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
+    profileCombo_->setCurrentIndex(-1);  // the first one is not loaded just because it is in the list
 }
 
 void AmdGpuTab::saveProfile() {
@@ -1434,6 +1438,10 @@ void AmdGpuTab::saveProfile() {
     static const QRegularExpression valid(QStringLiteral("^[\\w .-]{1,40}\\z"));
     if (!ok || name.isEmpty()) return;
     if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(tr("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
+    if (QFile::exists(profilesDir() + '/' + name + QStringLiteral(".json"))
+        && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
     if (!unlock::Manager::instance().canWrite(session) || !card() || card()->devicePath != devicePath) return;
     QSaveFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
     const QJsonObject doc{{"pci_id", card()->pciId},
