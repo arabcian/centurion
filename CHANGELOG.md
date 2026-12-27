@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Top bar: the page mark slides
+- The mark of the current page **slides to the chosen page** (0.22 s) and its name opens from the picture; before, both jumped. Quick clicks turn it
+  on its way, and pages open as fast as before. The focus frame on a page key is now for the keyboard only.
+
 ### Calibration: eight more settings
 - **NVMe interrupts** (all drives, and each drive on its own) are measured in the storage phase, **PARANOID_AVG** with the other scheduler bits, and the
   **floor under a power limit** in the load phase on CPUs that have it. No new benchmark.
