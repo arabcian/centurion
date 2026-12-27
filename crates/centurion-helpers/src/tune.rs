@@ -1914,7 +1914,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
       Kind::Bool, NO, Target::File("/sys/module/rtw88_core/parameters/disable_lps_deep")),
     t("net.rtw89_no_sleep", "Network", "Realtek: no low power (rtw89)",
-      "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
+      "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it takes over the card, so it counts from the next start of the driver.",
       Kind::Bool, NO, Target::File("/sys/module/rtw89_core/parameters/disable_ps_mode")),
     t("net.iwlwifi_uapsd", "Network", "Intel: U-APSD power saving off",
       "Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.",
@@ -3250,7 +3250,7 @@ pub const HOME_KERNEL: &[&str] = &[
     "vm.dirtytime_expire_seconds", "vm.oom_kill_allocating_task", "kernel.numa_promote_rate_limit",
     "fs.inotify.max_user_instances", "fs.inotify.max_user_watches",
     "kernel.sched_rt_runtime_us",
-    "sched.feat_hrtick_dl", "sched.feat_paranoid_avg",
+    "sched.feat_hrtick_dl",
     "sched.numa_scan_size_mb", "sched.numa_scan_period_min_ms", "sched.numa_scan_period_max_ms",
     "sched.numa_scan_delay_ms", "sched.numa_hot_threshold_ms",
     // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
@@ -3855,6 +3855,10 @@ fn nvme_namespaces_at(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 fn nvme_namespaces() -> Vec<(String, PathBuf)> { nvme_namespaces_at(Path::new("/sys/block")) }
+/// The namespaces (nvme0n1) in the order of the numbered rows.
+pub fn nvme_slots() -> Vec<String> {
+    nvme_namespaces().into_iter().filter_map(|(_, d)| Some(d.file_name()?.to_str()?.to_owned())).collect()
+}
 /// The controller (/sys/class/nvme/nvmeN) behind a slot. By serial: with multipath the N of a namespace is that of its
 /// subsystem. None for a second namespace of a drive that already has a slot.
 fn nvme_controller_at(blocks: &Path, class: &Path, slot: usize) -> Option<PathBuf> {

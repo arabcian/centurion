@@ -935,7 +935,7 @@ namespace {
     QT_TRANSLATE_NOOP("OptimizationLabels", "Realtek: no deep sleep (rtw88)"),
     QT_TRANSLATE_NOOP("OptimizationBackend", "Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards."),
     QT_TRANSLATE_NOOP("OptimizationLabels", "Realtek: no low power (rtw89)"),
-    QT_TRANSLATE_NOOP("OptimizationBackend", "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards."),
+    QT_TRANSLATE_NOOP("OptimizationBackend", "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it takes over the card, so it counts from the next start of the driver."),
     QT_TRANSLATE_NOOP("OptimizationLabels", "Intel: U-APSD power saving off"),
     QT_TRANSLATE_NOOP("OptimizationBackend", "Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on."),
     QT_TRANSLATE_NOOP("OptimizationLabels", "Marvell: do not join packets"),
