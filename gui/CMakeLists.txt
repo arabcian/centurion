@@ -44,7 +44,7 @@ set(CENTURION_GUI_SOURCES
     src/mainwindow.cpp   src/mainwindow.h
     src/crashlog.cpp     src/crashlog.h
     src/shell.cpp        src/shell.h
-    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
+    src/dials.h src/pageparts.h src/steadybar.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -600,6 +600,11 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-columnturn-test tests/columnturn_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-columnturn-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-columnturn-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME columnturn COMMAND centurion-columnturn-test)
+    set_tests_properties(columnturn PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)

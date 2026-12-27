@@ -21,6 +21,7 @@
 #include "dialoglook.h"
 #include "pindialog.h"
 #include "dialogsizes.h"
+#include "steadybar.h"
 #include "i18n.h"
 #include "mainwindow.h"
 #include "screenportal.h"
@@ -350,6 +351,7 @@ int main(int argc, char **argv) {
         app.installEventFilter(new NoComboWheel(&app));
         app.installEventFilter(new SpinSelectAll(&app));
         app.installEventFilter(new DialogSizes(&app));
+        app.installEventFilter(new SteadyBars(&app));
         app.installEventFilter(new ComboPopupDefer(&app));
         dialoglook::install(app);
         if (theme::experimentalEnabled()) pindialog::install();
@@ -395,6 +397,7 @@ int main(int argc, char **argv) {
     app.installEventFilter(new NoComboWheel(&app));  // deliberate, see NoComboWheel — keep it
     app.installEventFilter(new SpinSelectAll(&app));
     app.installEventFilter(new DialogSizes(&app));
+    app.installEventFilter(new SteadyBars(&app));
     app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
     dialoglook::install(app);
     if (theme::experimentalEnabled()) pindialog::install();

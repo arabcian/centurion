@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA and Firmware pages: crashes in a small window are fixed
+- **Centurion no longer crashes when the window is made about 1050 px wide on the NVIDIA page.** The three cards under the graph asked for less room
+  beside each other than under each other, so they turned back and forth without end until the program ran out of stack. At which width, and whether
+  at all, depended on font, compact rows and scale. A card now asks for one width in both arrangements.
+- **The Firmware page had a second crash of this kind**, at about 980 px: its scroll bar came and went without end, because the page is taller beside
+  the bar's place than next to the bar. A scroll bar that flickers like this now stays, on every page and in every dialog, until the window gets
+  another size.
+- The panel change of PR 109 (minimum widths on Scenes, Lighting and the Curve Optimizer search) is taken back.
+
 ### Interface: small windows and even rows
 - **Overview no longer rebuilds its profile keys for ever** at window widths of about 880 to 1000 px. A changing status text no longer moves the cards
   either: both notes stand beside the tabs now. Fan keys, camera switch, firmware levels and the two processor cards line up.
@@ -16,7 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Crash record
 - **If Centurion crashes, the chain of calls is kept** in `~/.local/state/centurion/crash.txt` with the window size and the open page; the next start
-  renames it to `crash-last.txt`. It stays on the computer. This was added for a crash on the NVIDIA page in a small window, whose cause is not known yet.
+  renames it to `crash-last.txt`. It stays on the computer. It led to the cause of the crash on the NVIDIA page.
 
 ### Top bar: the page mark slides
 - The mark of the current page **slides to the chosen page** (0.22 s) and its name opens from the picture; before, both jumped. Quick clicks turn it
