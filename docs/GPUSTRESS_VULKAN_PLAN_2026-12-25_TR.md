@@ -241,6 +241,8 @@ K3 karşılaştırması aynı başlangıç, çağrı sayısı ve toplam FMA adı
 
 **Yama incelenirken değiştirilenler (2026-12-26):** Her yükün en az bir kez çalışması, süre dolsa da korunur; yoksa Intel voltaj aramasının kısa testleri başarısız sayılırdı. Tek deney yükünün geçmesi planlayıcıda kanıt sayılmaz, hata bulması sayılır. Hiç eğri yazılmamış ya da yarım satır kalmış günlük, eğrinin değiştiği anlamına gelmez. Elle verilen `--rounds`, ölçülen süreye göre 250 ms sınırına sığıyorsa çalışır.
 
+**Gerçek kart ölçümü (2026-12-26):** dokuz tekli yük ve karma test, GAMING eğrisi ile stok karşılaştırması: [GPUSTRESS_OLCUM_2026-12-26_TR.md](GPUSTRESS_OLCUM_2026-12-26_TR.md).
+
 ## A4–A7 ve A9 takip değişikliği
 
 A4: AMD/Intel PCI'ye bağlı salt-okunur telemetri, etkin çalışma durumu kontrolü ve Intel enerji farkı; A5: ayrı bellek saat örnekleri; A6: tamamlanan mantıksal VRAM trafiği, aynı koşullara yakın geçmişle karşılaştırma ve yalnız uyarı; A7: örnek satır sınırından bağımsız tüm raporlanan hata sözcükleri için bit histogramı, tek bit oranına temel sayı ve adres sınırları. A9: eksik süre/kapsam/ölçüm içeren geçiş sadece geçmiş olarak görünür, daha düşük voltaj önerisini desteklemez. Kesin başarısızlıklar önceliklidir. Ölçütler GPUSTRESS.md'de; gerçek kart doğrulaması ve sonraki fazların yeni çekirdekleri açık kalır.
