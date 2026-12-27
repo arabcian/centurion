@@ -412,7 +412,7 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
 /// clock, which would be recorded as the original.
 fn write_rank(key: &str) -> u8 {
     if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
-    else if tune::TUNABLES.iter().any(|t| tune::narrower(t.key).any(|k| k == key)) { 2 }
+    else if tune::REFINES.iter().any(|(_, k)| k.contains(&key)) || tune::SHADOWS.iter().any(|(_, when, k)| when.is_none() && k.contains(&key)) { 2 }
     else { 1 }
 }
 
