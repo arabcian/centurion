@@ -1325,11 +1325,15 @@ impl<'a> Rules<'a> {
             "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" => !(self.p.x3d() && self.is(Goal::Desktop)),
             "cpu.max_perf_pct" => self.is(Goal::Gaming) || self.is(Goal::Throughput),
             // What stays off the game's cores, and which core type the game runs on.
-            "wq.cpumask" | "irq.affinity" | "irq.nvme" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
+            "wq.cpumask" | "irq.affinity" | "irq.nvme" | "irq.nvidia" | "cpu.epp_pcore" | "cpu.epp_ecore" => self.is(Goal::Gaming),
             // A game shares the power limit with the graphics card, which no benchmark loads.
             "cpu.floor_freq" => self.is(Goal::Gaming),
             // A numbered slot may name another drive or volume later: measured for the report, chosen by hand.
             "irq.nvme1" | "irq.nvme2" => true,
+            // What a runaway real-time thread may take: a protection, chosen by hand.
+            "kernel.sched_rt_runtime_us" => true,
+            // Schedulers, driver modes and SMT change the whole machine: measured for the report, chosen by hand.
+            k if calib::switch_key(k) => true,
             k => calib::file_key(k) && tune::find(k).is_some_and(tune::bound_storage),
         }
     }

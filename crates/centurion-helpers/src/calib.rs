@@ -131,6 +131,7 @@ pub enum Metric {
     SmallFilesMs,   // 256 new files of 4 to 128 KiB, some fsynced, all on the disk (throughput, lower better)
     CollapseMib,    // memory a 72 MiB heap and its fork hold after khugepaged's visit (footprint, lower better)
     CollapseNs,     // dependent random loads over that heap (throughput, lower better)
+    GpuWaitUs,      // what a program waits for the GPU beyond its work: submission, interrupt, wake-up (latency, lower better)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +177,15 @@ pub fn rcu_key(key: &str) -> bool { RCU_KEYS.contains(&key) }
 pub const COLLAPSE_KEYS: &[&str] = &["thp.khp_max_ptes_none", "thp.khp_max_ptes_shared", "thp.khp_max_ptes_swap"];
 pub fn collapse_key(key: &str) -> bool { COLLAPSE_KEYS.contains(&key) }
 
+/// The row whose effect only the wait for the GPU sees (`Benches::gpu`).
+pub fn gpu_key(key: &str) -> bool { key == "irq.nvidia" }
+
+/// Switches that replace what other rows act on: the scheduler, the clock driver, half of the CPUs. A run changes one
+/// of them and nothing else, so no other setting is ever measured under them, and what they reset is put back.
+/// The results are for the report: autotune leaves the choice to the user (`Rules::goal_role`).
+pub const SWITCH_KEYS: &[&str] = &["sched.ext", "cpu.smt", "cpu.pstate_status", "cpu.intel_pstate_status"];
+pub fn switch_key(key: &str) -> bool { SWITCH_KEYS.contains(&key) }
+
 /// Device power-state rows the DEV phase measures (battery only, whole-machine idle power). Left out
 /// on purpose: PCIe ASPM policy and per-link ASPM (they reach the NVIDIA dGPU's links - a D3cold
 /// wake failure is a hard hang, never something to provoke unattended), radios (a choice of what to
@@ -190,7 +200,7 @@ pub fn dev_key(key: &str) -> bool { DEV_KEYS.contains(&key) }
 /// states of the drive are allowed. The distance between two limits says nothing about their effects, and no
 /// effect lies between two measured ones (no trust region, no interpolated or refined values). A khugepaged
 /// limit accepts or refuses a range: between two tested limits the probe's heap has no range that would tell.
-pub fn stepped(key: &str) -> bool { key == "pm.nvme_latency_us" || collapse_key(key) }
+pub fn stepped(key: &str) -> bool { matches!(key, "pm.nvme_latency_us" | "kernel.sched_rt_runtime_us") || collapse_key(key) }
 
 /// The phase family a knob belongs to: IO knobs only in IO, device knobs only in DEV, all others in
 /// IDLE/LOAD. Context pseudo-knobs (`ctx.*`) belong everywhere.
@@ -225,19 +235,19 @@ pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
 const MIN_PWR_ROWS: usize = 12;
 
 impl Metric {
-    pub const ALL: [Metric; 43] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
+    pub const ALL: [Metric; 44] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
         Metric::PingPongP99Us, Metric::StallsPerSec, Metric::MemBwGbs, Metric::AllocMs, Metric::WriteMbs, Metric::ReadMbs,
         Metric::ThpPct, Metric::CpuSingle, Metric::CpuMulti, Metric::IdleW, Metric::PkgW, Metric::CpuEff, Metric::ProbeRssMib,
         Metric::TlbRandNs, Metric::TlbHugeNs, Metric::ShmRandNs, Metric::FaultHugeP99Us, Metric::FrameP99Us, Metric::MixedReadP99Us,
         Metric::MmapFaultP99Us, Metric::IopsK, Metric::IoCpuUs, Metric::RaFootprintMib, Metric::FrameMedUs, Metric::GameFrameMs,
         Metric::GameTailMs, Metric::BusyFrameP99Us, Metric::JobsPerSec, Metric::CacheFrameMs, Metric::CacheTailMs, Metric::GameJitterUs,
         Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs, Metric::RcuWaitMs, Metric::FileScanMs, Metric::SmallFilesMs,
-        Metric::CollapseMib, Metric::CollapseNs];
+        Metric::CollapseMib, Metric::CollapseNs, Metric::GpuWaitUs];
     pub fn objective(self) -> Objective {
         use Metric::*;
         match self {
             WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | StallsPerSec | FaultHugeP99Us | FrameP99Us
-            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs | RcuWaitMs => Objective::Lat,
+            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs | RcuWaitMs | GpuWaitUs => Objective::Lat,
             MemBwGbs | AllocMs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | TlbRandNs | TlbHugeNs | ShmRandNs | IopsK
             | GameFrameMs | JobsPerSec | CacheFrameMs | FileScanMs | SmallFilesMs | CollapseNs => Objective::Thr,
             IdleW | PkgW | CpuEff | IoCpuUs | GameW => Objective::Pwr,
@@ -259,6 +269,7 @@ impl Metric {
             RandReadP99Us | MmapFaultP99Us => "lat.io_read",
             DevWakeUs => "lat.device",
             RcuWaitMs => "lat.kernel_wait",
+            GpuWaitUs => "lat.gpu",
             CpuSingle | CpuMulti => "thr.compute",
             GameFrameMs | CacheFrameMs => "thr.game",
             JobsPerSec | AllocMs => "thr.process",
@@ -288,7 +299,8 @@ impl Metric {
     /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse. A grace period
     /// is waited for once in an action (a module loads, a container starts), so it is read against `ACTION_MS`. The heap khugepaged visited
     /// is read from the cache, so its loads show the page walk almost alone; a program that walks also waits for memory.
-    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, Metric::CollapseNs => MEMORY_NS, _ => 0.0 } }
+    /// A frame waits for the GPU a few times, so that wait is read against a tenth of a frame.
+    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, Metric::CollapseNs => MEMORY_NS, Metric::GpuWaitUs => FRAME_US / 10.0, _ => 0.0 } }
     pub fn higher_better(self) -> bool {
         use Metric::*;
         matches!(self, MemBwGbs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | CpuEff | IopsK | JobsPerSec)
@@ -309,6 +321,7 @@ impl Metric {
             GameW => "game-loop power", DevWakeUs => "drive wake-up", BurstJobTailMs => "short-job tail, CPUs taken",
             RcuWaitMs => "RCU wait", FileScanMs => "cold file listing", SmallFilesMs => "small files written",
             CollapseMib => "heap after khugepaged", CollapseNs => "TLB random (after khugepaged)",
+            GpuWaitUs => "GPU wait",
         }
     }
 }
@@ -427,10 +440,10 @@ const IO_GAIN_V3: [f64; 4] = [2.0, 1.5, 1.0, 1.0];
 /// Which benchmark groups a knob can influence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool,
-                     /// The grace-period wait, the small-file benchmarks and the collapse probe: they run only in a
+                     /// The grace-period wait, the small-file benchmarks, the collapse probe and the wait for the GPU: they run only in a
                      /// session that measures a row of theirs. An objective is the sum over its families (`objective_gain`), so
                      /// the other rows keep their scale with or without them, and `BENCH_VERSION` stays.
-                     pub rcu: bool, pub files: bool, pub collapse: bool,
+                     pub rcu: bool, pub files: bool, pub collapse: bool, pub gpu: bool,
                      /// The idle run settles (page cache, compaction) as a run with the heap or I/O probes
                      /// does, though it leaves them out: a fast-scan run measures its idle power after the same
                      /// settling as the full runs it is compared with.
@@ -559,7 +572,6 @@ pub fn group_of(key: &str, table: &str) -> &'static str {
 
 /// Keys never tested, with the reason (kept in `--show`).
 pub const EXCLUDED: &[(&str, &str)] = &[
-    ("cpu.pstate_status", "driver switch"), ("cpu.intel_pstate_status", "driver switch"), ("cpu.smt", "takes CPUs offline"),
     ("cpu.ccd_park", "takes CPUs offline"), ("cpu.rapl_pl1", "firmware power limit"), ("cpu.rapl_pl2", "firmware power limit"),
     ("cpu.tcc_offset", "thermal limit"),
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
@@ -573,7 +585,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
-    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"),
+    ("sched.ext_mode", "measured with its scheduler: the sched.ext values such as lavd.gaming"), ("kernel.watchdog", "never disabled"),
     ("kernel.cfs_bandwidth_slice_us", "only with CPU quotas"), ("kernel.sched_util_clamp_min_rt_default", "RT tasks only"),
     ("vm.dirty_writeback_centisecs", "periodic flush every 5-15 s: longer than a run, unmeasurable"),
     ("vm.dirty_expire_centisecs", "30-60 s data age: longer than a run, unmeasurable"),
@@ -596,7 +608,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
     // A feature bit with no effect a run-length benchmark can resolve: deadline-class only.
     // Scheduler/memory knobs added from a full /sys dump: the rest are measured with the generic doses.
-    ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("kernel.sched_rt_runtime_us", "halving it throttles real-time audio and input threads"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
+    ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
     ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"),
     ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
     ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
@@ -724,6 +736,10 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "thp.khp_max_ptes_none" => v(&[0, 64, 511].into_iter().filter(|x| *x != r).take(2).collect::<Vec<_>>()),
         "thp.khp_max_ptes_shared" => v(&[if r < 192 { 256 } else { 0 }]),
         "thp.khp_max_ptes_swap" => v(&[if r < 32 { 64 } else { 0 }]),
+        // The stock limit against none: a smaller share would cut into real-time audio and input threads.
+        "kernel.sched_rt_runtime_us" => v(match r { 950_000 => &[-1], -1 | 1_000_000 => &[950_000], _ => &[] }),
+        // The other modes of the clock driver. SMT is only ever switched off for a run, never on.
+        "cpu.smt" => Some(if live == "on" { vec!["off".into()] } else { Vec::new() }),
         // Stock depends on the tick rate; 0 is a check at once, not a dose.
         "kernel.rcu_first_fqs" | "kernel.rcu_next_fqs" => v(&[r / 2, r.max(1) * 2].into_iter().filter(|x| *x > 0 && *x != r).collect::<Vec<_>>()),
         // The rows with an estimate: the values it speaks about.
@@ -753,6 +769,7 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
     // Idle power is the other side of these rows: more checks and direct wake-ups cost CPU time. Under load the
     // wait flips between two lengths with where the threads happen to sit.
     if rcu_key(key) { return vec![(Phase::Idle, Benches { rcu: true, ..b(false, false, true, false) })]; }
+    if gpu_key(key) { return vec![(Phase::Idle, Benches { gpu: true, ..b(false, false, true, false) })]; }
     // Quiet machine only: under load khugepaged would spend its visits on the ballast.
     if collapse_key(key) { return vec![(Phase::Idle, Benches { collapse: true, ..b(false, false, false, false) })]; }
     // `io`: the wake-up reads, which only the drive's own limit is worth the time of.
@@ -770,6 +787,8 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
         // would measure the other one (as with sched.itmt).
         // One die's boost, clock cap or sleep limit: the spinners fill both dies and hide which of them the probes got.
         "cpu.x3d_mode" | "cpu.boost_ccd0" | "cpu.boost_ccd1" | "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" | "cpu.wake_latency_ccd1" => vec![(Phase::Idle, b(false, false, true, true))],
+        // Its power-saving schedulers and modes: idle power as well.
+        "sched.ext" => vec![(Phase::Idle, b(false, false, true, true)), (Phase::Load, b(true, false, false, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -3956,6 +3975,24 @@ mod tests {
         assert_eq!(v("thp.khp_max_ptes_none", "0"), ["64", "511"]);
         assert_eq!((v("thp.khp_max_ptes_shared", "256"), v("thp.khp_max_ptes_shared", "0")), (vec!["0".to_owned()], vec!["256".to_owned()]));
         assert_eq!((v("thp.khp_max_ptes_swap", "64"), v("thp.khp_max_ptes_swap", "0")), (vec!["0".to_owned()], vec!["64".to_owned()]));
+    }
+    /// The whole-machine switches, the real-time limit and the NVIDIA interrupts: few values, none of them risky.
+    #[test]
+    fn switches_and_the_real_time_limit_have_safe_values() {
+        for k in SWITCH_KEYS.iter().chain(&["kernel.sched_rt_runtime_us", "irq.nvidia"]) {
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert!(!phases_for(k, crate::tune::find(k).unwrap().group).is_empty(), "{k}");
+        }
+        assert!(excluded("sched.ext_mode") && excluded("cpu.ccd_park"));
+        let v = |k: &str, live: &str| override_values(k, live, 0).unwrap();
+        assert_eq!(v("kernel.sched_rt_runtime_us", "950000"), ["-1"]);
+        assert_eq!((v("kernel.sched_rt_runtime_us", "-1"), v("kernel.sched_rt_runtime_us", "1000000")), (vec!["950000".to_owned()], vec!["950000".to_owned()]));
+        assert!(v("kernel.sched_rt_runtime_us", "500000").is_empty(), "a limit of the user's own");
+        assert_eq!(v("cpu.smt", "on"), ["off"]);
+        assert!(v("cpu.smt", "off").is_empty(), "never switched on");
+        let ph = phases_for("irq.nvidia", "Scheduler");
+        assert_eq!((ph.len(), ph[0].0, ph[0].1.gpu), (1, Phase::Idle, true));
+        assert!(stepped("kernel.sched_rt_runtime_us"), "no value between the limit and none");
     }
     const TUNABLES_WITHOUT_THEM: &[&str] = &["vm.dirty", "blk.scheduler", "disk.bdi_max_ratio", "vm.swappiness"];
 

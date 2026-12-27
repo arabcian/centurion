@@ -55,6 +55,7 @@ pub(super) fn judge_values(goals: &[(&'static str, Vec<Joint>, Cfg)], phase: Pha
     let (mut widest, mut seen): ([Option<Effect>; 2], Option<Effect>) = ([None, None], None);
     let alone = Cfg::new();
     for (goal, joints, best) in goals {
+        let best = if calib::switch_key(&f.key) { &alone } else { best };
         for j in joints {
             for v in &f.values {
                 for (n, base) in [&alone, best].into_iter().enumerate() {
@@ -115,10 +116,12 @@ pub(super) fn judge(cal: &Calibration, items: &[Item], cx: &str, own: Option<Wei
         let (waiting, missing): (Vec<usize>, Vec<usize>) = (0..4).filter(|&o| pf.fits[o].is_none() && weights.iter().any(|w| w.1[o] != 0.0))
             .partition(|&o| rows.iter().any(|r| r.y[o].is_finite()));
         let known: Vec<Factor> = factors.iter().filter(|f| pf.set.space.has(&f.key)).cloned().collect();
+        // The switches are only measured alone: no best configuration holds one.
+        let mixed: Vec<Factor> = known.iter().filter(|f| !calib::switch_key(&f.key)).cloned().collect();
         let goals: Vec<(&'static str, Vec<Joint>, Cfg)> = if !waiting.is_empty() { Vec::new() } else {
             weights.iter().filter_map(|(name, w)| {
                 let m = Model::new(pf.set.space.clone(), pf.fits.clone(), *w)?;
-                let best = best_of(&phase_joint(ph, m.clone(), cal.ctx_cfg(ph, cx)), &known, &cal.unsafe_sets, margin);
+                let best = best_of(&phase_joint(ph, m.clone(), cal.ctx_cfg(ph, cx)), &mixed, &cal.unsafe_sets, margin);
                 Some((*name, contexts.iter().map(|c| phase_joint(ph, m.clone(), c.clone())).collect(), best))
             }).collect()
         };

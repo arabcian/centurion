@@ -335,8 +335,45 @@ impl Journal {
                         tune::baseline_value(t, f).as_deref().unwrap_or("nothing")))
         })
     }
+    /// Records the originals of everything a switch (`calib::SWITCH_KEYS`) resets behind the journal's back, before it
+    /// is written: a clock driver starts over with its own governor, limits and EPP, and a CPU that comes back
+    /// online with fresh scheduler domains. Nothing is written here, and the restore writes only what differs.
+    fn remember_resets(&mut self, key: &str) {
+        let irqs = key == "cpu.smt" && !tune::irqbalance_running();
+        let mut have: BTreeSet<(PathBuf, String)> = self.entries.iter().map(|e| { let (p, k) = JournalEntry::slot(&e.key, &e.path); (p.to_owned(), k.to_owned()) }).collect();
+        // The restore goes backwards, and in the table each row stands behind those it depends on (governor before EPP).
+        for t in tune::TUNABLES.iter().rev() {
+            if !["CPU", "Scheduler"].contains(&t.group) || !tune::vendor_ok(t) || tune::is_hotplug(t.key) || calib::switch_key(t.key) || tune::scoped_storage(t) { continue; }
+            for f in tune::files(t).into_iter().filter(|f| reset_by_switch(f, irqs)) {
+                let (p, k) = JournalEntry::slot(t.key, &f);
+                if have.contains(&(p.to_owned(), k.to_owned())) { continue; }
+                let Some(original) = tune::baseline_value(t, &f) else { continue };
+                have.insert((p.to_owned(), k.to_owned()));
+                self.entries.push(JournalEntry { key: t.key.to_owned(), path: f, original, stamp: None });
+            }
+        }
+    }
     fn restore(&mut self) -> Vec<String> {
-        self.restore_with(JournalEntry::restore, JournalEntry::confirmed, |journal| journal.save(), || {
+        let (had, resets) = (!self.entries.is_empty(), self.entries.iter().any(|e| resets_others(&e.key)));
+        let mut errs = self.restore_once(resets);
+        // What one row refused because another was not back yet (EPP under the driver's own governor) goes in now.
+        if resets && !errs.is_empty() { errs = self.restore_once(resets); }
+        // Only when `switch` stopped it and every CPU is back; one that does not start keeps its mark.
+        if had { if let Err(e) = tune::powerd_resume() { eprintln!("\n{e}"); } }
+        errs
+    }
+    /// `resets`: the journal holds a switch and, with it, every value the switch may have reset. The switch was
+    /// recorded last and goes back first; of the others only those that differ are written.
+    fn restore_once(&mut self, resets: bool) -> Vec<String> {
+        let write = |e: &JournalEntry| {
+            if !resets { return e.restore(); }
+            if !resets_others(&e.key) { return if e.confirmed() { Ok(()) } else { e.restore() }; }
+            let r = e.restore();
+            std::thread::sleep(tune::HOTPLUG_SETTLE);
+            tune::invalidate_topology();
+            r
+        };
+        self.restore_with(write, JournalEntry::confirmed, |journal| journal.save(), || {
             match std::fs::remove_file(JOURNAL) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -384,6 +421,27 @@ impl Journal {
     }
 }
 
+/// The switches that reset the values of other rows.
+fn resets_others(key: &str) -> bool { key != "sched.ext" && calib::switch_key(key) }
+
+/// The files such a switch may reset. `irqs`: also the interrupts, which leave a CPU that goes offline.
+fn reset_by_switch(path: &std::path::Path, irqs: bool) -> bool {
+    path.starts_with("/sys/devices/system/cpu") || path.starts_with("/sys/kernel/debug/sched/domains") || irqs && path.starts_with("/proc/irq")
+}
+
+/// Writes one switch, with what it resets on record.
+fn switch(j: &mut Journal, key: &str, value: &str) -> Result<(), String> {
+    j.remember_resets(key);
+    j.save()?;
+    // nvidia-powerd must be gone before a CPU is: it can hang the card's firmware otherwise.
+    if tune::offlines_cpus(key, value) { tune::powerd_pause()?; }
+    let r = j.set(key, value);
+    std::thread::sleep(tune::HOTPLUG_SETTLE);
+    tune::invalidate_topology();
+    if r.is_err() { let _ = tune::powerd_resume(); }  // does nothing while a CPU is still offline: then the restore does
+    r
+}
+
 /// Knob group -> writes for one value.
 fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result<(), String> {
     if centurion_helpers::scx::fair_key(key) && centurion_helpers::scx::active(){return Err("fair-class calibration unavailable while sched_ext is active".into());}
@@ -410,6 +468,7 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
             }
             Ok(())
         }
+        k if resets_others(k) => switch(j, k, value),
         _ => j.set(key, value),
     }
 }
@@ -420,7 +479,8 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
 /// overwrite them. That also puts a die's clock cap before its boost: with boost off the cap's file reads the base
 /// clock, which would be recorded as the original.
 fn write_rank(key: &str) -> u8 {
-    if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
+    // A switch comes last, so that the restore, which goes backwards, puts it back first.
+    if calib::switch_key(key) { u8::MAX } else if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
     // One step later for every wider row: a drive's interrupts come after those of all drives, and those after all.
     else { 1 + (tune::REFINES.iter().filter(|(_, k)| k.contains(&key)).count() + tune::SHADOWS.iter().filter(|(_, when, k)| when.is_none() && k.contains(&key)).count()) as u8 }
 }
@@ -622,6 +682,7 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     if b.io { bench::io(&c.dir, c.io_size, &mut s)?; }
     if b.rcu { if let Some(w) = bench::rcu_wait_ms(ms(c, 350)) { s.insert(Metric::RcuWaitMs, w); } }
     if b.collapse { bench::collapse_child(&c.exe, &mut s)?; }
+    if b.gpu { if let Some(us) = bench::gpu_wait_us() { s.insert(Metric::GpuWaitUs, us); } }
     Ok(s)
 }
 
@@ -739,7 +800,7 @@ fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
         // Two wake-up reads after 2.5 s each, now and then a third wait.
         Phase::Dev => 13.5 + if b.io { 6.0 } else { 0.0 },
         Phase::Idle => 0.3 + if b.io || b.cpu_mem { 0.8 } else { 0.0 } + if b.idle { 2.8 } else { 0.0 } + if b.cpu || b.cpu_mem { 1.1 } else { 0.0 }
-            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 } + if b.collapse { 0.3 } else { 0.0 },
+            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 } + if b.collapse { 0.3 } else { 0.0 } + if b.gpu { 0.3 } else { 0.0 },
         Phase::Load => 1.9 + if b.cpu { 3.5 } else { 0.0 } + if b.cpu_mem { 1.0 } else { 0.0 } + if b.io { 2.0 } else { 0.0 },
         Phase::Io => 0.6 + 4.0 + if b.files { 0.3 } else { 0.0 },
     };
@@ -802,7 +863,7 @@ fn topology_values(key: &str, live: &str, dies: &[tune::Ccx], ecores: bool, unco
             let i = usize::from(key.ends_with('1'));
             if i == cache.index { below(centurion_helpers::autotune::CACHE_DIE_CAP_KHZ) } else if i == freq.index { below(freq.max_khz * 7 / 10) } else { Vec::new() }
         }
-        "wq.cpumask" | "irq.affinity" | "irq.nvme" | "irq.nvme1" | "irq.nvme2" => {
+        "wq.cpumask" | "irq.affinity" | "irq.nvidia" | "irq.nvme" | "irq.nvme1" | "irq.nvme2" => {
             let Some(aside) = x3d.map(|(_, f)| format!("ccd{}", f.index)).or_else(|| ecores.then(|| "ecore".into())) else { return Some(Vec::new()) };
             // "mixed" or a set of CPUs of its own is no value a run could go back to as its reference.
             if live == "all" { vec![aside] } else if live == aside { vec!["all".into()] } else { Vec::new() }
@@ -866,10 +927,10 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             continue;
         }
         // These hardware-targeted controls are manual: the calibration runner must not
-        // churn one drive's sleep limit, garbage collection, zram limits or network and GPU interrupts.
+        // churn one drive's sleep limit, garbage collection, zram limits or network interrupts.
         // Even --only KEY cannot override this safety policy.
         const MANUAL: &[&str] = &["blk.nvme", "pm.nvme1", "pm.nvme2", "f2fs.fs", "zram.",
-            "cpu.wake_latency_ccd0", "irq.network", "irq.nvidia",
+            "cpu.wake_latency_ccd0", "irq.network",
             "net.rps_cpus", "net.xps_cpus"];
         if !calib::file_key(t.key) && (tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix))) {
             skipped.push((t.key.to_owned(), "manual hardware control: excluded from unattended calibration".into()));
@@ -887,8 +948,15 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         if let Some(why) = boost_blocked(t.key, cache_ccd, freq_ccd) { skipped.push((t.key.to_owned(), why.into())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
             else if t.key == "cpu.epp" && hybrid { Some("P- and E-cores have an EPP of their own, which is measured instead") }
-            else if (t.key == "irq.affinity" || calib::NVME_IRQ_KEYS.contains(&t.key)) && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
+            else if t.key == "sched.ext" && scx_active { Some("a sched_ext scheduler is running: set it to none first") }
+            else if t.key == "sched.ext" && tune::missing(t) { Some("no sched_ext scheduler is installed (or the kernel has no sched_ext)") }
+            else if t.key == "cpu.smt" && tune::current(t).as_deref() != Some("on") { Some("SMT is not on: it is only ever switched off for a run") }
+            else if t.key == "kernel.sched_rt_runtime_us" && tune::kernel_version() < (6, 12) { Some("before kernel 6.12 nothing else protects the machine from a runaway real-time thread") }
+            else if (["irq.affinity", "irq.nvidia"].contains(&t.key) || calib::NVME_IRQ_KEYS.contains(&t.key)) && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
+            else if calib::gpu_key(t.key) && battery { Some("measured on AC only: the benchmark keeps the NVIDIA card awake") }
+            else if calib::gpu_key(t.key) && bench::nvidia_asleep() { Some("the NVIDIA card is asleep: the benchmark would wake it") }
+            else if calib::gpu_key(t.key) && centurion_helpers::intel_uv_search::gpustress().is_none() { Some("centurion-gpustress is not installed") }
             else if calib::rcu_key(t.key) && !rcu_ok { Some("this kernel refuses the call that waits for a grace period (nohz_full)") }
             else if calib::file_key(t.key) { file_row_blocked(t.key, volume.as_ref(), &tune::files(t), calib::scoped_io_enabled()) }
             else if let (true, Ok(d)) = (calib::NVME_IRQ_KEYS.contains(&t.key), disk) { nvme_irq_blocked(t.key, d, &nvme_drives) }
@@ -927,6 +995,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         let raw = match key.as_str() {
             "vm.dirty" => vec!["0.25".into(), "0.5".into(), "2".into()],
             "thp" => vec!["never".into(), "madvise".into(), "always".into(), "madvise+mthp".into(), "always+mthp".into()],
+            "sched.ext" => centurion_helpers::scx::trials(&centurion_helpers::scx::available()),
             _ => topology_values(&key, &reference, &dies, hybrid, uncore).or_else(|| calib::override_values(&key, &reference, ram / 1024)).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
         };
         // No row of its own: what both CCD rows offer.
@@ -942,7 +1011,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
                     .map(|h| centurion_helpers::autotune::wsf_for(h, ram).to_string()).collect()
             } else { vec![v] };
             for x in vs {
-                if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                if key != "sched.ext" && t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
                 if key == EPP_DIES_KEY && !opts.contains(&x) { continue; }
                 // Outside the key's own range: refused later, in the middle of a run.
                 if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
@@ -2192,7 +2261,7 @@ fn save_with(cal: &Calibration, write: impl FnOnce(&Calibration) -> Result<(), S
 fn union_benches(phase: Phase, its: &[&Item]) -> Benches {
     if phase == Phase::Io { return Benches { io: true, files: its.iter().any(|i| i.benches.files), ..Default::default() }; }
     let mut b = Benches { cpu_mem: true, cpu: true, ..Default::default() };
-    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; b.collapse |= i.benches.collapse; }
+    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; b.collapse |= i.benches.collapse; b.gpu |= i.benches.gpu; }
     b
 }
 
@@ -2462,7 +2531,7 @@ impl Design<'_> {
         if !refused && self.phase == Phase::Io && rn.io_left() < 1 + usize::from(!cfg.is_empty()) { rn.io_limited = true; return Ok(()); }
         // A value already refused this session is skipped at once: not an attempt that costs run time.
         if !refused { self.tries += 1; }
-        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, collapse: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
+        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, collapse: false, gpu: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t: tt, temp, budget }) => {
@@ -2595,7 +2664,7 @@ fn writable(fs: &[Factor], refused: &[(String, String)]) -> Vec<Factor> {
 fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&Item], budget: f64, dp: &Depth, kernel: &str, seed: u64, explicit_seed: bool, confirm: bool,
                 refs: &BTreeMap<String, String>) -> Result<(), String> {
     let name = phase.name();
-    let mut factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
+    let mut factors = mixed_factors(its);
     let bs = union_benches(phase, its);
     // Heat as a design factor: heat-soaked runs, balanced against every knob like a knob itself, so
     // the model learns which knob effects change once boost headroom is spent and leakage is up.
@@ -2665,12 +2734,14 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             n += 1;
         }
     }
+    switch_runs(&mut d, cal, rn, its, if factors.is_empty() { 1.0 } else { SWITCH_SHARE })?;
     let ref_start = d.runs.len();
     d.exec(cal, rn, &none, false)?;
     let mut anchor = (d.runs.len() == ref_start + 1 && d.runs[ref_start].cfg.is_empty() && dependency_clean(&d.runs[ref_start])).then_some(ref_start);
     d.commit(cal, rn);
     d.retune.run(cal, phase, 2);
     save(cal)?;
+    if factors.is_empty() { return Ok(()); }  // switches only: nothing to combine
 
     // 2. Sequential: each batch where it removes the most decision (and interaction) doubt.
     // The confirmation's reserve: the smallest confirmation (reference, one candidate, reference) until
@@ -3178,6 +3249,45 @@ fn after_io(phases: &[(Phase, Vec<&Item>, f64)], left: f64, scale: f64) -> Optio
         .max_by(|a, b| a.1.2.total_cmp(&b.1.2)).map(|(i, _)| i)
 }
 
+/// Share of a phase's time for the switches (`calib::SWITCH_KEYS`), which take a run of their own each.
+const SWITCH_SHARE: f64 = 0.15;
+
+/// The switches' runs: each value alone, the least measured first, a reference after every third. They stand next to the
+/// space-filling runs and share the session's references. Within `share` of the phase's time, but one at least;
+/// a value with `BASE_RUNS` runs waits until a session has nothing else to measure (`share` 1).
+fn switch_runs(d: &mut Design, cal: &mut Calibration, rn: &mut Runner, its: &[&Item], share: f64) -> Result<(), String> {
+    let t = Instant::now();
+    let (mut done, mut round) = (0, 0);
+    loop {
+        let todo = switch_order(cal, d.phase, its, share >= 1.0);
+        let before = done;
+        for cfg in todo {
+            if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
+            if done > 0 && d.secs.is_finite() && t.elapsed().as_secs_f64() > d.secs * share { return Ok(()); }
+            let kept = d.runs.len();
+            d.exec(cal, rn, &cfg, true)?;
+            if d.runs.len() == kept { continue; }
+            done += 1;
+            if done % 3 == 0 { d.exec(cal, rn, &Cfg::new(), false)?; }
+        }
+        round += 1;
+        if share < 1.0 || done == before || round >= BASE_RUNS as usize { return Ok(()); }
+    }
+}
+
+/// Every value of the switches as a configuration of its own, the least measured first.
+fn switch_order(cal: &Calibration, phase: Phase, its: &[&Item], all: bool) -> Vec<Cfg> {
+    let runs = need::value_runs(cal, phase);
+    let mut v: Vec<(f64, Cfg)> = its.iter().filter(|i| calib::switch_key(&i.key)).flat_map(|i| i.values.iter().map(|x| (i.key.as_str(), x.as_str())))
+        .map(|(k, x)| (runs.get(&(k, x)).copied().unwrap_or(0.0), vec![(k.to_owned(), x.to_owned())]))
+        .filter(|(n, _)| all || *n < BASE_RUNS).collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.into_iter().map(|(_, c)| c).collect()
+}
+
+/// What a design combines: every setting but the switches.
+fn mixed_factors(its: &[&Item]) -> Vec<Factor> { let mut f = phase_factors(its); f.retain(|f| !calib::switch_key(&f.key)); f }
+
 fn phase_factors(its: &[&Item]) -> Vec<Factor> { its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect() }
 
 /// One design session over every phase. Returns false when the session's power source went away
@@ -3241,7 +3351,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         if STOP.load(Ordering::SeqCst) { break; }
         centurion_helpers::caljob::phase(ph.name());
         let pdp = if progressive {
-            let p = progress(cal, *ph, &phase_factors(its));
+            let p = progress(cal, *ph, &mixed_factors(its));
             eprintln!("\n{}: progressive stage {:?} - {}\n  log: {}", ph.name(), p.stage(), p.stage().what(), p.line());
             let sr = surprise_rate(cal, *ph);
             let surprising = sr.is_some_and(|r| r > SURPRISE_HIGH);
@@ -3279,7 +3389,8 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     for ph in Phase::ALL {
         let its: Vec<&Item> = items.iter().filter(|i| i.phase == ph).collect();
         let Some(pf) = cal.phase_fit(ph) else { continue };
-        let factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
+        let factors = mixed_factors(&its);
+        if factors.is_empty() { continue; }
         let Some(an) = analyse(goal_models(&pf.set.space, &pf.fits, ph), ph, &factors, &cal.unsafe_sets, 0, dp.pairs, dp.crowd, &mut Rng::new(seed), &cal.ctx_cfg(ph, &ctx.cx),
                                &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY }) else { continue };
         println!("{}: {} run(s), model R² {:.2}, 90 % interval coverage {:.0} %, decision doubt {:.2}, interactions up to {}", ph.name(),
@@ -3289,7 +3400,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     }
     if progressive {
         for (ph, its, _) in &phases {
-            let p = progress(cal, *ph, &phase_factors(its));
+            let p = progress(cal, *ph, &mixed_factors(its));
             println!("{}: next lean session: stage {:?} ({})", ph.name(), p.stage(), p.line());
         }
     }
@@ -3360,6 +3471,32 @@ fn show(c: &Calibration) {
     }
 }
 
+/// Starts the guard: a process of its own session that waits for this one to end. The pipe it reads is held open by
+/// this process alone (close-on-exec), so it closes however the process ends, SIGKILL included.
+fn start_guard() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut c = std::process::Command::new("/proc/self/exe");
+    c.arg("__guard").env_remove("CENTURION_CALIBRATE_RUN_ID").env_remove("CENTURION_CALIBRATE_OWNER").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    unsafe { c.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }); }
+    let mut child = c.spawn().map_err(|e| format!("the guard that restores after a kill did not start: {e}"))?;
+    std::mem::forget(child.stdin.take());
+    Ok(())
+}
+
+/// Puts back what the calibration left changed when it ended without doing so itself. Tried for 20 s: the killed process
+/// may still hold its lock for a moment.
+fn guard_main() {
+    unsafe { for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] { libc::signal(s, libc::SIG_IGN); } }
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    for _ in 0..20 {
+        if ![JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) { return; }
+        let done = std::process::Command::new("/proc/self/exe").arg("--restore").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()).status();
+        if done.is_ok_and(|s| s.success()) { return; }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// Shared with tune-helper, also held by manual recovery and field import.
 fn calibration_lock() -> Result<std::fs::File, String> {
     use std::os::unix::fs::MetadataExt;
@@ -3391,6 +3528,7 @@ fn main() {
         bench::job_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1_000_000));
         return;
     }
+    if args.first().map(String::as_str) == Some("__guard") { guard_main(); return; }
     if args.first().map(String::as_str) == Some("__ballast") {
         let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
         bench::ballast_main(n(1, 0) as usize, n(2, 1) as usize, n(3, 1024), n(4, 0) == 1);
@@ -3542,7 +3680,7 @@ fn main() {
             println!();
             if progressive {
                 for (ph, its, _) in split(&items, scale, budget) {
-                    let p = progress(&cal, ph, &phase_factors(&its));
+                    let p = progress(&cal, ph, &mixed_factors(&its));
                     let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(&cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
                     println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
                 }
@@ -3626,6 +3764,7 @@ fn main() {
     if state_active { die("an Optimizations preset is active: Restore originals first, so every knob is measured from the boot state"); }
     catch_stop_signals();
     restore_on_panic();
+    start_guard().unwrap_or_else(|e| die(&e));
     // Session conditions: nothing else changes the power context while this runs (calibration hold),
     // a scene's power context if asked, the fan held at full speed if asked, the battery reading's cadence.
     // Before the teardown exists: die() skips destructors, and a failure after this point must not
@@ -4412,7 +4551,8 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
     let wts = phase_weights(weights, ph);
     let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
     let bs = Benches { cpu_mem: true, cpu: true, idle: true, rcu: candidates.iter().any(|(c, ..)| measures(c, calib::rcu_key)),
-                       collapse: candidates.iter().any(|(c, ..)| measures(c, calib::collapse_key)), ..Default::default() };
+                       collapse: candidates.iter().any(|(c, ..)| measures(c, calib::collapse_key)),
+                       gpu: candidates.iter().any(|(c, ..)| measures(c, calib::gpu_key)), ..Default::default() };
     let mut rn = Runner::new(ctx, rate, ram);
     let none: Cfg = Vec::new();
     let sess = now() + 7;
@@ -4564,7 +4704,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
-    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), collapse: measures(&cfg, calib::collapse_key), ..Default::default() } };
+    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), collapse: measures(&cfg, calib::collapse_key), gpu: measures(&cfg, calib::gpu_key), ..Default::default() } };
     let bs = Benches { files: measures(&cfg, calib::file_key), ..bs };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
@@ -5260,6 +5400,48 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    /// A switch goes back first, then only what it reset, each row behind those it depends on; what was refused
+    /// on the way gets a second pass.
+    #[test]
+    fn a_switch_is_put_back_before_what_it_reset() {
+        for k in calib::SWITCH_KEYS { assert_eq!(write_rank(k), u8::MAX, "{k}"); assert!(calib::why_excluded(k).is_none(), "{k}"); }
+        assert!(!resets_others("sched.ext") && resets_others("cpu.smt") && !resets_others("cpu.boost"));
+        let hit = |p: &str, irqs| reset_by_switch(std::path::Path::new(p), irqs);
+        assert!(hit("/sys/devices/system/cpu/cpufreq/policy3/scaling_governor", false) && hit("/sys/kernel/debug/sched/domains/cpu0/domain1/imbalance_pct", false));
+        assert!(!hit("/proc/irq/40/smp_affinity_list", false) && hit("/proc/irq/40/smp_affinity_list", true));
+        assert!(!hit("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", true) && !hit("/proc/sys/vm/swappiness", true));
+        // The table order the restore relies on: `remember_resets` records it backwards.
+        let at = |k: &str| tune::TUNABLES.iter().position(|t| t.key == k).unwrap();
+        assert!(at("cpu.dynamic_epp") < at("cpu.epp") && at("cpu.governor") < at("cpu.epp") && at("cpu.governor") < at("cpu.epp_ccd0"));
+        let mut j = Journal::decode(&json!([["cpu.epp_ccd0", "/epp", "power", null], ["cpu.governor", "/gov", "powersave", null], ["cpu.smt", "/smt", "on", null]]).to_string()).unwrap();
+        let mut order = Vec::new();
+        assert!(j.restore_with(|e| { order.push(e.key.clone()); Ok(()) }, |_| true, |_| panic!(), || Ok(()), |_| ()).is_empty());
+        assert_eq!(order, ["cpu.smt", "cpu.governor", "cpu.epp_ccd0"]);
+    }
+
+    /// The switches never meet another setting: they leave the design and get runs of their own, the unmeasured first.
+    #[test]
+    fn switches_are_measured_alone() {
+        let item = |key: &str, values: &[&str]| Item { key: key.into(), phase: Phase::Idle, benches: Benches::default(), reference: "ref".into(),
+                                                       values: values.iter().map(|v| v.to_string()).collect(), secs: 1.0 };
+        let (smt, scx, boost) = (item("cpu.smt", &["off"]), item("sched.ext", &["lavd", "lavd.gaming"]), item("cpu.boost", &["0"]));
+        let its = [&smt, &scx, &boost];
+        assert_eq!(mixed_factors(&its).iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["cpu.boost"]);
+        assert_eq!(phase_factors(&its).len(), 3);
+        let mut c = Calibration::default();
+        let row = |k: &str, v: &str, t: u64| Row { phase: Phase::Idle, sess: 1, t, cfg: vec![(k.to_owned(), v.to_owned())], y: [0.0; 4], w: 1.0, bv: calib::bench_version(Phase::Idle), ..Default::default() };
+        for t in 0..7 { c.rows.push(row("cpu.smt", "off", t)); }
+        c.rows.push(row("sched.ext", "lavd", 9));
+        let keys = |all| switch_order(&c, Phase::Idle, &its, all).into_iter().map(|c| { assert_eq!(c.len(), 1); c[0].1.clone() }).collect::<Vec<_>>();
+        assert_eq!(keys(false), ["lavd.gaming", "lavd"], "SMT has its runs");
+        assert_eq!(keys(true), ["lavd.gaming", "lavd", "off"]);
+        // A phase with nothing but switches still has a plan.
+        let p = progress(&c, Phase::Idle, &mixed_factors(&[&smt, &scx]));
+        assert!(p.pairs2 == 1.0 && Depth::progressive(p.stage(), 0, p.polish, false).cap > 0);
+        assert!(initial_design_count(40, 0.5, &[], &[]) <= 40);
+        assert!(model::design(&[], 10, &mut Rng::new(1), &Mix::lean(), &[]).is_empty());
     }
 
     /// scaling_min_freq shows the old value until a kernel worker has run.
@@ -5964,6 +6146,8 @@ mod tests {
         let (rcu, cpu, file, disk) = (item("kernel.rcu_normal", "Scheduler"), item("cpu.boost", "CPU"), item("fs.ext4_stream_req", "Storage"), item("blk.scheduler", "Storage"));
         assert!(union_benches(Phase::Idle, &[&cpu, &rcu]).rcu && !union_benches(Phase::Idle, &[&cpu]).rcu);
         assert!(union_benches(Phase::Idle, &[&cpu, &khp]).collapse && !union_benches(Phase::Idle, &[&cpu, &rcu]).collapse);
+        let gpu = item("irq.nvidia", "Scheduler");
+        assert!(union_benches(Phase::Idle, &[&cpu, &gpu]).gpu && !union_benches(Phase::Idle, &[&cpu, &khp]).gpu);
         assert!((0.0..1.0).contains(&(est_secs(Phase::Idle, khp.benches, 1.0) - est_secs(Phase::Idle, Benches::default(), 1.0))));
         assert!(union_benches(Phase::Io, &[&disk, &file]).files && !union_benches(Phase::Io, &[&disk]).files);
         let extra = |ph, with: &[&Item], without: &[&Item]| est_secs(ph, union_benches(ph, with), 1.0) - est_secs(ph, union_benches(ph, without), 1.0);
@@ -5981,7 +6165,7 @@ mod tests {
         assert_eq!(v("cpu.max_freq_ccd0", "5450000", &x3d), ["4400000"], "the cap of the Desktop rule");
         assert_eq!(v("cpu.max_freq_ccd1", "5450000", &x3d), ["3815000"]);
         assert!(v("cpu.max_freq_ccd1", "2500000", &x3d).is_empty() && v("cpu.max_freq_ccd1", "mixed", &x3d).is_empty());
-        for k in ["wq.cpumask", "irq.affinity", "irq.nvme", "irq.nvme2"] {
+        for k in ["wq.cpumask", "irq.affinity", "irq.nvidia", "irq.nvme", "irq.nvme2"] {
             assert_eq!(v(k, "all", &x3d), ["ccd1"]);
             assert_eq!(v(k, "ccd1", &x3d), ["all"]);
             assert!(v(k, "mixed", &x3d).is_empty() && v(k, "all", &equal).is_empty());

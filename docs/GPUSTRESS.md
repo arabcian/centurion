@@ -40,6 +40,7 @@ implemented and described here; the later phases are a proposal.
 centurion-gpustress list
 centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
 centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]
+centurion-gpustress wait --device <pci>
 ```
 
 - `--load` chooses the work of the core test: `mix` (§5d, the default) or one load alone: `classic` (§5), `exact` (§5a),
@@ -54,6 +55,14 @@ centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|
 - `--seconds` is the test time after start-up. The tool ends itself at the deadline (finishing the
   current pass is not required; no new submission after it, and those in flight are waited for and counted).
 - SIGTERM / SIGINT: submit nothing more, finish what is in flight (well under a second), print the `end` line with `"status":"stopped"`.
+
+## 2a. `wait`: how long a program waits for the GPU
+
+Not a stability test: `centurion-calibrate` measures the row *NVIDIA GPU IRQ CPU affinity* with it. The process opens the device
+and prints `{"ev":"ready"}`. For every line on stdin it sends short pieces of work (about 0.5 ms each) one after another for 0.3 s and prints
+`{"ev":"wait","us":U,"waits":N}`: the mean time from sending to being back, less the time the GPU worked by its own timestamps, as the
+median over blocks of 16. What is left is the submission, the interrupt and the wake-up. The end of stdin ends it (exit code 0); an
+error is one line `{"ev":"error","msg":"…"}`, then code 2 (the GPU failed) or 3 (no device, no timestamps).
 
 ## 3. Output (stdout, one JSON object per line, flushed per line)
 

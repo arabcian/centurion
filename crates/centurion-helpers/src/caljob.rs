@@ -400,6 +400,9 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                // Killed before it could put everything back: its guard does that now (`centurion-calibrate __guard`).
+                let t = Instant::now();
+                while recovery_pending() && t.elapsed() < Duration::from_secs(30) { std::thread::sleep(Duration::from_millis(200)); }
                 let detail = tail.lock().ok().map(|t| String::from_utf8_lossy(&t).trim().chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect::<String>()).unwrap_or_default();
                 return Ok(finish(&mut s, status.code(), &detail));
             }

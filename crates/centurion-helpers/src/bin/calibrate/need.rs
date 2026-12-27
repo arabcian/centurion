@@ -17,7 +17,7 @@ const CHANGES_PER_RUN: f64 = 4.5;
 pub(super) struct Knob { pub(super) covered: f64, pub(super) lacking: f64, pub(super) loss: Option<f64>, pub(super) wrong: Option<f64> }
 
 /// Full runs per (knob, value), counted as `progress` counts them: other kernels bring a value half way.
-fn value_runs(cal: &Calibration, phase: Phase) -> BTreeMap<(&str, &str), f64> {
+pub(super) fn value_runs(cal: &Calibration, phase: Phase) -> BTreeMap<(&str, &str), f64> {
     let bv = calib::bench_version(phase);
     let mut n: BTreeMap<(&str, &str), (f64, f64)> = BTreeMap::new();
     for r in cal.rows.iter().filter(|r| r.phase == phase && !r.field && r.bv == bv) {
