@@ -136,6 +136,33 @@ int main(int argc,char **argv){
     auto *direct=new CalibrationReportPage(nullptr,program);direct->showVerifyHistory(runId);
     CHECK(until([&]{return direct->findChild<QTableWidget*>("calibrationVerifyTable")->rowCount()==2&&direct->findChild<QTableWidget*>("calibrationModelTable")->rowCount()==1;}));
     delete direct;
+    // Settings left out of calibration: the list, and taking one back.
+    const auto left=[](QJsonArray parked,QJsonArray back){return QJsonDocument(QJsonObject{{"schema",1},{"kind","calibration_parked"},{"signature_status","current"},
+        {"min_sessions",3},{"parked",parked},{"taken_back",back}}).toJson();};
+    const QJsonObject byData{{"key","vm.example"},{"label","Example"},{"by","data"},{"t",1767200000},{"kernel","7.4.0"},{"other_kernel",false},{"active",true},
+        {"reference","60"},{"values",QJsonArray{"10","100"}},{"sessions",9},{"runs",210},
+        {"effect",QJsonObject{{"value","10"},{"phase","load"},{"goal","gaming"},{"mean",0.004},{"lo",-0.007},{"hi",0.015}}}};
+    const QJsonObject byUser{{"key","vm.other"},{"label",QJsonValue()},{"by","user"},{"t",1767200000},{"kernel","7.3.0"},{"other_kernel",true},{"active",true}};
+    CHECK(!calibrationreport::parseParked(blob));CHECK(!calibrationreport::parseParked("{}"));
+    const auto parkedJson=tmp.filePath("parked.json");CHECK(write(parkedJson,left({byData,byUser},{})));
+    CHECK(write(program,"#!/bin/sh\ncase \"$1\" in --show) exec cat '"+modelJson.toUtf8()+"';; --parked) exec cat '"+parkedJson.toUtf8()+"';; esac\nexit 2\n"));
+    QStringList asked;QString refusal="a calibration is running";
+    auto *lists=new CalibrationReportPage(nullptr,program,[&](const QStringList &keys,QObject *,std::function<void(const QString &)> done){asked=keys;done(refusal);});
+    auto *parked=lists->findChild<QTableWidget*>("calibrationParkedTable");
+    auto *back=lists->findChild<QPushButton*>("calibrationParkedBack");
+    auto *note=lists->findChild<QLabel*>("calibrationParkedNote"),*answer=lists->findChild<QLabel*>("calibrationParkedState");
+    CHECK(parked&&back&&note&&answer);
+    CHECK(until([&]{return parked->rowCount()==2;}));
+    CHECK(parked->item(0,0)->text()=="Example"&&parked->item(1,0)->text()=="vm.other");
+    CHECK(parked->item(0,3)->text().contains("9")&&parked->item(0,4)->text().contains("+0.4")&&parked->item(1,1)->text()=="Left out by you");
+    CHECK(!back->isEnabled());parked->selectRow(0);CHECK(back->isEnabled());
+    back->click();
+    CHECK(asked==QStringList{"vm.example"}&&answer->text().contains(refusal)&&parked->rowCount()==2&&back->isEnabled());
+    refusal.clear();CHECK(write(parkedJson,left({byUser},{QJsonObject{{"key","vm.example"},{"label","Example"},{"t",1767300000}}})));
+    back->click();
+    CHECK(until([&]{return parked->rowCount()==1&&note->text().contains("Example");}));
+    CHECK(answer->isHidden()&&!back->isEnabled());
+    delete lists;
     // Destroy with a running request; no synchronous wait on a hung fitter.
     CHECK(write(program,"#!/bin/sh\nexec sleep 10\n"));refresh->click();
     QCoreApplication::processEvents();timer.restart();delete page;CHECK(timer.elapsed()<1000);
