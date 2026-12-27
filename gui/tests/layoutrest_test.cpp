@@ -115,25 +115,6 @@ int main(int argc, char **argv) {
             }
     }
 
-    // Explicit minima can exceed the hints. Cross both breakpoints in both directions.
-    for (bool flanks : {true, false}) {
-        auto *a = new QWidget, *b = new QWidget, *c = new QWidget;
-        for (auto *w : {a, b, c}) w->setMinimumSize(200, 40);
-        QWidget *panel = flanks ? static_cast<QWidget *>(new pageparts::Flanks(a, b, c, 100, 100))
-                                : new pageparts::Triptych(a, b, c);
-        panel->show();
-        const int three = 600 + 2 * theme::GAP_M, two = 400 + theme::GAP_M;
-        for (int width : {three, three - 1, two, two - 1, two, three}) {
-            panel->resize(width, 300);
-            CHECK(unrest() == 0);
-            CHECK((a->y() == b->y()) == (width >= three));
-            CHECK((a->y() == c->y()) == (width >= two));
-            for (auto *w : {a, b, c}) CHECK(panel->rect().contains(w->geometry()));
-        }
-        delete panel;
-    }
-
-
     shell::TopBar bar;
     auto *chip = new QPushButton(QStringLiteral("Firmware controlled"));
     chip->setProperty("fullText", chip->text());

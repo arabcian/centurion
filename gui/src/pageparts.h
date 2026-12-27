@@ -859,7 +859,7 @@ protected:
 private:
     int need() const {
         int widest = 0;
-        for (const QWidget *w : parts_) widest = std::max({widest, w->minimumSizeHint().width(), w->minimumWidth()});
+        for (const QWidget *w : parts_) widest = std::max(widest, w->minimumSizeHint().width());
         return widest;
     }
     void arrange() {
@@ -927,7 +927,7 @@ protected:
         return QWidget::event(e);
     }
 private:
-    int need(int i) const { return std::max(parts_[i]->minimumSizeHint().width(), parts_[i]->minimumWidth()); }
+    int need(int i) const { return parts_[i]->minimumSizeHint().width(); }
     void arrange() {
         const int side = std::max({side_, need(0), need(2)}), gap = theme::GAP_M;
         const int mode = width() >= 2 * side + std::max(middle_, need(1)) + 2 * gap ? 1 : width() >= 2 * side + gap ? 2 : 3;
