@@ -5122,6 +5122,41 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
     })
 }
 
+/// Value to put on record before the first write. cpufreq shows a limit as it is in effect, not as it was asked for:
+/// with boost off the maximum reads as the nominal clock, and a minimum cannot read above the maximum. Written back
+/// later as it reads, it would stay a cap that nobody set. `baseline_value` stays what the file holds now.
+pub fn original_value(t: &Tunable, f: &Path) -> Option<String> {
+    let live = baseline_value(t, f)?;
+    Some(uncapped_request(f, &live).unwrap_or(live))
+}
+
+/// The limit behind a cpufreq limit that something else holds down; None where it reads as it was set.
+fn uncapped_request(f: &Path, live: &str) -> Option<String> {
+    match f.file_name()?.to_str()? {
+        "scaling_max_freq" => {
+            if read(&f.with_file_name("cpuinfo_max_freq")).as_deref() != Some(live) { return None; }
+            let top = read(&f.with_file_name("amd_pstate_max_freq"))?;
+            (top.parse::<u64>().ok()? > live.parse::<u64>().ok()?).then_some(top)
+        }
+        "scaling_min_freq" => read(&f.with_file_name("amd_pstate_lowest_nonlinear_freq")).filter(|want| nonlinear_capped(f, want, live)),
+        _ => None,
+    }
+}
+
+/// A maximum clock that was accepted and reads lower only because boost is off.
+pub fn boost_capped(f: &Path, requested: &str, live: &str) -> bool {
+    uncapped_request(f, live).is_some_and(|top| f.ends_with("scaling_max_freq")
+        && matches!((requested.parse::<u64>(), live.parse::<u64>(), top.parse::<u64>()), (Ok(want), Ok(got), Ok(top)) if got < want && want <= top))
+}
+
+/// `current` for the boot record: a maximum clock as it was asked for, also when the computer starts with boost off.
+pub fn boot_value(t: &Tunable) -> Option<String> {
+    if !matches!(t.target, Target::PerCcdPolicy("scaling_max_freq", _)) { return current(t); }
+    let mut vals = files(t).into_iter().map(|f| original_value(t, &f));
+    let first = vals.next()??;
+    Some(if vals.all(|v| v.as_ref() == Some(&first)) { first } else { "mixed".into() })
+}
+
 /// cpufreq keeps the requested minimum in QoS, but exports the effective
 /// minimum after applying the policy ceiling. Never use this to skip a write:
 /// when the ceiling goes up the original nonlinear request must still apply.
@@ -6463,6 +6498,37 @@ mod tests {
         assert!(!nonlinear_capped(&files[1], "1506850", "1232877"));
         std::fs::write(files[1].with_file_name("scaling_max_freq"), "4000000").unwrap();
         assert_eq!(min_policy_state(&files).unwrap().0, "mixed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_clock_limit_goes_on_record_as_it_was_asked_for() {
+        let root = std::env::temp_dir().join(format!("centurion-max-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let set = |name: &str, v: &str| std::fs::write(root.join(name), v).unwrap();
+        let (max, min) = (root.join("scaling_max_freq"), root.join("scaling_min_freq"));
+        let (tmax, tmin) = (find("cpu.max_freq_ccd1").unwrap(), find("cpu.min_freq").unwrap());
+        for (name, v) in [("amd_pstate_max_freq", "5684932"), ("cpuinfo_max_freq", "2500000"), ("scaling_max_freq", "2500000"),
+                          ("cpuinfo_min_freq", "1232877"), ("amd_pstate_lowest_nonlinear_freq", "1506850"), ("scaling_min_freq", "1506850")] { set(name, v); }
+        // Boost off: the nominal clock is nobody's limit.
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("5684932"));
+        assert_eq!(baseline_value(tmax, &max).as_deref(), Some("2500000"));
+        assert!(boost_capped(&max, "5684932", "2500000"));
+        assert!(!boost_capped(&max, "2000000", "2500000"));
+        // A limit below it was set by somebody.
+        set("scaling_max_freq", "1250000");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("1250000"));
+        assert!(!boost_capped(&max, "5684932", "1250000"));
+        // ... and holds the minimum down.
+        set("scaling_min_freq", "1250000");
+        assert_eq!(original_value(tmin, &min).as_deref(), Some("1506850"));
+        // Boost on: 2.5 GHz is a real limit, the top clock is the top clock.
+        set("cpuinfo_max_freq", "5684932");
+        set("scaling_max_freq", "2500000");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("2500000"));
+        assert!(!boost_capped(&max, "5684932", "2500000"));
+        set("scaling_max_freq", "5684932");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("5684932"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
