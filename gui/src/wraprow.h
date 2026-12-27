@@ -152,8 +152,13 @@ protected:
 
 private:
     void fit() {
-        const int wide = viewport()->width();
         const QLayout *page = widget()->layout();
+        int wide = viewport()->width();
+        // A visible scrollbar can keep a row wrapped even after the whole row fits again.
+        const QSize full = maximumViewportSize();
+        if (full.width() > wide && page->hasHeightForWidth()
+            && page->totalMinimumHeightForWidth(full.width()) <= full.height())
+            wide = full.width();
         const int least = page->hasHeightForWidth() ? page->totalMinimumHeightForWidth(wide) : page->totalMinimumSize().height();
         widget()->resize(wide, std::max(least, viewport()->height()));
     }
