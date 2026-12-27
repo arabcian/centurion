@@ -882,6 +882,30 @@ private:
     int mode_ = 0;
 };
 
+/// Gives two cards that stand in different columns the height of the taller one, also after a change of font or text.
+class EqualHeight final : public QObject {
+public:
+    EqualHeight(QWidget *one, QWidget *other) : QObject(one), cards_{one, other} {
+        for (QWidget *w : cards_) w->installEventFilter(this);
+        fit();
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::Resize) fit();
+        return false;
+    }
+private:
+    void fit() {
+        int tall = 0;
+        for (const QWidget *w : cards_) {
+            if (!w) return;
+            tall = std::max({tall, w->sizeHint().height(), w->hasHeightForWidth() && w->isVisible() ? w->heightForWidth(w->width()) : 0});
+        }
+        for (QWidget *w : cards_) if (w->minimumHeight() != tall) w->setMinimumHeight(tall);
+    }
+    QPointer<QWidget> cards_[2];
+};
+
 /// A wide middle between two narrow sides of one width. Without the room the middle stands over both sides, then all
 /// three stack.
 class Flanks final : public QWidget {
@@ -936,17 +960,61 @@ private:
     int mode_ = 0, held_ = 0;
 };
 
-/// A choice whose text is cut with "…" instead of at the edge.
-class Choice : public QComboBox {
+/// Two parts beside each other with `one` : `two` of the width, or under each other where the two have less than `least`.
+class Halves final : public QWidget {
+public:
+    Halves(QWidget *first, int one, QWidget *second, int two, int least, int spacing) : box_(new QBoxLayout(QBoxLayout::LeftToRight, this)), least_(least) {
+        box_->setContentsMargins(0, 0, 0, 0);
+        box_->setSpacing(spacing);
+        box_->setSizeConstraint(QLayout::SetNoConstraint);
+        for (QWidget *w : {first, second}) w->setMinimumWidth(1);
+        box_->addWidget(first, one);
+        box_->addWidget(second, two);
+    }
+    bool stacked() const { return box_->direction() == QBoxLayout::TopToBottom; }
+    QSize minimumSizeHint() const override { return {1, box_->minimumSize().height()}; }
 protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        const auto want = width() < least_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (box_->direction() == want) return;
+        box_->setDirection(want);
+        updateGeometry();
+    }
+private:
+    QBoxLayout *box_;
+    const int least_;
+};
+
+/// A choice whose text is cut with "…" instead of at the edge; the tooltip then starts with all of it.
+class Choice : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+    /// The text as it is written in the box.
+    QString shownText() const { return fontMetrics().elidedText(currentText(), Qt::ElideRight, room()); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::ToolTip && shownText() != currentText()) {
+            const QString more = toolTip();
+            QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), more.isEmpty() ? currentText() : currentText() + QStringLiteral("\n\n") + more, this);
+            return true;
+        }
+        return QComboBox::event(e);
+    }
     void paintEvent(QPaintEvent *) override {
         QStylePainter p(this);
         QStyleOptionComboBox o;
         initStyleOption(&o);
         p.drawComplexControl(QStyle::CC_ComboBox, o);
-        const int room = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6;
-        o.currentText = fontMetrics().elidedText(o.currentText, Qt::ElideRight, room);
+        o.currentText = shownText();
         p.drawControl(QStyle::CE_ComboBoxLabel, o);
+    }
+    /// What the text has of the width.
+    int room() const {
+        QStyleOptionComboBox o;
+        initStyleOption(&o);
+        const int icon = o.currentIcon.isNull() ? 0 : o.iconSize.width() + 4;
+        return style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6 - icon;
     }
 };
 

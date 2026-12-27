@@ -427,14 +427,25 @@ void Heads::setMissing(bool on, std::function<void()> calibrate) {
         missing_->setProperty("role", "muted");
         connect(missing_, &QLabel::linkActivated, this, [this] { if (calibrate_) calibrate_(); });
     }
-    missing_->setText(QStringLiteral("%1 <a href='c' style='color:%3'>%2</a>").arg(tr("Effects were not measured on this computer.").toHtmlEscaped(), tr("Calibrate…").toHtmlEscaped(), QLatin1String(theme::ACCENT)));
     missing_->setVisible(on);
     place();
     update();
 }
 void Heads::place() {
     if (!missing_) return;
-    const int w = std::min(span() / 2, missing_->sizeHint().width() + 8);
+    int room = span() / 2;
+    if (kind_ == Settings || kind_ == Launch || kind_ == Options) {  // what the name of the editor's column leaves
+        const Columns c = Columns::setting(span(), kind_ == Settings ? Columns::Tuning : kind_ == Launch ? Columns::Launch : Columns::Option);
+        const int name = QFontMetrics(smallFont(this)).horizontalAdvance(kind_ == Options ? tr("Add") : tr("Value"));
+        room = c.effects + c.undo + c.editor - name - theme::GAP_M;
+    }
+    const QString why = tr("Effects were not measured on this computer.");
+    const QString link = QStringLiteral("<a href='c' style='color:%2'>%1</a>").arg(tr("Calibrate…").toHtmlEscaped(), QLatin1String(theme::ACCENT));
+    missing_->setText(why.toHtmlEscaped() + QLatin1Char(' ') + link);
+    const bool whole = missing_->sizeHint().width() + 8 <= room;
+    if (!whole) missing_->setText(link);
+    missing_->setToolTip(whole ? QString() : why);
+    const int w = std::min(room, missing_->sizeHint().width() + 8);
     missing_->setGeometry(inset_ + span() - PAD - w, 0, w, height());
 }
 void Heads::resizeEvent(QResizeEvent *) { place(); }

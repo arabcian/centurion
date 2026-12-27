@@ -3453,6 +3453,18 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message>
+            <source>package</source>
+            <translation>paket</translation>
+        </message>
+        <message>
+            <source>core</source>
+            <translation>çekirdek</translation>
+        </message>
+        <message>
+            <source>Notify on camera switch</source>
+            <translation>Kamera anahtarında bildir</translation>
+        </message>
         <message><source> s</source><translation> sn</translation></message>
         <message><source>Standard: %1 s. Shorter is smoother and uses more processor time and battery.</source><translation>Standart: %1 sn. Kısa aralık daha akıcıdır, ama daha çok işlemci ve pil harcar.</translation></message>
         <message><source>Could not save the refresh interval.</source><translation>Tazeleme aralığı kaydedilemedi.</translation></message>
@@ -14753,6 +14765,30 @@ ve son okumadaki değer yan yana.</translation>
     <context>
         <name>NvidiaTab</name>
         <message>
+            <source>Zoom</source>
+            <translation>Yakınlaştırma</translation>
+        </message>
+        <message>
+            <source>Selected: 1 pt</source>
+            <translation>Seçili: 1 nokta</translation>
+        </message>
+        <message>
+            <source>Selected: %1 pts</source>
+            <translation>Seçili: %1 nokta</translation>
+        </message>
+        <message>
+            <source>Voltage: %1 mV</source>
+            <translation>Voltaj: %1 mV</translation>
+        </message>
+        <message>
+            <source>Freq: %1 MHz</source>
+            <translation>Frekans: %1 MHz</translation>
+        </message>
+        <message>
+            <source>Offset: %1 MHz</source>
+            <translation>Ofset: %1 MHz</translation>
+        </message>
+        <message>
             <source>Validate Draft</source>
             <translation>Taslağı Doğrula</translation>
         </message>
@@ -14894,8 +14930,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Apply the selected saved profile to the GPU as-is</source>
-            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula</translation>
+            <source>Apply the selected saved profile to the GPU as-is. Available while the GUI is locked.</source>
+            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Arayüz kilitliyken de kullanılabilir.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>

@@ -1194,7 +1194,7 @@ QFrame#tunePanel { background: @GLASS; border: 1px solid @RIM; border-top-color:
 QFrame#tuneBand { background: @TINT_BAND; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
 QFrame#tuneBand[tint="danger"] { background: @TINT_BAND_BAD; }
 QPushButton#conflictKey[alert="true"] { color: @WARN; border-color: @WARN; }
-QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 0; }
+QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 42px; }
 QPushButton#groupKey:hover { background: @HILITE; }
 QPushButton#groupKey:checked { background: @NAV_ON; border-color: @EDGE; }
 QPushButton#groupKey:focus { border-color: @ACCENT; }
@@ -1206,7 +1206,7 @@ QPushButton#knobUndo { padding: 0; min-height: 0; }
 QFrame#actionBar[trial="true"] { border-color: @WARN; }
 QComboBox[staged="true"], Int64SpinBox[staged="true"] { border-color: @ACCENT; }
 QScrollBar[idle="true"]::handle:vertical { background: transparent; }
-QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
+QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 42px; padding: 0; }
 QPushButton#scanCell:hover { background: @HILITE2; alternate-background-color: transparent; }
 QPushButton#scanCell:focus { border-color: @ACCENT; }
 QPushButton#scanCell:checked { background: @TINT_PURPLE; border-color: @PURPLE; }

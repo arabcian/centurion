@@ -1049,6 +1049,23 @@ int sceneEngineTest(int argc, char **argv) {
         });
         CHECK(rows == 210);
     } else if (test == "limits") {  // SC-17, SC-23
+        // A limit that reads 0 where 1 is the least shows as 1: nobody changed it, so it is no pending change.
+        const QString zero = qEnvironmentVariable("CENTURION_FWATTR_BASE") + "/lenovo-wmi-other-0/attributes/ppt_zero_test";
+        for (const auto &[file, value] : {std::pair{"current_value", "0"}, {"default_value", "50"}, {"min_value", "1"}, {"max_value", "100"},
+                                          {"scalar_increment", "1"}, {"display_name", "Zero"}})
+            put(zero + '/' + file, value);
+        {
+            FwattrTab firmware;
+            bool found = false;
+            for (const auto &row : firmware.rows_) if (row.info.name == "ppt_zero_test") {
+                found = true;
+                CHECK(row.info.current == 0 && row.spin->value() == 1 && !FwattrTab::touched(row));
+                row.spin->setValue(5);
+                CHECK(FwattrTab::touched(row));
+            }
+            CHECK(found);
+        }
+        CHECK(QDir(zero).removeRecursively());
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"gpu_nv_ctgp":80},"studio":{"recover":true}})");
         e.apply("B", "manual");
         idle(e);

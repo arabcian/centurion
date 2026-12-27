@@ -2,6 +2,7 @@
 // The Overview's own parts (Experimental): the medallion of the active power profile, the round keys under it,
 // and a choice list that shows all its choices side by side.
 #include "dials.h"
+#include "pageparts.h"
 #include "sceneicons.h"
 
 #include <QComboBox>
@@ -102,7 +103,9 @@ private:
 
 /// A power profile as a round key with its name underneath. The active one stands in a lit ring.
 class GemButton final : public QPushButton {
+    static constexpr int FACE = 46;
 public:
+    static constexpr int LEAST = FACE + 8;  ///< the least width of one key
     GemButton(const QString &label, const QString &profile, QWidget *parent = nullptr) : QPushButton(label, parent), profile_(profile) {
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
@@ -113,10 +116,27 @@ public:
     QSize sizeHint() const override {
         QFont bold = font();
         bold.setWeight(QFont::DemiBold);
-        return {std::max(FACE + 14, QFontMetrics(bold).horizontalAdvance(text()) + 8), FACE + 20 + QFontMetrics(bold).height()};
+        return {std::max(FACE + 14, QFontMetrics(bold).horizontalAdvance(text()) + 8), FACE + 20 + QFontMetrics(bold).height() + (two_ ? QFontMetrics(nameFont(shrink_)).height() : 0)};
     }
-    QSize minimumSizeHint() const override { return {FACE + 8, sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {LEAST, sizeHint().height()}; }
+    /// The name as it is written: in one line, or in two.
+    QStringList lines() const {
+        const QFontMetrics m(nameFont(shrink_));
+        if (m.horizontalAdvance(text()) <= width()) return {text()};
+        const QString first = text().section(QLatin1Char(' '), 0, 0), rest = text().section(QLatin1Char(' '), 1);
+        QStringList out{m.elidedText(first, Qt::ElideRight, width())};
+        if (!rest.isEmpty()) out << m.elidedText(rest, Qt::ElideRight, width());
+        return out;
+    }
 protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QPushButton::resizeEvent(e);
+        fitNames();
+    }
+    void changeEvent(QEvent *e) override {
+        QPushButton::changeEvent(e);
+        if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) fitNames();
+    }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -152,12 +172,12 @@ protected:
         QImage picture = sceneicons::powerGlyph(profile_, int(side * ratio), isChecked() && !dials::light() ? dials::blend(ink, Qt::white, 0.45) : ink, ink);
         picture.setDevicePixelRatio(ratio);
         p.drawImage(QPointF(c.x() - side / 2.0, c.y() - side / 2.0), picture);
-        QFont f = font();
-        f.setWeight(isChecked() ? QFont::DemiBold : QFont::Normal);
+        QFont f = nameFont(shrink_);
+        if (!isChecked()) f.setWeight(QFont::Normal);
         p.setFont(f);
         p.setPen(dials::token(isChecked() || underMouse() ? theme::FG : theme::FG_DIM));
         const QRect words(0, FACE + 16, width(), height() - FACE - 16);
-        p.drawText(words, Qt::AlignHCenter | Qt::AlignTop, QFontMetrics(f).elidedText(text(), Qt::ElideRight, width()));
+        p.drawText(words, Qt::AlignHCenter | Qt::AlignTop, lines().join(QLatin1Char('\n')));
         if (hasFocus()) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(dials::token(theme::ACCENT), 1.4, Qt::DotLine));
@@ -165,18 +185,52 @@ protected:
         }
     }
 private:
-    static constexpr int FACE = 46;
+    /// The widest a name gets: as the active one.
+    QFont nameFont(int shrink) const {
+        QFont f = font();
+        f.setWeight(QFont::DemiBold);
+        if (shrink && f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() - shrink);
+        else if (shrink) f.setPixelSize(f.pixelSize() - shrink);
+        return f;
+    }
+    /// All keys of the row write their names in one size and keep one height. Smaller before two lines, two lines before "…".
+    void fitNames() {
+        if (!parentWidget()) return;
+        QList<GemButton *> row;
+        for (QObject *child : parentWidget()->children())
+            if (auto *key = dynamic_cast<GemButton *>(child); key && !key->isHidden()) row << key;
+        const auto fits = [&row](int shrink, bool whole) {
+            return std::all_of(row.cbegin(), row.cend(), [&](const GemButton *key) {
+                const QFontMetrics m(key->nameFont(shrink));
+                const QStringList parts = whole ? QStringList{key->text()} : QStringList{key->text().section(QLatin1Char(' '), 0, 0), key->text().section(QLatin1Char(' '), 1)};
+                return std::all_of(parts.cbegin(), parts.cend(), [&](const QString &part) { return m.horizontalAdvance(part) <= key->width(); });
+            });
+        };
+        int shrink = 3;
+        bool two = true;
+        for (const auto &[s, whole] : {std::pair(0, true), std::pair(1, true), std::pair(1, false), std::pair(2, false), std::pair(3, false)})
+            if (fits(s, whole)) { shrink = s; two = !whole; break; }
+        for (GemButton *key : std::as_const(row)) {
+            if (key->shrink_ == shrink && key->two_ == two) continue;
+            key->shrink_ = shrink;
+            key->two_ = two;
+            key->updateGeometry();
+            key->update();
+        }
+    }
+    int shrink_ = 0;
+    bool two_ = false;
     const QString profile_;
 };
 
 /// A combo box whose few choices stand side by side in one rail. Same signals and keys as any combo box; where the
 /// words do not fit it is drawn, and opens, as an ordinary one.
-class SegmentCombo final : public QComboBox {
+class SegmentCombo : public pageparts::Choice {
 public:
-    explicit SegmentCombo(QWidget *parent = nullptr) : QComboBox(parent) { setMouseTracking(true); }
+    explicit SegmentCombo(QWidget *parent = nullptr) : Choice(parent) { setMouseTracking(true); }
 protected:
     void paintEvent(QPaintEvent *event) override {
-        if (!spread()) { QComboBox::paintEvent(event); return; }
+        if (!spread()) { Choice::paintEvent(event); return; }
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const QRectF rail = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);

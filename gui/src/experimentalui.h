@@ -466,14 +466,14 @@ public:
         for (int c = 0; c < UNITS; ++c) setColumnStretch(c, 1);
     }
     static constexpr int ROW_GAP = 6;
-    // Wide cells added before the first switch stay above the switches, later ones go below them.
+    // Wide cells take a row each. Those added before the first switch stay above the switches, later ones go below them.
     void add(QWidget *cell, bool wide = false) {
         (wide ? switches_.isEmpty() ? above_ : below_ : switches_).append(cell);
         arrange(across_);
     }
     int width(int across) const {
         int need = 0;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)}) {
             QList<int> column(count, 0);
             for (qsizetype i = 0; i < cells.size(); ++i)
                 column[i % count] = std::max(column[i % count], cells[i]->minimumSizeHint().width());
@@ -485,7 +485,7 @@ public:
     }
     int height(int across) const {
         int all = -ROW_GAP;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)})
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)})
             for (qsizetype i = 0; i < cells.size(); i += count) {
                 int row = 0;
                 for (qsizetype j = i; j < std::min<qsizetype>(i + count, cells.size()); ++j)
@@ -499,7 +499,7 @@ public:
     void fit(int width, int beside, bool widest = false) {
         int best = 1;
         for (int n = 2; n <= 3; ++n)
-            // On a card of its own the pairs above and below may narrow; they do not decide how the switches stand.
+            // On a card of its own the rows above and below may narrow; they do not decide how the switches stand.
             if ((widest ? switchesWidth(n) : this->width(n)) <= width && (widest || std::abs(height(n) - beside) < std::abs(height(best) - beside))) best = n;
         if (best != across_) arrange(best);
     }
@@ -515,7 +515,7 @@ private:
     void arrange(int across) {
         across_ = across;
         int row = 0;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)}) {
             for (qsizetype i = 0; i < cells.size(); ++i) {
                 removeWidget(cells[i]);
                 addWidget(cells[i], row + int(i) / count, int(i) % count * (UNITS / count), 1, UNITS / count);
@@ -618,7 +618,7 @@ protected:
 
 private:
     struct Column { QWidget *part; QGridLayout *grid; SwitchBoard *board; };
-    static constexpr int MAX_EXTRA = 2 * theme::GAP_L;  // past this the rows no longer read as one group
+    static constexpr int MAX_EXTRA = 3 * theme::GAP_L;  // past this the rows no longer read as one group
 
     void addTitled(const QString &title, const char *glyph, QGridLayout *grid) {
         auto *host = panels_ ? new QFrame : new QWidget;

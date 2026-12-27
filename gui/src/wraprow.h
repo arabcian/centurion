@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QEvent>
 #include <QMetaObject>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QWidget>
 #include <algorithm>
@@ -151,17 +152,20 @@ protected:
     }
 
 private:
+    /// The bar is there when the page does not fit without it, whatever the page measures beside the bar: a row of keys can be
+    /// lower in less width, and a bar that asked for itself would come and go without end.
     void fit() {
+        if (fitting_) return;
+        const QScopedValueRollback busy(fitting_, true);
         const QLayout *page = widget()->layout();
-        int wide = viewport()->width();
-        // A visible scrollbar can keep a row wrapped even after the whole row fits again.
-        const QSize full = maximumViewportSize();
-        if (full.width() > wide && page->hasHeightForWidth()
-            && page->totalMinimumHeightForWidth(full.width()) <= full.height())
-            wide = full.width();
-        const int least = page->hasHeightForWidth() ? page->totalMinimumHeightForWidth(wide) : page->totalMinimumSize().height();
-        widget()->resize(wide, std::max(least, viewport()->height()));
+        const auto least = [page](int width) { return page->hasHeightForWidth() ? page->totalMinimumHeightForWidth(width) : page->totalMinimumSize().height(); };
+        const QSize full = contentsRect().size();  // maximumViewportSize() takes the bar off once it is switched on
+        const bool bar = least(full.width()) > full.height();
+        setVerticalScrollBarPolicy(bar ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+        const int wide = viewport()->width();
+        widget()->resize(wide, std::max(least(wide), viewport()->height()));
     }
+    bool fitting_ = false;
 };
 
 /// The row of a page's controls: it wraps in Experimental and stays the plain row in Classic.

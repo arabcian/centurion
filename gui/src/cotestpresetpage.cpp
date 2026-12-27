@@ -7,6 +7,7 @@
 #include "pageparts.h"
 #include "ryzentab.h"
 #include "theme.h"
+#include "wraprow.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -54,7 +55,7 @@ QTreeWidgetItem *row(const QStringList &texts) {
 CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     list_(table({tr("Preset"), tr("Tests"), tr("Duration")}, tr("Saved Presets"))),
     steps_(table({tr("Test"), tr("Cores"), tr("Duration"), tr("Transitions")}, tr("Tests of the preset"))),
-    editor_(new QGroupBox(tr("Tests in the Preset"))), name_(new QLineEdit), load_(new QComboBox), mode_(new QComboBox),
+    editor_(new QGroupBox(tr("Tests in the Preset"))), name_(new QLineEdit), load_(new pageparts::Choice), mode_(new QComboBox),
     minutes_(new QSpinBox), rounds_(new QSpinBox), transitions_(new QCheckBox(tr("Idle ↔ load transitions"))),
     total_(new QLabel), note_(new QLabel), new_(new QPushButton(tr("New preset"))), copy_(new QPushButton(tr("Duplicate"))),
     delete_(new QPushButton(tr("Delete"))), add_(new QPushButton(tr("Add test"))), removeStep_(new QPushButton(tr("Remove test"))),
@@ -66,8 +67,6 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     auto *page = new QVBoxLayout(this);
     page->setContentsMargins(0, theme::GAP_S, 0, 0);
     page->setSpacing(theme::GAP_S);
-    auto *columns = new QHBoxLayout;
-    columns->setSpacing(theme::GAP_M);
     auto *saved = new QGroupBox(tr("Saved Presets"));
     glyphs::title(saved, "archive");
     auto *savedLayout = new QVBoxLayout(saved);
@@ -75,9 +74,7 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     glyphs::title(editor_, "checklist");
     auto *edit = new QVBoxLayout(editor_);
     edit->setSpacing(theme::GAP_S);
-    for (QGroupBox *half : {saved, editor_}) half->setMinimumWidth(1);
-    columns->addWidget(saved, 2);
-    columns->addWidget(editor_, 3);
+    auto *columns = new pageparts::Halves(saved, 2, editor_, 3, 640, theme::GAP_M);
 
     name_->setMaxLength(64);
     rounds_->setRange(1, cotest::MAX_ROUNDS);
@@ -114,7 +111,7 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     field(fields, 0, 0, tr("Test"), load_);
     field(fields, 0, 2, tr("Cores"), mode_);
     field(fields, 1, 0, tr("Duration"), minutes_);
-    fields->addWidget(transitions_, 1, 2, 1, 2);
+    fields->addWidget(transitions_, 2, 0, 1, 4);
     // One width for the captions of both rows of fields, so the fields stand under each other.
     for (int c : {0, 2}) {
         int wide = 0;
@@ -126,14 +123,14 @@ CoTestPresetPage::CoTestPresetPage(QWidget *parent) : QWidget(parent),
     edit->addLayout(head);
     edit->addWidget(steps_, 1);
     edit->addLayout(fields);
-    auto *keys = new QHBoxLayout;
+    auto *keys = pageparts::wrapRow();
     keys->setSpacing(theme::GAP_S);
     for (QPushButton *b : {add_, removeStep_, up_, down_}) keys->addWidget(b, 1);
     edit->addLayout(keys);
     total_->setAlignment(Qt::AlignCenter);
     total_->setWordWrap(true);
     edit->addWidget(total_);
-    page->addLayout(columns, 1);
+    page->addWidget(columns, 1);
 
     note_->setText(tr("CO Search runs the chosen preset with the whole curve applied: at the end of a search and for Verify a profile. "
                       "Choose it there under Verification. Changes are saved at once."));

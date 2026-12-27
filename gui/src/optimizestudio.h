@@ -29,7 +29,7 @@ class QTabWidget;
 class QVBoxLayout;
 namespace dials { class Ring; class GlyphTile; }
 namespace knobs { class ChangeRow; class EventRow; class Heads; class List; class Row; struct Known; }
-namespace optimizeparts { class Balance; class Bar; class Segments; class Trio; }
+namespace optimizeparts { class Balance; class Bar; class Segments; class ShortKey; class Trio; }
 namespace tunerail { class Side; }
 
 namespace optimizestudio {
@@ -227,9 +227,11 @@ private:
 
     dials::Ring *ring_ = nullptr;
     QLabel *head_ = nullptr, *sub_ = nullptr;
+    QString subTip_;                    ///< who changed it, where another program did
     QString subText_;                   ///< all of the line, before it is made to fit
     optimizeparts::Balance *balance_ = nullptr;
-    QPushButton *undo_ = nullptr, *stock_ = nullptr, *details_ = nullptr;
+    optimizeparts::ShortKey *undo_ = nullptr, *stock_ = nullptr, *details_ = nullptr;
+    optimizeparts::Trio *band_ = nullptr;
     QLineEdit *search_ = nullptr;
     QTabBar *tabs_ = nullptr;
     QStackedWidget *slot_ = nullptr;     ///< at the right of the tabs, one part per view
@@ -283,7 +285,7 @@ private:
     tunerail::Side *goals_ = nullptr;
     dials::GlyphTile *reportTile_ = nullptr;
     QLabel *reportTitle_ = nullptr, *reportCount_ = nullptr, *reportLine_ = nullptr;
-    QPushButton *again_ = nullptr;
+    optimizeparts::ShortKey *again_ = nullptr;
     knobs::Heads *reportHeads_ = nullptr;
     knobs::List *reportList_ = nullptr;
     QVBoxLayout *reportAbout_ = nullptr;
@@ -332,7 +334,7 @@ private:
 
     // History
     tunerail::Side *authors_ = nullptr;
-    QPushButton *technical_ = nullptr;
+    optimizeparts::ShortKey *technical_ = nullptr;
     knobs::Heads *historyHeads_ = nullptr;
     knobs::List *historyList_ = nullptr;
     QVBoxLayout *recordAbout_ = nullptr;

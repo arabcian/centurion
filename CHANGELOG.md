@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Interface: small windows and even rows
+- **Overview no longer rebuilds its profile keys for ever** at window widths of about 880 to 1000 px. A changing status text no longer moves the cards
+  either: both notes stand beside the tabs now. Fan keys, camera switch, firmware levels and the two processor cards line up.
+- **Health keys no longer shrink to a line** below about 1180 px, and tool pages with a scroll bar can no longer end in an endless layout pass.
+- **Firmware: a limit that reads 0 is not a change** until you change it. Before, *Apply All* counted it.
+- **Optimize, Backups, Boot, Curve Optimizer tests and Lighting** keep their keys, columns and names whole in narrow windows. A cut name is in full in the tooltip.
+- **The new look's smallest window is 900 × 600** (was 620 × 420); the classic look keeps its size.
+- **NVIDIA page:** the readout above the graph is translated. A curve read again with fewer points during a drag no longer reaches past its end.
+
+### Crash record
+- **If Centurion crashes, the chain of calls is kept** in `~/.local/state/centurion/crash.txt` with the window size and the open page; the next start
+  renames it to `crash-last.txt`. It stays on the computer. This was added for a crash on the NVIDIA page in a small window, whose cause is not known yet.
+
 ### Top bar: the page mark slides
 - The mark of the current page **slides to the chosen page** (0.22 s) and its name opens from the picture; before, both jumped. Quick clicks turn it
   on its way, and pages open as fast as before. The focus frame on a page key is now for the keyboard only.

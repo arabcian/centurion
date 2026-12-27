@@ -1220,7 +1220,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     autogroup_->setChecked(true);
     g->addWidget(autogroup_, 1, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "CPU affinity")), 2, 0);
-    affinity_ = new QComboBox;
+    affinity_ = new pageparts::Choice;
     affinity_->setMinimumWidth(180);
     g->addWidget(affinity_, 2, 1);
     g->addWidget(muted(sysinfo::isIntel()
@@ -1232,13 +1232,13 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                               "and Wine's waits wake when they asked to. Costs a few more timer interrupts; needs RUN / WRAP."));
     g->addWidget(preciseTimers_, 3, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Time slice")), 4, 0);
-    sliceUs_ = new QComboBox;
+    sliceUs_ = new pageparts::Choice;
     for (const auto &[label, us] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"1 ms", 1000}, {"2 ms", 2000}, {"3 ms", 3000}}) sliceUs_->addItem(label, us);
     g->addWidget(sliceUs_, 4, 1);
     g->addWidget(muted(tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
                        "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.")), 4, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game CPU share")), 5, 0);
-    gameShare_ = new QComboBox;
+    gameShare_ = new pageparts::Choice;
     for (const auto &[label, w] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"2× the rest", 200}, {"4× the rest", 400}, {"8× the rest", 800}}) gameShare_->addItem(label, w);
     g->addWidget(gameShare_, 5, 1);
     g->addWidget(muted(tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
@@ -1249,25 +1249,25 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                                "Needs a recompression algorithm set in the boot zram configuration (it cannot be set on a live device)."));
     g->addWidget(zramRecompress_, 6, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game uclamp minimum")), 7, 0);
-    uclampMin_ = new QComboBox;
+    uclampMin_ = new pageparts::Choice;
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"12.5%", 128}, {"25%", 256}, {"37.5%", 384}, {"50%", 512}, {"75%", 768}}) uclampMin_->addItem(label, val);
     g->addWidget(uclampMin_, 7, 1);
     g->addWidget(muted(tr("Minimum scheduler utilization for the game. Raising it can increase power use.")), 7, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game uclamp maximum")), 8, 0);
-    uclampMax_ = new QComboBox;
+    uclampMax_ = new pageparts::Choice;
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
         {"off (100%)", 1024}, {"93.75%", 960}, {"87.5%", 896}, {"75%", 768}, {"50%", 512}, {"25%", 256}}) uclampMax_->addItem(label, val);
     g->addWidget(uclampMax_, 8, 1);
     g->addWidget(muted(tr("Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload.")), 8, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Protect game memory")), 9, 0);
-    memoryLow_ = new QComboBox;
+    memoryLow_ = new pageparts::Choice;
     for (const auto &[label, mib] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"1 GiB", 1024}, {"2 GiB", 2048}, {"4 GiB", 4096}, {"8 GiB", 8192}}) memoryLow_->addItem(label, mib);
     g->addWidget(memoryLow_, 9, 1);
     g->addWidget(muted(tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.")), 9, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Reserve L3 cache for the game")), 10, 0);
-    l3Reserve_ = new QComboBox;
+    l3Reserve_ = new pageparts::Choice;
     for (const auto &[label, pct] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"50%", 50}, {"75%", 75}, {"90%", 90}}) l3Reserve_->addItem(label, pct);
     g->addWidget(l3Reserve_, 10, 1);
@@ -1282,7 +1282,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ug->setVerticalSpacing(6);
     const QJsonObject cfg = readJsonFile(configFile());
     ug->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Scene")), 0, 0);
-    gameScene_ = new QComboBox;
+    gameScene_ = new pageparts::Choice;
     gameScene_->setMinimumWidth(160);
     gameScene_->setToolTip(QCoreApplication::translate("OptimizeTab", "The first game to start switches the machine to this scene; when the last game exits it goes "
                            "back to the scene active before (or to the AC / battery scene if automatic switching is on).\n"
@@ -2395,7 +2395,7 @@ QWidget *OptimizeTab::makeEditor(Row &r, QWidget *page) {
             if (Row *x = row(key)) x->touched = !studio_ || differs(*x);
         });
     } else {
-        r.combo = new QComboBox(page);
+        r.combo = new pageparts::Choice(page);
         r.combo->setMinimumWidth(120);
         r.combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         editor = r.combo;

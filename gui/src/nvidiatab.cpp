@@ -431,8 +431,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bDef->setToolTip(tr("Toggle this profile as the boot-time auto-load profile"));
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
     auto *bApplyProf = new QPushButton(tr("Apply Profile"));
-    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is"));
-    bApplyProf->setToolTip(tr("Apply the saved profile. Available while the GUI is locked."));
+    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is. Available while the GUI is locked."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
         const QString n = profiles_->currentData().toString();
         if (!n.isEmpty()) applyNamedProfile(n);
@@ -474,10 +473,10 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
 
     // Point info
     auto *ih = new QHBoxLayout;
-    selLabel_ = lbl("Selected: -", theme::WARN, true);
-    voltLabel_ = lbl("Voltage: - mV", theme::INFO);
-    freqLabel_ = lbl("Freq: - MHz", theme::OK);
-    offLabel_ = lbl("Offset: - MHz", theme::ACCENT);
+    selLabel_ = lbl(tr("Selected: -"), theme::WARN, true);
+    voltLabel_ = lbl(tr("Voltage: - mV"), theme::INFO);
+    freqLabel_ = lbl(tr("Freq: - MHz"), theme::OK);
+    offLabel_ = lbl(tr("Offset: - MHz"), theme::ACCENT);
     for (QLabel *l : {selLabel_, voltLabel_, freqLabel_, offLabel_}) { l->setMinimumWidth(l->sizeHint().width()); if (!experimental) ih->addWidget(l); }
     pointSpin_ = spin(MIN_OFFSET, MAX_OFFSET, " MHz", 92);
     pointSpin_->setEnabled(false);
@@ -677,7 +676,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         cv->addLayout(coverageBar);
     }
     gb->addSpacing(4);
-    gb->addWidget(lbl("Zoom", theme::MUTED));
+    gb->addWidget(lbl(tr("Zoom"), theme::MUTED));
     gb->addWidget(zoomSl);
     gb->addWidget(zoomLbl);
     gb->addSpacing(4);
@@ -1637,10 +1636,10 @@ void NvidiaTab::onSelectionChanged() {
     } else {
         const int idx = sel.contains(vf_->current()) ? vf_->current() : *sel.begin();
         const QPointF p = vf_->points().value(idx);
-        selLabel_->setText(QStringLiteral("Selected: %1 pt%2").arg(sel.size()).arg(sel.size() == 1 ? "" : "s"));
-        voltLabel_->setText(QStringLiteral("Voltage: %1 mV").arg(p.x()));
-        freqLabel_->setText(QStringLiteral("Freq: %1 MHz").arg(p.y()));
-        offLabel_->setText(QStringLiteral("Offset: %1 MHz").arg(offsetOf(idx)));
+        selLabel_->setText(sel.size() == 1 ? tr("Selected: 1 pt") : tr("Selected: %1 pts").arg(sel.size()));
+        voltLabel_->setText(tr("Voltage: %1 mV").arg(p.x()));
+        freqLabel_->setText(tr("Freq: %1 MHz").arg(p.y()));
+        offLabel_->setText(tr("Offset: %1 MHz").arg(offsetOf(idx)));
         pointSpin_->setEnabled(!busy_ && unlock::Manager::instance().unlocked());
         pointSpin_->setValue(offsetOf(idx));
         // setPoints() announces the selection after every edit; only a real change of

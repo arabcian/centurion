@@ -936,9 +936,7 @@ void LightingTab::buildUi() {
             v->addWidget(foot);
             return host;
         };
-        const int foot = std::max(memory->sizeHint().height(), dev->sizeHint().height());  // equal feet
-        memory->setMinimumHeight(foot);
-        dev->setMinimumHeight(foot);
+        new EqualHeight(memory, dev);  // equal feet
         auto *deck = new Flanks(side(fxBox, memory), kbBox, side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
         deck->setObjectName(QStringLiteral("lightingWorkspace"));
         auto *page = new QWidget;

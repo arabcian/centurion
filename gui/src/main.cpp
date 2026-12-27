@@ -15,6 +15,8 @@
 #include "quickpanel.h"
 #include "consolelog.h"
 #include "combopopupdefer.h"
+#include "crashlog.h"
+#include "diagsources.h"
 #include "dbusapi.h"
 #include "dialoglook.h"
 #include "pindialog.h"
@@ -462,6 +464,8 @@ int main(int argc, char **argv) {
                      qPrintable(server.errorString()));
     }
 
+    // Only here, by the owner of the lock: a second launch must not touch the report of the running copy.
+    crashlog::install(diagsrc::stateDir());
     theme::applyBase(app);
     MainWindow win;
     perfprobe::mark("window_built");

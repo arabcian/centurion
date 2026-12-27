@@ -481,22 +481,23 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
                 if (!line.wide || line.wide == recipient_) row->addStretch(line.wide ? 0 : 1);
                 grid->addLayout(row, i, 1);
             }
-            auto *left = new QVBoxLayout;
+            auto *fields = new QWidget, *beside = new QWidget;
+            auto *left = new QVBoxLayout(fields);
+            left->setContentsMargins(0, 0, 0, 0);
             left->addLayout(grid);
             left->addStretch(1);
-            auto *right = new QVBoxLayout;
+            auto *right = new QVBoxLayout(beside);
+            right->setContentsMargins(0, 0, 0, 0);
             right->setSpacing(theme::GAP_XS);
             right->addWidget(new QLabel(listName));
-            box->setMinimumHeight(0);
+            box->setMinimumHeight(5 * fontMetrics().lineSpacing());
             right->addWidget(box, 1);
-            auto *both = new QHBoxLayout;
-            both->setSpacing(theme::GAP_XL);
-            both->addLayout(left, 3);
-            both->addLayout(right, 2);
+            // The list goes under the lines where it would be only a few letters wide.
+            auto *both = new Halves(fields, 3, beside, 2, grid->minimumSize().width() * 5 / 3 + theme::GAP_XL, theme::GAP_XL);
             auto *all = new QVBoxLayout(page);
             all->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
             all->setSpacing(theme::GAP_S);
-            all->addLayout(both, 1);
+            all->addWidget(both, 1);
             note->setAlignment(Qt::AlignCenter);
             note->setMinimumHeight(2 * fontMetrics().lineSpacing());
             all->addWidget(note);
@@ -549,6 +550,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     for (int i = 0; i < 4; ++i) list_->header()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
     list_->header()->setStretchLastSection(true);
     v->addWidget(list_, 2);
+    if (experimental) list_->setMinimumHeight(5 * (fontMetrics().height() + 10));  // its head and at least three archives
 
     auto *pr = new QHBoxLayout;
     bar_ = new QProgressBar;
@@ -594,7 +596,21 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (experimental)
         log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
     v->addWidget(log_);
-    if (experimental) for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
+    if (experimental) {
+        // In a low window everything over the bar scrolls; the bar stays.
+        auto *body = new QWidget;
+        auto *column = new QVBoxLayout(body);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(v->spacing());
+        while (v->count()) {
+            const int stretch = v->stretch(0);
+            QLayoutItem *item = v->takeAt(0);
+            if (QWidget *w = item->widget()) column->addWidget(w, stretch);
+            delete item;
+        }
+        v->addWidget(new pageparts::LowPage(body), 1);
+        for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
+    }
 
     for (QLineEdit *e : {cfgDir_, sysDir_})
         connect(e, &QLineEdit::editingFinished, this, [this] { saveSettings(); refreshList(); updateFree(); });

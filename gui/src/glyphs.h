@@ -492,8 +492,9 @@ class Caption final : public QLabel {
 public:
     explicit Caption(const QString &text, const QString &glyph, int size = 12) : QLabel(text), glyph_(glyph), size_(size) {
         setIndent(size_ + (size_ > 14 ? 8 : 5));
-        setMinimumHeight(size_);
     }
+    QSize minimumSizeHint() const override { return QLabel::minimumSizeHint().expandedTo({0, size_}); }
+    QSize sizeHint() const override { return QLabel::sizeHint().expandedTo({0, size_}); }
 protected:
     void paintEvent(QPaintEvent *event) override {
         QLabel::paintEvent(event);
