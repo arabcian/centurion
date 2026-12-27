@@ -51,7 +51,7 @@ inline QScrollArea *even(QScrollArea *area) {
         QLayout *page = area->widget() ? area->widget()->layout() : nullptr;
         if (!page) return;
         QMargins m = page->contentsMargins();
-        const int bar = max > 0 ? area->verticalScrollBar()->sizeHint().width() : 0;
+        const int bar = max > 0 || area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOn ? area->verticalScrollBar()->sizeHint().width() : 0;
         if (m.left() == m.right() + bar) return;
         m.setLeft(m.right() + bar);
         page->setContentsMargins(m);

@@ -44,7 +44,7 @@ set(CENTURION_GUI_SOURCES
     src/mainwindow.cpp   src/mainwindow.h
     src/crashlog.cpp     src/crashlog.h
     src/shell.cpp        src/shell.h
-    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
+    src/dials.h src/pageparts.h src/steadybar.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h

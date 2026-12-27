@@ -5,10 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### NVIDIA page: the crash in a small window is fixed
+### NVIDIA and Firmware pages: crashes in a small window are fixed
 - **Centurion no longer crashes when the window is made about 1050 px wide on the NVIDIA page.** The three cards under the graph asked for less room
   beside each other than under each other, so they turned back and forth without end until the program ran out of stack. At which width, and whether
   at all, depended on font, compact rows and scale. A card now asks for one width in both arrangements.
+- **The Firmware page had a second crash of this kind**, at about 980 px: its scroll bar came and went without end, because the page is taller beside
+  the bar's place than next to the bar. A scroll bar that flickers like this now stays, on every page and in every dialog, until the window gets
+  another size.
 - The panel change of PR 109 (minimum widths on Scenes, Lighting and the Curve Optimizer search) is taken back.
 
 ### Interface: small windows and even rows

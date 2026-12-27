@@ -1,12 +1,15 @@
 // The cards of a scrolling page at the width where they turn from side by side to one under the other. The page lays itself
 // out inside its own resize there: cards that need another width in each arrangement turned until the stack was used up.
 #include "../src/experimentalui.h"
+#include "../src/pageparts.h"
+#include "../src/steadybar.h"
 #include "../src/theme.h"
 
 #include <QApplication>
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <cstdio>
@@ -25,6 +28,20 @@ struct DepthApplication : QApplication {
         --depth;
         return done;
     }
+};
+
+/// Tall while it is wide and low while it is narrow, as the Firmware page with one side of limits.
+class Contrary final : public QWidget {
+public:
+    QSize minimumSizeHint() const override { return {200, wide_ ? 460 : 300}; }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize && (width() >= 932) != wide_) { wide_ = !wide_; updateGeometry(); }
+        return QWidget::event(e);
+    }
+private:
+    bool wide_ = false;
 };
 
 int main(int argc, char **argv) {
@@ -83,5 +100,31 @@ int main(int argc, char **argv) {
     }
     CHECK(turns == 2 * 13);  // once on the way down and once on the way back, each time
     CHECK(app.deepest <= 20);
+    // The bar of such a page takes one side at every size and then stands still.
+    {
+        app.deepest = 0;
+        app.installEventFilter(new SteadyBars(&app));  // as main() does
+        QScrollArea area;
+        pageparts::even(&area);
+        area.setFrameShape(QFrame::NoFrame);
+        area.setWidgetResizable(true);
+        auto *page = new QWidget;
+        auto *root = new QVBoxLayout(page);
+        root->setContentsMargins(0, 0, 0, 0);
+        root->addWidget(new Contrary);
+        area.setWidget(page);
+        area.show();
+        for (int step = 0; step <= 160; ++step) for (const int height : {280, 400, 500}) {
+            area.resize(step <= 80 ? 980 - step : 820 + step, height);
+            for (int i = 0; i < 6; ++i) app.processEvents();
+            const QRect rest = page->geometry();
+            for (int i = 0; i < 6; ++i) app.processEvents();
+            CHECK(page->geometry() == rest && page->width() == area.viewport()->width());
+            CHECK(area.verticalScrollBar()->maximum() == std::max(0, page->height() - height));
+            if (height == 500) CHECK(!area.verticalScrollBar()->isVisible());  // nothing left over from the size before
+            if (height == 280) CHECK(area.verticalScrollBar()->isVisible());
+        }
+        CHECK(app.deepest <= 30);
+    }
     std::puts("columnturn: OK");
 }
