@@ -30,6 +30,7 @@ namespace onscreen { class PollPause; }
 #include "blocklistsubs.h"
 #include "traffic.h"
 #include "wifiage.h"
+#include "wifichannels.h"
 
 namespace pageparts { class Facts; }
 class FirewallTab;
@@ -132,6 +133,14 @@ private:
     QJsonObject wifiScanSnapshot_;
     QDateTime wifiScanReceived_;
     std::optional<wifiage::Tick> wifiScanTick_;
+    // Experimental Channel View: what the last read came to, and the open window that wants to know.
+    wifichannels::Scan::State wifiScanState_ = wifichannels::Scan::Reading;
+    QString wifiScanError_;
+    bool wifiScanAwaited_ = false;            // a rescan was asked for and its results were not read yet
+    std::function<void()> wifiScanChanged_;
+    wifichannels::Scan wifiChannels() const;
+    void showWifiChannels();
+    void tellWifiChannels() { if (wifiScanChanged_) wifiScanChanged_(); }
     class QPushButton *wifiRescan_ = nullptr;
     QTimer *wifiTimer_;
     int wifiTab_ = -1;

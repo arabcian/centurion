@@ -24,6 +24,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
+### Network
+- **Wi-Fi Channel View has the new look.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
+  channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
+  into it, and a sentence says how many share your channels and where the fewest are. A click finds a network in the chart and in the table.
+  Frequency, center, range source and freshness are behind "Technical details". Counts come from what networks advertise, not from measured traffic.
+- **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
+  results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
+  The classic interface is unchanged.
+
 ### Development
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
 

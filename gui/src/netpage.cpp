@@ -23,6 +23,7 @@
 #include "processidentity.h"
 #include "klogview.h"
 #include "userhelper.h"
+#include "wifichannelview.h"
 
 #include <sys/stat.h>
 
@@ -73,6 +74,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QSet>
 #include <QShowEvent>
 #include <QSettings>
@@ -650,6 +652,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     rwn->addWidget(bWifiNets);
     auto *channelView = new QPushButton(tr("Channel View…")); glyphs::button(channelView, "curve"); rwn->addWidget(channelView);
     connect(channelView, &QPushButton::clicked, this, [this] {
+        if (theme::experimentalEnabled()) { showWifiChannels(); return; }
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("wifiChannelView")); dlg.setWindowTitle(tr("Wi-Fi Channel View")); dlg.resize(780, 560);
         auto *layout = new QVBoxLayout(&dlg);
         const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
@@ -2221,12 +2224,74 @@ void NetPage::resetWifiAdapterView() {
     wifiScanSnapshot_ = {};
     wifiScanReceived_ = {};
     wifiScanTick_.reset();
+    wifiScanState_ = wifichannels::Scan::Changed;
+    wifiScanError_.clear();
+    wifiScanAwaited_ = false;
     setWifiText({});
     setWifiHardware({});
     wifiNetInfo_->clear();
     wifiNets_->clear();
     wifiCanRescan_ = false;
     wifiRescan_->setEnabled(false);
+    tellWifiChannels();
+}
+
+/// The cached results as the Channel View takes them, with the ages of this moment.
+wifichannels::Scan NetPage::wifiChannels() const {
+    wifichannels::Scan out;
+    out.state = wifiScanState_;
+    out.error = wifiScanError_;
+    out.iface = wifiIface_->currentText();
+    out.canRescan = wifiCanRescan_;
+    out.scanning = wifiRescanBusy_ || wifiScanAwaited_;
+    if (out.state == wifichannels::Scan::NoTool) out.error = systools::installCommand(QStringLiteral("iw"));
+    if (out.state != wifichannels::Scan::Ready) return out;
+    const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
+    if (!stamp.isEmpty() && stamp != wifiAdapterStamp(str(wifiScanSnapshot_, "iface"))) {
+        out.state = wifichannels::Scan::Changed;
+        return out;
+    }
+    out.iface = str(wifiScanSnapshot_, "iface");
+    out.received = wifiScanReceived_;
+    const auto now = wifiBootTick(), dump = wifiSeen(wifiScanSnapshot_.value(QStringLiteral("dump_completed_boottime_ms")));
+    for (const QJsonValue &v : wifiScanSnapshot_.value(QStringLiteral("networks")).toArray()) {
+        const QJsonObject o = v.toObject();
+        wifichannels::Net n;
+        n.ssid = str(o, "ssid");
+        n.bssid = str(o, "bssid");
+        const auto freq = o.value(QStringLiteral("freq"));
+        if (freq.isDouble() && wifiage::band(freq.toDouble()) >= 0) n.freq = freq.toInt();
+        n.channel = int(std::clamp<qint64>(o.value(QStringLiteral("channel")).toInteger(0), 0, 1000));
+        const auto signal = o.value(QStringLiteral("signal_dbm"));
+        if (wifiSignal(signal)) n.signal = signal.toDouble();
+        n.age = wifiage::ageFromSnapshot(wifiSeen(o.value(QStringLiteral("seen_ms"))), wifiSeen(o.value(QStringLiteral("seen_boottime_ms"))), dump, wifiScanTick_, now);
+        n.associated = o.value(QStringLiteral("associated")).toBool();
+        n.range = wifiRange(o);
+        if (n.range) {
+            n.source = str(o.value(n.range->second ? QStringLiteral("channel_80p80") : QStringLiteral("channel_range")).toObject(), "source");
+            if (n.source.isEmpty() || n.source == QLatin1String("VHT operation")) n.source = tr("VHT operation");
+            else if (n.source == QLatin1String("HT operation")) n.source = tr("HT operation");
+            else if (n.source == QLatin1String("HE operation")) n.source = tr("HE operation");
+            else if (n.source == QLatin1String("EHT operation")) n.source = tr("EHT operation");
+        }
+        out.nets.append(n);
+    }
+    out.total = wifiScanSnapshot_.value(QStringLiteral("total")).toInteger(out.nets.size());
+    return out;
+}
+
+/// The button stands on every Wi-Fi tab, also before Nearby Networks was open for the first time. So the window reads
+/// the results the system already has by itself. It starts no scan.
+void NetPage::showWifiChannels() {
+    WifiChannelView view(this);
+    wifiScanChanged_ = [this, &view] { view.setScan(wifiChannels()); };
+    connect(&view, &WifiChannelView::refreshWanted, this, &NetPage::refreshWifiNets);
+    connect(&view, &WifiChannelView::rescanWanted, this, &NetPage::rescanWifi);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, &view, [&view](bool open) { if (!open) view.reject(); });
+    tellWifiChannels();
+    refreshWifiNets();
+    view.exec();
+    wifiScanChanged_ = {};
 }
 
 void NetPage::setWifiText(const QString &lines) {
@@ -2291,6 +2356,8 @@ void NetPage::applyWifi(const QJsonObject &w) {
     tabs_->setTabVisible(wifiTab_, present);
     if (!present) {
         resetWifiAdapterView();
+        wifiScanState_ = wifichannels::Scan::NoAdapter;
+        tellWifiChannels();
         return;
     }
     const QString iface = str(w, "iface").toHtmlEscaped();
@@ -2311,7 +2378,7 @@ void NetPage::applyWifi(const QJsonObject &w) {
     if (adapterChanged) {
         resetWifiAdapterView();
         if (isVisible() && wifiPages_->currentIndex() == 1) refreshWifiHw();
-        if (isVisible() && wifiPages_->currentIndex() == 2) refreshWifiNets();
+        if (isVisible() && (wifiPages_->currentIndex() == 2 || wifiScanChanged_)) refreshWifiNets();
     }
     wifiLinkStamp_ = liveStamp;
     wifiIface_->setVisible(names.size() > 1);
@@ -2483,6 +2550,12 @@ void NetPage::refreshWifiNets() {
             wifiScanSnapshot_.insert(QStringLiteral("adapter_stamp"), expected);
         wifiScanReceived_ = wifiScanSnapshot_.isEmpty() ? QDateTime() : QDateTime::currentDateTimeUtc();
         wifiScanTick_ = wifiScanSnapshot_.isEmpty() ? std::nullopt : wifiBootTick();
+        using wifichannels::Scan;
+        const bool answered = n.value(QStringLiteral("ok")).toBool();
+        wifiScanState_ = usable ? Scan::Ready : wrongAdapter ? Scan::Changed : !answered ? Scan::Failed
+                       : !n.value(QStringLiteral("present")).toBool() ? Scan::NoAdapter : !n.value(QStringLiteral("iw")).toBool() ? Scan::NoTool : Scan::Failed;
+        wifiScanError_ = wifiScanState_ != Scan::Failed ? QString() : str(n, "error").isEmpty() ? tr("No answer from the helper.") : str(n, "error");
+        const auto told = qScopeGuard([this] { tellWifiChannels(); });
         if (wrongAdapter) { applyWifiNets(QJsonObject{{QStringLiteral("ok"),false},{QStringLiteral("error"),tr("Selected adapter no longer matches the cached scan.")}}); return; }
         applyWifiNets(n);
     }, 8000);
@@ -2562,7 +2635,9 @@ void NetPage::applyWifiNets(const QJsonObject &n) {
 /// NetworkManager does the scan (polkit lets the logged-in user ask); the list is read again a few seconds later.
 void NetPage::rescanWifi() {
     if (wifiRescanBusy_ || !wifiCanRescan_) return;
-    wifiRescanBusy_ = true;
+    wifiRescanBusy_ = wifiScanAwaited_ = true;
+    wifiScanError_.clear();
+    tellWifiChannels();
     wifiRescan_->setEnabled(false);
     wifiNetInfo_->setText(tr("Scanning…"));
     const auto rev = wifiAdapterRevision_;
@@ -2572,6 +2647,12 @@ void NetPage::rescanWifi() {
     userhelper::runProgram(helper(), {}, request, this, [this, rev, iface, expected](const QJsonObject &r) {
         wifiRescanBusy_ = false;
         wifiRescan_->setEnabled(wifiCanRescan_);
+        const bool same = rev == wifiAdapterRevision_ && iface == wifiIface_->currentText();
+        if (!same || !r.value(QLatin1String("ok")).toBool()) {
+            wifiScanAwaited_ = false;
+            if (same) wifiScanError_ = r.isEmpty() ? tr("No answer from the helper.") : str(r, "error");
+            tellWifiChannels();
+        }
         if (rev != wifiAdapterRevision_ || iface != wifiIface_->currentText()) return;
         if (!r.value(QLatin1String("ok")).toBool()) {
             wifiNetInfo_->setText(r.isEmpty() ? tr("No answer from the helper.") : str(r, "error").toHtmlEscaped());
@@ -2581,9 +2662,11 @@ void NetPage::rescanWifi() {
         const auto stamp = reported.isEmpty() ? expected : reported;
         const auto target = iface.isEmpty() ? str(r, "iface") : iface;
         QTimer::singleShot(4000, this, [this, rev, iface, target, stamp] {
+            wifiScanAwaited_ = false;
+            tellWifiChannels();
             if (rev == wifiAdapterRevision_ && iface == wifiIface_->currentText()
                 && (stamp.isEmpty() || stamp == wifiAdapterStamp(target))
-                && !wifiRescanBusy_ && isVisible() && wifiPages_->currentIndex() == 2) refreshWifiNets();
+                && !wifiRescanBusy_ && isVisible() && (wifiPages_->currentIndex() == 2 || wifiScanChanged_)) refreshWifiNets();
         });
     }, 15000);
 }

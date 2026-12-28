@@ -9,6 +9,7 @@
 #include "../src/systools.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
+#include "../src/wifichannelview.h"
 
 #include <QApplication>
 #include <QDir>
@@ -19,8 +20,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPushButton>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTreeWidget>
 #include <algorithm>
 #include <cstdio>
@@ -37,8 +40,22 @@ void Manager::changePin(QWidget *) {}
 }
 namespace systools { QString installCommand(const QString &tool) { return tool; } }
 namespace userhelper {
-void runProgram(const QString &, const QStringList &, const QJsonObject &, QObject *context, Callback cb, int) {
-    QMetaObject::invokeMethod(context, [cb] { cb({}); }, Qt::QueuedConnection);  // no Wi-Fi here
+static bool wifi = false;  // off: no Wi-Fi here
+static int scans = 0, rescans = 0;
+void runProgram(const QString &, const QStringList &, const QJsonObject &request, QObject *context, Callback cb, int) {
+    QJsonObject reply;
+    const QString op = request.value(QStringLiteral("op")).toString();
+    // The loopback device stands in for an adapter: the page compares its number before and after a scan.
+    if (wifi && op == QStringLiteral("wifi")) reply = {{"ok", true}, {"present", true}, {"iw", true}, {"iface", "lo"}, {"ifaces", QJsonArray{"lo"}}, {"connected", false}};
+    if (wifi && op == QStringLiteral("wifi_rescan")) { ++rescans; reply = {{"ok", false}, {"iface", "lo"}, {"error", "not today"}}; }
+    if (wifi && op == QStringLiteral("wifi_scan")) {
+        ++scans;
+        const QJsonObject own{{"ssid", "Home"}, {"bssid", "02:00:00:00:00:01"}, {"freq", 2437}, {"channel", 6}, {"band", "2.4"}, {"signal_dbm", -48}, {"seen_ms", 500}, {"associated", true},
+                              {"channel_range", QJsonObject{{"center_mhz", 2437}, {"width_mhz", 20}, {"source", "HT operation"}, {"disabled_subchannels", 0}}}};
+        const QJsonObject other{{"ssid", "Next door"}, {"bssid", "02:00:00:00:00:02"}, {"freq", 5180}, {"channel", 36}, {"band", "5"}, {"signal_dbm", -70}, {"seen_ms", 900}, {"associated", false}};
+        reply = {{"ok", true}, {"present", true}, {"iw", true}, {"iface", "lo"}, {"networks", QJsonArray{own, other}}, {"total", 2}, {"can_rescan", true}};
+    }
+    QMetaObject::invokeMethod(context, [cb, reply] { cb(reply); }, Qt::QueuedConnection);
 }
 }
 
@@ -341,6 +358,45 @@ int main(int argc, char **argv) {
     tabs->setCurrentIndex(0);
     QFile::remove(logPath);
     QFile::remove(logPath + QStringLiteral(".1"));
+
+    {   // Channel View from the first Wi-Fi tab, before Nearby Networks was ever open: it reads the results itself.
+        userhelper::wifi = true;
+        int wifiTab = -1;
+        for (int i = 0; i < tabs->count(); ++i) if (tabs->tabText(i) == QStringLiteral("Wi-Fi")) wifiTab = i;
+        QPushButton *open = nullptr;
+        for (auto *b : page->findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Channel View…")) open = b;
+        CHECK(wifiTab >= 0 && open);
+        page->hide();
+        page->show();  // asks for the adapter again
+        CHECK(waitFor([&] { return tabs->isTabVisible(wifiTab); }));
+        tabs->setCurrentIndex(wifiTab);
+        CHECK(userhelper::scans == 0);
+        bool looked = false;
+        QTimer::singleShot(0, page, [&] {
+            auto *view = page->findChild<WifiChannelView *>();
+            CHECK(view);
+            if (!view) return;
+            auto *table = view->findChild<QTreeWidget *>();
+            CHECK(waitFor([&] { return table->topLevelItemCount() == 2; }));
+            CHECK(userhelper::scans == 1 && userhelper::rescans == 0);
+            CHECK(table->topLevelItem(0)->text(0) == QStringLiteral("Home") && table->isVisible());
+            // A scan that fails says why and keeps what is there.
+            for (auto *b : view->findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Rescan")) { b->click(); break; }
+            const auto said = [&] {
+                for (auto *l : view->findChildren<QLabel *>()) if (l->isVisible() && l->text().startsWith(QStringLiteral("not today"))) return true;
+                return false;
+            };
+            CHECK(waitFor(said));
+            CHECK(userhelper::rescans == 1 && table->topLevelItemCount() == 2);
+            // Locking the window closes it.
+            Q_EMIT unlock::Manager::instance().changed(false);
+            CHECK(!view->isVisible());
+            looked = true;
+            view->reject();
+        });
+        if (open) open->click();
+        CHECK(looked);
+    }
 
     delete page;
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
