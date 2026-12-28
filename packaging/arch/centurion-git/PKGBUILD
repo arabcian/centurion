@@ -14,15 +14,38 @@ makedepends=('cargo' 'cmake' 'qt6-tools' 'git')
 provides=('centurion')
 conflicts=('centurion')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
+            'ryzen_smu-dkms-git: Ryzen Curve Optimizer and live SMU readings (AUR)'
             'libpulse: audio-reactive keyboard lighting via parec'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'
             'pigz: faster Backup compression'
             'zstd: Backup compression'
+            'age: encrypted backups'
+            'libkscreen: Scenes → refresh rate on Plasma'
+            'wlr-randr: Scenes → refresh rate on wlroots compositors'
             'xorg-xrandr: Scenes → refresh rate on X11'
+            'xorg-setxkbmap: keyboard layout of the lighting preview on X11'
             'brightnessctl: Scenes → screen brightness without logind'
-            'vulkan-icd-loader: GPU test')
+            'vulkan-icd-loader: GPU test'
+            'iw: Wi-Fi settings in Optimize and Health → Network'
+            'ethtool: Ethernet settings in Optimize'
+            'traceroute: Health → Network lookups'
+            'whois: Health → Network lookups'
+            'mosquitto: centurion-export to an MQTT broker'
+            'lm_sensors: Health → System tools'
+            'dmidecode: Health → System tools'
+            'smartmontools: Health → System tools'
+            'nvme-cli: Health → System tools'
+            'pciutils: Health → System tools'
+            'usbutils: Health → System tools'
+            'cpupower: Health → System tools'
+            'numactl: Health → System tools'
+            'fwupd: Health → System tools'
+            'mokutil: Health → System tools'
+            'memtester: Health → System tools'
+            'vulkan-tools: Health → System tools'
+            'mesa-utils: Health → System tools')
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
 source=("centurion::git+$url.git")
@@ -72,5 +95,8 @@ package() {
   chgrp 102 "$pkgdir/usr/share/polkit-1/rules.d"
   # OpenRC scripts are of no use on Arch.
   rm -r "$pkgdir/etc/init.d"
-  install -Dm644 -t "$pkgdir/usr/share/doc/centurion" README.md NOTICE DISCLAIMER.md docs/*.md
+  install -Dm644 -t "$pkgdir/usr/share/doc/centurion" README.md NOTICE DISCLAIMER.md \
+    docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
+  # The bundled heading fonts.
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" gui/data/fonts/OFL-*.txt
 }

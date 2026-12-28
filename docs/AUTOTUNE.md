@@ -21,6 +21,8 @@ and verification thresholds remain separate. Changes apply on the next
 Autotune or calibration run; the report records the thresholds actually used.
 Restore Defaults returns both to 0.016.
 
+The same window has *Also choose settings on researched estimates*, see [Settings no benchmark sees](#settings-no-benchmark-sees).
+
 CLI: `centurion-autotune gaming --estimate-margin 0.010 --measured-margin 0.025`;
 `centurion-calibrate --list --json --measured-margin 0.025` (also for calibration
 runs and `--schedule-boot`). Helper requests accept
@@ -57,6 +59,48 @@ beats the reference by 0.016 — otherwise the setting is left alone. (The joint
 calibrated knobs uses a modesty of 0.05 and the same margin (0.016), see *Decisions*.) Effects are
 ordinal estimates taken from kernel documentation plus this machine's evidence;
 a knob that fixes a problem the machine does not show earns nothing.
+
+## What a goal is for
+
+Every goal stands for a few workloads (`workload.rs`), and a setting enters its plan only when one of them notices it:
+
+| goal | about | on the side | no part of it |
+|---|---|---|---|
+| **Gaming** | games | everyday desktop use, file transfers, network traffic | long computations, idle time |
+| **Bare throughput** | builds and long computations, file transfers | network traffic | games, desktop use, idle time |
+| **Optimal desktop** | everyday desktop use, network traffic, battery and idle time | file transfers | games, long computations |
+| **Power saving** | battery and idle time | everyday desktop use | games, long computations, file transfers, network traffic |
+
+One table names the workloads of each setting, by families (`cpu.*`, `net.wifi_power_save`); the longest pattern that
+fits counts. A test fails for a setting without an entry. Which setting belongs to which workload is a judgement from
+what the kernel documents it to do, not a measurement. What follows from it (`scope_pass`):
+
+- **about** (`direct`): the setting is decided as described above.
+- **on the side** (`indirect`): it has to win by twice the margin. A rule has no score of its own, so the researched
+  estimate of its value is held against that margin. Without an estimate it is left to you.
+- **no part of it** (`irrelevant`): it stays out, however well it scores. This happens before the joint search, so such a
+  setting cannot sway the choice of the others.
+- **cannot be told** (`uncertain`): it stays out and is listed under "You can try by hand" with the reason.
+
+A measurement on this machine outranks the table: a setting that the benchmarks see and that gains at least twice the
+measured margin beyond its noise is treated as `indirect`. Records of one setting at a time need the evidence of two runs.
+
+Not judged at all: repairs of a value that a tool left behind (clock source, a parked CCD, expedited RCU, MGLRU, KSM,
+workqueue scope), repairs of the safety audit, and the roles of the cores in a game. Settings that one rule writes
+together (BBR and fq, the swap rows, the two HDA rows) stay or go together.
+
+**Changing the goal.** Applying a preset, a scene or the proposal takes back what it does not name. For the other ways
+(*Apply checked* in the Classic look, a preset for a game) the plan does it itself: a live value that is held by an
+earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use for, goes back to its boot value. A
+value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
+back, unless this goal's own rule names another value.
+
+**Fewer changes.** Of two values that win by about the same (within one margin) the one in effect stays.
+
+In the report: `workloads` lists the goal's workloads with `relation` (`direct`, `indirect`). Each of `decisions` has
+`workloads` and `relation`; `restore` there means that no workload needs the setting and that it undoes what something
+else left behind. An entry of `skipped` that was left out for the goal has `code` (`irrelevant`, `indirect_small`,
+`uncertain`), `value` (what would have been set), `workloads` and `note`. Entries without `code` are not possible on this machine.
 
 ## Rules and measurements
 
@@ -1141,8 +1185,9 @@ process per objective (Bayesian regression in kernel form):
   the strongest credible interactions — pairs and triples, per objective, as
   **synergy** (more together), **overlap** (both help, less together) or
   **conflict** (together credibly worse than the better one alone) — are
-  printed after a calibration and by `--show`. Rows decay with a 90-day
-  half-life, another kernel (major.minor) counts half, rows from an older
+  printed after a calibration and by `--show`. Rows decay with a 180-day
+  half-life, another kernel (major.minor) counts 0.8 however many versions lie between, another BIOS or
+  microcode 0.85, other `mitigations=` or `preempt=` boot parameters 0.5, rows from an older
   benchmark version 0.6, at most 1100 idle / 1100 load / 600 IO / 300 DEV rows kept per phase
   (oldest first; one shared cap of 1600 used to let long idle/load logs push out the rare IO and
   battery-only DEV runs), 1100 fitted per phase. The old
@@ -1433,25 +1478,51 @@ alone). The wireless power-management switch keeps them from being turned on.
 validated on and it resumes in about a second; S3 (`deep`) saves drain but its firmware path is
 rarely tested on new machines (and riskier still with `pcie_aspm=force`). Both values are scored
 against a neutral point, so whichever is the boot default the other is weighed against it: from a
-`deep` boot default gaming, desktop and throughput move to s2idle and power saving keeps deep; from
+`deep` boot default the desktop goal moves to s2idle and power saving keeps deep (gaming and
+throughput leave the suspend mode alone, nothing they are for notices it); from
 an s2idle boot default no goal moves to deep with its default weights (a power weight of about 2.5
 or more still can). Boot parameters win:
 `usbcore.autosuspend=` → USB autosuspend is never touched; `pcie_aspm=force` →
 deeper ASPM states carry a larger risk; `pcie_aspm=off` → no ASPM rows.
 `kernel.watchdog` is never turned off (a hang would leave no log).
 
-## Settings to try by hand
+## Settings no benchmark sees
 
-223 rows are set by hand only (`effects.rs`): the calibration never measures them and Autotune never writes them,
-because every further measured key makes small effects harder to tell apart. Each carries an estimate of what a change
-does to latency, throughput, power, memory, stability and storage, read from the kernel's source, not measured. The
-Optimize page shows it beside the setting ("If you change it"), the System tools pages in the tooltip.
+Most rows of the Optimize page touch the weights without any benchmark showing it: how long an SSD waits before it dozes,
+how often a lost connection is tried again. The calibration does not measure them, because every further key makes small
+effects harder to tell apart. Autotune weighs an estimate for them instead (`estimate_pass` in `autotune.rs`).
 
-The report lists the ones that fit the goal's weights under `advice` (page: "You can try by hand"), at most 12:
-`u = Σ weight × effect` with 0.03, 0.08 and 0.15 for one, two and three steps, from 0.03 up. Left out are rows that this
-machine lacks, that carry a warning, that another setting overrides, that you already changed, that only matter in a
-special case (servers, RAID, network shares, virtual machines), and those of the System tools pages. The list never enters
-the preset, its score or its verification.
+[AUTOTUNE_ESTIMATES.md](AUTOTUNE_ESTIMATES.md) lists each of these rows with its effects, its source and how often the
+effect shows. The file is written from `effects_research.rs`, `effects.rs` and `effects_tuned.rs`; a test fails when it is
+out of date (`CENTURION_WRITE_DOCS=1 cargo test -p centurion-helpers estimates_document` writes it again).
+
+`score = Σ weight × effect × reach × confidence`, with 0.03, 0.08 and 0.15 for one, two and three steps.
+
+| Factor | Value |
+|---|---|
+| reach | 1 in everyday use, 0.5 under some load or with some devices, 0.25 in special set-ups or when something goes wrong |
+| confidence | 1 for a published measurement, 0.75 for documentation or source code |
+
+A row is chosen (source `researched`) when its score reaches the Autotune win threshold. It is never chosen when it
+
+- costs stability, or has nothing but stability to offer
+- carries a warning, or has a reason to stay with you (`by_hand`: a limit of the cooling, a rate the device asks for)
+- was changed by you or your system, or is refused by this computer
+- is overridden by another setting of the plan
+- was part of a proposal that had to be taken back
+- is noticed by nothing the goal is for, see [What a goal is for](#what-a-goal-is-for)
+
+Of settings that do the same thing only the best one is taken. Two steps in one direction at stock weights are rare, so
+usually no more than one or two rows get in; a lower win threshold lets more in. The report lists every estimate it
+weighed under `estimates` with its verdict (page: "Estimates weighed and left out"). What fits the weights but is left to
+you is listed under `advice` (page: "You can try by hand"), at most 12.
+
+Off: Optimize → Autotune → Weights and thresholds… → *Also choose settings on researched estimates*,
+`centurion-autotune GOAL --no-estimates`, or `"estimates": false` in a helper request. They are then still weighed and listed.
+
+The rows of the System tools pages are not weighed. Their estimate is shown in the tooltip only.
+
+A chosen estimate is not proof. The 20 second trial and the verification of a saved preset apply to it as to every other change.
 
 ## Hard limits (audit)
 

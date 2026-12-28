@@ -90,6 +90,17 @@ int main(int argc, char **argv) {
     negative.fixup(t);
     CHECK(t == "-249");
 
+    // A clock cap: more than the CPU can do becomes its highest clock instead of being refused.
+    Int64SpinBox clock;
+    clock.setRange(400000, 5684932);
+    CHECK(state(clock, "6000000") == QValidator::Invalid);
+    clock.setClampAbove(true);
+    clock.setValue(2500000);
+    CHECK(state(clock, "6000000") == QValidator::Intermediate);
+    clock.findChild<QLineEdit *>()->setText(QStringLiteral("6000000"));
+    Q_EMIT clock.editingFinished();
+    CHECK(clock.value() == 5684932 && clock.text() == QStringLiteral("5684932"));
+
     Int64SpinBox limits;
     limits.setRange(std::numeric_limits<qint64>::min(), std::numeric_limits<qint64>::max());
     CHECK(state(limits, "-9223372036854775808") == QValidator::Acceptable);

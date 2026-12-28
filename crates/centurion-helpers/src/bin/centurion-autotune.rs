@@ -1,7 +1,7 @@
 //! centurion-autotune — profile this machine and derive an Optimizations preset.
 //!
 //!   centurion-autotune profile [--json]              hardware profile
-//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]
+//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore] [--no-estimates] [--estimate-margin N] [--measured-margin N]
 //!   centurion-autotune probe                         (root) measure the disk's sustained write rate
 //!   centurion-autotune audit [--fix] [FILE...]       check presets/scenes for unsafe values
 //!                                              (default: the user's scenes and tune presets)
@@ -12,6 +12,7 @@
 //! weights: latency, throughput, power, footprint, stability, storage (0..3; stability >= 0.5), load, heat, budget (0..1)
 //! --profile: the power profile the preset will run under (a scene's; default: the live one) - decisions
 //!            are read in the calibration context measured under that profile.
+//! --no-estimates: leave out the settings no benchmark sees, which are chosen on a researched estimate.
 //! --no-explore: skip the alternatives (other trade-offs) and the weight sensitivity of the decisions.
 //! --save writes ~/.config/centurion/tune-presets/<NAME>.json.
 //! Nothing is applied here. Runs unprivileged (except probe).
@@ -22,7 +23,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
+    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore] [--no-estimates] [--estimate-margin N] [--measured-margin N]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
     std::process::exit(2);
 }
 
@@ -90,7 +91,8 @@ fn goal_cmd(args: &[String]) {
             .unwrap_or_else(|| { eprintln!("--weights requires key=value[,key=value]"); usage() });
         parse_weights(raw).unwrap_or_else(|e| { eprintln!("--weights: {e}"); usage() })
     } else { Value::Null };
-    let mut opts = json!({"explore": !args.iter().any(|a| a == "--no-explore"), "progress": args.iter().any(|a| a == "--progress")});
+    let mut opts = json!({"explore": !args.iter().any(|a| a == "--no-explore"), "progress": args.iter().any(|a| a == "--progress"),
+                          "estimates": !args.iter().any(|a| a == "--no-estimates")});
     if let Some(i) = args.iter().position(|a| a == "--profile") {
         let p = args.get(i + 1).filter(|s| !s.starts_with("--"))
             .unwrap_or_else(|| { eprintln!("--profile requires a power profile name"); usage() });
@@ -112,7 +114,10 @@ fn goal_cmd(args: &[String]) {
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
     } else {
         let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "Goal:     {}\nMachine:  {}\nWeights:  {}\n", goal.label(), out["profile_summary"].as_str().unwrap_or(""), out["weights"]);
+        let named = |relation: &str| out["workloads"].as_array().into_iter().flatten().filter(|w| w["relation"] == relation)
+            .filter_map(|w| w["label"].as_str()).collect::<Vec<_>>().join(", ");
+        let _ = writeln!(o, "Goal:     {}\nFor:      {} (on the side: {})\nMachine:  {}\nWeights:  {}\n", goal.label(), named("direct"), named("indirect"),
+                         out["profile_summary"].as_str().unwrap_or(""), out["weights"]);
         if let Some(e) = out["evidence_summary"].as_str().filter(|e| !e.is_empty()) { let _ = writeln!(o, "Observed: {e}\n"); }
         let values = out["preset"]["values"].as_object().cloned().unwrap_or_default();
         let why = out["rationale"].as_object().cloned().unwrap_or_default();
@@ -133,8 +138,11 @@ fn goal_cmd(args: &[String]) {
         for i in out["live_issues"].as_array().into_iter().flatten() {
             let _ = writeln!(o, "  live value: {} - {}", i["key"].as_str().unwrap_or(""), i["message"].as_str().unwrap_or(""));
         }
-        if let Some(sk) = out["skipped"].as_array().filter(|a| !a.is_empty()) {
-            let _ = writeln!(o, "\n  not offered here: {}", sk.iter().filter_map(|s| s["key"].as_str()).collect::<Vec<_>>().join(", "));
+        for (title, code) in [("not offered here", Value::Null), ("left out, nothing this goal is for notices it", json!("irrelevant")),
+                              ("left out, too small for what the goal touches only on the side", json!("indirect_small")),
+                              ("left to you, its use for this goal cannot be told", json!("uncertain"))] {
+            let keys: Vec<&str> = out["skipped"].as_array().into_iter().flatten().filter(|s| s["code"] == code).filter_map(|s| s["key"].as_str()).collect();
+            if !keys.is_empty() { let _ = writeln!(o, "\n  {title}: {}", keys.join(", ")); }
         }
         let pr = |v: &Value| -> String {
             v.as_object().map(|m| m.iter().map(|(k, x)| format!("{k} {:+.1} % ± {:.1}", x[0].as_f64().unwrap_or(0.0) * 100.0, x[1].as_f64().unwrap_or(0.0) * 100.0))

@@ -24,7 +24,8 @@ QString badge(const QString &source) {
         {QStringLiteral("structural"), QT_TRANSLATE_NOOP("AutotuneReport", "Rule")}, {QStringLiteral("estimate"), QT_TRANSLATE_NOOP("AutotuneReport", "Estimate")},
         {QStringLiteral("measured"), QT_TRANSLATE_NOOP("AutotuneReport", "Measured")}, {QStringLiteral("joint"), QT_TRANSLATE_NOOP("AutotuneReport", "Joint")},
         {QStringLiteral("pinned"), QT_TRANSLATE_NOOP("AutotuneReport", "Pinned")}, {QStringLiteral("evidence"), QT_TRANSLATE_NOOP("AutotuneReport", "Evidence")},
-        {QStringLiteral("audit"), QT_TRANSLATE_NOOP("AutotuneReport", "Audit")}, {QStringLiteral("retired"), QT_TRANSLATE_NOOP("AutotuneReport", "Retired")}};
+        {QStringLiteral("audit"), QT_TRANSLATE_NOOP("AutotuneReport", "Audit")}, {QStringLiteral("retired"), QT_TRANSLATE_NOOP("AutotuneReport", "Retired")},
+        {QStringLiteral("researched"), QT_TRANSLATE_NOOP("AutotuneReport", "Researched")}};
     const char *name = names.value(source);
     return name ? label(name) : source;
 }

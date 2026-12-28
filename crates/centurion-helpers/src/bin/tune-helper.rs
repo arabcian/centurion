@@ -1071,7 +1071,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 let n = results[*i]["capped_policies"].as_u64().unwrap_or(0);
                 results[*i]["capped_policies"] = json!(n + 1);
             }
-            if !capped && !tune::same_value(t, &live, data) {
+            if !capped && !tune::same_value(t, &live, data) && !tune::boost_capped(f, data, &live) {
                 bad.entry(*i).or_default().push(format!("{}: set {data}, reads {live}", f.display()));
                 if tune::scoped_storage(t) || t.key=="sched.ext" || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
             } else {

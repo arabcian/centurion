@@ -32,6 +32,7 @@ use crate::model;
 use crate::defaults;
 use crate::iorate;
 use crate::tune;
+use crate::workload::{self, Relation};
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,6 +85,11 @@ impl DecisionMargins {
     fn for_measurement(self, measured: bool) -> f64 { if measured { self.measured } else { self.estimate } }
 }
 pub const JOINT_MODESTY: f64 = 0.05;
+/// How many times the margin a setting has to win by when the goal's workloads touch it only on the side
+/// (`workload::Relation::Indirect`). Chosen by judgement, not fitted.
+pub const INDIRECT_FACTOR: f64 = 2.0;
+/// A single-setting measurement speaks against the workload table from this much evidence on (runs, see `Measured::evidence`).
+const RELIABLE_RUNS: f64 = 2.0;
 /// Stability cost (x the stability weight) of a configuration holding a soft-unsafe combination: the
 /// calibration's memory brake stopped its load twice under it (`calib::Calibration::note_brake`). Half the
 /// largest field-stability charge: a warning sign under artificial pressure, not a crash.
@@ -330,6 +336,7 @@ impl Fx {
             if e.abs() >= 0.005 { p.push(format!("{n} {:+.2}×{wt:.1}", e)); }
         }
         if dev > 0.0 { p.push(format!("modesty {:+.2}", -MODESTY * dev)); }
+        if dev < 0.0 { p.push(format!("already set {:+.2}", -MODESTY * dev)); }
         format!("[U {:+.2}: {}]", self.u(w) - MODESTY * dev, p.join(", "))
     }
 }
@@ -745,6 +752,12 @@ pub struct Profile {
     pub refused: RefCell<BTreeMap<(String, String), Option<String>>>,
     /// Gathered from the running machine: its rows can be asked whether they take a value.
     pub host: bool,
+    /// Whether the plan may hold settings chosen on a researched estimate (`estimate_pass`).
+    pub estimates: bool,
+    /// Live values of the rows such an estimate exists for (effects_research.rs).
+    pub researched: BTreeMap<String, String>,
+    /// Values earlier Autotune plans on this machine held, for any goal (`past_values`).
+    pub past: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn rd(p: impl AsRef<Path>) -> Option<String> { crate::read_trimmed(p.as_ref()).ok() }
@@ -893,6 +906,10 @@ impl Profile {
             }).collect(),
             refused: RefCell::default(),
             host: true,
+            estimates: true,
+            researched: crate::effects_research::RESEARCH.iter().filter(|r| !crate::effects::MEASURED.contains(&r.key))
+                .filter_map(|r| Some((r.key.to_owned(), tune::reading(tune::find(r.key)?)?))).collect(),
+            past: BTreeMap::new(),
         }
     }
 
@@ -946,6 +963,10 @@ impl Profile {
         self.calibration.as_ref().is_some_and(|c| c.is_unsafe(key, value))
     }
     fn audit_ctx(&self) -> AuditCtx { AuditCtx { ram_kb: self.ram_kb, cmdline: self.cmdline.clone(), numa_nodes: self.numa_nodes } }
+    /// The value in effect now, also of a row no rule reads (not in `current`).
+    fn live(&self, k: &str) -> Option<String> {
+        self.cur(k).map(str::to_owned).or_else(|| if self.host { tune::find(k).and_then(tune::current) } else { None })
+    }
     /// Boot-time value of a tunable, when a snapshot exists.
     pub fn boot_default(&self, k: &str) -> Option<&str> { self.defaults.as_ref()?.values.get(k).map(String::as_str) }
     /// Stability cost learned from guard rollbacks: None = key retired (>= 2 rollbacks).
@@ -1057,6 +1078,16 @@ impl Decision {
     }
 }
 
+/// Why a decided setting is not in the plan. `code`: left out for the goal's workloads (`irrelevant`, `indirect_small`,
+/// `uncertain`), None where the machine is the reason. `value`: what would have been set.
+struct Left { why: String, code: Option<&'static str>, value: Value }
+
+impl From<String> for Left { fn from(why: String) -> Self { Left { why, code: None, value: Value::Null } } }
+
+const WHY_IRRELEVANT: &str = "Nothing this goal is for notices this setting.";
+const WHY_INDIRECT: &str = "This goal touches the setting only on the side, and the expected gain is too small for that.";
+const WHY_UNCERTAIN: &str = "Whether this goal gains from it cannot be told here, so it is left to you.";
+
 struct Rules<'a> {
     p: &'a Profile,
     g: Goal,
@@ -1078,8 +1109,10 @@ struct Rules<'a> {
     /// key's reference and without the learned rollback risk. The joint pass charges it too:
     /// a benchmark measures what a value gains, never what it risks.
     risk: BTreeMap<(String, String), f64>,
-    /// Decided keys this machine cannot take, with the reason (the report's "skipped" list).
-    left_out: BTreeMap<&'static str, String>,
+    /// Decided keys this machine cannot take or this goal has no use for, with the reason (the report's "skipped" list).
+    left_out: BTreeMap<&'static str, Left>,
+    /// What this goal has to do with a setting, measurements included (`relation`).
+    relations: RefCell<BTreeMap<String, Relation>>,
     /// The joint search's trace for the report (see `joint_pass`).
     search: Value,
     /// Source stamped on the next `set` (see [`Decision`]).
@@ -1132,7 +1165,7 @@ impl<'a> Rules<'a> {
         self.out.retain(|d| d.key != key);
         let value = value.into();
         if !self.available(key) { return; }
-        if let Some(e) = self.p.refusal(key, &vstr(&value)) { self.left_out.insert(key, e); return; }
+        if let Some(e) = self.p.refusal(key, &vstr(&value)) { self.left_out.insert(key, e.into()); return; }
         self.left_out.remove(key);
         let seen = self.seen_verdict(key);
         self.out.push(Decision { seen, ..Decision::new(key, value, why.into(), self.src) });
@@ -1142,12 +1175,15 @@ impl<'a> Rules<'a> {
     /// whatever the current scene set and is gone once the target scene is active.
     fn set_live(&mut self, key: &'static str, value: impl Into<Value>, why: impl Into<String>) {
         let value = value.into();
-        if self.p.target_profile.is_none() && self.p.cur(key) == Some(vstr(&value).as_str()) { self.out.retain(|d| d.key != key); return; }
+        // A value that is only live because an earlier plan set it has to be named again, or it would go back to the boot value.
+        let v = vstr(&value);
+        let ours = self.p.past.get(key).is_some_and(|p| p.contains(&v)) && self.p.boot_default(key).is_some_and(|b| b != v);
+        if self.p.target_profile.is_none() && !ours && self.p.cur(key) == Some(v.as_str()) { self.out.retain(|d| d.key != key); return; }
         self.set(key, value, why);
     }
     /// Whether the machine has the knob; one it lacks goes to the skipped list once a rule asks for it.
     fn available(&mut self, key: &'static str) -> bool {
-        if self.p.unusable.get(key) == Some(&true) { self.left_out.insert(key, "not available on this machine/kernel".into()); }
+        if self.p.unusable.get(key) == Some(&true) { self.left_out.insert(key, "not available on this machine/kernel".to_owned().into()); }
         self.p.usable(key)
     }
     fn is(&self, g: Goal) -> bool { self.g == g }
@@ -1176,9 +1212,56 @@ impl<'a> Rules<'a> {
         self.p.calibration.as_ref().is_some_and(|c| c.has_key(key)) && self.seen(key)
             || self.p.wifi_probe(key).is_some_and(|w| w["lat"] != json!(0.0))
     }
-    fn pick_margin(&self, key: &str) -> f64 { self.p.margins.for_measurement(self.measured_score(key)) }
+    fn pick_margin(&self, key: &str) -> f64 { self.p.margins.for_measurement(self.measured_score(key)) * self.factor(key) }
+    /// Whether the goal's plan may hold `key` at all.
+    fn admits(&self, key: &str) -> bool { matches!(self.relation(key), Relation::Direct | Relation::Indirect) }
+    fn factor(&self, key: &str) -> f64 { if self.relation(key) == Relation::Indirect { INDIRECT_FACTOR } else { 1.0 } }
+    /// What the goal has to do with `key`: the workload table's word, unless this machine's own measurement speaks
+    /// against it. A reliable gain of a setting the table calls irrelevant or uncertain makes it an indirect one.
+    fn relation(&self, key: &str) -> Relation {
+        if let Some(r) = self.relations.borrow().get(key) { return *r; }
+        let table = workload::relation(self.g, key);
+        let r = if matches!(table, Relation::Irrelevant | Relation::Uncertain) && self.reliable_gain(key) { Relation::Indirect } else { table };
+        self.relations.borrow_mut().insert(key.to_owned(), r);
+        r
+    }
+    /// Whether the measurements on this machine show, beyond their noise, that some value of `key` wins by the margin of
+    /// an indirect setting under this goal's weights.
+    fn reliable_gain(&self, key: &str) -> bool {
+        let Some(cal) = self.p.calibration.as_ref() else { return false };
+        if calib::excluded(key) || self.goal_role(key) { return false; }
+        let need = self.p.margins.measured * INDIRECT_FACTOR;
+        let base = self.p.boot_default(key).or_else(|| self.p.cur(key)).map(str::to_owned);
+        if self.jkeys.contains(key) {
+            let (Some(j), Some(reference)) = (self.joint.as_ref(), cal.model_ref(key)) else { return false };
+            if self.seen_verdict(key) != Some(true) { return false; }
+            let base = base.filter(|b| j.holds(key, b)).unwrap_or(reference.to_string());
+            let from = [(key.to_owned(), base.clone())];
+            return j.values(key).into_iter().chain([reference.to_string()]).any(|v| v != base && !self.p.measured_unsafe(key, &v) && {
+                let (mean, var) = j.eval_diff(&[(key.to_owned(), v)], &from);
+                mean - model::RISK_Z * var.max(0.0).sqrt() >= need
+            });
+        }
+        let Some((stored, values)) = cal.values(key, base.as_deref().unwrap_or("")) else { return false };
+        let base = base.unwrap_or(stored);
+        values.iter().filter(|v| **v != base && !self.p.measured_unsafe(key, v)).filter_map(|v| cal.get(key, &base, v, self.blend())).any(|m| {
+            let gain: f64 = m.objectives().iter().zip([self.w.latency, self.w.throughput, self.w.power, self.w.footprint]).map(|(y, w)| y.unwrap_or(0.0) * w).sum();
+            self.evidence(&m) >= RELIABLE_RUNS && gain >= need
+        })
+    }
+    /// Of two values that win by about the same, the one in effect stays: it saves a change. Not for another scene's
+    /// preset, whose live values belong to the current scene.
+    fn favour_live(&self, key: &str, reference: &Cand, alts: &mut [Cand]) {
+        if self.p.target_profile.is_some() { return; }
+        let (Some(live), margin) = (self.p.cur(key), self.pick_margin(key)) else { return };
+        let base = self.u(reference);
+        if let Some(c) = alts.iter_mut().find(|c| vstr(&c.value) == live) {
+            if self.u(c) - base >= margin { c.dev -= self.p.margins.for_measurement(self.measured_score(key)) / MODESTY; }
+        }
+    }
     /// Index of the winning alternative, None = the reference stays.
-    fn pick(&mut self, key: &str, reference: &Cand, alts: &[Cand]) -> Option<usize> {
+    fn pick(&mut self, key: &str, reference: &Cand, alts: &mut [Cand]) -> Option<usize> {
+        self.favour_live(key, reference, alts);
         let base = self.u(reference);
         let margin = self.pick_margin(key);
         let mut trace = vec![json!({"value": if reference.value.is_null() { json!("(leave)") } else { reference.value.clone() }, "u": round2(base),
@@ -1252,8 +1335,19 @@ impl<'a> Rules<'a> {
         self.src = prev;
         r
     }
-    fn choose_pick(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
-        match self.pick(key, &reference, &alts) {
+    fn choose_pick(&mut self, key: &'static str, reference: Cand, mut alts: Vec<Cand>) -> Option<String> {
+        let picked = self.pick(key, &reference, &mut alts);
+        // What would have won for a setting this goal is about.
+        let need = self.u(&reference) + self.pick_margin(key) / self.factor(key);
+        let missed = if picked.is_some() { None } else {
+            alts.iter().filter(|c| self.u(c) >= need).max_by(|a, b| self.u(a).total_cmp(&self.u(b))).map(|c| c.value.clone())
+        };
+        let effect = self.settle_pick(key, reference, alts, picked);
+        if let Some(value) = missed { self.left_out.insert(key, Left { why: WHY_INDIRECT.into(), code: Some("indirect_small"), value }); }
+        effect
+    }
+    fn settle_pick(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>, picked: Option<usize>) -> Option<String> {
+        match picked {
             Some(i) => {
                 let c = &alts[i];
                 let why = format!("{} {}", c.why, c.fx.explain(&self.w, c.dev));
@@ -1485,7 +1579,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     let mut pre = Vec::new();
     let w = measurement_frame(goal, p, w, &mut pre);
     let mut r = Rules { p, g: goal, w, out: Vec::new(), scores: Map::new(), notes: pre, joint: None, jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()),
-                          measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+                          measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), relations: RefCell::default(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
     r.joint = p.calibration.as_ref().and_then(|c| c.joint([w.latency, w.throughput, w.power, w.footprint], r.blend()));
     for k in p.field_risk.values().filter(|k| k.risk < 0.0) { r.notes.push(k.note()); }
     r.jkeys = r.joint.as_ref().map(|j| j.keys().into_iter().filter(|k| p.usable(k)).collect()).unwrap_or_default();
@@ -1501,8 +1595,15 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     device_rules(&mut r);
     r.src = "measured";
     signature_pass(&mut r);
+    scope_pass(&mut r);
     r.src = "joint";
     joint_pass(&mut r);
+    settle_dies(&mut r.out);
+    settle_irqs(&mut r.out);
+    r.src = "researched";
+    let weighed = estimate_pass(&mut r);
+    r.src = "structural";
+    leftover_pass(&mut r);
     settle_dies(&mut r.out);
     settle_irqs(&mut r.out);
     r.src = "audit";
@@ -1522,7 +1623,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
                            if held > 0 { format!(" ({held} kept from the last matching run)") } else { String::new() }));
     }
     let constraints = enforce(&mut r.out, p);
-    let skipped = finalize(&mut r.out, p, std::mem::take(&mut r.left_out));
+    let skipped = finalize(goal, &mut r.out, p, std::mem::take(&mut r.left_out));
     let share = r.blend();
     for d in r.out.iter_mut() {
         let v = vstr(&d.value);
@@ -1532,14 +1633,18 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
             if rf != v { d.n = cal.get(d.key, rf, &v, share).map(|m| m.evidence([r.w.latency, r.w.throughput, r.w.power, r.w.footprint])); }
         }
     }
-    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen, skipped, used: r.w, search: r.search }
+    let relations = r.out.iter().map(|d| (d.key, r.relation(d.key))).collect();
+    Decided { decisions: r.out, relations, scores: r.scores, notes, constraints, seen, skipped, used: r.w, search: r.search, weighed }
 }
 
 /// The last word on a decision set, before anything is predicted, compared or reported from it: values
 /// as their rows store them, and nothing the machine cannot take or autotune's own audit rejects.
 /// Returns the report's "skipped" list.
-fn finalize(out: &mut Vec<Decision>, p: &Profile, left_out: BTreeMap<&'static str, String>) -> Vec<Value> {
-    let mut skipped: Vec<Value> = left_out.into_iter().filter(|(k, _)| !out.iter().any(|d| d.key == *k)).map(|(k, e)| json!({"key": k, "why": e})).collect();
+fn finalize(goal: Goal, out: &mut Vec<Decision>, p: &Profile, left_out: BTreeMap<&'static str, Left>) -> Vec<Value> {
+    let mut skipped: Vec<Value> = left_out.into_iter().filter(|(k, _)| !out.iter().any(|d| d.key == *k)).map(|(k, e)| match e.code {
+        None => json!({"key": k, "why": e.why}),
+        Some(code) => json!({"key": k, "why": e.why, "code": code, "value": e.value, "workloads": workload::keys(goal, k), "note": workload::of(k).map(|s| s.note)}),
+    }).collect();
     let mut drop = |k: &str, why: String| skipped.push(json!({"key": k, "why": why}));
     out.retain_mut(|d| {
         // The launch block's slice is no row (see `assemble`).
@@ -1725,7 +1830,7 @@ fn joint_pass(r: &mut Rules) {
     let margin = r.p.margins.measured;
     let Some(cal) = r.p.calibration.as_ref() else { return };
     // Later decisions still report observability after this pass takes the model.
-    for key in &r.jkeys { r.seen(key); }
+    for key in &r.jkeys { r.seen(key); r.relation(key); }
     let Some(joint) = r.joint.take() else { return };
     let (mut keys, mut cands, mut fixed) = (Vec::new(), Vec::new(), Vec::new());
     // Per searched knob, whether index 0 is a boot value other than the model's reference.
@@ -1736,7 +1841,7 @@ fn joint_pass(r: &mut Rules) {
         if !r.p.usable(&key) { continue; }
         // The target context's reference (references are kept per measurement context).
         let Some(reference) = cal.model_ref(&key) else { continue };
-        if tune::find(&key).is_none() || calib::excluded(&key) || r.goal_role(&key) || covered(&r.out, &key) {
+        if tune::find(&key).is_none() || calib::excluded(&key) || r.goal_role(&key) || !r.admits(&key) || covered(&r.out, &key) {
             if let Some(v) = r.context_value(&key) { if v != reference { fixed.push((key.clone(), v)); } }
             continue;
         }
@@ -1792,6 +1897,11 @@ fn joint_pass(r: &mut Rules) {
         let zero = [(keys[i].clone(), c[0].0.clone())];
         let sd = joint.eval_diff(&[(keys[i].clone(), c[start[i]].0.clone())], &zero).1.max(0.0).sqrt();
         c[start[i]].1 = learned + margin + (KEEP_Z + model::RISK_Z) * sd;
+    }
+    // A setting the goal touches only on the side has to win by more.
+    for (i, c) in cands.iter_mut().enumerate() {
+        if ruled[i] { continue; }
+        for level in c.iter_mut().skip(1) { level.1 -= margin * (r.factor(&keys[i]) - 1.0); }
     }
     // Stability between runs: a change in effect now (the applied preset's) keeps a head start
     // (INCUMBENT). Not for another scene's preset: the live value belongs to the current scene.
@@ -2007,7 +2117,7 @@ fn thp_rules(r: &mut Rules) {
             }
         }
     }
-    let win = r.pick("thp", &reference, &alts);
+    let win = r.pick("thp", &reference, &mut alts);
     let (always, mthp, ptes, pace) = win.map(|i| combos[i]).unwrap_or(refc);
     // The chosen candidate's own score, measurements included.
     let chosen = win.map_or(&reference, |i| &alts[i]);
@@ -2087,7 +2197,7 @@ fn dirty_rules(r: &mut Rules) {
         let t = format!("{}", c.value.as_f64().unwrap_or(1.0));
         if r.seen("vm.dirty") { p.apply_measured(r.blend(), "vm.dirty", "1", &t, c); }
     }
-    let win = r.pick("vm.dirty_bytes", &reference, &alts);
+    let win = r.pick("vm.dirty_bytes", &reference, &mut alts);
     let (t, c) = match win { Some(i) => (alts[i].value.as_f64().unwrap_or(1.0), &alts[i]), None => (1.0, &reference) };
     let (bg, d) = dirty_pair(rate, ram, t);
     let score = format!("{}{}", c.fx.explain(&r.w, c.dev), c.why);
@@ -2377,13 +2487,149 @@ fn signature_pass(r: &mut Rules) {
         if r.scores.contains_key(key) { continue; }
         // Measured by an older version and no longer part of the plan (frequency caps, dynamic EPP):
         // the rule's value stands, the old rows only serve the model as context.
-        if calib::excluded(key) || r.goal_role(key) { continue; }
+        if calib::excluded(key) || r.goal_role(key) || !r.admits(key) { continue; }
         if covered(&r.out, key) { continue; }
         let before: Vec<Decision> = r.out.iter().filter(|d| d.key == key).cloned().collect();
         if !before.is_empty() && r.jkeys.contains(key) { continue; }
         r.out.retain(|d| d.key != key);
         if !r.calibrated_choice(key) { r.out.extend(before); }
     }
+}
+
+/// Takes out what the goal's workloads do not notice, before the joint search, so that such a setting cannot sway the
+/// choice of the others. A setting they touch only on the side stays when it won by the larger margin; a rule, which has
+/// no score of its own, is held against the researched estimate of its value. Repairs and the goal's roles are not judged.
+fn scope_pass(r: &mut Rules) {
+    let margin = r.p.margins.for_measurement(false) * INDIRECT_FACTOR;
+    // What speaks for a decision on an indirect setting: Some(true) enough, Some(false) too little, None nothing known.
+    let enough = |r: &Rules, d: &Decision| -> Option<bool> {
+        let v = vstr(&d.value);
+        // Back to the boot value: no gain, but a change that has to be made.
+        if r.p.boot_default(d.key) == Some(v.as_str()) { return Some(r.p.live(d.key).is_some_and(|l| l != v)); }
+        if d.source != "structural" { return Some(true); }
+        let e = crate::effects::of(d.key)?;
+        if e.stock == Some(v.as_str()) { return Some(false); }
+        let m = e.moves.iter().find(|m| m.to == v)?;
+        let sure = if e.evidence.is_some_and(|(b, _)| b == crate::effects::Basis::Published) { 1.0 } else { 0.75 };
+        Some(m.utility([r.w.latency, r.w.throughput, r.w.power, r.w.footprint, r.w.stability, r.w.storage]) * sure >= margin)
+    };
+    let mut out = Vec::new();
+    for d in &r.out {
+        if workload::REPAIRS.contains(&d.key) || r.goal_role(d.key) { continue; }
+        let (code, why) = match r.relation(d.key) {
+            Relation::Direct => continue,
+            Relation::Irrelevant => ("irrelevant", WHY_IRRELEVANT),
+            Relation::Uncertain => ("uncertain", WHY_UNCERTAIN),
+            Relation::Indirect => {
+                let group = workload::together(d.key);
+                if r.out.iter().any(|x| group.contains(&x.key) && enough(r, x) == Some(true)) { continue; }
+                match enough(r, d) { None => ("uncertain", WHY_UNCERTAIN), _ => ("indirect_small", WHY_INDIRECT) }
+            }
+        };
+        // The boot value is no proposal that has to be explained away.
+        if r.p.boot_default(d.key) == Some(vstr(&d.value).as_str()) { out.push((d.key, None)); continue; }
+        out.push((d.key, Some(Left { why: why.into(), code: Some(code), value: d.value.clone() })));
+    }
+    r.out.retain(|d| !out.iter().any(|(k, _)| *k == d.key));
+    for (k, left) in out { if let Some(left) = left { r.left_out.entry(k).or_insert(left); } }
+}
+
+/// A value that an earlier Autotune plan set and this one has no use for goes back to its boot value, so that the last
+/// goal's choice does not stay in effect. A value no plan ever held is the user's and is left alone. Without a boot value
+/// the one this goal's rule would have set replaces it.
+fn leftover_pass(r: &mut Rules) {
+    // Another scene's preset is applied whole: the helper takes back what it does not name.
+    if r.p.target_profile.is_some() { return; }
+    for (key, values) in &r.p.past {
+        let Some(t) = tune::find(key) else { continue };
+        if !tune::home(t.key).is_empty() || !r.p.usable(t.key) || r.out.iter().any(|d| d.key == t.key) { continue; }
+        // A wider or narrower row of the plan sets the same thing.
+        if r.out.iter().any(|d| tune::nested(d.key, t.key)) || covered(&r.out, t.key) || moot(r, t.key) { continue; }
+        let Some(live) = r.p.live(t.key).filter(|l| values.contains(l)) else { continue };
+        let back = r.p.boot_default(t.key).map(json_value).or_else(|| r.left_out.get(t.key).map(|l| l.value.clone()).filter(|v| !v.is_null()));
+        if let Some(v) = back.filter(|v| vstr(v) != live) {
+            r.set(t.key, v, "An earlier Autotune plan set this. This goal has no use for that value, so it is taken back.");
+        }
+    }
+}
+
+/// Whether what the plan does to another row leaves this one without any effect.
+fn moot(r: &Rules, key: &str) -> bool {
+    let planned = |k: &str, need: &str| r.out.iter().any(|d| d.key == k && vstr(&d.value) != need);
+    if key.starts_with("nvme.apst_") { return r.eff("pm.nvme_latency_us").as_deref() == Some("0"); }
+    key.starts_with("disk.bfq_") && planned("blk.scheduler", "bfq") || key.starts_with("disk.dl_") && planned("blk.scheduler", "mq-deadline")
+        || key == "cpu.ondemand_powersave_bias" && planned("cpu.governor", "ondemand")
+}
+
+/// The rows no benchmark can see are decided from what is known about them (effects.rs, effects_research.rs): the best
+/// move under this goal's weights, counted less the more seldom its effect shows and where no one measured it. It has to
+/// clear the margin of an estimate and may not cost stability, which nothing here could notice. A row that no longer has
+/// its stock value is the user's or the distribution's and is left alone. Returns every row it looked at, the best
+/// first, with what came of it.
+fn estimate_pass(r: &mut Rules) -> Vec<Value> {
+    let w = [r.w.latency, r.w.throughput, r.w.power, r.w.footprint, r.w.stability, r.w.storage];
+    let margin = r.p.margins.for_measurement(false);
+    // Better protection adds to a gain, it is no reason on its own.
+    let score = |m: &crate::effects::Move| {
+        let bare = m.utility([w[0], w[1], w[2], w[3], 0.0, w[5]]);
+        if bare > 0.0 { m.utility(w) } else { bare }
+    };
+    let mut rows = Vec::new();
+    for research in crate::effects_research::RESEARCH.iter().filter(|x| !crate::effects::MEASURED.contains(&x.key)) {
+        let (Some(t), Some(e)) = (tune::find(research.key), crate::effects::of(research.key)) else { continue };
+        // Only rows this machine has; a scene's preset starts from the boot state.
+        let Some(live) = r.p.researched.get(t.key) else { continue };
+        let boot = r.p.boot_default(t.key);
+        let start = if r.p.target_profile.is_some() { boot.unwrap_or(live) } else { live.as_str() };
+        if !r.p.usable(t.key) || r.out.iter().any(|d| d.key == t.key) { continue; }
+        let Some((u, m)) = e.moves.iter().map(|m| (score(m) * research.weight(), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        let Some(stock) = e.stock.or(boot) else { continue };
+        let safe = |m: &&crate::effects::Move| m.fx[4] >= 0;
+        let best = if safe(&m) { Some((u, m)) } else { e.moves.iter().filter(safe).map(|m| (score(m) * research.weight(), m)).max_by(|a, b| a.0.total_cmp(&b.0)) };
+        // The plan already holds the value: it stays in the plan, or applying the plan would take it back.
+        let kept = |to: &str| start == to && boot != Some(to);
+        let relation = r.relation(t.key);
+        let base = margin;
+        let margin = if relation == Relation::Indirect { base * INDIRECT_FACTOR } else { base };
+        let verdict = if start != stock && !kept(m.to) && !best.is_some_and(|b| kept(b.1.to)) { "yours" }
+            else if u < base { "small" }
+            else if relation == Relation::Irrelevant { "irrelevant" }
+            else if u < margin { "indirect_small" }
+            else if t.risky() || research.by_hand.is_some() { "by_hand" }
+            else if relation == Relation::Uncertain { "uncertain" }
+            else if best.map_or(true, |b| b.0 < margin) { "stability" }
+            else { "chosen" };
+        let (u, m) = if verdict == "chosen" { best.unwrap_or((u, m)) } else { (u, m) };
+        rows.push((u, t, e, m, research, verdict));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut families = BTreeSet::new();
+    rows.into_iter().map(|(u, t, e, m, research, mut verdict)| {
+        if verdict == "chosen" {
+            let shadowed = tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&t.key)
+                && (r.eff(global).or_else(|| r.p.researched.get(*global).cloned()).is_some_and(|v| *when == Some(v.as_str()))
+                || when.is_none() && r.out.iter().any(|d| d.key == *global)));
+            let learned = r.p.learned_risk(t.key);
+            verdict = if shadowed || moot(r, t.key) { "moot" }
+                else if learned.map_or(true, |l| u + l * r.w.stability < margin) { "retired" }
+                else if r.p.wifi_probe(t.key).is_some() || (r.p.host && tune::wireless_pm_blocks(t.key, m.to)) || r.p.refusal(t.key, m.to).is_some() { "refused" }
+                else if !families.insert(crate::effects_research::family(t.key)) { "family" }
+                else { verdict };
+        }
+        if verdict == "chosen" && r.p.estimates {
+            r.scores.insert(t.key.to_owned(), json!([{"value": e.stock.or(r.p.boot_default(t.key)).unwrap_or("(leave)"), "u": 0.0, "margin": margin}, {"value": m.to, "u": round3(u)}]));
+            let how = if research.basis == crate::effects::Basis::Published { "a published measurement" } else { "documentation" };
+            r.set(t.key, json_value(m.to), format!("No benchmark sees this setting, so its effect is an estimate from {how}: {} {}", research.note, research.source));
+        }
+        let left = match verdict { "irrelevant" => Some(WHY_IRRELEVANT), "indirect_small" => Some(WHY_INDIRECT), "uncertain" => Some(WHY_UNCERTAIN), _ => None };
+        if let Some(why) = left.filter(|_| r.p.estimates) {
+            r.left_out.insert(t.key, Left { why: why.into(), code: Some(verdict), value: json_value(m.to) });
+        }
+        // The page knows neither word yet: too small it is, and what cannot be told is the user's to try.
+        let (verdict, by_hand) = match verdict { "indirect_small" => ("small", None), "uncertain" => ("by_hand", Some(WHY_UNCERTAIN)), v => (v, research.by_hand) };
+        json!({"key": t.key, "to": m.to, "dir": m.dir.key(), "u": round3(u), "relation": r.relation(t.key).key(), "workloads": workload::keys(r.g, t.key), "effects": m.effects_json(), "reach": research.reach.key(), "counts": research.weight(),
+               "basis": research.basis.key(), "source": research.source, "by_hand": by_hand, "verdict": verdict})
+    }).collect()
 }
 
 /// Clock cap of the V-Cache die on the desktop: the cache, not the last boost steps, makes it quick.
@@ -2451,11 +2697,12 @@ fn epp_dose(r: &mut Rules, rule: &str) -> Option<(String, String)> {
         c
     };
     let reference = measured(rule, 0.0);
-    let alts: Vec<Cand> = vals.iter()
+    let mut alts: Vec<Cand> = vals.iter()
         .filter(|v| *v != rule && (**v == stored_ref || cal.get(EPP_DIES_KEY, &stored_ref, v, blend).is_some()))
         .filter(|v| !p.measured_unsafe(EPP_DIES_KEY, v) && EPP_DIES.iter().all(|k| p.refusal(k, v).is_none()))
         .map(|v| measured(v, 0.2)).collect();
-    let c = &alts[r.pick(EPP_DIES_KEY, &reference, &alts)?];
+    let i = r.pick(EPP_DIES_KEY, &reference, &mut alts)?;
+    let c = &alts[i];
     Some((vstr(&c.value), format!("{} It beats the rule's {rule}. {}", c.why, c.fx.explain(&r.w, c.dev))))
 }
 
@@ -2584,6 +2831,20 @@ fn cpu_rules(r: &mut Rules) {
             if !r.measured_rule(fb) { r.set(fb, "0", format!("CCD{f} (frequency die) without boost: background work at base clock, less heat and power.")); }
         }
         if p.x3d_driver && !r.measured_rule("cpu.x3d_mode") { r.set("cpu.x3d_mode", "cache", "New threads prefer the boosted V-Cache die."); }
+    }
+    // A cap or a die without boost that another goal or a profile left behind stays until a preset says otherwise:
+    // every goal but power saving names the full clock of the dies it does not hold back itself.
+    if p.amd() && p.multi_ccd() && !r.is(PowerSave) {
+        for c in p.ccds.iter().filter(|c| c.index < 2) {
+            let (boost, cap) = [("cpu.boost_ccd0", "cpu.max_freq_ccd0"), ("cpu.boost_ccd1", "cpu.max_freq_ccd1")][c.index];
+            // The desktop goal decides the boost of both and the cap of the V-Cache die above; `settle_dies` drops the cap of a die without boost.
+            let desktop = r.is(Desktop) && p.x3d();
+            if desktop && Some(c.index) != p.freq_ccd { continue; }
+            if !desktop { r.set(boost, "1", format!("CCD{} runs with boost, also when an earlier preset had turned it off.", c.index)); }
+            if c.max_khz > 0 && !r.out.iter().any(|d| d.key == cap) {
+                r.set(cap, c.max_khz as i64, format!("CCD{} may use its full clock of {} MHz: a lower cap left by another profile is lifted.", c.index, c.max_khz / 1000));
+            }
+        }
     }
     // schedutil only: how soon the clock follows a load change.
     if p.schedutil() {
@@ -2776,7 +3037,7 @@ fn sched_rules(r: &mut Rules) {
             .map(|us| cand(*us, Fx::default(), 0.2, format!("EEVDF slice {us} µs for the game's threads (measured by the game and cache loops)."))).collect();
         let b = r.blend();
         for c in alts.iter_mut() { r.p.apply_measured(b, SLICE_KEY, "0", &vstr(&c.value), c); }
-        if let Some(i) = r.pick(SLICE_KEY, &reference, &alts) {
+        if let Some(i) = r.pick(SLICE_KEY, &reference, &mut alts) {
             let why = format!("{}{}", alts[i].fx.explain(&r.w, alts[i].dev), alts[i].why);
             r.set(SLICE_KEY, alts[i].value.clone(), why);
         }
@@ -3044,7 +3305,8 @@ fn progress_event(run: &Value, sequence: u32, phase: &str) -> Option<Value> {
 /// Without overrides the goal's weights lean towards the machine's recorded history
 /// (`Weights::adapted`); a weight the caller sets is used as given.
 /// `opts`: {"profile": power profile the preset is for (a scene's), "explore": false to skip the
-/// alternatives and sensitivity, "margins": {"estimate": N, "measured": N}}.
+/// alternatives and sensitivity, "margins": {"estimate": N, "measured": N}, "estimates": false to leave out what only a
+/// researched estimate speaks for}.
 pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let total_started = std::time::Instant::now();
     let margins = match DecisionMargins::parse(&opts["margins"]) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
@@ -3057,9 +3319,11 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let mut p = Profile::gather();
     p.margins = margins;
     p.load_field_risk();
+    p.estimates = opts["estimates"] != false;
     p.target_profile = opts["profile"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(str::to_owned);
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     let seen_path = crate::overview::state_dir().join("autotune-seen.json");
+    p.past = past_values(&crate::overview::state_dir().join("autotune-history.jsonl"));
     let (w, notes) = effective_weights(goal, &p.evidence);
     let w = w.with_overrides(weights);
     if p.target_profile.is_none() {
@@ -3255,6 +3519,16 @@ const HISTORY_PER_GOAL: usize = 20;
 fn history_last(path: &std::path::Path, goal: Goal) -> Option<Value> {
     std::fs::read_to_string(path).ok()?.lines().rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["goal"] == goal.key() && v["invalid"].is_null())
+}
+
+/// Every value the stored plans hold, key by key. Runs that decided in a changing context count too: they were shown and may
+/// have been applied.
+fn past_values(path: &std::path::Path) -> BTreeMap<String, BTreeSet<String>> {
+    let mut past: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for v in std::fs::read_to_string(path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        for (k, x) in v["values"].as_object().into_iter().flatten() { past.entry(k.clone()).or_default().insert(vstr(x)); }
+    }
+    past
 }
 
 fn seen_history(saved: &Value, context: &Value, weights: &Value) -> BTreeMap<String, bool> {
@@ -3468,6 +3742,8 @@ fn share(p: &Profile) -> Profile {
 
 struct Decided {
     decisions: Vec<Decision>,
+    /// What the goal has to do with each decided setting (`Rules::relation`).
+    relations: BTreeMap<&'static str, Relation>,
     scores: Map<String, Value>,
     notes: Vec<String>,
     constraints: Vec<String>,
@@ -3479,6 +3755,8 @@ struct Decided {
     used: Weights,
     /// How the joint search got to its choices (`joint_pass`); null without a joint model.
     search: Value,
+    /// The researched estimates of this machine's rows and what came of each (`estimate_pass`).
+    weighed: Vec<Value>,
 }
 
 struct Explored {
@@ -3624,19 +3902,24 @@ pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal,
 pub fn autotune_weighted(goal: Goal, p: &Profile, w: Weights) -> Value { assemble(goal, p, w, decide_full(goal, p, w)) }
 
 /// The reply for a decision set: availability filter, audit, rationale.
-fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen, skipped, used, search }: Decided) -> Value {
+fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, relations, scores, notes, constraints, seen, skipped, used, search, weighed }: Decided) -> Value {
     let mut values = Map::new();
     let mut why = Map::new();
     let mut structured = Vec::new();
     let slice = decisions.iter().find(|d| d.key == SLICE_KEY).map(|d| (d.value.as_u64(), d.why.clone()));
     for d in decisions.into_iter().filter(|d| d.key != SLICE_KEY) {
         let v = vstr(&d.value);
-        let live = p.cur(d.key).map(str::to_owned).or_else(|| if p.host { tune::find(d.key).and_then(tune::current) } else { None });
+        let live = p.live(d.key);
         structured.push(json!({"key": d.key, "value": d.value, "source": d.source, "seen": d.seen,
+                               // "restore": no workload of this goal needs it; it undoes what something else left behind.
+                               "workloads": workload::keys(goal, d.key), "relation": match relations.get(d.key) {
+                                   Some(r @ (Relation::Direct | Relation::Indirect)) => r.key(), _ => "restore" },
                                "seen_unknown": seen.get(d.key).is_some_and(|verdict| verdict.is_none()),
                                // null: not known what the machine booted with / has now.
                                "differs_from_boot": p.boot_default(d.key).map(|b| b != v), "differs_from_live": live.map(|l| l != v),
-                               "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk)}));
+                               "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk),
+                               // What an estimate rests on; null for the other sources.
+                               "estimate": weighed.iter().find(|e| d.source == "researched" && e["key"] == d.key)}));
         values.insert(d.key.to_owned(), d.value);
         why.insert(d.key.to_owned(), Value::String(d.why));
     }
@@ -3649,16 +3932,10 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
         run_why = Some(format!("{} {sw}", run_why.unwrap_or_default()));
     }
     if let Some(rw) = run_why { why.insert("run".into(), Value::String(rw)); }
-    let by_hand = if p.host {
-        let mut v = hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
-                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v));
-        // A probed row is decided above, not proposed on an estimate.
-        v.retain(|a| a["key"].as_str().and_then(|k| p.wifi_probe(k)).is_none());
-        v
-    } else { Vec::new() };
+    let by_hand = hand_advice(&used, &weighed, &skipped, &values);
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
     json!({
-        "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
+        "ok": true, "goal": goal.key(), "goal_label": goal.label(), "workloads": workload::goal_json(goal), "name": goal.preset_name(),
         "profile": p.to_json(), "profile_summary": p.summary(), "evidence_summary": p.evidence.summary(),
         "weights": w.to_json(), "weights_used": used.to_json(), "margins": p.margins.to_json(), "scores": scores, "notes": notes, "constraints": constraints, "live_issues": live_issues,
         "preset": {"values": values, "run": run, "summary": summary,
@@ -3668,38 +3945,33 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
                                 // decision starts from (it adds its own credit).
                                 "weights": used.to_json(), "weights_adapted": w.to_json(), "margins": p.margins.to_json(), "storage_write": p.io.to_json()}},
         "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
-        "advice": by_hand,
+        "advice": by_hand, "estimates": {"used": p.estimates, "rows": weighed},
     })
 }
 
 /// At most this many rows are proposed for trying by hand.
 const HAND_ADVICE_MAX: usize = 12;
-/// What a proposal has to promise under the weights: one small step on a weight of 1.
+/// What an effect that shows too seldom for the plan has to be worth when it does: one small step on a weight of 1.
 const HAND_ADVICE_MIN: f64 = 0.03;
 
-/// A row's live value and the one the machine booted with, where known.
-type LiveAndBoot = (Option<String>, Option<String>);
-
-/// The hand-set rows (effects.rs) whose estimated effects fit `w`: the best move of each, best first. `state` gives a
-/// row's live value and what the machine booted with. A row the user already changed is left alone, and nothing here
-/// ever enters the preset. The rows of the System tools pages are not autotune's to propose.
-fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn(&tune::Tunable, &str) -> bool) -> Vec<Value> {
+/// The weighed estimates (`estimate_pass`) the plan does not hold and that may still be worth a try, the best first:
+/// what is the user's to decide, what costs stability, and what helps only in some set-ups. After them the rules left out
+/// because their gain for this goal cannot be told (`skipped`). `values`: the plan.
+fn hand_advice(w: &Weights, weighed: &[Value], skipped: &[Value], values: &Map<String, Value>) -> Vec<Value> {
     let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
-    let covered = |key: &str| tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&key)
-        && when.is_some_and(|value| state(global).0.as_deref() == Some(value)));
-    let mut found: Vec<(f64, &'static crate::effects::Effect, &'static crate::effects::Move)> = Vec::new();
-    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && crate::effects::hand_only(e.key) && tune::home(e.key).is_empty()) {
-        let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
-        if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
-        let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
-        let (Some(live), boot) = state(e.key) else { continue };
-        let untouched = match e.stock { Some(stock) => live == stock, None => boot.as_ref() == Some(&live) };
-        if !untouched || live == best.1.to || covered(e.key) || !usable(t, best.1.to) { continue; }
-        found.push((best.0, e, best.1));
-    }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    found.truncate(HAND_ADVICE_MAX);
-    found.iter().map(|(u, e, m)| json!({"key": e.key, "to": m.to, "dir": m.dir.key(), "u": round3(*u), "effects": m.effects_json()})).collect()
+    weighed.iter().filter(|a| {
+        let Some((t, e)) = a["key"].as_str().and_then(|k| Some((tune::find(k)?, crate::effects::of(k)?))) else { return false };
+        !t.risky() && a["relation"] != "irrelevant" && !values.contains_key(t.key) && match a["verdict"].as_str() {
+            Some("by_hand" | "stability" | "chosen") => true,
+            Some("small") => e.advise && e.moves.iter().any(|m| a["to"] == m.to && m.utility(weights) >= HAND_ADVICE_MIN - 1e-9),
+            _ => false,
+        }
+    }).cloned().chain(skipped.iter().filter(|s| s["code"] == "uncertain" && !weighed.iter().any(|a| a["key"] == s["key"])
+        && s["key"].as_str().and_then(tune::find).is_some_and(|t| !t.risky())).map(|s| {
+        // A rule whose gain for this goal nothing known can put a size to.
+        json!({"key": s["key"], "to": vstr(&s["value"]), "dir": "to", "u": 0.0, "effects": {}, "relation": "uncertain", "workloads": s["workloads"],
+               "by_hand": s["why"], "verdict": "by_hand"})
+    })).take(HAND_ADVICE_MAX).collect()
 }
 
 /// tune::validate for Int/Bool rows; Choice rows are checked against the live
@@ -3729,45 +4001,109 @@ mod tests {
 
     use super::*;
 
-    /// Every row present, at the kernel's default (or, where that depends on the machine, at its boot value).
-    fn untouched(key: &str) -> LiveAndBoot {
-        let v = crate::effects::of(key).and_then(|e| e.stock).unwrap_or("as booted").to_owned();
-        (Some(v.clone()), Some(v))
-    }
-
     #[test]
-    fn hand_advice_follows_the_weights() {
-        let list = |g: Goal| hand_advice(&Weights::for_goal(g), &untouched, &|_, _| true);
-        let first = |g: Goal| format!("{}={}", list(g)[0]["key"].as_str().unwrap(), list(g)[0]["to"].as_str().unwrap());
-        assert_eq!(first(Goal::Gaming), "net.tcp_rto_max_ms=10000");
-        assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
-        assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
-        assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
-        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 8, 8, 3], "measured rows are not proposed by hand");
-        for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
-        for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
-    }
-
-    #[test]
-    fn hand_advice_leaves_the_users_choices_and_covered_rows_alone() {
-        let keys = |state: &dyn Fn(&str) -> LiveAndBoot| hand_advice(&Weights::for_goal(Goal::Gaming), state, &|_, _| true)
-            .iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        assert!(keys(&untouched).contains(&"net.tcp_rto_max_ms".to_owned()));
-        let changed = |k: &str| if k == "net.tcp_rto_max_ms" { (Some("30000".into()), Some("30000".into())) } else { untouched(k) };
-        assert!(!keys(&changed).contains(&"net.tcp_rto_max_ms".to_owned()));
-        let absent = |k: &str| if k == "net.tcp_rto_max_ms" { (None, None) } else { untouched(k) };
-        assert!(!keys(&absent).contains(&"net.tcp_rto_max_ms".to_owned()));
-        assert!(hand_advice(&Weights::for_goal(Goal::Gaming), &untouched, &|_, _| false).is_empty());
-    }
-
-    #[test]
-    fn autotune_never_sets_a_hand_set_row() {
-        for goal in Goal::ALL {
-            let out = autotune_with(goal, &legion());
-            assert!(out["advice"].as_array().unwrap().is_empty(), "another machine's rows are unknown here");
-            for k in out["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
-            for d in out["decisions"].as_array().unwrap() { assert!(!crate::effects::hand_only(d["key"].as_str().unwrap())); }
+    fn hand_advice_is_what_the_plan_leaves_to_the_user() {
+        let list = |g: Goal, p: &Profile| autotune_with(g, p);
+        let keys = |v: &Value| v["advice"].as_array().unwrap().iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        for g in Goal::ALL {
+            let out = list(g, &researched_legion());
+            assert!(keys(&out).len() <= HAND_ADVICE_MAX);
+            for k in keys(&out) {
+                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().risky() && tune::home(&k).is_empty(), "{g:?}: {k}");
+            }
         }
+        assert_eq!(keys(&list(Goal::Desktop, &researched_legion()))[0], "bat.cache_ms");
+        // Without estimates in the plan, what it would have chosen is proposed instead.
+        let mut p = researched_legion();
+        p.estimates = false;
+        let with = chosen(&list(Goal::PowerSave, &researched_legion()));
+        let without = keys(&list(Goal::PowerSave, &p));
+        assert!(!with.is_empty() && with.iter().all(|c| without.contains(&c.0)), "{with:?} {without:?}");
+        // The user's own value is not argued with.
+        let mut p = researched_legion();
+        p.researched.insert("bat.cache_ms".into(), "3000".into());
+        assert!(!keys(&list(Goal::Desktop, &p)).contains(&"bat.cache_ms".to_owned()));
+    }
+
+    /// `legion` with every researched row present at its stock value.
+    pub(super) fn researched_legion() -> Profile {
+        let mut p = legion();
+        p.researched = crate::effects_research::RESEARCH.iter().filter(|r| !crate::effects::MEASURED.contains(&r.key))
+            .filter_map(|r| Some((r.key.to_owned(), crate::effects::of(r.key)?.stock?.to_owned()))).collect();
+        p
+    }
+    fn chosen(out: &Value) -> Vec<(String, String)> {
+        out["decisions"].as_array().unwrap().iter().filter(|d| d["source"] == "researched")
+            .map(|d| (d["key"].as_str().unwrap().to_owned(), vstr(&d["value"]))).collect()
+    }
+
+    #[test]
+    fn a_row_no_benchmark_sees_is_only_set_on_a_researched_estimate() {
+        for goal in Goal::ALL {
+            let bare = autotune_with(goal, &legion());
+            assert!(bare["advice"].as_array().unwrap().iter().all(|a| a["relation"] == "uncertain"), "another machine's rows are unknown here");
+            for k in bare["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
+            let out = autotune_with(goal, &researched_legion());
+            let picks = chosen(&out);
+            // The best estimate for a desktop is about the drives, which it touches only on the side.
+            assert!(!picks.is_empty() || goal == Goal::Desktop, "{goal:?}: nothing chosen");
+            for d in out["decisions"].as_array().unwrap() {
+                let key = d["key"].as_str().unwrap();
+                assert_eq!(d["source"] == "researched", crate::effects::hand_only(key), "{goal:?}: {key}");
+                if d["source"] != "researched" { assert!(d["estimate"].is_null()); continue; }
+                let e = &d["estimate"];
+                assert!(e["u"].as_f64().unwrap() >= MARGIN - 1e-3 && e["effects"]["stability"].as_i64().unwrap_or(0) >= 0, "{e}");
+                assert!(e["source"].as_str().unwrap().starts_with("https://") && e["by_hand"].is_null(), "{e}");
+                assert!(!tune::find(key).unwrap().risky(), "{key}");
+                assert!(out["rationale"][key].as_str().unwrap().contains(e["source"].as_str().unwrap()));
+            }
+            // The rest of the plan does not change.
+            let (mut a, mut b) = (bare["preset"]["values"].clone(), out["preset"]["values"].clone());
+            for (k, _) in &picks { b.as_object_mut().unwrap().remove(k); }
+            assert_eq!(a.as_object_mut().unwrap(), b.as_object_mut().unwrap(), "{goal:?}");
+        }
+    }
+
+    #[test]
+    fn an_estimate_leaves_the_users_values_and_moot_rows_alone() {
+        let verdict = |goal: Goal, p: &Profile, k: &str| {
+            let out = autotune_with(goal, p);
+            let row = out["estimates"]["rows"].as_array().unwrap().iter().find(|e| e["key"] == k).cloned().unwrap_or(Value::Null);
+            (row["verdict"].as_str().unwrap_or("").to_owned(), chosen(&out).into_iter().find(|c| c.0 == k).map(|c| c.1))
+        };
+        let key = "nvme.apst_primary_ms";
+        let mut p = researched_legion();
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("chosen".into(), Some("50".into())));
+        // The plan's own value stays in the plan; another one is the user's.
+        p.researched.insert(key.into(), "50".into());
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("chosen".into(), Some("50".into())));
+        p.researched.insert(key.into(), "300".into());
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("yours".into(), None));
+        // One row of a family is enough.
+        let p = researched_legion();
+        assert_eq!(chosen(&autotune_with(Goal::PowerSave, &p)).iter().filter(|c| c.0.starts_with("nvme.apst_")).count(), 1);
+        // Without automatic sleep its timers do nothing.
+        let mut off = researched_legion();
+        off.defaults = Some(defaults::Defaults { values: [("pm.nvme_latency_us".to_owned(), "0".to_owned())].into(), ..Default::default() });
+        off.current.insert("pm.nvme_latency_us".into(), "0".into());
+        if autotune_with(Goal::PowerSave, &off)["preset"]["values"].get("pm.nvme_latency_us").map_or(true, |v| *v == 0) {
+            assert_eq!(verdict(Goal::PowerSave, &off, key).1, None);
+        }
+        // Two rollbacks retire a row, a rule of the user's keeps it, and the switch leaves all of them out.
+        let mut p = researched_legion();
+        p.outcomes.insert(key.into(), defaults::Outcome { rollbacks: 2, applies: 2, ..Default::default() });
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("retired".into(), None));
+        let mut p = researched_legion();
+        p.estimates = false;
+        let out = autotune_with(Goal::PowerSave, &p);
+        assert!(chosen(&out).is_empty() && out["estimates"]["used"] == false);
+        assert_eq!(verdict(Goal::Desktop, &researched_legion(), "bat.cache_ms").1, None, "autotune reads the battery through it");
+    }
+
+    #[test]
+    fn a_smaller_margin_lets_more_estimates_in() {
+        let count = |m: f64| { let mut p = researched_legion(); p.margins = DecisionMargins { estimate: m, measured: JOINT_MARGIN }; chosen(&autotune_with(Goal::Gaming, &p)).len() };
+        assert!(count(0.004) > count(MARGIN) && count(MARGIN) > count(0.1), "{} {} {}", count(0.004), count(MARGIN), count(0.1));
     }
 
     #[test]
@@ -3814,7 +4150,7 @@ mod tests {
             io: iorate::IoRate { bps: 1500 * MIB, source: iorate::Source::Probe, device: "nvme0n1".into(), class: iorate::DevClass::Nvme },
             cmdline: "root=/dev/nvme0n1p2 nowatchdog pcie_aspm=force usbcore.autosuspend=-1 processor.max_cstate=9".into(),
             defaults: None, outcomes: BTreeMap::new(), calibration: None, field_risk: BTreeMap::new(), seen_prev: BTreeMap::new(), target_profile: None, live_profile: None,
-            unusable: BTreeMap::new(), refused: RefCell::default(), host: false,
+            unusable: BTreeMap::new(), refused: RefCell::default(), host: false, estimates: true, researched: BTreeMap::new(), past: BTreeMap::new(),
             current: BTreeMap::from([
                 ("vm.min_free_kbytes".into(), "67584".into()), ("cpu.ccd_park".into(), "none".into()),
                 ("thp.enabled".into(), "always".into()), ("thp.khp_max_ptes_none".into(), "409".into()),
@@ -4073,10 +4409,10 @@ mod tests {
             p
         };
         let p = deep_boot("root=/dev/nvme0n1p2");
-        for g in [Goal::Gaming, Goal::Desktop, Goal::Throughput] {
-            let (d, sc, _) = decide_weighted(g, &p, Weights::for_goal(g));
-            assert_eq!(get(&d, "pm.mem_sleep"), Some(&json!("s2idle")), "{g:?}: {:?}", sc.get("pm.mem_sleep"));
-        }
+        let (d, sc, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert_eq!(get(&d, "pm.mem_sleep"), Some(&json!("s2idle")), "{:?}", sc.get("pm.mem_sleep"));
+        // Neither a game nor a build notices how the computer sleeps, however well the change scores.
+        for g in [Goal::Gaming, Goal::Throughput] { assert!(get(&decide(g, &p), "pm.mem_sleep").is_none(), "{g:?}"); }
         // Power saving keeps a deep boot default (lowest drain is its goal)...
         assert!(get(&decide(Goal::PowerSave, &p), "pm.mem_sleep").map_or(true, |v| v == "deep"));
         // ...unless pcie_aspm=force makes the S3 resume path riskier still.
@@ -4162,9 +4498,9 @@ mod tests {
     }
 
 
-    fn meas(lat: f64, thr: f64, mem: Option<f64>) -> calib::Measured { calib::Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem, n: 1.0, ns: [1.0; 4] } }
+    pub(super) fn meas(lat: f64, thr: f64, mem: Option<f64>) -> calib::Measured { calib::Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem, n: 1.0, ns: [1.0; 4] } }
     /// n runs of the same result, idle or load.
-    fn sig(c: &mut calib::Calibration, key: &str, r: &str, v: &str, load: bool, m: calib::Measured, runs: usize) {
+    pub(super) fn sig(c: &mut calib::Calibration, key: &str, r: &str, v: &str, load: bool, m: calib::Measured, runs: usize) {
         for _ in 0..runs { c.add(key, r, v, if load { calib::Phase::Load } else { calib::Phase::Idle }, Some(m), ( false, 0, "")); }
     }
 
@@ -4423,7 +4759,7 @@ mod tests {
             let mut p = legion();
             let mut cal = calib::Calibration::default();
             // One record of age `n` half-lives carries 2^-n runs.
-            cal.now = (n * 90.0 * 86_400.0) as u64;
+            cal.now = (n * calib::HALF_LIFE_DAYS * 86_400.0) as u64;
             sig(&mut cal, "thp", "madvise", "always", false, meas(0.0, -0.30, Some(0.0)), 1);
             p.calibration = Some(cal);
             let mut f = rule;
@@ -4464,10 +4800,10 @@ mod tests {
         p.margins = DecisionMargins::parse(&json!({"estimate":0.01,"measured":0.10})).unwrap();
         let w = Weights::for_goal(Goal::Desktop);
         let mut r = Rules { p: &p, g: Goal::Desktop, w, out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
-            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
-        let alts = [cand("full", fx(0.05 / w.latency, 0.0, 0.0, 0.0, 0.0), 0.0, "")];
-        assert_eq!(r.pick("sched.preempt", &leave(), &alts), None);
-        assert_eq!(r.pick("unmeasured", &leave(), &alts), Some(0));
+            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), relations: RefCell::default(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+        let mut alts = [cand("full", fx(0.05 / w.latency, 0.0, 0.0, 0.0, 0.0), 0.0, "")];
+        assert_eq!(r.pick("sched.preempt", &leave(), &mut alts), None);
+        assert_eq!(r.pick("unmeasured", &leave(), &mut alts), Some(0));
         assert_eq!(r.scores["sched.preempt"][0]["margin"], json!(0.10));
         assert_eq!(r.scores["unmeasured"][0]["margin"], json!(0.01));
     }
@@ -4479,7 +4815,7 @@ mod tests {
         let p = gaining_signature(&[("sched.preempt", "voluntary", "full"), ("vm.page_lock_unfairness", "5", "3")], 0.15);
         let w = Weights::for_goal(Goal::Desktop);
         let mut r = Rules { p: &p, g: Goal::Desktop, w, out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
-                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), relations: RefCell::default(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
         assert!(r.measured_rule("sched.preempt") && r.calibrated_choice("vm.page_lock_unfairness"));
         for key in ["sched.preempt", "vm.page_lock_unfairness"] {
             assert_eq!(r.measured_only.get(key).cloned(), r.out.iter().find(|d| d.key == key).map(|d| vstr(&d.value)), "{key}");
@@ -4671,7 +5007,7 @@ mod tests {
         sig(&mut cal, "vm.dirty", "1", "0.5", false, meas(0.40, 0.0, None), 5);
         p.current.insert("blk.read_ahead_kb".into(), "128".into());
         p.calibration = Some(cal);
-        const KNOWN: [&str; 8] = ["structural", "estimate", "measured", "joint", "pinned", "evidence", "audit", "retired"];
+        const KNOWN: [&str; 9] = ["structural", "estimate", "measured", "joint", "pinned", "evidence", "audit", "retired", "researched"];
         for g in Goal::ALL {
             let w = Weights::for_goal(g);
             let out = assemble(g, &p, w, decide_full(g, &p, w));
@@ -4905,14 +5241,14 @@ mod tests {
         // effect" sent every calibrated knob back to its boot default.
         let p = ruled_signature(0.0, 0.0);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{notes:?}");
+        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("rule-based choice(s) kept")), "{notes:?}");
         let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")), "desktop keeps the rule's EPP boost when nothing speaks against it");
         // Measured clearly worse than the reference on this machine: the rule's choice goes.
         let p = ruled_signature(-0.15, -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{d:?}");
+        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{d:?}");
         // EPP boost is a rule like any other: every goal follows credible harm.
         for g in [Goal::Gaming, Goal::Throughput, Goal::Desktop] {
             let (d, _, _) = decide_weighted(g, &p, Weights::for_goal(g));
@@ -4933,7 +5269,7 @@ mod tests {
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "the signature itself is read");
         let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!("0")));
     }
 
     /// A device signature: per value of the NVMe sleep limit its effect on the first read and on the machine's power.
@@ -5048,7 +5384,7 @@ mod tests {
         assert!(boost(&harm, Goal::Desktop).is_none_or(|v| vstr(&v) == "1"), "measured loss");
         for (from, to) in [("1", "0"), ("0", "1")] {
             let p = gaining_signature(&[("cpu.boost_ccd1", from, to)], 0.15);
-            assert_eq!(boost(&p, Goal::Gaming), None);
+            assert_eq!(boost(&p, Goal::Gaming), Some(json!("1")));
             assert_eq!(boost(&p, Goal::PowerSave), None);
         }
     }
@@ -5062,7 +5398,8 @@ mod tests {
         assert_eq!(of(&gaining_signature(&[(cap, "5450000", "4400000")], 0.15), Goal::Desktop, cap).as_deref(), Some("4400000"));
         assert!(of(&harm, Goal::Desktop, cap).is_none_or(|v| v == "5450000"), "measured loss");
         let gain = gaining_signature(&[(cap, "5450000", "4400000"), ("irq.affinity", "ccd1", "all"), ("wq.cpumask", "ccd1", "all")], 0.15);
-        for g in [Goal::Gaming, Goal::Throughput, Goal::PowerSave] { assert_eq!(of(&gain, g, cap), None, "{g:?}"); }
+        for g in [Goal::Gaming, Goal::Throughput] { assert_eq!(of(&gain, g, cap).as_deref(), Some("5200000"), "{g:?}"); }
+        assert_eq!(of(&gain, Goal::PowerSave, cap), None);
         for k in ["irq.affinity", "wq.cpumask"] { assert_eq!(of(&gain, Goal::Gaming, k).as_deref(), Some("ccd1"), "{k}"); }
     }
 
@@ -5133,7 +5470,7 @@ mod tests {
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured
     /// `gain` better on latency and throughput.
-    fn gaining_signature(knobs: &[(&str, &str, &str)], gain: f64) -> Profile { gaining_signature_of(11, knobs, gain) }
+    pub(super) fn gaining_signature(knobs: &[(&str, &str, &str)], gain: f64) -> Profile { gaining_signature_of(11, knobs, gain) }
     /// `gaining_signature` with another draw of the design and the noise.
     fn gaining_signature_of(seed: u64, knobs: &[(&str, &str, &str)], gain: f64) -> Profile {
         let kv: Vec<(&str, &str)> = knobs.iter().map(|(k, r, _)| (*k, *r)).collect();
@@ -5246,7 +5583,7 @@ mod tests {
     fn the_chosen_dirty_window_is_context_of_the_joint_pass() {
         let p = legion();
         let mut r = Rules { p: &p, g: Goal::Gaming, w: Weights::for_goal(Goal::Gaming), out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
-                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), relations: RefCell::default(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
         assert_eq!(r.context_value("vm.dirty"), None);
         dirty_rules(&mut r);
         let w = r.context_value("vm.dirty").expect("window recorded");
@@ -5301,7 +5638,7 @@ mod tests {
         let p = gaining_signature(&[("cpu.max_freq_ccd1", "5450000", "3800000"), ("cpu.dynamic_epp", "disabled", "enabled"), ("vm.page_lock_unfairness", "5", "3")], 0.2);
         let (d, _, notes) = decide_weighted(Goal::Throughput, &p, Weights::for_goal(Goal::Throughput));
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "{notes:?}");
-        assert_eq!(get(&d, "cpu.max_freq_ccd1"), None, "no rule caps the frequency die for throughput, and no measurement may");
+        assert_eq!(int(&d, "cpu.max_freq_ccd1"), 5_450_000, "no rule caps the frequency die for throughput, and no measurement may");
         assert_eq!(get(&d, "cpu.dynamic_epp"), Some(&json!("disabled")), "the goal sets EPP itself");
         // The gaming rule's cap stays the rule's (70 % of the die's maximum), whatever the old rows say.
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
@@ -5365,7 +5702,7 @@ mod tests {
         let mut cal = calib::Calibration::default();
         sig(&mut cal, "kernel.nmi_watchdog", "1", "0", false, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.12), mem: None, n: 1.0, ns: [1.0; 4] }, 5);
         p.calibration = Some(cal);
-        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!(0)));
+        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!("0")));
         assert_eq!(get(&decide(Goal::Gaming, &p), "kernel.nmi_watchdog"), None);
         // A clock the kernel no longer offers is not picked; a watchdog boot parameter is the user's.
         p.clocksources = vec!["hpet".into()];
@@ -5862,5 +6199,169 @@ mod forecast_tests {
         assert!(!unknown.contains(&"vm.swappiness"), "{unknown:?}");
         // Grouped model rows come with the settings they stand for.
         for (model, rows) in out["groups"].as_object().into_iter().flatten() { assert_eq!(rows, &json!(group_rows(model))); }
+    }
+}
+#[cfg(test)]
+mod workload_tests {
+    use super::tests::{gaining_signature, legion, meas, researched_legion, sig, with_defaults};
+    use super::*;
+
+    fn plan(g: Goal, p: &Profile) -> Value { autotune_with(g, p) }
+    fn value(out: &Value, k: &str) -> Option<String> { out["preset"]["values"].get(k).map(vstr) }
+    fn row<'a>(out: &'a Value, list: &str, k: &str) -> Option<&'a Value> { out[list].as_array().unwrap().iter().find(|d| d["key"] == k) }
+    fn code(out: &Value, k: &str) -> Option<String> { row(out, "skipped", k).and_then(|s| s["code"].as_str()).map(str::to_owned) }
+
+    #[test]
+    fn a_plan_holds_only_what_its_goal_is_for() {
+        for g in Goal::ALL {
+            for p in [legion(), researched_legion()] {
+                let out = plan(g, &p);
+                assert_eq!(out["workloads"], workload::goal_json(g));
+                for d in out["decisions"].as_array().unwrap() {
+                    let key = d["key"].as_str().unwrap();
+                    let table = workload::relation(g, key);
+                    assert!(matches!(table, Relation::Direct | Relation::Indirect), "{g:?}: {key} is {table:?}");
+                    assert_eq!(d["relation"], table.key(), "{g:?}: {key}");
+                    assert!(!d["workloads"].as_array().unwrap().is_empty(), "{g:?}: {key}");
+                }
+                for s in out["skipped"].as_array().unwrap() {
+                    let key = s["key"].as_str().unwrap();
+                    // Never for its workloads when it is what the goal is about.
+                    assert!(s["code"].is_string() && workload::relation(g, key) != Relation::Direct, "{g:?}: {s}");
+                    assert!(value(&out, key).is_none() && s["why"].as_str().is_some_and(|w| w.ends_with('.')), "{g:?}: {s}");
+                }
+            }
+        }
+        let out = Goal::ALL.map(|g| plan(g, &legion()));
+        let [save, game, bulk, desk] = &out;
+        assert_eq!((value(game, "vm.max_map_count").as_deref(), value(desk, "vm.max_map_count")), (Some("1048576"), None));
+        assert_eq!((value(game, "kernel.split_lock_mitigate").as_deref(), code(bulk, "kernel.split_lock_mitigate").as_deref()), (Some("0"), Some("irrelevant")));
+        assert_eq!((value(desk, "net.tcp_congestion").as_deref(), code(bulk, "net.tcp_congestion").as_deref()), (Some("bbr"), Some("indirect_small")));
+        assert_eq!((value(save, "net.wifi_power_save").as_deref(), value(game, "net.wifi_power_save").as_deref()), (Some("1"), Some("0")));
+        assert_eq!((value(bulk, "blk.read_ahead_kb").as_deref(), value(bulk, "sched.migration_cost_ns").as_deref()), (Some("512"), Some("5000000")));
+    }
+
+    #[test]
+    fn a_high_score_does_not_buy_an_irrelevant_setting_in() {
+        let mut p = researched_legion();
+        p.margins = DecisionMargins { estimate: MIN_MARGIN, measured: MIN_MARGIN };
+        for g in Goal::ALL {
+            let out = plan(g, &p);
+            for d in out["decisions"].as_array().unwrap() {
+                assert!(matches!(workload::relation(g, d["key"].as_str().unwrap()), Relation::Direct | Relation::Indirect), "{g:?}: {d}");
+            }
+            for a in out["advice"].as_array().unwrap() { assert_ne!(a["relation"], "irrelevant", "{g:?}: {a}"); }
+        }
+        // Suspend scores far above the margin for a game, which never sees it.
+        let out = plan(Goal::Gaming, &p);
+        let u = out["scores"]["pm.mem_sleep"].as_array().unwrap().iter().filter_map(|c| c["u"].as_f64()).fold(f64::MIN, f64::max);
+        assert!(u > 2.0 * MARGIN, "{u}");
+        assert_eq!(code(&out, "pm.mem_sleep").as_deref(), Some("irrelevant"));
+        // What cannot be told is left to the user, with the reason.
+        let vm = row(&out, "advice", "kvm.halt_poll_ns").or_else(|| row(&out, "skipped", "kvm.halt_poll_ns")).expect("named");
+        assert!(vm["why"] == WHY_UNCERTAIN || vm["by_hand"] == WHY_UNCERTAIN, "{vm}");
+    }
+
+    #[test]
+    fn an_indirect_setting_has_to_win_by_more() {
+        let p = legion();
+        let out = plan(Goal::Gaming, &p);
+        assert_eq!(out["scores"]["vm.vfs_cache_pressure"][0]["margin"], json!(MARGIN * INDIRECT_FACTOR));
+        assert!(value(&out, "vm.vfs_cache_pressure").is_none());
+        let left = row(&out, "skipped", "vm.vfs_cache_pressure").unwrap();
+        assert_eq!((left["code"].as_str(), left["value"].as_i64()), (Some("indirect_small"), Some(50)));
+        let mut q = p.clone();
+        q.margins = DecisionMargins { estimate: MARGIN / INDIRECT_FACTOR, measured: JOINT_MARGIN };
+        assert_eq!(value(&plan(Goal::Gaming, &q), "vm.vfs_cache_pressure").as_deref(), Some("50"));
+    }
+
+    /// The table is a judgement; a reliable gain on this machine is not.
+    #[test]
+    fn a_reliable_measurement_overrules_the_table() {
+        let key = "kernel.rcu_normal";
+        assert_eq!(workload::relation(Goal::Throughput, key), Relation::Irrelevant);
+        let run = |gain: f64| plan(Goal::Throughput, &gaining_signature(&[(key, "0", "1"), ("vm.page_lock_unfairness", "5", "3")], gain));
+        let out = run(0.1);
+        assert_eq!(value(&out, key).as_deref(), Some("1"), "{}", out["notes"]);
+        assert_eq!(row(&out, "decisions", key).unwrap()["relation"], "indirect");
+        // Noise is no reason, and the search never sees the setting then.
+        let out = run(0.0);
+        assert!(value(&out, key).is_none());
+        assert_eq!(out["joint_search"]["searched"], 1, "{}", out["joint_search"]);
+        // Records of one setting at a time: one run is not enough.
+        let single = |runs: usize| {
+            let mut p = with_defaults(legion(), &[(key, "0")]);
+            let mut cal = calib::Calibration::default();
+            sig(&mut cal, key, "0", "1", false, meas(0.0, 0.2, None), runs);
+            p.calibration = Some(cal);
+            value(&plan(Goal::Throughput, &p), key)
+        };
+        assert_eq!((single(1), single(6).as_deref()), (None, Some("1")));
+    }
+
+    #[test]
+    fn repairs_are_kept_for_every_goal() {
+        for g in Goal::ALL {
+            let mut p = legion();
+            for (k, v) in [("clock.source", "hpet"), ("cpu.ccd_park", "ccd1"), ("kernel.rcu_expedited", "1"), ("mm.lru_gen", "0"), ("vm.min_free_kbytes", "4194304"),
+                           ("vm.watermark_scale_factor", "3000"), ("wq.affinity_scope", "system")] { p.current.insert(k.into(), v.into()); }
+            let out = plan(g, &p);
+            for (k, v) in [("clock.source", "tsc"), ("cpu.ccd_park", "none"), ("kernel.rcu_expedited", "0"), ("mm.lru_gen", "7"), ("vm.watermark_scale_factor", "10"),
+                           ("wq.affinity_scope", "cache_shard")] { assert_eq!(value(&out, k).as_deref(), Some(v), "{g:?}: {k}"); }
+            assert!(value(&out, "vm.min_free_kbytes").unwrap().parse::<u64>().unwrap() <= 131_072, "{g:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_goals_values_do_not_outlive_a_change_of_goal() {
+        let boot = [("vm.max_map_count", "65530"), ("kernel.split_lock_mitigate", "1"), ("net.mt76_runtime_pm", "1"), ("net.mt76_deep_sleep", "1"),
+                    ("net.wol", "1"), ("gpu.amdgpu_abm", "1"), ("pm.mem_sleep", "s2idle"), ("fs.f2fs_cp_interval_s", "60"), ("sched.migration_cost_ns", "500000"),
+                    ("vm.swappiness", "60"), ("vm.page_cluster", "3"), ("snd.hda_power_save", "1"), ("snd.hda_power_save_controller", "1"), ("sched.preempt", "voluntary")];
+        for from in Goal::ALL { for to in Goal::ALL {
+            if from == to { continue; }
+            let mut p = with_defaults(legion(), &boot);
+            for (k, v) in boot { p.current.insert(k.into(), v.into()); }
+            let start = p.clone();
+            let old = plan(from, &p);
+            for (k, v) in old["preset"]["values"].as_object().unwrap() {
+                p.current.insert(k.clone(), vstr(v));
+                p.past.insert(k.clone(), BTreeSet::from([vstr(v)]));
+            }
+            // The same state in the end as from a fresh boot.
+            let (switched, fresh) = (plan(to, &p), plan(to, &start));
+            for (k, b) in boot {
+                let live = p.current[k].clone();
+                assert_eq!(value(&switched, k).unwrap_or(live), value(&fresh, k).unwrap_or(b.to_owned()), "{from:?} -> {to:?}: {k}");
+            }
+        } }
+        let gone = |past: &[&str], boot: bool| {
+            let mut p = if boot { with_defaults(legion(), &[("kernel.split_lock_mitigate", "1")]) } else { legion() };
+            p.current.insert("kernel.split_lock_mitigate".into(), "0".into());
+            p.past.insert("kernel.split_lock_mitigate".into(), past.iter().map(|s| (*s).to_owned()).collect());
+            let out = plan(Goal::Desktop, &p);
+            row(&out, "decisions", "kernel.split_lock_mitigate").map(|d| (vstr(&d["value"]), vstr(&d["relation"])))
+        };
+        assert_eq!(gone(&["0"], true), Some(("1".into(), "restore".into())));
+        // No plan ever held it: the value is the user's.
+        assert_eq!(gone(&[], true), None);
+        // The boot value is unknown, and the rule wants what is there: nothing to go back to.
+        assert_eq!(gone(&["0"], false), None);
+    }
+
+    #[test]
+    fn of_two_equal_values_the_one_in_effect_stays() {
+        let pick = |live: Option<&str>, near: f64| {
+            let mut p = legion();
+            if let Some(v) = live { p.current.insert("sched.preempt".into(), v.into()); }
+            let mut r = Rules { p: &p, g: Goal::Gaming, w: Weights::for_goal(Goal::Gaming), out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
+                                jkeys: BTreeSet::new(), seen: RefCell::default(), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(),
+                                relations: RefCell::default(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+            let mut alts = [cand("full", fx(0.10, 0.0, 0.0, 0.0, 0.0), 0.0, ""), cand("lazy", fx(near, 0.0, 0.0, 0.0, 0.0), 0.0, "")];
+            r.pick("sched.preempt", &leave(), &mut alts)
+        };
+        assert_eq!(pick(None, 0.09), Some(0));
+        assert_eq!(pick(Some("lazy"), 0.09), Some(1));
+        assert_eq!(pick(Some("lazy"), 0.05), Some(0), "a clearly better value is worth the change");
+        assert_eq!(pick(Some("none"), 0.09), Some(0));
     }
 }

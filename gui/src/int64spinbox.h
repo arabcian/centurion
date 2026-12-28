@@ -18,6 +18,8 @@ public:
     /// Opt-in only for documented byte-valued keys. Display/storage remain canonical bytes.
     void enableByteUnits();
     void enableTimeUnits(integerunits::TimeUnit canonical);
+    /// For limits where "more than possible" means "no limit": a larger number is taken as the maximum instead of refused.
+    void setClampAbove(bool on) { clampAbove_ = on; }
     /// Shows a value with the largest unit that divides it ("256 MiB", "500 µs"). Off by default: plain numbers.
     void setFriendly(bool on) { friendly_ = on; showValue(); }
     /// Shows a word instead of the number, for a value that is none ("mixed"). The number behind it is where the
@@ -49,7 +51,7 @@ private:
     bool parseInRange(const QString &text, qint64 *out = nullptr) const;
     QString word_, shown_;
     QString display(qint64 value) const { return friendly_ ? friendly(value, byteUnits_, timeUnit_) : QString::number(value); }
-    bool byteUnits_ = false, friendly_ = false;
+    bool byteUnits_ = false, friendly_ = false, clampAbove_ = false;
     integerunits::TimeUnit timeUnit_ = integerunits::TimeUnit::None;
     void commitText();
     void showValue();

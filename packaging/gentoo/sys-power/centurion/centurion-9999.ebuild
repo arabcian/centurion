@@ -306,7 +306,7 @@ src_install() {
 
 	keepdir /etc/nvcurve/profiles
 
-	dodoc README.md NOTICE DISCLAIMER.md docs/{HANDBOOK,TECHNICAL,AUTOTUNE,ROADMAP}.md
+	dodoc README.md NOTICE DISCLAIMER.md docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
 }
 
 pkg_prerm() {
@@ -333,13 +333,13 @@ pkg_postinst() {
 	fi
 
 	elog "Nothing is enabled automatically; every boot service is opt-in:"
-	elog "  centurion-boot-guard       records clean shutdowns (recommended)"
+	elog "  centurion-boot-guard       pauses boot presets after a crash (recommended)"
 	elog "  nvcurve-autoload           boot-time GPU curve (★ Default in the NVIDIA tab)"
 	elog "  centurion-tune             Optimizations boot preset (⏻ Apply at boot)"
 	elog "  centurion-intel-uv         Intel undervolt boot/resume profile"
 	elog "  centurion-intel-uv-daemon  AC/battery switch, periodic re-apply, hwphint"
 	use netguard && elog "  centurion-netguard         Health → Network (IP blacklist, Wine/.exe guard)"
-	elog "  OpenRC:  rc-update add <name> default   (centurion-tune / -intel-uv: boot)"
+	elog "  OpenRC:  rc-update add <name> default   (centurion-boot-guard / -tune / -intel-uv: boot)"
 	elog "  systemd: systemctl enable <name>.service"
 	elog "centurion-calibrate-boot is one-shot: scheduling it from Autotune adds it to the"
 	elog "  next boot and it removes itself afterwards (no rc-update needed)."
@@ -350,6 +350,7 @@ pkg_postinst() {
 	elog "  memory leak (HC23), power limit (HC10) and audio dropout (HC34) checks supplied;"
 	elog "  disable it in the desktop's autostart settings."
 
+	optfeature "sound effects on the keyboard (parec)" media-libs/libpulse
 	# Not in the Gentoo repository: used when installed from another overlay (e.g. ::guru).
 	optfeature "extra AMD CPU sensors (overlays, e.g. ::guru)" sys-kernel/zenpower3 sys-kernel/zenergy
 	optfeature "Scenes → refresh rate on wlroots compositors (::guru)" gui-apps/wlr-randr

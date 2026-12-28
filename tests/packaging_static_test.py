@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Every recipe in packaging/ must carry the same program: all binaries, services, polkit actions, user documents and one version.
+
+    python3 tests/packaging_static_test.py
+"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+EBUILD = 'packaging/gentoo/sys-power/centurion/centurion-9999.ebuild'
+SPEC = 'packaging/fedora/centurion.spec'
+PKGBUILD = 'packaging/arch/centurion-git/PKGBUILD'
+# Pinned to a commit: it may be older than this tree, so its documents and pkgver are its own.
+PINNED = 'packaging/arch/centurion/PKGBUILD'
+DEB = 'packaging/debian/build-deb.sh'
+LAYOUT = 'packaging/install-files.sh'
+
+problems = []
+
+
+def read(name):
+    return (ROOT / name).read_text(encoding='utf-8')
+
+
+def check(ok, message):
+    if not ok:
+        problems.append(message)
+
+
+def names(text, name):
+    return re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', text) is not None
+
+
+def binaries():
+    found = set()
+    for manifest in ROOT.glob('crates/*/Cargo.toml'):
+        text = manifest.read_text(encoding='utf-8')
+        found |= set(re.findall(r'\[\[bin\]\]\s*name = "(.+?)"', text))
+        found |= {p.stem for p in (manifest.parent / 'src/bin').glob('*.rs')}
+        if (manifest.parent / 'src/main.rs').exists():
+            found.add(re.search(r'^name = "(.+?)"', text, re.M)[1])
+    return found
+
+
+def expand(text):
+    """docs/{A,B}.md -> the names, together with plain docs/A.md."""
+    found = set(re.findall(r'docs/([A-Z_]+)\.md', text))
+    for group in re.findall(r'docs/\{([A-Z_,]+)\}\.md', text):
+        found |= set(group.split(','))
+    return found
+
+
+bins = binaries()
+check(len(bins) > 25, 'the binaries of the workspace were not found')
+for recipe in (LAYOUT, SPEC, EBUILD):
+    text = read(recipe)
+    for name in sorted(bins):
+        check(names(text, name), f'{recipe} does not install {name}')
+
+units = {p.stem for p in (ROOT / 'packaging/systemd').glob('*.service')}
+check(units == {p.name for p in (ROOT / 'packaging/openrc').iterdir()}, 'systemd and OpenRC do not have the same services')
+for recipe in (LAYOUT, SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', 'packaging/arch/centurion-git/centurion.install', 'packaging/arch/centurion/centurion.install'):
+    text = read(recipe)
+    for unit in sorted(units):
+        check(names(text, unit), f'{recipe} does not know the service {unit}')
+
+# What the README and the user documents link to, in every package.
+wanted = expand(read(DEB))
+linked = set(re.findall(r'\]\(docs/([A-Z_]+)\.md', read('README.md')))
+linked |= set(re.findall(r'\]\(([A-Z_]+)\.md', ''.join(read(f'docs/{d}.md') for d in ('HANDBOOK', 'TECHNICAL', 'AUTOTUNE'))))
+for doc in sorted(linked - wanted):
+    check(False, f'docs/{doc}.md is linked for users but not packaged')
+for doc in sorted(wanted):
+    check((ROOT / f'docs/{doc}.md').is_file(), f'docs/{doc}.md is packaged but does not exist')
+for recipe in (PKGBUILD, SPEC, EBUILD):
+    check(expand(read(recipe)) == wanted, f'{recipe} packages other documents than {DEB}')
+
+version = re.search(r'^version = "([\d.]+)"', read('Cargo.toml'), re.M)[1]
+rust = re.search(r'Rust ([\d.]+) or later', read('README.md'))[1]
+check(re.search(r'^Version:\s*(\S+)', read(SPEC), re.M)[1] == version, 'the spec has another version than Cargo.toml')
+check(re.search(rf' - (\d+:)?{re.escape(version)}-1$', read(SPEC), re.M) is not None, 'the spec has no %changelog entry for this version')
+check(re.search(r'^pkgver=([\d.]+)\.r', read(PKGBUILD), re.M)[1] == version, 'the PKGBUILD has another version than Cargo.toml')
+check(f'<release version="{version}"' in read('gui/data/io.github.arabcian.centurion.metainfo.xml'), 'the metainfo has no release entry for this version')
+check((ROOT / f'docs/releases/v{version}.md').is_file(), f'docs/releases/v{version}.md is missing')
+check(f'rust >= {rust}' in read(SPEC) and f'RUST_MIN_VER="{rust}' in read(EBUILD), 'the recipes and the README name different Rust versions')
+
+
+def optional(recipe):
+    return re.search(r"^optdepends=\((.*?')\)$", read(recipe), re.M | re.S)[1]
+
+
+check(optional(PINNED) == optional(PKGBUILD), 'the two PKGBUILDs have different optional packages')
+check(read('packaging/arch/centurion/centurion.install') == read('packaging/arch/centurion-git/centurion.install'), 'the two centurion.install files differ')
+
+flags = set(re.search(r'^IUSE="(.*?)"', read(EBUILD), re.M)[1].replace('+', '').split())
+described = set(re.findall(r'<flag name="(.+?)"', read(str(Path(EBUILD).parent / 'metadata.xml'))))
+check(described <= flags, f'metadata.xml describes USE flags the ebuild does not have: {sorted(described - flags)}')
+# Flags with a description in Gentoo's own use.desc.
+check(flags - described <= {'X', 'clang', 'test', 'vulkan'}, f'USE flags without a description: {sorted(flags - described)}')
+
+if problems:
+    raise SystemExit('\n'.join(problems))
+print(f'PASS: {len(bins)} binaries, {len(units)} services and {len(wanted)} documents are in every recipe, version {version}')

@@ -229,7 +229,7 @@ static const Builtin BUILTINS[] = {
         "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance","cpu.epp_boost":"1","cpu.boost":"1",
         "cpu.x3d_mode":"frequency","cpu.smt":"on","cpu.ccd_park":"none","cpu.cstate_max":"all",
         "thp.enabled":"always","thp.defrag":"madvise","vm.swappiness":60,
-        "sched.preempt":"voluntary","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
+        "sched.preempt":"lazy","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
         "wq.cpumask":"all","irq.affinity":"all","blk.scheduler":"mq-deadline"},
       "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
     {"amd", "CO validation",
@@ -293,7 +293,7 @@ static const Builtin BUILTINS[] = {
         "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance",
         "cpu.epp_pcore":"balance_performance","cpu.epp_ecore":"balance_performance","cpu.boost":"1",
         "cpu.ccd_park":"none","cpu.cstate_max":"all","thp.enabled":"always","thp.defrag":"madvise","vm.swappiness":60,
-        "sched.preempt":"voluntary","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
+        "sched.preempt":"lazy","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
         "wq.cpumask":"all","irq.affinity":"all","blk.scheduler":"mq-deadline"},
       "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
     {"intel", "Intel quiet battery",
@@ -1755,6 +1755,7 @@ void OptimizeTab::refresh(bool fromPoll) {
         const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
         if (exitStatus != QProcess::NormalExit || exitCode != 0 || !d.value("ok").toBool()) { needFull_ = true; setReadbackStale(true); return; }
         onDescribe(d, light);
+        if (needFull_) refresh();  // asked for while this one was under way, or found necessary by it
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
@@ -1779,7 +1780,9 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     const QJsonObject topo = d.value("topology").toObject();
     bool topoChanged = topo != topology_;
     topology_ = topo;
-    state_ = d.value("state").toObject();
+    const QJsonObject before = std::exchange(state_, d.value("state").toObject());
+    // Somebody else applied or took back something (a scene, a game, a terminal): the slow rows were kept from before that.
+    if (light) for (const char *part : {"keys", "preset", "refcount", "originals"}) needFull_ |= before.value(QLatin1String(part)) != state_.value(QLatin1String(part));
     isolation_ = d.value("isolation").toObject();  // same describe poll: no extra cost
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
@@ -2368,13 +2371,14 @@ QWidget *OptimizeTab::makeEditor(Row &r, QWidget *page) {
     QWidget *editor;
     if (r.kind == "int") {
         r.spin = new Int64SpinBox(page);
-        if (key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"))
+        if (inBytes(key))
             r.spin->enableByteUnits();
         else {
             const auto utf8 = key.toUtf8();
             const auto unit = integerunits::timeUnitForKey({utf8.constData(), static_cast<std::size_t>(utf8.size())});
             if (unit != integerunits::TimeUnit::None) r.spin->enableTimeUnits(unit);
         }
+        r.spin->setClampAbove(clampsAbove(r));
         r.spin->setMinimumWidth(120);
         r.spin->setAccelerated(true);
         // Keyboard tracking off means valueChanged only fires on Enter/focus-out,
@@ -2572,7 +2576,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
                        static_cast<QWidget *>(r.spin)})
         if (w) w->setEnabled(editable(r));
     if (!r.available) r.include->setChecked(false);
-    if (studio_ && !midEdit && (r.include->isChecked() || r.touched) && !differs(r)) {  // what waited is in place now
+    if (studio_ && (r.include->isChecked() || r.touched) && !differs(r)) {  // what waited is in place now
         const QSignalBlocker b(r.include);
         r.include->setChecked(false);
         r.touched = false;
@@ -2599,7 +2603,7 @@ bool OptimizeTab::validFor(const Row &r, const QString &v) {
     if (r.kind == "int") {
         bool ok = false;
         const qint64 n = v.toLongLong(&ok);
-        return ok && n >= r.min && n <= r.max;
+        return ok && n >= r.min && (n <= r.max || clampsAbove(r));
     }
     if (r.kind == "bool") return v == "1" || v == "0";
     // debugfs choice rows are Fixed lists; the kernel has the last word.
@@ -2647,7 +2651,7 @@ bool OptimizeTab::setEditorValue(Row &r, const QString &v0) {
             r.spin->setWord(v, v == STOCK ? tr("Stock") : v.isEmpty() ? QStringLiteral("—") : QCoreApplication::translate("OptimizationOptions", v.toUtf8().constData()));
             return true;
         }
-        if (!ok || n < r.min || n > r.max) return false;
+        if (!ok || n < r.min || (n > r.max && !clampsAbove(r))) return false;
         r.spin->setValue(n);
         return true;
     }
@@ -3742,6 +3746,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     } else {
         if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) req["weights"] = w;
         req["margins"] = decisionmargins::settings();
+        req["estimates"] = decisionmargins::estimates();
         if (autoCtx_ && !autoCtx_->currentData().toString().isEmpty()) req["profile"] = autoCtx_->currentData().toString();
         exploreReq_ = mode == QLatin1String("fast") ? req : QJsonObject();
     }
@@ -3897,7 +3902,7 @@ void OptimizeTab::cancelAutotune() {
 
 QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
     return {{"weights", autotuneWeights(goal)}, {"margins", decisionmargins::settings()}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
-            {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}};
+            {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}, {"estimates", decisionmargins::estimates()}};
 }
 
 static const char *const WEIGHT_KEYS[] = {"latency", "throughput", "power", "footprint", "stability", "storage", "load", "heat", "budget"};
@@ -4087,6 +4092,14 @@ void OptimizeTab::showAutotuneWeights() {
     };
     auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
     auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
+    QCheckBox *researched = nullptr;
+    if (studio_) {
+        researched = new QCheckBox(tr("Also choose settings on researched estimates"));
+        researched->setObjectName(QStringLiteral("autotuneEstimates"));
+        researched->setToolTip(tr("Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals."));
+        researched->setChecked(decisionmargins::estimates());
+        form->addRow(researched);
+    }
     const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
@@ -4178,7 +4191,7 @@ void OptimizeTab::showAutotuneWeights() {
         auto *close=new QDialogButtonBox(QDialogButtonBox::Close); connect(close,&QDialogButtonBox::rejected,&comparison,&QDialog::reject); layout->addWidget(close); comparison.exec();
     });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); });
+    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); if (researched) researched->setChecked(true); });
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
@@ -4195,6 +4208,7 @@ void OptimizeTab::showAutotuneWeights() {
     const QString key = QStringLiteral("autotune/weights/") + goal;
     if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
     else QSettings().remove(key);
+    if (researched) QSettings().setValue(QStringLiteral("autotune/estimates"), researched->isChecked());
     const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
     if (margins != savedMargins) {
         QSettings().setValue(QStringLiteral("autotune/decision_margins"), QJsonDocument(margins).toJson(QJsonDocument::Compact));

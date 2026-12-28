@@ -8,7 +8,7 @@
 //! objectives (latency, throughput, power, memory). Records accumulate in
 //! /var/lib/centurion/signature.json, tied to a hardware
 //! fingerprint; an estimate is the recency- and kernel-weighted mean of the
-//! last records (half-life 90 days; other kernel versions count half) and
+//! last records (half-life 180 days; other kernel versions count 0.8) and
 //! carries its evidence weight `n`, so autotune can trust it more the more
 //! often it was seen. Numeric knobs get a dose-response curve (see `curve`).
 //!
@@ -57,9 +57,15 @@ const KEEP_BASELINES: usize = 256;
 /// How many MADs a session's reference level may stray from its history before it is flagged.
 pub const BASELINE_Z: f64 = 4.0;
 const KEEP: usize = 10;
-const HALF_LIFE_DAYS: f64 = 90.0;
+pub const HALF_LIFE_DAYS: f64 = 180.0;
+/// What a measurement from another kernel series (major.minor) counts. Flat: two series back count as much
+/// as one. A series lasts about ten weeks, so this and the half-life meet in every signature: with 0.5 and
+/// 90 days, hours of calibration were down to 29 % one series later; now they keep about 60 %.
+pub const OTHER_KERNEL: f64 = 0.8;
+/// What a measurement from another BIOS or microcode counts (microcode comes with ordinary system updates).
+pub const OTHER_FIRMWARE: f64 = 0.85;
 /// Rows age in steps of this many seconds, counted from the phase's newest row (`age_ref`). A row's
-/// weight halves in 90 days, so a one-day step moves every weight by under 0.8 % (all of them
+/// weight halves in 180 days, so a one-day step moves every weight by under 0.4 % (all of them
 /// alike: the uncertainty still widens as the signature ages, a day at a time); without it the model
 /// input changed every second and no fitted model could be kept between two autotune runs
 /// (`FitStore`). Counted from the newest row, the first day after a calibration reads exactly the
@@ -641,7 +647,7 @@ pub fn excluded(key: &str) -> bool { why_excluded(key).is_some() }
 /// Why: the reason in `EXCLUDED`, or that the row is one of the hand-set ones (effects.rs).
 pub fn why_excluded(key: &str) -> Option<&'static str> {
     EXCLUDED.iter().find(|(k, _)| *k == key).map(|(_, why)| *why)
-        .or_else(|| crate::effects::hand_only(key).then_some("set by hand only: its effect is an estimate, never measured"))
+        .or_else(|| crate::effects::hand_only(key).then_some("no benchmark sees its effect: autotune weighs a researched estimate instead"))
 }
 
 /// Candidate values per key where the generic rule (Choice: its options;
@@ -1179,13 +1185,14 @@ fn env_record(bios: &str, microcode: &str, kernel_release: &str, cmdline: &str, 
     (format!("{:08x}", h >> 32), v)
 }
 
-/// How much a row from environment `row` counts in environment `cur`: another BIOS or microcode x0.7,
+/// How much a row from environment `row` counts in environment `cur`: another BIOS or microcode x0.85
+/// (`OTHER_FIRMWARE`),
 /// another `mitigations=` or `preempt=` x0.5 (on top of the kernel rule). Unknown on either side: 1.
 pub fn env_weight(cur: &Value, row: &Value) -> f64 {
     if !cur.is_object() || !row.is_object() { return 1.0; }
     let param = |v: &Value, p: &str| v["cmdline"].as_str().unwrap_or("").split_whitespace().find(|t| t.starts_with(p)).map(str::to_owned);
     let mut w = 1.0;
-    if cur["bios"] != row["bios"] || cur["microcode"] != row["microcode"] { w *= 0.7; }
+    if cur["bios"] != row["bios"] || cur["microcode"] != row["microcode"] { w *= OTHER_FIRMWARE; }
     if param(cur, "mitigations=") != param(row, "mitigations=") || param(cur, "preempt=") != param(row, "preempt=") { w *= 0.5; }
     w
 }
@@ -1211,7 +1218,7 @@ pub fn aggregate(recs: &[Rec], now: u64, kernel: &str) -> Option<Measured> {
     let mm = major_minor(kernel);
     let w: Vec<f64> = recs.iter().map(|r| {
         let age = now.saturating_sub(r.t) as f64 / 86_400.0;
-        0.5f64.powf(age / HALF_LIFE_DAYS) * if kernel.is_empty() || major_minor(&r.kernel) == mm { 1.0 } else { 0.5 }
+        0.5f64.powf(age / HALF_LIFE_DAYS) * if kernel.is_empty() || major_minor(&r.kernel) == mm { 1.0 } else { OTHER_KERNEL }
     }).collect();
     let field = |i: usize| {
         let (mut s, mut ws) = (0.0, 0.0);
@@ -1473,7 +1480,6 @@ impl Calibration {
         } else { key }
     }
     fn pre_rows(&self, phase: Phase) -> Vec<model::Row> {
-        let mm = major_minor(&self.kernel);
         let active = self.active_bv(phase);
         let ctx = self.ctx_refs(phase);
         let src = self.pwr_source(phase);
@@ -1489,8 +1495,7 @@ impl Calibration {
         for r in self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(r.phase, r.bv, r.field, active)) {
             if r.cfg.iter().any(|(k, _)| !same_family(phase, k)) { continue; }
             let age = age_ref.saturating_sub(r.t) as f64 / 86_400.0;
-            let k = if self.kernel.is_empty() || major_minor(&r.kernel) == mm { 1.0 } else { 0.5 };
-            let k = k * self.row_env_weight(r.sess);
+            let k = self.kernel_say(&r.kernel) * self.row_env_weight(r.sess);
             let b = if r.bv == active || r.field { 1.0 } else { 0.6 };
             let mut cfg = r.cfg.clone();
             if !r.field {
@@ -2043,11 +2048,11 @@ impl Calibration {
             v.drain(..drop);
         }
     }
-    /// How much a design row says about this machine as it is now: its run weight, halved on another
-    /// kernel and less in another environment, as the model weighs it. Age is left out: a value does not
+    /// How much a design row says about this machine as it is now: its run weight, less on another
+    /// kernel (`OTHER_KERNEL`) and less in another environment, as the model weighs it. Age is left out: a value does not
     /// become unmeasured from one day to the next.
     pub fn row_say(&self, r: &Row) -> f64 {
-        r.w * if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 } * self.row_env_weight(r.sess)
+        r.w * self.kernel_say(&r.kernel) * self.row_env_weight(r.sess)
     }
     /// Whether new sessions leave `key` out. What the data showed holds for the benchmarks that showed it: a
     /// phase with another set may see the setting, so it is measured again. The user's word always holds.
@@ -2078,6 +2083,8 @@ impl Calibration {
     }
     /// Whether `kernel` is the running one (major.minor); an unknown current kernel tells nothing apart.
     pub fn this_kernel(&self, kernel: &str) -> bool { self.kernel.is_empty() || major_minor(kernel) == major_minor(&self.kernel) }
+    /// What a measurement made on `kernel` counts on the running one.
+    fn kernel_say(&self, kernel: &str) -> f64 { if self.this_kernel(kernel) { 1.0 } else { OTHER_KERNEL } }
     /// Causes of the weakened design rows of `phase`: (cause, rows, mean factor), "unknown" for rows
     /// from before the causes were kept; the most frequent first.
     pub fn weight_causes(&self, phase: Phase) -> Vec<(String, usize, f64)> {
@@ -2104,7 +2111,7 @@ impl Calibration {
             .map(|s| match phase {
                 Phase::Idle | Phase::Load => (if phase == Phase::Idle { &s.idle } else { &s.load }).iter()
                     .filter(|r| r.bv.map_or(bv == standard_bv(phase), |v| protocol_compatible(phase, v, false, bv)))
-                    .map(|r| if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 }).sum::<f64>(),
+                    .map(|r| self.kernel_say(&r.kernel)).sum::<f64>(),
                 Phase::Io | Phase::Dev => 0.0,
             }).sum::<f64>())
     }
@@ -2688,7 +2695,7 @@ impl Calibration {
                 s.push_str(&format!("; runs that count less: {}", causes.iter().map(|(k, n, w)| format!("{n} {k} (x{w:.2})")).collect::<Vec<_>>().join(", ")));
             }
             s.push_str(&format!("; benchmark {active}, {} incompatible rows excluded", total - rows.len()));
-            if other_k > 0 { s.push_str(&format!("; {other_k} run(s) on another kernel count half")); }
+            if other_k > 0 { s.push_str(&format!("; {other_k} run(s) on another kernel count x{OTHER_KERNEL:.2}")); }
             if age_d > 120.0 { s.push_str("; old - a fresh calibration session is due"); }
             out.push(s);
         }
@@ -2913,17 +2920,17 @@ mod tests {
         let now = 400 * 86_400;
         let mut c = Calibration { kernel: "7.2.8".into(), now, ..Default::default() };
         c.add("k", "128", "1024", Phase::Idle, Some(m(0.0, 0.10)), ( false, now, "7.2.8"));
-        c.add("k", "128", "1024", Phase::Idle, Some(m(0.0, 0.30)), ( false, now - 90 * 86_400, "7.2.1"));
+        c.add("k", "128", "1024", Phase::Idle, Some(m(0.0, 0.30)), ( false, now - HALF_LIFE_DAYS as u64 * 86_400, "7.2.1"));
         c.add("k", "128", "1024", Phase::Load, Some(m(-0.2, 0.0)), ( false, now, "7.2.8"));
         c.add("k", "128", "256", Phase::Idle, Some(m(0.0, 0.04)), ( false, now, "7.2.8"));
         c.add("k", "128", "4096", Phase::Load, None, ( true, now, "7.2.8"));
-        // Newest weighs 1, the 90-day-old one 0.5 -> (0.10 + 0.15) / 1.5.
+        // Newest weighs 1, the one a half-life old 0.5 -> (0.10 + 0.15) / 1.5.
         let i = c.get_phase("k", "128", "1024", Phase::Idle).unwrap();
         assert!((i.thr.unwrap() - 0.25 / 1.5).abs() < 1e-9 && (i.n - 1.5).abs() < 1e-9);
-        // Other kernel counts half.
+        // Another kernel counts `OTHER_KERNEL`.
         let mut c2 = c.clone();
         c2.kernel = "7.3.0".into();
-        assert!((c2.get_phase("k", "128", "256", Phase::Idle).unwrap().n - 0.5).abs() < 1e-9);
+        assert!((c2.get_phase("k", "128", "256", Phase::Idle).unwrap().n - OTHER_KERNEL).abs() < 1e-9);
         // Blend + rebase + unsafe + roundtrip.
         let b = c.get("k", "128", "1024", Blend { load: 0.6, io: 1.0 }).unwrap();
         // Mixed into any estimate, the blend gives what the phases give mixed in one by one, each by its
@@ -3448,6 +3455,22 @@ mod tests {
         assert_eq!(crate::bench::parse_block_stat_written("  100 0 2000 10 50 0 4000 20 0 30 30"), Some(4000 * 512));
     }
 
+    /// One kernel series later a calibration still says more than half of what it said.
+    #[test]
+    fn a_kernel_series_later_most_of_a_calibration_still_counts() {
+        let day = 86_400;
+        let row = |t: u64, kernel: &str| Row { phase: Phase::Load, sess: t, t, kernel: kernel.into(), cfg: vec![("vm.a".into(), "1".into())],
+                                               y: [0.1, 0.1, f64::NAN, f64::NAN], w: 1.0, bv: BENCH_VERSION, ..Default::default() };
+        let mut c = Calibration { kernel: "7.3.0".into(), now: 1070 * day, ..Default::default() };
+        c.rows = vec![row(1000 * day, "7.2.8"), row(1070 * day, "7.3.0")];
+        let w: Vec<f64> = c.pre_rows(Phase::Load).iter().map(|r| r.w).collect();
+        assert!(w.len() == 2 && w[0] > 0.55 && w[0] < 0.7 && w[1] == 1.0, "{w:?}");
+        // The kernel's share does not add up over the series: only the age goes on.
+        c.kernel = "7.4.0".into();
+        assert_eq!(c.pre_rows(Phase::Load)[0].w, w[0]);
+        assert_eq!((c.row_say(&c.rows[0]), c.coverage("vm.a", Phase::Load)), (OTHER_KERNEL, 2.0 * OTHER_KERNEL));
+    }
+
     #[test]
     fn environments_weigh_rows_and_round_trip() {
         let (h1, e1) = env_record("N0CN30WW", "0xa20120a", "7.2.8", "mitigations=auto", "");
@@ -3456,17 +3479,17 @@ mod tests {
         assert_ne!(h1, h2);
         assert_eq!(env_record("N0CN30WW", "0xa20120a", "7.2.8", "mitigations=auto", "").0, h1, "stable hash");
         assert_eq!(env_weight(&e1, &e1), 1.0);
-        assert_eq!(env_weight(&e1, &e2), 0.7);
+        assert_eq!(env_weight(&e1, &e2), OTHER_FIRMWARE);
         assert_eq!(env_weight(&e1, &e3), 0.5);
         let (_, e4) = env_record("N0CN32WW", "0xa20120a", "7.2.8", "mitigations=off", "");
-        assert!((env_weight(&e1, &e4) - 0.35).abs() < 1e-12, "multiplicative");
+        assert!((env_weight(&e1, &e4) - OTHER_FIRMWARE * 0.5).abs() < 1e-12, "multiplicative");
         assert_eq!(env_weight(&Value::Null, &e2), 1.0, "unknown environment");
         let mut c = Calibration::default();
         c.note_env(1, &h1, e1.clone());
         c.note_env(2, &h2, e2);
         c.env = h1.clone();
         assert_eq!(c.row_env_weight(1), 1.0);
-        assert_eq!(c.row_env_weight(2), 0.7);
+        assert_eq!(c.row_env_weight(2), OTHER_FIRMWARE);
         assert_eq!(c.row_env_weight(3), 1.0, "a session from before environments");
         let back = Calibration::from_json(&c.to_json());
         assert_eq!((back.envs.clone(), back.sess_env.clone()), (c.envs.clone(), c.sess_env.clone()));

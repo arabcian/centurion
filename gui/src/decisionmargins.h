@@ -14,6 +14,8 @@ inline QJsonObject settings() {
     const auto saved = QJsonDocument::fromJson(QSettings().value(QStringLiteral("autotune/decision_margins")).toByteArray()).object();
     return {{"estimate", value(saved.value("estimate"))}, {"measured", value(saved.value("measured"))}};
 }
+/// Whether Autotune may choose a setting no benchmark sees on a researched estimate.
+inline bool estimates() { return QSettings().value(QStringLiteral("autotune/estimates"), true).toBool(); }
 inline QStringList calibrationArgs(double margin) {
     return margin == DEFAULT ? QStringList{} : QStringList{QStringLiteral("--measured-margin"), QString::number(margin, 'g', 12)};
 }
