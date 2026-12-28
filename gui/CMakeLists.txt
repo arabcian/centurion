@@ -94,7 +94,7 @@ set(CENTURION_GUI_SOURCES
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
     src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
-    src/soundsource.cpp src/soundsource.h src/soundring.h src/pipewiresound.h
+    src/soundsource.cpp src/soundsource.h src/soundring.h src/roomgate.h src/pipewiresound.h src/songwatch.cpp src/songwatch.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
@@ -819,7 +819,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
-        src/soundsource.cpp src/soundsource.h src/soundring.h
+        src/soundsource.cpp src/soundsource.h src/soundring.h src/songwatch.cpp src/songwatch.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
         src/lighting.cpp src/lighting.h
@@ -1103,6 +1103,12 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
+        add_executable(centurion-songwatch-test tests/songwatch_test.cpp src/songwatch.cpp src/songwatch.h)
+        target_link_libraries(centurion-songwatch-test PRIVATE Qt6::DBus)
+        target_compile_definitions(centurion-songwatch-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME songwatch COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-songwatch-test>)
+        set_tests_properties(songwatch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
         # Audit additions: real-bus ownership changes, first activation and sensor clients.
         add_executable(centurion-notifyowner-test tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
         target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus Qt6::Gui)

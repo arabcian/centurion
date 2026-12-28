@@ -1,6 +1,7 @@
 #include "../src/lightingframes.h"
 #include "lamplayout319.h"
 
+#include "../src/roomgate.h"
 #include "../src/soundring.h"
 #include <QColor>
 #include <QJsonArray>
@@ -376,6 +377,74 @@ static void thriftTests() {
     }
 }
 
+// Another song: what is known to come from the last one is dropped at once.
+static void songTests() {
+    QVector<double> kicks;
+    for (int i = 0; i < 16; ++i) kicks << 0.5 + 0.5 * i;
+    const auto song = drums(12, kicks);
+    for (const bool forget : {false, true}) {
+        SoundEar ear;
+        constexpr qsizetype step = AudioRate / 100 * AudioSampleBytes;
+        constexpr double end = 8.02;  // just after the last kick
+        for (qsizetype at = 0; at + step <= qsizetype(end * AudioRate) * AudioSampleBytes; at += step) ear.hear(QByteArrayView(song).sliced(at, step), 0.01);
+        check(ear.foreseen > 4, "a steady drum is foreseen");
+        if (forget) ear.forgetRhythm();
+        const unsigned before = ear.foreseen;
+        for (int i = 0; i < 100; ++i) ear.hear(QByteArray(step, '\0'), 0.01);
+        check(forget ? ear.foreseen == before : ear.foreseen >= before, "nothing of the last song is drawn ahead");
+    }
+    // A pause calms the picture sooner than a silence nobody announced.
+    std::array<double, 2> calm{};
+    for (const bool paused : {false, true}) {
+        AudioLevels levels;
+        levels.seconds = 0.05;
+        const LampLayout layout{{QPointF(0, 0), QPointF(1, 1)}};
+        for (qsizetype at = 0; at < 40; ++at) audioFrame(layout, song.sliced(at * 9600, 9600), nullptr, &levels, LiveMode::BassBloom);
+        levels.paused = paused;
+        for (int i = 0; i < 16; ++i) audioFrame(layout, {}, nullptr, &levels, LiveMode::BassBloom);
+        calm[paused] = levels.idle;
+    }
+    check(calm[true] > calm[false] + 0.2, "a paused player calms the light at once");
+}
+
+// The microphone: the noise of a room is taken out, music in it is not.
+static void roomTests() {
+    std::minstd_rand noise(3);
+    const auto room = [&](double seconds, double level, bool tone) {
+        QByteArray pcm(qsizetype(seconds * AudioRate) * AudioSampleBytes, Qt::Uninitialized);
+        std::normal_distribution<double> any(0, 1);
+        for (qsizetype i = 0; i < pcm.size() / AudioSampleBytes; ++i) {
+            // A constant offset, as cheap microphones have, is no sound.
+            const double value = 0.01 + level * any(noise) + (tone ? 0.1 * std::sin(2 * std::numbers::pi * 220 * i / AudioRate) : 0);
+            for (int channel = 0; channel < AudioChannels; ++channel)
+                qToLittleEndian(qint16(32000 * value), pcm.data() + i * AudioSampleBytes + channel * sizeof(qint16));
+        }
+        return pcm;
+    };
+    const auto silent = [](const QByteArray &pcm) { return std::ranges::all_of(pcm, [](char c) { return c == 0; }); };
+    RoomGate gate;
+    for (int i = 0; i < 400; ++i) {
+        auto pcm = room(0.033, 0.001, false);
+        gate.clean(pcm);
+        check(i < 100 || silent(pcm), "a quiet room is silence");
+    }
+    auto music = room(1, 0.001, true);
+    const auto before = music;
+    gate.clean(music);
+    check(music == before, "music passes untouched");
+    // A steady loud sound is never taken for the room.
+    for (int i = 0; i < 60; ++i) {
+        music = room(1, 0.001, true);
+        gate.clean(music);
+    }
+    check(!silent(music.last(4000)), "a long steady tone still counts");
+    for (int i = 0; i < 40; ++i) {
+        music = room(1, 0.004, false);
+        gate.clean(music);
+    }
+    check(silent(music), "the gate gets used to a louder fan");
+}
+
 // The ring between PipeWire's thread and the window.
 static void ringTests() {
     const auto number = [](const QByteArray &pcm, qsizetype i) { return qFromLittleEndian<quint32>(pcm.constData() + i * 4); };
@@ -479,6 +548,8 @@ int main() {
     const auto board = streamLayout(lamps319());
     thriftTests();
     ringTests();
+    songTests();
+    roomTests();
     roleTests(board);
     flashTests();
     earTests(board);

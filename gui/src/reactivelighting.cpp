@@ -246,7 +246,7 @@ struct ReactiveLighting::ScreenCapture {
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
-      resource_(new ResourceReactive(access, *sources_, this)), sound_(new SoundSource(this)),
+      resource_(new ResourceReactive(access, *sources_, this)), sound_(new SoundSource(this)), songs_(new SongWatch(this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
       // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
       rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
@@ -336,6 +336,14 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(sound_, &SoundSource::stopped, this, [this] {
         Q_EMIT changed();
         startPending();
+    });
+    // The players speak of what the computer plays, not of what the microphone hears.
+    connect(songs_, &SongWatch::songChanged, this, [this] {
+        if (sound_->input() == SoundSource::Input::Playback) levels_.ear.forgetRhythm();
+    });
+    connect(songs_, &SongWatch::paused, this, [this](bool on) {
+        levels_.paused = on && sound_->input() == SoundSource::Input::Playback;
+        pausedAt_.start();
     });
     // Any choice may change the calm picture of an effect at rest.
     connect(this, &ReactiveLighting::changed, this, &ReactiveLighting::wake);
@@ -565,6 +573,16 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         saveOnBattery_ = enabled;
         guiSettings().setValue(QLatin1String(SaveOnBatteryKey), enabled);
     });
+    // Not kept for the next start: Centurion never opens the microphone on its own.
+    auto *input = studio ? new pageparts::Choice(head) : new QComboBox(head);
+    input->setObjectName(QStringLiteral("soundInput"));
+    input->setAccessibleName(tr("Sound source"));
+    input->addItem(tr("Sound of the computer"));
+    input->addItem(tr("Microphone or line input"));
+    input->setToolTip(tr("What the sound effects follow. For music in the room choose the microphone or line input: the default input of your system settings. It is never recorded, and after a restart Centurion follows the sound of the computer again."));
+    connect(input, &QComboBox::activated, this, [this](int index) {
+        chooseInput(index ? SoundSource::Input::Microphone : SoundSource::Input::Playback);
+    });
     auto *screenRotate = studio ? new QCheckBox(tr("Rotate screen colors"), page) : nullptr;
     if (screenRotate) {
         screenRotate->setObjectName(QStringLiteral("rotateScreenColors"));
@@ -603,6 +621,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         headRow->addLayout(light);
         headRow->addWidget(rotate);
         headRow->addWidget(thrifty);
+        headRow->addWidget(input);
         headRow->addWidget(off);
         root->addWidget(head);
     }
@@ -798,6 +817,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         options->addLayout(light);
         options->addWidget(rotate);
         options->addWidget(thrifty);
+        options->addWidget(input);
         auto *screen = new QVBoxLayout(area);
         screen->addWidget(areaChoice);
         screen->addLayout(areaRow);
@@ -825,9 +845,10 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     connect(this, &ReactiveLighting::frameShown, preview, paint);
     onscreen::whenShown(preview, paint);
 
-    const auto refresh = [this, rotate, screenRotate, brightness, level, canDim, off, lists, tiles, soundBox, screenBox,
+    const auto refresh = [this, rotate, input, screenRotate, brightness, level, canDim, off, lists, tiles, soundBox, screenBox,
                           areaChoice, letters, wasd, areaNote, studio, captureText] {
         const QSignalBlocker blockRotation(rotate);
+        input->setCurrentIndex(sound_->input() == SoundSource::Input::Microphone);
         areaChoice->setCurrentIndex(rearOnly_ ? 1 : 0);
         areaChoice->setEnabled(access_.granted());
         letters->setEnabled(access_.granted() && rearOnly_);
@@ -1114,6 +1135,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
             // The new sound effect starts afresh but keeps the beat it has learned.
             lighting::AudioLevels levels;
             levels.ear = levels_.ear;
+            levels.paused = levels_.paused;
             levels_ = levels;
             motion_ = {};
             syncMonitor();
@@ -1318,8 +1340,11 @@ void ReactiveLighting::renderAudio() {
     bool hasSignal;
     lighting::hearAudio(layout_, block, levels_, mode_, rotates(mode_), &hasSignal);
     if (hasSignal) lastSignal_.start();
-    const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
-        ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
+    if (hasSignal && levels_.paused && pausedAt_.elapsed() > 2000) levels_.paused = false;  // something else plays
+    const bool sounds = lastSignal_.isValid() && lastSignal_.elapsed() < 750;
+    const QString status = sound_->input() == SoundSource::Input::Microphone
+        ? (sounds ? tr("Following the microphone or line input.") : tr("Waiting for sound from the microphone or line input…"))
+        : (sounds ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…"));
     if (status_ != status) {
         status_ = status;
         Q_EMIT changed();
@@ -1329,7 +1354,16 @@ void ReactiveLighting::renderAudio() {
     auto frame = lighting::drawSound(layout_, mode_, levels_);
     lighting::limitFlashes(frame, flashes_, std::exchange(undrawn_, 0));
     const bool shown = submitFrame(frame);
-    if (shown && !flashes_.held && levels_.idle >= 1 && levels_.colorBlend >= 1 && levels_.ear.quiet() >= RestAfterSeconds) rest();
+    if (shown && !flashes_.held && levels_.idle >= 1 && levels_.colorBlend >= 1 && (levels_.paused || levels_.ear.quiet() >= RestAfterSeconds)) rest();
+}
+
+void ReactiveLighting::chooseInput(SoundSource::Input input) {
+    if (input == sound_->input()) return;
+    sound_->setInput(input);
+    levels_.ear.forgetRhythm();
+    levels_.paused = false;
+    pcm_.clear();
+    Q_EMIT changed();
 }
 
 // The calm picture is on the keyboard and the helper keeps it there. Until something plays there is nothing to do.
