@@ -2595,7 +2595,7 @@ fn estimate_pass(r: &mut Rules) -> Vec<Value> {
             else if u < base { "small" }
             else if relation == Relation::Irrelevant { "irrelevant" }
             else if u < margin { "indirect_small" }
-            else if t.caution || research.by_hand.is_some() { "by_hand" }
+            else if t.risky() || research.by_hand.is_some() { "by_hand" }
             else if relation == Relation::Uncertain { "uncertain" }
             else if best.map_or(true, |b| b.0 < margin) { "stability" }
             else { "chosen" };
@@ -3961,13 +3961,13 @@ fn hand_advice(w: &Weights, weighed: &[Value], skipped: &[Value], values: &Map<S
     let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
     weighed.iter().filter(|a| {
         let Some((t, e)) = a["key"].as_str().and_then(|k| Some((tune::find(k)?, crate::effects::of(k)?))) else { return false };
-        !t.caution && a["relation"] != "irrelevant" && !values.contains_key(t.key) && match a["verdict"].as_str() {
+        !t.risky() && a["relation"] != "irrelevant" && !values.contains_key(t.key) && match a["verdict"].as_str() {
             Some("by_hand" | "stability" | "chosen") => true,
             Some("small") => e.advise && e.moves.iter().any(|m| a["to"] == m.to && m.utility(weights) >= HAND_ADVICE_MIN - 1e-9),
             _ => false,
         }
     }).cloned().chain(skipped.iter().filter(|s| s["code"] == "uncertain" && !weighed.iter().any(|a| a["key"] == s["key"])
-        && s["key"].as_str().and_then(tune::find).is_some_and(|t| !t.caution)).map(|s| {
+        && s["key"].as_str().and_then(tune::find).is_some_and(|t| !t.risky())).map(|s| {
         // A rule whose gain for this goal nothing known can put a size to.
         json!({"key": s["key"], "to": vstr(&s["value"]), "dir": "to", "u": 0.0, "effects": {}, "relation": "uncertain", "workloads": s["workloads"],
                "by_hand": s["why"], "verdict": "by_hand"})
@@ -4009,7 +4009,7 @@ mod tests {
             let out = list(g, &researched_legion());
             assert!(keys(&out).len() <= HAND_ADVICE_MAX);
             for k in keys(&out) {
-                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().caution && tune::home(&k).is_empty(), "{g:?}: {k}");
+                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().risky() && tune::home(&k).is_empty(), "{g:?}: {k}");
             }
         }
         assert_eq!(keys(&list(Goal::Desktop, &researched_legion()))[0], "bat.cache_ms");
@@ -4054,7 +4054,7 @@ mod tests {
                 let e = &d["estimate"];
                 assert!(e["u"].as_f64().unwrap() >= MARGIN - 1e-3 && e["effects"]["stability"].as_i64().unwrap_or(0) >= 0, "{e}");
                 assert!(e["source"].as_str().unwrap().starts_with("https://") && e["by_hand"].is_null(), "{e}");
-                assert!(!tune::find(key).unwrap().caution, "{key}");
+                assert!(!tune::find(key).unwrap().risky(), "{key}");
                 assert!(out["rationale"][key].as_str().unwrap().contains(e["source"].as_str().unwrap()));
             }
             // The rest of the plan does not change.
@@ -5241,14 +5241,14 @@ mod tests {
         // effect" sent every calibrated knob back to its boot default.
         let p = ruled_signature(0.0, 0.0);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{notes:?}");
+        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("rule-based choice(s) kept")), "{notes:?}");
         let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")), "desktop keeps the rule's EPP boost when nothing speaks against it");
         // Measured clearly worse than the reference on this machine: the rule's choice goes.
         let p = ruled_signature(-0.15, -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{d:?}");
+        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{d:?}");
         // EPP boost is a rule like any other: every goal follows credible harm.
         for g in [Goal::Gaming, Goal::Throughput, Goal::Desktop] {
             let (d, _, _) = decide_weighted(g, &p, Weights::for_goal(g));
@@ -5269,7 +5269,7 @@ mod tests {
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "the signature itself is read");
         let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!("0")));
     }
 
     /// A device signature: per value of the NVMe sleep limit its effect on the first read and on the machine's power.
@@ -5702,7 +5702,7 @@ mod tests {
         let mut cal = calib::Calibration::default();
         sig(&mut cal, "kernel.nmi_watchdog", "1", "0", false, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.12), mem: None, n: 1.0, ns: [1.0; 4] }, 5);
         p.calibration = Some(cal);
-        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!(0)));
+        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!("0")));
         assert_eq!(get(&decide(Goal::Gaming, &p), "kernel.nmi_watchdog"), None);
         // A clock the kernel no longer offers is not picked; a watchdog boot parameter is the user's.
         p.clocksources = vec!["hpet".into()];

@@ -364,7 +364,7 @@ Nothing here was measured on your machine. The size of an effect is a judgement;
         let who = match r.by_hand {
             Some(why) => format!("you: {why}"),
             None if effects::MEASURED.contains(&r.key) => "calibration".into(),
-            None if t.caution => "you: marked as risky".into(),
+            None if t.risky() => "you: marked as risky".into(),
             None => "autotune, by estimate".into(),
         };
         out += &format!("| {}<br>`{}` | {} | {} | {} | {who} | {} [{}]({}) |\n", t.label, r.key, moves.join("<br>"), effects.join("<br>"), r.reach.key(), r.note,
