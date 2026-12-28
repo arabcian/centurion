@@ -745,6 +745,10 @@ pub struct Profile {
     pub refused: RefCell<BTreeMap<(String, String), Option<String>>>,
     /// Gathered from the running machine: its rows can be asked whether they take a value.
     pub host: bool,
+    /// Whether the plan may hold settings chosen on a researched estimate (`estimate_pass`).
+    pub estimates: bool,
+    /// Live values of the rows such an estimate exists for (effects_research.rs).
+    pub researched: BTreeMap<String, String>,
 }
 
 fn rd(p: impl AsRef<Path>) -> Option<String> { crate::read_trimmed(p.as_ref()).ok() }
@@ -893,6 +897,9 @@ impl Profile {
             }).collect(),
             refused: RefCell::default(),
             host: true,
+            estimates: true,
+            researched: crate::effects_research::RESEARCH.iter().filter(|r| !crate::effects::MEASURED.contains(&r.key))
+                .filter_map(|r| Some((r.key.to_owned(), tune::reading(tune::find(r.key)?)?))).collect(),
         }
     }
 
@@ -1505,6 +1512,8 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     joint_pass(&mut r);
     settle_dies(&mut r.out);
     settle_irqs(&mut r.out);
+    r.src = "researched";
+    let weighed = estimate_pass(&mut r);
     r.src = "audit";
     repair_live(&mut r);
     if p.cur("sched.ext").is_some_and(|s|s!="none") {
@@ -1532,7 +1541,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
             if rf != v { d.n = cal.get(d.key, rf, &v, share).map(|m| m.evidence([r.w.latency, r.w.throughput, r.w.power, r.w.footprint])); }
         }
     }
-    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen, skipped, used: r.w, search: r.search }
+    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen, skipped, used: r.w, search: r.search, weighed }
 }
 
 /// The last word on a decision set, before anything is predicted, compared or reported from it: values
@@ -2386,6 +2395,73 @@ fn signature_pass(r: &mut Rules) {
     }
 }
 
+/// Whether what the plan does to another row leaves this one without any effect.
+fn moot(r: &Rules, key: &str) -> bool {
+    let planned = |k: &str, need: &str| r.out.iter().any(|d| d.key == k && vstr(&d.value) != need);
+    if key.starts_with("nvme.apst_") { return r.eff("pm.nvme_latency_us").as_deref() == Some("0"); }
+    key.starts_with("disk.bfq_") && planned("blk.scheduler", "bfq") || key.starts_with("disk.dl_") && planned("blk.scheduler", "mq-deadline")
+        || key == "cpu.ondemand_powersave_bias" && planned("cpu.governor", "ondemand")
+}
+
+/// The rows no benchmark can see are decided from what is known about them (effects.rs, effects_research.rs): the best
+/// move under this goal's weights, counted less the more seldom its effect shows and where no one measured it. It has to
+/// clear the margin of an estimate and may not cost stability, which nothing here could notice. A row that no longer has
+/// its stock value is the user's or the distribution's and is left alone. Returns every row it looked at, the best
+/// first, with what came of it.
+fn estimate_pass(r: &mut Rules) -> Vec<Value> {
+    let w = [r.w.latency, r.w.throughput, r.w.power, r.w.footprint, r.w.stability, r.w.storage];
+    let margin = r.p.margins.for_measurement(false);
+    // Better protection adds to a gain, it is no reason on its own.
+    let score = |m: &crate::effects::Move| {
+        let bare = m.utility([w[0], w[1], w[2], w[3], 0.0, w[5]]);
+        if bare > 0.0 { m.utility(w) } else { bare }
+    };
+    let mut rows = Vec::new();
+    for research in crate::effects_research::RESEARCH.iter().filter(|x| !crate::effects::MEASURED.contains(&x.key)) {
+        let (Some(t), Some(e)) = (tune::find(research.key), crate::effects::of(research.key)) else { continue };
+        // Only rows this machine has; a scene's preset starts from the boot state.
+        let Some(live) = r.p.researched.get(t.key) else { continue };
+        let boot = r.p.boot_default(t.key);
+        let start = if r.p.target_profile.is_some() { boot.unwrap_or(live) } else { live.as_str() };
+        if !r.p.usable(t.key) || r.out.iter().any(|d| d.key == t.key) { continue; }
+        let Some((u, m)) = e.moves.iter().map(|m| (score(m) * research.weight(), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        let Some(stock) = e.stock.or(boot) else { continue };
+        let safe = |m: &&crate::effects::Move| m.fx[4] >= 0;
+        let best = if safe(&m) { Some((u, m)) } else { e.moves.iter().filter(safe).map(|m| (score(m) * research.weight(), m)).max_by(|a, b| a.0.total_cmp(&b.0)) };
+        // The plan already holds the value: it stays in the plan, or applying the plan would take it back.
+        let kept = |to: &str| start == to && boot != Some(to);
+        let verdict = if start != stock && !kept(m.to) && !best.is_some_and(|b| kept(b.1.to)) { "yours" }
+            else if u < margin { "small" }
+            else if t.caution || research.by_hand.is_some() { "by_hand" }
+            else if best.map_or(true, |b| b.0 < margin) { "stability" }
+            else { "chosen" };
+        let (u, m) = if verdict == "chosen" { best.unwrap_or((u, m)) } else { (u, m) };
+        rows.push((u, t, e, m, research, verdict));
+    }
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut families = BTreeSet::new();
+    rows.into_iter().map(|(u, t, e, m, research, mut verdict)| {
+        if verdict == "chosen" {
+            let shadowed = tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&t.key)
+                && (r.eff(global).or_else(|| r.p.researched.get(*global).cloned()).is_some_and(|v| *when == Some(v.as_str()))
+                || when.is_none() && r.out.iter().any(|d| d.key == *global)));
+            let learned = r.p.learned_risk(t.key);
+            verdict = if shadowed || moot(r, t.key) { "moot" }
+                else if learned.map_or(true, |l| u + l * r.w.stability < margin) { "retired" }
+                else if r.p.wifi_probe(t.key).is_some() || (r.p.host && tune::wireless_pm_blocks(t.key, m.to)) || r.p.refusal(t.key, m.to).is_some() { "refused" }
+                else if !families.insert(crate::effects_research::family(t.key)) { "family" }
+                else { verdict };
+        }
+        if verdict == "chosen" && r.p.estimates {
+            r.scores.insert(t.key.to_owned(), json!([{"value": e.stock.or(r.p.boot_default(t.key)).unwrap_or("(leave)"), "u": 0.0, "margin": margin}, {"value": m.to, "u": round3(u)}]));
+            let how = if research.basis == crate::effects::Basis::Published { "a published measurement" } else { "documentation" };
+            r.set(t.key, json_value(m.to), format!("No benchmark sees this setting, so its effect is an estimate from {how}: {} {}", research.note, research.source));
+        }
+        json!({"key": t.key, "to": m.to, "dir": m.dir.key(), "u": round3(u), "effects": m.effects_json(), "reach": research.reach.key(), "counts": research.weight(),
+               "basis": research.basis.key(), "source": research.source, "by_hand": research.by_hand, "verdict": verdict})
+    }).collect()
+}
+
 /// Clock cap of the V-Cache die on the desktop: the cache, not the last boost steps, makes it quick.
 pub const CACHE_DIE_CAP_KHZ: u64 = 4_400_000;
 
@@ -3058,7 +3134,8 @@ fn progress_event(run: &Value, sequence: u32, phase: &str) -> Option<Value> {
 /// Without overrides the goal's weights lean towards the machine's recorded history
 /// (`Weights::adapted`); a weight the caller sets is used as given.
 /// `opts`: {"profile": power profile the preset is for (a scene's), "explore": false to skip the
-/// alternatives and sensitivity, "margins": {"estimate": N, "measured": N}}.
+/// alternatives and sensitivity, "margins": {"estimate": N, "measured": N}, "estimates": false to leave out what only a
+/// researched estimate speaks for}.
 pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let total_started = std::time::Instant::now();
     let margins = match DecisionMargins::parse(&opts["margins"]) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
@@ -3071,6 +3148,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let mut p = Profile::gather();
     p.margins = margins;
     p.load_field_risk();
+    p.estimates = opts["estimates"] != false;
     p.target_profile = opts["profile"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(str::to_owned);
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     let seen_path = crate::overview::state_dir().join("autotune-seen.json");
@@ -3493,6 +3571,8 @@ struct Decided {
     used: Weights,
     /// How the joint search got to its choices (`joint_pass`); null without a joint model.
     search: Value,
+    /// The researched estimates of this machine's rows and what came of each (`estimate_pass`).
+    weighed: Vec<Value>,
 }
 
 struct Explored {
@@ -3638,7 +3718,7 @@ pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal,
 pub fn autotune_weighted(goal: Goal, p: &Profile, w: Weights) -> Value { assemble(goal, p, w, decide_full(goal, p, w)) }
 
 /// The reply for a decision set: availability filter, audit, rationale.
-fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen, skipped, used, search }: Decided) -> Value {
+fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen, skipped, used, search, weighed }: Decided) -> Value {
     let mut values = Map::new();
     let mut why = Map::new();
     let mut structured = Vec::new();
@@ -3650,7 +3730,9 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
                                "seen_unknown": seen.get(d.key).is_some_and(|verdict| verdict.is_none()),
                                // null: not known what the machine booted with / has now.
                                "differs_from_boot": p.boot_default(d.key).map(|b| b != v), "differs_from_live": live.map(|l| l != v),
-                               "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk)}));
+                               "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk),
+                               // What an estimate rests on; null for the other sources.
+                               "estimate": weighed.iter().find(|e| d.source == "researched" && e["key"] == d.key)}));
         values.insert(d.key.to_owned(), d.value);
         why.insert(d.key.to_owned(), Value::String(d.why));
     }
@@ -3663,13 +3745,7 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
         run_why = Some(format!("{} {sw}", run_why.unwrap_or_default()));
     }
     if let Some(rw) = run_why { why.insert("run".into(), Value::String(rw)); }
-    let by_hand = if p.host {
-        let mut v = hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
-                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v));
-        // A probed row is decided above, not proposed on an estimate.
-        v.retain(|a| a["key"].as_str().and_then(|k| p.wifi_probe(k)).is_none());
-        v
-    } else { Vec::new() };
+    let by_hand = hand_advice(&used, &weighed, &values);
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
     json!({
         "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
@@ -3682,38 +3758,27 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
                                 // decision starts from (it adds its own credit).
                                 "weights": used.to_json(), "weights_adapted": w.to_json(), "margins": p.margins.to_json(), "storage_write": p.io.to_json()}},
         "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
-        "advice": by_hand,
+        "advice": by_hand, "estimates": {"used": p.estimates, "rows": weighed},
     })
 }
 
 /// At most this many rows are proposed for trying by hand.
 const HAND_ADVICE_MAX: usize = 12;
-/// What a proposal has to promise under the weights: one small step on a weight of 1.
+/// What an effect that shows too seldom for the plan has to be worth when it does: one small step on a weight of 1.
 const HAND_ADVICE_MIN: f64 = 0.03;
 
-/// A row's live value and the one the machine booted with, where known.
-type LiveAndBoot = (Option<String>, Option<String>);
-
-/// The hand-set rows (effects.rs) whose estimated effects fit `w`: the best move of each, best first. `state` gives a
-/// row's live value and what the machine booted with. A row the user already changed is left alone, and nothing here
-/// ever enters the preset. The rows of the System tools pages are not autotune's to propose.
-fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn(&tune::Tunable, &str) -> bool) -> Vec<Value> {
+/// The weighed estimates (`estimate_pass`) the plan does not hold and that may still be worth a try, the best first:
+/// what is the user's to decide, what costs stability, and what helps only in some set-ups. `values`: the plan.
+fn hand_advice(w: &Weights, weighed: &[Value], values: &Map<String, Value>) -> Vec<Value> {
     let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
-    let covered = |key: &str| tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&key)
-        && when.is_some_and(|value| state(global).0.as_deref() == Some(value)));
-    let mut found: Vec<(f64, &'static crate::effects::Effect, &'static crate::effects::Move)> = Vec::new();
-    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && crate::effects::hand_only(e.key) && tune::home(e.key).is_empty()) {
-        let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
-        if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
-        let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
-        let (Some(live), boot) = state(e.key) else { continue };
-        let untouched = match e.stock { Some(stock) => live == stock, None => boot.as_ref() == Some(&live) };
-        if !untouched || live == best.1.to || covered(e.key) || !usable(t, best.1.to) { continue; }
-        found.push((best.0, e, best.1));
-    }
-    found.sort_by(|a, b| b.0.total_cmp(&a.0));
-    found.truncate(HAND_ADVICE_MAX);
-    found.iter().map(|(u, e, m)| json!({"key": e.key, "to": m.to, "dir": m.dir.key(), "u": round3(*u), "effects": m.effects_json()})).collect()
+    weighed.iter().filter(|a| {
+        let Some((t, e)) = a["key"].as_str().and_then(|k| Some((tune::find(k)?, crate::effects::of(k)?))) else { return false };
+        !t.caution && !values.contains_key(t.key) && match a["verdict"].as_str() {
+            Some("by_hand" | "stability" | "chosen") => true,
+            Some("small") => e.advise && e.moves.iter().any(|m| a["to"] == m.to && m.utility(weights) >= HAND_ADVICE_MIN - 1e-9),
+            _ => false,
+        }
+    }).take(HAND_ADVICE_MAX).cloned().collect()
 }
 
 /// tune::validate for Int/Bool rows; Choice rows are checked against the live
@@ -3743,45 +3808,108 @@ mod tests {
 
     use super::*;
 
-    /// Every row present, at the kernel's default (or, where that depends on the machine, at its boot value).
-    fn untouched(key: &str) -> LiveAndBoot {
-        let v = crate::effects::of(key).and_then(|e| e.stock).unwrap_or("as booted").to_owned();
-        (Some(v.clone()), Some(v))
-    }
-
     #[test]
-    fn hand_advice_follows_the_weights() {
-        let list = |g: Goal| hand_advice(&Weights::for_goal(g), &untouched, &|_, _| true);
-        let first = |g: Goal| format!("{}={}", list(g)[0]["key"].as_str().unwrap(), list(g)[0]["to"].as_str().unwrap());
-        assert_eq!(first(Goal::Gaming), "net.tcp_rto_max_ms=10000");
-        assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
-        assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
-        assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
-        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 8, 8, 3], "measured rows are not proposed by hand");
-        for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
-        for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
-    }
-
-    #[test]
-    fn hand_advice_leaves_the_users_choices_and_covered_rows_alone() {
-        let keys = |state: &dyn Fn(&str) -> LiveAndBoot| hand_advice(&Weights::for_goal(Goal::Gaming), state, &|_, _| true)
-            .iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        assert!(keys(&untouched).contains(&"net.tcp_rto_max_ms".to_owned()));
-        let changed = |k: &str| if k == "net.tcp_rto_max_ms" { (Some("30000".into()), Some("30000".into())) } else { untouched(k) };
-        assert!(!keys(&changed).contains(&"net.tcp_rto_max_ms".to_owned()));
-        let absent = |k: &str| if k == "net.tcp_rto_max_ms" { (None, None) } else { untouched(k) };
-        assert!(!keys(&absent).contains(&"net.tcp_rto_max_ms".to_owned()));
-        assert!(hand_advice(&Weights::for_goal(Goal::Gaming), &untouched, &|_, _| false).is_empty());
-    }
-
-    #[test]
-    fn autotune_never_sets_a_hand_set_row() {
-        for goal in Goal::ALL {
-            let out = autotune_with(goal, &legion());
-            assert!(out["advice"].as_array().unwrap().is_empty(), "another machine's rows are unknown here");
-            for k in out["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
-            for d in out["decisions"].as_array().unwrap() { assert!(!crate::effects::hand_only(d["key"].as_str().unwrap())); }
+    fn hand_advice_is_what_the_plan_leaves_to_the_user() {
+        let list = |g: Goal, p: &Profile| autotune_with(g, p);
+        let keys = |v: &Value| v["advice"].as_array().unwrap().iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        for g in Goal::ALL {
+            let out = list(g, &researched_legion());
+            assert!(keys(&out).len() <= HAND_ADVICE_MAX);
+            for k in keys(&out) {
+                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().caution && tune::home(&k).is_empty(), "{g:?}: {k}");
+            }
         }
+        assert_eq!(keys(&list(Goal::Desktop, &researched_legion()))[0], "bat.cache_ms");
+        // Without estimates in the plan, what it would have chosen is proposed instead.
+        let mut p = researched_legion();
+        p.estimates = false;
+        let with = chosen(&list(Goal::PowerSave, &researched_legion()));
+        let without = keys(&list(Goal::PowerSave, &p));
+        assert!(!with.is_empty() && with.iter().all(|c| without.contains(&c.0)), "{with:?} {without:?}");
+        // The user's own value is not argued with.
+        let mut p = researched_legion();
+        p.researched.insert("bat.cache_ms".into(), "3000".into());
+        assert!(!keys(&list(Goal::Desktop, &p)).contains(&"bat.cache_ms".to_owned()));
+    }
+
+    /// `legion` with every researched row present at its stock value.
+    fn researched_legion() -> Profile {
+        let mut p = legion();
+        p.researched = crate::effects_research::RESEARCH.iter().filter(|r| !crate::effects::MEASURED.contains(&r.key))
+            .filter_map(|r| Some((r.key.to_owned(), crate::effects::of(r.key)?.stock?.to_owned()))).collect();
+        p
+    }
+    fn chosen(out: &Value) -> Vec<(String, String)> {
+        out["decisions"].as_array().unwrap().iter().filter(|d| d["source"] == "researched")
+            .map(|d| (d["key"].as_str().unwrap().to_owned(), vstr(&d["value"]))).collect()
+    }
+
+    #[test]
+    fn a_row_no_benchmark_sees_is_only_set_on_a_researched_estimate() {
+        for goal in Goal::ALL {
+            let bare = autotune_with(goal, &legion());
+            assert!(bare["advice"].as_array().unwrap().is_empty(), "another machine's rows are unknown here");
+            for k in bare["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
+            let out = autotune_with(goal, &researched_legion());
+            let picks = chosen(&out);
+            assert!(!picks.is_empty(), "{goal:?}: nothing chosen");
+            for d in out["decisions"].as_array().unwrap() {
+                let key = d["key"].as_str().unwrap();
+                assert_eq!(d["source"] == "researched", crate::effects::hand_only(key), "{goal:?}: {key}");
+                if d["source"] != "researched" { assert!(d["estimate"].is_null()); continue; }
+                let e = &d["estimate"];
+                assert!(e["u"].as_f64().unwrap() >= MARGIN - 1e-3 && e["effects"]["stability"].as_i64().unwrap_or(0) >= 0, "{e}");
+                assert!(e["source"].as_str().unwrap().starts_with("https://") && e["by_hand"].is_null(), "{e}");
+                assert!(!tune::find(key).unwrap().caution, "{key}");
+                assert!(out["rationale"][key].as_str().unwrap().contains(e["source"].as_str().unwrap()));
+            }
+            // The rest of the plan does not change.
+            let (mut a, mut b) = (bare["preset"]["values"].clone(), out["preset"]["values"].clone());
+            for (k, _) in &picks { b.as_object_mut().unwrap().remove(k); }
+            assert_eq!(a.as_object_mut().unwrap(), b.as_object_mut().unwrap(), "{goal:?}");
+        }
+    }
+
+    #[test]
+    fn an_estimate_leaves_the_users_values_and_moot_rows_alone() {
+        let verdict = |goal: Goal, p: &Profile, k: &str| {
+            let out = autotune_with(goal, p);
+            let row = out["estimates"]["rows"].as_array().unwrap().iter().find(|e| e["key"] == k).cloned().unwrap_or(Value::Null);
+            (row["verdict"].as_str().unwrap_or("").to_owned(), chosen(&out).into_iter().find(|c| c.0 == k).map(|c| c.1))
+        };
+        let key = "nvme.apst_primary_ms";
+        let mut p = researched_legion();
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("chosen".into(), Some("50".into())));
+        // The plan's own value stays in the plan; another one is the user's.
+        p.researched.insert(key.into(), "50".into());
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("chosen".into(), Some("50".into())));
+        p.researched.insert(key.into(), "300".into());
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("yours".into(), None));
+        // One row of a family is enough.
+        let p = researched_legion();
+        assert_eq!(chosen(&autotune_with(Goal::PowerSave, &p)).iter().filter(|c| c.0.starts_with("nvme.apst_")).count(), 1);
+        // Without automatic sleep its timers do nothing.
+        let mut off = researched_legion();
+        off.defaults = Some(defaults::Defaults { values: [("pm.nvme_latency_us".to_owned(), "0".to_owned())].into(), ..Default::default() });
+        off.current.insert("pm.nvme_latency_us".into(), "0".into());
+        if autotune_with(Goal::PowerSave, &off)["preset"]["values"].get("pm.nvme_latency_us").map_or(true, |v| *v == 0) {
+            assert_eq!(verdict(Goal::PowerSave, &off, key).1, None);
+        }
+        // Two rollbacks retire a row, a rule of the user's keeps it, and the switch leaves all of them out.
+        let mut p = researched_legion();
+        p.outcomes.insert(key.into(), defaults::Outcome { rollbacks: 2, applies: 2, ..Default::default() });
+        assert_eq!(verdict(Goal::PowerSave, &p, key), ("retired".into(), None));
+        let mut p = researched_legion();
+        p.estimates = false;
+        let out = autotune_with(Goal::PowerSave, &p);
+        assert!(chosen(&out).is_empty() && out["estimates"]["used"] == false);
+        assert_eq!(verdict(Goal::Desktop, &researched_legion(), "bat.cache_ms").1, None, "autotune reads the battery through it");
+    }
+
+    #[test]
+    fn a_smaller_margin_lets_more_estimates_in() {
+        let count = |m: f64| { let mut p = researched_legion(); p.margins = DecisionMargins { estimate: m, measured: JOINT_MARGIN }; chosen(&autotune_with(Goal::Gaming, &p)).len() };
+        assert!(count(0.004) > count(MARGIN) && count(MARGIN) > count(0.1), "{} {} {}", count(0.004), count(MARGIN), count(0.1));
     }
 
     #[test]
@@ -3828,7 +3956,7 @@ mod tests {
             io: iorate::IoRate { bps: 1500 * MIB, source: iorate::Source::Probe, device: "nvme0n1".into(), class: iorate::DevClass::Nvme },
             cmdline: "root=/dev/nvme0n1p2 nowatchdog pcie_aspm=force usbcore.autosuspend=-1 processor.max_cstate=9".into(),
             defaults: None, outcomes: BTreeMap::new(), calibration: None, field_risk: BTreeMap::new(), seen_prev: BTreeMap::new(), target_profile: None, live_profile: None,
-            unusable: BTreeMap::new(), refused: RefCell::default(), host: false,
+            unusable: BTreeMap::new(), refused: RefCell::default(), host: false, estimates: true, researched: BTreeMap::new(),
             current: BTreeMap::from([
                 ("vm.min_free_kbytes".into(), "67584".into()), ("cpu.ccd_park".into(), "none".into()),
                 ("thp.enabled".into(), "always".into()), ("thp.khp_max_ptes_none".into(), "409".into()),
@@ -4685,7 +4813,7 @@ mod tests {
         sig(&mut cal, "vm.dirty", "1", "0.5", false, meas(0.40, 0.0, None), 5);
         p.current.insert("blk.read_ahead_kb".into(), "128".into());
         p.calibration = Some(cal);
-        const KNOWN: [&str; 8] = ["structural", "estimate", "measured", "joint", "pinned", "evidence", "audit", "retired"];
+        const KNOWN: [&str; 9] = ["structural", "estimate", "measured", "joint", "pinned", "evidence", "audit", "retired", "researched"];
         for g in Goal::ALL {
             let w = Weights::for_goal(g);
             let out = assemble(g, &p, w, decide_full(g, &p, w));

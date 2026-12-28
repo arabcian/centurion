@@ -187,7 +187,7 @@ pub const TUNED: &[Tuned] = &[
     docs(VM, &["vm.dirty_writeback_centisecs"], Some("500"),
       &[mv(Up, "1500", [0, 0, 1, 0, -1, 0]), mv(Down, "100", [0, 0, -1, 0, 1, 0])]),
     docs(SUSE, &["vm.dirty_expire_centisecs"], Some("3000"),
-      &[mv(Up, "6000", [-1, 1, 0, 0, -1, 0]), mv(Down, "1000", [1, -1, 0, 0, 1, 0])]),
+      &[mv(Up, "6000", [-1, 1, 0, 0, -1, 0]), mv(Down, "1000", [1, -1, -1, 0, 1, -1])]),
     docs(VM, &["vm.vfs_cache_pressure"], Some("100"),
       &[mv(Down, "50", [1, 0, 0, -1, 0, 0]), mv(Up, "200", [-1, -1, 0, 1, 0, 0])]),
     docs(VM, &["vm.defrag_mode"], Some("0"),
@@ -413,7 +413,7 @@ mod tests {
         let v = crate::effects::of("sched.preempt").expect("a tuned row is found too").to_json();
         assert_eq!((&v["basis"], &v["off"]), (&json!("docs"), &json!(null)));
         assert!(v["source"].as_str().unwrap().starts_with("https://"));
-        // The hand-set rows keep the shape the GUI already reads.
+        // A hand-set row of a System tools page has no researched source.
         let old = crate::effects::of("net.txrehash").unwrap().to_json();
         assert!(old.get("basis").is_none() && old.get("source").is_none());
     }

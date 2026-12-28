@@ -30,13 +30,15 @@ void steadyBar(QScrollArea *area);
 
 /// What the calibration knows about a value: nothing at all, only together with other settings, or its effects.
 struct Known {
-    enum Kind { NoCalibration, NotMeasured, Grouped, Measured } kind = NoCalibration;
+    enum Kind { NoCalibration, NotMeasured, Grouped, Measured, Estimated } kind = NoCalibration;
     effectwords::Effects effects;
+    std::array<std::optional<effectwords::Verdict>, 4> guess{};  ///< of an estimate: nobody measured these
     bool operator==(const Known &o) const;
 };
 
 /// Up to three arrows on a chip: green up is better, amber down is worse, a dot is no difference, "?" is unclear.
-void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<effectwords::Verdict> &v, bool chip = true);
+/// `guess`: an estimate, on a chip without a ground and with a broken edge.
+void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<effectwords::Verdict> &v, bool chip = true, bool guess = false);
 /// Four cells side by side, or one word where nothing was measured.
 void paintKnown(QPainter &p, const QRectF &area, const Known &known, bool chip = true);
 /// "latency very good, power slightly bad": the same for a screen reader and a tooltip.
@@ -94,8 +96,9 @@ private:
 /// One difference between now and a plan. `take`: with a switch in front of it.
 struct ChangeFace {
     QString key, title, from, to, why, tag;
-    bool measured = false, caution = false, chosen = false;
+    bool measured = false, estimated = false, caution = false, chosen = false;  ///< what the change rests on; neither: a rule
     std::optional<bool> take;
+    bool aside = false;  ///< no part of the plan: without a switch, but in line with the rows that have one
     Known known;
 };
 class ChangeRow final : public QAbstractButton {

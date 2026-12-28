@@ -15888,6 +15888,8 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>Also choose settings on researched estimates</source><translation>Araştırılmış tahminlerle de ayar seç</translation></message>
+        <message><source>Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals.</source><translation>Bazı ayarların etkisi hiçbir testte görünmez. Otomatik ayar o zaman belgelerin ve yayımlanmış testlerin söylediğini tartar, seyrek görülen etkiyi daha az sayar ve bunun için kararlılıktan ödün vermez. Bütün hedefler için geçerlidir.</translation></message>
         <message><source>about %1 min left</source><translation>yaklaşık %1 dk kaldı</translation></message>
         <message><source>“%1” is active again.</source><translation>“%1” yeniden etkin.</translation></message>
         <message><source>“%1” could not be applied again.</source><translation>“%1” yeniden uygulanamadı.</translation></message>
@@ -50618,6 +50620,7 @@ Now: %2</source>
 </context>
     <context>
         <name>AutotuneReport</name>
+        <message><source>Researched</source><translation>Araştırma</translation></message>
         <message><source>%1% (needs two launches of each)</source><translation>%1% (her birinden iki başlatma gerekli)</translation></message>
         <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
         <message><source>Rule</source><translation>Kural</translation></message>
@@ -54312,6 +54315,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
     </context>
     <context>
         <name>knobs</name>
+        <message><source>Estimate</source><translation>Tahmin</translation></message>
         <message><source>Measured as a group</source><translation>Grup olarak ölçüldü</translation></message>
         <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
     </context>
@@ -54356,6 +54360,13 @@ Now: %2</source><translation>Stok: %1
     </context>
     <context>
         <name>optimizestudio::Page</name>
+        <message><source>No benchmark sees it. Expected from research: %1.</source><translation>Hiçbir test bunu görmez. Araştırmaya göre beklenen: %1.</translation></message>
+        <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına, %3 tanesi araştırılmış tahminlere dayanıyor.</translation></message>
+        <message><source>Estimate</source><translation>Tahmin</translation></message>
+        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>Estimates weighed and left out</source><translation>Tartılıp dışarıda bırakılan tahminler</translation></message>
+        <message numerus="yes"><source>For %n more, the stock value is the best one for these weights.</source><translation><numerusform>%n ayarda daha bu ağırlıklar için en iyi değer varsayılan değerdir.</numerusform></translation></message>
+        <message><source>What it does to the weights</source><translation>Ağırlıklara etkisi</translation></message>
         <message><source>Nobody has described the stock value of this computer: the estimates count from the kernel's default.</source><translation>Bu bilgisayarın stok değeri tanımlanmamış: tahminler çekirdeğin varsayılanından sayılır.</translation></message>
         <message><source>not in the bar: %1</source><translation>çubukta yok: %1</translation></message>
         <message><source>Measured settings: %1</source><translation>Ölçülmüş ayarlar: %1</translation></message>
@@ -54905,7 +54916,6 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Drive</source><translation>Disk</translation></message>
         <message><source>Device</source><translation>Aygıt</translation></message>
         <message><source>You can try by hand</source><translation>Elle deneyebileceklerin</translation></message>
-        <message><source>These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.</source><translation>Bunlar kaynaktan çıkarılmış tahminlerdir, ölçülmedi. Autotune bunları kendisi yazmaz. Bir değere basarsan taslağa eklenir.</translation></message>
         <message><source>waiting</source><translation>bekliyor</translation></message>
             <message>
             <source>Weights and thresholds…</source>
@@ -55151,6 +55161,27 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
     </context>
     <context>
         <name>KnobEffects</name>
+        <message><source>It shows in everyday use, so Autotune counts %1 of the estimate.</source><translation>Günlük kullanımda görülür, bu yüzden otomatik ayar tahminin %1 kadarını sayar.</translation></message>
+        <message><source>It shows only under some load or with some devices, so Autotune counts %1 of the estimate.</source><translation>Yalnızca bazı yüklerde ya da aygıtlarda görülür, bu yüzden otomatik ayar tahminin %1 kadarını sayar.</translation></message>
+        <message><source>It shows in special set-ups or when something goes wrong, so Autotune counts %1 of the estimate.</source><translation>Özel kurulumlarda ya da bir şey ters gittiğinde görülür, bu yüzden otomatik ayar tahminin %1 kadarını sayar.</translation></message>
+        <message><source>Autotune leaves it to you: %1</source><translation>Otomatik ayar bunu sana bırakır: %1</translation></message>
+        <message><source>It is marked as risky, so you decide.</source><translation>Riskli olarak işaretli, bu yüzden kararı sen verirsin.</translation></message>
+        <message><source>It shows too seldom to count.</source><translation>Sayılmayacak kadar seyrek görülür.</translation></message>
+        <message><source>Good enough, but estimates are switched off.</source><translation>Yeterince iyi ama tahminler kapalı.</translation></message>
+        <message><source>Too small for these weights.</source><translation>Bu ağırlıklar için çok küçük.</translation></message>
+        <message><source>It costs stability, which no estimate may.</source><translation>Kararlılığa mal olur, hiçbir tahmin buna izin vermez.</translation></message>
+        <message><source>You or your system changed it already.</source><translation>Sen ya da sistemin bunu zaten değiştirmiş.</translation></message>
+        <message><source>A related setting with the same effect is in the plan.</source><translation>Aynı etkiyi yapan benzer bir ayar planda var.</translation></message>
+        <message><source>Another setting of the plan leaves it without effect.</source><translation>Plandaki başka bir ayar bunu etkisiz bırakır.</translation></message>
+        <message><source>It was taken back after trouble before.</source><translation>Daha önce sorun çıkınca geri alınmıştı.</translation></message>
+        <message><source>This computer does not take the value.</source><translation>Bu bilgisayar bu değeri kabul etmiyor.</translation></message>
+        <message><source>Centurion and the calibration read the battery through the same cache, so their readings would lag.</source><translation>Centurion ve kalibrasyon pili aynı önbellekten okur, bu yüzden okumaları gecikirdi.</translation></message>
+        <message><source>It counts only after the device or its driver starts again, so a plan could not show what it did.</source><translation>Ancak aygıt ya da sürücüsü yeniden başlayınca geçerli olur, bu yüzden plan ne yaptığını gösteremezdi.</translation></message>
+        <message><source>The device asks for the rate it was built for; another one can make it misbehave.</source><translation>Aygıt üretildiği hızı ister; başka bir hız onu bozabilir.</translation></message>
+        <message><source>A limit of the firmware or the cooling: how far to go is your decision.</source><translation>Bu, aygıt yazılımının ya da soğutmanın sınırıdır: ne kadar ileri gidileceği senin kararın.</translation></message>
+        <message><source>Which cores should run slower depends on what you run.</source><translation>Hangi çekirdeklerin yavaş çalışacağı ne çalıştırdığına bağlıdır.</translation></message>
+        <message><source>The start runs until packets are lost: more queueing for everyone, hardly more speed.</source><translation>Başlangıç paket kaybına dek sürer: herkes için daha uzun kuyruk, neredeyse hiç hız kazancı yok.</translation></message>
+        <message><source>The older sleep table is used: the drive waits 50 times the wake-up time of a state before it enters it.</source><translation>Eski uyku tablosu kullanılır: sürücü bir uyku durumuna geçmeden önce o durumun uyanma süresinin 50 katı kadar bekler.</translation></message>
         <message><source>from documentation or source code</source><translation>belgeden ya da kaynak koddan</translation></message>
         <message><source>from a measurement published for another computer</source><translation>başka bir bilgisayar için yayımlanmış ölçümden</translation></message>
         <message><source>Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.</source><translation>Paketler yine 32 KB blok kullanır: bayt başına iş azalır ama büyük boş blok gerekir.</translation></message>
@@ -55176,7 +55207,6 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Every packet needs a route lookup. Only a machine that mostly forwards packets gains.</source><translation>Her paket için yönlendirme araması gerekir. Yalnızca çoğunlukla paket ileten makine kazanır.</translation></message>
         <message><source>TCP packets need a route lookup each.</source><translation>Her TCP paketi yönlendirme araması gerektirir.</translation></message>
         <message><source>UDP packets of connected sockets, such as games and QUIC, need a route lookup each.</source><translation>Oyun ve QUIC gibi bağlı soketlerin her UDP paketi yönlendirme araması gerektirir.</translation></message>
-        <message><source>The start runs until packets are lost: quicker on long clean lines, more queueing for everyone else.</source><translation>Başlangıç paket kaybına dek sürer: uzun ve temiz hatlarda hızlı, herkes için daha uzun kuyruk.</translation></message>
         <message><source>One long download holds its share longer, others wait.</source><translation>Uzun bir indirme payını daha uzun tutar, diğerleri bekler.</translation></message>
         <message><source>On short lines a transfer recovers more slowly after a loss.</source><translation>Kısa hatlarda aktarım kayıptan sonra daha yavaş toparlanır.</translation></message>
         <message><source>No counters; tools that show traffic per connection stay empty.</source><translation>Sayaç tutulmaz; bağlantı başına trafik gösteren araçlar boş kalır.</translation></message>
@@ -55231,7 +55261,6 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Direct commands do not show up in iostat.</source><translation>Doğrudan komutlar iostat'ta görünmez.</translation></message>
         <message><source>1 switches command queuing (NCQ) off. It works around drives with faulty firmware.</source><translation>1 komut kuyruğunu (NCQ) kapatır. Hatalı yazılımlı sürücüler için çözümdür.</translation></message>
         <message><source>The drive treats all requests alike.</source><translation>Sürücü tüm istekleri eşit görür.</translation></message>
-        <message><source>The first sleep state is not used.</source><translation>İlk uyku durumu kullanılmaz.</translation></message>
         <message><source>The deepest sleep state is not used. It works around drives that vanish after idling.</source><translation>En derin uyku kullanılmaz. Boşta kaldıktan sonra kaybolan sürücüler için çözümdür.</translation></message>
         <message><source>All queues use interrupts; polled requests are handled like normal ones.</source><translation>Tüm kuyruklar kesme kullanır; yoklamalı istekler normal işlenir.</translation></message>
         <message><source>Reads and writes share the queues.</source><translation>Okuma ve yazma aynı kuyrukları paylaşır.</translation></message>
