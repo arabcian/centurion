@@ -4919,14 +4919,14 @@ mod tests {
         // effect" sent every calibrated knob back to its boot default.
         let p = ruled_signature(0.0, 0.0);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{notes:?}");
+        assert_eq!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{notes:?}");
         assert!(notes.iter().any(|n| n.contains("rule-based choice(s) kept")), "{notes:?}");
         let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
         assert_eq!(get(&d, "cpu.epp_boost"), Some(&json!("1")), "desktop keeps the rule's EPP boost when nothing speaks against it");
         // Measured clearly worse than the reference on this machine: the rule's choice goes.
         let p = ruled_signature(-0.15, -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!(1)), "{d:?}");
+        assert_ne!(get(&d, "kernel.timer_migration"), Some(&json!("1")), "{d:?}");
         // EPP boost is a rule like any other: every goal follows credible harm.
         for g in [Goal::Gaming, Goal::Throughput, Goal::Desktop] {
             let (d, _, _) = decide_weighted(g, &p, Weights::for_goal(g));
@@ -4947,7 +4947,7 @@ mod tests {
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "the signature itself is read");
         let p = gaining_signature(&[("kernel.split_lock_mitigate", "1", "0")], -0.15);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!(0)));
+        assert_eq!(get(&d, "kernel.split_lock_mitigate"), Some(&json!("0")));
     }
 
     /// A device signature: per value of the NVMe sleep limit its effect on the first read and on the machine's power.
@@ -5380,7 +5380,7 @@ mod tests {
         let mut cal = calib::Calibration::default();
         sig(&mut cal, "kernel.nmi_watchdog", "1", "0", false, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.12), mem: None, n: 1.0, ns: [1.0; 4] }, 5);
         p.calibration = Some(cal);
-        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!(0)));
+        assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!("0")));
         assert_eq!(get(&decide(Goal::Gaming, &p), "kernel.nmi_watchdog"), None);
         // A clock the kernel no longer offers is not picked; a watchdog boot parameter is the user's.
         p.clocksources = vec!["hpet".into()];
