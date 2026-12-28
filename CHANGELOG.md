@@ -13,6 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Development
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
+- CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
+  six are built every week, for a version tag and on request.
 
 ## [2026.12.3] - 2026-12-28
 

@@ -18,12 +18,13 @@ permissions:
 jobs:
   rust:
     runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only  # backtraces keep their line numbers; compiles faster
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      # cargo test runs the GPU stress tool too, on Mesa lavapipe (see gpustress).
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
-      - run: cargo test --workspace --locked
+      # The tests of the GPU stress tool run in the gpustress job. No cache here: the dependencies compile in seconds.
+      - run: cargo test --workspace --exclude centurion-gpustress --locked
       # As root in a private mount namespace: the real helper, its rollback timer and its state files.
       - name: Optimize trial goes back on its own
         env:
