@@ -2585,6 +2585,20 @@ fn cpu_rules(r: &mut Rules) {
         }
         if p.x3d_driver && !r.measured_rule("cpu.x3d_mode") { r.set("cpu.x3d_mode", "cache", "New threads prefer the boosted V-Cache die."); }
     }
+    // A cap or a die without boost that another goal or a profile left behind stays until a preset says otherwise:
+    // every goal but power saving names the full clock of the dies it does not hold back itself.
+    if p.amd() && p.multi_ccd() && !r.is(PowerSave) {
+        for c in p.ccds.iter().filter(|c| c.index < 2) {
+            let (boost, cap) = [("cpu.boost_ccd0", "cpu.max_freq_ccd0"), ("cpu.boost_ccd1", "cpu.max_freq_ccd1")][c.index];
+            // The desktop goal decides the boost of both and the cap of the V-Cache die above; `settle_dies` drops the cap of a die without boost.
+            let desktop = r.is(Desktop) && p.x3d();
+            if desktop && Some(c.index) != p.freq_ccd { continue; }
+            if !desktop { r.set(boost, "1", format!("CCD{} runs with boost, also when an earlier preset had turned it off.", c.index)); }
+            if c.max_khz > 0 && !r.out.iter().any(|d| d.key == cap) {
+                r.set(cap, c.max_khz as i64, format!("CCD{} may use its full clock of {} MHz: a lower cap left by another profile is lifted.", c.index, c.max_khz / 1000));
+            }
+        }
+    }
     // schedutil only: how soon the clock follows a load change.
     if p.schedutil() {
         r.set("cpu.schedutil_rate_limit_us", match r.g { PowerSave => 10_000, Throughput => 2_000, _ => 500 },
@@ -5048,7 +5062,7 @@ mod tests {
         assert!(boost(&harm, Goal::Desktop).is_none_or(|v| vstr(&v) == "1"), "measured loss");
         for (from, to) in [("1", "0"), ("0", "1")] {
             let p = gaining_signature(&[("cpu.boost_ccd1", from, to)], 0.15);
-            assert_eq!(boost(&p, Goal::Gaming), None);
+            assert_eq!(boost(&p, Goal::Gaming), Some(json!("1")));
             assert_eq!(boost(&p, Goal::PowerSave), None);
         }
     }
@@ -5062,7 +5076,8 @@ mod tests {
         assert_eq!(of(&gaining_signature(&[(cap, "5450000", "4400000")], 0.15), Goal::Desktop, cap).as_deref(), Some("4400000"));
         assert!(of(&harm, Goal::Desktop, cap).is_none_or(|v| v == "5450000"), "measured loss");
         let gain = gaining_signature(&[(cap, "5450000", "4400000"), ("irq.affinity", "ccd1", "all"), ("wq.cpumask", "ccd1", "all")], 0.15);
-        for g in [Goal::Gaming, Goal::Throughput, Goal::PowerSave] { assert_eq!(of(&gain, g, cap), None, "{g:?}"); }
+        for g in [Goal::Gaming, Goal::Throughput] { assert_eq!(of(&gain, g, cap).as_deref(), Some("5200000"), "{g:?}"); }
+        assert_eq!(of(&gain, Goal::PowerSave, cap), None);
         for k in ["irq.affinity", "wq.cpumask"] { assert_eq!(of(&gain, Goal::Gaming, k).as_deref(), Some("ccd1"), "{k}"); }
     }
 
@@ -5301,7 +5316,7 @@ mod tests {
         let p = gaining_signature(&[("cpu.max_freq_ccd1", "5450000", "3800000"), ("cpu.dynamic_epp", "disabled", "enabled"), ("vm.page_lock_unfairness", "5", "3")], 0.2);
         let (d, _, notes) = decide_weighted(Goal::Throughput, &p, Weights::for_goal(Goal::Throughput));
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "{notes:?}");
-        assert_eq!(get(&d, "cpu.max_freq_ccd1"), None, "no rule caps the frequency die for throughput, and no measurement may");
+        assert_eq!(int(&d, "cpu.max_freq_ccd1"), 5_450_000, "no rule caps the frequency die for throughput, and no measurement may");
         assert_eq!(get(&d, "cpu.dynamic_epp"), Some(&json!("disabled")), "the goal sets EPP itself");
         // The gaming rule's cap stays the rule's (70 % of the die's maximum), whatever the old rows say.
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));

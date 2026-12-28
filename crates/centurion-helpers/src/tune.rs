@@ -2205,6 +2205,25 @@ pub fn cpu_max_khz(c: usize) -> u64 {
         .unwrap_or(0)
 }
 
+/// The highest clock a `scaling_max_freq` file can take, where it is known: with turbo off and without amd-pstate's
+/// own number `cpuinfo_max_freq` is only the base clock.
+fn top_clock(f: &Path) -> Option<u64> {
+    let khz = |name: &str| read(&f.with_file_name(name)).and_then(|s| s.parse::<u64>().ok()).filter(|v| *v > 0);
+    khz("amd_pstate_max_freq").or_else(|| {
+        let is = |p: &str, v: &str| read(&Path::new(CPU_DIR).join(p)).as_deref() == Some(v);
+        if is("intel_pstate/no_turbo", "1") || is("cpufreq/boost", "0") { None } else { khz("cpuinfo_max_freq") }
+    })
+}
+
+fn is_clock_cap(t: &Tunable) -> bool {
+    matches!(t.target, Target::PerCcdPolicy("scaling_max_freq", _) | Target::PerCoreType("scaling_max_freq", _))
+}
+
+/// A clock cap above what the CPU can do means "no cap": it becomes the CPU's highest clock.
+fn capped_clock(f: &Path, value: &str) -> String {
+    match (value.parse::<u64>(), top_clock(f)) { (Ok(want), Some(top)) if want > top => top.to_string(), _ => value.to_owned() }
+}
+
 /// "always [madvise] never" -> ("madvise", [always, madvise, never]).
 /// Also accepts sched/preempt's "none voluntary (full) lazy".
 pub fn parse_bracketed(s: &str) -> (Option<String>, Vec<String>) {
@@ -3949,6 +3968,10 @@ fn zram_slot_path(slot: usize) -> Vec<PathBuf> {
     devs.get(slot).map(|d| d.join("mem_limit")).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
 }
+/// `mem_limit` can only be written; the limit in force is the fourth number of `mm_stat`.
+fn zram_limit(f: &Path) -> Option<String> {
+    read(&f.with_file_name("mm_stat"))?.split_whitespace().nth(3).filter(|n| n.parse::<u64>().is_ok()).map(str::to_owned)
+}
 /// More files than this no row writes.
 const GLOB_MAX: usize = 1024;
 
@@ -4811,6 +4834,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         }
         Target::SchedFeature(n) => return sched_feature_state(&read(fs.first()?)?, n).map(str::to_owned),
         Target::MinFreq => return min_policy_state(fs).map(|s| s.0),
+        Target::ZramMemLimit(_) => return zram_limit(fs.first()?),
         Target::FloorFreq => {
             let pol = policies().into_iter().next()?;
             let cur = read(&pol.join("amd_pstate_floor_freq"))?;
@@ -5090,6 +5114,7 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
                 }
             }).collect::<Result<Vec<_>, _>>()?
         }
+        _ if is_clock_cap(t) => fs.into_iter().map(|f| { let v = capped_clock(&f, value); (f, v) }).collect(),
         _ if t.kind == Kind::Bool => fs.into_iter().map(|f| {
             // no_turbo speaks the opposite of "boost".
             let value = if inverted(&f) { if value == "1" { "0" } else { "1" } } else { value };
@@ -5118,6 +5143,7 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::EthEee => return eee_get(f),
         Target::NpuMode => return npu_get(f),
         Target::DiskApm(_) => return apm_get(f),
+        Target::ZramMemLimit(_) => return zram_limit(f),
         Target::SchedExt | Target::SchedExtMode => return crate::scx::baseline(),
         // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed
         // it idled at: restoring means no cap.
@@ -5218,6 +5244,8 @@ pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
         Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => cpu_list(orig) == cpu_list(data),
         Target::Column(..) => orig.split_whitespace().eq(data.split_whitespace()),
+        // The kernel rounds the limit up to whole pages.
+        Target::ZramMemLimit(_) => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if a >= b && a - b < 4096 && (a == 0) == (b == 0)),
         // The drive stores whole kelvins: 80000 reads back as 79850.
         Target::NvmeTempWarn | Target::NvmeTempWarnOf(_) => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() <= 500),
         Target::NetQueueMask(_) => parse_cpumask(orig) == parse_cpumask(data),
@@ -5675,6 +5703,9 @@ pub fn describe_with(light: bool) -> Value {
             } else {
                 row["available"] = json!(false);
             }
+        }
+        if is_clock_cap(t) {
+            if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max() { row["max"] = json!(top); }
         }
         if matches!(t.target, Target::MinFreq) && row["current"] == "lowest_nonlinear" {
             if let Some((_, n)) = floor.flatten().filter(|(_, n)| *n > 0) {
@@ -6513,6 +6544,21 @@ mod tests {
     }
 
     #[test]
+    fn a_zram_limit_is_read_from_the_statistics() {
+        let root = std::env::temp_dir().join(format!("centurion-zram-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let (t, f) = (find("zram.1_mem_limit_bytes").unwrap(), root.join("mem_limit"));
+        let stat = |limit: &str| std::fs::write(root.join("mm_stat"), format!("    4096       74    12288 {limit:>8}    12288        0        0        0        0\n")).unwrap();
+        for limit in ["0", "4294967296"] {
+            stat(limit);
+            assert_eq!(baseline_value(t, &f).as_deref(), Some(limit));
+            assert_eq!(current_with(t, std::slice::from_ref(&f)).as_deref(), Some(limit));
+        }
+        assert!(same_value(t, "8192", "5000") && !same_value(t, "8192", "0") && !same_value(t, "0", "4096"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_clock_limit_goes_on_record_as_it_was_asked_for() {
         let root = std::env::temp_dir().join(format!("centurion-max-test-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
@@ -6525,6 +6571,9 @@ mod tests {
         assert_eq!(original_value(tmax, &max).as_deref(), Some("5684932"));
         assert_eq!(baseline_value(tmax, &max).as_deref(), Some("2500000"));
         assert!(boost_capped(&max, "5684932", "2500000"));
+        // More than the CPU can do is its highest clock, also while boost is off.
+        let plan = |v: &str| plan_with(tmax, v, vec![max.clone()]).unwrap()[0].1.clone();
+        assert_eq!([plan("6000000"), plan("5684932"), plan("4000000")], ["5684932", "5684932", "4000000"]);
         assert!(!boost_capped(&max, "2000000", "2500000"));
         // A limit below it was set by somebody.
         set("scaling_max_freq", "1250000");

@@ -1755,6 +1755,7 @@ void OptimizeTab::refresh(bool fromPoll) {
         const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
         if (exitStatus != QProcess::NormalExit || exitCode != 0 || !d.value("ok").toBool()) { needFull_ = true; setReadbackStale(true); return; }
         onDescribe(d, light);
+        if (needFull_) refresh();  // asked for while this one was under way, or found necessary by it
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
@@ -1779,7 +1780,9 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     const QJsonObject topo = d.value("topology").toObject();
     bool topoChanged = topo != topology_;
     topology_ = topo;
-    state_ = d.value("state").toObject();
+    const QJsonObject before = std::exchange(state_, d.value("state").toObject());
+    // Somebody else applied or took back something (a scene, a game, a terminal): the slow rows were kept from before that.
+    if (light) for (const char *part : {"keys", "preset", "refcount", "originals"}) needFull_ |= before.value(QLatin1String(part)) != state_.value(QLatin1String(part));
     isolation_ = d.value("isolation").toObject();  // same describe poll: no extra cost
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
@@ -2368,13 +2371,14 @@ QWidget *OptimizeTab::makeEditor(Row &r, QWidget *page) {
     QWidget *editor;
     if (r.kind == "int") {
         r.spin = new Int64SpinBox(page);
-        if (key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"))
+        if (inBytes(key))
             r.spin->enableByteUnits();
         else {
             const auto utf8 = key.toUtf8();
             const auto unit = integerunits::timeUnitForKey({utf8.constData(), static_cast<std::size_t>(utf8.size())});
             if (unit != integerunits::TimeUnit::None) r.spin->enableTimeUnits(unit);
         }
+        r.spin->setClampAbove(clampsAbove(r));
         r.spin->setMinimumWidth(120);
         r.spin->setAccelerated(true);
         // Keyboard tracking off means valueChanged only fires on Enter/focus-out,
@@ -2572,7 +2576,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
                        static_cast<QWidget *>(r.spin)})
         if (w) w->setEnabled(editable(r));
     if (!r.available) r.include->setChecked(false);
-    if (studio_ && !midEdit && (r.include->isChecked() || r.touched) && !differs(r)) {  // what waited is in place now
+    if (studio_ && (r.include->isChecked() || r.touched) && !differs(r)) {  // what waited is in place now
         const QSignalBlocker b(r.include);
         r.include->setChecked(false);
         r.touched = false;
@@ -2599,7 +2603,7 @@ bool OptimizeTab::validFor(const Row &r, const QString &v) {
     if (r.kind == "int") {
         bool ok = false;
         const qint64 n = v.toLongLong(&ok);
-        return ok && n >= r.min && n <= r.max;
+        return ok && n >= r.min && (n <= r.max || clampsAbove(r));
     }
     if (r.kind == "bool") return v == "1" || v == "0";
     // debugfs choice rows are Fixed lists; the kernel has the last word.
@@ -2647,7 +2651,7 @@ bool OptimizeTab::setEditorValue(Row &r, const QString &v0) {
             r.spin->setWord(v, v == STOCK ? tr("Stock") : v.isEmpty() ? QStringLiteral("—") : QCoreApplication::translate("OptimizationOptions", v.toUtf8().constData()));
             return true;
         }
-        if (!ok || n < r.min || n > r.max) return false;
+        if (!ok || n < r.min || (n > r.max && !clampsAbove(r))) return false;
         r.spin->setValue(n);
         return true;
     }

@@ -173,6 +173,8 @@ Row::Row(QWidget *editor, QWidget *parent, Columns::Kind kind) : QWidget(parent)
 void Row::setFace(const Face &face) {
     if (face == face_) return;
     face_ = face;
+    // The key goes while it has the focus: the editor beside it takes it, not some other row the list would scroll to.
+    if (!face_.undo && undo_->hasFocus()) editor_->setFocus(Qt::OtherFocusReason);
     undo_->setVisible(face_.undo);
     const QString what = face_.staged ? tr("Take the waiting change back") : tr("Put the stock value in the editor");
     undo_->setToolTip(what);
@@ -535,10 +537,32 @@ void List::resizeEvent(QResizeEvent *e) {
     if (heads_) heads_->setInset(bar);
 }
 
+void holdFocus(QScrollArea *area) {
+    const QWidget *has = area->window()->focusWidget();
+    if (has && area->widget() && area->widget()->isAncestorOf(has)) area->setFocus(Qt::OtherFocusReason);
+}
+void placeNow(QScrollArea *area, const std::function<int()> &at) {
+    QWidget *host = area->widget();
+    // Qt would show new widgets and place them one event later, which is one picture too late.
+    const auto parts = host->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+    for (QWidget *w : parts) if (!w->testAttribute(Qt::WA_WState_ExplicitShowHide)) w->show();
+    host->layout()->activate();
+    QEvent placed(QEvent::LayoutRequest);
+    QCoreApplication::sendEvent(area, &placed);  // the area gives its content the new height
+    area->verticalScrollBar()->setValue(at());
+}
+
 void List::arrange(const QList<QWidget *> &order) {
-    if (order == shown_) return;
-    host_->setUpdatesEnabled(false);
+    const bool top = std::exchange(toTop_, false);
+    if (order == shown_) { if (top) verticalScrollBar()->setValue(0); return; }
+    setUpdatesEnabled(false);
     const QSet<QWidget *> keep(order.begin(), order.end());
+    const int before = verticalScrollBar()->value();
+    QWidget *anchor = nullptr;
+    for (QWidget *w : std::as_const(shown_)) if (!anchor && keep.contains(w) && w->geometry().bottom() >= before) anchor = w;
+    const int offset = anchor ? anchor->y() - before : 0;
+    if (const QWidget *has = window()->focusWidget(); has && host_->isAncestorOf(has)
+        && std::none_of(order.cbegin(), order.cend(), [has](const QWidget *w) { return w == has || w->isAncestorOf(has); })) holdFocus(this);
     for (QWidget *w : std::as_const(shown_)) { column_->removeWidget(w); if (!keep.contains(w)) w->hide(); }
     int at = 0;
     bool alone = false;  // a picture and its sentence take the whole height
@@ -550,10 +574,12 @@ void List::arrange(const QList<QWidget *> &order) {
     }
     column_->setStretch(column_->count() - 1, alone ? 0 : 1);
     shown_ = order;
-    host_->setUpdatesEnabled(true);
+    placeNow(this, [&] { return top ? 0 : anchor && before > 0 ? anchor->y() - offset : before; });
+    setUpdatesEnabled(true);
 }
 void List::forget(QWidget *w) { column_->removeWidget(w); shown_.removeAll(w); }
 void List::clear() {
+    holdFocus(this);
     for (QWidget *w : host_->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) { column_->removeWidget(w); w->hide(); w->deleteLater(); }
     shown_.clear();
     texts_.clear();

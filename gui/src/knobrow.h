@@ -176,7 +176,11 @@ public:
     explicit List(QWidget *parent = nullptr);
     QWidget *host() const { return host_; }
     void setHeads(Heads *heads) { heads_ = heads; }  ///< keeps their columns over the columns of the rows
+    /// The new order comes as one picture. The topmost row that stays keeps its place on the screen, so nothing moves
+    /// under the eye; a list that was cleared and filled again stays where it was scrolled to.
     void arrange(const QList<QWidget *> &order);
+    /// What the list is about (a group, a goal, a preset). Another subject starts at the top.
+    void setSubject(const QString &subject) { if (subject != subject_) { subject_ = subject; toTop_ = true; } }
     void forget(QWidget *w);
     void clear();  ///< deletes every widget
     /// A caption, a remark or a remark with a link, kept by id so that it is not made again for every arrangement.
@@ -192,6 +196,13 @@ private:
     QPointer<Heads> heads_;
     QList<QWidget *> shown_;
     QHash<QString, QWidget *> texts_;
+    QString subject_;
+    bool toTop_ = false;
 };
+/// Hiding or deleting the widget with the keyboard focus hands the focus to the next one, and a list scrolls to it.
+/// Before widgets of `area` go, the focus therefore moves to the area itself.
+void holdFocus(QScrollArea *area);
+/// Places what was just put into `area` now instead of one event later, and scrolls to `at`.
+void placeNow(QScrollArea *area, const std::function<int()> &at);
 
 }  // namespace knobs

@@ -54554,6 +54554,8 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
         <message><source>Measured values · press to use one</source><translation>Ölçülen değerler · seçmek için bas</translation></message>
         <message><source>(stock)</source><translation>(stok)</translation></message>
+        <message><source>A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.</source><translation>Birimsiz yazılan sayı bayt sayılır. “512 MiB” ya da “4 GiB” de yazabilirsin.</translation></message>
+        <message><source>A number without a unit counts as %1. You can also type “500 us”, “20 ms” or “2 s”.</source><translation>Birimsiz yazılan sayı %1 sayılır. “500 us”, “20 ms” ya da “2 s” de yazabilirsin.</translation></message>
         <message><source>Where the value comes from</source><translation>Değer nereden geliyor</translation></message>
         <message><source>Not present on this kernel or hardware.</source><translation>Bu çekirdekte ya da donanımda yok.</translation></message>
         <message><source>Stock</source><translation>Stok</translation></message>
