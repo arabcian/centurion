@@ -37,6 +37,8 @@ public:
     /// Offsets the owner accepts: a dragged point stops there instead of jumping back on release.
     void setOffsetRange(int lowestMhz, int highestMhz) { lowest_ = lowestMhz; highest_ = highestMhz; }
     void select(const QSet<int> &points, int current);
+    /// Off: the graph can still be looked at (zoom, pan, selection, point notes), but no point moves.
+    void setEditable(bool on) { if (on == editable_) return; editable_ = on; if (!on) cancelDrag(); }
     /// Ends a drag that cannot finish. A single point goes back to where it stood: its move was only a preview.
     void cancelDrag();
     /// Full view of the curve; also resets zoom and pan.
@@ -72,7 +74,7 @@ Q_SIGNALS:
     void pointEdited(int index, int freqMhz);
     /// Whole selection shifted by `deltaMhz` (arrow keys).
     void selectionShifted(int deltaMhz);
-    /// The whole curve stands `totalMhz` from where it was at the press; `first` is the first step of a drag.
+    /// The selected points stand `totalMhz` from where they were at the press; `first` is the first step of a drag.
     void curveDragged(int totalMhz, bool first);
 
 protected:
@@ -108,6 +110,7 @@ private:
 
     QVector<QPointF> pts_, baseRef_, readRef_;
     bool analysis_ = false;
+    bool editable_ = true;
     bool showBase_ = true, showRead_ = true;
     QSet<int> sel_, invalidPoints_;
     QVector<QPointF> live_;
