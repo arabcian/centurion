@@ -598,7 +598,7 @@ void TestingPage::setUnlocked(bool unlocked) {
         }
         showWmi();
     }
-    graphicsEffect()->setEnabled(!unlocked);
+    if (auto *faded = graphicsEffect()) faded->setEnabled(!unlocked);  // none with plain graphics
     setEnabled(unlocked);
     updateControls();
     setToolTip(unlocked ? QString() : tr("Unlock Centurion with your PIN to use the Misc tools."));
