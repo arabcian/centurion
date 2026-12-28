@@ -63,6 +63,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scrolls the list elsewhere or selects another setting.
 - **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
   read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+- **Optimize asks the system for less.** The look at all settings every four seconds while the page is open makes about half as many system calls, with
+  the same answer. Checking stored presets and values got cheaper in the same way.
 
 ### Packages
 - **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.

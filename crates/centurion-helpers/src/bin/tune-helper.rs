@@ -401,12 +401,14 @@ impl State {
     }
 
     fn to_json(&self) -> Result<Value, String> {
+        let keys: std::collections::HashSet<&str> = self.baseline.iter().map(|(k, _, _)| k.as_str()).collect();
+        let paths: std::collections::HashSet<&Path> = self.baseline.iter().map(|(_, p, _)| p.as_path()).collect();
         let origins: Map<String, Value> = self.origins.iter()
-            .filter(|(k, _)| self.baseline.iter().any(|(b, _, _)| b == *k)).map(|(k, o)| (k.clone(), json!(o))).collect();
+            .filter(|(k, _)| keys.contains(k.as_str())).map(|(k, o)| (k.clone(), json!(o))).collect();
         let game = self.game.as_ref().map(|g| json!({"scene_only": g.scene_only, "preset": g.preset, "partial": g.partial, "source": g.source, "fresh": g.fresh,
             "prev": g.prev.iter().map(|(k, p, v)| json!([k, p, v])).collect::<Vec<_>>()}));
         let storage_stamps: Map<String, Value> = self.storage_stamps.iter()
-            .filter(|(p, _)| self.has(p)).map(|(p, v)| Ok((p.to_str().ok_or("invalid storage path encoding")?.to_owned(), v.clone())))
+            .filter(|(p, _)| paths.contains(p.as_path())).map(|(p, v)| Ok((p.to_str().ok_or("invalid storage path encoding")?.to_owned(), v.clone())))
             .collect::<Result<_, &str>>()?;
         Ok(json!({
             "version": 2, "origins": origins, "game": game, "storage_stamps": storage_stamps,
@@ -525,6 +527,7 @@ fn in_place(row: &Value) -> bool { row["ok"] == true && row.get("skipped").is_no
 /// nothing. Returns what can be written and a reply row for everything else.
 /// `scx_active`: a sched_ext scheduler will be running while the values are written.
 fn vet(values: &Map<String, Value>, scx_active: bool) -> (Vec<Planned>, Vec<Value>) {
+    let _pass = tune::read_pass();
     let mut out = Vec::new();
     let mut values = tune::without_summaries(values);
     values.retain(|k, _| {
@@ -605,6 +608,7 @@ fn live_number(key: &str) -> Option<i64> { tune::find(key).and_then(tune::curren
 /// What the settings of a request mean for each other and for the ones that stay as they are: takes out every pair that
 /// would stand the wrong way round and every setting whose scheduler or governor is not the one in use.
 fn relate(rows: &mut Vec<Planned>, out: &mut Vec<Value>) {
+    let _pass = tune::read_pass();
     loop {
         let bad = {
             let want = |k: &str| rows.iter().find(|r| r.t.key == k)?.value.parse().ok();
@@ -892,6 +896,8 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
     let mut tried_stamps = StorageStamps::new();
     // Files with a recorded original: IRQ and PCI rows look up hundreds of them under the tune lock.
     let mut recorded: std::collections::HashSet<PathBuf> = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
+    // Recorded path -> the file it names, each looked up once per request.
+    let mut real: std::collections::HashMap<PathBuf, Option<PathBuf>> = std::collections::HashMap::new();
     // (result index, tunable, file, value it should hold): read back once all rows are written.
     let mut verify = Vec::new();
     let mut fresh_latency = std::collections::HashSet::new();
@@ -911,8 +917,7 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             continue;
         }
         if !std::mem::take(&mut first) { std::thread::sleep(tune::KNOB_GAP); }
-        let fs = tune::files(t);
-        let before = tune::reading(t);
+        let (fs, before) = { let _pass = tune::read_pass(); (tune::files(t), tune::reading(t)) };
         if let Some(snapshot) = replacement.filter(|_| tune::scoped_storage(t)) {
             let expected = snapshot.targets.get(t.key);
             let actual = fs.iter().collect::<std::collections::BTreeSet<_>>();
@@ -949,9 +954,11 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
         // Files this row should hold its value in afterwards: written ones and those already at it.
         let mut checks: Vec<(PathBuf, String)> = Vec::new();
         let mut row_stamps = StorageStamps::new();
-        // Recorded paths that are aliases (not canonical) and the canonical file they name: resolved once per row,
-        // not once per baseline entry for every planned file. Rows recorded in this loop are canonical already.
+        // Recorded paths that are aliases (not canonical) and the canonical file they name. Rows recorded in this loop are
+        // canonical already.
         let mut aliases: Option<std::collections::HashSet<PathBuf>> = None;
+        // Numbered storage slots are looked up afresh each time: they can move to another drive.
+        let pass = (!tune::scoped_storage(t)).then(tune::read_pass);
         for (f, data) in plan {
             if tune::scoped_storage(t) {
                 let Some(stamp) = tune::storage_stamp(t, &f) else { errs.push("storage target identity unavailable".into()); continue };
@@ -964,7 +971,7 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
                     }
                 }
                 let aliases = aliases.get_or_insert_with(|| st.baseline.iter()
-                    .filter_map(|(_, p, _)| p.canonicalize().ok().filter(|c| c != p)).collect());
+                    .filter_map(|(_, p, _)| real.entry(p.clone()).or_insert_with(|| p.canonicalize().ok()).clone().filter(|c| c != p)).collect());
                 if aliases.contains(&f) {
                     errs.push("legacy alias overlaps a current storage target; original preserved".into()); continue;
                 }
@@ -1001,6 +1008,7 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             }
             todo.push((f, data, fresh));
         }
+        drop(pass);
         let fresh_n = todo.iter().filter(|x| x.2).count();
         if fresh_n > 0 || prev_n > 0 {
             if let Err(e) = st.save() {
@@ -1150,7 +1158,10 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             }
         }
         let mut bad: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
+        let mut pass = None;
         for Readback { row: i, tunable: t, path: f, expected: data, stamp } in verify {
+            // The identity of a storage target is looked up afresh for every file.
+            pass = if tune::scoped_storage(t) { None } else { pass.or_else(|| Some(tune::read_pass())) };
             let r = &mut results[*i];
             let strict = tune::scoped_storage(t) || t.key == "sched.ext";
             let Some(live) = checked_readback(t, f, stamp.as_ref()) else {
@@ -1796,6 +1807,7 @@ fn apply_each(st: &mut State, ask: Ask) -> Value {
         rows = rest;
         results.extend(fair.iter().map(|r| r.refuse(Refusal::new(Code::Conflict, "scheduler restore not verified").by("sched.ext")).to_row(r.t.key)));
     }
+    let pass = tune::read_pass();
     relate(&mut rows, &mut results);
 
     // Risky values: only those known on this computer, or as a trial.
@@ -1819,6 +1831,7 @@ fn apply_each(st: &mut State, ask: Ask) -> Value {
         }
     }
 
+    drop(pass);
     let (written, _) = write_rows(st, rows, ask.game, Rule::Each, ask.storage);
     results.extend(written);
     let waiting: Vec<&str> = tried.iter().map(|r| r.t.key).collect();
@@ -2676,6 +2689,7 @@ fn stale_approval(record: &Value) -> Result<Option<String>, &'static str> {
 /// Any user, read-only: whether each approved copy in the preset store is still current (stale_approval).
 /// "sha256" names the exact copy checked, so a later approval is not taken for this one.
 fn op_preset_check() -> Value {
+    let _pass = tune::read_pass();
     let mut out = check_preset_dir(Path::new(PRESET_DIR));
     if out["ok"] == true {
         if let Some(boot) = check_boot_copy(Path::new(BOOT_FILE)) { out["boot"] = boot; }
@@ -2686,6 +2700,7 @@ fn op_preset_check() -> Value {
 /// Any user, read-only: what would become of these values, one row per setting in the form of an apply reply. Whether a
 /// risky value is confirmed is not part of it: describe says that.
 fn op_check_values(req: &Value) -> Value {
+    let _pass = tune::read_pass();
     let Some(values) = req["values"].as_object().filter(|v| v.len() <= TUNABLES.len()) else { return json!({"ok": false, "error": "values must be an object"}) };
     let ending = values.get("sched.ext").is_some_and(|v| v == "none");
     let (mut rows, mut results) = vet(values, centurion_helpers::scx::active() && !ending);

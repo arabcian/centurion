@@ -1001,6 +1001,19 @@ A refused row carries `key`, `ok`, `code`, `error` (English, for the log) and wh
 blanks at the ends and refuses the rest with the right spelling in `near`. A number outside the range is never cut to the limit.
 `tune::validate` stays strict for stored values.
 
+### Reading fast without reading stale
+
+`tune::read_pass()` starts a stretch of reads: until its guard is dropped, the thread looks up the files of a row, the real path of a directory, the
+PCI devices, the GPU tree and the NVMe drives once. Values are never kept, only where they are. `describe`, `vet`, `relate` and the check of stored
+presets run inside one. Any write ends it, so the checks right before and after a write (identity of a drive, GPU tree, sleeping device) always look
+again. Do not hold one across a sleep or around `write_rows`.
+
+The state record is written once per setting that changes, before its files are, and not once for all: a value that an earlier row of the same
+request moves (the EPP follows the governor) has to be on record as it is right before its own write.
+
+The light `describe` keeps the option lists: the GUI builds its choices from every reply, and some lists change while the page is open (EPP
+with the governor, CCDs with parking).
+
 ### How a request is applied
 
 `tune-helper.rs`: `vet` looks at every value on its own, `relate` at pairs and needs, `Gate` at the permission for risky values. What does not
