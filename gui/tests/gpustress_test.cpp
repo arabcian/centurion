@@ -54,13 +54,20 @@ int main(int argc, char **argv) {
                 {"verdict","pass"},{"curve_unchanged",true},{"curve_journal_verified",true},
                 {"errors",0},{"faults",0},{"curve_fp","fp"},{"driver","drv"},{"boot","boot"},
                 {"active_s",60},{"requested_seconds",60},
-                {"experiment",QJsonObject{{"profile",name}}},
+                {"experiment",QJsonObject{{"profile",name},{"requested_rounds",QJsonValue()},{"rounds",4000+repeat}}},
                 {"test_loads",QJsonObject{{name,QJsonObject{{"passes",1}}}}},
                 {"submissions",QJsonObject{{"coverage_complete",true},{"timing_invalid",0}}},
                 {"load",QJsonObject{{"window_watts",watts},{"window_power_valid",true},{"window_intervals",50}}}});
         }
     }
     CHECK(powerWinner(powers,"p").value_or("")=="power-4");
+    // The size each run fitted for itself may differ; one that was asked for may not.
+    auto fixedSize=powers;
+    auto lastRun=fixedSize.last().toObject();
+    auto shape=lastRun["experiment"].toObject();
+    shape["requested_rounds"]=4001;lastRun["experiment"]=shape;
+    fixedSize.replace(fixedSize.size()-1,lastRun);
+    CHECK(!powerWinner(fixedSize,"p"));
     powers.removeLast();
     CHECK(!powerWinner(powers,"p"));
 

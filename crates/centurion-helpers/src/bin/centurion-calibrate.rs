@@ -102,6 +102,7 @@ mod need;
 mod park;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
+use centurion_helpers::calctx::WIFI_JOURNAL;
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
 const EXIT_POWER: i32 = 75;
 
@@ -121,12 +122,14 @@ fn catch_stop_signals() {
         if libc::signal(libc::SIGHUP, stop) == libc::SIG_IGN { libc::signal(libc::SIGHUP, libc::SIG_IGN); }
     }
 }
-/// The knobs, then the fan, then (only when both are back) the scene's power context. Whatever is not
-/// confirmed keeps its journal.
+/// The knobs, then the fan, then (only when both are back) the scene's power context, and last the Wi-Fi adapter,
+/// which takes the settings it starts with. Whatever is not confirmed keeps its journal.
 fn restore_all(j: &mut Journal) -> Vec<String> {
     let mut errs = j.restore();
     if let Err(e) = fan_unlock() { errs.push(e); }
     if errs.is_empty() { errs.extend(centurion_helpers::calctx::restore_scene_power()); }
+    // Whatever else failed: without it the computer may have no network.
+    if let Err(e) = wifi_back() { errs.push(e); }
     errs
 }
 /// A panic aborts the release build before any destructor runs - printing to a closed terminal or a
@@ -3489,7 +3492,7 @@ fn guard_main() {
     unsafe { for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] { libc::signal(s, libc::SIG_IGN); } }
     let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
     for _ in 0..20 {
-        if ![JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) { return; }
+        if !recovery_left() { return; }
         let done = std::process::Command::new("/proc/self/exe").arg("--restore").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()).status();
         if done.is_ok_and(|s| s.success()) { return; }
@@ -3708,7 +3711,7 @@ fn main() {
     if flag("--restore") {
         if centurion_helpers::calibration_hold().is_some() { die("live calibration hold: stop it before manual recovery"); }
         let mut j = Journal::load().unwrap_or_else(|e| die(&e));
-        let n = j.entries.len();
+        let (n, wifi) = (j.entries.len(), centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL));
         let errs = restore_all(&mut j);
         let left = j.entries.len();
         println!("restored {} of {n} file(s)", n - left);
@@ -3716,6 +3719,11 @@ fn main() {
             std::fs::remove_file(JOURNAL).unwrap_or_else(|e| die(&format!("journal: {e}")));
             println!("{left} original(s) explicitly dropped; live values may remain changed");
         } else if left > 0 { eprintln!("{left} original(s) retained; run --restore again"); }
+        if wifi && !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { println!("the interrupted Wi-Fi probe is cleaned up"); }
+        else if wifi && flag("--drop") {
+            std::fs::remove_file(WIFI_JOURNAL).unwrap_or_else(|e| die(&format!("Wi-Fi journal: {e}")));
+            println!("the Wi-Fi adapter's record explicitly dropped; Wi-Fi may stay off until the next start of the computer");
+        }
         if !errs.is_empty() { die(&format!("restoration incomplete: {}", errs.join("; "))); }
         centurion_helpers::stability::inflight_clear();
         if centurion_helpers::calibration_hold().is_none() { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); centurion_helpers::stability::record_calibration(false); }
@@ -3733,6 +3741,7 @@ fn main() {
     if flag("--boot-run") { std::process::exit(boot_run()); }
     if !Journal::load().unwrap_or_else(|e| die(&e)).entries.is_empty()
         || centurion_helpers::calctx::recovery_exists(FAN_JOURNAL)
+        || centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL)
         || centurion_helpers::calctx::recovery_exists(centurion_helpers::calctx::SCENE_JOURNAL) {
         die("an interrupted run left changes: sudo centurion-calibrate --restore first");
     }
@@ -4075,8 +4084,12 @@ fn take_hold(why: &str) -> bool {
 }
 
 const FAN_JOURNAL: &str = "/run/centurion/calibrate-fan.json";
+/// Whether anything a calibration changed is still on record.
+fn recovery_left() -> bool {
+    [JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL, WIFI_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p))
+}
 fn ensure_recovery_clear() {
-    if [JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) {
+    if recovery_left() {
         die("calibration restoration incomplete; run --restore before another session");
     }
 }
@@ -5242,6 +5255,44 @@ fn wifi_restart(iface: &str, how: WifiRestart, card: &std::path::Path, driver: &
     }
 }
 
+/// The adapter a probe restarts. A process killed between "off" and "on" leaves no Wi-Fi behind, so this is written
+/// before the first restart and removed after the last one, with the original setting back in place.
+#[derive(Clone, Debug, PartialEq)]
+struct WifiCard { iface: String, how: WifiRestart, card: PathBuf, driver: PathBuf }
+
+impl WifiCard {
+    fn encode(&self) -> String {
+        json!({"iface": self.iface, "restart": if self.how == WifiRestart::Driver { "driver" } else { "interface" }, "card": self.card, "driver": self.driver}).to_string()
+    }
+    fn decode(text: &str) -> Option<WifiCard> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let path = |k: &str, root: &str| v[k].as_str().map(PathBuf::from)
+            .filter(|p| p.starts_with(root) && p.components().all(|c| c != std::path::Component::ParentDir));
+        Some(WifiCard {
+            iface: v["iface"].as_str().filter(|i| !i.is_empty() && !i.contains('/') && *i != "." && *i != "..")?.to_owned(),
+            how: match v["restart"].as_str()? { "driver" => WifiRestart::Driver, "interface" => WifiRestart::Interface, _ => return None },
+            card: path("card", "/sys/devices")?, driver: path("driver", "/sys/bus")?,
+        })
+    }
+    /// Starts the adapter again. One that was taken out meanwhile has nothing to go back to; a name that
+    /// belongs to another adapter by now is left alone.
+    fn back(&self, restart: impl FnOnce(&WifiCard) -> Result<(), String>) -> Result<(), String> {
+        if !self.card.exists() { return Ok(()); }
+        if self.how == WifiRestart::Interface && !self.card.join("net").join(&self.iface).exists() {
+            return Err(format!("{}: the Wi-Fi interface is gone from its adapter", self.iface));
+        }
+        restart(self)
+    }
+}
+
+/// Brings back the adapter of an unfinished probe; nothing to do without a record.
+fn wifi_back() -> Result<(), String> {
+    if !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { return Ok(()); }
+    let w = centurion_helpers::read_root_file(WIFI_JOURNAL, 4096).as_deref().and_then(WifiCard::decode).ok_or("Wi-Fi journal unreadable; retained")?;
+    w.back(|w| wifi_restart(&w.iface, w.how, &w.card, &w.driver))?;
+    std::fs::remove_file(WIFI_JOURNAL).map_err(|e| format!("Wi-Fi journal: {e}"))
+}
+
 /// `--wifi-probe`: 802.11 power save off and on in 15 s blocks, while the local gateway (and nothing else) is
 /// pinged about twice a second: what a packet after a quiet moment waits for the radio. Autotune takes it in place
 /// of its estimate. The setting goes back whatever happens; the network's name and addresses are not stored.
@@ -5290,6 +5341,10 @@ fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> 
         if let Err(e) = j.set(key, v) { failed = Some(format!("{key}: {e}")); break; }
         let mut t0 = t0;
         if restart != WifiRestart::No && running != Some(v) {
+            if running.is_none() {
+                let w = WifiCard { iface: iface.clone(), how: restart, card: card.clone(), driver: driver.clone() };
+                if let Err(e) = centurion_helpers::write_root_file(WIFI_JOURNAL, w.encode().as_bytes()) { failed = Some(e); break; }
+            }
             running = Some(v);
             if let Err(e) = wifi_restart(&iface, restart, &card, &driver) { failed = Some(e); break; }
             let Some(p) = connected() else { failed = Some(format!("Wi-Fi did not connect again within {} s: nothing stored", WIFI_BACK.as_secs())); break };
@@ -5314,7 +5369,7 @@ fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> 
     eprintln!();
     let errs = j.restore();
     // The adapter still runs with the last value tried.
-    let back = if running.is_some() { wifi_restart(&iface, restart, &card, &driver) } else { Ok(()) };
+    let back = wifi_back();
     if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
     back?;
     if let Some(e) = failed { return Err(e); }
@@ -5400,6 +5455,31 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    #[test]
+    fn a_killed_wifi_probe_leaves_a_record_that_brings_the_adapter_back() {
+        let w = WifiCard { iface: "wlan0".into(), how: WifiRestart::Driver, card: "/sys/devices/pci0000:00/0000:04:00.0".into(), driver: "/sys/bus/pci/drivers/rtw89_8852ce".into() };
+        assert_eq!(WifiCard::decode(&w.encode()), Some(w.clone()));
+        for (from, to) in [("wlan0", "../x"), ("/sys/devices/", "/tmp/"), ("/sys/bus/", "/sys/bus/../../tmp/"), (":\"driver\"", ":\"no\""), ("{", "")] {
+            assert!(w.encode().contains(from), "{from}");
+            assert_eq!(WifiCard::decode(&w.encode().replacen(from, to, 1)), None, "{from}");
+        }
+        let card = std::env::temp_dir().join(format!("centurion-wifi-card-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&card);
+        // Taken out: nothing is started, nothing is left to do.
+        let mut w = WifiCard { card: card.clone(), ..w };
+        assert_eq!(w.back(|_| panic!("no adapter")), Ok(()));
+        // Without its driver the card has no interface; that is what the driver's start brings back.
+        std::fs::create_dir_all(&card).unwrap();
+        assert_eq!(w.back(|_| Err("busy".into())), Err("busy".into()));
+        assert_eq!(w.back(|_| Ok(())), Ok(()));
+        // An interface is started by name only while it is this card's.
+        w.how = WifiRestart::Interface;
+        assert!(w.back(|_| panic!("another adapter's name")).is_err());
+        std::fs::create_dir_all(card.join("net/wlan0")).unwrap();
+        assert_eq!(w.back(|_| Ok(())), Ok(()));
+        std::fs::remove_dir_all(card).unwrap();
     }
 
     /// A switch goes back first, then only what it reset, each row behind those it depends on; what was refused

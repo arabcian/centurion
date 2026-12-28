@@ -18,6 +18,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
 - Events & Alerts keeps no empty strip free when there is no saved day to draw.
 
+### Development
+- `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
+
 ## [2026.12.3] - 2026-12-28
 
 ### Screen effects
