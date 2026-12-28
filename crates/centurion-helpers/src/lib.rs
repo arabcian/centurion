@@ -96,6 +96,7 @@ pub mod tunehistory;
 pub mod wakeup;
 pub mod wifi;
 pub mod wlog;
+pub mod workload;
 
 /// The first processor block of /proc/cpuinfo (vendor, family, model, name are
 /// identical across CPUs), read once per process. The whole file is one

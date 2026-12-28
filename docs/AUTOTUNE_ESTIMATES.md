@@ -13,6 +13,8 @@ score = (sum over the weights of weight x size) x reach x confidence
 
 A setting enters the plan when its score reaches the margin for estimates (0.016 unless you change it), the change costs no stability, the setting still has its
 stock value and nothing below keeps it for you. Of several settings with the same effect only the best one is taken.
+A setting that the workloads of the goal do not notice stays out whatever its score is, and one they touch only on the side needs twice the margin
+(see "What a goal is for" in AUTOTUNE.md).
 Nothing here was measured on your machine. The size of an effect is a judgement; the source backs its direction.
 
 ## CPU

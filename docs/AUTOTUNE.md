@@ -60,6 +60,48 @@ calibrated knobs uses a modesty of 0.05 and the same margin (0.016), see *Decisi
 ordinal estimates taken from kernel documentation plus this machine's evidence;
 a knob that fixes a problem the machine does not show earns nothing.
 
+## What a goal is for
+
+Every goal stands for a few workloads (`workload.rs`), and a setting enters its plan only when one of them notices it:
+
+| goal | about | on the side | no part of it |
+|---|---|---|---|
+| **Gaming** | games | everyday desktop use, file transfers, network traffic | long computations, idle time |
+| **Bare throughput** | builds and long computations, file transfers | network traffic | games, desktop use, idle time |
+| **Optimal desktop** | everyday desktop use, network traffic, battery and idle time | file transfers | games, long computations |
+| **Power saving** | battery and idle time | everyday desktop use | games, long computations, file transfers, network traffic |
+
+One table names the workloads of each setting, by families (`cpu.*`, `net.wifi_power_save`); the longest pattern that
+fits counts. A test fails for a setting without an entry. Which setting belongs to which workload is a judgement from
+what the kernel documents it to do, not a measurement. What follows from it (`scope_pass`):
+
+- **about** (`direct`): the setting is decided as described above.
+- **on the side** (`indirect`): it has to win by twice the margin. A rule has no score of its own, so the researched
+  estimate of its value is held against that margin. Without an estimate it is left to you.
+- **no part of it** (`irrelevant`): it stays out, however well it scores. This happens before the joint search, so such a
+  setting cannot sway the choice of the others.
+- **cannot be told** (`uncertain`): it stays out and is listed under "You can try by hand" with the reason.
+
+A measurement on this machine outranks the table: a setting that the benchmarks see and that gains at least twice the
+measured margin beyond its noise is treated as `indirect`. Records of one setting at a time need the evidence of two runs.
+
+Not judged at all: repairs of a value that a tool left behind (clock source, a parked CCD, expedited RCU, MGLRU, KSM,
+workqueue scope), repairs of the safety audit, and the roles of the cores in a game. Settings that one rule writes
+together (BBR and fq, the swap rows, the two HDA rows) stay or go together.
+
+**Changing the goal.** Applying a preset, a scene or the proposal takes back what it does not name. For the other ways
+(*Apply checked* in the Classic look, a preset for a game) the plan does it itself: a live value that is held by an
+earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use for, goes back to its boot value. A
+value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
+back, unless this goal's own rule names another value.
+
+**Fewer changes.** Of two values that win by about the same (within one margin) the one in effect stays.
+
+In the report: `workloads` lists the goal's workloads with `relation` (`direct`, `indirect`). Each of `decisions` has
+`workloads` and `relation`; `restore` there means that no workload needs the setting and that it undoes what something
+else left behind. An entry of `skipped` that was left out for the goal has `code` (`irrelevant`, `indirect_small`,
+`uncertain`), `value` (what would have been set), `workloads` and `note`. Entries without `code` are not possible on this machine.
+
 ## Rules and measurements
 
 A rule's choice is prior knowledge (kernel documentation plus this machine's
@@ -1436,7 +1478,8 @@ alone). The wireless power-management switch keeps them from being turned on.
 validated on and it resumes in about a second; S3 (`deep`) saves drain but its firmware path is
 rarely tested on new machines (and riskier still with `pcie_aspm=force`). Both values are scored
 against a neutral point, so whichever is the boot default the other is weighed against it: from a
-`deep` boot default gaming, desktop and throughput move to s2idle and power saving keeps deep; from
+`deep` boot default the desktop goal moves to s2idle and power saving keeps deep (gaming and
+throughput leave the suspend mode alone, nothing they are for notices it); from
 an s2idle boot default no goal moves to deep with its default weights (a power weight of about 2.5
 or more still can). Boot parameters win:
 `usbcore.autosuspend=` → USB autosuspend is never touched; `pcie_aspm=force` →
@@ -1467,6 +1510,7 @@ A row is chosen (source `researched`) when its score reaches the Autotune win th
 - was changed by you or your system, or is refused by this computer
 - is overridden by another setting of the plan
 - was part of a proposal that had to be taken back
+- is noticed by nothing the goal is for, see [What a goal is for](#what-a-goal-is-for)
 
 Of settings that do the same thing only the best one is taken. Two steps in one direction at stock weights are rare, so
 usually no more than one or two rows get in; a lower win threshold lets more in. The report lists every estimate it
