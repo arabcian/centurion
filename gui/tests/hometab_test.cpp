@@ -3,6 +3,8 @@
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
+#include "../src/testingpage.h"
+#include "../src/unlock.h"
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -3173,6 +3175,20 @@ static void optimizeLazyTest() {
 }
 
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
+/// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
+static void miscPageTest() {
+    TestingPage page;
+    page.show();
+    CHECK(!page.isEnabled());
+    CHECK(!page.grab().isNull());
+    auto &lock = unlock::Manager::instance();
+    for (const bool unlocked : {true, false}) {
+        Q_EMIT lock.changed(unlocked);
+        CHECK(page.isEnabled() == unlocked);
+        CHECK(!page.grab().isNull());
+    }
+}
+
 static void studioWidgetsTest() {
     CHECK(theme::experimentalEnabled());
     using Curve = QVector<int>;
@@ -3300,6 +3316,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
     else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
+    else if (app.arguments().contains("--misc-page")) miscPageTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
