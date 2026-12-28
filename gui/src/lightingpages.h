@@ -6,10 +6,14 @@
 class QButtonGroup;
 class QHBoxLayout;
 class QStackedWidget;
+class QListWidget;
 
 class LightingPages : public QWidget {
     Q_OBJECT
 public:
+    static QListWidget *effectList();
+    static QWidget *side(QWidget *top, QWidget *foot);
+    static QPixmap colorDisc(const QColor &color);
     explicit LightingPages(QWidget *parent = nullptr);
     /// Adds a section; `key` names it in gui.ini so a reordered list still opens the same one.
     void addPage(QWidget *page, const QString &key, const QString &title, const QString &subtitle);

@@ -28,6 +28,9 @@ onay kutusu işaretliyken koruyun.</li>
 <ul>
 <li><b>Dört haneli PIN'i yenileyin.</b> Yeni PIN'ler 6–12 haneli ya da 12–64 karakterlik bir parola. Eskisi çalışmayı sürdürür, ama
 bilgisayarınızdaki bir program ile donanım sınırlarınız arasında duran tek şey odur. Yukarıdaki <b>PIN'i değiştir…</b>'e basın.</li>
+<li><b>Riskli ayarlar artık sizin onayınızı istiyor.</b> Sahneler, oyunlar ve açılış, riskli bir değeri yalnızca bu bilgisayarda bir kez
+tuttuysanız yazıyor. Onlar için önceden saklanmış ön ayarlardaki riskli değerler tutulmuş sayılıyor. Dışarıda kalan olursa bildirim söylüyor; ayarı
+<b>Optimizasyon</b> sayfasında deneyip <b>Tut</b>'a basın.</li>
 <li><b>Bilgisayarı yeniden başlatın</b>: açılış hizmetlerini ya da ağ korumasını kullanıyorsanız gerekli. O zamana kadar eski sürümleri
 çalışır.</li>
 <li><b>Açılış hizmetleri artık açılış korumasına bağlı.</b> Koruma başlayamazsa hiçbir açılış ön ayarı uygulanmaz. Ana sayfa açılış ön
@@ -42,7 +45,9 @@ geçer. Silin ya da kurulu dosyayla karşılaştırın. Böyle bir kopya yapmad�
 <li>Tek çerçevede dört görünüm: <b>Ayarlar</b>, <b>Otomatik ayar</b>, <b>Ön ayarlar</b> ve <b>Geçmiş</b>. Her ayar ne yaptığını ve
 kalibrasyonun bu bilgisayarda ne ölçtüğünü sade sözlerle söylüyor.</li>
 <li>Değişiklikler siz uygulayana kadar bekliyor. Riskli olanlar 20 saniye deneniyor ve <b>Tut</b> demezseniz kendiliğinden geri
-dönüyor.</li>
+dönüyor. Veri kaybettirebilecek bir ayar ayrıca işaretlenmek istiyor.</li>
+<li><b>Reddedilen tek bir ayar artık bütün ön ayarı geri aldırmıyor.</b> <b>Nedenini göster</b>, uygulanamayanları nedeni ve çözümüyle listeliyor.</li>
+<li><b>Bilgisayar bir deneme sırasında donarsa</b> o değer hatırlanıyor ve kendiliğinden yeniden uygulanmıyor.</li>
 <li><b>Son değişikliği geri al</b> ve kim yapmış olursa olsun her değişikliğin geçmişi.</li>
 <li>Bir ön ayarı uygulamak sistemi tam olarak o ön ayara getiriyor: içinde olmayan ayarlar stok değerine dönüyor.</li>
 <li>33 yeni çekirdek, ağ ve depolama ayarı ile NPU güç modu.</li>
@@ -54,14 +59,15 @@ dönüyor.</li>
 olduğunu gösteriyor.</li>
 <li>Günlük disk yazma sınırı plana katılıyor, kalibrasyonu artık yarıda bitirmiyor. Fanlar yalnızca siz isterseniz tam hızda dönüyor.</li>
 <li>Sonuçlar, daha iyi mi daha kötü mü olduğunu ve bunun ne kadar kesin olduğunu söyleyen bir grafikle açılıyor.</li>
-<li>Otomatik ayar her değişikliği nedeniyle gösteriyor; istemediklerinizi tek tek çıkarabiliyorsunuz.</li>
+<li>Otomatik ayar yalnızca seçilen hedefe yarayanları öneriyor ve her değişikliği nedeniyle gösteriyor; istemediklerinizi tek tek çıkarabiliyorsunuz.</li>
+<li>Ekran parlaklığının değişmesi, prizdeyken yapılan kalibrasyonu artık zayıflatmıyor.</li>
 <li>Düzeltildi: bir ön ayar etkinken <b>Şimdi kalibre et</b> hiçbir şey yapmıyordu, bazı koşular da geri yükleme eksik diye bitiyordu.</li>
 </ul>
 
 <h3>İşlemci ve ekran kartı</h3>
 <ul>
 <li><b>GPU Eğrisi:</b> <b>Undervolt planlayıcı…</b> bir hedefle başlıyor, GPU testlerinizde hangi gerilimlerin geçip kaldığını hatırlıyor
-ve sıradaki değeri söylüyor. Test sırasında bilgisayar kapanırsa sonraki açılış bunu başarısız diye kaydediyor.</li>
+ve sıradaki değeri söylüyor. Test sırasında bilgisayar kapanırsa sonraki açılış bunu başarısız diye kaydediyor. Seçili birkaç nokta birlikte taşınıyor.</li>
 <li><b>İşlemci Eğrisi:</b> canlı değerler her sekmede yerinde duruyor, kaydederken hangi ofsetleri istediğiniz soruluyor, kaydedilmemiş
 düzenlemeler korunuyor.</li>
 <li><b>CPU testi:</b> altı yeni stres yükü ve CO aramasında kendi test komutunuz.</li>
@@ -87,6 +93,11 @@ tuşlarını kullanabiliyor.</li>
 çalışabiliyor.</li>
 <li><b>Misc</b> (eski adıyla Test) ayarlarını ön ayar olarak kaydediyor; PCIe, NVMe, güç sınırı ve uyku için yeni testler var.</li>
 <li>İncelendi diye işaretlediğiniz hatalar artık her başlangıçta yeniden bildirilmiyor.</li>
+</ul>
+
+<h3>Ağ</h3>
+<ul>
+<li><b>Wi-Fi kanal görünümü</b> üç bandı grafikle gösteriyor, kanallarınızı kaç ağın paylaştığını söylüyor ve artık boş açılmıyor.</li>
 </ul>
 
 <h3>Aydınlatma</h3>

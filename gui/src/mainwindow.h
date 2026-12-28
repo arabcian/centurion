@@ -68,6 +68,8 @@ public:
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.
     void showTab(const QString &label);
+    /// Shows one setting of Optimize, on its page or in the tool of System tools that has it.
+    void openSetting(const QString &key);
     /// Brings the window to the front. A maximized one stays maximized.
     void reveal();
     bool viewingScenes() const;

@@ -678,8 +678,13 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
         Q_EMIT selectionChanged();
     } else if (hit >= 0) {
         if (sel_.contains(hit)) {
-            dragIndex_ = hit;
-            dragFreq_ = dragStart_ = pts_[hit].y();
+            // One of several selected points takes the others along, as the arrow keys do.
+            if (editable_ && sel_.size() > 1) {
+                groupDrag_ = true;
+            } else if (editable_) {
+                dragIndex_ = hit;
+                dragFreq_ = dragStart_ = pts_[hit].y();
+            }
         } else {
             sel_.clear();
             sel_.insert(hit);
@@ -691,7 +696,7 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
         band_ = true;
         bandStart_ = bandEnd_ = e->position();
         bandBase_ = sel_;
-    } else if (sel_.size() == pts_.size() && !pts_.isEmpty()) {
+    } else if (editable_ && sel_.size() == pts_.size() && !pts_.isEmpty()) {
         groupDrag_ = true;
     } else {
         sel_.clear();
@@ -774,8 +779,8 @@ void VfCurveWidget::keyPressEvent(QKeyEvent *e) {
     // With nothing selected the first arrow takes the point the ring stands on.
     case Qt::Key_Right: if (!sel_.isEmpty()) cur_ = (cur_ + 1) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
     case Qt::Key_Left: if (!sel_.isEmpty()) cur_ = (cur_ - 1 + pts_.size()) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
-    case Qt::Key_Up: if (!sel_.isEmpty()) Q_EMIT selectionShifted(step); break;
-    case Qt::Key_Down: if (!sel_.isEmpty()) Q_EMIT selectionShifted(-step); break;
+    case Qt::Key_Up: if (editable_ && !sel_.isEmpty()) Q_EMIT selectionShifted(step); break;
+    case Qt::Key_Down: if (editable_ && !sel_.isEmpty()) Q_EMIT selectionShifted(-step); break;
     case Qt::Key_Space:
         if (sel_.contains(cur_)) sel_.remove(cur_); else sel_.insert(cur_);
         Q_EMIT selectionChanged();

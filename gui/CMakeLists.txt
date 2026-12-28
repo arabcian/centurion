@@ -76,7 +76,7 @@ set(CENTURION_GUI_SOURCES
     src/vfcurvewidget.cpp src/vfcurvewidget.h
     src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
-    src/effectwords.h src/weightgraph.h src/effectadvice.h src/tuneplan.h src/tunehistory.h src/knobcatalog.h
+    src/effectwords.h src/weightgraph.h src/effectadvice.h src/workloadnote.h src/tuneplan.h src/tunehistory.h src/tunerefusal.h src/knobcatalog.h
     src/optimizetab.cpp  src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
@@ -146,6 +146,7 @@ set(CENTURION_GUI_SOURCES
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
     src/netpage.cpp      src/netpage.h src/blacklistmodel.h
+    src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h
     src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h
     src/netlookup.cpp    src/netlookup.h
@@ -722,6 +723,13 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-tuneplan-test tests/tuneplan_test.cpp src/tuneplan.h src/effectwords.h src/knobcatalog.h src/tunehistory.h)
     target_link_libraries(centurion-tuneplan-test PRIVATE Qt6::Core)
     add_test(NAME tuneplan COMMAND centurion-tuneplan-test ${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/src/tune.rs)
+    add_executable(centurion-tunerefusal-test tests/tunerefusal_test.cpp src/tunerefusal.h src/knobcatalog.h)
+    target_link_libraries(centurion-tunerefusal-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-tunerefusal-test PRIVATE TURKISH="${CMAKE_CURRENT_SOURCE_DIR}/i18n/centurion_tr.ts")
+    add_test(NAME tunerefusal COMMAND centurion-tunerefusal-test)
+    add_executable(centurion-workloadnote-test tests/workloadnote_test.cpp src/workloadnote.h)
+    target_link_libraries(centurion-workloadnote-test PRIVATE Qt6::Core)
+    add_test(NAME workloadnote COMMAND centurion-workloadnote-test ${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/src/workload.rs ${CMAKE_CURRENT_SOURCE_DIR}/i18n/centurion_tr.ts)
     add_executable(centurion-weightgraph-test tests/weightgraph_test.cpp src/weightgraph.h src/effectwords.h)
     target_link_libraries(centurion-weightgraph-test PRIVATE Qt6::Core)
     add_test(NAME weightgraph COMMAND centurion-weightgraph-test)
@@ -993,6 +1001,7 @@ if(CENTURION_BUILD_TESTS)
     set_tests_properties(klogpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     # NetPage against a fake netguard-helper the test writes into its helper directory.
     add_executable(centurion-netpage-test tests/netpage_test.cpp src/netpage.cpp src/netpage.h
+        src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h src/livetiles.cpp src/livetiles.h
         src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
         src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
@@ -1002,6 +1011,12 @@ if(CENTURION_BUILD_TESTS)
         CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     add_test(NAME netpage COMMAND centurion-netpage-test)
     set_tests_properties(netpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    add_executable(centurion-wifichannels-test tests/wifichannels_test.cpp src/wifichannelview.cpp src/wifichannelview.h
+        src/wifichannels.h src/livetiles.cpp src/livetiles.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-wifichannels-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-wifichannels-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME wifichannels COMMAND centurion-wifichannels-test)
+    set_tests_properties(wifichannels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
     target_link_libraries(centurion-klogview-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-klogview-test PRIVATE QT_NO_KEYWORDS)

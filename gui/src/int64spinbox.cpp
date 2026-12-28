@@ -83,8 +83,15 @@ void Int64SpinBox::enableTimeUnits(integerunits::TimeUnit canonical) {
     setAccessibleDescription(lineEdit()->toolTip());
 }
 
+QString Int64SpinBox::bare(const QString &text) const {
+    const QString t = text.trimmed();
+    if (unit_.isEmpty() || hasExplicitUnits()) return t;
+    const qsizetype end = std::find_if(t.cbegin() + (t.startsWith(QLatin1Char('-')) ? 1 : 0), t.cend(), [](QChar c) { return !c.isDigit(); }) - t.cbegin();
+    return end > 0 && unit_.startsWith(t.mid(end).trimmed(), Qt::CaseInsensitive) ? t.left(end) : t;
+}
+
 bool Int64SpinBox::parseEditor(const QString &text, qint64 *out) const {
-    if (!hasExplicitUnits()) return parse(text, out);
+    if (!hasExplicitUnits()) return parse(bare(text), out);
     QString normalized = text;
     if (timeUnit_ != integerunits::TimeUnit::None) {
         normalized.replace(QChar(0x00b5), QLatin1Char('u'));
@@ -133,7 +140,7 @@ QAbstractSpinBox::StepEnabled Int64SpinBox::stepEnabled() const {
 }
 
 QValidator::State Int64SpinBox::validate(QString &input, int &) const {
-    const QString t = input.trimmed();
+    const QString t = bare(input);
     // The word may be shortened with the keyboard on the way to a number.
     if (hasWord() && std::none_of(t.cbegin(), t.cend(), [](QChar c) { return c.isDigit(); })) return t == shown_ ? QValidator::Acceptable : QValidator::Intermediate;
     if (t.isEmpty()) return QValidator::Intermediate;

@@ -4,6 +4,8 @@
 #include "glyphs.h"
 #include "presetapprovals.h"
 #include "presetstorage.h"
+#include "trialbar.h"
+#include "tuningnavigation.h"
 #include "unlock.h"
 #include <QUuid>
 #include "consolelog.h"
@@ -52,6 +54,7 @@
 #include "autotunereport.h"
 #include "diagsources.h"
 #include "effectadvice.h"
+#include "workloadnote.h"
 #include "integerunits.h"
 
 #include <memory>
@@ -66,6 +69,7 @@
 #include <QCheckBox>
 #include <QCompleter>
 #include <QStringListModel>
+#include <QStandardItemModel>
 #include <QToolButton>
 #include <QToolTip>
 #include <QHelpEvent>
@@ -454,6 +458,8 @@ OptimizeTab::~OptimizeTab() {
     // row and status maps are gone. Stop UI callbacks before member destruction.
     for (auto *process : findChildren<QProcess *>(Qt::FindDirectChildrenOnly))
         process->disconnect(this);
+    // A number box that has the focus reports the end of editing while it goes, too.
+    for (auto *box : findChildren<Int64SpinBox *>()) box->disconnect(this);
 }
 
 void OptimizeTab::buildUi() {
@@ -1981,6 +1987,11 @@ void OptimizeTab::navigateSetting(const QString &key) {
     // The selected page already requests describe on show. Do not launch another query here.
 }
 
+QString OptimizeTab::homeOf(const QString &key) {
+    for (const auto &entry : tuningnavigation::entries) if (key == QLatin1String(entry.key)) return QString::fromLatin1(entry.home);
+    return {};
+}
+
 static QString tuningRowLabel(const QJsonObject &row) {
     const QString label = row.value("label").toString();
     const QString base = row.value("base_label").toString();
@@ -2003,6 +2014,23 @@ static QString shortStorageLabel(const QString &label, const QJsonObject &row) {
 }
 
 QString OptimizeTab::shortLabel(const Row &r) { return shortStorageLabel(r.label, r.last); }
+
+/// What only the full describe carries. The light one, every few seconds, must not take it away.
+void OptimizeTab::readFacts(Row &r, const QJsonObject &o) {
+    r.risk = tuneplan::risk(o);
+    r.riskWhen = o.value("risk_when").toObject();
+    r.riskWhy = o.value("risk_why").toString();
+    r.hotplug = o.value("hotplug").toBool();
+    r.unit = o.value("unit").toString();
+    if (r.unit == QLatin1String("us")) r.unit = QStringLiteral("µs");
+    r.step = o.value("step");
+    r.limits = o.value("limits").toObject();
+    r.blocked = o.value("unavailable").toObject();
+    r.confirmed = o.value("confirmed").toArray();
+    r.suspects = o.value("suspect").toArray();
+    r.off.clear();
+    for (const auto &v : o.value("options_off").toArray()) r.off << tuningview::valueText(v.isObject() ? v.toObject().value("value") : v);
+}
 
 void OptimizeTab::buildRows(const QJsonArray &rows) {
     QJsonObject values = collectValues();  // keep the user's edits across a rebuild
@@ -2045,9 +2073,8 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         r.rootOnly = o.value("root_only").toBool();
         r.debugfs = r.rootOnly || o.value("debugfs").toBool();
         r.effects = o.value("effects").toObject();
-        r.caution = o.value("caution").toBool();
+        readFacts(r, o);
         r.conflict = o.value("conflict").toString();
-        r.hotplug = o.value("hotplug").toBool();
         r.home = o.value("home").toString();
         r.userSwitch = o.value("user_switch").toBool() || isRadioSwitch(r.key);
         rows_.append(r);
@@ -2242,7 +2269,7 @@ void OptimizeTab::buildSection(int index) {
         r.include = new QCheckBox(page);
         r.include->setToolTip(includeTip(r));
         const QString shown = shortStorageLabel(r.label, r.last);
-        r.name = new QLabel((r.caution || !r.conflict.isEmpty() ? QStringLiteral("⚠ ") : QString()) + shown, page);
+        r.name = new QLabel((r.risky() || !r.conflict.isEmpty() ? QStringLiteral("⚠ ") : QString()) + shown, page);
         // Fixed-width div: Qt wraps rich-text tooltips to the widget's width by
         // default, which for a short label would squeeze a long explanation into
         // a tall, narrow column. 420px reads as normal paragraphs instead.
@@ -2252,7 +2279,7 @@ void OptimizeTab::buildSection(int index) {
         if (r.rootOnly) tip += tr("<br><i>The current value can only be read by root.</i>");
         else if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
         if (r.hotplug) tip += tr("<br><i>Hot-plugs CPU cores: applied last and restored first.</i>");
-        if (r.caution) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, tr("May adversely affect stability, temperature or idle power consumption."));
+        if (r.risky()) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, tr("May adversely affect stability, temperature or idle power consumption."));
         if (!r.conflict.isEmpty()) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, r.conflict.toHtmlEscaped());
         const auto shownValue = [&r](const QString &v) {
             for (const Option &o : std::as_const(r.options)) if (o.value == v) return QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
@@ -2437,7 +2464,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     r.draftIdentity = identity;
     r.conflict = o.value("conflict").toString();
     if (deviceLabel) {
-        if (!label.isEmpty() && label!=r.label) { r.label=label; if (r.name) r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+shortStorageLabel(label, o)); }
+        if (!label.isEmpty() && label!=r.label) { r.label=label; if (r.name) r.name->setText((r.risky() || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+shortStorageLabel(label, o)); }
     }
     if (targetChanged) {
         // A numbered device slot must not retain an edit for its predecessor.
@@ -2452,6 +2479,9 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     r.current = o.value("current").isNull() ? QString() : o.value("current").toString();
     r.min = o.value("min").toVariant().toLongLong();
     r.max = o.value("max").toVariant().toLongLong();
+    if (o.contains("help") || o.contains("risk")) readFacts(r, o);
+    if (const QJsonValue v = r.limits.value("min"); v.isDouble()) r.min = std::max(r.min, v.toInteger());
+    if (const QJsonValue v = r.limits.value("max"); v.isDouble()) r.max = std::min(r.max, v.toInteger());
     QList<Option> opts;
     for (const auto &v : o.value("options").toArray())
         opts.append({v.toObject().value("value").toString(), v.toObject().value("label").toString()});
@@ -2538,6 +2568,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         if (studio_ && ownStock(r)) after << Option{STOCK, tr("Stock · each its own")};
         QStringList extras;
         for (const auto &x : before + after) extras << x.value;
+        extras += r.off;
         bool same = r.options.size() == opts.size() && r.combo->property("extras").toStringList() == extras;
         for (int i = 0; same && i < opts.size(); ++i) same = r.options[i].value == opts[i].value;
         r.options = opts;
@@ -2547,6 +2578,11 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
             for (const Option &x : std::as_const(before)) r.combo->addItem(x.label, x.value);
             for (const Option &x : opts) r.combo->addItem(QCoreApplication::translate("OptimizationOptions", x.label.toUtf8().constData()), x.value);
             for (const Option &x : std::as_const(after)) r.combo->addItem(x.label, x.value);
+            // Known, but not taken by this kernel: named, so that nobody looks for it in vain.
+            for (const QString &v : std::as_const(r.off)) {
+                r.combo->addItem(tr("%1 · not on this kernel").arg(QCoreApplication::translate("OptimizationOptions", v.toUtf8().constData())));
+                if (auto *model = qobject_cast<QStandardItemModel *>(r.combo->model())) model->item(r.combo->count() - 1)->setEnabled(false);
+            }
             r.combo->setProperty("extras", extras);
         }
         if (!setEditorValue(r, want)) {
@@ -2567,6 +2603,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
             // "current" and availability update underneath for when they blur out.
         } else {
             const QSignalBlocker b(r.spin);
+            r.spin->setUnit(r.unit);
             r.spin->setRange(r.min, r.max);
             if (!setEditorValue(r, want)) setEditorValue(r, r.current);
         }
@@ -2675,7 +2712,7 @@ void OptimizeTab::markRow(Row &r) {
     if (studio_) { studio_->rowChanged(r); return; }
     if (!r.name) return;
     const bool pending = r.include->isChecked() && differs(r);
-    const char *color = !r.available || !r.shadowedBy.isEmpty() ? theme::MUTED : pending ? theme::ACCENT : r.caution ? theme::WARN : theme::FG;
+    const char *color = !r.available || !r.shadowedBy.isEmpty() ? theme::MUTED : pending ? theme::ACCENT : r.risky() ? theme::WARN : theme::FG;
     theme::setLiveSheet(r.name, [color, pending] { return QStringLiteral("color:%1; background:transparent;%2").arg(color, pending ? " font-weight:600;" : ""); });
     updateRowPresentation(r);
 }
@@ -3625,7 +3662,7 @@ void OptimizeTab::setBoot(const QString &home) {
     }
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply at boot"), tr("Check the rows to apply at boot first.")); return; }
     QStringList risky;
-    for (const Row &r : rows_) if (values.contains(r.key) && r.caution) risky << r.label;
+    for (const Row &r : rows_) if (values.contains(r.key) && r.riskOf(values.value(r.key)) >= tuneplan::High) risky << r.label;
     QString msg = tr("Store %1 checked setting(s) as the boot preset?\n\nThey are applied early at every boot by the "
                      "centurion-tune OpenRC service:\n    rc-update add centurion-tune boot").arg(values.size());
     if (!risky.isEmpty()) msg += tr("\n\n⚠ Includes: %1. A bad value here is applied before you can log in.").arg(risky.join(", "));
@@ -4828,7 +4865,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     const auto actionFacts = [this, &owned, &dec](const Row &r, double penalty, bool known, bool changes) {
         const QJsonValue boot = dec.value(r.key).value(QStringLiteral("differs_from_boot"));
         QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
-        if (r.caution) risk << tr("May adversely affect stability, temperature or idle power consumption.");
+        if (r.risky()) risk << tr("May adversely affect stability, temperature or idle power consumption.");
         if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
         if (!r.conflict.isEmpty()) risk << r.conflict;
         if (!r.shadowedBy.isEmpty()) support << tr("Covered by %1").arg(r.shadowedBy);
@@ -4854,7 +4891,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             changing += ch;
             const QString was = since.value(r.key);
             const double penalty = dec.value(r.key).value(QStringLiteral("risk")).toDouble();
-            const bool flagged = r.caution || !r.conflict.isEmpty() || penalty < RISK_FLAG;
+            const bool flagged = r.risky() || !r.conflict.isEmpty() || penalty < RISK_FLAG;
             add(r.key, r.group, (flagged ? QStringLiteral("⚠ ") : QString()) + r.label, shown + (!known ? QStringLiteral(" (%1)").arg(readbackQuality(r)) : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
                 was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch, actionFacts(r, penalty, known, ch));
         }
@@ -5015,10 +5052,13 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(l);
     }
 
-    QStringList off;
+    QStringList off, forGoal;
+    const auto unneeded = autotunereport::leftOut(d, true);
     for (const auto &s : d.value("skipped").toArray()) {
         const QString key = s.toObject().value("key").toString(), reason = s.toObject().value("why").toString();
-        off << (reason.isEmpty() || reason == QLatin1String("not available on this machine/kernel") ? key : QStringLiteral("%1 (%2)").arg(key, reason));
+        if (unneeded.contains(key)) { forGoal << key; continue; }
+        const Row *r = row(key);
+        off << (reason.isEmpty() || !r || !r->available ? key : QStringLiteral("%1 (%2)").arg(key, reason));
     }
     off << notLoaded;
     off.removeDuplicates();
@@ -5027,6 +5067,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
                                   : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
                            .arg(values.size() - notLoaded.size()).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
+    if (!forGoal.isEmpty()) foot->setText(foot->text() + QLatin1Char('\n') + workloadnote::tr(QT_TRANSLATE_NOOP("WorkloadNote", "Left out for this goal: %1")).arg(forGoal.join(QStringLiteral(", "))));
     v->addWidget(foot);
     v->addStretch();
     tabs->setCurrentWidget(recommendations);
@@ -5128,13 +5169,72 @@ void OptimizeTab::applySelected(const QString &home) {
     if (preview.exec() != QMessageBox::Yes) return;
     QJsonObject verifiedFor;
     if (home.isEmpty() && !confirmAutotuneRisk(loadedPreset_, values, autotuneOrigin_.value(QStringLiteral("autotune")).toObject(), &verifiedFor)) return;
-    applyValues(values, loadedPreset_, verifiedFor, false, instances);
+    applyValues(values, loadedPreset_, verifiedFor, false, instances, true);
 }
 
-QStringList OptimizeTab::riskyChanges(const QJsonObject &values) const {
+QStringList OptimizeTab::riskyChanges(const QJsonObject &values, int level, QStringList *keys) const {
     QStringList risky;
-    for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+    for (const Row &r : rows_) if (values.contains(r.key) && r.riskOf(values.value(r.key)) >= level && differs(r)) {
+        risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+        if (keys) *keys << r.key;
+    }
     return risky;
+}
+
+bool OptimizeTab::confirmCritical(const QJsonObject &values, QJsonObject *confirmed) {
+    QStringList keys;
+    const QStringList lines = riskyChanges(values, tuneplan::Critical, &keys);
+    for (int i = 0; i < keys.size(); ++i) {
+        if (QMessageBox::warning(this, tr("Apply"), tr("This value can cost data or make a drive or the graphics card disappear. The 20 seconds of a trial may not show it.\n\n%1\n\nTry it?").arg(lines.at(i)),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return false;
+        confirmed->insert(keys.at(i), values.value(keys.at(i)));
+    }
+    return true;
+}
+
+/// The helper counts and takes the values back by itself, whether this window lives or not.
+void OptimizeTab::offerTrial(const QJsonObject &trial) {
+    const QString id = trial.value("id").toString();
+    if (id.isEmpty()) return;
+    auto *dialog = new QDialog(window());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("tuneTrial"));
+    dialog->setWindowTitle(tr("Trying the risky settings"));
+    auto *column = new QVBoxLayout(dialog);
+    const auto keys = trial.value("keys").toArray();
+    QStringList names;
+    for (const auto &k : keys) names << words().title(k.toString());
+    auto *text = new QLabel(tr("Are sound, picture and mouse smooth? Without an answer the old values come back.") + (names.isEmpty() ? QString() : QStringLiteral("\n\n") + names.join(QLatin1Char('\n'))));
+    text->setTextFormat(Qt::PlainText);
+    text->setWordWrap(true);
+    column->addWidget(text);
+    auto *left = new QLabel;
+    column->addWidget(left);
+    auto *buttons = new QDialogButtonBox;
+    auto *keep = buttons->addButton(tr("Keep"), QDialogButtonBox::AcceptRole);
+    auto *back = buttons->addButton(tr("Take back"), QDialogButtonBox::RejectRole);
+    column->addWidget(buttons);
+    const auto decide = [this, id, dialog](bool keep) {
+        dialog->close();
+        runOp({{"op", keep ? "tune_keep" : "tune_revert"}, {"id", id}}, keep ? tr("Keep") : tr("Take back"), [this, keep](const QJsonObject &reply) {
+            if (reply.value("ok").toBool()) showStatus(keep ? tr("Kept the applied settings.") : tr("The old values are back."), theme::OK);
+        });
+    };
+    connect(keep, &QPushButton::clicked, dialog, [decide] { decide(true); });
+    connect(back, &QPushButton::clicked, dialog, [decide] { decide(false); });
+    auto *clock = new QTimer(dialog);
+    const auto tick = [this, dialog, left, deadline = qint64(trial.value("deadline_ms").toDouble())] {
+        const qint64 rest = deadline - TrialBar::nowMs();
+        left->setText(tr("Old values back in %1 s").arg(std::max<qint64>(0, (rest + 999) / 1000)));
+        if (rest > 0) return;
+        dialog->close();
+        showStatus(tr("Nobody confirmed the risky settings in time, so their old values are back."), theme::WARN, 0);
+        refresh();
+    };
+    connect(clock, &QTimer::timeout, dialog, tick);
+    clock->start(250);
+    tick();
+    dialog->show();
 }
 
 // An autotuned preset with potentially destabilizing changes must be
@@ -5178,19 +5278,29 @@ bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &va
 }
 
 void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor, bool approvedPreset,
-                              const QJsonObject &storageInstances) {
+                              const QJsonObject &storageInstances, bool trial) {
     QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}, {"storage_instances", storageInstances}};
     if (approvedPreset) req = QJsonObject{{"op", "apply_preset"}, {"mode", "manual"}};
     if (validPresetName(preset)) req["preset"] = preset;
     if (!verifiedFor.isEmpty()) { req["require_verified"] = true; req["verified_for"] = verifiedFor; }
+    // Without a trial the helper writes a risky value only if it was kept on this computer before.
+    if (trial && state_.value("refcount").toInt() == 0 && !riskyChanges(values).isEmpty()) {
+        QJsonObject confirmed;
+        if (!confirmCritical(values, &confirmed)) return;
+        req["trial_ms"] = 20000;
+        if (!confirmed.isEmpty()) req["confirm"] = confirmed;
+    }
     runOp(req, tr("Apply"), [this, values](const QJsonObject &res) {
         const auto result = tuneoutcome::applied(res, values);
+        QList<QJsonObject> failed;
+        for (const auto &row : tunerefusal::rows({{"values", values}}, res)) if (!tunerefusal::harmless(tunerefusal::code(row))) failed << row;
+        const QString why = tunerefusal::report(failed, words());
         if (res.contains(QStringLiteral("rolled_back"))) {
             const bool complete = res.value("rolled_back").toBool();
             const QString text = complete ? tr("Apply failed; the previous values were restored.")
                 : tr("Apply failed and not every previous value could be restored. Check the live values, then use Restore originals.");
             showStatus(text, complete ? theme::WARN : theme::DANGER, 15000);
-            QMessageBox::warning(this, tr("Apply"), text + QStringLiteral("\n\n") + (result.errors + result.mismatches).join('\n'));
+            QMessageBox::warning(this, tr("Apply"), text + QStringLiteral("\n\n") + why);
             return;
         }
         QString msg = tr("Applied: %1 file(s) written").arg(result.written);
@@ -5208,10 +5318,9 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
             if (Row *r = row(key)) r->touched = false;
         if (!verified) msg += tr(" · not fully verified");
         showStatus(msg, verified ? theme::OK : theme::WARN, 10000);
-        if (!result.errors.isEmpty()) QMessageBox::warning(this, tr("Apply"), tr("Some settings failed:\n\n%1").arg(result.errors.join('\n')));
-        if (!result.mismatches.isEmpty())
-            QMessageBox::warning(this, tr("Apply"), tr("Written, but read back differently half a second later (the kernel clamped them, "
-                                 "or firmware / another tool changed them):\n\n%1").arg(result.mismatches.join('\n')));
+        offerTrial(res.value("trial").toObject());
+        // Beside a running trial, not in front of it.
+        if (!failed.isEmpty()) tuneissues::show(this, tr("Settings that were not applied"), why);
     });
 }
 
@@ -5229,7 +5338,7 @@ OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool 
     loadedPreset_ = name;
     QJsonObject verifiedFor;
     if (confirmRisk && !confirmAutotuneRisk(name, all, p.value("autotune").toObject(), &verifiedFor)) return NamedApply::Declined;
-    applyValues(all, name, verifiedFor, true);
+    applyValues(all, name, verifiedFor, true, {}, confirmRisk);
     return NamedApply::Started;
 }
 
@@ -5313,94 +5422,36 @@ void OptimizeTab::returnToBootDefaults() {
     });
 }
 
-QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject &reply) {
-    const QString name = reply.value("preset").toString(request.value("name").toString(request.value("preset").toString()));
+tunerefusal::Words OptimizeTab::words() const {
+    if (studio_) return studio_->wording();
+    tunerefusal::Words out;
+    const auto find = [this](const QString &key) { const auto it = std::find_if(rows_.cbegin(), rows_.cend(), [&key](const Row &r) { return r.key == key; }); return it == rows_.cend() ? nullptr : &*it; };
+    out.title = [find](const QString &key) { const Row *r = find(key); return r && !r->label.isEmpty() ? r->label : key; };
+    out.value = [find](const QString &key, const QJsonValue &v) {
+        const QString raw = tuningview::valueText(v);
+        if (const Row *r = find(key)) for (const Option &o : r->options) if (o.value == raw) return QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
+        return raw;
+    };
+    return out;
+}
+
+QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject &reply) const {
     QStringList lines;
     const bool blocked = tuneissues::restoreBlocked(reply);
     if (blocked) {
-        const QString old = reply.value("previous_preset").toString(request.value("previous_preset").toString());
-        if (!old.isEmpty()) lines << tr("Previous preset: %1").arg(old);
-        if (!name.isEmpty()) lines << tr("Requested preset: %1").arg(name);
-        lines << (request.value("replace").toBool()
-            ? tr("The new preset leaves out settings changed earlier. Centurion could not restore all their original values, so it stopped before applying the new preset.")
-            : tr("Centurion could not restore all selected settings before applying the changes."));
-    } else if (!reply.value("error").toString().isEmpty()) lines << reply.value("error").toString();
-    if (reply.value("state_error").isString()) lines << reply.value("state_error").toString();
-    if (reply.value("partial").toBool() && reply.value("ok").toBool())
-        lines << (reply.contains("trial") ? tr("Partial trial. Close this report and choose Keep before the countdown ends to retain the applied values.")
-                                          : tr("Applied as far as this computer allows. The settings below were skipped or are incomplete, the others stay."));
+        if (const QString old = reply.value("previous_preset").toString(request.value("previous_preset").toString()); !old.isEmpty()) lines << tr("Previous preset: %1").arg(old);
+        if (const QString name = request.value("preset").toString(); !name.isEmpty()) lines << tr("Requested preset: %1").arg(name);
+    }
     if (reply.contains("rolled_back"))
         lines << (reply.value("rolled_back").toBool() ? tr("Changes rolled back.") : tr("Rollback incomplete. Check the current values."));
-    const auto add = [&](const QJsonObject &item, const QString &why) {
-        const QString key = item.value("key").toString(), preset = item.value("preset").toString(name);
-        QJsonValue v = request.value("values").toObject().value(key);
-        if (v.isUndefined()) v = request.value("presets").toObject().value(preset).toObject().value(key);
-        if (v.isUndefined()) v = item.value("value");
-        QStringList entry;
-        QString label = key;
-        if (const Row *r = row(key)) {
-            if (!r->label.isEmpty()) label = r->label + " (" + key + ")";
-            if (!r->current.isEmpty()) entry << tr("Last read: %1").arg(r->current);
-            if (r->kind == "int") entry << tr("Range: %1…%2").arg(r->min).arg(r->max);
-            else if (r->kind == "bool") entry << tr("Allowed: 0, 1");
-            else {
-                QStringList options;
-                for (const auto &o : r->options) options << o.value;
-                if (!options.isEmpty()) entry << tr("Allowed: %1").arg(options.join(", "));
-            }
-        }
-        if (!v.isUndefined()) label += " = " + tuneissues::value(v);
-        if (!preset.isEmpty()) label.prepend(preset + " / ");
-        entry.prepend(label);
-        entry << why;
-        lines << entry.join('\n');
-    };
-    const auto restore = [&](const QJsonObject &summary, const QString &phase) {
-        QStringList problems;
-        for (const auto &item : summary.value("per_key").toArray()) {
-            const auto row = item.toObject();
-            const auto why = tuneissues::restoreReason(row);
-            if (why.isEmpty()) continue;
-            const auto key = row.value("key").toString();
-            const auto *setting = this->row(key);
-            const auto label = setting && !setting->label.isEmpty() ? setting->label + " (" + key + ")" : key;
-            problems << label + "\n" + why;
-        }
-        for (const auto &item : summary.value("errors").toArray()) {
-            const auto e = item.toObject();
-            problems << (item.isString() ? item.toString() : e.value("key").toString() + ": " + e.value("error").toString());
-        }
-        problems.removeDuplicates();
-        if (problems.isEmpty() && summary.value("deferred").toInt() > 0)
-            problems << tr("Deferred targets: %1. This helper did not identify the settings.").arg(summary.value("deferred").toInt());
-        if (!problems.isEmpty()) lines << phase + "\n" + problems.join("\n\n");
-    };
-    restore(reply.value("restored").toObject(), tr("Restoring original settings"));
-    for (const auto &item : reply.value("results").toArray()) {
-        const auto result = item.toObject();
-        if (result.contains("per_key") || result.contains("errors")) {
-            restore(result, tr("Restoring original settings"));
-            continue;
-        }
-        if (result.value("key") == "irq.affinity" && result.value("ok").toBool()
-            && result.value("refused").toInt() > 0 && result.value("error").toString().isEmpty()
-            && result.value("mismatch").toArray().isEmpty()) {
-            lines << tr("IRQ affinity: %1 targets refused the change. This alone does not cause rollback.").arg(result.value("refused").toInt());
-            continue;
-        }
-        const auto why = tuneissues::reason(result);
-        if (!why.isEmpty()) add(result, why);
+    const auto rows = tunerefusal::rows(request, reply);
+    if (!rows.isEmpty()) lines << tunerefusal::report(rows, words());
+    else if (!reply.value("ok").toBool()) {
+        const QString why = reply.value("state_error").toString(reply.value("error").toString());
+        lines << (why.isEmpty() ? tr("The helper did not report a reason.") : why);
     }
-    restore({{"per_key", reply.value("rollback_per_key")}, {"errors", reply.value("rollback_errors")}},
-            tr("Rolling back the attempted change"));
     if (blocked) lines << tr("After resolving the issue, retry Apply. To discard all current tuning instead, use Back to stock → Everything Centurion changed. Check the restore result before trying another preset.");
-    for (const auto &item : reply.value("dropped").toArray())
-        add(item.toObject(), tr("Excluded from approval: %1").arg(tuneissues::reason(item.toObject())));
-    QJsonArray omitted = reply.value("approval_omitted_keys").toArray();
-    for (const auto &k : reply.value("storage_omitted_keys").toArray()) if (!omitted.contains(k)) omitted.append(k);
-    for (const auto &k : omitted) add({{"key", k}}, tr("Excluded from the approved copy or storage target check."));
-    if (lines.isEmpty() && !reply.value("ok").toBool()) lines << tr("The helper did not report a reason.");
-    return lines.join("\n\n");
+    return lines.join(QStringLiteral("\n\n"));
 }
 
 void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then, bool force) {
@@ -5695,20 +5746,12 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         } else {
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
-            const auto way = studio_ && !unreached ? studio_->wayOn(snapshot, r.json) : std::pair<QString, std::function<void()>>();
-            wayOn_ = op == QLatin1String("apply_preset") ? way.second : nullptr;
-            if (!unreached && (op == "preset_save" || (studio_ && (op == "apply" || op == "apply_preset" || op == "set_boot" || op == "restore" || op == "restore_keys")))) {
-                const auto details = issueDetails(snapshot, r.json);
-                if (!details.isEmpty()) {
-                    lastIssues_ = what + "\n\n" + details;
-                    if (!r.ok() || r.json.value("partial").toBool() || op == "restore" || op == "restore_keys" || !r.json.value("dropped").toArray().isEmpty())
-                        tuneissues::show(this, what, details, way.first, way.second);
-                    if (studio_ && op == "preset_save")
-                        studio_->say((r.ok() ? tr("Approved with exclusions.") : tr("Approval failed.")).toHtmlEscaped()
-                            + QStringLiteral(" · <a href='issues'>%1</a>").arg(tr("Show")), theme::WARN, 0);
-                }
-            }
+            const bool writes = QStringList{"apply", "apply_preset", "set_boot", "restore", "restore_keys", "preset_save"}.contains(op);
+            if (studio_ && writes && !unreached) studio_->keepResults(snapshot, r.json);
+            else if (!unreached && op == "preset_save" && (!r.ok() || !r.json.value("dropped").toArray().isEmpty()))
+                tuneissues::show(this, what, issueDetails(snapshot, r.json));
             if (then) then(r.json);
+            if (studio_ && writes && !unreached) studio_->pointToResults(op, r.ok());
             const bool silent = !r.ok() && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty());
             // Studio's page says why itself after these.
             if (silent && studio_ && op != "preset_save" && !QStringList{"apply", "apply_preset", "tune_keep", "tune_revert", "set_boot"}.contains(op))

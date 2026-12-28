@@ -1413,23 +1413,41 @@ pub fn preheat(dur: Duration) {
     for h in hs { let _ = h.join(); }
 }
 
-/// What the display is doing: backlight level of every panel and the DPMS state of every
-/// internal connector. The power of a run depends on it (a blanked panel saves watts, and on AC
-/// the iGPU's display engine shows in the package power), so a run measured under another
-/// display state than its session's reference runs is noted and counts less.
-pub fn display_state() -> String {
+/// What the display is doing: the requested backlight level of every panel and the DPMS state of every
+/// internal connector.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DisplayState { pub backlight: Vec<(String, String)>, pub power: Vec<(String, String)> }
+
+/// What a changed display does to the runs after it (`DisplayState::change`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayChange { None, Brightness, Power }
+
+impl DisplayState {
+    /// A panel that went off or on moves the package power also on AC (the iGPU's display engine): 4.2 W of
+    /// 22 W on an idle Legion, where 80 % against 10 % brightness moved it by 0.05 W (28 Dec 2026).
+    pub fn change(&self, now: &DisplayState) -> DisplayChange {
+        if self.power != now.power { DisplayChange::Power } else if self.backlight != now.backlight { DisplayChange::Brightness } else { DisplayChange::None }
+    }
+    pub fn to_json(&self) -> serde_json::Value {
+        let map = |v: &[(String, String)]| v.iter().map(|(k, x)| (k.clone(), serde_json::json!(x))).collect::<serde_json::Map<_, _>>();
+        serde_json::json!({"backlight": map(&self.backlight), "power": map(&self.power)})
+    }
+}
+
+pub fn display_state() -> DisplayState { display_state_in(std::path::Path::new("/sys/class")) }
+
+/// `brightness`, not `actual_brightness`: the panel's own power saving (ABM), which a calibration tries as a
+/// knob, and the hardware's rounding move the actual level without anyone touching the brightness.
+fn display_state_in(class: &std::path::Path) -> DisplayState {
     let rd = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned());
-    let mut parts: Vec<String> = Vec::new();
-    for e in std::fs::read_dir("/sys/class/backlight").into_iter().flatten().flatten() {
-        if let Some(b) = rd(e.path().join("actual_brightness")) { parts.push(format!("{}={b}", e.file_name().to_string_lossy())); }
-    }
-    for e in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if !(n.contains("-eDP-") || n.contains("-LVDS-") || n.contains("-DSI-")) { continue; }
-        if let Some(d) = rd(e.path().join("dpms")) { parts.push(format!("{n}:{d}")); }
-    }
-    parts.sort();
-    parts.join(",")
+    let list = |dir: &str| std::fs::read_dir(class.join(dir)).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()));
+    let mut d = DisplayState {
+        backlight: list("backlight").filter_map(|(n, p)| Some((n, rd(p.join("brightness"))?))).collect(),
+        power: list("drm").filter(|(n, _)| n.contains("-eDP-") || n.contains("-LVDS-") || n.contains("-DSI-")).filter_map(|(n, p)| Some((n, rd(p.join("dpms"))?))).collect(),
+    };
+    d.backlight.sort();
+    d.power.sort();
+    d
 }
 
 /// One battery reading: (seconds since `t0`, watts discharged).
@@ -2486,6 +2504,28 @@ mod tests {
         assert_eq!(pacing_us(&[vec![1.0, 1.5, 1.0], vec![2.0]]), Some(500.0));
     }
 
+    /// The panel's own power saving moves `actual_brightness` only: no change of the display.
+    #[test]
+    fn the_display_is_read_as_it_was_set() {
+        let root = std::env::temp_dir().join(format!("centurion-display-{}", std::process::id()));
+        let put = |p: &str, v: &str| { let p = root.join(p); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, v).unwrap(); };
+        put("backlight/amdgpu_bl1/brightness", "80\n");
+        put("backlight/amdgpu_bl1/actual_brightness", "80\n");
+        put("drm/card1-eDP-1/dpms", "On\n");
+        put("drm/card1-HDMI-A-1/dpms", "On\n");
+        let first = display_state_in(&root);
+        assert_eq!(first.to_json(), serde_json::json!({"backlight": {"amdgpu_bl1": "80"}, "power": {"card1-eDP-1": "On"}}));
+        put("backlight/amdgpu_bl1/actual_brightness", "71\n");
+        put("drm/card1-HDMI-A-1/dpms", "Off\n");
+        assert_eq!(first.change(&display_state_in(&root)), DisplayChange::None);
+        put("backlight/amdgpu_bl1/brightness", "10\n");
+        assert_eq!(first.change(&display_state_in(&root)), DisplayChange::Brightness);
+        put("drm/card1-eDP-1/dpms", "Off\n");
+        assert_eq!(first.change(&display_state_in(&root)), DisplayChange::Power);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(display_state_in(&root), DisplayState::default());
+    }
+
     #[test]
     fn battery_cadence_and_fresh_updates() {
         // EC updates every 2 s, polled every 0.25 s: changes at 2, 4, 6, 8.
@@ -2495,7 +2535,6 @@ mod tests {
         assert!((mean_of_updates(&s, 1).unwrap() - 13.0).abs() < 1e-9);
         assert!(cadence_of(&s[..10]).is_none(), "one change is no cadence");
         assert_eq!(mean_of_updates(&[(0.0, 5.0), (1.0, 5.0)], 1), None);
-        assert!(display_state().len() < 4096);
         if let Some(t) = cpu_temp_c() { assert!((-20.0..150.0).contains(&t)); }
         assert_eq!((parse_cpumask("00000000,00000000\n"), parse_cpumask("00000000,0000000f"), parse_cpumask("3,1")), (0, 4, 3));
         assert!(disk_sensor("../sda").is_none() && disk_temp_c("").is_none());

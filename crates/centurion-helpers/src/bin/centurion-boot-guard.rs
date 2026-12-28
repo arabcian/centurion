@@ -30,6 +30,8 @@ fn arm() -> i32 {
     // that was in flight then becomes an unsafe set of the signature) and open this one.
     for m in centurion_helpers::stability::on_boot() { eprintln!("centurion-boot-guard: {m}"); }
     centurion_helpers::stability::record_now();
+    // Risky settings that were being tried when the previous boot died. Before `arm`, which forgets that boot.
+    for m in centurion_helpers::tunesuspect::on_boot() { eprintln!("centurion-boot-guard: {m}"); }
     // A crash's pstore records (efi-pstore: ~36 KiB of EFI variables per dump) go to the archive, freeing NVRAM.
     // Never fatal: a record that cannot be archived stays where it is.
     let ps = centurion_helpers::pstore::clear();
@@ -96,6 +98,7 @@ fn shutdown() -> i32 {
     let result = bootguard::shutdown();
     centurion_helpers::legion_wmi::log_state("shutdown-state");
     if let Err(e) = centurion_helpers::autotune::evidence_record_boot() { eprintln!("centurion-boot-guard: usage history not saved: {e}"); }
+    centurion_helpers::tunesuspect::on_shutdown();
     centurion_helpers::stability::on_shutdown();
     result.map_or_else(fail, |_| 0)
 }
