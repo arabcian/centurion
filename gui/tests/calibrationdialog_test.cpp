@@ -122,6 +122,28 @@ int main(int argc, char **argv) {
     CHECK(custom.request()["options"].toObject()["measured_margin"] == 0.035 && custom.atBoot());
     CHECK(decisionmargins::calibrationArgs(0.035) == QStringList({"--measured-margin", "0.035"}));
 
+    // An interrupted calibration goes on with what was chosen for it, and only when it is asked to.
+    const QJsonObject left{{"sessions", 1}, {"budget", 10}, {"scene", "Game"}, {"options", QJsonObject{{"groups", QJsonArray{"cpu"}}}}};
+    QJsonObject record{{"version", 1}, {"id", "a"}, {"minutes", 10}, {"request", left}};
+    CHECK(!named<QPushButton>(custom, "Resume"));
+    setup.rest = calibrationplan::parseRest(record);
+    CHECK(setup.rest.valid());
+    CalibrationDialog rest(setup);
+    rest.show();
+    CHECK(named<QLabel>(rest, "Unfinished calibration: 10 min left") && !rest.resumed() && rest.request()["budget"] == 15);
+    named<QRadioButton>(rest, "At next boot")->setChecked(true);
+    named<QPushButton>(rest, "Resume")->click();
+    QJsonObject wanted = left;
+    wanted["op"] = "calibrate_now";
+    CHECK(rest.result() == QDialog::Accepted && rest.resumed() && !rest.atBoot() && rest.request() == wanted);
+    CalibrationDialog drop(setup);
+    drop.show();
+    named<QPushButton>(drop, "Discard")->click();
+    CHECK(drop.restDiscarded() && !drop.resumed() && drop.isVisible() && !named<QPushButton>(drop, "Resume")->isVisible());
+    record["minutes"] = 4;
+    CHECK(!calibrationplan::parseRest(record).valid() && !calibrationplan::parseRest({}).valid());
+    setup.rest = {};
+
     setup.program = dir.filePath("missing");  // without the state of the data the menu still works
     setup.atBoot = setup.scheduled = true;
     CalibrationDialog b(setup);

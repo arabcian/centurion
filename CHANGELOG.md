@@ -31,6 +31,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
   all the same, only the run in progress is measured again.
+- **An interrupted calibration can go on.** After a stop, a pulled charger or a crash, the Calibration window shows the time that was left and offers
+  Resume, with the same choices, or Discard. Nothing starts by itself.
 - **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
