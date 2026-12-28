@@ -71,7 +71,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
                           "latest":rows.iter().map(|r|r.t).max(), "power_source":c.pwr_source(ph).map(|s|s.name()),
                           "benchmark_version":active,"compatible_design_rows":compatible,"incompatible_design_rows":rows.len()-compatible,
                           "weakened":c.weight_causes(ph).into_iter().map(|(cause,n,w)|json!({"cause":cause,"rows":n,"mean_factor":finite(w)})).collect::<Vec<_>>(),
-                          "remeasure":[],"progress":null,"model":null,"effects":[],"effect_total":0,"interactions":[]});
+                          "recovered":c.recovered(ph),"remeasure":[],"progress":null,"model":null,"effects":[],"effect_total":0,"interactions":[]});
     let Some(pf) = c.phase_fit(ph) else {
         return result;
     };

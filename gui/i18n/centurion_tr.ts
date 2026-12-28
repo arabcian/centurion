@@ -14955,8 +14955,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Total offset for the selected point(s)</source>
-            <translation>Seçili nokta(lar) için toplam ofset</translation>
+            <source>Total offset for the selected point(s). With several points a typed number sets them all, an arrow moves them all by the same step.</source>
+            <translation>Seçili nokta(lar) için toplam ofset. Birden çok noktada yazılan sayı hepsine verilir, ok ise hepsini aynı adımla kaydırır.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -14965,12 +14965,12 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Click a point to select it, drag a selected point to move it.
+            <source>Click a point to select it, drag a selected point to move it and the points selected with it.
 Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.
 Ctrl+A selects all, then drag empty space to shift the whole curve.
 ←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.
 Wheel zooms at the cursor, Shift+wheel pans, +/− zoom, 0 fits.</source>
-            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı taşımak için sürükleyin.
+            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı ve onunla seçili olanları taşımak için sürükleyin.
 Ctrl+tık noktayı seçer/bırakır, Shift+tık aralık seçer, boş alanda Ctrl/Shift+sürükleme kutuyla seçer.
 Ctrl+A hepsini seçer; ardından boş alanı sürükleyerek tüm eğriyi kaydırın.
 ←/→ seçimi genişletir, ↑/↓ 1 MHz iter (Ctrl: 5, Shift: 15), Space seçer/bırakır, Esc temizler.
@@ -50746,6 +50746,7 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>What the next calibration would measure and how long it takes.</source><translation>Sonraki kalibrasyonun neyi ölçeceği ve ne kadar süreceği.</translation></message>
         <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
         <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
+        <message><source>%1: %2 earlier run(s) count in full again: the brightness on AC and a full power budget no longer weaken a run.</source><translation>%1: önceki %2 koşu yeniden tam sayılıyor: prizdeki parlaklık ve dolu güç bütçesi artık bir koşuyu zayıflatmıyor.</translation></message>
         <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
         <message><source>Benchmark phases run: %1</source><translation>Çalıştırılan ölçüm fazları: %1</translation></message>
         <message><source>Changed settings that also act in a phase that was not run (no claim about that part): %1</source><translation>Değişen ve çalıştırılmayan bir fazda da etkili olan ayarlar (o kısım için sonuç bildirilmez): %1</translation></message>
@@ -54789,7 +54790,7 @@ Now: %2</source><translation>Stok: %1
         <message><source>No benchmark sees it. Expected from research: %1.</source><translation>Hiçbir test bunu görmez. Araştırmaya göre beklenen: %1.</translation></message>
         <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına, %3 tanesi araştırılmış tahminlere dayanıyor.</translation></message>
         <message><source>Estimate</source><translation>Tahmin</translation></message>
-        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to choose it.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Seçmek için bir değere bas.</translation></message>
         <message><source>Estimates weighed and left out</source><translation>Tartılıp dışarıda bırakılan tahminler</translation></message>
         <message numerus="yes"><source>For %n more, the stock value is the best one for these weights.</source><translation><numerusform>%n ayarda daha bu ağırlıklar için en iyi değer varsayılan değerdir.</numerusform></translation></message>
         <message><source>What it does to the weights</source><translation>Ağırlıklara etkisi</translation></message>
@@ -55420,8 +55421,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>What this goal is for</source><translation>Bu hedef ne için</translation></message>
         <message><source>On the side: %1</source><translation>Dolaylı olarak: %1</translation></message>
         <message><source>Autotune for “%1”</source><translation>“%1” için otomatik ayar</translation></message>
-        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Taslağa eklemek için bir değere bas.</translation></message>
-        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Taslağa eklemek için bir değere bas.</translation></message>
+        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to choose it.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Seçmek için bir değere bas.</translation></message>
+        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to choose it.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Seçmek için bir değere bas.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>
@@ -55981,4 +55982,350 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>This goal is not about it, but a measurement on this computer spoke for it.</source><translation>Bu hedefin konusu değil ama bu bilgisayardaki bir ölçüm bunu destekledi.</translation></message>
         <message><source>Left out for this goal: %1</source><translation>Bu hedef için dışarıda bırakılanlar: %1</translation></message>
     </context>
+<context>
+    <name>WifiChannelChart</name>
+    <message>
+        <source>Networks on each channel</source>
+        <translation>Her kanaldaki ağlar</translation>
+    </message>
+    <message>
+        <source>No network seen on this band.</source>
+        <translation>Bu bantta ağ görülmedi.</translation>
+    </message>
+    <message>
+        <source>Your network is not on this band.</source>
+        <translation>Senin ağın bu bantta değil.</translation>
+    </message>
+    <message>
+        <source>Other networks on your channels: %1</source>
+        <translation>Kanallarını paylaşan başka ağ: %1</translation>
+    </message>
+    <message>
+        <source>No other network seen on your channels.</source>
+        <translation>Kanallarında başka ağ görülmedi.</translation>
+    </message>
+    <message>
+        <source>Your channel is already one with the fewest others.</source>
+        <translation>Kanalın zaten en az ağ olanlardan biri.</translation>
+    </message>
+    <message>
+        <source>%1 and %2 more places</source>
+        <translation>%1 ve %2 yer daha</translation>
+    </message>
+    <message>
+        <source>Fewest others: channel %1 (%2)</source>
+        <translation>En az ağ: kanal %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Your network</source>
+        <translation>Senin ağın</translation>
+    </message>
+    <message>
+        <source>Channel %1 · %2 MHz</source>
+        <translation>Kanal %1 · %2 MHz</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>bilinmiyor</translation>
+    </message>
+    <message>
+        <source>Signal %1 dBm (%2)</source>
+        <translation>Sinyal %1 dBm (%2)</translation>
+    </message>
+    <message>
+        <source>strong</source>
+        <translation>güçlü</translation>
+    </message>
+    <message>
+        <source>fair</source>
+        <translation>orta</translation>
+    </message>
+    <message>
+        <source>weak</source>
+        <translation>zayıf</translation>
+    </message>
+    <message>
+        <source>Width unknown. Only the 20 MHz of its channel are drawn.</source>
+        <translation>Genişliği bilinmiyor. Yalnızca kanalının 20 MHz&apos;i çizildi.</translation>
+    </message>
+    <message>
+        <source>Width %1: %2 MHz</source>
+        <translation>Genişlik %1: %2 MHz</translation>
+    </message>
+    <message>
+        <source>Networks: %1</source>
+        <translation>Ağ: %1</translation>
+    </message>
+    <message>
+        <source>Channel %1: %2 of the networks seen reach into it</source>
+        <translation>Kanal %1: görülen ağlardan %2 tanesi bu kanala giriyor</translation>
+    </message>
+    <message>
+        <source>No network seen here</source>
+        <translation>Burada ağ görülmedi</translation>
+    </message>
+    <message>
+        <source>Counted from the networks in the scan results. It says nothing about how busy they are, and not every channel is allowed in every country.</source>
+        <translation>Tarama sonuçlarındaki ağlardan sayıldı. Ağların ne kadar yoğun olduğunu göstermez ve her kanala her ülkede izin verilmez.</translation>
+    </message>
+    <message>
+        <source>Others</source>
+        <translation>Diğerleri</translation>
+    </message>
+    <message>
+        <source>Old or unconfirmed</source>
+        <translation>Eski veya doğrulanmamış</translation>
+    </message>
+    <message>
+        <source>1–2 on a channel</source>
+        <translation>Kanalda 1–2 ağ</translation>
+    </message>
+    <message>
+        <source>3–4</source>
+        <translation>3–4</translation>
+    </message>
+    <message>
+        <source>5 or more</source>
+        <translation>5 ve üzeri</translation>
+    </message>
+</context>
+<context>
+    <name>WifiChannelView</name>
+    <message>
+        <source>(hidden network)</source>
+        <translation>(gizli ağ)</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Bilinmiyor</translation>
+    </message>
+    <message>
+        <source>%1 (%2 disabled)</source>
+        <translation>%1 (%2 devre dışı)</translation>
+    </message>
+    <message>
+        <source>Wi-Fi Channel View</source>
+        <translation>Wi-Fi Kanal Görünümü</translation>
+    </message>
+    <message>
+        <source>Adapter</source>
+        <translation>Bağdaştırıcı</translation>
+    </message>
+    <message>
+        <source>Your network</source>
+        <translation>Senin ağın</translation>
+    </message>
+    <message>
+        <source>Networks seen</source>
+        <translation>Görülen ağ</translation>
+    </message>
+    <message>
+        <source>List read at</source>
+        <translation>Listenin okunduğu saat</translation>
+    </message>
+    <message>
+        <source>The ages in this window count up to this moment.</source>
+        <translation>Bu penceredeki süreler bu ana göre hesaplanır.</translation>
+    </message>
+    <message>
+        <source>All bands</source>
+        <translation>Tüm bantlar</translation>
+    </message>
+    <message>
+        <source>Band</source>
+        <translation>Bant</translation>
+    </message>
+    <message>
+        <source>Network</source>
+        <translation>Ağ</translation>
+    </message>
+    <message>
+        <source>Signal</source>
+        <translation>Sinyal</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Kanal</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>Genişlik</translation>
+    </message>
+    <message>
+        <source>Share its channels</source>
+        <translation>Kanalını paylaşan</translation>
+    </message>
+    <message>
+        <source>Last seen</source>
+        <translation>Son görülme</translation>
+    </message>
+    <message>
+        <source>Address (BSSID)</source>
+        <translation>Adres (BSSID)</translation>
+    </message>
+    <message>
+        <source>Frequency (MHz)</source>
+        <translation>Frekans (MHz)</translation>
+    </message>
+    <message>
+        <source>Center (MHz)</source>
+        <translation>Merkez (MHz)</translation>
+    </message>
+    <message>
+        <source>Range source</source>
+        <translation>Aralık kaynağı</translation>
+    </message>
+    <message>
+        <source>Freshness</source>
+        <translation>Güncellik</translation>
+    </message>
+    <message>
+        <source>Other networks of this list whose advertised channels overlap those of this one.</source>
+        <translation>Bu listede, bildirdiği kanallar bu ağınkilerle çakışan diğer ağlar.</translation>
+    </message>
+    <message>
+        <source>Only the last 60 s</source>
+        <translation>Yalnızca son 60 sn</translation>
+    </message>
+    <message>
+        <source>Shows only networks that the kernel itself saw less than a minute before the list was read.</source>
+        <translation>Yalnızca, liste okunmadan önceki bir dakika içinde çekirdeğin gördüğü ağları gösterir.</translation>
+    </message>
+    <message>
+        <source>Technical details</source>
+        <translation>Teknik ayrıntılar</translation>
+    </message>
+    <message>
+        <source>Adds frequency, center, the source of the width and how sure the age is to the table.</source>
+        <translation>Tabloya frekansı, merkezi, genişliğin kaynağını ve sürenin ne kadar kesin olduğunu ekler.</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Yenile</translation>
+    </message>
+    <message>
+        <source>Reads the results the system already has again.</source>
+        <translation>Sistemde zaten bulunan sonuçları yeniden okur.</translation>
+    </message>
+    <message>
+        <source>Rescan</source>
+        <translation>Yeniden tara</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <source>Age unknown</source>
+        <translation>Süre bilinmiyor</translation>
+    </message>
+    <message>
+        <source>%1 s ago</source>
+        <translation>%1 sn önce</translation>
+    </message>
+    <message>
+        <source>At least %1 s ago</source>
+        <translation>En az %1 sn önce</translation>
+    </message>
+    <message>
+        <source>ch. %1</source>
+        <translation>kanal %1</translation>
+    </message>
+    <message>
+        <source>Scanning…</source>
+        <translation>Taranıyor…</translation>
+    </message>
+    <message>
+        <source>Asks NetworkManager for a fresh scan. It takes a few seconds.</source>
+        <translation>NetworkManager&apos;dan yeni bir tarama ister. Birkaç saniye sürer.</translation>
+    </message>
+    <message>
+        <source>Needs NetworkManager (nmcli). The list shows the results the system already has.</source>
+        <translation>NetworkManager (nmcli) gerekir. Liste, sistemde zaten bulunan sonuçları gösterir.</translation>
+    </message>
+    <message>
+        <source>Reading the scan results…</source>
+        <translation>Tarama sonuçları okunuyor…</translation>
+    </message>
+    <message>
+        <source>No wireless adapter</source>
+        <translation>Kablosuz bağdaştırıcı yok</translation>
+    </message>
+    <message>
+        <source>This computer has no wireless adapter, or it is switched off.</source>
+        <translation>Bu bilgisayarda kablosuz bağdaştırıcı yok veya kapalı.</translation>
+    </message>
+    <message>
+        <source>The iw program is missing</source>
+        <translation>iw programı eksik</translation>
+    </message>
+    <message>
+        <source>Centurion reads nearby networks with it. Install it, then press Refresh:</source>
+        <translation>Centurion yakındaki ağları onunla okur. Kurduktan sonra Yenile&apos;ye bas:</translation>
+    </message>
+    <message>
+        <source>The wireless adapter changed</source>
+        <translation>Kablosuz bağdaştırıcı değişti</translation>
+    </message>
+    <message>
+        <source>The old results belong to another adapter and were dropped. Press Refresh.</source>
+        <translation>Eski sonuçlar başka bir bağdaştırıcıya ait olduğu için silindi. Yenile&apos;ye bas.</translation>
+    </message>
+    <message>
+        <source>The scan results could not be read</source>
+        <translation>Tarama sonuçları okunamadı</translation>
+    </message>
+    <message>
+        <source>No networks in the scan results yet</source>
+        <translation>Tarama sonuçlarında henüz ağ yok</translation>
+    </message>
+    <message>
+        <source>The system has not looked for networks lately. Press Rescan.</source>
+        <translation>Sistem yakın zamanda ağ aramamış. Yeniden tara&apos;ya bas.</translation>
+    </message>
+    <message>
+        <source>The system has not looked for networks lately. Without NetworkManager it cannot be asked to from here.</source>
+        <translation>Sistem yakın zamanda ağ aramamış. NetworkManager olmadan buradan tarama istenemez.</translation>
+    </message>
+    <message>
+        <source>The results appear here in a few seconds.</source>
+        <translation>Sonuçlar birkaç saniye içinde burada görünür.</translation>
+    </message>
+    <message>
+        <source>The system remembers only your own network right now. Press Rescan to see the others.</source>
+        <translation>Sistem şu anda yalnızca senin ağını hatırlıyor. Diğerlerini görmek için Yeniden tara&apos;ya bas.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 networks are shown; the counts leave out the rest.</source>
+        <translation>%2 ağdan %1 tanesi gösteriliyor; kalanlar sayılara dahil değil.</translation>
+    </message>
+    <message>
+        <source>The counts come from the channels that networks advertise, not from measured traffic. Click a network to find it in the chart or the table.</source>
+        <translation>Sayılar ağların bildirdiği kanallardan çıkar, ölçülen trafikten değil. Bir ağı grafikte veya tabloda bulmak için ona tıkla.</translation>
+    </message>
+    <message>
+        <source>%1 dBm</source>
+        <translation>%1 dBm</translation>
+    </message>
+    <message>
+        <source>%1 (+%2 unknown)</source>
+        <translation>%1 (+%2 bilinmiyor)</translation>
+    </message>
+    <message>
+        <source>%1 / %2 known; %3 unknown rows</source>
+        <translation>%1 / %2 bilinen; %3 bilinmeyen satır</translation>
+    </message>
+    <message>
+        <source>Stale (≥ 60 s)</source>
+        <translation>Eski (≥ 60 sn)</translation>
+    </message>
+    <message>
+        <source>Observed within 60 s</source>
+        <translation>60 sn içinde görüldü</translation>
+    </message>
+    <message>
+        <source>Age bound below 60 s</source>
+        <translation>Süre sınırı 60 sn altında</translation>
+    </message>
+</context>
 </TS>

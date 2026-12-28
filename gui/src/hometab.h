@@ -73,6 +73,9 @@ public:
     /// False when nothing was requested (locked controls or no fans).
     bool setAllFansMax();
     void setAllFansAuto() { exitMaxMode(); }
+    /// The session ends and nobody watches the temperature any more: fixed speeds go back to Auto. False: nothing to
+    /// return, or it would need a password that nobody is there to type.
+    bool returnFixedFans();
     void setFanTarget(const QString &key, int rpm);  // rpm 0 = Auto (EC all-or-nothing rule applies)
 
     // Tray Quick Settings.

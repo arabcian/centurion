@@ -95,6 +95,11 @@ earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use
 value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
 back, unless this goal's own rule names another value.
 
+**Choosing values.** In the lists of the Experimental look a press on the proposed value takes it, a press on the running
+value leaves it alone. This also works for the values beside the plan ("You can try by hand", left out for the goal,
+weighed and left out); Apply and "Save as preset…" then include them, and a new proposal keeps them as long as it still
+names them.
+
 **Fewer changes.** Of two values that win by about the same (within one margin) the one in effect stays.
 
 In the report: `workloads` lists the goal's workloads with `relation` (`direct`, `indirect`). Each of `decisions` has
@@ -304,9 +309,18 @@ and of the `ctx.limits` pseudo-knob; on the barrel adapter nothing is added, so 
 earlier sessions keep their ids. Autotune reads AC decisions in a barrel-adapter session's
 context first.
 
-**Display.** Backlight level and panel DPMS state are recorded per run; a run measured
-under another display state than its session's first run (dimmed, blanked) counts 20 %
-and the session says so once - turn screen dimming off for a calibration.
+**Display.** The requested brightness and the panel's DPMS state are read before every run and kept
+in its telemetry (`run_telemetry`: `display`, `segment`). On AC the brightness changes nothing: power is
+read from the CPU package, which moved by 0.05 W of 22 W between 80 % and 10 % on an idle Legion. A panel
+that goes off or on does (4.2 W, 19 %), so it weakens no run but starts a new **segment** of the session,
+beginning with a reference run; the model gives every segment an offset of its own, and every count
+of sessions (leave-one-session-out, parking) still sees one session. `row_seg` in the signature holds the
+segments after the first. On battery the whole machine is read: a run under another brightness than its
+segment's first run counts 20 % there, until the size of that effect has been measured. Rows weakened by the
+earlier rule (any change, 20 %, also on AC) count in full again when they are read, in a segment of their
+own, because they do not say whether the brightness changed or the panel went off. Rows from before the
+causes were kept are known by a weight of exactly 0.2, which no other rule gave. The file keeps the stored
+weight; rows measured on battery stay weakened.
 
 **Power source interruptions.** A session watches its power source before and after every run. A
 charger pulled during an AC session (or plugged in during a battery session) moves the firmware
@@ -314,6 +328,18 @@ limits and the power reading: the run in flight is thrown away and the session w
 minutes for the source to come back (then settles 5 s). If it does not, the session ends cleanly
 with exit status 75; the boot calibration takes that as "wait for AC and run the session again"
 instead of giving up.
+
+**Sleep.** While it measures, the calibration holds a sleep lock (`systemd-inhibit` or `elogind-inhibit`, whichever
+is there), so the desktop's automatic sleep does not split it. On AC the screen may still go off: that costs one
+reference run and saves energy. On battery it stays on, because the whole machine's power is read there. A sleep the
+user asks for is refused or asks for confirmation for that time, as the desktop does with any such lock; the lid keeps
+its own setting. Without either tool a note says so and the calibration goes on. A sleep that happens all the same is
+seen in the clocks (`CLOCK_BOOTTIME` runs on, `CLOCK_MONOTONIC` stands still): the run it interrupted is thrown away
+and the next one is a reference. The lock ends with the process, however that ends.
+
+**Saving.** Every phase writes its runs to the signature after at most six measured ones, also in the first scan and
+between single settings, where it used to wait for the end. A crash, a freeze or a power cut costs no more than those
+six. The models are not refitted for it.
 
 **Values the kernel refuses.** A value whose write fails (or whose files cannot be read back, so
 nothing would really change) is left out of the rest of the session: designs, doubt-driven picks,
@@ -325,8 +351,11 @@ whose files were all skipped measured the reference under the candidate's label 
 reference runs, the reference runs' scatter per objective, runs that counted less (busy machine,
 forced idle, display or drive state), refused values, runs thrown away, power-source waits.
 Why a run counts less is kept beside its row (`row_why`: busy CPU, IRQ/disk/network/GPU traffic, power
-or thermal limit, power budget, SLC cache, display) and shown per phase; rows from before this was
-recorded say "unknown cause".
+or thermal limit, SLC cache, display on battery) and shown per phase; rows from before this was
+recorded say "unknown cause". A run that started with a full power budget counts in full: the model has a
+term for the budget kept with the row. It used to count half as well; such rows are read without that
+factor (`recovered` in the report counts the rows that got weight back). A run is thrown away for forced
+idle or for more than about 3 CPUs of other programs, never because small causes came together.
 Eight runs thrown away in a row (a machine that stays busy, a drive that stays at its warning
 temperature, firmware power capping) end the phase with what it measured. The storage phase is not
 planned at all on a drive whose temperature cannot be read (NVMe hwmon, or the `drivetemp` module
@@ -391,7 +420,9 @@ in pairs, typical and 90 % answer times against the same 16.7 ms frame; a 95 % i
 that holds zero counts as "no difference" only when it stays within ±0.1. Nothing is stored when
 the interval is wider than that (too noisy to tell), when the gateway does not answer or
 leaves more than 10 % of the pings of a state unanswered, when the connection drops or changes gateway, or when another program
-changes power save. The setting goes back in every case (`--restore` after a crash).
+changes power save. The setting goes back in every case (`--restore` after a crash). The adapter's own sleep needs a new
+start of the interface or the driver at every change; which one is on record in `/run/centurion/calibrate-wifi.json`
+meanwhile, so that `--restore` can switch Wi-Fi on again when the probe was killed between off and on.
 
 The signature keeps the adapter's driver and model, the answer times and the date, not the
 network's name or addresses. Autotune takes the result in place of its latency estimate while
@@ -1316,7 +1347,7 @@ All options:
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
 | `--parked [--verdicts] [--json]` | settings left out of calibration and why; `--verdicts` also judges the others (no root needed, see *Settings left out of calibration*) |
 | `--park K1,K2,…` / `--unpark K1,K2,…` | leave settings out of the calibrations to come / measure them again |
-| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
+| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode, the Wi-Fi adapter of a killed probe; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
 | `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
@@ -1352,6 +1383,7 @@ autotune keeps its rule for the setting and what the model knows about it.
 "No effect" and "not measured enough" are kept apart. A setting is left out by data only when
 
 - every value the plan offers was measured in at least 3 sessions, in every phase the setting belongs to;
+- the newest runs of those phases used the benchmark set this session uses;
 - every objective that counts has a model (one that no run of the phase could measure is named in `unmeasured`);
 - for every value, goal (and your own weights, if the session was given them) and measured context, the 80 % interval
   of the effect lies inside the joint pass's margin, for the setting alone and on top of the goal's best configuration.

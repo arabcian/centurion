@@ -499,6 +499,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto *quick = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
         connect(quick, &QShortcut::activated, this, &MainWindow::showQuickNavigator);
     }
+    connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) { prepareForSessionEnd(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
         if (isVisible() && !isMinimized())
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
@@ -979,7 +980,34 @@ bool MainWindow::prepareForSignalExit() {
     for (auto *dialog : findChildren<CoSearchDialog *>()) {
         if (!dialog->prepareForShutdown()) ready = false;
     }
-    return ready;
+    returnFansOnce();
+    return ready && fansSettled();
+}
+
+void MainWindow::returnFansOnce() {
+    if (fanReturn_) return;
+    fanReturn_ = QDeadlineTimer(home_->returnFixedFans() ? FAN_RETURN_MS : 0);
+    // Has the exit look again when the firmware has not answered by then.
+    if (!fanReturn_->hasExpired()) QTimer::singleShot(FAN_RETURN_MS + 50, this, [] { operations::notifyChanged(); });
+}
+
+bool MainWindow::fansSettled() const {
+    return !fanReturn_ || fanReturn_->hasExpired() || !home_->hasGuardedFans() || home_->fanRecoveryFailed();
+}
+
+void MainWindow::prepareForSessionEnd() {
+    fanReturn_.reset();
+    returnFansOnce();
+    // A logout somebody cancels leaves Centurion running: the next end of the session counts anew.
+    QTimer::singleShot(FAN_RETURN_MS + 1000, this, [this] { fanReturn_.reset(); });
+    // Without a signal the exit does not ask prepareForSignalExit(): the last writes are waited for here.
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        while (!fansSettled()) {
+            QEventLoop loop;
+            QTimer::singleShot(20, &loop, &QEventLoop::quit);
+            loop.exec(QEventLoop::ExcludeUserInputEvents);
+        }
+    }, Qt::SingleShotConnection);
 }
 
 bool MainWindow::canQuit() {

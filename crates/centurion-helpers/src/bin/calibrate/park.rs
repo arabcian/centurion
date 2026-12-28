@@ -145,11 +145,13 @@ fn both(a: Verdict, b: Verdict) -> Verdict {
     }
 }
 
-/// Parks what the data showed to have no effect; the keys.
+/// Parks what the data showed to have no effect; the keys. A phase whose newest runs used another benchmark set
+/// than this process says nothing about this one, and `is_parked_at` would not honour the record.
 pub(super) fn apply(cal: &mut Calibration, judged: &[Judged], now: u64, margin: f64) -> Vec<String> {
     let mut out = Vec::new();
     for j in judged {
         let Verdict::Nothing(e) = &j.verdict else { continue };
+        if j.phases.iter().any(|p| cal.model_bench_version(*p) != calib::bench_version(*p)) { continue; }
         let bv: serde_json::Map<String, Value> = j.phases.iter().map(|p| (p.name().to_owned(), json!(cal.model_bench_version(*p)))).collect();
         cal.parked.insert(j.key.clone(), json!({"by": "data", "t": now, "kernel": cal.kernel, "bv": bv, "reference": j.reference, "values": j.values,
             "sessions": j.sessions, "runs": j.runs, "effect": e.json(), "margin": margin, "unmeasured": j.unmeasured}));
@@ -253,6 +255,17 @@ mod tests {
         for r in &mut c.rows { for y in &mut r.y { *y += rng.unit() - 0.5; } }
         c.invalidate();
         assert!(matches!(verdict(&c, "vm.swappiness"), Verdict::Open("precision", _)));
+    }
+
+    #[test]
+    fn runs_of_another_benchmark_set_park_nothing() {
+        let mut c = log(3);
+        for r in &mut c.rows { r.bv += 1; }
+        c.invalidate();
+        assert_ne!(c.model_bench_version(Phase::Load), calib::bench_version(Phase::Load));
+        let judged = judge(&c, &[item("vm.swappiness")], "", None, JOINT_MARGIN);
+        assert!(matches!(judged[0].verdict, Verdict::Nothing(_)));
+        assert!(apply(&mut c, &judged, 5000, JOINT_MARGIN).is_empty() && c.parked.is_empty());
     }
 
     #[test]

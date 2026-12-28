@@ -152,19 +152,27 @@ int main(int argc, char **argv) {
         for (int i = 0; i < keys.size(); ++i) keys[i]->setChecked(i == page);
         bar.refit();
     };
-    choose(6);
-    bar.refit();
-    CHECK(mark->geometry() == keys.first()->geometry());
-    run(80);
-    const QRect midway = mark->geometry();
-    CHECK(midway.x() > keys.first()->x() && midway.x() < keys[6]->x());
-    bar.refit();
-    CHECK(mark->geometry() == midway);
-    for (const int page : {3, 7, 1, 4}) {
-        run(40);
-        const int stood = mark->x();
-        choose(page);
-        CHECK(mark->x() == stood);  // from where it was, without a jump
+    if (theme::richGraphics()) {
+        choose(6);
+        bar.refit();
+        CHECK(mark->geometry() == keys.first()->geometry());
+        run(80);
+        const QRect midway = mark->geometry();
+        CHECK(midway.x() > keys.first()->x() && midway.x() < keys[6]->x());
+        bar.refit();
+        CHECK(mark->geometry() == midway);
+        for (const int page : {3, 7, 1, 4}) {
+            run(40);
+            const int stood = mark->x();
+            choose(page);
+            CHECK(mark->x() == stood);  // from where it was, without a jump
+        }
+    } else {
+        // Plain graphics have no animation: the mark stands under the chosen key at once.
+        for (const int page : {6, 3, 7, 1, 4}) {
+            choose(page);
+            CHECK(mark->geometry() == keys[page]->geometry());
+        }
     }
     run(400);
     CHECK(mark->geometry() == keys[4]->geometry());

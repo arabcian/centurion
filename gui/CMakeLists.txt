@@ -147,6 +147,7 @@ set(CENTURION_GUI_SOURCES
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
     src/netpage.cpp      src/netpage.h src/blacklistmodel.h
+    src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h
     src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h
     src/netlookup.cpp    src/netlookup.h
@@ -501,6 +502,10 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME livetiles COMMAND centurion-hometab-test --live-tiles)
     add_test(NAME studiowidgets COMMAND centurion-hometab-test --studio-widgets)
     set_tests_properties(studiowidgets PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
+    foreach(graphics plain rich)
+        add_test(NAME miscpage-${graphics} COMMAND centurion-hometab-test --misc-page)
+        set_tests_properties(miscpage-${graphics} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_GRAPHICS=${graphics}")
+    endforeach()
     add_test(NAME batterylive COMMAND centurion-hometab-test --battery-live)
     add_test(NAME dgpulifetime COMMAND centurion-hometab-test --dgpu)
     add_test(NAME batteryminute COMMAND centurion-hometab-test --minute)
@@ -997,6 +1002,7 @@ if(CENTURION_BUILD_TESTS)
     set_tests_properties(klogpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     # NetPage against a fake netguard-helper the test writes into its helper directory.
     add_executable(centurion-netpage-test tests/netpage_test.cpp src/netpage.cpp src/netpage.h
+        src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h src/livetiles.cpp src/livetiles.h
         src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
         src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
@@ -1006,6 +1012,12 @@ if(CENTURION_BUILD_TESTS)
         CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     add_test(NAME netpage COMMAND centurion-netpage-test)
     set_tests_properties(netpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    add_executable(centurion-wifichannels-test tests/wifichannels_test.cpp src/wifichannelview.cpp src/wifichannelview.h
+        src/wifichannels.h src/livetiles.cpp src/livetiles.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-wifichannels-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-wifichannels-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME wifichannels COMMAND centurion-wifichannels-test)
+    set_tests_properties(wifichannels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
     target_link_libraries(centurion-klogview-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-klogview-test PRIVATE QT_NO_KEYWORDS)

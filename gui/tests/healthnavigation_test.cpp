@@ -1,5 +1,6 @@
 // The Health Center's rail, tool directory and start-up alert, and the System Information page.
 // Part of centurion-hometab-test (--health-nav, --system-info).
+#include "../src/diagreportview.h"
 #include "../src/healthtab.h"
 #include "../src/systeminfopage.h"
 #include "../src/userhelper.h"
@@ -14,15 +15,18 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMap>
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <optional>
+#include <utility>
 
 // The Overview's readers, replaced for the tests (hometab_test.cpp).
 extern std::function<std::optional<QJsonObject>()> testHistoryReader;
@@ -98,6 +102,32 @@ struct HealthTabTest {
         CHECK(!tab.targetLabel("page:monitor").contains('('));  // the count is not part of the name
     }
 
+    // Without a saved day nothing is kept free for the chart of the days.
+    static void quietDays(HealthTab &tab) {
+        CHECK(tab.openNavigationTarget("page:monitor"));
+        QApplication::processEvents();
+        CHECK(!reinterpret_cast<QWidget *>(tab.days_)->isVisible());
+    }
+
+    // A report without "Run again": as many keys on one side of the bar as on the other, in one line and in two.
+    static void reportBar() {
+        DiagReportView report;
+        for (const int width : {900, 1200, 1900}) {
+            report.resize(width, 700);
+            report.show();
+            for (int i = 0; i < 6; ++i) QApplication::processEvents();
+            QMap<int, QList<int>> rows;
+            for (const auto *key : report.findChildren<QPushButton *>())
+                if (key->isVisible()) rows[key->mapTo(&report, key->rect().center()).y()] << key->mapTo(&report, key->rect().center()).x();
+            for (const auto &row : std::as_const(rows)) {
+                const auto left = std::count_if(row.cbegin(), row.cend(), [&](int x) { return x < width / 2; });
+                CHECK(row.size() % 2 == 0 && left == row.size() / 2);
+            }
+            CHECK(!rows.isEmpty());
+            if (const QString shot = qEnvironmentVariable("CENTURION_TEST_SHOT"); !shot.isEmpty()) report.grab().save(shot.arg(width));
+        }
+    }
+
     static void run() {
         testHistoryReader = [] { return std::optional<QJsonObject>{}; };
         testOverviewGpu = [] { return false; };
@@ -112,8 +142,10 @@ struct HealthTabTest {
             QApplication::processEvents();
             search(tab);
             tools(tab);
+            quietDays(tab);
             alerts(tab);
         }
+        reportBar();
         HealthTab again;
         CHECK(!group(again, "hardware")->isExpanded() && group(again, "advanced")->isExpanded());
     }

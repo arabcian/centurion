@@ -342,7 +342,9 @@ private:
     mutable QJsonObject signature_;
     mutable qint64 signatureStamp_ = -1;
     /// `request`: what Explore… asks again, after a quick search. `options`: what the search was told. Then what the user chose.
-    struct Report { QJsonObject d; qint64 when = 0; QJsonObject request, options; QHash<QString, bool> taken; int balance = -1; };
+    /// `offers`: the values it names beside its own plan; `picked`: those the user added to it.
+    struct Report { QJsonObject d; qint64 when = 0; QJsonObject request, options; QHash<QString, bool> taken; int balance = -1;
+                    QHash<QString, QString> offers, picked; };
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
     int reportIssues_ = 0;               ///< values of the proposal this computer cannot take
@@ -352,6 +354,7 @@ private:
     int evidence_ = 0;                   ///< 1: the calibration, 2: the game measurements, instead of the proposal
     int balanceIndex_ = -1;              ///< -1: the proposal itself, else an index of its alternatives
     QHash<QString, bool> taken_;
+    QHash<QString, QString> picked_;     ///< setting -> the value added to the proposal
     QLabel *weightsNote_ = nullptr, *optionsNote_ = nullptr;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
