@@ -23,6 +23,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
+### NVIDIA page
+- **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
+  step; both used to flatten or tear apart the curve between them. A number typed into the field still sets them all to that offset.
+- **A locked page can still be looked at.** Zoom, pan, selection and the values of a point work without unlocking; no point moves. Reset Graph, which
+  throws the draft away, now needs the unlock.
+- **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
+  part of the load stands beside its caption.
+
+### Interface: reports, Fan Curve and Events
+- Reports without "Run again" have as many keys on the left of their bar as on the right.
+- Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
+- Events & Alerts keeps no empty strip free when there is no saved day to draw.
+
+### Network
+- **Wi-Fi Channel View shows the bands as a chart, drawn flat.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
+  channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
+  into it, and a sentence says how many share your channels and where the fewest are. A click finds a network in the chart and in the table.
+  Frequency, center, range source and freshness are behind "Technical details". Counts come from what networks advertise, not from measured traffic.
+- **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
+  results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
+
+### Calibration: screen brightness
+- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
+  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
+  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
+  earlier versions weakened stay as they are.
+
+### Development
+- `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
+- CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
+  six are built every week, for a version tag and on request.
+
 ### Screen effects
 - **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
   mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
@@ -37,6 +69,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
+- **Autotune says what each setting is for.** The panel at the right names what the chosen goal is about, each proposed change what it was chosen
+  for and why, and "Left out for this goal, and why" what the goal has no use for. A setting's own panel shows the same. "Not possible here" now
+  lists only what this computer cannot take.
+- Closing the page while a number field had the focus could crash it; fixed.
+- **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
+  was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
+  setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.
+- **Risky settings are asked for before they are tried**, each with what can happen. One that can cost data or make a device disappear needs its own
+  tick. The rest is written at once and stays, also when the trial of the risky ones is not confirmed.
+- **The page says before Apply what will become of a value**: rounded, outside the limit, or waiting for another setting. Fields know the limits of the
+  running kernel, where they come from, and the unit.
+- **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
+  computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
+- "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
 - **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
   `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
   memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
@@ -49,6 +95,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
   computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
   every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **One refused setting no longer takes the whole preset back.** Each setting stands for itself, only settings that belong together go back together.
+  Harmless ones stay at once; the 20 second trial is for risky settings only. The reply and the history name every setting that did not hold, with the
+  value, the reason and the limit.
+- **A value the computer froze on is remembered.** It is on disk before it is tried. After a crash it is not applied again by itself. Scenes, games
+  and startup write risky values only if they were kept once on this computer; those in presets already stored count as kept.
 - **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
   those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
   A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
@@ -76,6 +127,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scrolls the list elsewhere or selects another setting.
 - **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
   read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+- **Optimize asks the system for less.** The look at all settings every four seconds while the page is open makes about half as many system calls, with
+  the same answer. Checking stored presets and values got cheaper in the same way.
 
 ### Packages
 - **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.

@@ -214,6 +214,24 @@ int main(int argc, char **argv) {
     word.stepBy(1);
     CHECK(!word.hasWord() && word.value() == 41 && told == 2);
 
+    // A unit that is only named: shown with the number, not needed when typing, never converted.
+    Int64SpinBox unit;
+    unit.setRange(0, 5000);
+    unit.setValue(400);
+    unit.setUnit(QStringLiteral("KiB"));
+    CHECK(unit.text() == QStringLiteral("400"));  // plain numbers stay plain
+    unit.setFriendly(true);
+    CHECK(unit.text() == QStringLiteral("400 KiB") && unit.value() == 400);
+    CHECK(state(unit, "41") == QValidator::Acceptable && state(unit, "41 K") == QValidator::Acceptable && state(unit, "41kib") == QValidator::Acceptable);
+    CHECK(state(unit, "41 MiB") == QValidator::Invalid && state(unit, "KiB") == QValidator::Invalid && state(unit, "9000 KiB") == QValidator::Invalid);
+    QString typed = QStringLiteral("41 K");
+    unit.fixup(typed);
+    CHECK(typed == QStringLiteral("41 KiB"));
+    unit.stepBy(1);
+    CHECK(unit.value() == 401 && unit.text() == QStringLiteral("401 KiB"));
+    unit.setValue(0);
+    CHECK(unit.text() == QStringLiteral("0"));
+
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("int64spinbox: all checks passed");
     return 0;

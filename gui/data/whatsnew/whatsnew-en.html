@@ -27,6 +27,9 @@ keep them with the approval box checked.</li>
 <ul>
 <li><b>Renew a four-digit PIN.</b> New PINs have 6 to 12 digits, or are a passphrase of 12 to 64 characters. An old one keeps working, but
 it is all that stands between a program on your computer and your hardware limits. Press <b>Change PIN…</b> above.</li>
+<li><b>Risky settings now need your yes.</b> Scenes, games and startup write a risky value only if you kept it once on this computer. Risky values in
+presets that were already stored for them count as kept. If something is left out, a notification says so; try the setting on the <b>Optimize</b> page and press
+<b>Keep</b>.</li>
 <li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
 <li><b>Boot services now depend on the boot guard.</b> If it cannot start, no boot preset is applied. When Home says that boot presets
 are paused, fix the cause first, usually an undervolt that is too deep, then press <b>Resume boot presets</b>.</li>
@@ -38,7 +41,10 @@ Remove it, or compare it with the installed file. If you never made one, there i
 <ul>
 <li>Four views on one frame: <b>Settings</b>, <b>Autotune</b>, <b>Presets</b> and <b>History</b>. Every setting says in plain words what it does and what
 the calibration measured for it on this computer.</li>
-<li>Changes wait until you press Apply. Risky ones are tried for 20 seconds and go back by themselves unless you press <b>Keep</b>.</li>
+<li>Changes wait until you press Apply. Risky ones are tried for 20 seconds and go back by themselves unless you press <b>Keep</b>.
+One that can cost data needs its own tick.</li>
+<li><b>One refused setting no longer takes the whole preset back.</b> <b>Show why</b> lists what was not applied, with the reason and what helps.</li>
+<li><b>If the computer freezes during a trial</b>, that value is remembered and not applied again by itself.</li>
 <li><b>Undo last change</b>, and a history of every change, whoever made it.</li>
 <li>Applying a preset now makes the system exactly that preset: what it does not name goes back to stock.</li>
 <li>33 more kernel, network and storage settings, and an NPU power mode.</li>
@@ -49,14 +55,15 @@ the calibration measured for it on this computer.</li>
 <li>A new calibration window: leave it to the automatic choice, or pick the groups to measure. Bars show which ones need data most.</li>
 <li>The daily disk write limit is planned for and no longer ends the calibration. Fans run at full speed only if you ask for it.</li>
 <li>Results open with a chart that says better or worse, and how sure that is.</li>
-<li>Autotune shows each change with its reason; single changes can be left out.</li>
+<li>Autotune proposes only what the chosen goal is for, and shows each change with its reason; single changes can be left out.</li>
+<li>A changed screen brightness no longer weakens a calibration on AC.</li>
 <li>Fixed: <b>Calibrate now</b> did nothing while a preset was active, and some runs ended with "restore incomplete".</li>
 </ul>
 
 <h3>Processor and graphics</h3>
 <ul>
 <li><b>GPU Curve:</b> the <b>Undervolt planner…</b> starts from a goal, remembers which voltages passed or failed your GPU tests and names the
-next one to try. If the machine goes down during a test, the next start records it as a failure.</li>
+next one to try. If the machine goes down during a test, the next start records it as a failure. Several selected points move together.</li>
 <li><b>CPU Curve:</b> live readings stay in place on every tab, saving asks which offsets you mean, and unsaved edits are kept.</li>
 <li><b>CPU test:</b> six more stress workloads, and your own test command in CO Search.</li>
 <li><b>Fan curve:</b> ready-made and saved curves, <b>Quieter</b> and <b>Cooler</b>, undo, and a key that switches to the Custom profile.</li>
@@ -79,6 +86,11 @@ applied by hand.</li>
 <li><b>Boot history</b> tells what happened in each session. <b>Live measurements</b> say what they mean, and several can run at once.</li>
 <li><b>Misc</b> (formerly Testing) saves its settings as presets, with new tests for PCIe, NVMe, power limits and sleep.</li>
 <li>Errors you marked reviewed are no longer announced at every start.</li>
+</ul>
+
+<h3>Network</h3>
+<ul>
+<li><b>Wi-Fi Channel View</b> shows the three bands as a chart, says how many networks share your channels, and no longer opens empty.</li>
 </ul>
 
 <h3>Lighting</h3>

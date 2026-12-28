@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tunejournal.h"
+#include "tunerefusal.h"
 #include <QStringList>
 
 // Interpret the helper's evidence without changing the editor or scene engine.
@@ -110,7 +111,7 @@ struct Scene {
     // Managed IRQs can refuse a mask. Keep those warnings visible without
     // making the whole scene partial solely because of IRQ steering.
     void note(const QString &key, const QString &why) {
-        (key.startsWith(QLatin1String("irq.")) ? irqNotes : exceptions) << key + QStringLiteral(": ") + why;
+        (key.startsWith(QLatin1String("irq.")) ? irqNotes : exceptions) << tunerefusal::Words().title(key) + QStringLiteral(": ") + why;
     }
 };
 
@@ -119,20 +120,10 @@ inline Scene scene(const QJsonObject &reply, const QString &omittedReason) {
     const auto results = reply.value("results");
     for (const auto &v : results.toArray()) {
         const auto row = v.toObject();
-        QStringList reasons;
-        const auto skipped = row.value("skipped").toString();
-        const auto error = row.value("error").toString();
-        if (!skipped.isEmpty() && row.value("controlled_by").toString().isEmpty()) reasons << skipped;
-        if (!error.isEmpty()) reasons << error;
-        if (const auto n = row.value("refused").toInt(); n > 0) reasons << QStringLiteral("%1 refused writes").arg(n);
-        const auto count = row.value("mismatch_count").toInt();
-        if (count > 0) reasons << QStringLiteral("%1 value(s) did not stick").arg(count);
-        if (const auto n = row.value("readback_missing").toInt(); n > 0) reasons << QStringLiteral("%1 readbacks missing").arg(n);
-        const auto details = row.value("mismatch").toArray();
-        for (const auto &m : details) reasons << m.toString();
-        if (count > details.size())
-            reasons << QStringLiteral("%1 additional mismatch details not included by helper").arg(count - details.size());
-        if (!reasons.isEmpty()) out.note(row.value("key").toString(), reasons.join(QStringLiteral("; ")));
+        // A value the kernel rounded stands, and a setting another one decides over was the user's own choice.
+        const auto why = tunerefusal::code(row);
+        if (why.isEmpty() || why == QLatin1String("rounded") || why == QLatin1String("held_by_system")) continue;
+        out.note(row.value("key").toString(), tunerefusal::sentence(row));
     }
     const auto restore = reply.value("restored").toObject();
     for (const auto &v : restore.value("errors").toArray()) {
@@ -140,14 +131,14 @@ inline Scene scene(const QJsonObject &reply, const QString &omittedReason) {
         out.note(row.value("key").toString(), row.value("error").toString());
     }
     if (const auto n = restore.value("deferred").toInt(); n > 0)
-        out.exceptions << QStringLiteral("%1 obsolete settings could not be restored yet").arg(n);
+        out.exceptions << tunerefusal::tr("%n earlier setting(s) could not be put back yet.", n);
     for (const auto &key : reply.value("approval_omitted_keys").toArray())
         out.note(key.toString(), omittedReason);
 
     // Older helpers can report applied=true but ok=false after a state save
     // failure. An unrelated IRQ warning must not turn that error into success.
     const bool rowFailure = results.isArray() && (!out.exceptions.isEmpty() || !out.irqNotes.isEmpty())
-        && !reply.value("applied").toBool();
+        && (!reply.value("applied").toBool() || reply.value("partial").toBool());
     out.accepted = !reply.value("state_error").isString() && reply.value("ok").isBool()
         && (reply.value("ok").toBool() || rowFailure);
     return out;

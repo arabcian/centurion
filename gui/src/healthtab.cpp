@@ -412,7 +412,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *maintenance = addGroup(tr("Maintenance"), QStringLiteral("maintenance"));
     auto *advanced = addGroup(tr("Advanced"), QStringLiteral("advanced"));
 
-    overview_ = new OverviewPage;
+    overview_ = new OverviewPage(nullptr, rail);
     connect(overview_, &OverviewPage::worstChanged, this, &HealthTab::levelChanged);
     addPage(general, overview_, tr("System Overview"), QStringLiteral("overview"));
     addPage(general, new LazyWidget([this] {
@@ -819,6 +819,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     source_->setVisible(false);
 
     days_ = new DayBars;
+    days_->hide();  // no empty strip while there is no saved day to draw
     connect(days_, &DayBars::dayClicked, this, &HealthTab::filterDay);
     root->addWidget(days_);
     dayInfo_ = new QLabel;

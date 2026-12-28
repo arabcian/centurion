@@ -1152,6 +1152,9 @@ pub struct Calibration {
     /// took ("busy", "irq", "display", ...). The row holds only their product. A weakened row without an
     /// entry is from before the causes were kept: unknown.
     pub row_why: BTreeMap<(u64, u64), BTreeMap<String, f64>>,
+    /// Segment of a design row inside its session: (session, row time) -> 1, 2, ... (no entry = 0, the first).
+    /// The internal panel went off or on between two segments; the model gives each its own offset.
+    pub row_seg: BTreeMap<(u64, u64), u32>,
     /// Settings that new sessions leave out, with why (`calibrate/park.rs`): `{"by": "data"|"user", "t",
     /// "kernel", ..}`; a record by data also holds the benchmark set of each phase it was judged on (`bv`).
     /// Their rows stay, and autotune goes on using them.
@@ -1518,7 +1521,7 @@ impl Calibration {
             let mut y = r.y;
             if let Some(s) = src { if r.src != s { y[2] = f64::NAN; } }
             if y.iter().all(|v| v.is_nan()) { continue; }
-            out.push(model::Row { cfg, y, w, sess: r.sess, pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
+            out.push(model::Row { cfg, y, w, sess: model::segment_id(r.sess, self.row_seg.get(&(r.sess, r.t)).copied().unwrap_or(0)), pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
         }
         for (key, gs) in &self.keys {
             if matches!(phase, Phase::Io | Phase::Dev) || io_key(key) || dev_key(key) { continue; }
@@ -2166,6 +2169,9 @@ impl Calibration {
         if !self.row_why.is_empty() {
             signature["row_why"] = self.row_why.iter().map(|((s, t), w)| (format!("{s}.{t}"), json!(w))).collect::<Map<_, _>>().into();
         }
+        if !self.row_seg.is_empty() {
+            signature["row_seg"] = self.row_seg.iter().map(|((s, t), n)| (format!("{s}.{t}"), json!(n))).collect::<Map<_, _>>().into();
+        }
         signature["field_comparisons"] = Value::Array(crate::field::comparisons(&self.field_sessions));
         signature["field_summary"] = Value::Array(crate::field::summary(&self.field_sessions));
         signature["unsafe_sets"] = cfgs_json(&self.unsafe_sets);
@@ -2261,8 +2267,12 @@ impl Calibration {
         for (k, t) in v["unparked"].as_object().into_iter().flatten() { if let Some(t) = t.as_u64() { c.unparked.insert(k.clone(), t); } }
         // Only for rows still in the log (the oldest are dropped from it).
         let rows: BTreeSet<(u64, u64)> = c.rows.iter().map(|r| (r.sess, r.t)).collect();
+        let row_id = |id: &str| id.split_once('.').and_then(|(s, t)| Some((s.parse().ok()?, t.parse().ok()?))).filter(|id| rows.contains(id));
+        for (id, n) in v["row_seg"].as_object().into_iter().flatten() {
+            if let (Some(id), Some(n)) = (row_id(id), n.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)) { c.row_seg.insert(id, n); }
+        }
         for (id, w) in v["row_why"].as_object().into_iter().flatten() {
-            let Some(id) = id.split_once('.').and_then(|(s, t)| Some((s.parse().ok()?, t.parse().ok()?))).filter(|id| rows.contains(id)) else { continue };
+            let Some(id) = row_id(id) else { continue };
             c.row_why.insert(id, w.as_object().into_iter().flatten().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?))).collect());
         }
         // Format <= 7: IO rows carried the CPU's start temperature; since 8 they carry the drive's.
@@ -3469,6 +3479,24 @@ mod tests {
         c.kernel = "7.4.0".into();
         assert_eq!(c.pre_rows(Phase::Load)[0].w, w[0]);
         assert_eq!((c.row_say(&c.rows[0]), c.coverage("vm.a", Phase::Load)), (OTHER_KERNEL, 2.0 * OTHER_KERNEL));
+    }
+
+    /// A session whose panel went off holds two segments: two offsets for the model, one session for every count.
+    #[test]
+    fn segments_of_a_session_reach_the_model_and_the_file() {
+        let row = |t: u64| Row { phase: Phase::Load, sess: 1_798_341_510, t, cfg: vec![("vm.a".into(), "1".into())], y: [0.1, 0.1, f64::NAN, f64::NAN], w: 1.0,
+                                 bv: BENCH_VERSION, ..Default::default() };
+        let mut c = Calibration { rows: vec![row(10), row(20)], ..Default::default() };
+        assert!(c.to_json().get("row_seg").is_none(), "nothing is written while there is one segment");
+        c.row_seg.insert((1_798_341_510, 20), 1);
+        let back = Calibration::from_json(&serde_json::from_str(&c.to_json().to_string()).unwrap());
+        assert_eq!(back.row_seg, c.row_seg);
+        let ids: Vec<u64> = back.pre_rows(Phase::Load).iter().map(|r| r.sess).collect();
+        assert!(ids[0] == 1_798_341_510 && ids[1] != ids[0] && ids.iter().all(|i| model::session_of(*i) == ids[0]), "{ids:?}");
+        assert_eq!(back.sessions_with("vm.a", "1", Phase::Load), (1, 2));
+        let mut v = c.to_json();
+        v["rows"] = json!([]);
+        assert!(Calibration::from_json(&v).row_seg.is_empty(), "a row that left the log takes its segment with it");
     }
 
     #[test]

@@ -1,11 +1,14 @@
 name: Packages
-# Binary packages for users who do not compile. A pull request and a manual run only build and test them.
+# Binary packages for users who do not compile. A pull request, the weekly run and a manual run only build and test them.
 # A v* tag also collects them in a DRAFT pre-release: nobody sees it until it is published by hand.
 on:
   push:
     tags: ['v*']
   pull_request:
     paths: ['packaging/**', 'make-dist.sh', '.github/workflows/release.yml']
+  # Every Monday, all packages of experimental. GitHub starts schedules only from the copy of this file on main.
+  schedule:
+    - cron: '23 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
       - name: The tag, the version and the release notes belong together
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -34,15 +39,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: arch, image: 'archlinux:base-devel' }
-          - { name: fedora44, image: 'fedora:44' }
-          - { name: fedora45, image: 'fedora:45' }
-          - { name: ubuntu24.04, image: 'ubuntu:24.04' }
-          - { name: ubuntu26.04, image: 'ubuntu:26.04' }
-          - { name: debian13, image: 'debian:13' }
+        # A pull request builds one rolling and one stable distribution, everything else builds all of them.
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[
+            {"name": "arch", "image": "archlinux:base-devel"},
+            {"name": "debian13", "image": "debian:13"}
+          ]' || '[
+            {"name": "arch", "image": "archlinux:base-devel"},
+            {"name": "fedora44", "image": "fedora:44"},
+            {"name": "fedora45", "image": "fedora:45"},
+            {"name": "ubuntu24.04", "image": "ubuntu:24.04"},
+            {"name": "ubuntu26.04", "image": "ubuntu:26.04"},
+            {"name": "debian13", "image": "debian:13"}
+          ]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
       - name: Build, then install and start it in a clean container
         run: bash packaging/build-package.sh docker '${{ matrix.image }}' out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -160,8 +160,7 @@ struct NvidiaTabTestAccess {
     QString usage() {
         QString text = t.usage_->text();
         if (!theme::experimentalEnabled()) return text;
-        text.remove(QRegularExpression(QStringLiteral("<[^>]*>"))).replace(QChar(0xa0), QLatin1Char(' ')).replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
-        return text == QStringLiteral("—") ? QStringLiteral("GPU — · MEM —") : QStringLiteral("GPU ") + text.simplified().replace(QStringLiteral("memory"), QStringLiteral("MEM"));
+        return text == QStringLiteral("—") ? QStringLiteral("GPU — · MEM —") : QStringLiteral("GPU ") + text + QLatin1Char(' ') + t.memoryUse_->text().replace(QStringLiteral("memory"), QStringLiteral("MEM"));
     }
     QString usageTip() { return t.usage_->toolTip(); }
     QString state() { return t.state_->text().remove(QStringLiteral("· ")); }
@@ -1201,6 +1200,15 @@ static int steady(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             return EXIT_FAILURE;
         }
     }
+    // The readings leave the graph its place: two rows of tiles, also in the smallest window and after a sleeping card.
+    for (const int width : {880, 1100, 1300}) {
+        window.resize(width, 852);
+        tab.resize(window.size());
+        settle(50);
+        QSet<int> rows;
+        for (const auto *tile : tab.findChildren<QFrame *>(QStringLiteral("telemetryReading"))) rows.insert(tile->mapTo(&tab, QPoint()).y());
+        if (rows.size() != 2) { std::fprintf(stderr, "%d rows of readings at width %d\n", int(rows.size()), width); return EXIT_FAILURE; }
+    }
     if (const QString shot = qEnvironmentVariable("CENTURION_TEST_SHOT"); !shot.isEmpty()) {
         window.resize(1726, 1040);
         tab.resize(window.size());
@@ -1389,6 +1397,74 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             for (const QChar c : QStringLiteral("-150")) typeKey(line, 0, QString(c));
             typeKey(line, Qt::Key_Return);
             CHECK(a.offset(50) == -150 && a.undoSteps() == 1);
+            return EXIT_SUCCESS;
+        }},
+        {"an arrow moves several points by one step, a typed number sets them all", [&] {
+            fresh();
+            const QList<int> own{100, 0, -50};
+            for (int i = 0; i < 3; ++i) a.setOffset(60 + i, own[i]);
+            w.select(60, 62);
+            const int first = a.point()->value();
+            a.point()->stepUp();
+            for (int i = 0; i < 3; ++i) CHECK(a.offset(60 + i) == own[i] + 1);
+            CHECK(a.point()->value() == first + 1 && a.undoSteps() == 1);
+            a.point()->stepBy(-10);
+            for (int i = 0; i < 3; ++i) CHECK(a.offset(60 + i) == own[i] - 9);
+            a.undo();
+            a.undo();
+            for (int i = 0; i < 3; ++i) CHECK(a.offset(60 + i) == own[i]);
+            auto *line = a.point()->findChild<QLineEdit *>();
+            line->clear();
+            for (const QChar c : QStringLiteral("-30")) typeKey(line, 0, QString(c));
+            typeKey(line, Qt::Key_Return);
+            for (int i = 0; i < 3; ++i) CHECK(a.offset(60 + i) == -30);
+            CHECK(a.offset(59) == 0 && a.offset(63) == 0);
+            return EXIT_SUCCESS;
+        }},
+        {"one of several selected points takes the others along", [&] {
+            fresh();
+            a.setOffset(61, -40);
+            w.select(60, 62);
+            const auto before = offsets();
+            hand.press(w.pixel(61));
+            hand.release();
+            CHECK(offsets() == before && curve->selection().size() == 3);  // a click alone
+            const double step = w.mhzPerPx();
+            hand.press(w.pixel(61));
+            hand.move(0, 10);
+            hand.move(0, 10);
+            hand.release();
+            const int moved = a.offset(60);
+            CHECK(std::abs(moved + 20 * step) <= 1 && a.offset(61) == moved - 40 && a.offset(62) == moved);
+            CHECK(a.offset(59) == 0 && a.offset(63) == 0 && a.undoSteps() == 1);
+            a.undo();
+            CHECK(offsets() == before);
+            return EXIT_SUCCESS;
+        }},
+        {"a locked page shows the curve and changes nothing", [&] {
+            fresh();
+            a.setOffset(60, -40);
+            const auto before = offsets();
+            auto &lock = unlock::Manager::instance();
+            lock.lock(false);
+            if (pendingOp == QStringLiteral("lock")) reply({{"ok", true}, {"locked", true}});
+            CHECK(!lock.unlocked() && curve->isEnabled() && !key("Reset Graph")->isEnabled());
+            hand.click(w.pixel(60));
+            CHECK(curve->selection() == QSet<int>{60} && !a.point()->isEnabled());
+            hand.press(w.pixel(60));
+            hand.move(0, 30);
+            hand.release();
+            typeKey(curve, Qt::Key_Up);
+            curve->selectAll();
+            hand.press(empty);
+            hand.move(0, 30);
+            hand.release();
+            CHECK(offsets() == before && a.undoSteps() == 0);
+            for (int i = 0; i < 127; ++i) CHECK(shown(i) == a.offset(i));
+            hand.wheel(120);
+            CHECK(curve->zoom() > 1);
+            unlockUi(&window);
+            CHECK(lock.unlocked() && key("Reset Graph")->isEnabled() && offsets() == before);
             return EXIT_SUCCESS;
         }},
         {"a curve dragged up is in the frame after the release", [&] {

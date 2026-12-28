@@ -216,9 +216,12 @@ fn awaiting_authorization(pid: libc::pid_t) -> bool {
         && field("Uid:").and_then(|u| u.split_whitespace().next()).and_then(|u| u.parse::<u32>().ok()) == Some(unsafe { libc::getuid() })
 }
 
-/// Prints helper messages and per-key failures to stderr; returns `ok`.
+/// Whether every setting of a request is in place. tune-helper also says `ok` when only some of them are ("partial").
+fn whole(v: &Value) -> bool { v["ok"] == true && v["partial"] != true }
+
+/// Prints helper messages and per-key failures to stderr; returns whether all of it was applied.
 fn report(tag: &str, v: &Value) -> bool {
-    let ok = v["ok"].as_bool().unwrap_or(false);
+    let ok = whole(v);
     if let Some(m) = v["message"].as_str() { log!("centurion-gamemode {tag}: {m}"); }
     for r in v["results"].as_array().into_iter().flatten() {
         if let Some(e) = r["error"].as_str() { log!("  {}: {e}", r["key"].as_str().unwrap_or("?")); }
@@ -228,7 +231,7 @@ fn report(tag: &str, v: &Value) -> bool {
     }
     let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !omitted.is_empty() { log!("centurion-gamemode {tag}: omitted from approved preset: {}", omitted.join(", ")); }
-    if !ok { log!("centurion-gamemode {tag}: {}", v["error"].as_str().unwrap_or("failed")); }
+    if !ok { log!("centurion-gamemode {tag}: {}", v["error"].as_str().unwrap_or(if v["partial"] == true { "some settings were left out" } else { "failed" })); }
     ok
 }
 
@@ -646,6 +649,8 @@ fn retry_scene_tuning(expected: Option<&str>, apply: impl FnOnce(&Value) -> Resu
                 st["tuning_deferred"] = Value::Null;
                 true
             });
+            // Trying again would be refused the same settings again.
+            report("deferred scene optimizations", &v);
             log!("centurion-gamemode: deferred scene optimizations applied");
             saved
         }
@@ -1332,8 +1337,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             defer_tuning(&id, c.as_ref().ok().map(String::as_str));
             return Ok(TUNING_DEFERRED_MSG.into());
         }
-        if v["ok"] != true {
-            let mut details = vec![v["error"].as_str().unwrap_or("failed").to_owned()];
+        if !whole(&v) {
+            let mut details = vec![v["error"].as_str().unwrap_or(if v["partial"] == true { "some settings were left out" } else { "failed" }).to_owned()];
             for row in v["results"].as_array().into_iter().flatten()
                 .chain(v["restored"]["errors"].as_array().into_iter().flatten()) {
                 if let Some(error) = row["error"].as_str() {

@@ -2,6 +2,7 @@
 // System tray icon + menu — port of tray.py.
 #include "notify.h"
 #include <QIcon>
+#include <QSet>
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QFileSystemWatcher>
@@ -81,5 +82,11 @@ private:
     QTimer coVerifyPoll_;       // safety net; coVerifyWatch_ reports at once
     QFileSystemWatcher coVerifyWatch_;
     void watchCoVerify();
+    /// Tells what happened to the settings of Optimize while nobody looked: a scene or the start of the computer left
+    /// some out, the guard or a trial took values back, the computer stopped during a trial.
+    void checkTuneHistory();
+    QFileSystemWatcher tuneWatch_;
+    QTimer tuneSoon_;
+    QSet<QString> tuneTold_;
     qint64 coVerifySeen_ = -1;  // mtime of the alert already handled (or present at startup)
 };

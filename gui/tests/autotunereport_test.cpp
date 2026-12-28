@@ -30,6 +30,10 @@ int main(int argc, char **argv) {
         "scores": {"thp": [{"value": "(leave)", "u": 0}, {"value": "always", "u": -0.3}, {"value": 512, "u": 0.25}]}
     })json").object();
 
+    // Left out for the goal and not possible here are two things; an older report knows only the second.
+    const QJsonObject skips = QJsonDocument::fromJson(R"json({"skipped": [{"key": "a", "why": "no"}, {"key": "b", "why": "x", "code": "irrelevant"}]})json").object();
+    CHECK(leftOut(skips, true).keys() == QStringList{"b"} && leftOut(skips, false).keys() == QStringList{"a"} && leftOut(rep, true).isEmpty());
+
     const auto d = decisionsByKey(rep);
     CHECK(d.size() == 3);
     CHECK(badge(d["blk.read_ahead_kb"]["source"].toString()) == "Joint");

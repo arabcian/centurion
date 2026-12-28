@@ -17,6 +17,15 @@ QHash<QString, QJsonObject> decisionsByKey(const QJsonObject &report) {
     return out;
 }
 
+QHash<QString, QJsonObject> leftOut(const QJsonObject &report, bool forGoal) {
+    QHash<QString, QJsonObject> out;
+    for (const auto &v : report.value(QStringLiteral("skipped")).toArray()) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("code")).toString().isEmpty() != forGoal) out.insert(o.value(QStringLiteral("key")).toString(), o);
+    }
+    return out;
+}
+
 static QString label(const char *text) { return QCoreApplication::translate("AutotuneReport", text); }
 
 QString badge(const QString &source) {

@@ -1,8 +1,9 @@
-//! The Optimize page's trial (src/bin/tune/trial.rs), end to end: the real tune-helper and its real detached timer.
+//! Applying settings end to end: what is refused, what goes back and what waits for an answer (src/bin/tune/trial.rs),
+//! with the real tune-helper, its real detached timer and the real boot guard.
 //!
 //! Each test runs again inside its own mount namespace. There /run, /var/lib and /etc/centurion are empty, /sys holds only
-//! a supported model's name, /proc/sys is read-only and the two sysctls the tests write are plain files, so nothing
-//! reaches the machine that runs them.
+//! a supported model's name and one made-up disk, /proc/sys is read-only and the few sysctls the tests write are plain
+//! files, so nothing reaches the machine that runs them. The number of the boot is such a file too: a test can "reboot".
 //! That needs root or unprivileged user namespaces. Without either the tests say so and pass, unless
 //! CENTURION_REQUIRE_NAMESPACE is set (CI does, and runs them as root).
 
@@ -14,6 +15,12 @@ use std::time::{Duration, Instant};
 
 const SWAPPINESS: &str = "/proc/sys/vm/swappiness";
 const PAGE_CLUSTER: &str = "/proc/sys/vm/page-cluster";
+/// High risk: goes through a trial.
+const BUSY_POLL: &str = "/proc/sys/net/core/busy_poll";
+const OVERCOMMIT: &str = "/proc/sys/vm/overcommit_memory";
+/// Critical: has to be agreed to by value.
+const EH_TIMEOUT: &str = "/sys/block/sdz/device/eh_timeout";
+const RISK: &str = "/var/lib/centurion/tune-risk.json";
 const TRIAL: &str = "/run/centurion/tune/trial.json";
 const HISTORY: &str = "/var/lib/centurion/tune-history.jsonl";
 /// The shortest trial the helper accepts.
@@ -41,6 +48,14 @@ echo 'Legion Pro 7 16AFR10H' > /sys/class/dmi/id/product_version
 mkdir /run/lab
 echo 60 > /run/lab/swappiness
 echo 3 > /run/lab/page-cluster
+echo 0 > /run/lab/busy_poll
+echo 0 > /run/lab/overcommit
+echo 11111111-1111-4111-8111-111111111111 > /run/lab/boot_id
+mkdir -p /sys/block/sdz/device
+echo 10 > /sys/block/sdz/device/eh_timeout
+mount --bind /run/lab/busy_poll /proc/sys/net/core/busy_poll
+mount --bind /run/lab/overcommit /proc/sys/vm/overcommit_memory
+mount --bind /run/lab/boot_id /proc/sys/kernel/random/boot_id
 mount --bind /run/lab/swappiness /proc/sys/vm/swappiness
 mount --bind /run/lab/page-cluster /proc/sys/vm/page-cluster
 exec "$@"
@@ -81,18 +96,29 @@ fn history() -> Vec<Value> {
     std::fs::read_to_string(HISTORY).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
 }
 
-/// Swappiness 60 → 30 for good, then 30 → 10 as a trial. Going back means 30, not the 60 the machine started with.
+fn row<'a>(reply: &'a Value, key: &str) -> &'a Value {
+    reply["results"].as_array().unwrap().iter().find(|r| r["key"] == key).unwrap_or_else(|| panic!("no row for {key}: {reply}"))
+}
+
+fn keep(reply: &Value) {
+    let id = reply["trial"]["id"].as_str().unwrap_or_else(|| panic!("no trial: {reply}"));
+    let kept = helper(json!({"op": "tune_keep", "id": id}));
+    assert_eq!(kept["kept"], true, "{kept}");
+}
+
+/// Busy poll 0 → 50 for good, then 50 → 100 as a trial. Going back means 50, not the 0 the machine started with.
 /// Returns the trial's id, the state record from before it and when it was asked for.
 fn start_trial() -> (String, Value, Instant) {
-    let kept = helper(json!({"op": "apply", "values": {"vm.swappiness": 30}, "preset": "Before"}));
-    assert_eq!((kept["ok"].as_bool(), value(SWAPPINESS).as_str()), (Some(true), "30"), "{kept}");
+    keep(&helper(json!({"op": "apply", "values": {"net.busy_poll": 50}, "preset": "Before", "trial_ms": TRIAL_MS})));
+    let before = helper(json!({"op": "describe", "light": true}))["state"].clone();
+    assert_eq!((value(BUSY_POLL).as_str(), &before["preset"]), ("50", &json!("Before")), "{before}");
     let asked = Instant::now();
-    let reply = helper(json!({"op": "apply", "values": {"vm.swappiness": 10}, "preset": "Tried", "trial_ms": TRIAL_MS}));
-    assert_eq!((reply["ok"].as_bool(), value(SWAPPINESS).as_str()), (Some(true), "10"), "{reply}");
-    assert_eq!(reply["state"]["preset"], "Tried");
+    let reply = helper(json!({"op": "apply", "values": {"net.busy_poll": 100}, "preset": "Tried", "trial_ms": TRIAL_MS}));
+    assert_eq!((reply["ok"].as_bool(), value(BUSY_POLL).as_str()), (Some(true), "100"), "{reply}");
+    assert_eq!((&reply["state"]["preset"], &reply["trial"]["keys"]), (&json!("Tried"), &json!(["net.busy_poll"])));
     let id = reply["trial"]["id"].as_str().unwrap_or_else(|| panic!("no trial: {reply}")).to_owned();
     assert!(Path::new(TRIAL).exists());
-    (id, kept["state"].clone(), asked)
+    (id, before, asked)
 }
 
 fn pid_of_timer(id: &str) -> Option<i32> {
@@ -123,7 +149,8 @@ fn wait_past_deadline(asked: Instant) {
 
 fn assert_trial_record(record: &Value, id: &str) {
     assert_eq!((&record["source"], &record["trial"], &record["ok"]), (&json!("trial"), &json!(id), &json!(true)), "{record}");
-    assert_eq!(record["changes"], json!([["vm.swappiness", "10", "30"]]));
+    assert_eq!(record["changes"], json!([["net.busy_poll", "100", "50"]]));
+    assert_eq!(record["failed"], json!([{"key": "net.busy_poll", "tried": "100", "now": "50", "code": "trial_expired"}]));
 }
 
 #[test]
@@ -131,12 +158,12 @@ fn an_unanswered_trial_goes_back_at_its_deadline() {
     isolated("an_unanswered_trial_goes_back_at_its_deadline", || {
         let (id, before, asked) = start_trial();
         // From here on no operation runs: only the timer can bring the value back.
-        while value(SWAPPINESS) == "10" {
+        while value(BUSY_POLL) == "100" {
             assert!(asked.elapsed() < Duration::from_millis(TRIAL_MS + 10_000), "still on the tried value");
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(asked.elapsed() >= Duration::from_millis(TRIAL_MS), "went back after only {:?}", asked.elapsed());
-        assert_eq!(value(SWAPPINESS), "30");
+        assert_eq!(value(BUSY_POLL), "50");
         // The timer leaves once the state and the history are written too.
         while pid_of_timer(&id).is_some() {
             assert!(asked.elapsed() < Duration::from_millis(TRIAL_MS + 20_000), "the timer never ended");
@@ -156,7 +183,7 @@ fn a_kept_trial_outlives_its_deadline() {
         let reply = helper(json!({"op": "tune_keep", "id": id}));
         assert_eq!(reply["kept"], true, "{reply}");
         wait_past_deadline(asked);
-        assert_eq!(value(SWAPPINESS), "10");
+        assert_eq!(value(BUSY_POLL), "100");
         assert!(!Path::new(TRIAL).exists());
     });
 }
@@ -167,13 +194,13 @@ fn the_next_operation_recovers_a_trial_whose_timer_died() {
         let (id, _, asked) = start_trial();
         kill_timer(&id);
         wait_past_deadline(asked);
-        assert_eq!(value(SWAPPINESS), "10", "something other than the timer put it back");
+        assert_eq!(value(BUSY_POLL), "100", "something other than the timer put it back");
         assert!(Path::new(TRIAL).exists());
 
         // An unrelated setting: the stale trial goes back first, then this one is written and stays.
         let reply = helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}));
         assert_eq!(reply["ok"], true, "{reply}");
-        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("30", "0"));
+        assert_eq!((value(BUSY_POLL).as_str(), value(PAGE_CLUSTER).as_str()), ("50", "0"));
         assert!(!Path::new(TRIAL).exists());
         assert_eq!(reply["state"]["preset"], "Before", "{reply}");
         let records = history();
@@ -191,7 +218,7 @@ fn keeping_a_stale_trial_comes_too_late() {
         wait_past_deadline(asked);
         let reply = helper(json!({"op": "tune_keep", "id": id}));
         assert_eq!((&reply["ok"], &reply["ended"]), (&json!(false), &json!(true)), "{reply}");
-        assert_eq!(value(SWAPPINESS), "30");
+        assert_eq!(value(BUSY_POLL), "50");
         assert!(!Path::new(TRIAL).exists());
     });
 }
@@ -199,38 +226,242 @@ fn keeping_a_stale_trial_comes_too_late() {
 /// Read-only in the lab: every write to it fails.
 const REFUSED: &str = "vm.vfs_cache_pressure";
 
-#[test]
-fn a_preset_that_cannot_be_written_whole_goes_back_unless_told_to_stay() {
-    isolated("a_preset_that_cannot_be_written_whole_goes_back_unless_told_to_stay", || {
-        let kept = helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}));
-        assert_eq!(kept["ok"], true, "{kept}");
-        let saved = helper(json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10, REFUSED: 77}}));
-        assert_eq!(saved["ok"], true, "{saved}");
-        let whole = json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true});
-        let reply = helper(whole.clone());
-        assert_eq!((&reply["ok"], &reply["rolled_back"]), (&json!(false), &json!(true)), "{reply}");
-        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("60", "0"));
+/// Values of low risk that this machine takes, one it does not and a risky one.
+fn save_mixed_preset() {
+    let saved = helper(json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10, REFUSED: 77}}));
+    assert_eq!(saved["ok"], true, "{saved}");
+}
 
-        // "Apply anyway": what was written stays, what the preset leaves out goes back, the failure is named.
-        let mut anyway = whole;
-        anyway["allow_partial"] = json!(true);
-        let reply = helper(anyway.clone());
-        assert_eq!((&reply["ok"], &reply["partial"]), (&json!(true), &json!(true)), "{reply}");
+#[test]
+fn a_refused_setting_leaves_the_others_alone() {
+    isolated("a_refused_setting_leaves_the_others_alone", || {
+        assert_eq!(helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}))["ok"], true);
+        save_mixed_preset();
+        let request = json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true, "trial_ms": TRIAL_MS});
+        let reply = helper(request.clone());
+        assert_eq!((&reply["ok"], &reply["partial"], &reply["applied"]), (&json!(true), &json!(true), &json!(true)), "{reply}");
+        assert_eq!((reply.get("rolled_back"), reply.get("trial")), (None, None), "nothing risky, nothing to answer: {reply}");
+        // What the preset leaves out goes back.
         assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("10", "3"));
-        assert!(reply["results"].as_array().unwrap().iter().any(|r| r["key"] == REFUSED && r["ok"] == false), "{reply}");
-        assert_eq!(reply["state"]["preset"], Value::Null, "a part is not the preset");
-        assert_eq!(reply.get("trial"), None);
-        // And it can still be taken back.
+        let bad = row(&reply, REFUSED);
+        assert_eq!((&bad["ok"], &bad["tried"]), (&json!(false), &json!("77")), "{bad}");
+        assert!(bad["code"].is_string() && bad["error"].is_string() && bad["now"].is_string(), "{bad}");
+        assert_eq!((&reply["counts"]["applied"], &reply["counts"]["refused"]), (&json!(1), &json!(1)));
+        // The preset is in place without that one.
+        assert_eq!((&reply["state"]["preset"], &reply["state"]["preset_partial"]), (&json!("Some"), &json!([REFUSED])));
+
+        // The history says what was tried and why it did not work. The same failure again only counts.
+        let records = history();
+        let last = records.last().unwrap();
+        assert_eq!((&last["failed"][0]["key"], &last["failed"][0]["tried"], &last["failed"][0]["code"]), (&json!(REFUSED), &json!("77"), &bad["code"]), "{last}");
+        helper(request.clone());
+        helper(request);
+        let again = history();
+        assert_eq!((again.len(), &again.last().unwrap()["n"]), (records.len() + 1, &json!(2)), "{again:?}");
+
         let back = helper(json!({"op": "restore"}));
         assert_eq!((back["ok"].as_bool(), value(SWAPPINESS).as_str()), (Some(true), "60"), "{back}");
+        assert_eq!(back["state"].get("preset_partial"), None);
+    });
+}
 
-        // The same as a trial: without an answer it goes back as any other.
-        anyway["trial_ms"] = json!(TRIAL_MS);
-        let reply = helper(anyway);
-        let id = reply["trial"]["id"].as_str().unwrap_or_else(|| panic!("no trial: {reply}"));
-        assert_eq!(value(SWAPPINESS), "10");
-        assert_eq!(helper(json!({"op": "tune_revert", "id": id}))["ok"], true);
-        assert_eq!(value(SWAPPINESS), "60");
+#[test]
+fn a_strict_preset_goes_back_as_a_whole() {
+    isolated("a_strict_preset_goes_back_as_a_whole", || {
+        assert_eq!(helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}))["ok"], true);
+        save_mixed_preset();
+        let reply = helper(json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true, "strict": true}));
+        assert_eq!((&reply["ok"], &reply["applied"], &reply["rolled_back"]), (&json!(false), &json!(false), &json!(true)), "{reply}");
+        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str()), ("60", "0"));
+        assert_eq!(row(&reply, "vm.swappiness")["code"], "reverted_with", "{reply}");
+        let last = history().pop().unwrap();
+        assert_eq!((&last["ok"], &last["changes"]), (&json!(false), &json!([])), "{last}");
+
+        // A value that is wrong by itself stops everything before the first write.
+        let reply = helper(json!({"op": "apply", "values": {"vm.swappiness": 10, "vm.page_cluster": 999}, "strict": true}));
+        assert_eq!((&reply["ok"], reply.get("rolled_back"), value(SWAPPINESS).as_str()), (&json!(false), None, "60"), "{reply}");
+
+        // All of it is on trial, not only the risky part.
+        let reply = helper(json!({"op": "apply", "values": {"vm.swappiness": 10, "net.busy_poll": 50}, "strict": true, "trial_ms": TRIAL_MS}));
+        assert_eq!((reply["ok"].as_bool(), value(SWAPPINESS).as_str(), value(BUSY_POLL).as_str()), (Some(true), "10", "50"), "{reply}");
+        assert_eq!(helper(json!({"op": "tune_revert", "id": reply["trial"]["id"]}))["ok"], true);
+        assert_eq!((value(SWAPPINESS).as_str(), value(PAGE_CLUSTER).as_str(), value(BUSY_POLL).as_str()), ("60", "0", "0"));
+    });
+}
+
+#[test]
+fn only_the_risky_settings_go_back_without_an_answer() {
+    isolated("only_the_risky_settings_go_back_without_an_answer", || {
+        let asked = Instant::now();
+        let reply = helper(json!({"op": "apply", "values": {"vm.swappiness": 10, "net.busy_poll": 50}, "preset": "Mine", "trial_ms": TRIAL_MS}));
+        assert_eq!((&reply["ok"], &reply["partial"], &reply["trial"]["keys"]), (&json!(true), &json!(false), &json!(["net.busy_poll"])), "{reply}");
+        assert_eq!(reply["state"].get("preset_partial"), None);
+        // Two records, so that "undo" can take back both and a revert leaves the first one true.
+        let records = history();
+        let [.., stays, tried] = records.as_slice() else { panic!("{records:?}") };
+        assert_eq!((&stays["batch"], &stays["changes"]), (&reply["trial"]["id"], &json!([["vm.swappiness", "60", "10"]])));
+        assert_eq!((&tried["trial"], &tried["changes"]), (&reply["trial"]["id"], &json!([["net.busy_poll", "0", "50"]])));
+
+        while value(BUSY_POLL) == "50" {
+            assert!(asked.elapsed() < Duration::from_millis(TRIAL_MS + 10_000), "still on the tried value");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        while Path::new(TRIAL).exists() { std::thread::sleep(Duration::from_millis(20)); }
+        assert_eq!((value(BUSY_POLL).as_str(), value(SWAPPINESS).as_str()), ("0", "10"));
+        let state = helper(json!({"op": "describe", "light": true}))["state"].clone();
+        assert_eq!((&state["preset"], &state["preset_partial"], &state["keys"]), (&json!("Mine"), &json!(["net.busy_poll"]), &json!(["vm.swappiness"])));
+        // Applied and kept on its own, it completes nothing: "Mine" is not a stored preset. The value itself stands.
+        keep(&helper(json!({"op": "apply", "values": {"net.busy_poll": 50}, "trial_ms": TRIAL_MS})));
+        assert_eq!(value(BUSY_POLL), "50");
+    });
+}
+
+#[test]
+fn a_helper_killed_in_the_middle_of_a_trial_is_taken_back() {
+    isolated("a_helper_killed_in_the_middle_of_a_trial_is_taken_back", || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tune-helper")).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let request = json!({"op": "apply", "values": {"net.busy_poll": 50, "vm.overcommit_memory": 1}, "trial_ms": TRIAL_MS});
+        child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+        let asked = Instant::now();
+        while value(BUSY_POLL) != "50" && value(OVERCOMMIT) != "1" {
+            assert!(asked.elapsed() < Duration::from_secs(5), "nothing was written");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(Path::new(TRIAL).exists(), "the timer has to run before the first write");
+        while (value(BUSY_POLL).as_str(), value(OVERCOMMIT).as_str()) != ("0", "0") {
+            assert!(asked.elapsed() < Duration::from_millis(TRIAL_MS + 10_000), "nobody took it back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+#[test]
+fn risky_values_need_a_trial_or_a_confirmation() {
+    isolated("risky_values_need_a_trial_or_a_confirmation", || {
+        let both = json!({"net.busy_poll": 50, "disk.scsi_eh_timeout_s": 20, "vm.swappiness": 10});
+        // Without a trial nobody could take them back.
+        let reply = helper(json!({"op": "apply", "values": both}));
+        assert_eq!((&reply["ok"], &reply["partial"]), (&json!(true), &json!(true)), "{reply}");
+        for key in ["net.busy_poll", "disk.scsi_eh_timeout_s"] {
+            assert_eq!((&row(&reply, key)["ok"], &row(&reply, key)["code"]), (&json!(false), &json!("needs_confirm")), "{reply}");
+        }
+        assert_eq!((value(BUSY_POLL).as_str(), value(EH_TIMEOUT).as_str(), value(SWAPPINESS).as_str()), ("0", "10", "10"));
+        // With one the high risk runs, the critical one has to be named with its value.
+        let mut request = json!({"op": "apply", "values": both, "trial_ms": TRIAL_MS, "confirm": {"disk.scsi_eh_timeout_s": 30}});
+        let reply = helper(request.clone());
+        assert_eq!((&row(&reply, "disk.scsi_eh_timeout_s")["code"], &reply["trial"]["keys"]), (&json!("needs_confirm"), &json!(["net.busy_poll"])), "{reply}");
+        request["confirm"] = json!({"disk.scsi_eh_timeout_s": 20});
+        let reply = helper(request);
+        assert_eq!((reply["ok"].as_bool(), value(EH_TIMEOUT).as_str()), (Some(true), "20"), "{reply}");
+        keep(&reply);
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true, "originals need no permission");
+        assert_eq!((value(BUSY_POLL).as_str(), value(EH_TIMEOUT).as_str()), ("0", "10"));
+        // Kept once, both are known on this computer: no trial, no question. Another value is.
+        let reply = helper(json!({"op": "apply", "values": both}));
+        assert_eq!((reply["partial"].as_bool(), value(BUSY_POLL).as_str(), value(EH_TIMEOUT).as_str()), (Some(false), "50", "20"), "{reply}");
+        let reply = helper(json!({"op": "apply", "values": {"net.busy_poll": 60}}));
+        assert_eq!((&reply["ok"], &row(&reply, "net.busy_poll")["code"]), (&json!(false), &json!("needs_confirm")));
+        // The value the computer started with is free.
+        assert_eq!(helper(json!({"op": "apply", "values": {"net.busy_poll": 0}}))["ok"], true);
+    });
+}
+
+/// Turns the machine off and on: everything in /run/centurion and the values are gone, the boot has another number.
+fn reboot(n: u32, clean: bool) {
+    let guard = |arg: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_centurion-boot-guard")).arg(arg).output().unwrap();
+        assert!(out.status.success(), "{arg}: {out:?}");
+    };
+    if clean { guard("shutdown"); }
+    if let Ok(t) = std::fs::read_to_string(TRIAL) { kill_timer(serde_json::from_str::<Value>(&t).unwrap()["id"].as_str().unwrap()); }
+    let _ = std::fs::remove_dir_all("/run/centurion");
+    for (path, v) in [(BUSY_POLL, "0"), (OVERCOMMIT, "0"), (EH_TIMEOUT, "10"), (SWAPPINESS, "60"), (PAGE_CLUSTER, "3")] { std::fs::write(path, format!("{v}\n")).unwrap(); }
+    std::fs::write("/proc/sys/kernel/random/boot_id", format!("{0}{0}{0}{0}{0}{0}{0}{0}-1111-4111-8111-111111111111\n", n)).unwrap();
+    guard("arm");
+}
+
+#[test]
+fn a_value_the_computer_froze_on_is_held_back() {
+    isolated("a_value_the_computer_froze_on_is_held_back", || {
+        reboot(2, true);
+        // A clean shutdown in the middle of a trial is no crash.
+        let request = json!({"op": "apply", "values": {"net.busy_poll": 50}, "trial_ms": TRIAL_MS});
+        assert_eq!(helper(request.clone())["ok"], true);
+        reboot(3, true);
+        assert!(!std::path::Path::new(HISTORY).exists() || !history().iter().any(|r| r["op"] == "crash"));
+        let reply = helper(request.clone());
+        assert_eq!(reply["ok"], true, "{reply}");
+        // This one is.
+        reboot(4, false);
+        let crash = history().pop().unwrap();
+        assert_eq!((&crash["op"], &crash["failed"][0]["key"], &crash["failed"][0]["tried"], &crash["failed"][0]["code"]),
+            (&json!("crash"), &json!("net.busy_poll"), &json!("50"), &json!("suspect")), "{crash}");
+        let reply = helper(request.clone());
+        assert_eq!((&reply["ok"], &row(&reply, "net.busy_poll")["code"], value(BUSY_POLL).as_str()), (&json!(false), &json!("suspect"), "0"), "{reply}");
+        // Agreed to by value it may be tried again, and kept it is no suspect any more.
+        let mut again = request;
+        again["confirm"] = json!({"net.busy_poll": 50});
+        keep(&helper(again));
+        reboot(5, true);
+        let reply = helper(json!({"op": "apply", "values": {"net.busy_poll": 50}}));
+        assert_eq!((reply["ok"].as_bool(), value(BUSY_POLL).as_str()), (Some(true), "50"), "{reply}");
+    });
+}
+
+#[test]
+fn a_kept_value_waits_one_boot_after_a_crash() {
+    isolated("a_kept_value_waits_one_boot_after_a_crash", || {
+        reboot(2, true);
+        let request = json!({"op": "apply", "values": {"net.busy_poll": 50}});
+        let mut trial = request.clone();
+        trial["trial_ms"] = json!(TRIAL_MS);
+        keep(&helper(trial));
+        reboot(3, false);
+        assert_eq!(row(&helper(request.clone()), "net.busy_poll")["code"], "suspect");
+        reboot(4, true);
+        assert_eq!((helper(request)["ok"].as_bool(), value(BUSY_POLL).as_str()), (Some(true), "50"));
+        // A record nobody can read confirms nothing.
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        std::fs::write(RISK, "{").unwrap();
+        assert_eq!(row(&helper(json!({"op": "apply", "values": {"net.busy_poll": 50}})), "net.busy_poll")["code"], "needs_confirm");
+    });
+}
+
+#[test]
+fn presets_from_before_the_record_keep_working_at_boot() {
+    isolated("presets_from_before_the_record_keep_working_at_boot", || {
+        // Stored while there was no record: an update must not stop what works.
+        std::fs::create_dir_all("/etc/centurion/presets").unwrap();
+        for file in ["presets/Old.json", "tune-boot.json"] {
+            std::fs::write(format!("/etc/centurion/{file}"), json!({"preset": "Old", "values": {"net.busy_poll": 50, "vm.swappiness": 10}}).to_string()).unwrap();
+        }
+        let reply = helper(json!({"op": "boot"}));
+        assert_eq!((reply["ok"].as_bool(), value(BUSY_POLL).as_str(), value(SWAPPINESS).as_str()), (Some(true), "50", "10"), "{reply}");
+        // Stored afterwards: approved is not tried.
+        let saved = helper(json!({"op": "preset_save", "name": "New", "values": {"net.busy_poll": 70, "vm.swappiness": 20}}));
+        assert_eq!(saved["ok"], true, "{saved}");
+        let reply = helper(json!({"op": "apply_scene_preset", "preset": "New"}));
+        assert_eq!((&reply["partial"], &row(&reply, "net.busy_poll")["code"]), (&json!(true), &json!("needs_confirm")), "{reply}");
+        assert_eq!((value(BUSY_POLL).as_str(), value(SWAPPINESS).as_str()), ("50", "20"));
+        assert_eq!(reply["state"]["preset_partial"], json!(["net.busy_poll"]));
+    });
+}
+
+#[test]
+fn values_can_be_checked_without_writing_them() {
+    isolated("values_can_be_checked_without_writing_them", || {
+        let reply = helper(json!({"op": "preset_check", "values": {"vm.swappiness": 10, "vm.page_cluster": 999, "net.busy_poll": 50,
+            "blk.scheduler": "none", "vm.dirty_background_ratio": 40, "vm.dirty_ratio": 20}}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(row(&reply, "vm.swappiness")["ok"], true);
+        assert_eq!(row(&reply, "net.busy_poll")["ok"], true, "whether it is confirmed is describe's to say");
+        assert_eq!((&row(&reply, "vm.page_cluster")["ok"], &row(&reply, "vm.page_cluster")["tried"]), (&json!(false), &json!("999")));
+        assert_eq!((&row(&reply, "blk.scheduler")["ok"], &row(&reply, "blk.scheduler")["code"]), (&json!(true), &json!("not_here")));
+        assert_eq!(row(&reply, "vm.dirty_ratio")["code"], "conflict");
+        assert_eq!((value(SWAPPINESS).as_str(), value(BUSY_POLL).as_str()), ("60", "0"));
+        assert!(!Path::new(HISTORY).exists());
     });
 }
 

@@ -89,6 +89,7 @@ inline QString verdict(const QJsonObject &row) {
     static const std::pair<const char *, const char *> SAID[] = {
         {"chosen", QT_TRANSLATE_NOOP("KnobEffects", "Good enough, but estimates are switched off.")},
         {"small", QT_TRANSLATE_NOOP("KnobEffects", "Too small for these weights.")},
+        {"irrelevant", QT_TRANSLATE_NOOP("KnobEffects", "Nothing this goal is for notices it.")},
         {"stability", QT_TRANSLATE_NOOP("KnobEffects", "It costs stability, which no estimate may.")},
         {"yours", QT_TRANSLATE_NOOP("KnobEffects", "You or your system changed it already.")},
         {"family", QT_TRANSLATE_NOOP("KnobEffects", "A related setting with the same effect is in the plan.")},

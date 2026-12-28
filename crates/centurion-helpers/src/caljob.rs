@@ -298,7 +298,7 @@ fn managed_result(code: Option<i32>, pending: bool) -> (&'static str, &'static s
 /// The approved preset that was active before the calibration, applied again once everything is restored.
 fn reapply(s: &mut Value) {
     let Ok(name) = preset_name(&s["reapply"]).map(str::to_owned) else { return };
-    let done = crate::calctx::run_helper("tune-helper", &json!({"op":"apply_preset", "preset":name, "mode":"manual", "replace":true}));
+    let done = crate::calctx::run_helper("tune-helper", &json!({"op":"apply_preset", "preset":name, "mode":"manual", "replace":true, "strict":true}));
     s["reapplied"] = json!(done.as_ref().is_ok_and(|v| v["ok"] == true));
     if s["reapplied"] == false {
         s["reapply_error"] = json!(done.map_or_else(|e| e, |v| v["error"].as_str().unwrap_or("not confirmed").to_owned()).chars().take(300).collect::<String>());

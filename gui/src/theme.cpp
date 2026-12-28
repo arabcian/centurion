@@ -1115,7 +1115,7 @@ QToolButton#lockButton:focus, QPushButton#expChip:focus { border-color: @ACCENT;
 /* Command palette (Ctrl+K). */
 QLineEdit#pinField { min-height: 68px; max-height: 68px; padding: 0; border: 0; background: transparent; }
 /* A table that stands inside a card, under the chart it belongs to. */
-QTableView#flatTable { background: transparent; border: 0; border-radius: 0; }
+QTableView#flatTable { background: transparent; border: 0; border-radius: 0; padding: 0; }
 QTableView#flatTable::item { padding: 0; }
 QTreeView#flatTree { background: transparent; border: 0; border-radius: 0; }
 QDialog#expPalette { background: @BG1; border: 1px solid @BORDER; }

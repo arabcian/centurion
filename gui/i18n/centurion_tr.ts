@@ -10838,6 +10838,17 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <source>Unknown</source>
             <translation>Bilinmiyor</translation>
         </message>
+        <message numerus="yes"><source> and %n more</source><translation><numerusform> ve %n tane daha</numerusform></translation></message>
+        <message><source>The computer stopped during a trial</source><translation>Bilgisayar bir deneme sırasında durdu</translation></message>
+        <message><source>It did not shut down properly while %1 was being tried. The change may have been the reason, so it was not written again.</source><translation>%1 denenirken bilgisayar düzgün kapanmadı. Nedeni bu değişiklik olabilir, bu yüzden yeniden yazılmadı.</translation></message>
+        <message><source>The old values are back</source><translation>Eski değerler geri geldi</translation></message>
+        <message><source>Nobody confirmed the trial of %1 in time.</source><translation>Şu ayarların denemesini kimse zamanında onaylamadı: %1.</translation></message>
+        <message><source>The guard took values back</source><translation>Koruma bazı değerleri geri aldı</translation></message>
+        <message><source>The computer began to stall, so %1 went back to the old value.</source><translation>Bilgisayar takılmaya başladı, bu yüzden şunlar eski değerine döndü: %1.</translation></message>
+        <message numerus="yes"><source>At startup, %n setting(s) were not applied</source><translation><numerusform>Açılışta %n ayar uygulanamadı</numerusform></translation></message>
+        <message numerus="yes"><source>At the start of the game, %n setting(s) were not applied</source><translation><numerusform>Oyun başlarken %n ayar uygulanamadı</numerusform></translation></message>
+        <message numerus="yes"><source>The scene did not apply %n setting(s)</source><translation><numerusform>Sahne %n ayarı uygulayamadı</numerusform></translation></message>
+        <message><source>Show the setting</source><translation>Ayarı göster</translation></message>
     </context>
     <context>
         <name>prewrite</name>
@@ -14944,8 +14955,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Total offset for the selected point(s)</source>
-            <translation>Seçili nokta(lar) için toplam ofset</translation>
+            <source>Total offset for the selected point(s). With several points a typed number sets them all, an arrow moves them all by the same step.</source>
+            <translation>Seçili nokta(lar) için toplam ofset. Birden çok noktada yazılan sayı hepsine verilir, ok ise hepsini aynı adımla kaydırır.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -14954,12 +14965,12 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Click a point to select it, drag a selected point to move it.
+            <source>Click a point to select it, drag a selected point to move it and the points selected with it.
 Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.
 Ctrl+A selects all, then drag empty space to shift the whole curve.
 ←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.
 Wheel zooms at the cursor, Shift+wheel pans, +/− zoom, 0 fits.</source>
-            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı taşımak için sürükleyin.
+            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı ve onunla seçili olanları taşımak için sürükleyin.
 Ctrl+tık noktayı seçer/bırakır, Shift+tık aralık seçer, boş alanda Ctrl/Shift+sürükleme kutuyla seçer.
 Ctrl+A hepsini seçer; ardından boş alanı sürükleyerek tüm eğriyi kaydırın.
 ←/→ seçimi genişletir, ↑/↓ 1 MHz iter (Ctrl: 5, Shift: 15), Space seçer/bırakır, Esc temizler.
@@ -18739,6 +18750,25 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Win thresholds: Autotune %1 · Calibration %2</source>
             <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
         </message>
+        <message><source>%1 · not on this kernel</source><translation>%1 · bu çekirdekte yok</translation></message>
+        <message><source>This value can cost data or make a drive or the graphics card disappear. The 20 seconds of a trial may not show it.
+
+%1
+
+Try it?</source><translation>Bu değer veri kaybettirebilir ya da bir diskin veya ekran kartının kaybolmasına yol açabilir. 20 saniyelik deneme bunu göstermeyebilir.
+
+%1
+
+Denensin mi?</translation></message>
+        <message><source>Trying the risky settings</source><translation>Riskli ayarlar deneniyor</translation></message>
+        <message><source>Are sound, picture and mouse smooth? Without an answer the old values come back.</source><translation>Ses, görüntü ve fare akıcı mı? Yanıt vermezsen eski değerler geri gelir.</translation></message>
+        <message><source>Keep</source><translation>Kalsın</translation></message>
+        <message><source>Take back</source><translation>Geri al</translation></message>
+        <message><source>Kept the applied settings.</source><translation>Uygulanan ayarlar kaldı.</translation></message>
+        <message><source>The old values are back.</source><translation>Eski değerler geri geldi.</translation></message>
+        <message><source>Old values back in %1 s</source><translation>Eski değerlere %1 sn</translation></message>
+        <message><source>Nobody confirmed the risky settings in time, so their old values are back.</source><translation>Riskli ayarları kimse zamanında onaylamadı, bu yüzden eski değerleri geri geldi.</translation></message>
+        <message><source>Settings that were not applied</source><translation>Uygulanamayan ayarlar</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -55321,6 +55351,73 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
             <source>Proposal used: Autotune %1 · Calibration %2</source>
             <translation>Öneride kullanılan: Autotune %1 · Kalibrasyon %2</translation>
         </message>
+        <message numerus="yes"><source>%n of the preset missing</source><translation><numerusform>ön ayarın %n ayarı eksik</numerusform></translation></message>
+        <message><source>Nothing was kept: these settings only go together, and one was refused.</source><translation>Hiçbiri kalmadı: bu ayarlar yalnızca birlikte geçerli ve biri reddedildi.</translation></message>
+        <message><source>Nothing was applied.</source><translation>Hiçbir şey uygulanmadı.</translation></message>
+        <message numerus="yes"><source>None of the %n setting(s) could be applied.</source><translation><numerusform>%n ayardan hiçbiri uygulanamadı.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) applied</source><translation><numerusform>%n ayar uygulandı</numerusform></translation></message>
+        <message numerus="yes"><source>%n could not be applied.</source><translation><numerusform>%n tanesi uygulanamadı.</numerusform></translation></message>
+        <message><source>What an earlier preset had changed could not all be put back, so the new values were not written. Solve this first, or use “Back to stock”.</source><translation>Önceki bir ön ayarın değiştirdiklerinin hepsi eski hâline dönmedi, bu yüzden yeni değerler yazılmadı. Önce bunu çöz ya da “Stoka dön”ü kullan.</translation></message>
+        <message><source>Approved with exclusions.</source><translation>Bazı ayarlar dışarıda bırakılarak onaylandı.</translation></message>
+        <message><source>Approval failed.</source><translation>Onay başarısız oldu.</translation></message>
+        <message><source>Show why</source><translation>Nedenini göster</translation></message>
+        <message><source>Notes</source><translation>Notlar</translation></message>
+        <message><source>Those values are in place already.</source><translation>Bu değerler zaten yürürlükte.</translation></message>
+        <message><source>Trial expired</source><translation>Denemenin süresi doldu</translation></message>
+        <message numerus="yes"><source>Nobody answered, so %n risky setting(s) went back to the old value.</source><translation><numerusform>Yanıt gelmedi, bu yüzden %n riskli ayar eski değerine döndü.</numerusform></translation></message>
+        <message numerus="yes"><source>The other %n stay.</source><translation><numerusform>Diğer %n ayar kaldı.</numerusform></translation></message>
+        <message numerus="yes"><source>Without an answer the risky ones go back in %n second(s)</source><translation><numerusform>Yanıt vermezsen riskli olanlar %n saniye sonra geri döner</numerusform></translation></message>
+        <message numerus="yes"><source>the other %n stay</source><translation><numerusform>diğer %n ayar kalır</numerusform></translation></message>
+        <message numerus="yes"><source>%n could not be applied</source><translation><numerusform>%n tanesi uygulanamadı</numerusform></translation></message>
+        <message><source>Look at the risky settings beside the list first.</source><translation>Önce listenin yanındaki riskli ayarlara bak.</translation></message>
+        <message><source>The computer stopped during a trial</source><translation>Bilgisayar bir deneme sırasında durdu</translation></message>
+        <message><source>Not written again</source><translation>Yeniden yazılmadı</translation></message>
+        <message><source>nothing changed: %1</source><translation>hiçbir şey değişmedi: %1</translation></message>
+        <message><source>The computer did not shut down properly while these values were being tried. They may have been the reason, so they were not written again.</source><translation>Bu değerler denenirken bilgisayar düzgün kapanmadı. Nedeni onlar olabilir, bu yüzden yeniden yazılmadılar.</translation></message>
+        <message><source>Not applied</source><translation>Uygulanamayanlar</translation></message>
+        <message><source>%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.</source><translation>%1: bu değer son denendiğinde bilgisayar düzgün kapanmadı. Nedeni bu olabilir, bu yüzden artık kendiliğinden yazılmıyor.</translation></message>
+        <message><source>It is tried for 20 seconds first.</source><translation>Önce 20 saniye denenir.</translation></message>
+        <message><source>Tried and kept on this computer: %1</source><translation>Bu bilgisayarda denenip bırakılanlar: %1</translation></message>
+        <message><source>The limit is the safety check of Centurion.</source><translation>Sınır, Centurion'un güvenlik denetiminden geliyor.</translation></message>
+        <message><source>The kernel takes powers of two.</source><translation>Çekirdek ikinin kuvvetlerini kabul eder.</translation></message>
+        <message><source>In steps of %1.</source><translation>%1 adımlarla.</translation></message>
+        <message><source>A bad value can freeze the computer or make it stutter badly.</source><translation>Kötü bir değer bilgisayarı dondurabilir ya da çok takılmasına yol açabilir.</translation></message>
+        <message><source>Can bring heat and power draw to the limit.</source><translation>Isıyı ve güç tüketimini sınıra kadar çıkarabilir.</translation></message>
+        <message><source>Can use up the memory, so that the system closes programs.</source><translation>Belleği doldurabilir; o zaman sistem programları kapatır.</translation></message>
+        <message><source>Can cost data. The 20 seconds of a trial do not show this: it happens when the power fails or the drive is busy for long.</source><translation>Veri kaybettirebilir. 20 saniyelik deneme bunu göstermez: elektrik kesildiğinde ya da disk uzun süre meşgul olduğunda olur.</translation></message>
+        <message><source>A drive or the graphics card can disappear until the next restart.</source><translation>Bir disk ya da ekran kartı bir sonraki yeniden başlatmaya kadar kaybolabilir.</translation></message>
+        <message><source>The picture, the input or a connection can break off.</source><translation>Görüntü, giriş aygıtları ya da bir bağlantı kopabilir.</translation></message>
+        <message><source>The computer may not wake up from sleep. The 20 seconds of a trial do not show this: it only shows when it wakes up.</source><translation>Bilgisayar uykudan uyanmayabilir. 20 saniyelik deneme bunu göstermez: yalnızca uyanırken belli olur.</translation></message>
+        <message><source>Can cost stability, heat or idle power.</source><translation>Kararlılığa, ısıya ya da boştaki güce mal olabilir.</translation></message>
+        <message><source>Asked for: %1</source><translation>İstenen: %1</translation></message>
+        <message><source>now: %1</source><translation>şu an: %1</translation></message>
+        <message><source>Last change</source><translation>Son değişiklik</translation></message>
+        <message numerus="yes"><source>%n note(s)</source><translation><numerusform>%n not</numerusform></translation></message>
+        <message numerus="yes"><source>%n not applied</source><translation><numerusform>%n uygulanamadı</numerusform></translation></message>
+        <message><source>Everything was applied as asked.</source><translation>Her şey istendiği gibi uygulandı.</translation></message>
+        <message><source>Try all of them…</source><translation>Hepsini dene…</translation></message>
+        <message><source>Close</source><translation>Kapat</translation></message>
+        <message><source>Before you apply</source><translation>Uygulamadan önce</translation></message>
+        <message numerus="yes"><source>%n risky setting(s)</source><translation><numerusform>%n riskli ayar</numerusform></translation></message>
+        <message><source>Tried for 20 seconds. Without your answer the old values come back by themselves, also if this window is closed.</source><translation>20 saniye denenir. Yanıt vermezsen eski değerler kendiliğinden geri gelir; bu pencere kapalı olsa da.</translation></message>
+        <message numerus="yes"><source>The other %n change(s) are written first and stay.</source><translation><numerusform>Diğer %n değişiklik önce yazılır ve kalır.</numerusform></translation></message>
+        <message><source>Try for 20 seconds</source><translation>20 saniye dene</translation></message>
+        <message><source>I want to try this one</source><translation>Bunu denemek istiyorum</translation></message>
+        <message><source>Without the tick it is left out.</source><translation>İşaretlemezsen dışarıda bırakılır.</translation></message>
+        <message><source>Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. You see each one with its reason and decide. Nothing is written before you press Apply, and risky changes are tried for 20 seconds first.</source><translation>Otomatik ayar işlemcine, belleğine, disklerine ve kalibrasyonun ölçtüklerine bakar, sonra yalnız bu amaç için değiştirmeye değer ayarları önerir. Her birini nedeniyle görür, kararı sen verirsin. Sen Uygula'ya basmadan hiçbir şey yazılmaz, riskli değişiklikler de önce 20 saniye denenir.</translation></message>
+        <message><source>Risky ones are tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Riskli olanlar önce 20 saniye denenir. Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>1. The proposal is worked out. This only reads.
+2. You look at the changes and switch off what you do not want.
+3. Apply writes them, the risky ones for 20 seconds at first. Without your answer those go back.</source><translation>1. Öneri hesaplanır. Bu yalnız okur.
+2. Değişikliklere bakar, istemediğini kapatırsın.
+3. Uygula onları yazar, riskli olanları önce 20 saniyeliğine. Yanıt vermezsen riskli olanlar geri döner.</translation></message>
+        <message><source>Left out for this goal, and why</source><translation>Bu hedef için dışarıda bırakılanlar ve nedeni</translation></message>
+        <message><source>What this goal is for</source><translation>Bu hedef ne için</translation></message>
+        <message><source>On the side: %1</source><translation>Dolaylı olarak: %1</translation></message>
+        <message><source>Autotune for “%1”</source><translation>“%1” için otomatik ayar</translation></message>
+        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Taslağa eklemek için bir değere bas.</translation></message>
+        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Taslağa eklemek için bir değere bas.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>
@@ -55362,6 +55459,7 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>s2idle (modern standby): resumes in about a second, the suspend path current laptops and their drivers are validated on; drains more overnight than S3.</source><translation>s2idle (modern bekleme): bir saniyede uyanır, güncel dizüstüler bununla sınanır. Gece boyunca S3'ten çok pil harcar.</translation></message>
         <message><source>teo (timer events oriented) picks the right C-state more often on CPUs with few states: fewer too-deep entries under light load, fewer too-shallow ones at idle.</source><translation>teo, az uyku düzeyi olan işlemcilerde doğru düzeyi daha sık seçer: ne gereksiz derin ne de fazla sığ uyku.</translation></message>
         <message><source>zram is the swap device: zswap in front of it would compress twice.</source><translation>Takas alanı zram: önüne zswap koymak iki kez sıkıştırır.</translation></message>
+        <message><source>An earlier Autotune plan set this. This goal has no use for that value, so it is taken back.</source><translation>Bunu daha önceki bir otomatik ayar planı yazmıştı. Bu hedefin o değere ihtiyacı yok, bu yüzden geri alınıyor.</translation></message>
     </context>
     <context>
         <name>CoTestPresetPage</name>
@@ -55710,5 +55808,519 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>This setting has no off position.</source><translation>Bu ayarın kapalı hâli yok.</translation></message>
         <message><source>When off: %1</source><translation>Kapalıyken: %1</translation></message>
         <message><source>Now: %1, the kernel's default is %2</source><translation>Şu an: %1, çekirdek varsayılanı: %2</translation></message>
+        <message><source>Whether this goal gains from it cannot be told here, so it is left to you.</source><translation>Bu hedefe yarayıp yaramadığı buradan anlaşılamaz, bu yüzden sana bırakılır.</translation></message>
+        <message><source>Nothing this goal is for notices it.</source><translation>Bu hedefin ilgilendiği hiçbir işte fark edilmez.</translation></message>
     </context>
+    <context>
+        <name>TuneRefusal</name>
+        <message><source>The limit comes from the kernel.</source><translation>Sınır çekirdekten geliyor.</translation></message>
+        <message><source>The limit comes from the driver.</source><translation>Sınır sürücüden geliyor.</translation></message>
+        <message><source>The limit comes from “%1”.</source><translation>Sınırı “%1” ayarı belirliyor.</translation></message>
+        <message numerus="yes"><source>%n earlier setting(s) could not be put back yet.</source><translation><numerusform>Önceki %n ayar henüz geri yazılamadı.</numerusform></translation></message>
+        <message><source>Allowed here: %1 to %2.</source><translation>Burada izin verilen aralık: %1 – %2.</translation></message>
+        <message><source>Allowed here: at least %1.</source><translation>Burada en az %1 olabilir.</translation></message>
+        <message><source>Allowed here: at most %1.</source><translation>Burada en çok %1 olabilir.</translation></message>
+        <message><source>Valid values close to it: %1.</source><translation>Yakındaki geçerli değerler: %1.</translation></message>
+        <message><source>not permitted</source><translation>izin verilmedi</translation></message>
+        <message><source>input/output error</source><translation>giriş/çıkış hatası</translation></message>
+        <message><source>no such device</source><translation>böyle bir aygıt yok</translation></message>
+        <message><source>device busy</source><translation>aygıt meşgul</translation></message>
+        <message><source>invalid value</source><translation>geçersiz değer</translation></message>
+        <message><source>error %1</source><translation>hata %1</translation></message>
+        <message><source>The value is outside the allowed range.</source><translation>Değer izin verilen aralığın dışında.</translation></message>
+        <message><source>The value lies between two steps, and a risky setting is never rounded without asking.</source><translation>Değer iki adımın arasında kalıyor; riskli bir ayar sorulmadan yuvarlanmaz.</translation></message>
+        <message><source>This is not a value of this setting.</source><translation>Bu, bu ayarın alabileceği bir değer değil.</translation></message>
+        <message><source>This computer does not offer this choice.</source><translation>Bu bilgisayarda bu seçenek yok.</translation></message>
+        <message><source>Available: %1.</source><translation>Seçilebilenler: %1.</translation></message>
+        <message><source>The kernel rounded the value.</source><translation>Çekirdek değeri yuvarladı.</translation></message>
+        <message><source>Applied. The kernel rounds it to %1.</source><translation>Uygulandı. Çekirdek değeri yuvarlıyor: %1.</translation></message>
+        <message><source>It will be applied as %1, because the kernel rounds it.</source><translation>%1 olarak uygulanacak, çünkü çekirdek yuvarlıyor.</translation></message>
+        <message><source>There was not enough free memory in one piece for all of it.</source><translation>Hepsi için tek parça hâlinde yeterli boş bellek yoktu.</translation></message>
+        <message><source>There was not enough free memory in one piece: it became %1.</source><translation>Tek parça hâlinde yeterli boş bellek yoktu: değer %1 oldu.</translation></message>
+        <message><source>Another setting has to be changed first.</source><translation>Önce başka bir ayar değişmeli.</translation></message>
+        <message><source>“%1” has to be switched on first.</source><translation>Önce “%1” açılmalı.</translation></message>
+        <message><source>It only works while “%1” is set to “%2”.</source><translation>Yalnızca “%1” ayarı “%2” iken çalışır.</translation></message>
+        <message><source>The value does not go together with another setting.</source><translation>Değer başka bir ayarla bağdaşmıyor.</translation></message>
+        <message><source>The value does not go together with the one of “%1”.</source><translation>Değer “%1” ayarının değeriyle bağdaşmıyor.</translation></message>
+        <message><source>“%1” was written, but “%2” was read back.</source><translation>“%1” yazıldı ama “%2” okundu.</translation></message>
+        <message><source>The value was written, but another one was read back.</source><translation>Değer yazıldı ama başka bir değer okundu.</translation></message>
+        <message><source>Another program may be changing it.</source><translation>Başka bir program değiştiriyor olabilir.</translation></message>
+        <message numerus="yes"><source>%n more place(s) differ.</source><translation><numerusform>%n yer daha farklı.</numerusform></translation></message>
+        <message><source>Skipped: the master switch for Wi-Fi and Bluetooth power management holds it off.</source><translation>Atlandı: Wi-Fi ve Bluetooth güç yönetiminin ana anahtarı bunu kapalı tutuyor.</translation></message>
+        <message><source>Skipped: another setting or the firmware decides over it.</source><translation>Atlandı: buna başka bir ayar ya da aygıt yazılımı karar veriyor.</translation></message>
+        <message><source>Skipped: “%1” decides over it.</source><translation>Atlandı: buna “%1” karar veriyor.</translation></message>
+        <message><source>The device was busy, also when it was tried again.</source><translation>Aygıt meşguldü, yeniden denendiğinde de öyleydi.</translation></message>
+        <message><source>The safety check of Centurion stopped it.</source><translation>Centurion'un güvenlik denetimi durdurdu.</translation></message>
+        <message><source>Skipped: this risky value was not tried and confirmed on this computer yet.</source><translation>Atlandı: bu riskli değer bu bilgisayarda henüz denenip onaylanmadı.</translation></message>
+        <message><source>Nobody confirmed it in time, so the old value is back.</source><translation>Kimse zamanında onaylamadı, bu yüzden eski değer geri geldi.</translation></message>
+        <message><source>The computer did not shut down properly the last time this value was tried. It may have been the reason, so Centurion no longer writes it by itself.</source><translation>Bu değer son denendiğinde bilgisayar düzgün kapanmadı. Nedeni bu olabilir, bu yüzden Centurion onu artık kendiliğinden yazmıyor.</translation></message>
+        <message><source>The old value could not be written back. Restarting the computer brings it back.</source><translation>Eski değer geri yazılamadı. Bilgisayarı yeniden başlatmak onu geri getirir.</translation></message>
+        <message><source>It held, but was taken back together with another setting.</source><translation>Değer tuttu ama başka bir ayarla birlikte geri alındı.</translation></message>
+        <message><source>It held, but was taken back together with “%1”.</source><translation>Değer tuttu ama “%1” ile birlikte geri alındı.</translation></message>
+        <message><source>Skipped: this computer does not have it.</source><translation>Atlandı: bu bilgisayarda yok.</translation></message>
+        <message><source>Skipped: this version of Centurion does not know this setting.</source><translation>Atlandı: Centurion'un bu sürümü bu ayarı tanımıyor.</translation></message>
+        <message numerus="yes"><source>The kernel places %n of these interrupts itself. That is no error.</source><translation><numerusform>Bu kesmelerin %n tanesinin yerini çekirdek kendisi seçiyor. Bu bir hata değil.</numerusform></translation></message>
+        <message><source>Skipped.</source><translation>Atlandı.</translation></message>
+        <message><source>The device sleeps, so the old value could not be written back yet. It is still saved.</source><translation>Aygıt uyuyor, bu yüzden eski değer henüz geri yazılamadı. Değer hâlâ saklı.</translation></message>
+        <message><source>PCI device %1: %2.</source><translation>PCI aygıtı %1: %2.</translation></message>
+        <message><source>Play a sound through it and try again meanwhile.</source><translation>Bu sırada üzerinden bir ses çal ve yeniden dene.</translation></message>
+        <message><source>Try again while it is in use.</source><translation>Aygıt kullanılırken yeniden dene.</translation></message>
+        <message><source>The value could not be read back, so it is not certain.</source><translation>Değer geri okunamadı, bu yüzden kesin değil.</translation></message>
+        <message><source>The driver refused the value.</source><translation>Sürücü değeri reddetti.</translation></message>
+        <message><source>The kernel refused the value.</source><translation>Çekirdek değeri reddetti.</translation></message>
+        <message><source>The value was refused.</source><translation>Değer reddedildi.</translation></message>
+        <message><source>The reason is not known.</source><translation>Nedeni bilinmiyor.</translation></message>
+        <message numerus="yes"><source>%n value(s) could not be read back.</source><translation><numerusform>%n değer geri okunamadı.</numerusform></translation></message>
+        <message><source>Reported: “%1”</source><translation>Bildirilen: “%1”</translation></message>
+        <message><source>Taken back together with: %1.</source><translation>Birlikte geri alınanlar: %1.</translation></message>
+        <message><source>Open “%1”</source><translation>“%1” ayarını aç</translation></message>
+        <message><source>Use the nearest valid value: %1</source><translation>En yakın geçerli değeri kullan: %1</translation></message>
+        <message><source>Try it now…</source><translation>Şimdi dene…</translation></message>
+        <message><source>Try it all the same…</source><translation>Yine de dene…</translation></message>
+        <message><source>Try again…</source><translation>Yeniden dene…</translation></message>
+        <message><source>Try again</source><translation>Yeniden dene</translation></message>
+        <message><source>Show the choices</source><translation>Seçenekleri göster</translation></message>
+        <message><source>Open the setting</source><translation>Ayarı aç</translation></message>
+        <message><source>not part of the approved copy, or its drive is another one</source><translation>onaylanmış kopyada yok ya da diski başka bir disk</translation></message>
+    </context>
+    <context>
+        <name>WorkloadNote</name>
+        <message><source>Games</source><translation>Oyunlar</translation></message>
+        <message><source>Everyday desktop use</source><translation>Günlük masaüstü kullanımı</translation></message>
+        <message><source>Builds and long computations</source><translation>Derleme ve uzun hesaplamalar</translation></message>
+        <message><source>File transfers</source><translation>Dosya aktarımları</translation></message>
+        <message><source>Network traffic</source><translation>Ağ trafiği</translation></message>
+        <message><source>Battery and idle time</source><translation>Pil ve boşta geçen süre</translation></message>
+        <message><source>Nothing this goal is for notices this setting.</source><translation>Bu hedefin ilgilendiği hiçbir işte bu ayar fark edilmez.</translation></message>
+        <message><source>This goal touches the setting only on the side, and the expected gain is too small for that.</source><translation>Bu ayar hedefi yalnızca dolaylı ilgilendirir ve beklenen kazanç bunun için çok küçük.</translation></message>
+        <message><source>Whether this goal gains from it cannot be told here, so it is left to you.</source><translation>Bu hedefe yarayıp yaramadığı buradan anlaşılamaz, bu yüzden sana bırakılır.</translation></message>
+        <message><source>Clocks and sleep states of the processor carry whatever runs, and idle time.</source><translation>İşlemcinin saatleri ve uyku düzeyleri çalışan her işi ve boşta geçen süreyi etkiler.</translation></message>
+        <message><source>It picks the cores that new threads start on.</source><translation>Yeni iş parçacıklarının hangi çekirdeklerde başlayacağını seçer.</translation></message>
+        <message><source>It matters when many threads run at once.</source><translation>Aynı anda çok sayıda iş parçacığı çalışınca önem kazanır.</translation></message>
+        <message><source>Every program and the kernel read the clock.</source><translation>Bütün programlar ve çekirdek saati okur.</translation></message>
+        <message><source>Only virtual machines notice it, and Autotune cannot see whether you use any.</source><translation>Yalnızca sanal makinelerde fark edilir ve otomatik ayar sanal makine kullanıp kullanmadığını göremez.</translation></message>
+        <message><source>Huge pages speed up programs with a lot of memory, and the kernel builds them in the background.</source><translation>Büyük sayfalar çok bellek kullanan programları hızlandırır, çekirdek de bunları arka planda hazırlar.</translation></message>
+        <message><source>It concerns memory that programs share.</source><translation>Programların paylaştığı bellekle ilgilidir.</translation></message>
+        <message><source>Memory management shows in programs that use a lot of memory.</source><translation>Bellek yönetimi çok bellek kullanan programlarda fark edilir.</translation></message>
+        <message><source>Only machines with memory of two speeds notice it.</source><translation>Yalnızca iki farklı hızda belleği olan bilgisayarlarda fark edilir.</translation></message>
+        <message><source>Only machines with several memory nodes notice it.</source><translation>Yalnızca birden çok bellek düğümü olan bilgisayarlarda fark edilir.</translation></message>
+        <message><source>Written data waits in memory: a long queue stalls programs, a short one keeps the drive awake.</source><translation>Yazılan veri bellekte bekler: uzun kuyruk programları takar, kısa kuyruk diski uyanık tutar.</translation></message>
+        <message><source>It sets how often the drive is woken to write.</source><translation>Diskin yazmak için ne sıklıkta uyandırılacağını belirler.</translation></message>
+        <message><source>Some Windows games need more memory mappings than the old limit.</source><translation>Bazı Windows oyunları eski sınırdan daha çok bellek eşlemesi ister.</translation></message>
+        <message><source>Cached file names speed up work with many files.</source><translation>Bellekte tutulan dosya adları çok dosyayla yapılan işleri hızlandırır.</translation></message>
+        <message><source>Only programs that ask for reserved huge pages notice it, such as databases and simulations.</source><translation>Yalnızca ayrılmış büyük sayfa isteyen programlarda fark edilir, örneğin veritabanları ve simülasyonlar.</translation></message>
+        <message><source>Memory is tidied in the background, also while nothing runs.</source><translation>Bellek, hiçbir şey çalışmazken bile arka planda düzenlenir.</translation></message>
+        <message><source>It is a regular wake-up of every processor core.</source><translation>Bütün işlemci çekirdeklerini düzenli olarak uyandırır.</translation></message>
+        <message><source>It concerns programs that pass data to each other.</source><translation>Birbirine veri aktaran programlarla ilgilidir.</translation></message>
+        <message><source>The scheduler shows when programs compete for the processor.</source><translation>Zamanlayıcı, programlar işlemci için yarışınca fark edilir.</translation></message>
+        <message><source>Only threads with real-time priority notice it, such as sound.</source><translation>Yalnızca gerçek zamanlı öncelikli iş parçacıklarında fark edilir, örneğin seste.</translation></message>
+        <message><source>It keeps background work from slowing the program in front.</source><translation>Arka plandaki işlerin öndeki programı yavaşlatmasını önler.</translation></message>
+        <message><source>It decides whether threads are spread or packed on few cores.</source><translation>İş parçacıklarının yayılacağına mı, az sayıda çekirdekte toplanacağına mı karar verir.</translation></message>
+        <message><source>Only programs with a processor quota notice it, such as containers.</source><translation>Yalnızca işlemci kotası olan programlarda fark edilir, örneğin kapsayıcılarda.</translation></message>
+        <message><source>Some Windows games and emulators are slowed down by this protection.</source><translation>Bu koruma bazı Windows oyunlarını ve emülatörleri yavaşlatır.</translation></message>
+        <message><source>The lockup detector is a regular wake-up of the processor.</source><translation>Kilitlenme algılayıcısı işlemciyi düzenli olarak uyandırır.</translation></message>
+        <message><source>It decides whether idle cores are woken for timers.</source><translation>Boştaki çekirdeklerin zamanlayıcılar için uyandırılıp uyandırılmayacağına karar verir.</translation></message>
+        <message><source>It decides how often the kernel interrupts the cores for its own upkeep.</source><translation>Çekirdeğin kendi bakım işleri için işlemci çekirdeklerini ne sıklıkta böleceğine karar verir.</translation></message>
+        <message><source>It is a regular wake-up of the processor.</source><translation>İşlemciyi düzenli olarak uyandırır.</translation></message>
+        <message><source>It places the kernel's own background work.</source><translation>Çekirdeğin kendi arka plan işlerinin nerede çalışacağını belirler.</translation></message>
+        <message><source>It concerns the kernel threads that write to the drives.</source><translation>Disklere yazan çekirdek iş parçacıklarıyla ilgilidir.</translation></message>
+        <message><source>It keeps device interrupts away from busy cores.</source><translation>Aygıt kesmelerini meşgul çekirdeklerden uzak tutar.</translation></message>
+        <message><source>It places the interrupts of the drives.</source><translation>Disk kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It places the interrupts of the network card.</source><translation>Ağ kartı kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It places the interrupts of the graphics card.</source><translation>Ekran kartı kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It is requested for the game's own threads.</source><translation>Oyunun kendi iş parçacıkları için istenir.</translation></message>
+        <message><source>It shows while a drive is busy.</source><translation>Disk meşgulken fark edilir.</translation></message>
+        <message><source>It decides which program a busy drive serves first.</source><translation>Meşgul bir diskin önce hangi programa hizmet edeceğine karar verir.</translation></message>
+        <message><source>Files that are read from start to end gain, such as game data.</source><translation>Baştan sona okunan dosyalara yarar, örneğin oyun verilerine.</translation></message>
+        <message><source>It keeps reads quick while something writes.</source><translation>Bir şey yazılırken okumaları hızlı tutar.</translation></message>
+        <message><source>How a drive sleeps shows while it is idle and on the first access after that.</source><translation>Diskin nasıl uyuduğu, disk boştayken ve ardından gelen ilk erişimde fark edilir.</translation></message>
+        <message><source>Only RAID volumes notice it.</source><translation>Yalnızca RAID birimlerinde fark edilir.</translation></message>
+        <message><source>Only encrypted volumes notice it.</source><translation>Yalnızca şifreli birimlerde fark edilir.</translation></message>
+        <message><source>It concerns how the file system writes and reads.</source><translation>Dosya sisteminin nasıl yazıp okuduğuyla ilgilidir.</translation></message>
+        <message><source>The file system writes and cleans up in the background.</source><translation>Dosya sistemi arka planda yazar ve temizlik yapar.</translation></message>
+        <message><source>Only file systems that run as a program notice it.</source><translation>Yalnızca program olarak çalışan dosya sistemlerinde fark edilir.</translation></message>
+        <message><source>Only network drives notice it.</source><translation>Yalnızca ağ sürücülerinde fark edilir.</translation></message>
+        <message><source>It concerns network connections.</source><translation>Ağ bağlantılarıyla ilgilidir.</translation></message>
+        <message><source>The sleep of the Wi-Fi adapter costs delay in online games and saves power while little is sent.</source><translation>Wi-Fi bağdaştırıcısının uykusu çevrimiçi oyunlarda gecikmeye yol açar, az veri gönderilirken güç tasarrufu sağlar.</translation></message>
+        <message><source>It decides how soon a weak Wi-Fi link is given up.</source><translation>Zayıf bir Wi-Fi bağlantısından ne kadar çabuk vazgeçileceğine karar verir.</translation></message>
+        <message><source>It concerns connections that send little at a time, such as online games.</source><translation>Her seferinde az veri gönderen bağlantılarla ilgilidir, örneğin çevrimiçi oyunlarla.</translation></message>
+        <message><source>The network cable's link sleeps between packets.</source><translation>Kablolu ağ bağlantısı paketler arasında uyur.</translation></message>
+        <message><source>It decides what the network card does while the computer sleeps.</source><translation>Bilgisayar uyurken ağ kartının ne yapacağına karar verir.</translation></message>
+        <message><source>Programs on this computer send each other messages this way.</source><translation>Bu bilgisayardaki programlar birbirine bu yolla ileti gönderir.</translation></message>
+        <message><source>A radio that is off saves power.</source><translation>Kapalı bir kablosuz verici güç tasarrufu sağlar.</translation></message>
+        <message><source>It concerns suspend, hibernation and devices at rest.</source><translation>Askıya alma, hazırda bekletme ve boştaki aygıtlarla ilgilidir.</translation></message>
+        <message><source>USB devices sleep when they are not used.</source><translation>USB aygıtları kullanılmayınca uyur.</translation></message>
+        <message><source>How a PCIe link sleeps shows while its device is idle and when it wakes.</source><translation>PCIe bağlantısının nasıl uyuduğu, aygıt boştayken ve uyanırken fark edilir.</translation></message>
+        <message><source>It limits the speed of a PCIe link.</source><translation>PCIe bağlantısının hızını sınırlar.</translation></message>
+        <message><source>Only old PCI devices notice it, and Autotune cannot see whether one of them matters to you.</source><translation>Yalnızca eski PCI aygıtlarında fark edilir ve otomatik ayar bunlardan birinin senin için önemli olup olmadığını göremez.</translation></message>
+        <message><source>It concerns mice, keyboards, controllers and other USB devices.</source><translation>Fare, klavye, oyun kolu ve diğer USB aygıtlarıyla ilgilidir.</translation></message>
+        <message><source>It is the wait after a USB drive is plugged in.</source><translation>USB disk takıldıktan sonraki bekleme süresidir.</translation></message>
+        <message><source>The sound chip sleeps between sounds.</source><translation>Ses çipi sesler arasında uyur.</translation></message>
+        <message><source>It concerns what the graphics chip draws.</source><translation>Grafik çipinin çizdikleriyle ilgilidir.</translation></message>
+        <message><source>The graphics chip shares its power with the processor.</source><translation>Grafik çipi gücünü işlemciyle paylaşır.</translation></message>
+        <message><source>It dims the screen and changes the colours to save power.</source><translation>Güç tasarrufu için ekranı karartır ve renkleri değiştirir.</translation></message>
+        <message><source>It sets the clock of the graphics chip.</source><translation>Grafik çipinin saat hızını belirler.</translation></message>
+        <message><source>It concerns a screen that shows a still picture.</source><translation>Durağan görüntü gösteren ekranla ilgilidir.</translation></message>
+        <message><source>It is a regular wake-up of the graphics chip.</source><translation>Grafik çipini düzenli olarak uyandırır.</translation></message>
+        <message><source>It decides when an idle graphics card is switched off.</source><translation>Boştaki ekran kartının ne zaman kapatılacağına karar verir.</translation></message>
+        <message><source>It sets the clock of the AI processor.</source><translation>Yapay zekâ işlemcisinin saat hızını belirler.</translation></message>
+        <message><source>It concerns how often the battery is read.</source><translation>Pilin ne sıklıkta okunduğuyla ilgilidir.</translation></message>
+        <message><source>It sets how often the power limits follow the load.</source><translation>Güç sınırlarının yükü ne sıklıkta izleyeceğini belirler.</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>Computing</source><translation>Hesaplama</translation></message>
+        <message><source>Files</source><translation>Dosyalar</translation></message>
+        <message><source>Network</source><translation>Ağ</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>%1 (on the side)</source><translation>%1 (dolaylı)</translation></message>
+        <message><source>Chosen for: %1.</source><translation>Şunun için seçildi: %1.</translation></message>
+        <message><source>Chosen for what this goal touches only on the side: %1.</source><translation>Bu hedefin yalnızca dolaylı ilgilendiği bir iş için seçildi: %1.</translation></message>
+        <message><source>This goal is not about it, but a measurement on this computer spoke for it.</source><translation>Bu hedefin konusu değil ama bu bilgisayardaki bir ölçüm bunu destekledi.</translation></message>
+        <message><source>Left out for this goal: %1</source><translation>Bu hedef için dışarıda bırakılanlar: %1</translation></message>
+    </context>
+<context>
+    <name>WifiChannelChart</name>
+    <message>
+        <source>Networks on each channel</source>
+        <translation>Her kanaldaki ağlar</translation>
+    </message>
+    <message>
+        <source>No network seen on this band.</source>
+        <translation>Bu bantta ağ görülmedi.</translation>
+    </message>
+    <message>
+        <source>Your network is not on this band.</source>
+        <translation>Senin ağın bu bantta değil.</translation>
+    </message>
+    <message>
+        <source>Other networks on your channels: %1</source>
+        <translation>Kanallarını paylaşan başka ağ: %1</translation>
+    </message>
+    <message>
+        <source>No other network seen on your channels.</source>
+        <translation>Kanallarında başka ağ görülmedi.</translation>
+    </message>
+    <message>
+        <source>Your channel is already one with the fewest others.</source>
+        <translation>Kanalın zaten en az ağ olanlardan biri.</translation>
+    </message>
+    <message>
+        <source>%1 and %2 more places</source>
+        <translation>%1 ve %2 yer daha</translation>
+    </message>
+    <message>
+        <source>Fewest others: channel %1 (%2)</source>
+        <translation>En az ağ: kanal %1 (%2)</translation>
+    </message>
+    <message>
+        <source>Your network</source>
+        <translation>Senin ağın</translation>
+    </message>
+    <message>
+        <source>Channel %1 · %2 MHz</source>
+        <translation>Kanal %1 · %2 MHz</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>bilinmiyor</translation>
+    </message>
+    <message>
+        <source>Signal %1 dBm (%2)</source>
+        <translation>Sinyal %1 dBm (%2)</translation>
+    </message>
+    <message>
+        <source>strong</source>
+        <translation>güçlü</translation>
+    </message>
+    <message>
+        <source>fair</source>
+        <translation>orta</translation>
+    </message>
+    <message>
+        <source>weak</source>
+        <translation>zayıf</translation>
+    </message>
+    <message>
+        <source>Width unknown. Only the 20 MHz of its channel are drawn.</source>
+        <translation>Genişliği bilinmiyor. Yalnızca kanalının 20 MHz&apos;i çizildi.</translation>
+    </message>
+    <message>
+        <source>Width %1: %2 MHz</source>
+        <translation>Genişlik %1: %2 MHz</translation>
+    </message>
+    <message>
+        <source>Networks: %1</source>
+        <translation>Ağ: %1</translation>
+    </message>
+    <message>
+        <source>Channel %1: %2 of the networks seen reach into it</source>
+        <translation>Kanal %1: görülen ağlardan %2 tanesi bu kanala giriyor</translation>
+    </message>
+    <message>
+        <source>No network seen here</source>
+        <translation>Burada ağ görülmedi</translation>
+    </message>
+    <message>
+        <source>Counted from the networks in the scan results. It says nothing about how busy they are, and not every channel is allowed in every country.</source>
+        <translation>Tarama sonuçlarındaki ağlardan sayıldı. Ağların ne kadar yoğun olduğunu göstermez ve her kanala her ülkede izin verilmez.</translation>
+    </message>
+    <message>
+        <source>Others</source>
+        <translation>Diğerleri</translation>
+    </message>
+    <message>
+        <source>Old or unconfirmed</source>
+        <translation>Eski veya doğrulanmamış</translation>
+    </message>
+    <message>
+        <source>1–2 on a channel</source>
+        <translation>Kanalda 1–2 ağ</translation>
+    </message>
+    <message>
+        <source>3–4</source>
+        <translation>3–4</translation>
+    </message>
+    <message>
+        <source>5 or more</source>
+        <translation>5 ve üzeri</translation>
+    </message>
+</context>
+<context>
+    <name>WifiChannelView</name>
+    <message>
+        <source>(hidden network)</source>
+        <translation>(gizli ağ)</translation>
+    </message>
+    <message>
+        <source>Unknown</source>
+        <translation>Bilinmiyor</translation>
+    </message>
+    <message>
+        <source>%1 (%2 disabled)</source>
+        <translation>%1 (%2 devre dışı)</translation>
+    </message>
+    <message>
+        <source>Wi-Fi Channel View</source>
+        <translation>Wi-Fi Kanal Görünümü</translation>
+    </message>
+    <message>
+        <source>Adapter</source>
+        <translation>Bağdaştırıcı</translation>
+    </message>
+    <message>
+        <source>Your network</source>
+        <translation>Senin ağın</translation>
+    </message>
+    <message>
+        <source>Networks seen</source>
+        <translation>Görülen ağ</translation>
+    </message>
+    <message>
+        <source>List read at</source>
+        <translation>Listenin okunduğu saat</translation>
+    </message>
+    <message>
+        <source>The ages in this window count up to this moment.</source>
+        <translation>Bu penceredeki süreler bu ana göre hesaplanır.</translation>
+    </message>
+    <message>
+        <source>All bands</source>
+        <translation>Tüm bantlar</translation>
+    </message>
+    <message>
+        <source>Band</source>
+        <translation>Bant</translation>
+    </message>
+    <message>
+        <source>Network</source>
+        <translation>Ağ</translation>
+    </message>
+    <message>
+        <source>Signal</source>
+        <translation>Sinyal</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Kanal</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>Genişlik</translation>
+    </message>
+    <message>
+        <source>Share its channels</source>
+        <translation>Kanalını paylaşan</translation>
+    </message>
+    <message>
+        <source>Last seen</source>
+        <translation>Son görülme</translation>
+    </message>
+    <message>
+        <source>Address (BSSID)</source>
+        <translation>Adres (BSSID)</translation>
+    </message>
+    <message>
+        <source>Frequency (MHz)</source>
+        <translation>Frekans (MHz)</translation>
+    </message>
+    <message>
+        <source>Center (MHz)</source>
+        <translation>Merkez (MHz)</translation>
+    </message>
+    <message>
+        <source>Range source</source>
+        <translation>Aralık kaynağı</translation>
+    </message>
+    <message>
+        <source>Freshness</source>
+        <translation>Güncellik</translation>
+    </message>
+    <message>
+        <source>Other networks of this list whose advertised channels overlap those of this one.</source>
+        <translation>Bu listede, bildirdiği kanallar bu ağınkilerle çakışan diğer ağlar.</translation>
+    </message>
+    <message>
+        <source>Only the last 60 s</source>
+        <translation>Yalnızca son 60 sn</translation>
+    </message>
+    <message>
+        <source>Shows only networks that the kernel itself saw less than a minute before the list was read.</source>
+        <translation>Yalnızca, liste okunmadan önceki bir dakika içinde çekirdeğin gördüğü ağları gösterir.</translation>
+    </message>
+    <message>
+        <source>Technical details</source>
+        <translation>Teknik ayrıntılar</translation>
+    </message>
+    <message>
+        <source>Adds frequency, center, the source of the width and how sure the age is to the table.</source>
+        <translation>Tabloya frekansı, merkezi, genişliğin kaynağını ve sürenin ne kadar kesin olduğunu ekler.</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>Yenile</translation>
+    </message>
+    <message>
+        <source>Reads the results the system already has again.</source>
+        <translation>Sistemde zaten bulunan sonuçları yeniden okur.</translation>
+    </message>
+    <message>
+        <source>Rescan</source>
+        <translation>Yeniden tara</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Kapat</translation>
+    </message>
+    <message>
+        <source>Age unknown</source>
+        <translation>Süre bilinmiyor</translation>
+    </message>
+    <message>
+        <source>%1 s ago</source>
+        <translation>%1 sn önce</translation>
+    </message>
+    <message>
+        <source>At least %1 s ago</source>
+        <translation>En az %1 sn önce</translation>
+    </message>
+    <message>
+        <source>ch. %1</source>
+        <translation>kanal %1</translation>
+    </message>
+    <message>
+        <source>Scanning…</source>
+        <translation>Taranıyor…</translation>
+    </message>
+    <message>
+        <source>Asks NetworkManager for a fresh scan. It takes a few seconds.</source>
+        <translation>NetworkManager&apos;dan yeni bir tarama ister. Birkaç saniye sürer.</translation>
+    </message>
+    <message>
+        <source>Needs NetworkManager (nmcli). The list shows the results the system already has.</source>
+        <translation>NetworkManager (nmcli) gerekir. Liste, sistemde zaten bulunan sonuçları gösterir.</translation>
+    </message>
+    <message>
+        <source>Reading the scan results…</source>
+        <translation>Tarama sonuçları okunuyor…</translation>
+    </message>
+    <message>
+        <source>No wireless adapter</source>
+        <translation>Kablosuz bağdaştırıcı yok</translation>
+    </message>
+    <message>
+        <source>This computer has no wireless adapter, or it is switched off.</source>
+        <translation>Bu bilgisayarda kablosuz bağdaştırıcı yok veya kapalı.</translation>
+    </message>
+    <message>
+        <source>The iw program is missing</source>
+        <translation>iw programı eksik</translation>
+    </message>
+    <message>
+        <source>Centurion reads nearby networks with it. Install it, then press Refresh:</source>
+        <translation>Centurion yakındaki ağları onunla okur. Kurduktan sonra Yenile&apos;ye bas:</translation>
+    </message>
+    <message>
+        <source>The wireless adapter changed</source>
+        <translation>Kablosuz bağdaştırıcı değişti</translation>
+    </message>
+    <message>
+        <source>The old results belong to another adapter and were dropped. Press Refresh.</source>
+        <translation>Eski sonuçlar başka bir bağdaştırıcıya ait olduğu için silindi. Yenile&apos;ye bas.</translation>
+    </message>
+    <message>
+        <source>The scan results could not be read</source>
+        <translation>Tarama sonuçları okunamadı</translation>
+    </message>
+    <message>
+        <source>No networks in the scan results yet</source>
+        <translation>Tarama sonuçlarında henüz ağ yok</translation>
+    </message>
+    <message>
+        <source>The system has not looked for networks lately. Press Rescan.</source>
+        <translation>Sistem yakın zamanda ağ aramamış. Yeniden tara&apos;ya bas.</translation>
+    </message>
+    <message>
+        <source>The system has not looked for networks lately. Without NetworkManager it cannot be asked to from here.</source>
+        <translation>Sistem yakın zamanda ağ aramamış. NetworkManager olmadan buradan tarama istenemez.</translation>
+    </message>
+    <message>
+        <source>The results appear here in a few seconds.</source>
+        <translation>Sonuçlar birkaç saniye içinde burada görünür.</translation>
+    </message>
+    <message>
+        <source>The system remembers only your own network right now. Press Rescan to see the others.</source>
+        <translation>Sistem şu anda yalnızca senin ağını hatırlıyor. Diğerlerini görmek için Yeniden tara&apos;ya bas.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 networks are shown; the counts leave out the rest.</source>
+        <translation>%2 ağdan %1 tanesi gösteriliyor; kalanlar sayılara dahil değil.</translation>
+    </message>
+    <message>
+        <source>The counts come from the channels that networks advertise, not from measured traffic. Click a network to find it in the chart or the table.</source>
+        <translation>Sayılar ağların bildirdiği kanallardan çıkar, ölçülen trafikten değil. Bir ağı grafikte veya tabloda bulmak için ona tıkla.</translation>
+    </message>
+    <message>
+        <source>%1 dBm</source>
+        <translation>%1 dBm</translation>
+    </message>
+    <message>
+        <source>%1 (+%2 unknown)</source>
+        <translation>%1 (+%2 bilinmiyor)</translation>
+    </message>
+    <message>
+        <source>%1 / %2 known; %3 unknown rows</source>
+        <translation>%1 / %2 bilinen; %3 bilinmeyen satır</translation>
+    </message>
+    <message>
+        <source>Stale (≥ 60 s)</source>
+        <translation>Eski (≥ 60 sn)</translation>
+    </message>
+    <message>
+        <source>Observed within 60 s</source>
+        <translation>60 sn içinde görüldü</translation>
+    </message>
+    <message>
+        <source>Age bound below 60 s</source>
+        <translation>Süre sınırı 60 sn altında</translation>
+    </message>
+</context>
 </TS>

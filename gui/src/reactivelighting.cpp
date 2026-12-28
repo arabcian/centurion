@@ -3,6 +3,7 @@
 #include "glyphs.h"
 #include "onscreen.h"
 #include "lighting.h"
+#include "lightingpages.h"
 #include "consolelog.h"
 #include "lampcanvas.h"
 #include "lightingaccess.h"
@@ -26,12 +27,14 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -136,7 +139,7 @@ constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
 
 constexpr auto SavedModeKey = "lighting/live_mode";
-/// A scene's stream brightness (0-8) saved with the effect it set; absent = full brightness.
+/// Stream brightness (0-8) saved with the effect it set; absent = full brightness.
 constexpr auto SavedBrightnessKey = "lighting/live_brightness";
 constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::Off, "off"}, {lighting::LiveMode::Audio, "audio"}, {lighting::LiveMode::Screen, "screen"},
@@ -519,7 +522,7 @@ QWidget *ReactiveLighting::statusLine(QWidget *parent) {
 
 QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *scroll = new QScrollArea(parent);
-    scroll->setObjectName(QStringLiteral("liveEffectsPage"));
+    QWidget *result = scroll;
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     auto *page = new QWidget(scroll);
@@ -529,10 +532,9 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     root->setSpacing(theme::GAP_S);
 
     // ── status, rotation and off ──
-    // Experimental: sound effects left of the keyboard, screen effects right of it, and one bar below for the rest.
     const bool studio = theme::experimentalEnabled();
     auto *head = new QGroupBox(tr("Live lighting"), page);
-    if (!studio) glyphs::title(head, "pulse");
+    glyphs::title(head, studio ? "sliders" : "pulse");
     auto *headRow = studio ? nullptr : new QHBoxLayout(head);
     auto *status = statusLine(head);
     if (headRow) {
@@ -542,57 +544,111 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
     rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
+    auto *screenRotate = studio ? new QCheckBox(tr("Rotate screen colors"), page) : nullptr;
+    if (screenRotate) {
+        screenRotate->setObjectName(QStringLiteral("rotateScreenColors"));
+        screenRotate->setToolTip(rotate->toolTip());
+        rotate->setText(tr("Rotate sound colors"));
+    }
+    auto *brightness = new QSlider(Qt::Horizontal, head);
+    brightness->setObjectName(QStringLiteral("liveBrightness"));
+    brightness->setRange(0, lighting::MAX_BRIGHTNESS);
+    brightness->setPageStep(1);
+    brightness->setAccessibleName(tr("Brightness"));
+    brightness->setToolTip(tr("Adjust the running effect only. The stored keyboard profile stays unchanged."));
+    auto *caption = new QLabel(brightness->accessibleName(), head);
+    caption->setProperty("role", "muted");
+    caption->setBuddy(brightness);
+    auto *level = new QLabel(head);
+    auto *light = new QHBoxLayout;
+    light->addWidget(caption);
+    light->addWidget(brightness, 1);
+    light->addWidget(level);
+    const auto canDim = [this] {
+        return access_.granted() && !stopping() && !layout_.lamps.isEmpty() && (usesAudio(mode_) || usesScreen(mode_));
+    };
+    connect(brightness, &QSlider::valueChanged, this, [this, canDim](int value) {
+        if (canDim()) {
+            streamBrightness_ = value;
+            screenDirty_ = true;
+            remember(mode_);
+        }
+        Q_EMIT changed();
+    });
     auto *off = new QPushButton(tr("Live effects off"), head);
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
     if (headRow) {
+        headRow->addLayout(light);
         headRow->addWidget(rotate);
         headRow->addWidget(off);
         root->addWidget(head);
     }
     connect(off, &QPushButton::clicked, this, [this] { select(Mode::Off); });
-    connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
+    const auto setRotation = [this](bool screen, bool enabled) {
         if (!access_.granted() || stopping()) {
             Q_EMIT changed();
             return;
         }
-        const bool screen = usesScreen(shownMode());
         // Until it is saved the screen effects' choice follows this one: fix it before they part.
         if (!screen) guiSettings().setValue(QLatin1String(RotateScreenKey), rotateScreen_);
         (screen ? rotateScreen_ : rotateColors_) = enabled;
         guiSettings().setValue(QLatin1String(screen ? RotateScreenKey : RotateColorsKey), enabled);
         screenDirty_ = true;
         Q_EMIT changed();
+    };
+    connect(rotate, &QCheckBox::toggled, this, [this, studio, setRotation](bool on) {
+        setRotation(!studio && usesScreen(shownMode()), on);
     });
+    if (screenRotate) connect(screenRotate, &QCheckBox::toggled, this, [setRotation](bool on) { setRotation(true, on); });
 
-    // ── the gallery: sound effects beside screen effects, five to a row (Resource Reactive has its own section) ──
+    // The studio uses the profile editor's effect lists. Classic keeps its five-column gallery.
     const QString captureText = tr("The last active effect resumes at launch. Screen effects use screen sharing. Your desktop may mute notifications while the screen is shared.");
-    auto *galleries = new QHBoxLayout;
-    galleries->setSpacing(theme::GAP_S);
+    auto *galleries = studio ? nullptr : new QHBoxLayout;
+    if (galleries) galleries->setSpacing(theme::GAP_S);
     QList<QPair<QToolButton *, Mode>> tiles;
     QGroupBox *soundBox = nullptr, *screenBox = nullptr;
-    // Studio: both boxes have the same number of rows, so the tiles stand level. In the box with fewer effects a tile
-    // covers more rows; the screen effects keep at least two rows for their note.
-    const int across = studio ? 2 : 5;
-    const auto tileRows = [this, across](bool (*uses)(Mode)) {
-        const auto all = modes();
-        return int(std::count_if(all.begin(), all.end(), [uses](const auto &m) { return uses(m.first); }) + across - 1) / across;
-    };
-    constexpr int noteRows = 2;
-    const int rows = std::max(tileRows(usesAudio), tileRows(usesScreen) + noteRows);
+    QList<QPair<QListWidget *, bool>> lists;
+    constexpr int across = 5;
     for (const bool sound : {true, false}) {
-        const int own = sound ? tileRows(usesAudio) : tileRows(usesScreen), tall = studio ? (rows - (sound ? 0 : noteRows)) / own : 1;
         auto *box = new QGroupBox(sound ? tr("Sound effects") : tr("Screen effects"), page);
         box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
         (sound ? soundBox : screenBox) = box;
-        auto *grid = new QGridLayout(box);
-        grid->setHorizontalSpacing(theme::GAP_S);
-        grid->setVerticalSpacing(theme::GAP_XS);
         if (studio) {
             glyphs::title(box, sound ? "audio" : "display");
             box->setProperty("tint", "purple");
+            auto *column = new QVBoxLayout(box);
+            column->setSpacing(theme::GAP_S);
+            auto *list = LightingPages::effectList();
+            lists.append({list, sound});
+            list->setAccessibleName(box->title());
+            // Arrow keys browse without starting capture. Only the controller selects the running row.
+            list->setSelectionMode(QAbstractItemView::NoSelection);
+            for (const auto &[mode, name] : modes()) {
+                if (sound ? !usesAudio(mode) : !usesScreen(mode)) continue;
+                auto *item = new QListWidgetItem(name, list);
+                item->setData(Qt::UserRole, int(mode));
+                item->setToolTip(description(mode));
+            }
+            const auto activate = [this](QListWidgetItem *item) {
+                const auto mode = Mode(item->data(Qt::UserRole).toInt());
+                if (mode != shownMode()) select(mode);
+            };
+            connect(list, &QListWidget::itemClicked, this, activate);
+            connect(list, &QListWidget::itemActivated, this, activate);
+            column->addWidget(list, 1);
+            auto *why = new QLabel(box);
+            why->setObjectName(QStringLiteral("whyNot"));
+            why->setProperty("role", "muted");
+            why->setAlignment(Qt::AlignCenter);
+            why->setWordWrap(true);
+            column->addWidget(why);
+            continue;
         }
-        if (!studio) theme::setLiveSheet(box, [] {
+        auto *grid = new QGridLayout(box);
+        grid->setHorizontalSpacing(theme::GAP_S);
+        grid->setVerticalSpacing(theme::GAP_XS);
+        theme::setLiveSheet(box, [] {
             return QStringLiteral(
                        "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:3px 6px;color:%3}"
                        "QToolButton#effectTile:hover{background:%4}"
@@ -613,9 +669,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             tile->setToolButtonStyle(Qt::ToolButtonTextOnly);
             tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             tile->setMinimumHeight(30);  // the natural size hint still grows with the font
-            if (studio) tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-            if (studio) tile->setMaximumHeight(96);
-            grid->addWidget(tile, index / across * tall, index % across, tall, 1);
+            grid->addWidget(tile, index / across, index % across);
             ++index;
             tiles.append({tile, mode});
             connect(tile, &QToolButton::clicked, this, [this, mode] {
@@ -624,21 +678,10 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             });
         }
         for (int c = 0; c < across; ++c) grid->setColumnStretch(c, 1);
-        if (studio) {
-            // Why a group is unavailable takes the place of the note.
-            for (int row = 0; row < rows; ++row) grid->setRowStretch(row, 1);
-            auto *why = new QLabel(box);
-            why->setObjectName(QStringLiteral("whyNot"));
-            why->setProperty("role", "muted");
-            why->setAlignment(Qt::AlignCenter);
-            why->setWordWrap(true);
-            grid->addWidget(why, own * tall, 0, std::max(1, rows - own * tall), across);
-        } else {
-            grid->setRowStretch(index / across + 1, 1);  // the fewer screen effects keep level with the sound effects
-            galleries->addWidget(box, 1);
-        }
+        grid->setRowStretch(index / across + 1, 1);
+        galleries->addWidget(box, 1);
     }
-    root->addLayout(galleries);
+    if (galleries) root->addLayout(galleries);
     if (waylandSession() && !studio) {
         auto *captureNote = new QLabel(captureText, page);
         captureNote->setWordWrap(true);
@@ -648,10 +691,10 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
     auto *area = new QGroupBox(tr("Screen effect area"), page);
-    if (!studio) glyphs::title(area, "table");
-    auto *areaRow = new QHBoxLayout(area);
+    glyphs::title(area, "table");
+    auto *areaRow = studio ? new QHBoxLayout : new QHBoxLayout(area);
     areaRow->setSpacing(theme::GAP_S);
-    auto *areaChoice = new QComboBox(area);
+    auto *areaChoice = studio ? new pageparts::Choice(area) : new QComboBox(area);
     areaChoice->setObjectName(QStringLiteral("liveArea"));
     areaChoice->addItem(tr("Whole keyboard"), QStringLiteral("all"));
     areaChoice->addItem(tr("Rear strip only"), QStringLiteral("rear"));
@@ -664,27 +707,23 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         const auto paint = [b, target] {
             const bool round = theme::experimentalEnabled();
-            QPixmap swatch(round ? QSize(22, 16) : QSize(18, 12));
-            swatch.fill(round ? QColor(Qt::transparent) : QColor(*target));
-            if (round) {
-                QPainter p(&swatch);
-                p.setRenderHint(QPainter::Antialiasing);
-                p.setPen(Qt::NoPen);
-                p.setBrush(QColor(*target));
-                p.drawEllipse(1, 1, 14, 14);
-            }
+            QPixmap swatch = round ? LightingPages::colorDisc(QColor(*target)) : QPixmap(18, 12);
             if (round) b->setIconSize(swatch.size());
+            else swatch.fill(QColor(*target));
             b->setIcon(QIcon(swatch));
             b->setToolTip(QColor(*target).name());
         };
         paint();
-        connect(b, &QToolButton::clicked, this, [this, b, target, key, paint, text] {
+        connect(this, &ReactiveLighting::changed, b, [paint, b, target] {
+            if (b->toolTip() != QColor(*target).name()) paint();
+        });
+        connect(b, &QToolButton::clicked, this, [this, b, target, key, text] {
             const QColor c = QColorDialog::getColor(QColor(*target), b, text);
             if (!c.isValid() || !access_.granted()) return;
             *target = c.rgb();
             guiSettings().setValue(QLatin1String(key), c.name());
-            paint();
             screenDirty_ = true;
+            Q_EMIT changed();
         });
         return b;
     };
@@ -696,7 +735,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     areaNote->setParent(area);
     areaNote->setProperty("role", "muted");
     areaNote->setWordWrap(true);
-    areaRow->addWidget(areaChoice);
+    if (!studio) areaRow->addWidget(areaChoice);
     areaRow->addWidget(letters);
     areaRow->addWidget(wasd);
     if (!studio) {
@@ -721,7 +760,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     keyboardLayout->addWidget(preview, 1);
     if (studio) {
         using namespace pageparts;
-        // The rows above and below the keys stand as on the other two pages, so the keyboard keeps its place.
+        // Keep the same zoom row and pinned action bar as the profile editor.
         keyboard->setAccessibleName(tr("Keyboard colors"));
         keyboard->setProperty("bare", true);
         auto *zoomOut = new QPushButton(QStringLiteral("−")), *zoomIn = new QPushButton(QStringLiteral("+")), *fit = new QPushButton(tr("Fit"));
@@ -733,16 +772,24 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         connect(fit, &QPushButton::clicked, preview, &LampCanvas::fit);
         areaNote->setAlignment(Qt::AlignCenter);
         keyboardLayout->insertWidget(0, (new ActionBar(nullptr, areaNote, strip({zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
-        auto *caption = new QLabel(area->title());
-        caption->setProperty("role", "muted");
-        areaRow->setContentsMargins(0, 0, 0, 0);
-        area->setTitle(QString());
-        area->setAccessibleName(caption->text());
-        keyboardLayout->addWidget((new ActionBar(nullptr, strip({caption, areaChoice, letters, wasd}), nullptr))->bare(HEAD_ROW));
-        area->deleteLater();
-        root->addWidget(new Flanks(soundBox, keyboard, screenBox, KEYBOARD_SIDE, KEYBOARD_MIDDLE), 1);
-        root->addWidget(new ActionBar(status, off, rotate));
-        head->deleteLater();
+        auto *options = new QVBoxLayout(head);
+        options->addLayout(light);
+        options->addWidget(rotate);
+        auto *screen = new QVBoxLayout(area);
+        screen->addWidget(areaChoice);
+        screen->addLayout(areaRow);
+        screen->addWidget(screenRotate);
+        new EqualHeight(head, area);
+        even(scroll);
+        root->addWidget(new Flanks(LightingPages::side(soundBox, head), keyboard, LightingPages::side(screenBox, area),
+                                   KEYBOARD_SIDE, KEYBOARD_MIDDLE), 1);
+        auto *host = new QWidget(parent);
+        auto *layout = new QVBoxLayout(host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(theme::GAP_S);
+        layout->addWidget(scroll, 1);
+        layout->addWidget(new ActionBar(status, off, nullptr));
+        result = host;
     } else {
         root->addWidget(keyboard, 1);
         root->addStretch(0);
@@ -755,7 +802,8 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     connect(this, &ReactiveLighting::frameShown, preview, paint);
     onscreen::whenShown(preview, paint);
 
-    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote, studio, captureText] {
+    const auto refresh = [this, rotate, screenRotate, brightness, level, canDim, off, lists, tiles, soundBox, screenBox,
+                          areaChoice, letters, wasd, areaNote, studio, captureText] {
         const QSignalBlocker blockRotation(rotate);
         areaChoice->setCurrentIndex(rearOnly_ ? 1 : 0);
         areaChoice->setEnabled(access_.granted());
@@ -767,7 +815,11 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                               ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
                               : tr("Applies to screen effects."));
         if (studio) areaNote->setVisible(!areaNote->text().isEmpty());
-        rotate->setChecked(rotates(shownMode()));
+        const QSignalBlocker blockBrightness(brightness);
+        brightness->setEnabled(canDim());
+        brightness->setValue(mode_ == Mode::Off || streamBrightness_ < 0 ? lighting::MAX_BRIGHTNESS : streamBrightness_);
+        level->setText(QString::number(brightness->value()));
+        rotate->setChecked(studio ? rotateColors_ : rotates(shownMode()));
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off || probeFor_ != Mode::Off));
         for (const auto &[tile, mode] : tiles) {
@@ -780,6 +832,20 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         }
         // Why a whole group is unavailable, where it shows.
         if (studio) {
+            const QSignalBlocker blockScreen(screenRotate);
+            screenRotate->setChecked(rotateScreen_);
+            screenRotate->setEnabled(rotate->isEnabled());
+            for (const auto &[list, sound] : lists) {
+                list->setEnabled(access_.granted() && !stopping() && (sound ? !audioTool().isEmpty() : screenAvailable()));
+                auto *selection = list->selectionModel();
+                const auto matches = list->model()->match(list->model()->index(0, 0), Qt::UserRole, int(shownMode()), 1, Qt::MatchExactly);
+                if (matches.isEmpty()) selection->clearSelection();
+                else if (!selection->isSelected(matches.first())) {
+                    selection->select(matches.first(), QItemSelectionModel::ClearAndSelect);
+                    list->scrollTo(matches.first());
+                }
+                list->setToolTip(access_.granted() ? QString() : tr("Unlock keyboard lighting to choose an effect."));
+            }
             const auto say = [](QGroupBox *box, const QString &text) {
                 auto *why = box->findChild<QLabel *>(QStringLiteral("whyNot"));
                 why->setText(text);
@@ -795,7 +861,8 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     };
     connect(this, &ReactiveLighting::changed, page, refresh);
     refresh();
-    return scroll;
+    result->setObjectName(QStringLiteral("liveEffectsPage"));
+    return result;
 }
 
 QWidget *ReactiveLighting::resourcePage(QWidget *parent) {

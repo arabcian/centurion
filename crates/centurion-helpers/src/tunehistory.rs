@@ -2,7 +2,11 @@
 //!
 //! One JSON object per line, oldest first:
 //!   {"t": unix seconds, "boot": boot id, "op", "source", "preset"?, "ok", "changes": [[key, old, new], ..],
-//!    "refused": [key, ..], "trial"?: id, "reason"?}
+//!    "refused": [key, ..], "failed"?: [{"key", "tried", "now", "code", "limit"?, "by"?}, ..], "trial"?: id, "batch"?: id,
+//!    "reason"?, "n"?}
+//! `trial`: these changes wait for an answer. `batch`: they stay, but were asked for together with that trial.
+//! `n`: how often in a row the same settings failed for the same reason without anything else happening.
+//! `op` "crash": the computer went down while the settings in `failed` were being tried.
 //! `source`: user | autotune | scene | game | boot | guard | trial | undo | defaults.
 //!
 //! Written under the tune lock by the operation itself, so the order of the lines is the order of the writes. A line
@@ -39,19 +43,38 @@ pub fn changes<'a>(rows: impl IntoIterator<Item = &'a Value>) -> (Vec<Value>, Ve
     (all.into_iter().filter(|(_, old, new)| old != new).map(|(k, old, new)| json!([k, old, new])).collect(), refused)
 }
 
+/// What was tried and did not come to stand, with the reason.
+pub fn failures(rows: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for r in rows.iter().filter(|r| r["code"].is_string() && (r["ok"] == false || r["code"] == "trial_expired")) {
+        let mut row = json!({"key": r["key"], "tried": r["tried"], "now": r["now"], "code": r["code"]});
+        for k in ["limit", "by"] { if let Some(v) = r.get(k) { row[k] = v.clone(); } }
+        out.retain(|x| x["key"] != row["key"]);
+        out.push(row);
+    }
+    out
+}
+
 pub fn append(record: &Value) -> Result<(), String> {
     crate::secure_dir(crate::defaults::DIR)?;
     append_to(FILE, record)
 }
 
 fn append_to(path: &str, record: &Value) -> Result<(), String> {
-    let line = record.to_string();
-    if line.len() > MAX_LINE { return Err("history record too large".into()); }
+    if record.to_string().len() > MAX_LINE { return Err("history record too large".into()); }
     let old = match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         // A file this helper did not write, or one that grew past any size it writes, starts over.
         _ => crate::read_root_file(path, 4 * MAX_BYTES as u64).unwrap_or_default(),
     };
+    // A scene that is refused the same setting at every switch gets one line with a count.
+    if let Some((earlier, last)) = old.strip_suffix('\n').map(|o| o.rsplit_once('\n').map_or(("", o), |(e, l)| (e, l))) {
+        if let Some(again) = repeated(last, record) {
+            let head = if earlier.is_empty() { String::new() } else { format!("{earlier}\n") };
+            return crate::write_root_file(path, format!("{head}{again}\n").as_bytes());
+        }
+    }
+    let line = record.to_string();
     let records = old.lines().filter(|l| !l.trim().is_empty()).count();
     if old.is_empty() || !old.ends_with('\n') || records + 1 > MAX_RECORDS || old.len() + line.len() + 1 > MAX_BYTES {
         return crate::write_root_file(path, trimmed(&old, &line).as_bytes());
@@ -61,6 +84,17 @@ fn append_to(path: &str, record: &Value) -> Result<(), String> {
     let m = f.metadata().map_err(|e| format!("{path}: {e}"))?;
     if !m.is_file() || m.uid() != unsafe { libc::geteuid() } { return Err(format!("{path}: not a regular file of root")); }
     f.write_all(format!("{line}\n").as_bytes()).map_err(|e| format!("{path}: {e}"))
+}
+
+/// `record` counted onto the last line, when both are the same failure and nothing was changed.
+fn repeated(last: &str, record: &Value) -> Option<Value> {
+    let nothing_changed = |v: &Value| v["changes"].as_array().is_some_and(Vec::is_empty) && v["failed"].is_array();
+    if !nothing_changed(record) { return None; }
+    let last: Value = serde_json::from_str(last).ok().filter(nothing_changed)?;
+    if ["boot", "op", "source", "preset", "refused", "failed"].iter().any(|k| last[*k] != record[*k]) { return None; }
+    let mut again = record.clone();
+    again["n"] = json!(last["n"].as_u64().unwrap_or(1) + 1);
+    Some(again)
 }
 
 /// `old` with `line` added; when that is too much, the newer half of `old` stays. Damaged lines are left out.

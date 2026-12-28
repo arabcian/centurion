@@ -61,8 +61,12 @@ public:
     bool reveal(const QString &key);          ///< shows a setting of this page and gives its editor the focus
     void openSettings(int page);              ///< development aid: the group or page with that number
     void openVerification();                  ///< the calibration page with the verification results
-    /// The other way out of a refusal, for the report of `reply`: a name and what it does. No name: there is none.
-    std::pair<QString, std::function<void()>> wayOn(const QJsonObject &request, const QJsonObject &reply);
+    tunerefusal::Words wording() const;
+    void keepResults(const QJsonObject &request, const QJsonObject &reply);  ///< what did not stand after an operation, for the panel at the right
+    void pointToResults(const QString &op, bool ok);  ///< adds the way to them to what the bar says
+    void showChecked(const QJsonObject &reply);  ///< what the helper says of the waiting values before they are written
+    /// Asks for the risky ones of these values in the panel at the right, as if they waited in the editors.
+    void askToTry(const QList<tuneplan::Target> &targets, const QString &preset);
     void setDrift(const QStringList &keys, const QString &culprits);
     bool applyNamed(const QString &name, bool confirmRisk);    ///< writes a preset asked for elsewhere, such as in the tray
     void openPreset(const QString &name);
@@ -127,7 +131,22 @@ private:
     Shown resolve(const tuneplan::Plan &plan, const tuneplan::Plan &deciding) const;  ///< `deciding`: the plan whose settings cover others
     void act();                          ///< the primary key
     void actSide(int which);
-    void applyAnyway(const QString &name);  ///< writes what this computer takes of a preset, and keeps it
+    /// What the right panel shows instead of the subject of the view.
+    enum class Panel { View, Results, Risk };
+    struct Risk { Shown shown; QSet<QString> ticked; std::function<void()> go; bool ownPlan = false; } risk_;
+    void setPanel(Panel panel);
+    void showResults(const QString &title, const QString &note, const QList<QJsonObject> &rows);
+    void fillResults();
+    void failures(QVBoxLayout *to, const QList<QJsonObject> &rows);
+    void askRisk(const Shown &shown, bool ownPlan, std::function<void()> go);  ///< `go`: once every critical one is ticked
+    void fillRisk();
+    QString riskText(const Row &r) const;
+    int level(const QString &key) const;
+    void openSetting(const QString &key);
+    void take(const tunerefusal::Way &way);
+    void checkNow();
+    int presetMissing() const;           ///< settings the running preset has and this computer did not take
+    QWidget *panelHost() const;          ///< what the panel stands beside: this page or a page of System tools
     void write(const Shown &shown, bool trial, const QString &home = {});
     void written(const QJsonObject &reply, const Shown &shown, bool tried);
     void whenUnlocked(std::function<void()> then);
@@ -136,6 +155,7 @@ private:
     /// `origin`: what the proposal the values come from says of itself.
     void stagePlan(const tuneplan::Plan &plan, const QString &from, const QJsonObject &origin = {});
     void discard(const QString &home = {});
+    QJsonObject leftOut(const QString &key, const QJsonValue &value) const;
     void save(const Shown &shown);
     void saveDraft();
     QHash<QString, QString> draftValues() const;
@@ -191,6 +211,7 @@ private:
     bool isTaken(const tuneplan::Change &c) const;
     QJsonObject reportValues() const;    ///< of the chosen balance
     QString reason(const QString &key) const;
+    QStringList proposalWords(const QString &key) const;
     void fillMeasurements();
     void aboutMeasurements();
     void showCalibration();              ///< what the panel says beside the calibration report
@@ -260,6 +281,19 @@ private:
     QSet<QString> listed_;
     QHash<QString, knobs::Row *> rows_;
     QHash<QString, QString> refused_;    ///< key -> why the last write did not take it
+    // The panel at the right, when it does not show the subject of the view
+    Panel panel_ = Panel::View;
+    QWidget *resultSide_ = nullptr, *riskSide_ = nullptr;
+    QVBoxLayout *resultAbout_ = nullptr, *riskAbout_ = nullptr;
+    QList<QJsonObject> results_;         ///< of the last operation that left something out
+    QString resultTitle_, resultNote_, resultPreset_;
+    std::pair<QString, std::function<void()>> resultGo_;  ///< another way to end it, with its name
+    // What the helper says of the waiting values
+    QHash<QString, QJsonObject> checked_;
+    QTimer checkTimer_;
+    QPointer<QProcess> checking_;
+    QByteArray checkedFor_;
+    bool askAfter_ = false;              ///< the running write was asked for elsewhere: ask here for what it left out
     QStringList drift_;
     QString culprits_;
     QString editing_;                    ///< the preset whose values were put in the editors
@@ -311,7 +345,7 @@ private:
     struct Report { QJsonObject d; qint64 when = 0; QJsonObject request, options; QHash<QString, bool> taken; int balance = -1; };
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
-    QString reportIssues_;
+    int reportIssues_ = 0;               ///< values of the proposal this computer cannot take
     calibrationplan::Plan need_;         ///< invalid: not known (yet)
     qint64 needStamp_ = -1;
     QString goal_, reportSignature_, reportSideSignature_;
@@ -321,7 +355,7 @@ private:
     QLabel *weightsNote_ = nullptr, *optionsNote_ = nullptr;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
-    bool openPlaced_ = false, openLeft_ = false, openClose_ = false, openByHand_ = false, openWeighed_ = false;
+    bool openPlaced_ = false, openLeft_ = false, openClose_ = false, openByHand_ = false, openUnneeded_ = false, openWeighed_ = false;
 
     // Presets
     tunerail::Side *presetKeys_ = nullptr;
@@ -348,6 +382,8 @@ private:
     QString trial_;
     qint64 trialDeadline_ = 0;
     int trialCount_ = 0;
+    QList<tuneplan::Change> trialChanges_;  ///< what goes back when it ends without an answer
+    int trialStays_ = 0;                 ///< written with it and not part of it
     bool deciding_ = false;
     std::optional<tuneplan::Plan> takenBack_;  ///< waits for the readback: until then the rows hold the tried values
     std::optional<tuneplan::Plan> trialPlan_;  ///< what goes back into the editors when it is taken back

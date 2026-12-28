@@ -31,21 +31,21 @@ namespace {
 constexpr int CARD_WIDTH = 400;     // least width of a card before the page drops a column
 constexpr int LABEL_WIDTH = 118;    // the names of all cards share one column
 
-struct Look { const char *glyph, *tint; QStringList targets; };
+struct Look { const char *glyph; QStringList targets; };
 
 /// A card's picture and the pages that have more, best first. A target this system lacks is skipped.
 Look lookOf(const QString &key) {
     static const QHash<QString, Look> LOOKS{
-        {QStringLiteral("computer"), {"shield", "accent", {QStringLiteral("tool:DMI")}}},
-        {QStringLiteral("system"), {"terminal", "purple", {QStringLiteral("tool:Kernel")}}},
-        {QStringLiteral("cpu"), {"cores", "cpu", {QStringLiteral("tool:CPU")}}},
-        {QStringLiteral("memory"), {"memory", "purple", {QStringLiteral("tool:Memory")}}},
-        {QStringLiteral("graphics"), {"card", "gpu", {QStringLiteral("page:dgpu"), QStringLiteral("tool:Graphics")}}},
-        {QStringLiteral("displays"), {"display", "gpu", {QStringLiteral("tool:EDID / VRR")}}},
-        {QStringLiteral("drives"), {"disk", "cpu", {QStringLiteral("page:smart"), QStringLiteral("tool:Storage")}}},
-        {QStringLiteral("network"), {"wifi", "accent", {QStringLiteral("tool:Wi-Fi / Bluetooth Firmware Doctor")}}},
-        {QStringLiteral("battery"), {"battery", "gpu", {QStringLiteral("page:battery")}}}};
-    return LOOKS.value(key, {"table", "", {}});
+        {QStringLiteral("computer"), {"shield", {QStringLiteral("tool:DMI")}}},
+        {QStringLiteral("system"), {"terminal", {QStringLiteral("tool:Kernel")}}},
+        {QStringLiteral("cpu"), {"cores", {QStringLiteral("tool:CPU")}}},
+        {QStringLiteral("memory"), {"memory", {QStringLiteral("tool:Memory")}}},
+        {QStringLiteral("graphics"), {"card", {QStringLiteral("page:dgpu"), QStringLiteral("tool:Graphics")}}},
+        {QStringLiteral("displays"), {"display", {QStringLiteral("tool:EDID / VRR")}}},
+        {QStringLiteral("drives"), {"disk", {QStringLiteral("page:smart"), QStringLiteral("tool:Storage")}}},
+        {QStringLiteral("network"), {"wifi", {QStringLiteral("tool:Wi-Fi / Bluetooth Firmware Doctor")}}},
+        {QStringLiteral("battery"), {"battery", {QStringLiteral("page:battery")}}}};
+    return LOOKS.value(key, {"table", {}});
 }
 
 }  // namespace
@@ -77,9 +77,11 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     root->addWidget(tiles);
 
     board_ = new QWidget;
+    board_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     grid_ = new QGridLayout(board_);
     grid_->setContentsMargins(0, 0, 0, 0);
     grid_->setSpacing(theme::GAP_S);
+    board_->installEventFilter(this);
     empty_ = new QLabel(tr("Reading…"));
     empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true);
@@ -170,7 +172,6 @@ QFrame *SystemInfoPage::makeCard(const systeminfo::Section &section, Card *card)
     const Look look = lookOf(section.key);
     auto *frame = new QFrame;
     frame->setObjectName(QStringLiteral("healthCard"));
-    frame->setProperty("tint", QString::fromLatin1(look.tint));
     frame->setProperty("section", section.key);
     if (!theme::experimentalEnabled())
         theme::setLiveSheet(frame, [] {
@@ -280,9 +281,10 @@ void SystemInfoPage::applyFilter() {
 
 void SystemInfoPage::arrange() {
     // Full rows where the cards allow it: eight stand 4 + 4 or in pairs, not 3 + 3 + 2.
-    const int room = std::clamp(scroll_->viewport()->width() / CARD_WIDTH, 1, 4);
+    const int gap = grid_->horizontalSpacing();
+    const int room = std::clamp((scroll_->viewport()->width() + gap) / (CARD_WIDTH + gap), 1, 4);
     const int cards = int(std::count_if(sections_.cbegin(), sections_.cend(), [this](const auto &s) { return cards_.value(s.key).frame->property("match").toBool(); }));
-    int columns = room;
+    int columns = std::clamp(cards, 1, room);
     while (columns > 2 && cards % columns) --columns;
     if (columns == 2 && cards % 2) columns = std::min(room, 3);
     if (columns == columns_) return;
@@ -294,7 +296,8 @@ void SystemInfoPage::arrange() {
         grid_->removeWidget(frame);
         const bool shown = frame->property("match").toBool();
         if (shown) {
-            grid_->addWidget(frame, at / columns, at % columns);
+            const bool alone = at == cards - 1 && at % columns == 0;
+            grid_->addWidget(frame, at / columns, at % columns, 1, alone ? columns : 1);
             ++at;
         }
         frame->setVisible(shown);
@@ -303,6 +306,25 @@ void SystemInfoPage::arrange() {
 
 bool SystemInfoPage::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize && watched == scroll_->viewport()) arrange();
+    if (watched == board_ && columns_ > 0 &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest || event->type() == QEvent::Show)) {
+        // Measure the contents, independent of the previous row minimum, so wrapped facts can shrink again.
+        const int gap = grid_->horizontalSpacing();
+        const int width = std::max(1, (board_->width() + gap) / columns_ - gap);
+        int tallest = 0;
+        for (int i = 0; i < grid_->count(); ++i) {
+            auto *item = grid_->itemAt(i);
+            const bool alone = i == grid_->count() - 1 && i % columns_ == 0;
+            const int height = item->heightForWidth(alone ? board_->width() : width);
+            tallest = std::max(tallest, height < 0 ? item->sizeHint().height() : height);
+        }
+        // QGridLayout retains unused rows after filtering or changing column count.
+        const int rows = (grid_->count() + columns_ - 1) / columns_;
+        for (int row = 0; row < grid_->rowCount(); ++row) {
+            const int height = row < rows ? tallest : 0;
+            if (grid_->rowMinimumHeight(row) != height) grid_->setRowMinimumHeight(row, height);
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 

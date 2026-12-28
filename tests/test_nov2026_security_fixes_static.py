@@ -90,10 +90,18 @@ class Audit20261119(unittest.TestCase):
 
     def test_cen08_replace_validated_and_rolled_back(self):
         s = source(TPROF)
-        block = s[s.index('fn apply_with('):s.index('fn guard_after(')]
-        self.assertLess(block.index('preflight_replace(values)'), block.index('restore_obsolete(st, &named)'))
-        self.assertIn('snapshot_replace(st, &plan)', block)
-        self.assertIn('Some(before) if !ok => rollback_replace(st, before, &saved, result)', block)
+        # A request that holds as a whole or not at all: nothing is written before every value has passed and the way
+        # back is known, and one that does not hold takes everything back.
+        block = s[s.index('fn apply_whole('):s.index('fn apply_with(')]
+        order = ['vet(ask.values', 'if results.iter().any(failed)', 'snapshot_replace(st, &plan, true)', 'trial::start(',
+                 'restore_obsolete(st, ask.values)', 'write_rows(st, rows, false, Rule::Whole(&saved)', 'if !ok { return back(st, before,']
+        self.assertEqual(sorted(order, key=block.index), order)
+        self.assertIn('rollback_replace(st, before, &saved, out)', block)
+        self.assertIn('if strict { apply_whole(st, ask) } else { apply_each(st, ask) }', s)
+        # Risky settings of any other request: on record and with the timer running before the first of them is written.
+        block = s[s.index('fn try_rows('):s.index('fn mark_whole(')]
+        order = ['snapshot_replace(st, &plan, false)', 'trial::start(', 'write_rows(st, rows, false, Rule::Whole(&saved)', 'rollback_replace(st, before, &saved']
+        self.assertEqual(sorted(order, key=block.index), order)
         self.assertIn('if out.get("rolled_back").is_some() { return out; }', s)
 
     def test_cen09_firmware_batch_must_pass_entire_preflight(self):
