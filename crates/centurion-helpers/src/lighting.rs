@@ -428,7 +428,8 @@ impl Pace {
 
     /// The time of a frame on a beat, when it is news.
     fn news(&mut self) -> Option<Duration> {
-        if self.beat.abs_diff(self.told) < Duration::from_millis(3) { return None; }
+        let apart = if self.beat > self.told { self.beat - self.told } else { self.told - self.beat };
+        if apart < Duration::from_millis(3) { return None; }
         self.told = self.beat;
         Some(self.beat)
     }

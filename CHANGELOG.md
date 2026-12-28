@@ -18,6 +18,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### Keyboard lighting
+- **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
+  frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
+- **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
+- Live effects shows the tempo that the light follows, and whether the next beats are known.
+- Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
+
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
