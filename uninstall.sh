@@ -63,7 +63,7 @@ echo "Removed. Left in place (delete by hand if you do not want them):"
 left() { [[ -e $1 ]] && printf '  %-34s %s\n' "$1" "$2"; return 0; }
 left /etc/nvcurve                  "NVIDIA curve profiles and the default-profile setting"
 left /etc/centurion     "boot presets, approved Optimizations presets, network guard rules"
-left /var/lib/centurion "BIOS memory-timing backups (AodSetupRpl-*), calibration signature, boot defaults"
+left /var/lib/centurion "BIOS memory-timing backups (AodSetupRpl-*), calibration signature, boot defaults, risky settings you confirmed or that froze this computer"
 left /var/log/centurion "writes.log, network guard and connection logs"
 # NVIDIA module options stay: dropping them under a loaded driver (VRAM preservation for suspend)
 # would only change the behaviour at the next module load, unnoticed.
