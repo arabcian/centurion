@@ -1095,6 +1095,8 @@ struct HomeTabTest {
         };
         wide();
         CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
+        // The speeds have their full room before the first reading, whatever the font makes of an empty label.
+        for (const auto &fan : home.fans_) CHECK(fan.rpm->height() > 0 && fan.rpm->minimumSize() == fan.rpm->maximumSize());
         // The fan guard keeps the EC stream (GPU temperature) while a fixed speed below the maximum is set.
         home.lowManualFans_ = {QStringLiteral("fan1_target")};
         CHECK(home.keepEcStream());
