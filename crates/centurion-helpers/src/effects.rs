@@ -111,7 +111,7 @@ pub const EFFECTS: &[Effect] = &[
       None, false),
     e("net.high_order_alloc_disable", Some("0"), &[mv(On, "1", [0, -1, 0, 1, 0, 0])],
       Some(("0", "Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.")), true),
-    e("net.mem_pcpu_rsv", Some("256"), &[mv(Up, "1024", [0, 1, 0, -1, 0, 0]), mv(Down, "64", [0, -1, 0, 1, 0, 0])],
+    e("net.mem_pcpu_rsv", Some("256"), &[mv(Up, "1024", [0, 1, 0, -1, 0, 0])],
       None, true),
     e("net.netdev_tstamp_prequeue", Some("1"), &[mv(Off, "0", [-1, 1, 0, 0, 0, 0])],
       Some(("0", "Time is taken after spreading: a busy receiving CPU gets relief, time stamps get later.")), false),

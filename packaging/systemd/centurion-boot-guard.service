@@ -5,9 +5,10 @@
 
 [Unit]
 Description=Centurion boot guard
-Documentation=file:///usr/share/doc/centurion/README.md
+Documentation=https://github.com/arabcian/centurion#boot-services
 After=local-fs.target systemd-sysctl.service systemd-tmpfiles-setup.service
-Before=tlp.service centurion-tune.service nvcurve-autoload.service centurion-intel-uv.service centurion-intel-uv-daemon.service
+# The display manager too: scenes start with the session, and they must see what `arm` found out about the last boot.
+Before=tlp.service centurion-tune.service nvcurve-autoload.service centurion-intel-uv.service centurion-intel-uv-daemon.service display-manager.service
 
 [Service]
 Type=simple

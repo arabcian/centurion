@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Screen effects
+- **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
+  mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
+  one in a wild game.
+- **No two are alike.** Heat camera no longer looks like Shadow theatre, nor Rain glass like Screen color sync: Heat camera tells warm colours from
+  cold ones and leaves warm trails, the lantern of Shadow theatre swings, and the fog of Rain glass is dim. **Panoramic compass** finds pans in real
+  pictures, where it stood still before. Stained glass, Color river, Paint splash, Flip mosaic, Prism, Screen shockwave, Rising bubbles, Color vortex
+  and Falling blocks now answer to what happens on the screen and where. Names and saved choices stay as they are.
+- **Less work:** the effects take about 40 % of the processor time they took (0.17 instead of 0.43 ms a frame on average, Motion comet 0.14 instead
+  of 3.8 ms) and next to no memory traffic. Screen color sync draws nothing while the screen stands still. On Wayland the desktop is asked for at
+  most 40 pictures a second instead of one for every frame of a 240 Hz screen, and the last picture of a change can no longer be missed. On X11
+  shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
+
 ### Optimize and Autotune
 - **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
   was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
@@ -16,6 +29,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
   computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
 - "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
+- **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
+  `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
+  memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
+  stop at what the device takes.
+- **Rounding by the kernel is no failure any more.** A largest pipe of 100000 becomes 131072 and counts as applied; before, a preset could go back
+  over it. The same holds for disk timeouts, deadlines, fault-around, RCU checks, the Intel uncore clock and three limits held by another setting.
+- **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
+- Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
+  SATA link power also offers `min_power_with_partial`.
+- **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
+  computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
+  every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
+  those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
+  A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
+- **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
+  kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
+  keep the label that names their device.
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
   documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
   An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
@@ -37,6 +68,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scrolls the list elsewhere or selects another setting.
 - **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
   read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+
+### Packages
+- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
+- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
+- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
+- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
 
 ## [2026.12.2] - 2026-12-28
 
