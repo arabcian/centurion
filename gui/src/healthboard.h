@@ -17,6 +17,7 @@
 #include <QWidget>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace healthboard {
 
@@ -149,10 +150,11 @@ public:
     }
     /// Holds the cards alone; the emblem lies over the free column.
     QGridLayout *grid() const { return grid_; }
-    void arrange(const QList<QFrame *> &cards, bool measure) {
+    void arrange(const QList<QFrame *> &cards, bool measure, int room = QWIDGETSIZE_MAX) {
         const int gap = grid_->spacing(), wide = width();
         const bool around = wide >= WideMinimum && cards.size() > 1;
-        const int columns = around ? 5 : cards.size() == 1 ? 1 : wide >= 760 ? 4 : wide >= 440 ? 2 : 1, across = around ? 4 : columns;
+        const int capacity = around ? 5 : wide >= 760 ? 4 : wide >= 440 ? 2 : 1;
+        const int columns = cards.size() == 1 ? 1 : capacity, across = around ? 4 : columns;
         const int n = int(cards.size()), rows = (n + across - 1) / across;
         if (columns != columns_ || cards != cards_) {
             columns_ = columns;
@@ -179,18 +181,25 @@ public:
         grid_->activate();
         const int centreWidth = around && measure ? centreRect().width() : middle;
         const int seal = std::max(emblem_->minimumSizeHint().height(), emblem_->heightForWidth(std::max(1, centreWidth)));
+        QList<int> heights(rows, 0);
         int tallest = 0;
         if (measure && n) {
-            for (QFrame *card : cards) {
+            for (int i = 0; i < n; ++i) {
+                QFrame *card = cards.at(i);
                 const QSize need = card->minimumSizeHint();
-                tallest = std::max({tallest, need.height(), card->heightForWidth(std::max(card->width(), need.width()))});
+                int &row = heights[i / across];
+                row = std::max({row, need.height(), card->heightForWidth(std::max(card->width(), need.width()))});
+                tallest = std::max(tallest, row);
             }
             if (around) tallest = std::max(tallest, (seal - (rows - 1) * gap + rows - 1) / rows);
         }
-        const int stack = rows * tallest + std::max(0, rows - 1) * gap;
+        // Keep matching rows unless equalizing them would force the wide board to scroll.
+        const int gaps = std::max(0, rows - 1) * gap;
+        if (!around || rows * tallest + gaps <= room) heights.fill(tallest);
+        const int stack = std::accumulate(heights.cbegin(), heights.cend(), gaps);
         for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) {
             // Setting an identical minimum invalidates the layout again in some Qt versions.
-            if (const int height = r < rows ? tallest : 0; grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
+            if (const int height = r < rows ? heights.at(r) : 0; grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
             if (grid_->rowStretch(r) != (r < rows)) grid_->setRowStretch(r, r < rows);
         }
         const int top = around || !n ? 0 : seal + gap;

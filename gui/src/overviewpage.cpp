@@ -1016,7 +1016,8 @@ void OverviewPage::placeStudio() {
     }
     // Four words side by side, or the list it is anywhere else.
     if (const int filter = width() >= 1250 ? 440 : 190; areaFilter_->minimumWidth() != filter) areaFilter_->setFixedWidth(filter);
-    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0);
+    const int recentHeight = recent_->isHidden() ? 0 : recent_->minimumSizeHint().height() + theme::GAP_M;
+    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0, scroll_->viewport()->height() - recentHeight);
 }
 
 void OverviewPage::syncSeal() {
