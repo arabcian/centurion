@@ -897,7 +897,10 @@ of the view), then list, rows and side panel; the names of the columns stand at 
 | Request | Meaning |
 |---|---|
 | `{"op":"forecast","goal":..,"values":{..}}` | read-only: where the given values lead, from the calibration; model units, never a percentage |
-| `apply` / `apply_preset` with `"trial_ms":5000..60000` | all or nothing; a detached worker of the helper writes the old values back unless `tune_keep` arrives in time, also when the window is gone |
+| `apply` / `apply_preset` with `"trial_ms":5000..60000` | settings of high and critical risk are on trial: a detached worker of the helper writes their old values back unless `tune_keep` arrives in time, also when the window is gone. The others stay at once |
+| `apply` / `apply_preset` with `"strict":true` | all or nothing: one failure takes everything back, and with `trial_ms` all of it is on trial |
+| `apply` / `apply_preset` with `"confirm":{key:value,..}` | the critical and the suspect values the user agreed to one by one; needs `trial_ms` |
+| `{"op":"preset_check","values":{..}}` | read-only: what would become of these values, one row each as in the reply of an apply |
 | `{"op":"tune_keep","id":..}` / `{"op":"tune_revert","id":..}` | end that trial: the values stay / the old ones return |
 | `apply` with `"release":[key,..]` | these settings go back to their originals under the same lock |
 | `apply` with `"origin":"autotune"` or `"undo"` | the source that the history names |
@@ -907,7 +910,9 @@ draws the whole proposal on the weights with the same `weightgraph` as a single 
 [AUTOTUNE.md](AUTOTUNE.md#settings-no-benchmark-sees).
 
 Every change is appended to `/var/lib/centurion/tune-history.jsonl` (`centurion_helpers::tunehistory`): time, boot id, source, preset, old and
-new values, refused settings. If the file cannot be written the change still happens and the reply carries `history_error`. Values that
+new values, refused settings, and in `failed` what was tried, what stands instead and the code of the reason. `trial` marks changes that wait for an answer,
+`batch` the changes that were asked for together with that trial and stay. A failure that repeats without any change is counted in `n` instead of
+getting a new line; `op` is `crash` when the computer went down during a trial. If the file cannot be written the change still happens and the reply carries `history_error`. Values that
 wait for *Apply* are kept in `~/.config/centurion/optimization-waiting-v1.json`.
 
 **Lutris** (the Game launch sub-tab has copy buttons):
@@ -995,6 +1000,31 @@ A refused row carries `key`, `ok`, `code`, `error` (English, for the log) and wh
 `tune::check` takes what a person typed. For low and medium rows it puts spelling, unit and rounding right; for high and critical rows it only cuts
 blanks at the ends and refuses the rest with the right spelling in `near`. A number outside the range is never cut to the limit.
 `tune::validate` stays strict for stored values.
+
+### How a request is applied
+
+`tune-helper.rs`: `vet` looks at every value on its own, `relate` at pairs and needs, `Gate` at the permission for risky values. What does not
+pass is left out with its reason; the rest is written.
+
+1. Low and medium settings are written, read back and stay. One that does not hold gets its old value back, together with its partners from
+   `PAIRS` and the settings that need it from `DEPENDS`. Such a row says `reverted_with`, the failed key in `by` and all of them in `group`.
+2. High and critical settings, and what belongs to them, are written as a second step and only as a trial. The trial is on disk and its timer runs
+   before the first of these writes, so a helper that dies half-way is taken back as well. The time to answer starts after the check. If one does
+   not hold, all of this step goes back. Any other operation that writes settings takes a running trial back first.
+
+Without a trial (scenes, games, startup) a risky value is written only if it was confirmed on this computer or is the value of this boot; else its row
+says `needs_confirm`. A value that a crash was put down to says `suspect`. Going back to a saved original is always allowed.
+
+The reply has `ok` (nothing failed, or something of the request stands), `partial`, `applied`, `counts` (`applied`, `rounded`, `skipped`, `refused`,
+`reverted`) and `trial` (`id`, `deadline_ms`, `keys`) if there is something to answer. Rows with `skipped` are `ok`: the setting does not concern this
+computer or this moment. `state.preset_partial` lists what is missing of the preset in place.
+
+`strict` keeps the old rule of all or nothing. Measured presets (`require_verified`) and the preset after a calibration use it.
+
+`/var/lib/centurion/tune-risk.json` (`tunesuspect.rs`) records which risky values are being tried, were confirmed, or are suspect. The value being tried
+is synced to disk before it is written. At the next boot `centurion-boot-guard` looks whether the last one ended properly: if not, the tried value
+becomes suspect and values confirmed in that boot are held back for one boot. Without the service the helper compares the boot ids itself. A computer
+without the file starts with the risky values of its stored presets as confirmed; a damaged file confirms nothing.
 
 ### Deep-optimization guide
 

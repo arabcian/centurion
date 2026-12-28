@@ -455,6 +455,13 @@ pub struct Normal {
     pub asked: Option<String>,
 }
 
+impl Normal {
+    /// Another number than the one asked for, not only another spelling of it. `unit`: the row's.
+    pub fn rounded(&self, unit: &str) -> bool {
+        self.asked.as_deref().and_then(|a| number(a, unit)).is_some_and(|n| n.to_string() != self.value)
+    }
+}
+
 fn on_off(s: &str) -> Option<&'static str> {
     match s.to_ascii_lowercase().as_str() {
         "1" | "y" | "yes" | "on" | "true" | "enabled" => Some("1"),

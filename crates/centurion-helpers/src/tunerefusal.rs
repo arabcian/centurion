@@ -39,6 +39,8 @@ pub enum Code {
     RestoreFailed,
     NotHere,
     UnknownKey,
+    /// Held, and went back with the one in `by`: its partner, or another setting of the same trial.
+    RevertedWith,
 }
 
 impl Code {
@@ -46,6 +48,7 @@ impl Code {
         Code::OutOfRange, Code::NotOffered, Code::Malformed, Code::OffStep, Code::Rounded, Code::AllocatedLess, Code::NeedsFirst,
         Code::Conflict, Code::NotKept, Code::HeldBySystem, Code::Busy, Code::Refused, Code::SafetyLimit, Code::NeedsConfirm,
         Code::TrialExpired, Code::Suspect, Code::RestoreFailed, Code::NotHere, Code::UnknownKey,
+        Code::RevertedWith,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -69,6 +72,7 @@ impl Code {
             Code::RestoreFailed => "restore_failed",
             Code::NotHere => "not_here",
             Code::UnknownKey => "unknown_key",
+            Code::RevertedWith => "reverted_with",
         }
     }
 

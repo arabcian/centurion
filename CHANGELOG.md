@@ -31,6 +31,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
   computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
   every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **One refused setting no longer takes the whole preset back.** Each setting stands for itself, only settings that belong together go back together.
+  Harmless ones stay at once; the 20 second trial is for risky settings only. The reply and the history name every setting that did not hold, with the
+  value, the reason and the limit.
+- **A value the computer froze on is remembered.** It is on disk before it is tried. After a crash it is not applied again by itself. Scenes, games
+  and startup write risky values only if they were kept once on this computer; those in presets already stored count as kept.
 - **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
   those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
   A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.

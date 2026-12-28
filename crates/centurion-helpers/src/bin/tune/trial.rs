@@ -1,18 +1,21 @@
-//! `trial_ms` on an apply: the new values stay only if someone says so in time.
+//! `trial_ms` on an apply: risky values stay only if someone says so in time.
 //!
-//! /run/centurion/tune/trial.json: {"id", "deadline_ms" (CLOCK_BOOTTIME: suspended time counts), "before": the state
-//! record, "originals": [[key, file, value], ..], "stamps": {file: identity}}. Written under the tune lock once every new
-//! value has been read back. It ends in one of four ways:
-//!   * `tune_keep`: the file goes, the values stay;
-//!   * `tune_revert`: the values and the state record from before come back;
+//! /run/centurion/tune/trial.json: {"id", "deadline_ms" (CLOCK_BOOTTIME: suspended time counts), "keys": the settings on
+//! trial, "values": [[key, value], ..] the risky ones among them, "before": the state record, "originals": [[key, file,
+//! value], ..], "stamps": {file: identity}}. Written under the tune lock BEFORE the first value, so a helper that dies
+//! half-way is taken back like everything else. It ends in one of three ways:
+//!   * `tune_keep`: the file goes, the values stay and count as confirmed on this computer (tunesuspect);
+//!   * `tune_revert`: the values and what the state record said about them before come back;
 //!   * the deadline: a detached copy of this binary (`--tune-trial-worker`) does the same, with or without a window.
-//!     Every other operation does so too before its own work (`locked_mode`), so a killed worker changes nothing;
-//!   * another operation wrote on top of it, or a game started: that built on the new values, so they stay.
+//!     Every other operation does so too before its own work (`locked_mode`), so a killed worker changes nothing. An
+//!     operation that writes (ENDED_BY) does not even wait for the deadline.
 
 use super::*;
 
 const FILE: &str = "/run/centurion/tune/trial.json";
 pub const WORKER_ARG: &str = "--tune-trial-worker";
+/// Operations that write settings of their own: they take a running trial back first.
+pub const ENDED_BY: &[&str] = &["apply", "apply_preset", "apply_scene_preset", "restore", "restore_keys", "restore_defaults", "boot", "calibrate_now"];
 pub const RANGE_MS: std::ops::RangeInclusive<u64> = 5_000..=60_000;
 
 /// The request's `trial_ms`: None without one.
@@ -24,15 +27,17 @@ pub fn asked(req: &Value) -> Result<Option<i64>, String> {
     }
 }
 
-pub struct Trial { pub id: String, pub deadline_ms: i64, before: State, saved: ReplaceSnapshot }
+pub struct Trial { pub id: String, pub deadline_ms: i64, pub keys: Vec<String>, values: Vec<(String, String)>, before: State, saved: ReplaceSnapshot }
 
 fn decode(text: &str) -> Option<Trial> {
     let v: Value = serde_json::from_str(text).ok()?;
     let originals = v["originals"].as_array().filter(|a| a.len() <= MAX_BASELINE && a.iter().all(valid_state_entry))?.iter()
         .filter_map(|e| Some((e[0].as_str()?.to_owned(), PathBuf::from(e[1].as_str()?), e[2].as_str()?.to_owned()))).collect();
+    let keys = v["keys"].as_array()?.iter().map(|k| k.as_str().filter(|k| tune::find(k).is_some()).map(str::to_owned)).collect::<Option<_>>()?;
+    let values = v["values"].as_array()?.iter().map(|e| Some((e[0].as_str()?.to_owned(), e[1].as_str()?.to_owned()))).collect::<Option<_>>()?;
     let stamps = v["stamps"].as_object()?.iter().map(|(p, s)| (PathBuf::from(p), s.clone())).collect();
     Some(Trial {
-        id: v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 64)?.to_owned(), deadline_ms: v["deadline_ms"].as_i64()?,
+        id: v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 64)?.to_owned(), deadline_ms: v["deadline_ms"].as_i64()?, keys, values,
         before: State::decode(&v["before"].to_string()).ok()?, saved: ReplaceSnapshot { originals, stamps, ..Default::default() },
     })
 }
@@ -41,40 +46,102 @@ pub fn load() -> Option<Trial> { decode(&read_root_file(FILE, 8 << 20)?) }
 pub fn clear() { let _ = fs::remove_file(FILE); }
 
 /// For `describe`: what the countdown needs. An expired trial is on its way out and is still one.
-pub fn describe() -> Value { load().map_or(Value::Null, |t| json!({"id": t.id, "deadline_ms": t.deadline_ms})) }
+pub fn describe() -> Value { load().map_or(Value::Null, |t| json!({"id": t.id, "deadline_ms": t.deadline_ms, "keys": t.keys})) }
 
 impl Trial {
     pub fn left_ms(&self) -> i64 { self.deadline_ms - centurion_helpers::testing_knobs::boot_ms() }
 
-    /// Puts the values and the record from before back. The reply has the rows a history record is made of.
+    /// Puts the values of the trial back, with what the record said about them. What happened to other settings meanwhile
+    /// (the pressure guard may have taken some back) stays. The reply has the rows a history record is made of.
     pub fn revert(self, st: &mut State) -> Value {
+        let expired = self.left_ms() <= 0;
         let keys: std::collections::BTreeSet<&str> = self.saved.originals.iter().map(|(k, _, _)| k.as_str()).collect();
         let read = || -> Vec<(String, Value)> { keys.iter().map(|k| ((*k).to_owned(), json!(tune::find(k).and_then(tune::reading)))).collect() };
         let was = read();
-        let mut out = rollback_replace(st, self.before.clone(), &self.saved, json!({}));
+        let before = merged(st, self.before.clone(), &self.saved);
+        let mut out = rollback_replace(st, before, &self.saved, json!({}));
         let back = out["rolled_back"] == true;
+        if back && !st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) { let _ = tune::irqbalance_resume(); }
         let failed: Vec<&str> = out["rollback_errors"].as_array().into_iter().flatten().filter_map(|e| e["key"].as_str()).collect();
         let rows: Vec<Value> = was.into_iter().zip(read()).filter(|((k, a), (_, b))| a != b || failed.contains(&k.as_str()))
-            .map(|((k, a), (_, b))| json!({"ok": !failed.contains(&k.as_str()), "key": k, "restored": u64::from(a != b), "before": a, "after": b})).collect();
+            .map(|((k, a), (_, b))| {
+                let stuck = failed.contains(&k.as_str());
+                let mut row = json!({"ok": !stuck, "key": k, "restored": u64::from(a != b), "before": a, "after": b});
+                let code = if stuck { Some(Code::RestoreFailed) } else { expired.then_some(Code::TrialExpired) };
+                if let Some(code) = code { row["code"] = json!(code.as_str()); row["tried"] = a; row["now"] = b; }
+                row
+            }).collect();
         out["reverted"] = json!(rows);
         out["ok"] = json!(back);
         out["trial"] = json!(self.id);
         if back { if let Some(o) = out.as_object_mut() { o.remove("error"); } }
-        clear();
+        end(back);
         out
     }
 }
 
-/// After a verified apply, still under its lock: records the way back and starts the timer. On an error nothing is armed.
-pub fn arm(before: &State, saved: &ReplaceSnapshot, ms: i64) -> Result<Value, String> {
+/// The state record after a trial: `before` for the files of the trial and the preset, `now` for everything else.
+fn merged(now: &State, before: State, saved: &ReplaceSnapshot) -> State {
+    let tried: std::collections::HashSet<&PathBuf> = saved.originals.iter().map(|(_, p, _)| p).collect();
+    let mut st = now.clone();
+    let gone = |p: &PathBuf| tried.contains(p) && !before.has(p);
+    st.baseline.retain(|(_, p, _)| !gone(p));
+    st.storage_stamps.retain(|p, _| !gone(p));
+    for (k, p, v) in &before.baseline {
+        if !tried.contains(p) || st.has(p) { continue; }
+        if let Some(stamp) = before.storage_stamps.get(p) { st.storage_stamps.insert(p.clone(), stamp.clone()); }
+        if let Some(o) = before.origins.get(k) { st.origins.insert(k.clone(), o.clone()); }
+        st.baseline.push((k.clone(), p.clone(), v.clone()));
+    }
+    (st.preset, st.partial, st.source) = (before.preset, before.partial, before.source);
+    st
+}
+
+/// Names the risky values on the disk, records the way back and starts the timer, all before the first write. On an error
+/// nothing is armed. Returns the id.
+pub fn start(before: &State, saved: &ReplaceSnapshot, rows: &[Planned], keys: Vec<String>, ms: i64) -> Result<String, String> {
+    let risky: Vec<&Planned> = rows.iter().filter(|r| Gate::risky(r)).collect();
     let id = read_trimmed(Path::new("/proc/sys/kernel/random/uuid")).map_err(|e| format!("trial id: {e}"))?;
-    let deadline = centurion_helpers::testing_knobs::boot_ms() + ms;
     let stamps: Map<String, Value> = saved.stamps.iter().filter_map(|(p, s)| Some((p.to_str()?.to_owned(), s.clone()))).collect();
-    let body = json!({"id": id, "deadline_ms": deadline, "before": before.to_json()?, "stamps": stamps,
+    let body = json!({"id": id, "deadline_ms": centurion_helpers::testing_knobs::boot_ms() + ms, "before": before.to_json()?, "stamps": stamps,
+        "keys": keys, "values": risky.iter().map(|r| json!([r.t.key, r.value])).collect::<Vec<_>>(),
         "originals": saved.originals.iter().map(|(k, p, v)| json!([k, p, v])).collect::<Vec<_>>()});
-    write_root_file(FILE, body.to_string().as_bytes())?;
-    if let Err(e) = spawn(&id) { clear(); return Err(e); }
-    Ok(json!({"id": id, "deadline_ms": deadline}))
+    if !risky.is_empty() {
+        // A damaged record confirms nothing; the new one starts with this trial.
+        let mut record = risk_record().unwrap_or_default();
+        record.trying = Some(tunesuspect::Trying { boot: centurion_helpers::bootguard::boot_id(), t: receipt_time().unwrap_or(0),
+            keys: risky.iter().map(|r| (r.t.key.to_owned(), tune::reading(r.t).unwrap_or_default(), r.value.clone())).collect() });
+        record.save().map_err(|e| format!("a risky value is not tried without a record of it: {e}"))?;
+    }
+    if let Err(e) = write_root_file(FILE, body.to_string().as_bytes()).and_then(|()| spawn(&id)) { end(true); return Err(e); }
+    Ok(id)
+}
+
+/// Everything reads back as it should: the time to answer starts now. Returns what the window needs.
+pub fn extend(id: &str, ms: i64) -> Value {
+    let deadline = centurion_helpers::testing_knobs::boot_ms() + ms;
+    let longer = || {
+        let mut v: Value = serde_json::from_str(&read_root_file(FILE, 8 << 20)?).ok()?;
+        v["deadline_ms"] = json!(deadline);
+        write_root_file(FILE, v.to_string().as_bytes()).ok()
+    };
+    // Otherwise the first deadline stands, and describe has the file's.
+    let _ = longer();
+    match load() {
+        Some(t) => json!({"id": id, "deadline_ms": t.deadline_ms, "keys": t.keys}),
+        None => json!({"id": id, "deadline_ms": deadline}),
+    }
+}
+
+/// The trial is over without a confirmation. `back`: its values are gone; otherwise they stay named, so that a freeze
+/// is still put down to them.
+pub fn end(back: bool) {
+    clear();
+    if !back { return; }
+    if let Some(mut record) = risk_record().filter(|r| r.trying.is_some()) {
+        record.trying = None;
+        let _ = record.save();
+    }
 }
 
 fn spawn(id: &str) -> Result<(), String> {
@@ -113,7 +180,18 @@ pub fn decide(req: &Value, keep: bool) -> Value {
     let Some(id) = req["id"].as_str() else { return json!({"ok": false, "error": "id must name the running trial"}) };
     locked(|st| match load().filter(|t| t.id == id) {
         None => json!({"ok": false, "ended": true, "error": "this trial has already ended"}),
-        Some(_) if keep => { clear(); json!({"ok": true, "kept": true}) }
+        Some(t) if keep => {
+            clear();
+            let mut out = json!({"ok": true, "kept": true});
+            if !t.values.is_empty() {
+                let mut record = risk_record().unwrap_or_default();
+                record.trying = None;
+                record.confirm(&t.values, &centurion_helpers::bootguard::boot_id());
+                // The values stay; without the record they only have to be confirmed again next time.
+                if let Err(e) = record.save() { out["record_error"] = json!(e); }
+            }
+            out
+        }
         Some(t) => t.revert(st),
     })
 }
@@ -135,7 +213,7 @@ mod tests {
     fn the_record_brings_back_state_files_and_identities() {
         let before = State { preset: Some("Desktop".into()), source: Some("manual".into()),
             baseline: vec![("vm.swappiness".into(), "/proc/sys/vm/swappiness".into(), "60".into())], ..Default::default() };
-        let body = json!({"id": "x", "deadline_ms": 5, "before": before.to_json().unwrap(),
+        let body = json!({"id": "x", "deadline_ms": 5, "before": before.to_json().unwrap(), "keys": ["vm.swappiness"], "values": [["vm.swappiness", "20"]],
             "originals": [["vm.swappiness", "/proc/sys/vm/swappiness", "10"]], "stamps": {"/sys/a": {"dev": 1}}});
         let t = decode(&body.to_string()).unwrap();
         assert_eq!((t.id.as_str(), t.deadline_ms, t.before.preset.as_deref()), ("x", 5, Some("Desktop")));
@@ -150,6 +228,20 @@ mod tests {
         let mut bad = body;
         bad["before"] = json!({});
         assert!(decode(&bad.to_string()).is_none());
+    }
+
+    #[test]
+    fn a_trial_takes_only_its_own_files_back() {
+        let row = |k: &str, p: &str, v: &str| (k.to_owned(), PathBuf::from(p), v.to_owned());
+        let before = State { preset: Some("Old".into()), partial: vec!["vm.page_cluster".into()], baseline: vec![
+            row("vm.swappiness", "/a", "60"), row("vm.page_cluster", "/b", "3"), row("vm.stat_interval", "/c", "1")], ..Default::default() };
+        // Meanwhile: the guard took /a back, the trial wrote /c again and /d for the first time.
+        let now = State { preset: Some("New".into()), baseline: vec![row("vm.page_cluster", "/b", "3"), row("vm.stat_interval", "/c", "1"),
+            row("vm.overcommit_memory", "/d", "0")], ..Default::default() };
+        let saved = ReplaceSnapshot { originals: vec![row("vm.stat_interval", "/c", "10"), row("vm.overcommit_memory", "/d", "0")], ..Default::default() };
+        let st = merged(&now, before, &saved);
+        assert_eq!(st.baseline, vec![row("vm.page_cluster", "/b", "3"), row("vm.stat_interval", "/c", "1")]);
+        assert_eq!((st.preset.as_deref(), st.partial.as_slice()), (Some("Old"), &["vm.page_cluster".to_owned()][..]));
     }
 
     #[test]
