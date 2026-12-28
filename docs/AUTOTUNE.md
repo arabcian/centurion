@@ -329,6 +329,18 @@ minutes for the source to come back (then settles 5 s). If it does not, the sess
 with exit status 75; the boot calibration takes that as "wait for AC and run the session again"
 instead of giving up.
 
+**Sleep.** While it measures, the calibration holds a sleep lock (`systemd-inhibit` or `elogind-inhibit`, whichever
+is there), so the desktop's automatic sleep does not split it. On AC the screen may still go off: that costs one
+reference run and saves energy. On battery it stays on, because the whole machine's power is read there. A sleep the
+user asks for is refused or asks for confirmation for that time, as the desktop does with any such lock; the lid keeps
+its own setting. Without either tool a note says so and the calibration goes on. A sleep that happens all the same is
+seen in the clocks (`CLOCK_BOOTTIME` runs on, `CLOCK_MONOTONIC` stands still): the run it interrupted is thrown away
+and the next one is a reference. The lock ends with the process, however that ends.
+
+**Saving.** Every phase writes its runs to the signature after at most six measured ones, also in the first scan and
+between single settings, where it used to wait for the end. A crash, a freeze or a power cut costs no more than those
+six. The models are not refitted for it.
+
 **Values the kernel refuses.** A value whose write fails (or whose files cannot be read back, so
 nothing would really change) is left out of the rest of the session: designs, doubt-driven picks,
 dose refinement and confirmation no longer offer it. It used to be tried again and again, and a run
