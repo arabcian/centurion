@@ -146,8 +146,8 @@ int main(int argc, char **argv) {
     CHECK(autotunereport::decidingObjective(trace, gaming, gaming).isEmpty());
     CHECK(autotunereport::winnerUnder(arr(R"([{"value":1,"u":0}])"), gaming) == -1);  // old traces: no what-if
 
-    // The helper's margin is 0.016: below it keep the reference, at or above it take the gain.
-    const auto close = arr(R"j([{"value":0,"fx":{"latency":0},"modesty":0},{"value":1,"fx":{"latency":0.02},"modesty":0}])j");
+    // The trace names the margin it was decided with: below it keep the reference, at or above it take the gain.
+    const auto close = arr(R"j([{"value":0,"fx":{"latency":0},"modesty":0,"margin":0.016},{"value":1,"fx":{"latency":0.02},"modesty":0}])j");
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.75})")) == 0);  // 0.015
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":0.8})")) == 1);   // 0.016
     CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1})")) == 1);     // 0.020
@@ -159,6 +159,16 @@ int main(int argc, char **argv) {
     ref["margin"] = 0.005;
     changed.replace(0, ref);
     CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":0.75})")) == 1);
+    // A setting the goal touches only on the side has to win by twice the margin, which may be more than can be set.
+    ref["margin"] = 0.22;
+    changed.replace(0, ref);
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":10})")) == 0);  // 0.20
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":12})")) == 1);  // 0.24
+    // Reports from before the margin was recorded were decided with 0.03.
+    ref.remove("margin");
+    changed.replace(0, ref);
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":1})")) == 0);   // 0.020
+    CHECK(autotunereport::winnerUnder(changed, obj(R"({"latency":2})")) == 1);   // 0.040
 
     // ── ABBA coverage ──
     const auto cov = abcoverage::of(obj(R"({"rounds":3,"planned_rounds":4,"skipped":["vm.swappiness"],"ended_early":"thermal",

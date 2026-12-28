@@ -149,7 +149,9 @@ std::optional<QString> powerWinner(const QJsonArray &history, const QString &pci
         // Do not cherry-pick past a more recent failed or incomplete run.
         const auto summary=r.value("load").toObject();
         const auto timing=r.value("submissions").toObject();
-        const auto experiment=r.value("experiment").toObject();
+        auto experiment=r.value("experiment").toObject();
+        // Fitted to the clock at the start of each run, so it differs between repeats. A fixed size is in requested_rounds.
+        experiment.remove("rounds");
         const auto checked=r.value("test_loads").toObject().value(name).toObject();
         double w=summary.value("window_watts").toDouble();
         if (r.value("verdict").toString()!="pass" || !r.value("curve_unchanged").toBool() ||
