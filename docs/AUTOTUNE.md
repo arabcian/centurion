@@ -66,10 +66,10 @@ Every goal stands for a few workloads (`workload.rs`), and a setting enters its 
 
 | goal | about | on the side | no part of it |
 |---|---|---|---|
-| Gaming | games | everyday desktop use, file transfers, network traffic | long computations, idle time |
-| Bare throughput | builds and long computations, file transfers | network traffic | games, desktop use, idle time |
-| Optimal desktop | everyday desktop use, network traffic, battery and idle time | file transfers | games, long computations |
-| Power saving | battery and idle time | everyday desktop use | games, long computations, file transfers, network traffic |
+| **Gaming** | games | everyday desktop use, file transfers, network traffic | long computations, idle time |
+| **Bare throughput** | builds and long computations, file transfers | network traffic | games, desktop use, idle time |
+| **Optimal desktop** | everyday desktop use, network traffic, battery and idle time | file transfers | games, long computations |
+| **Power saving** | battery and idle time | everyday desktop use | games, long computations, file transfers, network traffic |
 
 One table names the workloads of each setting, by families (`cpu.*`, `net.wifi_power_save`); the longest pattern that
 fits counts. A test fails for a setting without an entry. Which setting belongs to which workload is a judgement from
