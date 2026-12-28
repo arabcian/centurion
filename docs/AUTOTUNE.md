@@ -397,7 +397,9 @@ in pairs, typical and 90 % answer times against the same 16.7 ms frame; a 95 % i
 that holds zero counts as "no difference" only when it stays within ±0.1. Nothing is stored when
 the interval is wider than that (too noisy to tell), when the gateway does not answer or
 leaves more than 10 % of the pings of a state unanswered, when the connection drops or changes gateway, or when another program
-changes power save. The setting goes back in every case (`--restore` after a crash).
+changes power save. The setting goes back in every case (`--restore` after a crash). The adapter's own sleep needs a new
+start of the interface or the driver at every change; which one is on record in `/run/centurion/calibrate-wifi.json`
+meanwhile, so that `--restore` can switch Wi-Fi on again when the probe was killed between off and on.
 
 The signature keeps the adapter's driver and model, the answer times and the date, not the
 network's name or addresses. Autotune takes the result in place of its latency estimate while
@@ -1322,7 +1324,7 @@ All options:
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
 | `--parked [--verdicts] [--json]` | settings left out of calibration and why; `--verdicts` also judges the others (no root needed, see *Settings left out of calibration*) |
 | `--park K1,K2,…` / `--unpark K1,K2,…` | leave settings out of the calibrations to come / measure them again |
-| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
+| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode, the Wi-Fi adapter of a killed probe; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
 | `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
@@ -1358,6 +1360,7 @@ autotune keeps its rule for the setting and what the model knows about it.
 "No effect" and "not measured enough" are kept apart. A setting is left out by data only when
 
 - every value the plan offers was measured in at least 3 sessions, in every phase the setting belongs to;
+- the newest runs of those phases used the benchmark set this session uses;
 - every objective that counts has a model (one that no run of the phase could measure is named in `unmeasured`);
 - for every value, goal (and your own weights, if the session was given them) and measured context, the 80 % interval
   of the effect lies inside the joint pass's margin, for the setting alone and on top of the goal's best configuration.

@@ -980,6 +980,10 @@ for `CENTURION_SCREENSHOT`.
 Like every other knob these record the original value on first write and go
 back on *Restore originals*, game-mode release or a scene switch.
 
+An original whose file went away for good (`tune::target_gone`: an unplugged disk, a freed IRQ, an unmounted file system,
+the settings of a scheduler or governor that is no longer chosen) is dropped, and its key named in `"gone"` of the restore
+reply. A file that can return with its old value (an offline CPU, debugfs, firmware limits) keeps its original.
+
 ### Risk levels, limits and refusal codes
 
 `crates/centurion-helpers/src/tunerisk.rs` holds the tables: the risk of every row, its unit, `PAIRS` (rows that have to stay in order) and

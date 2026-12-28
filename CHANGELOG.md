@@ -11,6 +11,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
   earlier versions weakened stay as they are.
 
+### Fixed
+- **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
+  driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
+- With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
+- A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+
 ### Development
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
 

@@ -3,6 +3,8 @@
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
+#include "../src/testingpage.h"
+#include "../src/unlock.h"
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -482,6 +484,29 @@ static void overviewTest() {
             return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
+        if (theme::experimentalEnabled()) {
+            auto *emblem = overview->findChild<QFrame *>("healthEmblem");
+            auto *sensor = overview->findChild<QLabel *>("healthTemperature");
+            CHECK(emblem && sensor);
+            CHECK(qAbs(emblem->x() * 2 + emblem->width() - emblem->parentWidget()->width()) <= 1);
+            const QRect before = emblem->geometry();
+            const QString original = sensor->text();
+            // Find a width where only the longer message wraps with this font.
+            const QString normal = QStringLiteral("Current CPU temperature: 65.4 °C");
+            const QString missing = QStringLiteral("Current CPU temperature: unavailable");
+            const int width = sensor->fontMetrics().horizontalAdvance(normal) + 1;
+            sensor->setText(normal);
+            emblem->layout()->activate();
+            const int height = sensor->heightForWidth(width);
+            const QRect row = sensor->geometry();
+            for (const auto &text : {missing, QStringLiteral("Current CPU temperature: 100.0 °C"), QString()}) {
+                sensor->setText(text);
+                emblem->layout()->activate();
+                CHECK(sensor->heightForWidth(width) == height);
+                CHECK(sensor->geometry() == row && emblem->geometry() == before);
+            }
+            sensor->setText(original);
+        }
         const int firstHeight = areaGrid->rowMinimumHeight(0);
         host.resize(1651, 850);
         QApplication::processEvents();
@@ -3314,6 +3339,20 @@ static void optimizeLazyTest() {
 }
 
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
+/// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
+static void miscPageTest() {
+    TestingPage page;
+    page.show();
+    CHECK(!page.isEnabled());
+    CHECK(!page.grab().isNull());
+    auto &lock = unlock::Manager::instance();
+    for (const bool unlocked : {true, false}) {
+        Q_EMIT lock.changed(unlocked);
+        CHECK(page.isEnabled() == unlocked);
+        CHECK(!page.grab().isNull());
+    }
+}
+
 static void studioWidgetsTest() {
     CHECK(theme::experimentalEnabled());
     using Curve = QVector<int>;
@@ -3440,6 +3479,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
     else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
+    else if (app.arguments().contains("--misc-page")) miscPageTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
