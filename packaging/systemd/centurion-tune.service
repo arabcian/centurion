@@ -11,7 +11,7 @@
 [Unit]
 Requires=centurion-boot-guard.service
 Description=Centurion boot tuning preset
-Documentation=file:///usr/share/doc/centurion/README.md
+Documentation=https://github.com/arabcian/centurion#boot-services
 # Any is enough ("|"): saved wake sources and the Health → Misc boot preset are applied by the same helper call.
 ConditionPathExists=|/etc/centurion/tune-boot.json
 ConditionPathExists=|/etc/centurion/wakeup.json
