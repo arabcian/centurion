@@ -966,7 +966,7 @@ pub const TUNABLES: &[Tunable] = &[
       "x86 TLB flush policy: when a range is not larger than this many pages the kernel invalidates the pages one by one, above it flushes the whole TLB (stock 33). Higher keeps unrelated translations cached on larger ranges but spends more instructions per flush; lower flushes everything sooner. Small effect, visible mostly in heavy munmap or mprotect loads.",
       int(1, 4096), NO, Target::File("/sys/kernel/debug/x86/tlb_single_page_flush_ceiling"))),
     t("vm.laptop_mode", "Memory", "vm.laptop_mode",
-      "Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
+      "Linux 7.0 and later ignore this value. Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
       int(0, 600), NO, Target::File("/proc/sys/vm/laptop_mode")),
     t("vm.numa_stat", "Memory", "NUMA allocation statistics",
       "Track memory allocations by NUMA node. Turning this off clears the counters and affects monitoring. Turning it back on only counts new events.",
@@ -5989,9 +5989,6 @@ pub fn describe_with(light: bool) -> Value {
         if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) {
             if fs.first().and_then(|p| nvme_request_limits(p)).is_none() { row["available"] = json!(false); }
         }
-        if t.key == "vm.laptop_mode" && kernel_version() >= (7, 0) {
-            row["conflict"] = json!("This kernel ignores the value: laptop mode was removed in Linux 7.0.");
-        }
         if matches!(t.target, Target::MinFreq) && row["current"] == "lowest_nonlinear" {
             if let Some((_, n)) = floor.flatten().filter(|(_, n)| *n > 0) {
                 row["conflict"] = json!(format!("Lowest nonlinear is limited by scaling_max_freq on {n} policies. Raise the CCD ceiling only if you want a higher floor."));
@@ -7247,7 +7244,7 @@ mod tests {
         dir.put("host3/scsi_host/host3/can_queue", "31");
         let sata = dir.put("host3/target3:0:0/3:0:0:0/queue_depth", "31");
         let depth = find("disk.sata_queue_depth").unwrap();
-        assert_eq!(row_ceiling(depth, &[sata.clone()]), Some(31));
+        assert_eq!(row_ceiling(depth, std::slice::from_ref(&sata)), Some(31));
         assert!(plan_with(depth, "32", vec![sata.clone()]).is_err() && plan_with(depth, "31", vec![sata]).is_ok());
 
         let cpus = i64::try_from(possible_cpus().len()).unwrap();
@@ -7267,7 +7264,7 @@ mod tests {
         };
         let (a, b) = (policy(0, "performance powersave"), policy(1, "ondemand powersave"));
         assert_eq!(common_list(&[a.clone(), b.clone()], "scaling_available_governors"), ["powersave"]);
-        assert_eq!(common_list(&[a.clone()], "scaling_available_governors"), ["performance", "powersave"]);
+        assert_eq!(common_list(std::slice::from_ref(&a), "scaling_available_governors"), ["performance", "powersave"]);
         std::fs::remove_file(b.with_file_name("scaling_available_governors")).unwrap();
         assert!(common_list(&[a, b], "scaling_available_governors").is_empty());
     }
