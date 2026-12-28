@@ -959,6 +959,33 @@ struct HomeTabTest {
         dial.setValue(69.99);                           // the same ticks, one step cooler
         CHECK(dial.grab().toImage() != hot);
 
+        // A card repainted in part, as for a new point of its trace, looks as if it had been painted whole. Qt itself
+        // rounds a few pixels of the rim differently each time; light from another row would change thousands.
+        for (const double scale : {1.0, 1.25, 1.5}) {
+            livetiles::SensorCard card(QStringLiteral("Processor"), "cpu", livetiles::Sparkline::Series::Cpu, new QLabel(QStringLiteral("61 °C")));
+            card.dial()->setValue(61.);
+            card.resize(420, 400);
+            card.ensurePolished();
+            QImage whole(card.size() * scale, QImage::Format_ARGB32_Premultiplied);
+            whole.setDevicePixelRatio(scale);
+            whole.fill(QColor(theme::BG1));
+            QImage unlit = whole;
+            card.render(&whole, {}, QRegion(), QWidget::DrawChildren);
+            CHECK(!theme::richGraphics() || dials::light() || whole != unlit);
+            for (const QRect &part : {QRect(0, 300, 420, 100), QRect(0, 0, 420, 40), QRect(40, 120, 80, 60)}) {
+                QImage pieced = whole;
+                {
+                    QPainter p(&pieced);
+                    p.fillRect(part, QColor(theme::BG1));
+                }
+                card.render(&pieced, part.topLeft(), part, QWidget::DrawChildren);
+                int other = 0;
+                for (int y = 0; y < whole.height(); ++y)
+                    for (int x = 0; x < whole.width(); ++x) other += pieced.pixel(x, y) != whole.pixel(x, y);
+                CHECK(other < 50);
+            }
+        }
+
         // Ryzen red: the plain reading, the zone past the limit and the alarm are three different colours in every
         // palette, the red is readable there, and a palette change reaches the dial.
         const auto apart = [](const QColor &a, const QColor &b) {
