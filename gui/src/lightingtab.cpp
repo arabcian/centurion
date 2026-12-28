@@ -89,17 +89,6 @@ static QPushButton *mini(const QString &t, const QString &tip = {}) {
 static QColor readable(const QColor &bg) {
     return bg.lightnessF() > 0.55 ? QColor(QString::fromLatin1(theme::BG0)) : QColor(QString::fromLatin1(theme::FG));
 }
-static QPixmap colorDisc(const QColor &c) {
-    QPixmap pm(22, 22);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(c);
-    p.drawEllipse(QRectF(1, 1, 20, 20));
-    return pm;
-}
-
 static QIcon swatch(const Effect &e, int size = 14) {
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
@@ -759,15 +748,13 @@ void LightingTab::buildUi() {
     editParts_.append(fxBox);
     auto *fl = new QVBoxLayout(fxBox);
     fl->setSpacing(studio ? theme::GAP_S : 4);
-    list_ = new QListWidget;
-    list_->setMinimumHeight(90);
+    list_ = studio ? LightingPages::effectList() : new QListWidget;
+    if (!studio) list_->setMinimumHeight(90);
     fl->addWidget(list_, 1);
     auto *addBtn = mini(tr("Add"), tr("New effect on the selected keys (they leave their current effect)"));
     auto *delBtn = mini(tr("Remove"));
     auto *upBtn = mini("▲"), *downBtn = mini("▼");
     if (studio) {
-        list_->setObjectName(QStringLiteral("effectList"));
-        list_->setIconSize({30, 30});
         upBtn->setText(tr("Move up"));
         downBtn->setText(tr("Move down"));
         auto *pairs = new QGridLayout;
@@ -935,17 +922,8 @@ void LightingTab::buildUi() {
         toggles->addWidget(animatePreview_);
         device->addLayout(toggles);
 
-        const auto side = [](QWidget *top, QWidget *foot) {
-            auto *host = new QWidget;
-            auto *v = new QVBoxLayout(host);
-            v->setContentsMargins(0, 0, 0, 0);
-            v->setSpacing(theme::GAP_M);
-            v->addWidget(top, 1);
-            v->addWidget(foot);
-            return host;
-        };
         new EqualHeight(memory, dev);  // equal feet
-        auto *deck = new Flanks(side(fxBox, memory), kbBox, side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
+        auto *deck = new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
         deck->setObjectName(QStringLiteral("lightingWorkspace"));
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);
@@ -1012,7 +990,7 @@ void LightingTab::buildUi() {
         QPixmap pm(18, 12);
         pm.fill(paint_);
         if (studio) {
-            pm = colorDisc(paint_);
+            pm = LightingPages::colorDisc(paint_);
             paintColor_->setIconSize({22, 22});
             paintColor_->setToolTip(tr("Paint colour") + QStringLiteral(" · ") + paint_.name());
         }
@@ -1650,7 +1628,7 @@ void LightingTab::rebuildColorChips() {
     };
     for (int c = 0; c < e.colors.size(); ++c) {
         auto *b = new QToolButton;
-        if (studio) round(b, colorDisc(e.colors[c]));
+        if (studio) round(b, LightingPages::colorDisc(e.colors[c]));
         else {
             b->setFixedSize(26, 22);
             QPixmap pm(18, 12);

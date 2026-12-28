@@ -90,10 +90,15 @@ static bool waitFor(const auto &predicate, qint64 limit = 5000) {
     return predicate();
 }
 
-// The Live effects page, driven like a list of effects: the checked tile names the running one ("Off" when
-// none is). choose() sends the click even to a disabled tile, so the controller's own refusal is tested.
+// Exercise both the studio lists and the classic tiles, including refused requests.
 struct Effects {
     QWidget *page;
+    QList<QListWidget *> lists() const { return page->findChildren<QListWidget *>(QStringLiteral("effectList")); }
+    int count() const {
+        int total = tiles().size();
+        for (auto *list : lists()) total += list->count();
+        return total;
+    }
     QList<QToolButton *> tiles() const { return page->findChildren<QToolButton *>(QStringLiteral("effectTile")); }
     QToolButton *tile(const QString &name) const {
         for (auto *t : tiles())
@@ -105,16 +110,32 @@ struct Effects {
             Q_EMIT page->findChild<QPushButton *>(QStringLiteral("liveOff"))->clicked();
             return;
         }
+        for (auto *list : lists()) {
+            const auto matches = list->findItems(name, Qt::MatchExactly);
+            if (!matches.isEmpty()) {
+                Q_EMIT list->itemClicked(matches.first());
+                return;
+            }
+        }
         auto *t = tile(name);
         check(t, "the effect has a tile");
         Q_EMIT t->clicked();
     }
     QString current() const {
+        for (auto *list : lists())
+            for (int i = 0; i < list->count(); ++i)
+                if (list->selectionModel()->isSelected(list->model()->index(i, 0))) return list->item(i)->text();
         for (auto *t : tiles())
             if (t->isChecked()) return t->accessibleName();
         return QStringLiteral("Off");
     }
-    bool enabled() const { return tile(QStringLiteral("Audio reactive"))->isEnabled(); }
+    bool enabled() const {
+        if (auto *t = tile(QStringLiteral("Audio reactive"))) return t->isEnabled();
+        for (auto *list : lists())
+            for (auto *item : list->findItems(QStringLiteral("Audio reactive"), Qt::MatchExactly))
+                return list->isEnabled() && item->flags().testFlag(Qt::ItemIsEnabled);
+        return false;
+    }
 };
 
 // Fitting a profile into 960 bytes: pure list edits, no helper involved.
@@ -645,7 +666,7 @@ if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
 print(json.dumps(status), flush=True)
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
-    assert len(line) == 7 and line.endswith("\n") and int(line, 16) > 0
+    assert len(line) == 7 and line.endswith("\n") and (int(line, 16) > 0 or (directory / "allow-black").exists())
     (directory / "frame").write_text(line)
 (directory / "eof").touch()
 print('{"ok":true,"frames":1}', flush=True)
@@ -783,8 +804,8 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 55 && startResource,
-          "every sound and screen effect has a tile and Resource Reactive its own start button");
+    check(effects.count() == 55 && startResource,
+          "every sound and screen effect is available and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };
     QMenu live;
@@ -796,6 +817,8 @@ print('{"ok":true,"frames":1}', flush=True)
     auto *audioAction = audioMenu->actions().first();
     check(!select->enabled() && !rotation->isEnabled() && !audioAction->isEnabled(), "lighting starts locked");
     auto *area = livePage->findChild<QComboBox *>(QStringLiteral("liveArea"));
+    auto *liveLevel = livePage->findChild<QSlider *>(QStringLiteral("liveBrightness"));
+    check(liveLevel && !liveLevel->isEnabled(), "stream brightness starts locked");
     auto *lettersButton = livePage->findChild<QToolButton *>(QStringLiteral("liveLetters"));
     check(area && lettersButton && !area->isEnabled() && !lettersButton->isEnabled() && area->currentData() == "all",
           "the screen effect area defaults to the whole keyboard and is locked with the effects");
@@ -907,6 +930,41 @@ print('{"ok":true,"frames":1}', flush=True)
     settings.sync();
     check(settings.value("lighting/rotate_colors").toBool() && !settings.value("lighting/rotate_screen_colors").toBool(),
           "turning the sound effects does not turn the screen effects");
+    if (theme::experimentalEnabled()) {
+        auto *screen = livePage->findChild<QCheckBox *>(QStringLiteral("rotateScreenColors"));
+        check(screen && !screen->isChecked(), "both independent rotation controls are visible");
+        screen->click();
+        settings.sync();
+        check(settings.value("lighting/rotate_screen_colors").toBool() && rotation->isChecked(), "screen rotation saves independently");
+        screen->click();
+    }
+    area->setCurrentIndex(1);
+    area->activated(1);
+    for (auto *button : {lettersButton, livePage->findChild<QToolButton *>(QStringLiteral("liveWasd"))}) {
+        check(button && button->isEnabled(), "rear strip enables both fixed colors");
+        const QColor color = button == lettersButton ? Qt::cyan : Qt::yellow;
+        QTimer::singleShot(50, button, [color] {
+            auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            check(dialog, "the fixed color opens a color picker");
+            dialog->setCurrentColor(color);
+            dialog->accept();
+        });
+        button->click();
+        settings.sync();
+        check(button->toolTip() == color.name() && settings.value(button == lettersButton ? "lighting/live_letters" : "lighting/live_wasd") == color.name(),
+              "screen color is displayed and saved");
+    }
+    {
+        ReactiveLighting restored(access);
+        QWidget parentPage;
+        auto *page = restored.liveEffectsPage(&parentPage);
+        check(page->findChild<QComboBox *>("liveArea")->currentData() == "rear"
+              && page->findChild<QToolButton *>("liveLetters")->toolTip() == QColor(Qt::cyan).name()
+              && page->findChild<QToolButton *>("liveWasd")->toolTip() == QColor(Qt::yellow).name(), "area and colors survive restart");
+    }
+    area->setCurrentIndex(0);
+    area->activated(0);
+    check(!lettersButton->isEnabled(), "whole keyboard disables fixed colors");
     check(select && select->current() == "Off", "live lighting is off at startup");
     check(!QFile::exists(testDirectory + "/frame"), "no capture before opt-in");
     audioAction->trigger();
@@ -914,6 +972,39 @@ print('{"ok":true,"frames":1}', flush=True)
     check(select->current() == "Audio reactive", "audio mode selected");
     check(saved() == "audio", "the running effect is remembered");
     check(audioAction->isChecked(), "tray marks the running effect");
+    if (theme::experimentalEnabled()) {
+        auto *sound = livePage->findChild<QGroupBox *>("soundEffects")->findChild<QListWidget *>();
+        auto *screen = livePage->findChild<QGroupBox *>("screenEffects")->findChild<QListWidget *>();
+        parent.resize(1800, 900);
+        parent.show();
+        livePage->show();
+        for (const QSize size : {QSize(1800, 900), QSize(760, 540), QSize(1800, 900)}) {
+            livePage->resize(size);
+            QApplication::processEvents();
+            check(sound->isVisible() && screen->isVisible() && sound->width() == screen->width(), "equal effect lists across widths");
+        }
+        sound->setCurrentRow(1);
+        check(effects.current() == "Audio reactive", "browsing does not change the stream");
+        Q_EMIT sound->itemActivated(sound->currentItem());
+        check(effects.current() == "Bass bloom", "keyboard activation switches effects");
+        effects.choose("Audio reactive");
+        parent.hide();
+    }
+    check(liveLevel->isEnabled() && liveLevel->value() == lighting::MAX_BRIGHTNESS, "running at full stream brightness");
+    check(controller.selectSceneMode("audio", nullptr, 4) && liveLevel->value() == 4, "a scene updates the slider");
+    QFile allowBlack(testDirectory + "/allow-black");
+    check(allowBlack.open(QIODevice::WriteOnly), "allow an intentionally dark frame");
+    liveLevel->setValue(0);
+    const auto frameColor = [&] {
+        QFile frame(framePath);
+        return frame.open(QIODevice::ReadOnly) ? frame.readAll().trimmed() : QByteArray();
+    };
+    check(waitFor([&] { return frameColor() == "000000"; }) && saved() == "audio" && settings.value("lighting/live_brightness", -1).toInt() == 0,
+          "zero dims the actual stream and saves without stopping");
+    liveLevel->setValue(lighting::MAX_BRIGHTNESS);
+    check(waitFor([&] { return frameColor().toInt(nullptr, 16) > 0; }) && saved() == "audio" && !settings.contains("lighting/live_brightness")
+              && !QFile::exists(writePath), "full brightness restores output without writing the profile");
+    check(allowBlack.remove(), "restore the normal frame check");
     check(waitFor([&] {
         for (auto *label : parent.findChildren<QLabel *>())
             if (label->text().contains("Waiting for sound")) return true;
@@ -1046,6 +1137,7 @@ print('{"ok":true,"frames":1}', flush=True)
     // The next launch resumes the saved effect with keyboard lighting still locked: pkexec authorizes only the
     // stream, and the page stays locked.
     settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
+    settings.setValue(QStringLiteral("lighting/live_brightness"), 6);
     settings.sync();
     const auto restorePath = testDirectory + "/restore-stream";
     const auto launchesPath = testDirectory + "/stream-launches";
@@ -1063,6 +1155,8 @@ print('{"ok":true,"frames":1}', flush=True)
         const Effects *choice = &effects;
         relaunched.restoreSaved();
         check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes at launch without unlocking");
+        auto *restoredLevel = effects.page->findChild<QSlider *>("liveBrightness");
+        check(restoredLevel && restoredLevel->value() == 6 && !restoredLevel->isEnabled(), "restored stream brightness is visible while locked");
         check(QFile::exists(restorePath) && !QFile::exists(grantPath) && !launchAccess.granted(),
               "the restore authorizes the stream only, not keyboard lighting");
         check(choice->current() == "Spiral rainbow" && !choice->enabled(),
