@@ -19,6 +19,8 @@ EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
 LICENSE="GPL-3+"
 # Dependent crate licenses
 LICENSE+=" Apache-2.0 MIT Unicode-3.0"
+# Bundled heading fonts
+LICENSE+=" OFL-1.1"
 SLOT="0"
 IUSE="acpi-call backup clang diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
 REQUIRED_USE="

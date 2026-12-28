@@ -4,11 +4,11 @@ pkgname=centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 epoch=1
 pkgver=0.9.1
-pkgrel=4
+pkgrel=5
 pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later' 'OFL-1.1')  # OFL-1.1: the bundled heading fonts
 depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'libpipewire' 'layer-shell-qt' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'cmake' 'qt6-tools')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
@@ -47,10 +47,10 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
 # There is no v0.9.1 tag yet. Pin a 0.9.1 snapshot and its archive checksum.
-_commit=dc0487f6ccb4c4d117779208199d89b287c9208b
+_commit=1f47fba9d59b1e5d484806fdf5d69d37875259f3
 _source_dir="$pkgname-$_commit"
 source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('d5895fcda24b3f25f8a0a449fdad0df2b727fac19be0cc24ba6423ab8287f6f3')
+sha256sums=('6094b7e8d553211f90d2f780807967b3050c6bd2c90023a4bcb27b525c310e8f')
 
 prepare() {
   cd "$_source_dir"
@@ -87,8 +87,8 @@ package() {
   chgrp 102 "$pkgdir/usr/share/polkit-1/rules.d"
   # OpenRC scripts are of no use on Arch.
   rm -r "$pkgdir/etc/init.d"
-  # All of docs/: the pinned commit is older than some documents centurion-git lists by name.
-  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md NOTICE DISCLAIMER.md docs/*.md
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md NOTICE DISCLAIMER.md \
+    docs/{HANDBOOK,TECHNICAL,AUTOTUNE,AUTOTUNE_ESTIMATES,HEALTH_CENTER_FEATURES,HEALTH_DIAGNOSTICS,RYZEN_TRIALS}.md
   # The bundled heading fonts.
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" gui/data/fonts/OFL-*.txt
 }
