@@ -5,7 +5,7 @@
 
 [Unit]
 Description=Centurion scheduled calibration at boot
-Documentation=file:///usr/share/doc/centurion/README.md
+Documentation=https://github.com/arabcian/centurion#boot-services
 ConditionPathExists=/var/lib/centurion/calibrate-on-boot.json
 Requires=centurion-boot-guard.service
 After=local-fs.target systemd-modules-load.service systemd-sysctl.service centurion-boot-guard.service centurion-tune.service

@@ -25,6 +25,8 @@ public:
     /// `seconds` the time since the previous frame, `turns` the turn of the colour wheel ("Rotate colors").
     virtual QByteArray frame(const LampLayout &layout, const QImage &pixels, const SceneSound &sound, double seconds,
                              std::optional<double> turns) = 0;
+    /// The next frame would be the same as the last as long as the picture is: nothing has to be drawn until it changes.
+    virtual bool resting() const = 0;
 };
 
 /// Whether the effect follows the screen.
