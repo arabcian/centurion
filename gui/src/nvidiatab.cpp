@@ -311,14 +311,12 @@ static void setMetric(QLabel *label, const char *name, const QString &value) {
 }
 
 /// "0% · memory 26%" for the Load tile.
-static QString loadFigure(const QString &gpu, const QString &memory) {
-    return pageparts::figure(gpu + QStringLiteral(" · ") + NvidiaTab::tr("memory %1").arg(memory).replace(QLatin1Char(' '), QChar(0xa0)));
-}
+static QString memoryLoad(const QString &percent) { return QStringLiteral("· ") + NvidiaTab::tr("memory %1").arg(percent); }
 
 // Dedicated metric hues remain distinguishable even in monochrome/custom
 // palettes. Choose the light/dark shade against the current card surface.
-static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true) {
-    auto *label = new QLabel(text);
+static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true, QLabel *label = new QLabel) {
+    label->setText(text);
     theme::setLiveSheet(label, [light, dark, bold] {
         // A tile's caption already tells the readings apart; eight colours in a row would shout over the curve.
         if (theme::experimentalEnabled()) return QStringLiteral("color:%1;").arg(theme::FG);
@@ -344,8 +342,23 @@ static QString nvStatePath() {
 static constexpr std::initializer_list<QLatin1String> CAP_KEYS{QLatin1String("gpu_clock_cap_mhz"), QLatin1String("gpu_clock_comp_mhz")},
     LOCK_KEYS{QLatin1String("mem_locked_min_mhz"), QLatin1String("mem_locked_max_mhz")};
 
-static QSpinBox *spin(int lo, int hi, const QString &suffix, int w) {
-    auto *s = new QSpinBox;
+/// Tells a step (arrow, wheel, key) from a typed number: for several points one moves them all, the other sets them all.
+class StepSpin final : public QSpinBox {
+public:
+    int moved = 0;  ///< while a step reports its new value: how far it went
+    void stepBy(int steps) override {
+        interpretText();  // a number still being typed counts first
+        const int before = value();
+        const bool blocked = blockSignals(true);
+        QSpinBox::stepBy(steps);
+        blockSignals(blocked);
+        moved = value() - before;
+        if (moved && !blocked) Q_EMIT valueChanged(value());
+        moved = 0;
+    }
+};
+
+static QSpinBox *spin(int lo, int hi, const QString &suffix, int w, QSpinBox *s = new QSpinBox) {
     s->setRange(lo, hi);
     s->setSuffix(suffix);
     s->setFixedWidth(w);
@@ -398,24 +411,30 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) { stats->addWidget(l); stats->addSpacing(10); }
     usage_ = metricLabel(theme::experimentalEnabled() ? "—" : "GPU — · MEM —", "#6CE0D2", "#006F65");
     usage_->setToolTip(tr("GPU busy time and memory read/write activity, in percent."));
-    state_ = metricLabel(theme::experimentalEnabled() ? "· P—" : "P—", "#F1A7D9", "#9B327A");
+    // In a tile, "GPU asleep / unavailable" is cut with dots (the tip has it whole): once wider, the tiles would stay in twice the rows.
+    state_ = metricLabel(experimental ? "· P—" : "P—", "#F1A7D9", "#9B327A", true, experimental ? new livetiles::FactLine : new QLabel);
     pageparts::ReadingTiles *tiles = nullptr;
     if (experimental) {
         // One tile per reading, like the CPU Curve page: the caption names it, the number is what you read.
         // The performance state belongs to the clocks: beside the core clock's caption.
         state_->setProperty("role", "sensorName");
-        state_->setToolTip(tr("NVIDIA performance state: P0 is the fastest."));
         for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) l->setText(QStringLiteral("—"));
         throttle_->setTextFormat(Qt::PlainText);
         throttle_->setMinimumWidth(1);  // several reasons at once must not widen the tile
+        // Beside the caption, not the figure: there it would make this tile the widest and halve the tiles in a row.
+        memoryUse_ = new QLabel(memoryLoad(QStringLiteral("100%")));
+        memoryUse_->setProperty("role", "sensorName");
         tiles = new pageparts::ReadingTiles;
         for (const auto &[value, caption, glyph, ink] : std::initializer_list<std::tuple<QLabel *, QString, const char *, const char *const *>>{
                  {temp_, tr("Temperature"), "temp", &theme::OK}, {hotspot_, tr("Hotspot"), "temp", &theme::ACCENT},
                  {vram_, tr("Video memory"), "memory", &theme::PURPLE}, {clock_, tr("Core clock"), "clock", &theme::OK},
                  {memClock_, tr("Memory clock"), "clock", &theme::OK}, {power_, tr("Power"), "power", &theme::ACCENT},
                  {usage_, tr("Load"), "load", &theme::PURPLE}, {throttle_, tr("Held back by"), "limit", &theme::OK}})
-            tiles->add(caption, new dials::GlyphTile(QString::fromLatin1(glyph), 36, ink), value->toolTip(), value, value == clock_ ? state_ : nullptr);
-        tiles->reserve(usage_, loadFigure(QStringLiteral("100%"), QStringLiteral("100%")));  // the widest tile, and it changes every second
+            tiles->add(caption, new dials::GlyphTile(QString::fromLatin1(glyph), 36, ink), value->toolTip(), value, value == clock_ ? state_ : value == usage_ ? memoryUse_ : nullptr);
+        // It changes every second: the room of its longest text is kept from the start.
+        memoryUse_->ensurePolished();
+        memoryUse_->setMinimumWidth(memoryUse_->sizeHint().width());
+        memoryUse_->clear();
     } else {
         stats->addWidget(usage_);
         stats->addSpacing(8);
@@ -498,14 +517,16 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         l->setText(text);
         if (!experimental) ih->addWidget(l);
     }
-    pointSpin_ = spin(MIN_OFFSET, MAX_OFFSET, " MHz", 92);
+    auto *stepping = new StepSpin;
+    pointSpin_ = spin(MIN_OFFSET, MAX_OFFSET, " MHz", 92, stepping);
     pointSpin_->setEnabled(false);
     pointSpin_->setKeyboardTracking(false);  // a typed number is one edit, not one for each digit
-    pointSpin_->setToolTip(tr("Total offset for the selected point(s)"));
-    connect(pointSpin_, &QSpinBox::valueChanged, this, [this](int v) {
+    pointSpin_->setToolTip(tr("Total offset for the selected point(s). With several points a typed number sets them all, an arrow moves them all by the same step."));
+    connect(pointSpin_, &QSpinBox::valueChanged, this, [this, stepping](int v) {
         if (busy_ || vf_->selection().isEmpty()) return;
         rememberCurveEdit();
-        for (int i : vf_->selection()) { touchFlatten(i); setOffsetClamped(i, v); }
+        const int step = stepping->moved;
+        for (int i : vf_->selection()) { touchFlatten(i); setOffsetClamped(i, step ? offsetOf(i) + step : v); }
         curveModified_ = true;
         updateCoreOffsetUi();
         recompute();
@@ -562,7 +583,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     cv->setSpacing(4);
     if (!experimental) cv->addLayout(ih);
     vf_ = new VfCurveWidget;
-    vf_->setToolTip(tr("Click a point to select it, drag a selected point to move it.\n"
+    vf_->setToolTip(tr("Click a point to select it, drag a selected point to move it and the points selected with it.\n"
                     "Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.\n"
                     "Ctrl+A selects all, then drag empty space to shift the whole curve.\n"
                     "←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.\n"
@@ -966,8 +987,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     } else {
         root->addWidget(ctl);
     }
-    actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_};
-    for (auto *button : {bSave, bDef, bLock, bCap, bApply, bDel}) button->setProperty("requiresUnlock", true);
+    actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_, bRg};
+    for (auto *button : {bSave, bDef, bLock, bCap, bApply, bDel, bRg}) button->setProperty("requiresUnlock", true);
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     setBusy(false);
 
@@ -1112,10 +1133,17 @@ void NvidiaTab::curveWrittenByScene() {
 
 void NvidiaTab::showUsage(const QString &gpu, const QString &memory) {
     if (!theme::experimentalEnabled()) usage_->setText(QStringLiteral("GPU %1 · MEM %2").arg(gpu, memory));
-    else usage_->setText(gpu == QStringLiteral("—") ? gpu : loadFigure(gpu, memory));
+    else {
+        usage_->setText(gpu);
+        memoryUse_->setText(gpu == QStringLiteral("—") ? QString() : memoryLoad(memory));
+    }
 }
 
-void NvidiaTab::showState(const QString &state) { state_->setText(theme::experimentalEnabled() ? QStringLiteral("· ") + state : state); }
+void NvidiaTab::showState(const QString &state) {
+    if (!theme::experimentalEnabled()) { state_->setText(state); return; }
+    state_->setText(QStringLiteral("· ") + state);
+    state_->setToolTip(state.startsWith(QLatin1Char('P')) ? tr("NVIDIA performance state: P0 is the fastest.") : state);
+}
 
 void NvidiaTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
@@ -1165,6 +1193,7 @@ void NvidiaTab::pollStats() {
             statusTimedOut_=true;
             showState(tr("GPU driver query timed out"));
             for (auto *l:{usage_,temp_,power_,clock_,memClock_,hotspot_,vram_,throttle_}) l->setText(QStringLiteral("—"));
+            if (memoryUse_) memoryUse_->clear();
             stopLive(); stopSensorStream();
             log(tr("GPU driver did not respond; waiting for the existing worker, not starting a duplicate session."));
         }
@@ -1346,7 +1375,8 @@ void NvidiaTab::setBusy(bool b) {
     for (QPushButton *p : std::as_const(actionButtons_))
         p->setEnabled(p->property("requiresUnlock").toBool() ? canEdit : !b);
     powerMizer_->setEnabled(canEdit && !pmRefreshPending_ && !pmQueryInFlight_ && powerMizer_->count() > 1);
-    vf_->setEnabled(canEdit);
+    vf_->setEnabled(!b);
+    vf_->setEditable(canEdit);  // locked, the graph can still be looked at
     flattenSpin_->setEnabled(canEdit);
     coreSpin_->setEnabled(canEdit && !curveModified_);
     pointSpin_->setEnabled(canEdit && !vf_->selection().isEmpty());

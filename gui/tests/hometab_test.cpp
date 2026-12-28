@@ -8,6 +8,7 @@
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
 #include <QLineEdit>
+#include <QTableWidget>
 #include "../src/notifyprefs.h"
 #include "../src/optimizestudio.h"
 #include <QPlainTextEdit>
@@ -3458,6 +3459,16 @@ static void studioWidgetsTest() {
             off += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 12;
         }
     CHECK(off == 0);
+
+    // The table under the fan chart is whole before any fan has reported, and has no edge that shifts its columns.
+    theme::apply(*qApp);
+    FanCurveDialog fan(QStringLiteral("legion-profile-helper"), QStringLiteral("custom"));
+    fan.setAttribute(Qt::WA_DeleteOnClose, false);
+    fan.show();
+    QApplication::processEvents();
+    const auto *steps = fan.findChild<QTableWidget *>(QStringLiteral("flatTable"));
+    CHECK(steps && steps->rowCount() && steps->frameWidth() == 0);
+    CHECK(steps->viewport()->height() >= steps->rowViewportPosition(steps->rowCount() - 1) + steps->rowHeight(steps->rowCount() - 1));
 }
 
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp

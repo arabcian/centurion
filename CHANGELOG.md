@@ -5,11 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### Calibration
-- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
-  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
-  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
-  earlier versions weakened stay as they are.
+### NVIDIA page
+- **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
+  step; both used to flatten or tear apart the curve between them. A number typed into the field still sets them all to that offset.
+- **A locked page can still be looked at.** Zoom, pan, selection and the values of a point work without unlocking; no point moves. Reset Graph, which
+  throws the draft away, now needs the unlock.
+- **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
+  part of the load stands beside its caption.
+
+### Interface
+- Reports without "Run again" have as many keys on the left of their bar as on the right.
+- Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
+- Events & Alerts keeps no empty strip free when there is no saved day to draw.
 
 ### Fixed
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
@@ -19,6 +26,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Development
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
+
+### Calibration
+- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
+  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
+  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
+  earlier versions weakened stay as they are.
 
 ## [2026.12.3] - 2026-12-28
 

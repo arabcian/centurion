@@ -14955,8 +14955,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Total offset for the selected point(s)</source>
-            <translation>Seçili nokta(lar) için toplam ofset</translation>
+            <source>Total offset for the selected point(s). With several points a typed number sets them all, an arrow moves them all by the same step.</source>
+            <translation>Seçili nokta(lar) için toplam ofset. Birden çok noktada yazılan sayı hepsine verilir, ok ise hepsini aynı adımla kaydırır.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -14965,12 +14965,12 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Click a point to select it, drag a selected point to move it.
+            <source>Click a point to select it, drag a selected point to move it and the points selected with it.
 Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.
 Ctrl+A selects all, then drag empty space to shift the whole curve.
 ←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.
 Wheel zooms at the cursor, Shift+wheel pans, +/− zoom, 0 fits.</source>
-            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı taşımak için sürükleyin.
+            <translation>Seçmek için bir noktaya tıklayın, seçili noktayı ve onunla seçili olanları taşımak için sürükleyin.
 Ctrl+tık noktayı seçer/bırakır, Shift+tık aralık seçer, boş alanda Ctrl/Shift+sürükleme kutuyla seçer.
 Ctrl+A hepsini seçer; ardından boş alanı sürükleyerek tüm eğriyi kaydırın.
 ←/→ seçimi genişletir, ↑/↓ 1 MHz iter (Ctrl: 5, Shift: 15), Space seçer/bırakır, Esc temizler.
