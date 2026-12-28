@@ -29,13 +29,17 @@ static bool sameEffects(const effectwords::Effects &a, const effectwords::Effect
         if (a[i].has_value() != b[i].has_value() || (a[i] && (a[i]->mean != b[i]->mean || a[i]->sd != b[i]->sd))) return false;
     return true;
 }
-bool Known::operator==(const Known &o) const { return kind == o.kind && sameEffects(effects, o.effects); }
+bool Known::operator==(const Known &o) const {
+    for (std::size_t i = 0; i < guess.size(); ++i)
+        if (guess[i].has_value() != o.guess[i].has_value() || (guess[i] && guess[i]->arrows != o.guess[i]->arrows)) return false;
+    return kind == o.kind && sameEffects(effects, o.effects);
+}
 bool Face::operator==(const Face &o) const {
     return title == o.title && brief == o.brief && advice == o.advice && stock == o.stock && stockInk == o.stockInk && live == o.live && caution == o.caution && staged == o.staged
         && chosen == o.chosen && undo == o.undo && dim == o.dim && known == o.known;
 }
 
-void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> &v, bool chip) {
+void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> &v, bool chip, bool guess) {
     const QPointF c = cell.center();
     if (!v || v->unclear) {
         p.setPen(dials::alpha(dials::token(theme::MUTED), v ? 0.9 : 0.5));
@@ -53,8 +57,8 @@ void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> 
     if (chip) {
         const double w = std::min(44.0, cell.width() - 6);  // neighbours keep a gap
         const QRectF pill(c.x() - w / 2, c.y() - 10, w, 20);
-        p.setPen(QPen(dials::alpha(ink, 0.38), 1));
-        p.setBrush(dials::alpha(ink, 0.13));
+        p.setPen(QPen(dials::alpha(ink, guess ? 0.55 : 0.38), 1, guess ? Qt::DashLine : Qt::SolidLine));
+        p.setBrush(guess ? QBrush(Qt::NoBrush) : QBrush(dials::alpha(ink, 0.13)));
         p.drawRoundedRect(pill, 10, 10);
         p.setBrush(Qt::NoBrush);
     }
@@ -69,6 +73,10 @@ void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> 
 
 void paintKnown(QPainter &p, const QRectF &area, const Known &known, bool chip) {
     if (known.kind == Known::NoCalibration) return;
+    if (known.kind == Known::Estimated) {
+        for (int i = 0; i < 4; ++i) paintVerdict(p, QRectF(area.x() + i * area.width() / 4, area.y(), area.width() / 4, area.height()), known.guess[std::size_t(i)], chip, true);
+        return;
+    }
     if (known.kind != Known::Measured) {
         p.setPen(dials::token(theme::MUTED));
         p.drawText(area, Qt::AlignCenter, p.fontMetrics().elidedText(known.kind == Known::Grouped ? tr("Measured as a group") : tr("Not measured"), Qt::ElideRight, int(area.width())));
@@ -86,6 +94,10 @@ QString spoken(const Known &known) {
     if (known.kind == Known::Grouped) return tr("Measured as a group");
     if (known.kind == Known::NotMeasured) return tr("Not measured");
     QStringList parts;
+    if (known.kind == Known::Estimated) {
+        for (int i = 0; i < 4; ++i) if (const auto &v = known.guess[std::size_t(i)]) parts << effectwords::objective(i) + QStringLiteral(": ") + effectwords::word(*v);
+        return tr("Estimate") + QStringLiteral(": ") + parts.join(QStringLiteral(", "));
+    }
     for (int i = 0; i < 4; ++i)
         if (const auto &e = known.effects[std::size_t(i)]) parts << effectwords::objective(i) + QStringLiteral(": ") + effectwords::word(effectwords::judge(*e, effectwords::KNOB));
     return parts.join(QStringLiteral(", "));
@@ -314,7 +326,7 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     paintGround(p, rect(), false, underMouse(), face_.chosen, hasFocus() && !face_.chosen);
-    const Columns c = Columns::change_(width(), face_.take.has_value(), tags_);
+    const Columns c = Columns::change_(width(), face_.take.has_value() || face_.aside, tags_);
     double x = PAD;
     if (face_.take) paintSwitch(p, QRectF(x, height() / 2.0 - 8.5, 29, 17), *face_.take);
     x += c.take;
@@ -357,7 +369,7 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     }
     p.setFont(small);
     if (c.tag) {
-        if (!face_.tag.isEmpty()) paintPill(p, QRectF(x, 0, c.tag - 10, height()), face_.tag, dials::token(face_.measured ? theme::OK : theme::INFO), true);
+        if (!face_.tag.isEmpty()) paintPill(p, QRectF(x, 0, c.tag - 10, height()), face_.tag, dials::token(face_.measured ? theme::OK : face_.estimated ? theme::MUTED : theme::INFO), true);
         x += c.tag;
     }
     if (c.cells) paintKnown(p, QRectF(x, 0, c.cells, height()), face_.known);

@@ -21,6 +21,8 @@ and verification thresholds remain separate. Changes apply on the next
 Autotune or calibration run; the report records the thresholds actually used.
 Restore Defaults returns both to 0.016.
 
+The same window has *Also choose settings on researched estimates*, see [Settings no benchmark sees](#settings-no-benchmark-sees).
+
 CLI: `centurion-autotune gaming --estimate-margin 0.010 --measured-margin 0.025`;
 `centurion-calibrate --list --json --measured-margin 0.025` (also for calibration
 runs and `--schedule-boot`). Helper requests accept
@@ -1440,18 +1442,42 @@ or more still can). Boot parameters win:
 deeper ASPM states carry a larger risk; `pcie_aspm=off` → no ASPM rows.
 `kernel.watchdog` is never turned off (a hang would leave no log).
 
-## Settings to try by hand
+## Settings no benchmark sees
 
-223 rows are set by hand only (`effects.rs`): the calibration never measures them and Autotune never writes them,
-because every further measured key makes small effects harder to tell apart. Each carries an estimate of what a change
-does to latency, throughput, power, memory, stability and storage, read from the kernel's source, not measured. The
-Optimize page shows it beside the setting ("If you change it"), the System tools pages in the tooltip.
+Most rows of the Optimize page touch the weights without any benchmark showing it: how long an SSD waits before it dozes,
+how often a lost connection is tried again. The calibration does not measure them, because every further key makes small
+effects harder to tell apart. Autotune weighs an estimate for them instead (`estimate_pass` in `autotune.rs`).
 
-The report lists the ones that fit the goal's weights under `advice` (page: "You can try by hand"), at most 12:
-`u = Σ weight × effect` with 0.03, 0.08 and 0.15 for one, two and three steps, from 0.03 up. Left out are rows that this
-machine lacks, that carry a warning, that another setting overrides, that you already changed, that only matter in a
-special case (servers, RAID, network shares, virtual machines), and those of the System tools pages. The list never enters
-the preset, its score or its verification.
+[AUTOTUNE_ESTIMATES.md](AUTOTUNE_ESTIMATES.md) lists each of these rows with its effects, its source and how often the
+effect shows. The file is written from `effects_research.rs`, `effects.rs` and `effects_tuned.rs`; a test fails when it is
+out of date (`CENTURION_WRITE_DOCS=1 cargo test -p centurion-helpers estimates_document` writes it again).
+
+`score = Σ weight × effect × reach × confidence`, with 0.03, 0.08 and 0.15 for one, two and three steps.
+
+| Factor | Value |
+|---|---|
+| reach | 1 in everyday use, 0.5 under some load or with some devices, 0.25 in special set-ups or when something goes wrong |
+| confidence | 1 for a published measurement, 0.75 for documentation or source code |
+
+A row is chosen (source `researched`) when its score reaches the Autotune win threshold. It is never chosen when it
+
+- costs stability, or has nothing but stability to offer
+- carries a warning, or has a reason to stay with you (`by_hand`: a limit of the cooling, a rate the device asks for)
+- was changed by you or your system, or is refused by this computer
+- is overridden by another setting of the plan
+- was part of a proposal that had to be taken back
+
+Of settings that do the same thing only the best one is taken. Two steps in one direction at stock weights are rare, so
+usually no more than one or two rows get in; a lower win threshold lets more in. The report lists every estimate it
+weighed under `estimates` with its verdict (page: "Estimates weighed and left out"). What fits the weights but is left to
+you is listed under `advice` (page: "You can try by hand"), at most 12.
+
+Off: Optimize → Autotune → Weights and thresholds… → *Also choose settings on researched estimates*,
+`centurion-autotune GOAL --no-estimates`, or `"estimates": false` in a helper request. They are then still weighed and listed.
+
+The rows of the System tools pages are not weighed. Their estimate is shown in the tooltip only.
+
+A chosen estimate is not proof. The 20 second trial and the verification of a saved preset apply to it as to every other change.
 
 ## Hard limits (audit)
 

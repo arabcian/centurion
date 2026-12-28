@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Optimize and Autotune
+- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
+  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
+  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
+- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
+  "Estimates weighed and left out" says for each setting why it is not in.
+- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
+- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
 - **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
   refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
 - **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD

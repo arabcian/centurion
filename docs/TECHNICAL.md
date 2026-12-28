@@ -902,6 +902,10 @@ of the view), then list, rows and side panel; the names of the columns stand at 
 | `apply` with `"release":[key,..]` | these settings go back to their originals under the same lock |
 | `apply` with `"origin":"autotune"` or `"undo"` | the source that the history names |
 
+An Autotune proposal shows measurements as filled marks and researched estimates as dashed ones (`knobs::Known::Estimated`); the side panel
+draws the whole proposal on the weights with the same `weightgraph` as a single setting. Which estimates Autotune may use is described in
+[AUTOTUNE.md](AUTOTUNE.md#settings-no-benchmark-sees).
+
 Every change is appended to `/var/lib/centurion/tune-history.jsonl` (`centurion_helpers::tunehistory`): time, boot id, source, preset, old and
 new values, refused settings. If the file cannot be written the change still happens and the reply carries `history_error`. Values that
 wait for *Apply* are kept in `~/.config/centurion/optimization-waiting-v1.json`.

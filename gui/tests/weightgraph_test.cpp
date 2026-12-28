@@ -54,6 +54,7 @@ static void besideMeasurements() {
     const auto sum = total(g, true, weights);
     CHECK(sum && std::abs(sum->worth - 0.0786) < 1e-9 && sum->estimated && !sum->partly);
     CHECK(total(graph(now, std::nullopt), false, weights)->worth == 0);
+    CHECK(std::abs(total(g, true, weights, 0.25)->worth - 0.0786 / 4) < 1e-9);  // an effect that shows seldom counts less
 
     // A measurement takes the place of the estimate on its axis only.
     then.measured[0] = effectwords::Effect{-0.05, 0.001};

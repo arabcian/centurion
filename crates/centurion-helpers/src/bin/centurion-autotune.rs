@@ -1,7 +1,7 @@
 //! centurion-autotune — profile this machine and derive an Optimizations preset.
 //!
 //!   centurion-autotune profile [--json]              hardware profile
-//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]
+//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore] [--no-estimates] [--estimate-margin N] [--measured-margin N]
 //!   centurion-autotune probe                         (root) measure the disk's sustained write rate
 //!   centurion-autotune audit [--fix] [FILE...]       check presets/scenes for unsafe values
 //!                                              (default: the user's scenes and tune presets)
@@ -12,6 +12,7 @@
 //! weights: latency, throughput, power, footprint, stability, storage (0..3; stability >= 0.5), load, heat, budget (0..1)
 //! --profile: the power profile the preset will run under (a scene's; default: the live one) - decisions
 //!            are read in the calibration context measured under that profile.
+//! --no-estimates: leave out the settings no benchmark sees, which are chosen on a researched estimate.
 //! --no-explore: skip the alternatives (other trade-offs) and the weight sensitivity of the decisions.
 //! --save writes ~/.config/centurion/tune-presets/<NAME>.json.
 //! Nothing is applied here. Runs unprivileged (except probe).
@@ -22,7 +23,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
+    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore] [--no-estimates] [--estimate-margin N] [--measured-margin N]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
     std::process::exit(2);
 }
 
@@ -90,7 +91,8 @@ fn goal_cmd(args: &[String]) {
             .unwrap_or_else(|| { eprintln!("--weights requires key=value[,key=value]"); usage() });
         parse_weights(raw).unwrap_or_else(|e| { eprintln!("--weights: {e}"); usage() })
     } else { Value::Null };
-    let mut opts = json!({"explore": !args.iter().any(|a| a == "--no-explore"), "progress": args.iter().any(|a| a == "--progress")});
+    let mut opts = json!({"explore": !args.iter().any(|a| a == "--no-explore"), "progress": args.iter().any(|a| a == "--progress"),
+                          "estimates": !args.iter().any(|a| a == "--no-estimates")});
     if let Some(i) = args.iter().position(|a| a == "--profile") {
         let p = args.get(i + 1).filter(|s| !s.starts_with("--"))
             .unwrap_or_else(|| { eprintln!("--profile requires a power profile name"); usage() });

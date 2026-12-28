@@ -157,7 +157,9 @@ inline Graph graph(const Side &now, const std::optional<Side> &then) {
 
 struct Total { double worth = 0; bool estimated = false, partly = false; };  ///< partly: an axis could not be compared
 /// The weights times the effects: of the change that waits, or of the running value against stock. None: nothing is known.
-inline std::optional<Total> total(const Graph &g, bool waiting, const QList<double> &weights) {
+/// `counts`: the part of an estimate Autotune counts, for an effect that shows seldom or that nobody measured.
+inline std::optional<Total> total(const Graph &g, bool waiting, const QList<double> &weights, double counts = 1) {
+    const auto worth = [counts](const Mark &m) { return m.measured ? m.worth : m.worth * counts; };
     Total t;
     bool any = false;
     for (std::size_t i = 0; i < AXES && qsizetype(i) < weights.size(); ++i) {
@@ -165,7 +167,7 @@ inline std::optional<Total> total(const Graph &g, bool waiting, const QList<doub
         const auto &shown = waiting ? a.then : a.now;
         if (a.unknown || a.alone || !shown) { t.partly = t.partly || a.unknown || a.alone; continue; }
         any = true;
-        t.worth += weights.at(qsizetype(i)) * (shown->worth - (waiting && a.now ? a.now->worth : 0));
+        t.worth += weights.at(qsizetype(i)) * (worth(*shown) - (waiting && a.now ? worth(*a.now) : 0));
         t.estimated = t.estimated || !shown->measured || (waiting && a.now && !a.now->measured);
     }
     return any ? std::optional(t) : std::nullopt;

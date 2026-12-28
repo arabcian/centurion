@@ -641,7 +641,7 @@ pub fn excluded(key: &str) -> bool { why_excluded(key).is_some() }
 /// Why: the reason in `EXCLUDED`, or that the row is one of the hand-set ones (effects.rs).
 pub fn why_excluded(key: &str) -> Option<&'static str> {
     EXCLUDED.iter().find(|(k, _)| *k == key).map(|(_, why)| *why)
-        .or_else(|| crate::effects::hand_only(key).then_some("set by hand only: its effect is an estimate, never measured"))
+        .or_else(|| crate::effects::hand_only(key).then_some("no benchmark sees its effect: autotune weighs a researched estimate instead"))
 }
 
 /// Candidate values per key where the generic rule (Choice: its options;
