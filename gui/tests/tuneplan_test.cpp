@@ -4,6 +4,8 @@
 #include "../src/tunehistory.h"
 #include "../src/tuneplan.h"
 
+#include <QFile>
+#include <QRegularExpression>
 #include <cstdio>
 
 static int failures = 0;
@@ -163,7 +165,7 @@ static void catalogue() {
     using namespace knobcatalog;
     QSet<QString> keys;
     for (const Entry &e : ENTRIES) {
-        CHECK(!keys.contains(QLatin1String(e.key)) && *e.title && *e.brief && (e.level == 1 || e.level == 2));
+        CHECK(!keys.contains(QLatin1String(e.key)) && *e.brief && (e.level == 1 || e.level == 2));
         keys.insert(QString::fromLatin1(e.key));
         CHECK(section(QString::fromLatin1(e.key)) < int(std::size(SECTIONS)) - 1);
     }
@@ -182,6 +184,32 @@ static void catalogue() {
     CHECK(found("ses çıtırtısı").isEmpty() == false && found("ses çıtırtısı").contains("snd.hda_power_save"));
     CHECK(found("vm.swappiness") == QStringList{"vm.swappiness"} && found("swappiness zram").contains("vm.swappiness") && found("xyzzy").isEmpty() && found("  ").isEmpty());
     CHECK(rank(Searchable::of("vm.swappiness", "Swap tendency", "", "", ""), "swap") > rank(Searchable::of("vm.page_cluster", "Read-ahead", "", "", ""), "swap"));
+}
+
+/// Every row of the helper's table has a plain name of its own.
+static void names(const QString &table) {
+    using namespace knobcatalog;
+    QFile file(table);
+    CHECK(file.open(QIODevice::ReadOnly));
+    const QString source = QString::fromUtf8(file.readAll());
+    static const QRegularExpression row(QStringLiteral("\\bt\\(\\s*\"([a-z0-9_.]+)\",\\s*\"[A-Z][A-Za-z]+\","));
+    // The helper names the very device in the label of these.
+    static const QRegularExpression labelled(QStringLiteral("^(pci\\.link_cap|disk\\.apm_)\\d$"));
+    QHash<QString, QString> owner;
+    QSet<QString> used;
+    int rows = 0;
+    for (auto it = row.globalMatch(source); it.hasNext(); ++rows) {
+        const QString key = it.next().captured(1), name = title(key);
+        used.insert(baseKey(key));
+        const bool good = find(key) && !brief(key).isEmpty() && name.isEmpty() == labelled.match(key).hasMatch() && (name.isEmpty() || !owner.contains(name));
+        if (!good) std::fprintf(stderr, "%s: no entry, or the name \"%s\" is taken by %s\n", qPrintable(key), qPrintable(name), qPrintable(owner.value(name)));
+        CHECK(good);
+        owner.insert(name, key);
+    }
+    CHECK(rows >= 592);
+    for (const Entry &e : ENTRIES) CHECK(used.contains(QLatin1String(e.key)));
+    CHECK(title("f2fs.fs2.live.gc_idle") == "Cleaning while idle · F2FS 2" && title("zram.1_mem_limit_bytes") == "Most RAM used · zram 1");
+    CHECK(baseKey("zram.writeback_batch") == "zram.writeback_batch" && baseKey("disk.apm_0") == "disk.apm" && section("f2fs.fs1.readdir_ra") == section("btrfs.discard_max_size"));
 }
 
 static void history() {
@@ -285,11 +313,12 @@ static void mixed() {
     CHECK(req.value("release").toArray() == QJsonArray{"irq.affinity"} && req.value("values").toObject() == QJsonObject({{"irq.nvme", "ccd0"}}));
 }
 
-int main() {
+int main(int argc, char **argv) {
     plans();
     shadowed();
     words();
     catalogue();
+    names(QString::fromLocal8Bit(argc > 1 ? argv[1] : ""));
     history();
     mixed();
     return failures ? 1 : 0;

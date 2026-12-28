@@ -12,7 +12,8 @@ depend() {
 	need localmount
 	# The boot-default snapshot must see the user's sysctl.conf but not TLP.
 	after sysctl
-	before tlp centurion-tune nvcurve-autoload centurion-intel-uv centurion-intel-uv-daemon
+	# xdm: scenes start with the session, and they must see what `arm` found out about the last boot.
+	before tlp centurion-tune nvcurve-autoload centurion-intel-uv centurion-intel-uv-daemon xdm display-manager
 }
 
 start() {

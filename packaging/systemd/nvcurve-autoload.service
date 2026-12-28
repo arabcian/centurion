@@ -7,7 +7,7 @@
 [Unit]
 Requires=centurion-boot-guard.service
 Description=Apply the nvcurve auto-load GPU profile
-Documentation=file:///usr/share/doc/centurion/README.md
+Documentation=https://github.com/arabcian/centurion#boot-services
 ConditionPathExists=/etc/nvcurve/config.json
 After=local-fs.target systemd-modules-load.service systemd-udev-trigger.service nvidia-persistenced.service centurion-boot-guard.service
 Wants=nvidia-persistenced.service

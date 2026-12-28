@@ -1,5 +1,7 @@
 #include "../src/lightingframes.h"
+#include "../src/screenpicture.h"
 #include "lamplayout319.h"
+#include "samplescreens.h"
 
 #include <QColor>
 #include <QImage>
@@ -320,6 +322,248 @@ static void whatEachFollows(const LampLayout &keyboard) {
     check(compared > 20, "the drawing has strokes to compare");
 }
 
+// The one picture that every effect sees: right for every size and kind of screen, and never a view into its memory.
+static void smallPicture() {
+    const auto near = [](QRgb a, QRgb b, int by) { return std::abs(qRed(a) - qRed(b)) <= by && std::abs(qGreen(a) - qGreen(b)) <= by && std::abs(qBlue(a) - qBlue(b)) <= by; };
+    check(screenPicture({}).isNull(), "no screen, no picture");
+    const QImage scene = samples::game(1);
+    const QImage even = scene.scaled(PictureWidth, PictureHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    for (const QSize size : {QSize(320, 180), QSize(2560, 1600), QSize(1366, 768), QSize(1080, 1920)}) {
+        const QImage screen = scene.scaled(size);
+        const QImage small = screenPicture(screen);
+        check(small.size() == QSize(PictureWidth, PictureHeight) && small.format() == QImage::Format_RGB32, "the picture has one size and format");
+        int off = 0;
+        for (int y = 0; y < PictureHeight; ++y)
+            for (int x = 0; x < PictureWidth; ++x) off += !near(small.pixel(x, y), even.pixel(x, y), 24);
+        check(off < 60, "it shows the mean of every part of the screen");
+        for (const auto format : {QImage::Format_ARGB32_Premultiplied, QImage::Format_RGBX8888, QImage::Format_RGBA8888, QImage::Format_RGB888, QImage::Format_RGB30})
+            check(near(screenPicture(screen.convertToFormat(format)).pixel(20, 20), small.pixel(20, 20), 2), "red and blue keep their places in every format");
+    }
+    QImage one(1, 1, QImage::Format_RGB32), own(PictureWidth, PictureHeight, QImage::Format_RGB32);
+    one.fill(Qt::cyan), own.fill(Qt::cyan);
+    check(screenPicture(one).pixel(63, 35) == 0xff00ffff, "a screen of one pixel fills the picture");
+    const QImage copy = screenPicture(own);
+    check(copy == own && copy.constBits() != own.constBits(), "the picture has its own memory");
+    // A thin line on a large screen is seen wherever it stands.
+    int least = 255;
+    for (int x = 1200; x < 1240; x += 3) {
+        QImage line(2560, 1600, QImage::Format_RGB32);
+        line.fill(Qt::black);
+        for (int y = 0; y < 1600; ++y)
+            for (int wide = 0; wide < 4; ++wide) line.setPixel(x + wide, y, 0xffffffff);
+        const QImage small = screenPicture(line);
+        int sum = 0;
+        for (int i = 0; i < PictureWidth; ++i) sum += qRed(small.pixel(i, 10));
+        least = std::min(least, sum);
+    }
+    check(least > 10, "a thin line does not fall between the places looked at");
+}
+
+// Nothing has to be drawn while an effect that only shows the picture has a still one; the others never stop.
+static void resting(const LampLayout &board) {
+    for (const LiveMode mode : screenModes) {
+        Player player{board, mode};
+        player.show(screenPicture(samples::page(0)), 0.5);
+        const QImage scrolled = screenPicture(samples::page(0.3));
+        player.show(scrolled);
+        if (mode == LiveMode::Screen) check(!player.history.show->resting(), "a small change is still easing in");
+        player.show(scrolled, 3);
+        check(player.history.show->resting() == (mode == LiveMode::Screen), "only the picture itself comes to rest");
+        const Colors before = player.last;
+        if (mode == LiveMode::Screen) check(player.show(scrolled, 1) == before, "nothing changes at rest");
+    }
+    // Black bars that a paused film leaves are taken away even though no new picture comes.
+    Player paused{board, LiveMode::Screen};
+    paused.show(screenPicture(samples::film(4, false)), 1);
+    const QImage film = screenPicture(samples::film(4));
+    paused.show(film);
+    check(!paused.history.show->resting(), "new bars are watched for a moment");
+    paused.show(film, 3);
+    check(paused.history.show->resting() && apart(paused.last, Player{board, LiveMode::Screen}.show(film), 0, 102) < 0.02, "and then taken away");
+}
+
+// How bright a light was meant to be, before the curve that LEDs need.
+static double seen(int channel) { return std::pow(channel / 255.0, 1 / 1.5); }
+
+// The part of a picture without bars that belongs to a key: the keys share it evenly, however many rows they have.
+static QImage behind(const QImage &scene, QPointF place) {
+    const int x = int(place.x() * samples::Width), y = int((6 * place.y() + 0.5) / 7 * samples::Height);
+    return scene.copy(QRect(x - 8, y - 8, 16, 16).intersected(scene.rect()));
+}
+
+struct Patch {
+    QColor mean;
+    double unlike = 0;  // how far its colours lie apart, 0..1
+};
+static Patch patch(const QImage &part) {
+    std::array<double, 3> sum{}, squares{};
+    for (int y = 0; y < part.height(); ++y)
+        for (int x = 0; x < part.width(); ++x) {
+            const QRgb p = part.pixel(x, y);
+            const std::array<double, 3> c{qRed(p) / 255.0, qGreen(p) / 255.0, qBlue(p) / 255.0};
+            for (size_t i = 0; i < 3; ++i) sum[i] += c[i], squares[i] += c[i] * c[i];
+        }
+    const double n = part.width() * part.height();
+    double spread = 0;
+    for (size_t i = 0; i < 3; ++i) spread = std::max(spread, squares[i] / n - sum[i] / n * sum[i] / n);
+    return {QColor::fromRgbF(float(sum[0] / n), float(sum[1] / n), float(sum[2] / n)), std::sqrt(std::max(0.0, spread))};
+}
+
+static double correlation(const std::vector<float> &a, const std::vector<float> &b) {
+    double meanA = 0, meanB = 0, both = 0, ownA = 0, ownB = 0;
+    for (size_t i = 0; i < a.size(); ++i) meanA += a[i] / double(a.size()), meanB += b[i] / double(b.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double x = a[i] - meanA, y = b[i] - meanB;
+        both += x * y, ownA += x * x, ownB += y * y;
+    }
+    return both / std::sqrt(std::max(1e-12, ownA * ownB));
+}
+
+// "Screen color sync" is what the eye compares with the screen: right colours at the right places, at the right time.
+static void accuracy(const LampLayout &board) {
+    const bool verbose = qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE");
+    struct Shot {
+        const char *name;
+        QImage screen, scene;  // the scene is the screen without its bars
+    };
+    const Shot shots[]{{"game", samples::game(1), samples::game(1)}, {"street", samples::film(1), samples::film(1, false)},
+                       {"room", samples::film(4), samples::film(4, false)}, {"page", samples::page(0.6), samples::page(0.6)}};
+    for (const Shot &shot : shots) {
+        Player player{board, LiveMode::Screen};
+        const Colors &keys = player.show(shot.screen, 0.5);
+        int colored = 0, right = 0, grey = 0, pale = 0;
+        std::vector<float> bright, shown;
+        for (int lamp = 0; lamp < 102; ++lamp) {
+            const Patch part = patch(behind(shot.scene, board.place(lamp)));
+            const QColor key(keys[lamp]);
+            bright.push_back(float(part.mean.valueF())), shown.push_back(float(seen(key.value())));
+            if (part.unlike > 0.09 || part.mean.valueF() < 0.15) continue;
+            if (part.mean.hsvSaturationF() > 0.3) ++colored, right += hueDistance(key.rgb(), part.mean.rgb()) <= 20;
+            else if (part.mean.hsvSaturationF() < 0.06) ++grey, pale += key.hsvSaturationF() < 0.35;
+        }
+        const double order = correlation(bright, shown);
+        if (verbose) std::cerr << shot.name << ": " << right << " of " << colored << " keys have the hue of their part, " << pale << " of " << grey << " stay pale, brightness follows by " << order << '\n';
+        check(right >= 0.95 * colored && pale >= 0.95 * grey && colored + grey > 8, "a key has the colour of the part of the screen behind it");
+        check(order > 0.75, "a key is as bright as its part of the screen, compared with the others");
+    }
+
+    // Black bars belong to the monitor, not to the film: no key is lost to them.
+    const Colors barred = Player{board, LiveMode::Screen}.show(samples::film(4), 0.5), whole = Player{board, LiveMode::Screen}.show(samples::film(4, false), 0.5);
+    check(apart(barred, whole, 0, 102) < 0.06, "a film with black bars fills the keyboard");
+    // A menu in the bars gives them back at once, and a dark sky is no bar.
+    Player menu{board, LiveMode::Screen};
+    menu.show(samples::film(4), 0.5);
+    QImage image = samples::film(4);
+    {
+        QPainter p(&image);
+        p.fillRect(0, 0, samples::Width, samples::Bar, QColor(200, 40, 40));
+    }
+    check(QColor(menu.show(image)[5]).red() > 2 * QColor(menu.last[5]).green(), "something in a bar is seen at once");
+    image = samples::plain(QColor(4, 5, 9));
+    {
+        QPainter p(&image);
+        p.fillRect(40, 60, 60, 50, QColor(230, 200, 80));
+    }
+    const Colors night = Player{board, LiveMode::Screen}.show(image, 1);
+    int lit = 0;
+    for (int lamp = 0; lamp < 102; ++lamp) lit += QColor(night[lamp]).value() > 90;
+    check(lit > 5 && lit < 35, "a dark picture with one light is not cropped to that light");
+
+    // A dark scene can be seen, yet it stays darker than a bright one.
+    const Colors street = Player{board, LiveMode::Screen}.show(samples::film(1), 0.5);
+    const double most = QColor(*std::max_element(street.cbegin(), street.cbegin() + 102, [](QRgb a, QRgb b) { return QColor(a).value() < QColor(b).value(); })).valueF();
+    check(most > 0.4 && light(street, 0, 102) < 0.5 * light(barred, 0, 102), "a dark scene is lifted, but not to daylight");
+
+    // A cut is there with the first frame; the noise of the film never shows.
+    Player movie{board, LiveMode::Screen};
+    double flicker = 0;
+    for (int i = 0; i <= 52; ++i) {
+        const Colors before = movie.last;
+        movie.show(samples::film(i * EffectTick));
+        if (i > 20 && i < 52) flicker = std::max(flicker, apart(movie.last, before, 0, 102));
+    }
+    check(flicker < 0.012, "film noise does not flicker on the keys");
+    check(apart(movie.last, Player{board, LiveMode::Screen}.show(samples::film(2.6)), 0, 102) < 0.02, "a cut is not smoothed away");
+}
+
+// All effects see the same moving screens. Each answers to what is on them, and none looks like another.
+static void sameScreensForAll(const LampLayout &board) {
+    const bool verbose = qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE");
+    constexpr int Frames = 100, From = 20, Every = 4;
+    std::array<std::vector<QImage>, 3> screens;
+    for (int i = 0; i < Frames; ++i) {
+        const double t = i * EffectTick;
+        screens[0].push_back(screenPicture(samples::game(t)));
+        screens[1].push_back(screenPicture(samples::film(t)));
+        screens[2].push_back(screenPicture(samples::page(t)));
+    }
+    std::vector<std::array<std::vector<float>, 3>> all;
+    for (const LiveMode mode : screenModes) {
+        auto &own = all.emplace_back();
+        for (size_t s = 0; s < screens.size(); ++s) {
+            Player player{board, mode};
+            for (int i = 0; i < Frames; ++i) {
+                const double t = i * EffectTick, beat = std::fmod(t, 0.5);
+                player.history.sound = {0.2 + 0.8 * std::exp(-beat / 0.15), 0.5, 0.3, std::exp(-beat / 0.12), unsigned(t / 0.5) + 1};
+                player.show(screens[s][size_t(i)]);
+                if (i < From || i % Every) continue;
+                for (int lamp = 0; lamp < 102; ++lamp)
+                    for (int channel : {qRed(player.last[lamp]), qGreen(player.last[lamp]), qBlue(player.last[lamp])}) own[s].push_back(float(seen(channel)));
+            }
+        }
+        // The same moments of two screens, beside how bright the effect is.
+        double change = 0, level = 0;
+        for (const auto &[a, b] : {std::pair<size_t, size_t>{0, 1}, {0, 2}, {1, 2}})
+            for (size_t i = 0; i < own[a].size(); i += 3) {
+                double differs = 0, high = 0;
+                for (size_t c = i; c < i + 3; ++c) differs = std::max(differs, double(std::abs(own[a][c] - own[b][c]))), high = std::max(high, double(std::max(own[a][c], own[b][c])));
+                change += differs, level += high;
+            }
+        if (verbose) std::cerr << int(mode) << " changes by " << change / level << " with the screen\n";
+        check(change / level > 0.25, "another screen gives another keyboard");
+    }
+    for (size_t a = 0; a < all.size(); ++a)
+        for (size_t b = 0; b < a; ++b) {
+            double alike = 0;
+            for (size_t s = 0; s < screens.size(); ++s) alike += correlation(all[a][s], all[b][s]) / double(screens.size());
+            if (verbose && alike > 0.3) std::cerr << int(screenModes[a]) << " and " << int(screenModes[b]) << " are alike by " << alike << '\n';
+            check(alike < 0.5, "no effect is a copy of another one");
+        }
+}
+
+// What happens on the left of the screen happens on the left of the keyboard.
+static void rightPlace(const LampLayout &board) {
+    const bool verbose = qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE");
+    for (const LiveMode mode : screenModes) {
+        std::array<double, 2> side{};
+        for (const int right : {0, 1}) {
+            Player player{board, mode};
+            double weight = 1e-6, sum = 0;
+            for (int i = 0; i < 80; ++i) {
+                // A red ball bounces in one half of a grey room.
+                QImage image = samples::plain(QColor(60, 62, 66));
+                QPainter p(&image);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(230, 40, 30));
+                p.drawEllipse(QPointF((right ? 240 : 80) + 40 * std::sin(0.35 * i), 90 + 45 * std::sin(0.52 * i)), 22, 22);
+                p.end();
+                player.show(screenPicture(image));
+                if (i < 30) continue;
+                for (int lamp = 0; lamp < 102; ++lamp) {
+                    const double level = std::pow(seen(QColor(player.last[lamp]).value()), 2);
+                    weight += level, sum += level * board.place(lamp).x();
+                }
+            }
+            side[size_t(right)] = sum / weight;
+        }
+        if (verbose) std::cerr << int(mode) << " moves its light by " << side[1] - side[0] << " with the ball\n";
+        // The others spread their light on purpose: over the whole keyboard, or in a figure of their own.
+        constexpr std::array there{LiveMode::MotionEmbers, LiveMode::StainedGlass, LiveMode::InkContour, LiveMode::DepthOfField, LiveMode::MotionComet, LiveMode::PaintSplash,
+                                   LiveMode::RisingBubbles, LiveMode::RadarSweep, LiveMode::Fireflies, LiveMode::ScreenShockwave, LiveMode::KoiPond};
+        check(std::find(there.begin(), there.end(), mode) == there.end() || side[1] - side[0] > 0.08, "the light is where the screen moves");
+    }
+}
+
 static void beats(const LampLayout &board) {
     const QImage image = paint(pictures[0], 1);
     for (const LiveMode mode : {LiveMode::ScreenPulse, LiveMode::ScreenBars, LiveMode::ScreenShockwave}) {
@@ -350,5 +594,10 @@ int main() {
     screenReactive(zones);
     whatEachFollows(keyboard);
     beats(board);
+    smallPicture();
+    resting(board);
+    accuracy(board);
+    rightPlace(board);
+    sameScreensForAll(board);
     everyEffect(board, zones, keyboard);
 }
