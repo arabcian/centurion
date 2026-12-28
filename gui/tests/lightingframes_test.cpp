@@ -176,6 +176,14 @@ static void beatFrameTests() {
         check(exact >= 0.9 * lights.size(), "and is not left to the next regular frame");
         check(ear.locked() && std::abs(ear.tempo() - 128) < 1, "the tempo shown is the music's");
     }
+    // A fast drum with hats between is not taken for a slower tempo.
+    kicks.clear(), hats.clear();
+    for (double at = 0.5; at < 12; at += 60 / 174.0) kicks << at, hats << at + 30 / 174.0;
+    const auto fast = drums(12, kicks, hats);
+    SoundEar ear;
+    for (qsizetype at = 0; at + AudioBlockBytes <= fast.size(); at += AudioBlockBytes)
+        ear.hear(QByteArrayView(fast).sliced(at, AudioBlockBytes), double(AudioSamples) / AudioRate);
+    check(ear.locked() && std::abs(ear.tempo() - 174) < 2, "nor is a fast tempo shown as a slower one");
 }
 
 // A person at the drums: the tempo wanders around 112 beats a minute, every hit is up to 25 ms early or late, and

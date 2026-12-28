@@ -51,7 +51,7 @@ public:
     /// Seconds without any sound.
     double quiet() const { return quiet_; }
     /// Beats a minute, and whether the next ones are known.
-    double tempo() const { return 60 / tracker_.pace(); }
+    double tempo() const { return 60 / (even_ ? repeat_ : tracker_.pace()); }
     bool locked() const { return quiet_ < 2 && (repeat_ > 0 || aksak() || tracker_.believed()); }
     /// Seconds until the next expected beat is to be drawn; Never when none is known.
     static constexpr double Never = 1000;
