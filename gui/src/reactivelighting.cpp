@@ -10,6 +10,8 @@
 #include "screenpicture.h"
 #include "screenportal.h"
 #include "simulationguard.h"
+#include "soundoutput.h"
+#include "syncdialog.h"
 #include "theme.h"
 
 #include <QActionGroup>
@@ -37,6 +39,7 @@
 #include <QWidget>
 #include <utility>
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #ifdef CENTURION_SCREEN_CAPTURE
 #include <QMediaCaptureSession>
@@ -198,6 +201,13 @@ constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
+// SoundEar::Lead without what it assumes for the wait for a frame (48 ms) and for sending one (66 ms): capturing the
+// sound and the controller's own share. A frame on a beat does not wait, and the helper measures how long it takes.
+constexpr double CaptureSeconds = 0.056;
+// The light against the sound (ms) is saved under the name of the output.
+QString syncKey(const QString &output) {
+    return QStringLiteral("lighting/sync/") + (output.isEmpty() ? QStringLiteral("any") : QString(output).replace('/', '_'));
+}
 // `streamSession_` of a launch restore's helper: no lighting access session authorized it, and it needs no start signal.
 constexpr quint64 RestoreSession = ~quint64(0);
 
@@ -237,6 +247,7 @@ struct ReactiveLighting::ScreenCapture {
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
       resource_(new ResourceReactive(access, *sources_, this)),
+      output_(new SoundOutput(this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
       // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
       rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
@@ -252,6 +263,16 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
+    beat_.setSingleShot(true);
+    beat_.setTimerType(Qt::PreciseTimer);
+    connect(&beat_, &QTimer::timeout, this, [this] {
+        if (usesAudio(mode_)) renderAudio(true);
+        else if (lighting::hearsSound(mode_)) renderScreen(true);
+    });
+    connect(output_, &SoundOutput::changed, this, [this] {
+        offset_.reset();
+        if (sync_) sync_->setOutput(output_->title(), syncOffset());
+    });
     tick_.setTimerType(Qt::PreciseTimer);
     tick_.setInterval(25);
     consolelog::watch(helper_);
@@ -517,6 +538,63 @@ QWidget *ReactiveLighting::statusLine(QWidget *parent) {
     return line;
 }
 
+QWidget *ReactiveLighting::rhythmLine(QWidget *parent) {
+    auto *line = new QWidget(parent);
+    auto *row = new QHBoxLayout(line);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(theme::GAP_S);
+    auto *tempo = new QLabel(line);
+    tempo->setObjectName(QStringLiteral("rhythm"));
+    tempo->setProperty("role", "muted");
+    tempo->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    tempo->setToolTip(tr("The tempo the light follows. Locked: the next beats are known and drawn on time."));
+    const QString locked = tr("%1 BPM · locked"), searching = tr("Finding the rhythm…");
+    // The longest text's width, so that the row stands still while the number changes.
+    tempo->setMinimumWidth(std::max(tempo->fontMetrics().horizontalAdvance(locked.arg(888)), tempo->fontMetrics().horizontalAdvance(searching)) + 4);
+    auto *sync = new QPushButton(tr("Sync…"), line);
+    sync->setObjectName(QStringLiteral("liveSync"));
+    sync->setToolTip(tr("Set the light against the sound, for example for wireless headphones. Needs a running sound effect."));
+    row->addWidget(tempo);
+    row->addWidget(sync);
+    connect(sync, &QPushButton::clicked, this, [this, line] { openSync(line->window()); });
+    const auto state = [this, sync] { sync->setEnabled(usesAudio(mode_) && !layout_.lamps.isEmpty()); };
+    connect(this, &ReactiveLighting::changed, sync, state);
+    state();
+    const auto show = [this, tempo, locked, searching, shown = 0.0, since = QElapsedTimer()]() mutable {
+        if (!onscreen::visible(tempo) || (hearing() && since.isValid() && since.elapsed() < 400)) return;
+        since.start();
+        const auto &ear = levels_.ear;
+        // A number that wavers between two neighbours stays.
+        if (ear.locked() && std::abs(ear.tempo() - shown) > 0.7) shown = ear.tempo();
+        const bool running = hearing() && !layout_.lamps.isEmpty() && ear.quiet() < 2;
+        const QString text = !running ? QString() : ear.locked() ? locked.arg(std::lround(shown)) : searching;
+        if (tempo->text() != text) tempo->setText(text);
+    };
+    connect(this, &ReactiveLighting::frameShown, tempo, show);
+    onscreen::whenShown(tempo, show);
+    return line;
+}
+
+void ReactiveLighting::openSync(QWidget *parent) {
+    if (sync_ || !usesAudio(mode_) || layout_.lamps.isEmpty()) return;
+    sync_ = new SyncDialog(parent);
+    sync_->setAttribute(Qt::WA_DeleteOnClose);
+    offset_ = syncOffset();
+    sync_->setOutput(output_->title(), *offset_);
+    // Whatever played before says nothing about the click.
+    levels_ = {};
+    connect(sync_, &SyncDialog::moved, this, [this](int offset) { offset_ = offset; });
+    connect(this, &ReactiveLighting::frameShown, sync_, [this] { if (sync_) sync_->setFollowing(levels_.ear.locked()); });
+    connect(sync_, &QDialog::finished, this, [this](int result) {
+        if (result == QDialog::Accepted && offset_)
+            guiSettings().setValue(syncKey(output_->name()), *offset_);
+        offset_.reset();
+        sync_ = nullptr;
+        levels_ = {};
+    });
+    sync_->open();
+}
+
 QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *scroll = new QScrollArea(parent);
     scroll->setObjectName(QStringLiteral("liveEffectsPage"));
@@ -546,6 +624,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
     if (headRow) {
+        headRow->addWidget(rhythmLine(head));
         headRow->addWidget(rotate);
         headRow->addWidget(off);
         root->addWidget(head);
@@ -741,7 +820,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         keyboardLayout->addWidget((new ActionBar(nullptr, strip({caption, areaChoice, letters, wasd}), nullptr))->bare(HEAD_ROW));
         area->deleteLater();
         root->addWidget(new Flanks(soundBox, keyboard, screenBox, KEYBOARD_SIDE, KEYBOARD_MIDDLE), 1);
-        root->addWidget(new ActionBar(status, off, rotate));
+        root->addWidget(new ActionBar(status, off, strip({rhythmLine(head), rotate})));
         head->deleteLater();
     } else {
         root->addWidget(keyboard, 1);
@@ -1156,11 +1235,16 @@ void ReactiveLighting::readHelper() {
             else recover(tr("Lighting helper: %1").arg(error));
             continue;
         }
+        if (const double beat = reply.value("beat_us").toDouble(); beat > 0) {
+            beatSeconds_ = std::clamp(beat / 1e6, 0.001, 0.2);
+            continue;
+        }
         if (streamSession_ && reply.value("streaming").toBool()) {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
                 userStream_ = reply.value("user_stream").toBool();
+                beatFrames_ = reply.value("beats").toBool();
                 if (!userStream_ && streamSession_ != access_.session()) {
                     stop({});
                     continue;
@@ -1193,7 +1277,7 @@ void ReactiveLighting::readAudio() {
     if ((!usesAudio(mode_) && !lighting::hearsSound(mode_)) || bytes.isEmpty()) return;
     pcm_.append(bytes);
     // Every sample since the last frame is kept (a quarter of a second at most): a drum hit between two frames counts.
-    constexpr qsizetype most = lighting::AudioRate / 4 * lighting::AudioSampleBytes;
+    const qsizetype most = qsizetype((0.25 + held_) * lighting::AudioRate) * lighting::AudioSampleBytes;
     const auto overflow = pcm_.size() - most;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     unheard_ = std::min(unheard_ + bytes.size(), pcm_.size());
@@ -1203,16 +1287,51 @@ void ReactiveLighting::readAudio() {
     renderAudio();
 }
 
-bool ReactiveLighting::frameDue() const {
+bool ReactiveLighting::frameDue(bool beat) const {
     return !layout_.lamps.isEmpty() && helper_->state() == QProcess::Running && helper_->bytesToWrite() == 0
-        && (!lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs);
+        && (beat || !lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs);
 }
 
 // The time the effect advances by in this frame: the real time since the previous one.
 double ReactiveLighting::frameSeconds() {
-    if (lastRender_.isValid()) return lastRender_.restart() / 1000.0;
+    // In nanoseconds: rounded down to whole milliseconds, the ear's clock would lose a second a minute.
+    const double seconds = lastRender_.isValid() ? lastRender_.nsecsElapsed() / 1e9 : lighting::EffectTick;
     lastRender_.start();
-    return lighting::EffectTick;
+    return seconds;
+}
+
+bool ReactiveLighting::hearing() const { return usesAudio(mode_) || lighting::hearsSound(mode_); }
+
+int ReactiveLighting::syncOffset() const {
+    return std::clamp(guiSettings().value(syncKey(output_->name()), 0).toInt(),
+                      SyncDialog::Earliest, SyncDialog::Latest);
+}
+
+void ReactiveLighting::setLead() {
+    if (!offset_) offset_ = syncOffset();
+    const double lead = (beatFrames_ && beatSeconds_ > 0 ? CaptureSeconds + beatSeconds_ : lighting::SoundEar::Lead) - *offset_ / 1000.0;
+    levels_.ear.lead = std::max(0.0, lead);
+    held_ = std::max(0.0, -lead);
+}
+
+QByteArray ReactiveLighting::freshSound(qsizetype least) {
+    const auto end = std::min(pcm_.size(), pcm_.size() % lighting::AudioSampleBytes + qsizetype(held_ * lighting::AudioRate) * lighting::AudioSampleBytes);
+    const auto fresh = std::max<qsizetype>(0, unheard_ - end) / lighting::AudioSampleBytes * lighting::AudioSampleBytes;
+    levels_.fresh = int(fresh / lighting::AudioSampleBytes);
+    unheard_ = std::min(unheard_, end);
+    return pcm_.chopped(end).right(std::max(least, fresh));
+}
+
+void ReactiveLighting::awaitBeat() {
+    // Further ahead than a frame takes, and near enough that another frame corrects it.
+    const double next = levels_.ear.next();
+    if (next > 0.3) {
+        beat_.stop();
+        return;
+    }
+    const int ms = int(std::ceil(next * 1000));
+    beat_.start(ms);
+    if (beatFrames_) helper_->write(QByteArray("n" + QByteArray::number(ms) + '\n'));
 }
 
 bool ReactiveLighting::rotates(Mode mode) const { return usesScreen(mode) ? rotateScreen_ : rotateColors_; }
@@ -1223,21 +1342,21 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
     return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
 }
 
-void ReactiveLighting::renderAudio() {
-    if (!usesAudio(mode_) || !frameDue()) return;
+void ReactiveLighting::renderAudio(bool beat) {
+    if (!usesAudio(mode_) || !frameDue(beat)) return;
+    setLead();
     // While playback is flowing: everything new since the last frame, and at least the newest 1024 samples (21 ms).
     QByteArray block;
-    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75 && pcm_.size() >= lighting::AudioBlockBytes) {
-        const auto cut = pcm_.size() % lighting::AudioSampleBytes, fresh = std::max<qsizetype>(0, unheard_ - cut);
-        block = pcm_.chopped(cut).right(std::max<qsizetype>(lighting::AudioBlockBytes, fresh));
-        levels_.fresh = int(fresh / lighting::AudioSampleBytes);
-        unheard_ = cut;
-    }
+    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75) block = freshSound(lighting::AudioBlockBytes);
+    if (block.size() < lighting::AudioBlockBytes) block.clear();
     levels_.seconds = frameSeconds();
     bool hasSignal;
+    const unsigned beats = levels_.ear.beat.count;
     auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
+    if (sync_) frame = lighting::syncFrame(layout_, levels_);
     lighting::limitFlashes(frame, flashes_, levels_.seconds);
-    submitFrame(frame);
+    submitFrame(frame, levels_.ear.beat.count != beats);
+    awaitBeat();
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
         ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -1313,17 +1432,19 @@ void ReactiveLighting::screenImage(const QImage &image) {
     renderScreen();
 }
 
-void ReactiveLighting::renderScreen() {
-    if (captured_.isNull() || !frameDue()) return;
+void ReactiveLighting::renderScreen(bool beat) {
+    if (captured_.isNull() || !frameDue(beat)) return;
     // An effect that has come to rest on a still picture has nothing new to show.
     const bool animated = rotates(mode_) || flashes_.held || !motion_.show || !motion_.show->resting();
-    if (!screenDirty_ && !animated) return;
+    if (!beat && !screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
+    const unsigned beats = levels_.ear.beat.count;
     listen(motion_.seconds);
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
     lighting::limitFlashes(frame, flashes_, motion_.seconds);
     if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
-    if (submitFrame(frame)) screenDirty_ = false;
+    if (submitFrame(frame, levels_.ear.beat.count != beats)) screenDirty_ = false;
+    if (lighting::hearsSound(mode_)) awaitBeat();
 }
 
 // What the screen and sound effects hear: every sample since the last frame goes through the same ear as the sound
@@ -1331,13 +1452,9 @@ void ReactiveLighting::renderScreen() {
 void ReactiveLighting::listen(double seconds) {
     motion_.sound = {};
     if (!lighting::hearsSound(mode_)) return;
+    setLead();
     QByteArray block;
-    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75) {
-        const auto cut = pcm_.size() % lighting::AudioSampleBytes;
-        const auto fresh = std::max<qsizetype>(0, unheard_ - cut);
-        block = pcm_.chopped(cut).right(fresh);
-        unheard_ = cut;
-    }
+    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75) block = freshSound(0);
     auto &ear = levels_.ear;
     ear.hear(block, std::clamp(seconds, 0.0, 0.5));
     motion_.sound = {ear.level[lighting::SoundEar::Bass], ear.level[lighting::SoundEar::Mid], ear.level[lighting::SoundEar::Treble],
@@ -1346,6 +1463,7 @@ void ReactiveLighting::listen(double seconds) {
 
 // The playback monitor runs for the sound effects and for the screen effects that hear sound.
 void ReactiveLighting::startMonitor(const QString &parec) {
+    output_->start();
     audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                         QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
                         QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
@@ -1356,6 +1474,8 @@ void ReactiveLighting::syncMonitor() {
     if (!usesScreen(mode_)) return;
     if (!lighting::hearsSound(mode_)) {
         if (audio_.state() != QProcess::NotRunning) audio_.kill();
+        output_->stop();
+        beat_.stop();
         pcm_.clear();
         unheard_ = 0;
     } else if (const QString parec = audioTool(); !parec.isEmpty() && audio_.state() == QProcess::NotRunning) {
@@ -1365,7 +1485,7 @@ void ReactiveLighting::syncMonitor() {
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
 // written whenever the pipe is drained. The previews draw exactly the frame the keyboard was sent.
-bool ReactiveLighting::submitFrame(const QByteArray &source) {
+bool ReactiveLighting::submitFrame(const QByteArray &source, bool beat) {
     if (!userStream_ && !access_.granted()) return false;
     if (source.isEmpty()) return false;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
@@ -1379,6 +1499,7 @@ bool ReactiveLighting::submitFrame(const QByteArray &source) {
     }
     const QByteArray &frame = scaled ? scaled_ : source;
     if (frame == previousFrame_) return true;
+    if (beat && beatFrames_) helper_->write("!", 1);
     if (helper_->write(frame) == frame.size()) {
         // Swapped, not copied: the scaled buffer then holds the older frame's storage for the next one.
         if (scaled) previousFrame_.swap(scaled_);
@@ -1399,6 +1520,11 @@ void ReactiveLighting::stop(const QString &status) {
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();
     tick_.stop();
+    beat_.stop();
+    beatFrames_ = false;
+    beatSeconds_ = held_ = 0;
+    output_->stop();
+    if (sync_) sync_->reject();
     layout_ = {};
     pcm_.clear();
     unheard_ = 0;

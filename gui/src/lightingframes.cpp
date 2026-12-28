@@ -230,6 +230,15 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     return drawSound(layout, mode, state);
 }
 
+QByteArray syncFrame(const LampLayout &layout, const AudioLevels &levels) {
+    const int light = int(std::lround(8 + 232 * levels.ear.pulse(levels.ear.beat, 0.07, 0.04)));
+    QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
+    char *to = out.data();
+    for (qsizetype i = 0; i < layout.lamps.size(); ++i) to = writeRgb(to, qRgb(light, light, light));
+    *to = '\n';
+    return out;
+}
+
 static QRgb mix(QRgb a, QRgb b, double weight) {
     return qRgb(int(std::lerp(qRed(a), qRed(b), weight)), int(std::lerp(qGreen(a), qGreen(b), weight)),
                 int(std::lerp(qBlue(a), qBlue(b), weight)));

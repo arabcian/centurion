@@ -379,7 +379,7 @@ enum Line {
     Next(u16),
 }
 
-/// "rrggbb" per lamp is a frame, the same after "b" one on a beat, "n120" announces one in 120 ms.
+/// "rrggbb" per lamp is a frame, the same after "!" one on a beat, "n120" announces one in 120 ms.
 fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Option<Result<Line, String>> {
     line.clear();
     // Six digits per lamp plus room for the mark and CRLF. A longer unterminated line is rejected.
@@ -390,7 +390,7 @@ fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Opt
             if let Some(ms) = s.strip_prefix('n') {
                 return ms.trim_end().parse().map(Line::Next).map_err(|e| format!("next beat: {e}"));
             }
-            let (s, beat) = s.strip_prefix('b').map_or((s, false), |s| (s, true));
+            let (s, beat) = s.strip_prefix('!').map_or((s, false), |s| (s, true));
             parse_frame(s, lamps).map(|colors| Line::Frame { colors, beat })
         })),
         Err(e) => Some(Err(format!("stdin: {e}"))),
@@ -700,9 +700,10 @@ mod tests {
         assert_eq!(read_line(&mut good, &mut line, 1), frame(0, 17, 34, false));
         assert_eq!(read_line(&mut good, &mut line, 1), frame(17, 34, 51, false));
         assert_eq!(read_line(&mut good, &mut line, 1), None);
-        let mut marked = &b"n120\nb001122\r\nn9x\nn70000\n"[..];
+        let mut marked = &b"n120\n!001122\r\nb01122\r\nn9x\nn70000\n"[..];
         assert_eq!(read_line(&mut marked, &mut line, 1), Some(Ok(Line::Next(120))));
         assert_eq!(read_line(&mut marked, &mut line, 1), frame(0, 17, 34, true));
+        assert_eq!(read_line(&mut marked, &mut line, 1), frame(0xb0, 17, 34, false), "a colour may begin with any digit");
         for _ in 0..2 { assert!(read_line(&mut marked, &mut line, 1).unwrap().is_err()); }
         let mut oversized = &b"001122       \n"[..];
         assert!(read_line(&mut oversized, &mut line, 1).unwrap().is_err());
