@@ -485,6 +485,29 @@ static void overviewTest() {
             return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
+        if (theme::experimentalEnabled()) {
+            auto *emblem = overview->findChild<QFrame *>("healthEmblem");
+            auto *sensor = overview->findChild<QLabel *>("healthTemperature");
+            CHECK(emblem && sensor);
+            CHECK(qAbs(emblem->x() * 2 + emblem->width() - emblem->parentWidget()->width()) <= 1);
+            const QRect before = emblem->geometry();
+            const QString original = sensor->text();
+            // Find a width where only the longer message wraps with this font.
+            const QString normal = QStringLiteral("Current CPU temperature: 65.4 °C");
+            const QString missing = QStringLiteral("Current CPU temperature: unavailable");
+            const int width = sensor->fontMetrics().horizontalAdvance(normal) + 1;
+            sensor->setText(normal);
+            emblem->layout()->activate();
+            const int height = sensor->heightForWidth(width);
+            const QRect row = sensor->geometry();
+            for (const auto &text : {missing, QStringLiteral("Current CPU temperature: 100.0 °C"), QString()}) {
+                sensor->setText(text);
+                emblem->layout()->activate();
+                CHECK(sensor->heightForWidth(width) == height);
+                CHECK(sensor->geometry() == row && emblem->geometry() == before);
+            }
+            sensor->setText(original);
+        }
         const int firstHeight = areaGrid->rowMinimumHeight(0);
         host.resize(1651, 850);
         QApplication::processEvents();
