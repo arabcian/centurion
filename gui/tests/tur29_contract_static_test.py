@@ -14,7 +14,7 @@ assert 'scenes::sceneObject' in gui('scenestab.cpp') and 'Firmware limits' in gu
 assert 'x.isUndefined()' in gui('profilediff.h') and 'y.isUndefined()' in gui('profilediff.h')
 assert 'show all events'.lower() in gui('scenestab.cpp').lower() and 'groups.value(e.id' in gui('scenestab.cpp')
 assert 'tuneoutcome::scene(' in gui('scenes.cpp')
-assert 'mismatch_count' in gui('tuneoutcome.h') and 'readback_missing' in gui('tuneoutcome.h')
+assert 'tunerefusal::sentence(' in gui('tuneoutcome.h') and 'mismatch_count' in gui('tunerefusal.h') and 'readback_missing' in gui('tunerefusal.h')
 assert 'scenes::activeScene() == name' in gui('scenestab.cpp') and '? theme::OK' in gui('scenestab.cpp')
 assert 'captured_ = entries;' in gui('kernelparamspage.cpp') and 'QSaveFile f(path)' in gui('kernelparamspage.cpp')
 assert '"entries", captured_' in gui('kernelparamspage.cpp') and 'value_limit_bytes' in gui('kernelparamspage.cpp')
@@ -24,4 +24,13 @@ rust=read('crates/centurion-helpers/src/nvreg.rs')
 assert '"-p", module' in rust and 'crate::trusted_path' in rust and 'validate_dynamic' in rust
 assert 'let catalog = discover();' in rust and 'file unchanged' in rust
 assert 'iommu.strict=0' in gui('bootadvisor.cpp') and 'cpuhp.parallel=0' in gui('bootadvisor.cpp')
+# The words of tune-helper are quoted to the user, never compared: codes and fields decide (tunerefusal.h).
+import re
+helper=read('crates/centurion-helpers/src/bin/tune-helper.rs')+read('crates/centurion-helpers/src/tune.rs')+read('crates/centurion-helpers/src/autotune.rs')
+said={x for x in re.findall(r'"((?:[^"\\\n]|\\.)*)"', helper) if ' ' in x and '{' not in x}
+for name in ('optimizetab.cpp','optimizestudio.cpp','optimizeviews.cpp','tuneissues.h','tunerefusal.h','tuneoutcome.h','tunehistory.h','tuneplan.h','tray.cpp','presetapprovals.cpp','scenes.cpp'):
+    for m in re.finditer(r'(?:[=!]=\s*|(?:contains|startsWith|endsWith|indexOf|compare)\(\s*)(?:QLatin1String\(|QStringLiteral\()?"((?:[^"\\]|\\.)*)"', gui(name)):
+        text=m.group(1)
+        if text in ('More performance', 'Leaner memory'): continue  # names of a proposal's balances, no reasons
+        assert not (re.search(r'\w\w \w\w', text) and any(x.startswith(text) for x in said)), f'{name} compares a text of the helper: {text!r}'
 print('PASS: Tour 29 user-request source contracts (not Qt/Rust behavior tests)')

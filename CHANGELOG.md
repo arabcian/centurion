@@ -19,6 +19,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
+- **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
+  was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
+  setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.
+- **Risky settings are asked for before they are tried**, each with what can happen. One that can cost data or make a device disappear needs its own
+  tick. The rest is written at once and stays, also when the trial of the risky ones is not confirmed.
+- **The page says before Apply what will become of a value**: rounded, outside the limit, or waiting for another setting. Fields know the limits of the
+  running kernel, where they come from, and the unit.
+- **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
+  computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
+- "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
 - **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
   `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
   memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts

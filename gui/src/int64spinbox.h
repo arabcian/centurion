@@ -22,6 +22,10 @@ public:
     void setClampAbove(bool on) { clampAbove_ = on; }
     /// Shows a value with the largest unit that divides it ("256 MiB", "500 µs"). Off by default: plain numbers.
     void setFriendly(bool on) { friendly_ = on; showValue(); }
+    /// The name of the unit behind a friendly number ("67584 KiB"), for one that is never converted. It need not be typed.
+    void setUnit(const QString &unit) { if (unit != unit_) { unit_ = unit; showValue(); } }
+    /// The same for a text beside the box. 0 and -1 have meanings of their own.
+    static QString withUnit(const QString &number, qint64 value, const QString &unit) { return value > 0 && !unit.isEmpty() ? number + QLatin1Char(' ') + unit : number; }
     /// Shows a word instead of the number, for a value that is none ("mixed"). The number behind it is where the
     /// arrows start. The next number, typed or stepped to, replaces it and counts as a change even if it is the same.
     void setWord(const QString &token, const QString &shown);
@@ -50,7 +54,11 @@ private:
     bool parseEditor(const QString &text, qint64 *out) const;
     bool parseInRange(const QString &text, qint64 *out = nullptr) const;
     QString word_, shown_;
-    QString display(qint64 value) const { return friendly_ ? friendly(value, byteUnits_, timeUnit_) : QString::number(value); }
+    QString display(qint64 value) const {
+        return !friendly_ ? QString::number(value) : hasExplicitUnits() ? friendly(value, byteUnits_, timeUnit_) : withUnit(QString::number(value), value, unit_);
+    }
+    QString bare(const QString &text) const;  ///< without the unit, or the part of it typed so far
+    QString unit_;
     bool byteUnits_ = false, friendly_ = false, clampAbove_ = false;
     integerunits::TimeUnit timeUnit_ = integerunits::TimeUnit::None;
     void commitText();

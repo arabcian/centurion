@@ -91,7 +91,7 @@ static void sceneEvidence() {
         {"mismatch",QJsonArray{"clamped"}},{"readback_missing",1}}};
     const auto partial = tuneoutcome::scene(reply,"omitted");
     check(partial.accepted && partial.exceptions.size()==3 && partial.irqNotes.size()==1);
-    check(partial.exceptions.first().contains("1 additional mismatch") && partial.exceptions.first().contains("1 readbacks missing"));
+    check(partial.exceptions.first().contains("1 more place(s) differ") && partial.exceptions.first().contains("1 value(s) could not be read back"));
     check(!tuneoutcome::scene(QJsonObject{{"ok",false},{"error","unapproved"}},"omitted").accepted);
 }
 

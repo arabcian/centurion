@@ -10838,6 +10838,17 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <source>Unknown</source>
             <translation>Bilinmiyor</translation>
         </message>
+        <message numerus="yes"><source> and %n more</source><translation><numerusform> ve %n tane daha</numerusform></translation></message>
+        <message><source>The computer stopped during a trial</source><translation>Bilgisayar bir deneme sırasında durdu</translation></message>
+        <message><source>It did not shut down properly while %1 was being tried. The change may have been the reason, so it was not written again.</source><translation>%1 denenirken bilgisayar düzgün kapanmadı. Nedeni bu değişiklik olabilir, bu yüzden yeniden yazılmadı.</translation></message>
+        <message><source>The old values are back</source><translation>Eski değerler geri geldi</translation></message>
+        <message><source>Nobody confirmed the trial of %1 in time.</source><translation>Şu ayarların denemesini kimse zamanında onaylamadı: %1.</translation></message>
+        <message><source>The guard took values back</source><translation>Koruma bazı değerleri geri aldı</translation></message>
+        <message><source>The computer began to stall, so %1 went back to the old value.</source><translation>Bilgisayar takılmaya başladı, bu yüzden şunlar eski değerine döndü: %1.</translation></message>
+        <message numerus="yes"><source>At startup, %n setting(s) were not applied</source><translation><numerusform>Açılışta %n ayar uygulanamadı</numerusform></translation></message>
+        <message numerus="yes"><source>At the start of the game, %n setting(s) were not applied</source><translation><numerusform>Oyun başlarken %n ayar uygulanamadı</numerusform></translation></message>
+        <message numerus="yes"><source>The scene did not apply %n setting(s)</source><translation><numerusform>Sahne %n ayarı uygulayamadı</numerusform></translation></message>
+        <message><source>Show the setting</source><translation>Ayarı göster</translation></message>
     </context>
     <context>
         <name>prewrite</name>
@@ -18739,6 +18750,25 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Win thresholds: Autotune %1 · Calibration %2</source>
             <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
         </message>
+        <message><source>%1 · not on this kernel</source><translation>%1 · bu çekirdekte yok</translation></message>
+        <message><source>This value can cost data or make a drive or the graphics card disappear. The 20 seconds of a trial may not show it.
+
+%1
+
+Try it?</source><translation>Bu değer veri kaybettirebilir ya da bir diskin veya ekran kartının kaybolmasına yol açabilir. 20 saniyelik deneme bunu göstermeyebilir.
+
+%1
+
+Denensin mi?</translation></message>
+        <message><source>Trying the risky settings</source><translation>Riskli ayarlar deneniyor</translation></message>
+        <message><source>Are sound, picture and mouse smooth? Without an answer the old values come back.</source><translation>Ses, görüntü ve fare akıcı mı? Yanıt vermezsen eski değerler geri gelir.</translation></message>
+        <message><source>Keep</source><translation>Kalsın</translation></message>
+        <message><source>Take back</source><translation>Geri al</translation></message>
+        <message><source>Kept the applied settings.</source><translation>Uygulanan ayarlar kaldı.</translation></message>
+        <message><source>The old values are back.</source><translation>Eski değerler geri geldi.</translation></message>
+        <message><source>Old values back in %1 s</source><translation>Eski değerlere %1 sn</translation></message>
+        <message><source>Nobody confirmed the risky settings in time, so their old values are back.</source><translation>Riskli ayarları kimse zamanında onaylamadı, bu yüzden eski değerleri geri geldi.</translation></message>
+        <message><source>Settings that were not applied</source><translation>Uygulanamayan ayarlar</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -55321,6 +55351,67 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
             <source>Proposal used: Autotune %1 · Calibration %2</source>
             <translation>Öneride kullanılan: Autotune %1 · Kalibrasyon %2</translation>
         </message>
+        <message numerus="yes"><source>%n of the preset missing</source><translation><numerusform>ön ayarın %n ayarı eksik</numerusform></translation></message>
+        <message><source>Nothing was kept: these settings only go together, and one was refused.</source><translation>Hiçbiri kalmadı: bu ayarlar yalnızca birlikte geçerli ve biri reddedildi.</translation></message>
+        <message><source>Nothing was applied.</source><translation>Hiçbir şey uygulanmadı.</translation></message>
+        <message numerus="yes"><source>None of the %n setting(s) could be applied.</source><translation><numerusform>%n ayardan hiçbiri uygulanamadı.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) applied</source><translation><numerusform>%n ayar uygulandı</numerusform></translation></message>
+        <message numerus="yes"><source>%n could not be applied.</source><translation><numerusform>%n tanesi uygulanamadı.</numerusform></translation></message>
+        <message><source>What an earlier preset had changed could not all be put back, so the new values were not written. Solve this first, or use “Back to stock”.</source><translation>Önceki bir ön ayarın değiştirdiklerinin hepsi eski hâline dönmedi, bu yüzden yeni değerler yazılmadı. Önce bunu çöz ya da “Stoka dön”ü kullan.</translation></message>
+        <message><source>Approved with exclusions.</source><translation>Bazı ayarlar dışarıda bırakılarak onaylandı.</translation></message>
+        <message><source>Approval failed.</source><translation>Onay başarısız oldu.</translation></message>
+        <message><source>Show why</source><translation>Nedenini göster</translation></message>
+        <message><source>Notes</source><translation>Notlar</translation></message>
+        <message><source>Those values are in place already.</source><translation>Bu değerler zaten yürürlükte.</translation></message>
+        <message><source>Trial expired</source><translation>Denemenin süresi doldu</translation></message>
+        <message numerus="yes"><source>Nobody answered, so %n risky setting(s) went back to the old value.</source><translation><numerusform>Yanıt gelmedi, bu yüzden %n riskli ayar eski değerine döndü.</numerusform></translation></message>
+        <message numerus="yes"><source>The other %n stay.</source><translation><numerusform>Diğer %n ayar kaldı.</numerusform></translation></message>
+        <message numerus="yes"><source>Without an answer the risky ones go back in %n second(s)</source><translation><numerusform>Yanıt vermezsen riskli olanlar %n saniye sonra geri döner</numerusform></translation></message>
+        <message numerus="yes"><source>the other %n stay</source><translation><numerusform>diğer %n ayar kalır</numerusform></translation></message>
+        <message numerus="yes"><source>%n could not be applied</source><translation><numerusform>%n tanesi uygulanamadı</numerusform></translation></message>
+        <message><source>Look at the risky settings beside the list first.</source><translation>Önce listenin yanındaki riskli ayarlara bak.</translation></message>
+        <message><source>The computer stopped during a trial</source><translation>Bilgisayar bir deneme sırasında durdu</translation></message>
+        <message><source>Not written again</source><translation>Yeniden yazılmadı</translation></message>
+        <message><source>nothing changed: %1</source><translation>hiçbir şey değişmedi: %1</translation></message>
+        <message><source>The computer did not shut down properly while these values were being tried. They may have been the reason, so they were not written again.</source><translation>Bu değerler denenirken bilgisayar düzgün kapanmadı. Nedeni onlar olabilir, bu yüzden yeniden yazılmadılar.</translation></message>
+        <message><source>Not applied</source><translation>Uygulanamayanlar</translation></message>
+        <message><source>%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.</source><translation>%1: bu değer son denendiğinde bilgisayar düzgün kapanmadı. Nedeni bu olabilir, bu yüzden artık kendiliğinden yazılmıyor.</translation></message>
+        <message><source>It is tried for 20 seconds first.</source><translation>Önce 20 saniye denenir.</translation></message>
+        <message><source>Tried and kept on this computer: %1</source><translation>Bu bilgisayarda denenip bırakılanlar: %1</translation></message>
+        <message><source>The limit is the safety check of Centurion.</source><translation>Sınır, Centurion'un güvenlik denetiminden geliyor.</translation></message>
+        <message><source>The kernel takes powers of two.</source><translation>Çekirdek ikinin kuvvetlerini kabul eder.</translation></message>
+        <message><source>In steps of %1.</source><translation>%1 adımlarla.</translation></message>
+        <message><source>A bad value can freeze the computer or make it stutter badly.</source><translation>Kötü bir değer bilgisayarı dondurabilir ya da çok takılmasına yol açabilir.</translation></message>
+        <message><source>Can bring heat and power draw to the limit.</source><translation>Isıyı ve güç tüketimini sınıra kadar çıkarabilir.</translation></message>
+        <message><source>Can use up the memory, so that the system closes programs.</source><translation>Belleği doldurabilir; o zaman sistem programları kapatır.</translation></message>
+        <message><source>Can cost data. The 20 seconds of a trial do not show this: it happens when the power fails or the drive is busy for long.</source><translation>Veri kaybettirebilir. 20 saniyelik deneme bunu göstermez: elektrik kesildiğinde ya da disk uzun süre meşgul olduğunda olur.</translation></message>
+        <message><source>A drive or the graphics card can disappear until the next restart.</source><translation>Bir disk ya da ekran kartı bir sonraki yeniden başlatmaya kadar kaybolabilir.</translation></message>
+        <message><source>The picture, the input or a connection can break off.</source><translation>Görüntü, giriş aygıtları ya da bir bağlantı kopabilir.</translation></message>
+        <message><source>The computer may not wake up from sleep. The 20 seconds of a trial do not show this: it only shows when it wakes up.</source><translation>Bilgisayar uykudan uyanmayabilir. 20 saniyelik deneme bunu göstermez: yalnızca uyanırken belli olur.</translation></message>
+        <message><source>Can cost stability, heat or idle power.</source><translation>Kararlılığa, ısıya ya da boştaki güce mal olabilir.</translation></message>
+        <message><source>Asked for: %1</source><translation>İstenen: %1</translation></message>
+        <message><source>now: %1</source><translation>şu an: %1</translation></message>
+        <message><source>Last change</source><translation>Son değişiklik</translation></message>
+        <message numerus="yes"><source>%n note(s)</source><translation><numerusform>%n not</numerusform></translation></message>
+        <message numerus="yes"><source>%n not applied</source><translation><numerusform>%n uygulanamadı</numerusform></translation></message>
+        <message><source>Everything was applied as asked.</source><translation>Her şey istendiği gibi uygulandı.</translation></message>
+        <message><source>Try all of them…</source><translation>Hepsini dene…</translation></message>
+        <message><source>Close</source><translation>Kapat</translation></message>
+        <message><source>Before you apply</source><translation>Uygulamadan önce</translation></message>
+        <message numerus="yes"><source>%n risky setting(s)</source><translation><numerusform>%n riskli ayar</numerusform></translation></message>
+        <message><source>Tried for 20 seconds. Without your answer the old values come back by themselves, also if this window is closed.</source><translation>20 saniye denenir. Yanıt vermezsen eski değerler kendiliğinden geri gelir; bu pencere kapalı olsa da.</translation></message>
+        <message numerus="yes"><source>The other %n change(s) are written first and stay.</source><translation><numerusform>Diğer %n değişiklik önce yazılır ve kalır.</numerusform></translation></message>
+        <message><source>Try for 20 seconds</source><translation>20 saniye dene</translation></message>
+        <message><source>I want to try this one</source><translation>Bunu denemek istiyorum</translation></message>
+        <message><source>Without the tick it is left out.</source><translation>İşaretlemezsen dışarıda bırakılır.</translation></message>
+        <message><source>Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. You see each one with its reason and decide. Nothing is written before you press Apply, and risky changes are tried for 20 seconds first.</source><translation>Otomatik ayar işlemcine, belleğine, disklerine ve kalibrasyonun ölçtüklerine bakar, sonra yalnız bu amaç için değiştirmeye değer ayarları önerir. Her birini nedeniyle görür, kararı sen verirsin. Sen Uygula'ya basmadan hiçbir şey yazılmaz, riskli değişiklikler de önce 20 saniye denenir.</translation></message>
+        <message><source>Risky ones are tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Riskli olanlar önce 20 saniye denenir. Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>1. The proposal is worked out. This only reads.
+2. You look at the changes and switch off what you do not want.
+3. Apply writes them, the risky ones for 20 seconds at first. Without your answer those go back.</source><translation>1. Öneri hesaplanır. Bu yalnız okur.
+2. Değişikliklere bakar, istemediğini kapatırsın.
+3. Uygula onları yazar, riskli olanları önce 20 saniyeliğine. Yanıt vermezsen riskli olanlar geri döner.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>
@@ -55710,5 +55801,77 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>This setting has no off position.</source><translation>Bu ayarın kapalı hâli yok.</translation></message>
         <message><source>When off: %1</source><translation>Kapalıyken: %1</translation></message>
         <message><source>Now: %1, the kernel's default is %2</source><translation>Şu an: %1, çekirdek varsayılanı: %2</translation></message>
+    </context>
+    <context>
+        <name>TuneRefusal</name>
+        <message><source>The limit comes from the kernel.</source><translation>Sınır çekirdekten geliyor.</translation></message>
+        <message><source>The limit comes from the driver.</source><translation>Sınır sürücüden geliyor.</translation></message>
+        <message><source>The limit comes from “%1”.</source><translation>Sınırı “%1” ayarı belirliyor.</translation></message>
+        <message numerus="yes"><source>%n earlier setting(s) could not be put back yet.</source><translation><numerusform>Önceki %n ayar henüz geri yazılamadı.</numerusform></translation></message>
+        <message><source>Allowed here: %1 to %2.</source><translation>Burada izin verilen aralık: %1 – %2.</translation></message>
+        <message><source>Allowed here: at least %1.</source><translation>Burada en az %1 olabilir.</translation></message>
+        <message><source>Allowed here: at most %1.</source><translation>Burada en çok %1 olabilir.</translation></message>
+        <message><source>Valid values close to it: %1.</source><translation>Yakındaki geçerli değerler: %1.</translation></message>
+        <message><source>not permitted</source><translation>izin verilmedi</translation></message>
+        <message><source>input/output error</source><translation>giriş/çıkış hatası</translation></message>
+        <message><source>no such device</source><translation>böyle bir aygıt yok</translation></message>
+        <message><source>device busy</source><translation>aygıt meşgul</translation></message>
+        <message><source>invalid value</source><translation>geçersiz değer</translation></message>
+        <message><source>error %1</source><translation>hata %1</translation></message>
+        <message><source>The value is outside the allowed range.</source><translation>Değer izin verilen aralığın dışında.</translation></message>
+        <message><source>The value lies between two steps, and a risky setting is never rounded without asking.</source><translation>Değer iki adımın arasında kalıyor; riskli bir ayar sorulmadan yuvarlanmaz.</translation></message>
+        <message><source>This is not a value of this setting.</source><translation>Bu, bu ayarın alabileceği bir değer değil.</translation></message>
+        <message><source>This computer does not offer this choice.</source><translation>Bu bilgisayarda bu seçenek yok.</translation></message>
+        <message><source>Available: %1.</source><translation>Seçilebilenler: %1.</translation></message>
+        <message><source>The kernel rounded the value.</source><translation>Çekirdek değeri yuvarladı.</translation></message>
+        <message><source>Applied. The kernel rounds it to %1.</source><translation>Uygulandı. Çekirdek değeri yuvarlıyor: %1.</translation></message>
+        <message><source>It will be applied as %1, because the kernel rounds it.</source><translation>%1 olarak uygulanacak, çünkü çekirdek yuvarlıyor.</translation></message>
+        <message><source>There was not enough free memory in one piece for all of it.</source><translation>Hepsi için tek parça hâlinde yeterli boş bellek yoktu.</translation></message>
+        <message><source>There was not enough free memory in one piece: it became %1.</source><translation>Tek parça hâlinde yeterli boş bellek yoktu: değer %1 oldu.</translation></message>
+        <message><source>Another setting has to be changed first.</source><translation>Önce başka bir ayar değişmeli.</translation></message>
+        <message><source>“%1” has to be switched on first.</source><translation>Önce “%1” açılmalı.</translation></message>
+        <message><source>It only works while “%1” is set to “%2”.</source><translation>Yalnızca “%1” ayarı “%2” iken çalışır.</translation></message>
+        <message><source>The value does not go together with another setting.</source><translation>Değer başka bir ayarla bağdaşmıyor.</translation></message>
+        <message><source>The value does not go together with the one of “%1”.</source><translation>Değer “%1” ayarının değeriyle bağdaşmıyor.</translation></message>
+        <message><source>“%1” was written, but “%2” was read back.</source><translation>“%1” yazıldı ama “%2” okundu.</translation></message>
+        <message><source>The value was written, but another one was read back.</source><translation>Değer yazıldı ama başka bir değer okundu.</translation></message>
+        <message><source>Another program may be changing it.</source><translation>Başka bir program değiştiriyor olabilir.</translation></message>
+        <message numerus="yes"><source>%n more place(s) differ.</source><translation><numerusform>%n yer daha farklı.</numerusform></translation></message>
+        <message><source>Skipped: the master switch for Wi-Fi and Bluetooth power management holds it off.</source><translation>Atlandı: Wi-Fi ve Bluetooth güç yönetiminin ana anahtarı bunu kapalı tutuyor.</translation></message>
+        <message><source>Skipped: another setting or the firmware decides over it.</source><translation>Atlandı: buna başka bir ayar ya da aygıt yazılımı karar veriyor.</translation></message>
+        <message><source>Skipped: “%1” decides over it.</source><translation>Atlandı: buna “%1” karar veriyor.</translation></message>
+        <message><source>The device was busy, also when it was tried again.</source><translation>Aygıt meşguldü, yeniden denendiğinde de öyleydi.</translation></message>
+        <message><source>The safety check of Centurion stopped it.</source><translation>Centurion'un güvenlik denetimi durdurdu.</translation></message>
+        <message><source>Skipped: this risky value was not tried and confirmed on this computer yet.</source><translation>Atlandı: bu riskli değer bu bilgisayarda henüz denenip onaylanmadı.</translation></message>
+        <message><source>Nobody confirmed it in time, so the old value is back.</source><translation>Kimse zamanında onaylamadı, bu yüzden eski değer geri geldi.</translation></message>
+        <message><source>The computer did not shut down properly the last time this value was tried. It may have been the reason, so Centurion no longer writes it by itself.</source><translation>Bu değer son denendiğinde bilgisayar düzgün kapanmadı. Nedeni bu olabilir, bu yüzden Centurion onu artık kendiliğinden yazmıyor.</translation></message>
+        <message><source>The old value could not be written back. Restarting the computer brings it back.</source><translation>Eski değer geri yazılamadı. Bilgisayarı yeniden başlatmak onu geri getirir.</translation></message>
+        <message><source>It held, but was taken back together with another setting.</source><translation>Değer tuttu ama başka bir ayarla birlikte geri alındı.</translation></message>
+        <message><source>It held, but was taken back together with “%1”.</source><translation>Değer tuttu ama “%1” ile birlikte geri alındı.</translation></message>
+        <message><source>Skipped: this computer does not have it.</source><translation>Atlandı: bu bilgisayarda yok.</translation></message>
+        <message><source>Skipped: this version of Centurion does not know this setting.</source><translation>Atlandı: Centurion'un bu sürümü bu ayarı tanımıyor.</translation></message>
+        <message numerus="yes"><source>The kernel places %n of these interrupts itself. That is no error.</source><translation><numerusform>Bu kesmelerin %n tanesinin yerini çekirdek kendisi seçiyor. Bu bir hata değil.</numerusform></translation></message>
+        <message><source>Skipped.</source><translation>Atlandı.</translation></message>
+        <message><source>The device sleeps, so the old value could not be written back yet. It is still saved.</source><translation>Aygıt uyuyor, bu yüzden eski değer henüz geri yazılamadı. Değer hâlâ saklı.</translation></message>
+        <message><source>PCI device %1: %2.</source><translation>PCI aygıtı %1: %2.</translation></message>
+        <message><source>Play a sound through it and try again meanwhile.</source><translation>Bu sırada üzerinden bir ses çal ve yeniden dene.</translation></message>
+        <message><source>Try again while it is in use.</source><translation>Aygıt kullanılırken yeniden dene.</translation></message>
+        <message><source>The value could not be read back, so it is not certain.</source><translation>Değer geri okunamadı, bu yüzden kesin değil.</translation></message>
+        <message><source>The driver refused the value.</source><translation>Sürücü değeri reddetti.</translation></message>
+        <message><source>The kernel refused the value.</source><translation>Çekirdek değeri reddetti.</translation></message>
+        <message><source>The value was refused.</source><translation>Değer reddedildi.</translation></message>
+        <message><source>The reason is not known.</source><translation>Nedeni bilinmiyor.</translation></message>
+        <message numerus="yes"><source>%n value(s) could not be read back.</source><translation><numerusform>%n değer geri okunamadı.</numerusform></translation></message>
+        <message><source>Reported: “%1”</source><translation>Bildirilen: “%1”</translation></message>
+        <message><source>Taken back together with: %1.</source><translation>Birlikte geri alınanlar: %1.</translation></message>
+        <message><source>Open “%1”</source><translation>“%1” ayarını aç</translation></message>
+        <message><source>Use the nearest valid value: %1</source><translation>En yakın geçerli değeri kullan: %1</translation></message>
+        <message><source>Try it now…</source><translation>Şimdi dene…</translation></message>
+        <message><source>Try it all the same…</source><translation>Yine de dene…</translation></message>
+        <message><source>Try again…</source><translation>Yeniden dene…</translation></message>
+        <message><source>Try again</source><translation>Yeniden dene</translation></message>
+        <message><source>Show the choices</source><translation>Seçenekleri göster</translation></message>
+        <message><source>Open the setting</source><translation>Ayarı aç</translation></message>
+        <message><source>not part of the approved copy, or its drive is another one</source><translation>onaylanmış kopyada yok ya da diski başka bir disk</translation></message>
     </context>
 </TS>

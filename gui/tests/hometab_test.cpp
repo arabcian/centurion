@@ -2651,6 +2651,139 @@ static void setupWizardTest() {
     QThreadPool::globalInstance()->waitForDone();
 }
 
+// What was not written stands in the panel at the right, one press away from its setting; a risky value is asked for there
+// before it is tried, and what the helper will do with a waiting value is said before Apply.
+static void optimizeRiskTest(QFile &f) {
+    CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"j({"ok":true,"state":{},"boot":{},"tunables":[
+        {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"60","min":0,"max":200,"risk":0},
+        {"key":"vm.max_map_count","group":"Memory","home":"","label":"Max map count","kind":"int","available":true,"current":"50","min":0,"max":100,"risk":1,"limits":{"min":10,"max":90,"by":"kernel"}},
+        {"key":"cpu.boost","group":"CPU","home":"","label":"Boost","kind":"bool","available":true,"current":"1","risk":2,"risk_why":"heat"},
+        {"key":"cpu.governor","group":"CPU","home":"","label":"Governor","kind":"choice","available":true,"current":"powersave","risk":3,"risk_why":"data",
+         "options":[{"value":"powersave","label":"powersave"},{"value":"performance","label":"performance"}]},
+        {"key":"net.somaxconn","group":"Network","home":"network","label":"somaxconn","kind":"int","available":true,"current":"4096","min":1,"max":65535,"risk":0}]})j");
+    f.close();
+    OptimizeTab tab;
+    tab.resize(1700, 1000);
+    tab.show();
+    const auto settle = [] { for (int i = 0; i < 8; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } };
+    settle();
+    auto *page = tab.findChild<optimizestudio::Page *>();
+    CHECK(page);
+    const auto button = [&](const char *name) {
+        QPushButton *found = nullptr;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
+        return found;
+    };
+    const auto label = [&](const char *part) {
+        QLabel *found = nullptr;
+        for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
+        return found;
+    };
+    const auto press = [&](QLabel *l) { CHECK(l); Q_EMIT l->linkActivated(QStringLiteral("issues")); settle(); };
+    const auto open = [&] {
+        for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible() && row->face().chosen) return row->face().title;
+        return QString();
+    };
+    const auto frame = [&] {
+        QStringList at;
+        for (auto *panel : tab.findChildren<QFrame *>(QStringLiteral("tunePanel")))
+            if (panel->isVisible()) at << QStringLiteral("%1,%2 %3x%4").arg(panel->mapTo(&tab, QPoint()).x()).arg(panel->mapTo(&tab, QPoint()).y()).arg(panel->width()).arg(panel->height());
+        return at;
+    };
+    const QStringList first = frame();
+    QStringList asked;
+    QObject::connect(&tab, &OptimizeTab::settingRequested, &tab, [&](const QString &key) { asked << key; });
+
+    // The limit of the kernel is the limit of the field.
+    CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+    settle();
+    CHECK(label("10 – 90") && label("The limit comes from the kernel."));
+
+    // The result of an operation: one press to the list, one from the list to the setting.
+    const QJsonObject reply{{"ok", true}, {"applied", true}, {"partial", true}, {"results", QJsonArray{
+        QJsonObject{{"key", "vm.swappiness"}, {"ok", false}, {"code", "out_of_range"}, {"tried", 250}, {"limit", QJsonObject{{"min", 0}, {"max", 200}}}, {"by", "kernel"}},
+        QJsonObject{{"key", "net.somaxconn"}, {"ok", false}, {"code", "busy"}, {"tried", 9}},
+        QJsonObject{{"key", "vm.max_map_count"}, {"ok", true}, {"code", "rounded"}, {"tried", 41}, {"now", 40}}}}};
+    const auto results = [&] {
+        page->keepResults({{"op", "apply"}, {"values", QJsonObject{{"vm.swappiness", 250}}}}, reply);
+        page->say(QStringLiteral("said"), nullptr, 0);
+        page->pointToResults(QStringLiteral("apply"), true);
+        settle();
+        press(label("Show why"));
+    };
+    results();
+    CHECK(frame() == first);  // the panel stays where it is
+    CHECK(label("Allowed here: 0 to 200. The limit comes from the kernel.") && label("Applied. The kernel rounds it to 40.") && label("The device was busy"));
+    press(label("Swap tendency"));
+    CHECK(open() == QStringLiteral("Swap tendency") && !label("The device was busy") && asked.isEmpty());
+    // The nearest valid value waits in the editor. Nothing is written.
+    results();
+    press(label("Use the nearest valid value: 200"));
+    CHECK(open() == QStringLiteral("Swap tendency") && button("Apply 1 change(s)") && !tab.busy());
+    // One that belongs to System tools is asked for there.
+    results();
+    press(label("Try again"));
+    CHECK(asked == QStringList{QStringLiteral("net.somaxconn")});
+
+    // What the helper says of a waiting value before it is written.
+    CHECK(page->reveal(QStringLiteral("vm.swappiness")));
+    page->showChecked({{"ok", true}, {"results", QJsonArray{QJsonObject{{"key", "vm.swappiness"}, {"ok", true}, {"code", "rounded"}, {"tried", 200}, {"now", 192}}}}});
+    settle();
+    CHECK(label("It will be applied as 192, because the kernel rounds it."));
+    page->showChecked({});
+    settle();
+    CHECK(!label("It will be applied as 192, because the kernel rounds it."));
+    button("Discard")->click();
+    settle();
+
+    // Risky ones: the panel names each and what can happen; the one that can cost data needs its own tick.
+    page->stage(QStringLiteral("vm.max_map_count"), QStringLiteral("60"));
+    page->stage(QStringLiteral("cpu.governor"), QStringLiteral("performance"));
+    settle();
+    button("Apply 2 change(s)")->click();
+    settle();
+    auto *go = tab.findChild<QPushButton *>(QStringLiteral("tryRisky"));
+    CHECK(frame() == first && go && go->isVisible() && label("Can cost data") && label("written first and stay") && !button("Apply 2 change(s)")->isEnabled() && !tab.busy());
+    QCheckBox *tick = nullptr;
+    for (auto *box : tab.findChildren<QCheckBox *>()) if (box->property("setting") == QStringLiteral("cpu.governor")) tick = box;
+    CHECK(tick && tick->isVisible() && !tick->isChecked());
+    button("Cancel")->click();
+    settle();
+    CHECK(!label("Can cost data") && button("Apply 2 change(s)")->isEnabled());
+    // Only the critical one waits: without its tick there is nothing to try.
+    page->stage(QStringLiteral("vm.max_map_count"), QStringLiteral("50"));
+    settle();
+    button("Apply 1 change(s)")->click();
+    settle();
+    go = tab.findChild<QPushButton *>(QStringLiteral("tryRisky"));
+    for (auto *box : tab.findChildren<QCheckBox *>()) if (box->property("setting") == QStringLiteral("cpu.governor")) tick = box;
+    CHECK(go && !go->isEnabled());
+    tick->setChecked(true);
+    CHECK(go->isEnabled());
+    // Another value waits now: what was asked about is gone.
+    page->stage(QStringLiteral("cpu.boost"), QStringLiteral("0"));
+    settle();
+    CHECK(!label("Can cost data") && !tab.busy());
+    for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QStringLiteral("Discard") && b->isEnabled()) { b->click(); break; }
+    settle();
+
+    // From elsewhere: the page comes up and asks.
+    int raised = 0;
+    QObject::connect(&tab, &OptimizeTab::attentionRequested, &tab, [&] { ++raised; });
+    page->askToTry({{QStringLiteral("cpu.boost"), QStringLiteral("0")}}, {});
+    settle();
+    CHECK(raised == 0 && label("limit") && tab.findChild<QPushButton *>(QStringLiteral("tryRisky"))->isEnabled());
+    button("Cancel")->click();
+    tab.hide();
+    page->askToTry({{QStringLiteral("cpu.boost"), QStringLiteral("0")}}, {});
+    CHECK(raised == 1);
+    settle();
+    QList<QWidget *> owned;
+    for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+    qDeleteAll(owned);
+}
+
 // Optimize builds a page's row widgets when the page is first shown. A row on a page nobody opened
 // has no widgets; the selector buttons and the setting search, which check or find rows on every
 // page, build all pages first.
@@ -2951,14 +3084,12 @@ static void optimizeLazyTest() {
         settle();
         CHECK(!label("Every setting of this proposal is in place already."));
         press(label("Show excluded values"));
-        issues = page->findChild<QDialog *>("optimizationIssues");
-        CHECK(issues && issues->isVisible());
-        body = issues->findChild<QPlainTextEdit *>();
-        CHECK(body && body->toPlainText().contains("vm.swappiness") && body->toPlainText().contains("250")
-              && body->toPlainText().contains("0…200") && body->toPlainText().contains("old.setting")
-              && body->toPlainText().contains("vm.max_map_count"));
-        issues->close();
+        // In the panel at the right, each with its reason. No window comes up.
+        CHECK(!page->findChild<QDialog *>("optimizationIssues") || !page->findChild<QDialog *>("optimizationIssues")->isVisible());
+        CHECK(label("Asked for: 250") && label("Allowed here: 0 to 200") && label("old.setting") && label("does not know this setting") && label("this computer does not have it"));
+        button("Close")->click();
         settle();
+        CHECK(!label("Asked for: 250"));
         page->showReport(quick);
         settle();
         CHECK(button("Full report…") && label("launch boost: priority (nice) -5 · precise timers"));
@@ -2982,7 +3113,7 @@ static void optimizeLazyTest() {
         page->openPreset("Mine");
         settle();
         CHECK(button("Apply 1 change(s)"));
-        CHECK(button("Apply anyway…"));
+        CHECK(!button("Apply anyway…"));  // the usual Apply leaves out what cannot be written
         filter->setText("NoSuchOptimizationPreset");
         settle();
         CHECK(!button("Apply 1 change(s)") && !button("Approve…"));
@@ -3109,16 +3240,6 @@ static void optimizeLazyTest() {
         page->openPreset(QStringLiteral("Auto"));
         settle();
         CHECK(!label("mixed") && !label("stock (per driver)"));
-        // A refusal has a way on where the user may decide, and only there.
-        const QJsonObject refused{{"ok", false}, {"rolled_back", true}, {"results", QJsonArray{QJsonObject{{"key", "cpu.boost"}, {"error", "EBUSY"}}}}};
-        const QJsonObject apply{{"op", "apply_preset"}, {"preset", "Auto"}, {"replace", true}};
-        CHECK(page->wayOn(apply, refused).first == QStringLiteral("Apply anyway"));
-        QJsonObject again = apply, stuck = refused, fine = refused;
-        again["allow_partial"] = true;
-        stuck["rolled_back"] = false;
-        fine["ok"] = true;
-        CHECK(page->wayOn(again, refused).first.isEmpty() && page->wayOn(apply, stuck).first.isEmpty() && page->wayOn(apply, fine).first.isEmpty());
-        CHECK(page->wayOn({{"op", "apply"}}, refused).first.isEmpty());
         // Autotune: what the user switched off stays off for its goal, whatever is opened or worked out in between.
         const auto proposal = [](const char *goal, const char *boost0, const char *irqs) {
             return QJsonObject{{"ok", true}, {"goal", goal}, {"name", QStringLiteral("Autotune %1").arg(QLatin1String(goal))},
@@ -3168,6 +3289,7 @@ static void optimizeLazyTest() {
         for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
         qDeleteAll(owned);
     }
+    optimizeRiskTest(f);
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 

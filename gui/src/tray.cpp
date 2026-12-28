@@ -3,6 +3,7 @@
 #include "tray.h"
 #include "quickpanel.h"
 #include "trayicons.h"
+#include "tunehistory.h"
 #include "traymenu.h"
 #include "operationevents.h"
 
@@ -55,6 +56,7 @@
 
 static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
+static constexpr int TUNE_HISTORY_MS = 1500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
 static constexpr int CO_VERIFY_POLL_MS = 60000;
 static constexpr int CARD_CHECK_MS = 1500;  // the card of the menu is on the screen by then, or never
@@ -154,6 +156,13 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     }
     // An alert left before this session started was not caused by it: do not replay it.
     if (const QFileInfo alert(CO_VERIFY_ALERT); alert.exists()) coVerifySeen_ = alert.lastModified().toMSecsSinceEpoch();
+    // One operation can write the file more than once, and at login the window comes up first.
+    tuneSoon_.setSingleShot(true);
+    connect(&tuneSoon_, &QTimer::timeout, this, &Tray::checkTuneHistory);
+    const auto soon = [this] { tuneSoon_.start(TUNE_HISTORY_MS); };
+    connect(&tuneWatch_, &QFileSystemWatcher::fileChanged, this, soon);
+    connect(&tuneWatch_, &QFileSystemWatcher::directoryChanged, this, soon);
+    soon();
     coVerifyPoll_.setTimerType(Qt::VeryCoarseTimer);
     coVerifyPoll_.setInterval(CO_VERIFY_POLL_MS);
     connect(&coVerifyPoll_, &QTimer::timeout, this, &Tray::checkCoVerifyAlert);
@@ -430,6 +439,64 @@ void Tray::checkCoVerifyAlert() {
     else if (alert.value(QStringLiteral("state")).toString() == QLatin1String("unknown"))
         lines << tr("The active Curve Optimizer state is unknown.");
     notify(tr("Curve Optimizer verification"), lines.join(QLatin1Char('\n')));
+}
+
+void Tray::checkTuneHistory() {
+    // The helper replaces the file, which ends its watch. The directory is watched only until there is a file.
+    const QString file = tunehistory::FILE, dir = QFileInfo(file).absolutePath();
+    if (tuneWatch_.files().contains(file) || tuneWatch_.addPath(file)) tuneWatch_.removePath(dir);
+    else { if (!tuneWatch_.directories().contains(dir)) tuneWatch_.addPath(dir); return; }
+
+    const auto records = tunehistory::load();
+    if (records.isEmpty()) return;
+    QSettings st;
+    const QString key = QStringLiteral("optimize/history_seen");
+    const qint64 newest = records.first().when, seen = st.value(key, newest).toLongLong();
+    if (!st.contains(key) || newest != seen) st.setValue(key, newest);
+    if (newest <= seen) return;
+
+    using Notice = tunehistory::Notice;
+    const bool looking = win_->isVisible() && !win_->isMinimized();  // the page itself says it
+    const auto notices = tunehistory::notices(records, seen, tuneTold_);
+    QSet<int> told;  // the newest of each kind is enough: the history has the others
+    for (const Notice &n : notices) {
+        if ((looking && n.kind != Notice::Crash) || told.contains(n.kind)) continue;
+        told.insert(n.kind);
+        const auto &r = records.at(n.record);
+        const tunerefusal::Words words;
+        QStringList names;
+        for (const QString &k : n.keys.mid(0, MAX_ALERT_PREVIEWS)) names << QStringLiteral("“%1”").arg(words.title(k));
+        QString list = names.join(QStringLiteral(", "));
+        if (n.keys.size() > names.size()) list += tr(" and %n more", nullptr, int(n.keys.size() - names.size()));
+        QString title, text;
+        switch (n.kind) {
+        case Notice::Crash:
+            title = tr("The computer stopped during a trial");
+            text = tr("It did not shut down properly while %1 was being tried. The change may have been the reason, so it was not written again.").arg(list);
+            break;
+        case Notice::Expired:
+            title = tr("The old values are back");
+            text = tr("Nobody confirmed the trial of %1 in time.").arg(list);
+            break;
+        case Notice::Guard:
+            title = tr("The guard took values back");
+            text = tr("The computer began to stall, so %1 went back to the old value.").arg(list);
+            break;
+        case Notice::Skipped: {
+            title = r.source == QLatin1String("boot") ? tr("At startup, %n setting(s) were not applied", nullptr, int(n.keys.size()))
+                  : r.source == QLatin1String("game") ? tr("At the start of the game, %n setting(s) were not applied", nullptr, int(n.keys.size()))
+                                                      : tr("The scene did not apply %n setting(s)", nullptr, int(n.keys.size()));
+            QStringList lines;
+            for (const auto &f : r.failed)
+                if (const QString k = f.value("key").toString(); lines.size() < 3 && n.keys.contains(k)) lines << words.title(k) + QStringLiteral(": ") + tunerefusal::sentence(f, words);
+            text = lines.join(QLatin1Char('\n'));
+            if (n.keys.size() > lines.size()) text += tr(" and %n more", nullptr, int(n.keys.size() - lines.size()));
+            break;
+        }
+        }
+        gatedNotify(QStringLiteral("optimize"), n.kind == Notice::Crash ? notifyprefs::CRITICAL_LEVEL : QString(), title, text,
+                    {{tr("Show the setting"), [this, k = n.keys.value(0)] { win_->openSetting(k); }}});
+    }
 }
 
 void Tray::toggleWindow() {
