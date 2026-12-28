@@ -1,17 +1,22 @@
 #pragma once
 
+#include "screenpicture.h"
 #include <QImage>
 #include <QObject>
-#include <atomic>
 #include <functional>
+#include <mutex>
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <fcntl.h>
 
 // Read only the portal-provided remote and node. No default system connection.
-// PipeWire callbacks run on the loop thread. Only scaled, owned images cross to Qt.
+// PipeWire callbacks run on the loop thread. Only small, owned pictures (screenPicture) cross to Qt.
 class PipeWireCapture final : public QObject {
 public:
+    /// More pictures a second than this are not asked for: no keyboard shows them. The desktop leaves out the ones between
+    /// before it copies the screen, and still sends the last one of a change (KWin, Mutter, Hyprland and wlroots do).
+    static constexpr uint32_t MostFrames = 40;
+
     std::function<void(const QImage &)> frame;
     std::function<void()> ended;
 
@@ -59,11 +64,14 @@ public:
 #endif
         spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
         const spa_rectangle preferred{1920, 1080}, minimum{1, 1}, maximum{32768, 32768};
+        const spa_fraction anyRate{0, 1}, slowest{1, 1}, fastest{MostFrames, 1};
         const auto *format = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
             SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
             SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
             SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
             SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&preferred, &minimum, &maximum),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&anyRate),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&fastest, &slowest, &fastest),
             SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx,
                 SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA)));
 #ifdef __clang__
@@ -79,8 +87,7 @@ private:
     void process() {
         pw_buffer *buffer = pw_stream_dequeue_buffer(stream_);
         if (!buffer) return;
-        if (!pending_.load() && buffer->buffer->n_datas)
-            copyFrame(buffer->buffer->datas[0]);
+        if (buffer->buffer->n_datas) copyFrame(buffer->buffer->datas[0]);
         pw_stream_queue_buffer(stream_, buffer);
     }
 
@@ -94,14 +101,23 @@ private:
         const bool rgb = format_.format == SPA_VIDEO_FORMAT_RGBx || format_.format == SPA_VIDEO_FORMAT_RGBA;
         const QImage source(static_cast<const uchar *>(data.data) + chunk.offset, width, height,
                             chunk.stride, rgb ? QImage::Format_RGBX8888 : QImage::Format_RGB32);
-        // copy() also detaches a source that already matches the output size.
-        const QImage image = source.scaled(256, 144, Qt::IgnoreAspectRatio).convertToFormat(QImage::Format_RGB32).copy();
-        if (image.isNull()) return;
-        pending_.store(true);
-        QMetaObject::invokeMethod(this, [this, image] {
-            pending_.store(false);
+        QImage picture = lighting::screenPicture(source);
+        if (picture.isNull()) return;
+        {
+            // While Qt has not taken the last one yet, this one takes its place: the end of a change is never lost.
+            const std::lock_guard guard(lock_);
+            const bool waiting = !newest_.isNull();
+            newest_.swap(picture);
+            if (waiting) return;
+        }
+        QMetaObject::invokeMethod(this, [this] {
+            QImage picture;
+            {
+                const std::lock_guard guard(lock_);
+                newest_.swap(picture);
+            }
             auto deliver = frame;
-            deliver(image);
+            deliver(picture);
         }, Qt::QueuedConnection);
     }
 
@@ -112,6 +128,7 @@ private:
     pw_stream_events events_{};
     spa_hook listener_{};
     spa_video_info_raw format_{};
-    std::atomic_bool pending_{false};
+    std::mutex lock_;
+    QImage newest_;  // not delivered yet; under lock_
     bool started_ = false;
 };

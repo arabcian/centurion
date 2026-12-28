@@ -15,7 +15,7 @@ DESTDIR=$root PREFIX=/usr LIBEXEC=/usr/libexec/centurion UNITDIR=/usr/lib/system
     UDEVDIR=/usr/lib/udev/rules.d SYSTEMD_SLEEP=/usr/lib/systemd/system-sleep \
     POLKIT_RULESDIR=/usr/share/polkit-1/rules.d bash packaging/install-files.sh
 rm -r "$root/etc/init.d"  # OpenRC
-install -D -m 0644 -t "$root/usr/share/doc/centurion-experimental" README.md NOTICE DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md gui/data/fonts/OFL-*.txt
+install -D -m 0644 -t "$root/usr/share/doc/centurion-experimental" README.md NOTICE DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md gui/data/fonts/OFL-*.txt
 install -m 0644 LICENSE "$root/usr/share/doc/centurion-experimental/copyright"
 chmod -R go-w "$root"
 
@@ -35,7 +35,7 @@ Homepage: https://github.com/arabcian/centurion
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $libs, polkitd, pkexec, hicolor-icon-theme
 Recommends: qt6-wayland, nftables, pigz, zstd, libvulkan1, pulseaudio-utils
-Suggests: mangohud
+Suggests: mangohud, age, mosquitto-clients, libkscreen-bin, wlr-randr, x11-xserver-utils, x11-xkb-utils, brightnessctl, iw, ethtool, traceroute, whois, lm-sensors, dmidecode, smartmontools, nvme-cli, pciutils, usbutils, linux-cpupower | linux-tools-generic, numactl, fwupd, mokutil, memtester, vulkan-tools, mesa-utils
 Provides: centurion
 Conflicts: centurion
 Replaces: centurion
