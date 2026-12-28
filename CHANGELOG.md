@@ -15,6 +15,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
 - Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
   SATA link power also offers `min_power_with_partial`.
+- **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
+  computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
+  every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
+  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
+  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
+- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
+  "Estimates weighed and left out" says for each setting why it is not in.
+- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
+- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
 - **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
   change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
   about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.

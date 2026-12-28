@@ -166,7 +166,7 @@ private:
     void choose(const QString &key, bool pressed);
     void about();
     void aboutWeights(const Row &r);     ///< the bars of one setting, and what they come to under the weights of the goal
-    void aboutWaiting(const Shown &waiting);  ///< the same for all waiting changes, each effect by the name of its setting
+    void aboutWaiting(QVBoxLayout *to, const Shown &waiting, const QString &title);  ///< the same for all waiting changes, each effect by the name of its setting
     weightgraph::Estimate guess(const Row &r, const QString &value) const;
     void readAgain();                    ///< the link that reads every value again
     void openPage(int index);
@@ -321,7 +321,7 @@ private:
     QLabel *weightsNote_ = nullptr, *optionsNote_ = nullptr;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
-    bool openPlaced_ = false, openLeft_ = false, openClose_ = false, openByHand_ = false;
+    bool openPlaced_ = false, openLeft_ = false, openClose_ = false, openByHand_ = false, openWeighed_ = false;
 
     // Presets
     tunerail::Side *presetKeys_ = nullptr;

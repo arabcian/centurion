@@ -3746,6 +3746,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     } else {
         if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) req["weights"] = w;
         req["margins"] = decisionmargins::settings();
+        req["estimates"] = decisionmargins::estimates();
         if (autoCtx_ && !autoCtx_->currentData().toString().isEmpty()) req["profile"] = autoCtx_->currentData().toString();
         exploreReq_ = mode == QLatin1String("fast") ? req : QJsonObject();
     }
@@ -3901,7 +3902,7 @@ void OptimizeTab::cancelAutotune() {
 
 QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
     return {{"weights", autotuneWeights(goal)}, {"margins", decisionmargins::settings()}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
-            {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}};
+            {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}, {"estimates", decisionmargins::estimates()}};
 }
 
 static const char *const WEIGHT_KEYS[] = {"latency", "throughput", "power", "footprint", "stability", "storage", "load", "heat", "budget"};
@@ -4091,6 +4092,14 @@ void OptimizeTab::showAutotuneWeights() {
     };
     auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
     auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
+    QCheckBox *researched = nullptr;
+    if (studio_) {
+        researched = new QCheckBox(tr("Also choose settings on researched estimates"));
+        researched->setObjectName(QStringLiteral("autotuneEstimates"));
+        researched->setToolTip(tr("Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals."));
+        researched->setChecked(decisionmargins::estimates());
+        form->addRow(researched);
+    }
     const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
@@ -4182,7 +4191,7 @@ void OptimizeTab::showAutotuneWeights() {
         auto *close=new QDialogButtonBox(QDialogButtonBox::Close); connect(close,&QDialogButtonBox::rejected,&comparison,&QDialog::reject); layout->addWidget(close); comparison.exec();
     });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); });
+    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); if (researched) researched->setChecked(true); });
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
@@ -4199,6 +4208,7 @@ void OptimizeTab::showAutotuneWeights() {
     const QString key = QStringLiteral("autotune/weights/") + goal;
     if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
     else QSettings().remove(key);
+    if (researched) QSettings().setValue(QStringLiteral("autotune/estimates"), researched->isChecked());
     const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
     if (margins != savedMargins) {
         QSettings().setValue(QStringLiteral("autotune/decision_margins"), QJsonDocument(margins).toJson(QJsonDocument::Compact));

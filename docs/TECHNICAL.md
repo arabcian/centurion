@@ -902,6 +902,10 @@ of the view), then list, rows and side panel; the names of the columns stand at 
 | `apply` with `"release":[key,..]` | these settings go back to their originals under the same lock |
 | `apply` with `"origin":"autotune"` or `"undo"` | the source that the history names |
 
+An Autotune proposal shows measurements as filled marks and researched estimates as dashed ones (`knobs::Known::Estimated`); the side panel
+draws the whole proposal on the weights with the same `weightgraph` as a single setting. Which estimates Autotune may use is described in
+[AUTOTUNE.md](AUTOTUNE.md#settings-no-benchmark-sees).
+
 Every change is appended to `/var/lib/centurion/tune-history.jsonl` (`centurion_helpers::tunehistory`): time, boot id, source, preset, old and
 new values, refused settings. If the file cannot be written the change still happens and the reply carries `history_error`. Values that
 wait for *Apply* are kept in `~/.config/centurion/optimization-waiting-v1.json`.
@@ -964,6 +968,33 @@ for `CENTURION_SCREENSHOT`.
 
 Like every other knob these record the original value on first write and go
 back on *Restore originals*, game-mode release or a scene switch.
+
+### Risk levels, limits and refusal codes
+
+`crates/centurion-helpers/src/tunerisk.rs` holds the tables: the risk of every row, its unit, `PAIRS` (rows that have to stay in order) and
+`DEPENDS` (rows that work only with a certain scheduler or governor). A row in none of the risk tables is low; a test counts them, so a new row
+needs a decision. `tunerefusal.rs` holds the codes. The helper sends codes and values, the GUI makes the sentences.
+
+A full `describe` has these fields per row, a light one has none of them:
+
+| Field | Content |
+|---|---|
+| `risk` | 0 low, 1 medium, 2 high, 3 critical: the highest level any value has. `caution` is the same as `risk >= 2` and will go away |
+| `risk_why` | for 2 and 3: `freeze`, `heat`, `memory`, `data`, `device`, `link` or `sleep` |
+| `risk_when` | `{"values": [...]}` or `{"above": n}`: only these values have the level, the others are medium |
+| `unit`, `step` | the unit as text; the distance of the numbers the kernel keeps, or `"pow2"` |
+| `limits` | `{"min", "max", "by"}` for number rows; `by` is `kernel`, `driver`, `centurion` (the fixed range) or the key of the row that sets the limit |
+| `pairs` | `[{"key", "rel"}]`: this value has to be `<`, `<=`, `>` or `>=` the other one |
+| `options_off` | choices this kernel does not take |
+| `unavailable` | `{"code": "not_here"}` or `{"code": "needs_first", "needs": {"key", "value"}}`; without `value` anything but `none` is enough |
+| `confirmed`, `suspect` | values from `/var/lib/centurion/tune-risk.json` |
+
+A refused row carries `key`, `ok`, `code`, `error` (English, for the log) and what is known of `tried`, `now`, `old`, `limit`, `options`, `by`,
+`needs`, `near` and `errno`. The codes are in `tunerefusal::Code`; `rounded` and `allocated_less` say that the value stands.
+
+`tune::check` takes what a person typed. For low and medium rows it puts spelling, unit and rounding right; for high and critical rows it only cuts
+blanks at the ends and refuses the rest with the right spelling in `near`. A number outside the range is never cut to the limit.
+`tune::validate` stays strict for stored values.
 
 ### Deep-optimization guide
 

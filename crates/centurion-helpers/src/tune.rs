@@ -270,6 +270,11 @@ pub struct Tunable {
     pub vendor: Vendor,
 }
 
+impl Tunable {
+    /// Can cost more than speed: only the user decides, never autotune by itself (`tunerisk`).
+    pub fn risky(&self) -> bool { tunerisk::risk(self.key) >= Risk::High }
+}
+
 const fn t(key: &'static str, group: &'static str, label: &'static str, help: &'static str,
            kind: Kind, options: Options, target: Target) -> Tunable {
     Tunable { key, group, label, help, kind, options, target, debugfs: false, root_only: false, vendor: Vendor::Any }
@@ -5947,7 +5952,7 @@ pub fn describe_with(light: bool) -> Value {
             "options": opts, "min": own.map(|l| l.min), "max": own.map(|l| l.max),
             // debugfs is root-only (0700): unprivileged callers cannot tell; root checks at write time.
             "available": !fs.is_empty() || (t.debugfs && debugfs.map(|m| m.contains_key(t.key)).unwrap_or(true)),
-            "debugfs": t.debugfs, "root_only": t.root_only, "caution": tunerisk::risk(t.key) >= Risk::High, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
+            "debugfs": t.debugfs, "root_only": t.root_only, "caution": t.risky(), "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
             "current": current.or_else(|| if t.debugfs { debugfs } else if t.root_only { copy.as_ref() } else { None }.and_then(|m| copied(m, t.key))),
         });
@@ -5986,8 +5991,8 @@ pub fn describe_with(light: bool) -> Value {
             }
         }
         if let (Target::NpuMode, Some(dev)) = (t.target, fs.first()) { row["npu"] = crate::npu::describe(dev); }
-        if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) {
-            if fs.first().and_then(|p| nvme_request_limits(p)).is_none() { row["available"] = json!(false); }
+        if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) && fs.first().and_then(|p| nvme_request_limits(p)).is_none() {
+            row["available"] = json!(false);
         }
         if matches!(t.target, Target::MinFreq) && row["current"] == "lowest_nonlinear" {
             if let Some((_, n)) = floor.flatten().filter(|(_, n)| *n > 0) {
@@ -7103,7 +7108,7 @@ mod tests {
         let dir = Fixture::new("limits");
         let cap = dir.put("cooling/cur_state", "0");
         dir.put("cooling/max_state", "4");
-        assert_eq!(limits(find("pci.link_cap1").unwrap(), &[cap.clone()]).map(|l| (l.max, l.by)), Some((4, "driver")));
+        assert_eq!(limits(find("pci.link_cap1").unwrap(), std::slice::from_ref(&cap)).map(|l| (l.max, l.by)), Some((4, "driver")));
         assert_eq!(check(find("pci.link_cap1").unwrap(), &json!("5"), &[cap]).unwrap_err().limit, Some((Some(0), Some(4))));
         let rapl = dir.put("rapl/constraint_0_power_limit_uw", "45000000");
         dir.put("rapl/constraint_0_max_power_uw", "95000000");
