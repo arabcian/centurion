@@ -255,7 +255,12 @@ void Row::paintEvent(QPaintEvent *) {
     const Columns c = Columns::setting(width(), kind_);
     const double effectX = width() - PAD - c.effects, editorX = effectX - c.undo - c.editor, valueX = effectX - c.undo - c.value, stockX = valueX - c.stock;
     const QFont strong = strongFont(this), small = smallFont(this);
-    const double room = stockX - PAD - 14, line = height() / 2.0;
+    const QFontMetricsF fm(font());
+    const QString live = face_.live.isEmpty() ? QStringLiteral("?") : face_.live;
+    const double arrowed = fm.horizontalAdvance(live + QStringLiteral(" →")) + 4;  // the running value of a changed row matters more than the stock value
+    // In a narrow list the running value of a changed row takes the end of the text's place instead of being cut to a digit.
+    const double borrowed = face_.staged && !c.stock ? std::clamp(arrowed - (editorX - valueX - 8), 0.0, 90.0) : 0;
+    const double room = stockX - PAD - 14 - borrowed, line = height() / 2.0;
     p.setFont(strong);
     p.setPen(dials::token(face_.staged ? theme::ACCENT : theme::FG));
     const QString title = QFontMetricsF(strong).elidedText(face_.title, Qt::ElideRight, room - (face_.caution ? 22 : 0));
@@ -266,8 +271,7 @@ void Row::paintEvent(QPaintEvent *) {
     p.setPen(dials::token(theme::MUTED));
     p.drawText(QRectF(PAD, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(face_.brief, Qt::ElideRight, room));
     p.setFont(font());
-    const QFontMetricsF fm(font());
-    const double stockRoom = face_.staged || c.now() ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
+    const double stockRoom = c.now() ? c.stock - 8 : !face_.staged ? editorX - stockX - 12 : std::clamp(editorX - stockX - arrowed - 22, 0.0, std::max(0.0, c.stock - 8.0));  // up to where the running value stands
     if (face_.stockInk) p.setPen(dials::token(face_.stockInk));
     const QString stock = fm.elidedText(face_.stock.isEmpty() ? QStringLiteral("—") : face_.stock, Qt::ElideRight, stockRoom);
     if (c.stock) p.drawText(QRectF(stockX, 0, stockRoom, height()), Qt::AlignLeft | Qt::AlignVCenter, stock);
@@ -277,11 +281,11 @@ void Row::paintEvent(QPaintEvent *) {
         const bool away = !face_.live.isEmpty() && !face_.stock.isEmpty() && face_.live != face_.stock;
         p.setPen(dials::token(away ? theme::WARN : theme::FG_DIM));
         p.drawText(QRectF(valueX, 0, w, height()), Qt::AlignLeft | Qt::AlignVCenter,
-                   fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - fm.horizontalAdvance(arrow)) + arrow);
+                   fm.elidedText(live, Qt::ElideRight, w - fm.horizontalAdvance(arrow)) + arrow);
     } else if (face_.staged) {  // the running value may use what the stock value leaves free
-        const double from = c.stock ? std::min(valueX, stockX + fm.horizontalAdvance(stock) + 14) : valueX, w = editorX - from - 8;
+        const double from = c.stock ? std::min(valueX, stockX + fm.horizontalAdvance(stock) + 14) : valueX - borrowed, w = editorX - from - 8;
         p.setPen(dials::token(theme::FG_DIM));
-        p.drawText(QRectF(from, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - 20) + QStringLiteral(" →"));
+        p.drawText(QRectF(from, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(live, Qt::ElideRight, w - fm.horizontalAdvance(QStringLiteral(" →"))) + QStringLiteral(" →"));
     }
     if (c.effects) { p.setFont(small); paintKnown(p, QRectF(effectX, 0, c.effects, height()), face_.known); }
 }
