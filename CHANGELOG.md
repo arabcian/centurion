@@ -12,6 +12,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
   twice between two beats.
 - Only the four effects that show the spectrum still work it out.
+- **They can follow music in the room.** "Sound source" on the Live effects page offers the microphone or line input. It is off by default and again after
+  every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
+- **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
 
 ### Optimize
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
