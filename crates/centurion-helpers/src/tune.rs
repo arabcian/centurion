@@ -19,9 +19,10 @@
 
 use crate::tunerefusal::{needs_json, Code, Refusal};
 use crate::tunerisk::{self, Risk};
-use crate::{canonical_in_sysfs, read_trimmed, sysfs_write};
+use crate::{read_trimmed, sysfs_write};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 pub const CPU_DIR: &str = "/sys/devices/system/cpu";
@@ -2187,10 +2188,63 @@ pub const RETIRED_KEYS: &[&str] = &[
 ];
 
 pub fn find(key: &str) -> Option<&'static Tunable> {
-    TUNABLES.iter().find(|t| t.key == key)
+    static BY_KEY: std::sync::OnceLock<HashMap<&'static str, &'static Tunable>> = std::sync::OnceLock::new();
+    BY_KEY.get_or_init(|| TUNABLES.iter().map(|t| (t.key, t)).collect()).get(key).copied()
 }
 
 pub fn is_hotplug(key: &str) -> bool { HOTPLUG_KEYS.contains(&key) }
+
+// ── a stretch of reads ─────────────────────────────────────────────────────
+
+/// Where things are, as found during one stretch of reads: paths and device lists only, never a value.
+#[derive(Default)]
+struct Resolved {
+    files: HashMap<&'static str, Vec<PathBuf>>,
+    /// Directory -> its real path.
+    dirs: HashMap<PathBuf, Option<PathBuf>>,
+    pci: Option<Vec<PathBuf>>,
+    gpu_tree: Option<Vec<PathBuf>>,
+    nvme: Option<Vec<(String, PathBuf)>>,
+}
+thread_local! { static RESOLVED: RefCell<Option<Resolved>> = const { RefCell::new(None) }; }
+
+/// While it lives, this thread looks up each row's files and the devices behind them once. For stretches that only read
+/// (a describe, the check of a request). A write ends it: what is checked right before and after one is looked up afresh.
+#[must_use]
+pub struct ReadPass { outer: bool }
+
+pub fn read_pass() -> ReadPass {
+    RESOLVED.with(|r| {
+        let mut r = r.borrow_mut();
+        let outer = r.is_none();
+        if outer { *r = Some(Resolved::default()); }
+        ReadPass { outer }
+    })
+}
+
+impl Drop for ReadPass {
+    fn drop(&mut self) { if self.outer { end_read_pass(); } }
+}
+
+fn end_read_pass() { RESOLVED.with(|r| *r.borrow_mut() = None); }
+
+/// What the running stretch of reads knows, or `find`. Without one, always `find`.
+fn resolved<T: Clone>(known: impl Fn(&Resolved) -> Option<T>, keep: impl FnOnce(&mut Resolved, T), find: impl FnOnce() -> T) -> T {
+    if let Some(v) = RESOLVED.with(|r| r.borrow().as_ref().and_then(&known)) { return v; }
+    // Not borrowed here: `find` asks for other things itself.
+    let v = find();
+    RESOLVED.with(|r| if let Some(r) = r.borrow_mut().as_mut() { keep(r, v.clone()); });
+    v
+}
+
+/// `crate::canonical_in_sysfs`. During a stretch of reads the many files of one directory cost one walk along its links.
+fn canonical_in_sysfs(path: &Path) -> Option<PathBuf> {
+    let reading = RESOLVED.with(|r| r.borrow().is_some());
+    let (Some(dir), Some(name), true) = (path.parent(), path.file_name(), reading) else { return crate::canonical_in_sysfs(path) };
+    let real = resolved(|r| r.dirs.get(dir).cloned(), |r, v| { r.dirs.insert(dir.to_owned(), v); }, || std::fs::canonicalize(dir).ok())?.join(name);
+    if std::fs::symlink_metadata(&real).ok()?.is_symlink() { return crate::canonical_in_sysfs(&real); }
+    (real.starts_with("/sys") && real != Path::new("/sys")).then_some(real)
+}
 
 // ── low-level reads ────────────────────────────────────────────────────────
 
@@ -2960,16 +3014,23 @@ fn role_matching(groups: &[Ccx], set: &[usize]) -> Option<String> {
 const PCI_DEVICES: &str = "/sys/bus/pci/devices";
 const PCI_LATENCY_OFFSET: u64 = 0x0D;
 
+/// The real directory of every PCI function.
+fn pci_devices() -> Vec<PathBuf> {
+    resolved(|r| r.pci.clone(), |r, v| r.pci = Some(v), || std::fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten()
+        .filter_map(|e| std::fs::canonicalize(e.path()).ok())
+        .filter(|p| p.starts_with("/sys/devices"))
+        .collect())
+}
+
 /// PCI devices whose config space / ASPM / power state must not be written by a
 /// tuning knob: every display controller, the other functions of its slot (HDA,
 /// USB-C) and every bridge above them. On a laptop whose dGPU is cut off (iGPU
 /// only, firmware-disabled) or runtime-suspended, a config write resumes the
 /// device through ACPI and the writing process can sit in D state for good.
-fn gpu_tree() -> Vec<PathBuf> {
-    let devs: Vec<PathBuf> = std::fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten()
-        .filter_map(|e| std::fs::canonicalize(e.path()).ok())
-        .filter(|p| p.starts_with("/sys/devices"))
-        .collect();
+fn gpu_tree() -> Vec<PathBuf> { resolved(|r| r.gpu_tree.clone(), |r, v| r.gpu_tree = Some(v), find_gpu_tree) }
+
+fn find_gpu_tree() -> Vec<PathBuf> {
+    let devs = pci_devices();
     let display: Vec<&PathBuf> = devs.iter().filter(|d| read(&d.join("class")).is_some_and(|c| c.starts_with("0x03"))).collect();
     let slot = |d: &Path| d.file_name().map(|n| n.to_string_lossy().rsplit_once('.').map_or(String::new(), |x| x.0.to_owned()));
     let slots: Vec<Option<String>> = display.iter().map(|d| slot(d)).collect();
@@ -3749,11 +3810,10 @@ fn pci_aspm_files() -> Vec<PathBuf> { pci_link_files(ASPM_FILES) }
 fn pci_link_files(names: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     let tree = gpu_tree();
-    for e in std::fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten() {
-        let Ok(dev) = std::fs::canonicalize(e.path()) else { continue };
+    for dev in pci_devices() {
         if pci_unsafe_to_touch(&dev.join("link").join("l1_aspm"), &tree, true) { continue; }
         for f in names {
-            if let Some(c) = canonical_in_sysfs(&e.path().join("link").join(f)) {
+            if let Some(c) = canonical_in_sysfs(&dev.join("link").join(f)) {
                 if c.starts_with("/sys/devices") && c.is_file() { v.push(c); }
             }
         }
@@ -3777,10 +3837,7 @@ fn driver_name(dev: &Path) -> Option<String> {
 /// the other functions of their slot (HDA / USB-C on the dGPU) and every
 /// bridge above them are excluded: their D3cold is the GPU driver's business.
 fn pci_runtime_files() -> Vec<PathBuf> {
-    let devs: Vec<PathBuf> = std::fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten()
-        .filter_map(|e| std::fs::canonicalize(e.path()).ok())
-        .filter(|p| p.starts_with("/sys/devices"))
-        .collect();
+    let devs = pci_devices();
     let class = |d: &Path| read(&d.join("class")).unwrap_or_default();
     let display: Vec<&PathBuf> = devs.iter().filter(|d| class(d).starts_with("0x03")).collect();
     let slot = |d: &Path| d.file_name().map(|n| n.to_string_lossy().rsplit_once('.').map_or(String::new(), |x| x.0.to_owned()));
@@ -3884,7 +3941,9 @@ fn nvme_namespaces_at(root: &Path) -> Vec<(String, PathBuf)> {
     out.sort_by(|a,b| a.0.cmp(&b.0));
     out
 }
-fn nvme_namespaces() -> Vec<(String, PathBuf)> { nvme_namespaces_at(Path::new("/sys/block")) }
+fn nvme_namespaces() -> Vec<(String, PathBuf)> {
+    resolved(|r| r.nvme.clone(), |r, v| r.nvme = Some(v), || nvme_namespaces_at(Path::new("/sys/block")))
+}
 /// The namespaces (nvme0n1) in the order of the numbered rows.
 pub fn nvme_slots() -> Vec<String> {
     nvme_namespaces().into_iter().filter_map(|(_, d)| Some(d.file_name()?.to_str()?.to_owned())).collect()
@@ -4348,6 +4407,7 @@ pub fn write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Val
 pub fn try_write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Value) -> Result<(), Refusal> {
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    end_read_pass();
     if storage_stamp(t, path).as_ref() != Some(expected) { return Err("storage target identity changed".into()); }
     let real = Path::new(expected["path"].as_str().ok_or("storage stamp path missing")?);
     let mut fd = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -4449,6 +4509,7 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> { Ok
 
 /// `write_value` with the reason as a code.
 pub fn try_write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal> {
+    end_read_pass();
     let by_tool = |r: Result<(), String>| r.map_err(Refusal::from);
     match t.target {
         Target::WifiPowerSave => by_tool(wifi_set(f, data)),
@@ -4475,6 +4536,10 @@ pub fn try_write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal>
 
 /// Every concrete file the tunable writes. Empty = not available here.
 pub fn files(t: &Tunable) -> Vec<PathBuf> {
+    resolved(|r| r.files.get(t.key).cloned(), |r, v| { r.files.insert(t.key, v); }, || find_files(t))
+}
+
+fn find_files(t: &Tunable) -> Vec<PathBuf> {
     if !vendor_ok(t) { return vec![]; }
     let existing = |p: PathBuf| if p.is_file() { vec![p] } else { vec![] };
     match t.target {
@@ -5548,6 +5613,7 @@ fn is_hotplug_file(f: &Path) -> bool {
 pub fn write_checked(f: &Path, data: &str) -> Result<(), String> { Ok(try_write_checked(f, data)?) }
 
 fn try_write_checked(f: &Path, data: &str) -> Result<(), WriteError> {
+    end_read_pass();
     // CPU hot-plug changes the L3 grouping: never serve a stale topology after it.
     // Only cpuN/online and smt/control are hot-plug writes: every power/control (PCI, USB, AHCI
     // runtime PM -- dozens of files per apply) used to pay the settle sleep and drop the cache too.
@@ -5922,6 +5988,7 @@ pub fn describe() -> Value { describe_with(false) }
 /// poll's reply (built here, piped, parsed there, then ignored — the GUI only reads them when it
 /// builds its rows, which it does from a full describe).
 pub fn describe_with(light: bool) -> Value {
+    let _pass = read_pass();
     let copy = root_snapshot();
     let debugfs = copy.as_ref().filter(|_| debugfs_mounted());
     // One /proc walk per describe, not one per IRQ row (the light poll runs every 4 s).
@@ -6097,6 +6164,7 @@ pub fn clean_values_forced(values: &Map<String, Value>) -> Result<(Map<String, V
 
 /// (what can be stored, refused values, values left out without a refusal)
 fn sort_values(values: &Map<String, Value>) -> (Map<String, Value>, Vec<Value>, Vec<Value>) {
+    let _pass = read_pass();
     let mut clean = Map::new();
     let mut rejected = Vec::new();
     let mut dropped = Vec::new();
@@ -7161,6 +7229,41 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_stretch_of_reads_finds_the_same_files() {
+        // The interrupts and what sleeps or wakes come and go on a running machine.
+        for t in TUNABLES.iter().filter(|t| !is_irq(t) && !slow_to_read(t)) {
+            let alone = files(t);
+            let _pass = read_pass();
+            assert_eq!((files(t), files(t)), (alone.clone(), alone), "{}", t.key);
+        }
+        for link in ["/sys/class/net/lo", "/sys/class/net/lo/mtu", "/sys/class/net/lo/no-such-file", "/sys/class/../../etc/hostname", "/etc/hostname", "/sys", "/"] {
+            let alone = canonical_in_sysfs(Path::new(link));
+            let _pass = read_pass();
+            assert_eq!(canonical_in_sysfs(Path::new(link)), alone, "{link}");
+        }
+    }
+
+    #[test]
+    fn a_write_ends_the_stretch_of_reads() {
+        let known = || RESOLVED.with(|r| r.borrow().as_ref().map(|r| r.files.len()));
+        let swappiness = find("vm.swappiness").unwrap();
+        let outer = read_pass();
+        files(swappiness);
+        { let _inner = read_pass(); assert_eq!(known(), Some(1), "an inner one shares what is known"); }
+        assert_eq!(known(), Some(1), "and leaves it");
+        assert!(write_checked(Path::new("/etc/hostname"), "x").is_err());
+        assert_eq!(known(), None);
+        files(swappiness);
+        assert_eq!(known(), None, "nothing is kept after it");
+        { let _next = read_pass(); assert_eq!(known(), Some(0)); }
+        drop(outer);
+        let _pass = read_pass();
+        files(swappiness);
+        assert!(try_write_scoped_storage(find("blk.scheduler").unwrap(), Path::new("/etc/hostname"), "none", &json!({})).is_err());
+        assert_eq!(known(), None, "the identity of a drive is never taken from it");
+    }
+
     #[test]
     fn choices_the_kernel_does_not_take_are_named() {
         let offered = |v: &[&str]| v.iter().map(|s| ((*s).to_owned(), (*s).to_owned())).collect::<Vec<_>>();
