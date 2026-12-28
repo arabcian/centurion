@@ -3551,7 +3551,7 @@ mod tests {
         // One session for every count, and the stored weights are untouched.
         assert_eq!(c.sessions_with("vm.a", "1", Phase::Load).0, 1);
         let back = Calibration::from_json(&serde_json::from_str(&c.to_json().to_string()).unwrap());
-        assert_eq!(back.rows.iter().map(|r| r.w).collect::<Vec<_>>(), c.rows.iter().map(|r| r.w).collect::<Vec<_>>());
+        assert_eq!(back.rows.iter().map(|r| r.w).collect::<Vec<_>>(), c.rows.iter().filter(|r| !r.field).map(|r| r.w).collect::<Vec<_>>());
         // An older run's segment, where the file holds one, stands.
         c.row_seg.insert((7, 2), 3);
         assert_eq!(c.segment_of(&c.rows[1]), 3);

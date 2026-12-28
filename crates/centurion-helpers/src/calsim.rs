@@ -953,3 +953,55 @@ fn parking_rates() {
     // A smaller margin takes more runs to prove: 156 of 286 at 0.02, 85 of 286 at 0.016 (and 3 of 299, 0 of 323 wrongly).
     assert!(std::env::var("CENTURION_SIM_MACHINE").is_ok() || none[0] * 5 >= none[1], "too few settings without an effect found");
 }
+
+/// Paired: the same runs under the weight rules that were taken back and the ones in their place
+/// (`Calibration::run_weight`), one fit per rule. Not measured on a machine: the shift of the power after the
+/// fifth run (display) and the strength of the budget's effect are assumptions.
+#[test]
+#[ignore]
+fn weight_rules() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Rule { Clean, Display { shift: f64, w: f64, own: bool }, Budget { w: f64 } }
+    let display = |shift, w, own| Rule::Display { shift, w, own };
+    // (name, strength of the budget's effect, rule)
+    let jobs = [("clean", 0.03, Rule::Clean), ("display x0.2, no shift", 0.03, display(0.0, 0.2, false)), ("display x0.2, 9 %", 0.03, display(-0.09, 0.2, false)),
+        ("display segment, 9 %", 0.03, display(-0.09, 1.0, true)), ("budget 3 %, x0.5", 0.03, Rule::Budget { w: 0.5 }),
+        ("budget 10 %, x0.5", 0.10, Rule::Budget { w: 0.5 }), ("budget 10 %, full", 0.10, Rule::Clean)];
+    let tasks: Vec<(usize, u64, u64)> = [7, 21, 33, 45, 58, 71].into_iter().flat_map(|m| (1..=5).map(move |s| (m, s)))
+        .flat_map(|(m, s)| (0..jobs.len()).map(move |j| (j, m, s))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out = std::sync::Mutex::new(vec![BTreeMap::<(u64, u64), f64>::new(); jobs.len()]);
+    std::thread::scope(|sc| for _ in 0..4 { sc.spawn(|| loop {
+        let Some(&(j, m, s)) = tasks.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) else { break };
+        let (_, strength, rule) = jobs[j];
+        let mut machine = Scenario::realistic(m);
+        (machine.budget, machine.sessions, machine.noise.budget) = (240, 4, strength);
+        let mut b = Bench::new(&machine, s);
+        let mut design = model::initial_design(&machine.factors, machine.budget, &mut Rng::new(s ^ 0xD5)).into_iter();
+        for _ in 0..machine.sessions {
+            b.session();
+            b.run(&Cfg::new());
+            for i in 0..machine.budget / machine.sessions { if let Some(c) = design.next() { b.run(&c); } if ref_due(i) { b.run(&Cfg::new()); } }
+        }
+        let per = b.rows.len() / machine.sessions;
+        for (i, r) in b.rows.iter_mut().enumerate() {
+            match rule {
+                Rule::Display { shift, w, own } if i % per >= 4 && r.sess > 1 => { r.y[2] += shift; r.w = w; if own { r.sess = model::segment_id(r.sess, 1); } }
+                Rule::Budget { w } if r.budget >= 0.4 => r.w = w,
+                _ => {}
+            }
+        }
+        let Some((an, _, _)) = analysis(&machine.factors, &b.rows, 0, &mut Rng::new(s)) else { continue };
+        let regret: Vec<f64> = an.optima.iter().map(|(g, cfg, ..)| machine.net(*g, &machine.optimum(*g)) - machine.net(*g, cfg)).collect();
+        out.lock().unwrap()[j].insert((m, s), regret.iter().sum::<f64>() / regret.len().max(1) as f64);
+    }); });
+    let out = out.into_inner().unwrap();
+    let stat = |v: Vec<f64>| { let (n, m) = (v.len() as f64, v.iter().sum::<f64>() / v.len() as f64); (m, (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt()) };
+    let less = |a: usize, b: usize| stat(out[a].iter().filter_map(|(k, x)| Some(x - out[b].get(k)?)).collect());
+    for (j, (name, ..)) in jobs.iter().enumerate() { let (m, se) = stat(out[j].values().copied().collect()); println!("{name:<24} n {:>2}  regret {m:.4} +- {se:.4}", out[j].len()); }
+    for (what, old, new) in [("display, no shift", 1, 0), ("display, 9 %", 2, 3), ("budget 3 %", 4, 0), ("budget 10 %", 5, 6)] {
+        let (m, se) = less(new, old);
+        println!("{what:<20} new rule minus old {m:+.4} +- {se:.4}");
+        assert!(m < TOL, "{what}: the rule in place is worse by {m:.4}");
+    }
+}
