@@ -1012,7 +1012,7 @@ throughput* trades every latency-favouring row for throughput: EPP
 `balance_performance` rather than `performance` (better sustained clocks
 under sustained load), `cpu.x3d_mode` = frequency (compilers are usually more
 clock-sensitive than cache-hungry), SMT on, no CCD parked, wider scheduler
-slices (`sched.preempt` = voluntary, `sched.base_slice_ns` larger), and I/O
+slices (`sched.preempt` = lazy, `sched.base_slice_ns` larger), and I/O
 scheduler back to `mq-deadline` for fair multi-process disk access instead of
 `none`'s raw single-queue latency.
 
