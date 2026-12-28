@@ -6552,7 +6552,7 @@ mod tests {
         for limit in ["0", "4294967296"] {
             stat(limit);
             assert_eq!(baseline_value(t, &f).as_deref(), Some(limit));
-            assert_eq!(current_with(t, &[f.clone()]).as_deref(), Some(limit));
+            assert_eq!(current_with(t, std::slice::from_ref(&f)).as_deref(), Some(limit));
         }
         assert!(same_value(t, "8192", "5000") && !same_value(t, "8192", "0") && !same_value(t, "0", "4096"));
         std::fs::remove_dir_all(root).unwrap();
