@@ -19,6 +19,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
+- **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
+  kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
+  keep the label that names their device.
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
   documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
   An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
