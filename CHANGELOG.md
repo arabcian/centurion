@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2026.12.2] - 2026-12-28
+
 ### Start, exit and hardware report
 - **A laptop that is not in the model list gets its tray icon at once.** The question whether to report the model held up the start: until it was
   answered there was no tray icon, and a logout or `kill` in that time was lost, so Centurion had to be killed. It no longer waits for the answer.
