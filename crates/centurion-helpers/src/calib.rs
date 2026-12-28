@@ -3550,8 +3550,17 @@ mod tests {
         assert_eq!(causes.into_iter().map(|(k, n, _)| (k, n)).collect::<Vec<_>>(), [n("display", 1), n("irq", 1), n("power-budget", 1), n("power-or-thermal-limit", 1), n("unknown", 2)]);
         // One session for every count, and the stored weights are untouched.
         assert_eq!(c.sessions_with("vm.a", "1", Phase::Load).0, 1);
-        let back = Calibration::from_json(&serde_json::from_str(&c.to_json().to_string()).unwrap());
-        assert_eq!(back.rows.iter().map(|r| r.w).collect::<Vec<_>>(), c.rows.iter().filter(|r| !r.field).map(|r| r.w).collect::<Vec<_>>());
+        let saved: serde_json::Value = serde_json::from_str(&c.to_json().to_string()).unwrap();
+        let rows = saved["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), cases.len());
+        for (stored, (r, ..)) in rows.iter().zip(&cases) {
+            assert_eq!(stored["t"], r.t);
+            assert_eq!(stored["w"].as_f64(), Some(r.w));
+        }
+        // The loader deliberately excludes legacy field rows from benchmark evidence.
+        let back = Calibration::from_json(&saved);
+        assert_eq!(back.rows.iter().map(|r| (r.t, r.w)).collect::<Vec<_>>(),
+                   cases.iter().filter(|(r, ..)| !r.field).map(|(r, ..)| (r.t, r.w)).collect::<Vec<_>>());
         // An older run's segment, where the file holds one, stands.
         c.row_seg.insert((7, 2), 3);
         assert_eq!(c.segment_of(&c.rows[1]), 3);

@@ -6448,10 +6448,14 @@ mod tests {
             cfg: vec![kv("vm.a", "1"), kv("vm.b", "1")], y: [0.0, f64::NAN, f64::NAN, f64::NAN], w, bv: calib::BENCH_VERSION, ..Default::default() }).collect() };
         let mut cal = Calibration::default();
         cal.kernel = "7.4.1-x".into();
-        cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.25));
+        cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.2));
+        // These runs were CPU-bound by other processes. An unexplained 0.2 on AC means a legacy display penalty.
+        for r in &cal.rows {
+            cal.row_why.insert((r.sess, r.t), BTreeMap::from([("busy".into(), r.w)]));
+        }
         let p = progress(&cal, Phase::Idle, &fs);
         assert!(p.runs == 100 && p.stage() == Stage::Base, "{}", p.line());
-        assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.25 * calib::OTHER_KERNEL).abs() < 1e-9);
+        assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.2 * calib::OTHER_KERNEL).abs() < 1e-9);
         // Full runs of the old kernel shorten the base stage, they do not replace it ...
         cal.put_session(Phase::Idle, 2, rows(2, 50, "7.3.9-x", 1.0));
         assert_eq!(progress(&cal, Phase::Idle, &fs).stage(), Stage::Base);
