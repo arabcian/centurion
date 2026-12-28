@@ -5,11 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### Packages
-- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
-- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
-- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
-- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
+### Screen effects
+- **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
+  mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
+  one in a wild game.
+- **No two are alike.** Heat camera no longer looks like Shadow theatre, nor Rain glass like Screen color sync: Heat camera tells warm colours from
+  cold ones and leaves warm trails, the lantern of Shadow theatre swings, and the fog of Rain glass is dim. **Panoramic compass** finds pans in real
+  pictures, where it stood still before. Stained glass, Color river, Paint splash, Flip mosaic, Prism, Screen shockwave, Rising bubbles, Color vortex
+  and Falling blocks now answer to what happens on the screen and where. Names and saved choices stay as they are.
+- **Less work:** the effects take about 40 % of the processor time they took (0.17 instead of 0.43 ms a frame on average, Motion comet 0.14 instead
+  of 3.8 ms) and next to no memory traffic. Screen color sync draws nothing while the screen stands still. On Wayland the desktop is asked for at
+  most 40 pictures a second instead of one for every frame of a 240 Hz screen, and the last picture of a change can no longer be missed. On X11
+  shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
@@ -33,6 +40,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scrolls the list elsewhere or selects another setting.
 - **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
   read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+
+### Packages
+- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
+- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
+- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
+- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
 
 ## [2026.12.2] - 2026-12-28
 

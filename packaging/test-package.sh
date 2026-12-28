@@ -14,8 +14,8 @@ case $kind in
               pacman -Si "$p" >/dev/null 2>&1 || echo "::warning::$kind has no package $p"; done ;;
     fedora) for p in $(rpm -q --recommends --suggests centurion-experimental | grep -v '(' | cut -d' ' -f1); do
               [[ -n $(dnf -q repoquery --whatprovides "$p" 2>/dev/null) ]] || echo "::warning::$kind has no package $p"; done ;;
-    debian) for p in $(dpkg-query -W -f '${Recommends}, ${Suggests}' centurion-experimental | tr -d ','); do
-              [[ $(apt-cache policy "$p" | sed -n 's/^ *Candidate: //p') == [0-9]* ]] || echo "::warning::$(. /etc/os-release; echo "$ID $VERSION_ID") has no package $p"; done ;;
+    debian) for p in $(dpkg-query -W -f '${Recommends}, ${Suggests}' centurion-experimental | sed 's/ | /|/g' | tr -d ','); do
+              [[ $(apt-cache policy ${p//|/ } | sed -n 's/^ *Candidate: //p' | sort -r | grep -m1 '^[0-9]') ]] || echo "::warning::$(. /etc/os-release; echo "$ID $VERSION_ID") has no package $p"; done ;;
 esac
 bad=0
 for f in /usr/bin/centurion* /usr/bin/nvcurve /usr/libexec/centurion/*; do
