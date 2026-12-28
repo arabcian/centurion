@@ -2268,6 +2268,19 @@ static void showKnown(QCheckBox *box, std::optional<bool> on) {
     box->setCheckState(!on ? Qt::PartiallyChecked : *on ? Qt::Checked : Qt::Unchecked);
 }
 
+// A label asks for a new page layout with every text unless its size is fixed. This gives it the room its number of
+// digits can need, so a changing speed neither moves its neighbours nor measures the page again.
+static void holdReading(QLabel *label, const QString &text) {
+    const QFontMetrics metrics = label->fontMetrics();
+    int width = 0;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+        QString widest = text;
+        for (QChar &c : widest) if (c.isDigit()) c = QLatin1Char(digit);
+        width = std::max(width, metrics.horizontalAdvance(widest));
+    }
+    label->setFixedSize(width + 1, metrics.height());
+}
+
 QGroupBox *HomeTab::buildDeviceBox() {
     const QString bat = findDir("/sys/class/power_supply", [](const QString &p) {
         return rdText(p + "/type") == "Battery" && QFileInfo(p + "/charge_types").isFile(); });
@@ -2699,7 +2712,6 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 auto *caption = label(tr("Fan %1").arg(n));
                 name->addWidget(caption);
                 rpm->setProperty("role", "rowValue");
-                rpm->setMinimumWidth(0);
                 name->addWidget(rpm);
                 name->addStretch(1);
                 cell->addLayout(name);
@@ -2727,6 +2739,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
                 caption->ensurePolished();
                 rpm->ensurePolished();
+                holdReading(rpm, QStringLiteral("00000 RPM"));  // before the first speed: an empty label is not as high as a number in every font
                 cell->addStrut(caption->sizeHint().width() + name->spacing()
                                + rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             } else {
@@ -3158,19 +3171,6 @@ void HomeTab::refreshDeviceAsync() {
             if (again && !self->sleeping_) self->refreshDeviceAsync();
         }, Qt::QueuedConnection);
     });
-}
-
-// A label asks for a new page layout with every text unless its size is fixed. This gives it the room its number of
-// digits can need, so a changing speed neither moves its neighbours nor measures the page again.
-static void holdReading(QLabel *label, const QString &text) {
-    const QFontMetrics metrics = label->fontMetrics();
-    int width = 0;
-    for (char digit = '0'; digit <= '9'; ++digit) {
-        QString widest = text;
-        for (QChar &c : widest) if (c.isDigit()) c = QLatin1Char(digit);
-        width = std::max(width, metrics.horizontalAdvance(widest));
-    }
-    label->setFixedSize(width + 1, metrics.height());
 }
 
 void HomeTab::applyDevice(const DeviceSnap &snap) {
