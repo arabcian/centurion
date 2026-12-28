@@ -22,6 +22,7 @@
 #include "tunerail.h"
 #include "unlock.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -38,6 +39,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -84,6 +86,36 @@ static void empty(QVBoxLayout *column) {
         delete item;
     }
 }
+/// Empties a side panel and lets it be filled again as one picture: nothing is drawn while the old widgets go and the
+/// new ones take their places, and a panel that still tells about the same thing stays where it was scrolled to.
+class Refill final {
+public:
+    Refill(QVBoxLayout *column, const QString &subject) : host_(column->parentWidget()) {
+        for (QWidget *w = host_; w && !area_; w = w->parentWidget()) area_ = qobject_cast<QScrollArea *>(w);
+        if (area_) {
+            area_->setUpdatesEnabled(false);
+            if (area_->property("subject").toString() == subject) at_ = area_->verticalScrollBar()->value();
+            area_->setProperty("subject", subject);
+        }
+        empty(column);
+    }
+    ~Refill() {
+        if (!area_) return;
+        // Qt would show the new widgets and place them one event later, which is one picture too late.
+        const auto parts = host_->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+        for (QWidget *w : parts) if (!w->testAttribute(Qt::WA_WState_ExplicitShowHide)) w->show();
+        host_->layout()->activate();
+        QEvent placed(QEvent::LayoutRequest);
+        QApplication::sendEvent(host_, &placed);
+        area_->verticalScrollBar()->setValue(at_);
+        area_->setUpdatesEnabled(true);
+    }
+    Q_DISABLE_COPY_MOVE(Refill)
+private:
+    QWidget *host_;
+    QScrollArea *area_ = nullptr;
+    int at_ = 0;
+};
 static QLabel *words(QVBoxLayout *column, const QString &text, const char *role = "sensorDetail", Qt::Alignment side = Qt::AlignLeft) {
     auto *l = new QLabel(text);
     l->setProperty("role", role);
@@ -145,6 +177,17 @@ static QString firstSentence(const QString &help) {
     return help.left(end < 0 ? help.size() : end).trimmed();
 }
 
+/// The unit a plain number of this setting has: "µs", "kHz"…; empty for a count or where it is not known.
+static QString unitOf(const auto &r) {
+    if (OptimizeTab::inBytes(r.key)) return QStringLiteral("B");
+    const QByteArray key = r.key.toUtf8();
+    if (const auto unit = integerunits::unitName(integerunits::timeUnitForKey({key.constData(), std::size_t(key.size())})); !unit.empty())
+        return unit == "us" ? QStringLiteral("µs") : QString::fromLatin1(unit.data(), qsizetype(unit.size()));
+    static const QStringList UNITS{QStringLiteral("µs"), QStringLiteral("ns"), QStringLiteral("ms"), QStringLiteral("s"), QStringLiteral("kHz"), QStringLiteral("KiB"), QStringLiteral("KiB/s"),
+                                   QStringLiteral("bytes"), QStringLiteral("%"), QStringLiteral("°C"), QStringLiteral("W")};
+    const QString last = r.label.section(QLatin1Char('('), -1).section(QLatin1Char(')'), 0, 0);
+    return UNITS.contains(last) ? last : QString();
+}
 static QString groupName(const QString &group) { return QCoreApplication::translate("OptimizationGroups", group.toUtf8().constData()); }
 static QString picture(const QString &group) {
     static const QHash<QString, const char *> PICTURES{{QStringLiteral("CPU"), "cores"}, {QStringLiteral("Memory"), "memory"},
@@ -482,6 +525,8 @@ void Page::about() {
     if (r) for (const QString &part : tab_->narrower(r->key)) if (const Row *x = tab_->row(part)) signature << x->current;
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
                      << text(tab_->boot_.value("values").toObject().value(r->key)) << tab_->state_.value("preset").toString() << r->storageInstance;
+    if (r) signature << QString::number(r->available) << QString::number(r->min) << QString::number(r->max) << QString::number(r->cached) << r->storageTarget
+                     << QString::number(QFileInfo(OptimizeTab::presetsDir()).lastModified().toMSecsSinceEpoch());  // a preset was saved or deleted
     const Shown shownPlan = resolve(rowsPlan({}));
     const QJsonObject asked = question(shownPlan);
     const QString goal = tab_->autoGoal_->currentData().toString();
@@ -491,7 +536,7 @@ void Page::about() {
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == aboutSignature_) return;
     aboutSignature_ = print;
-    empty(about_);
+    const Refill refill(about_, r ? chosen_ : QStringLiteral("@") + group_);
     if (!r) {
         if (searching) {
             head(about_, QStringLiteral("lens"), tr("Search"), tr("%n setting(s) found", nullptr, int(listed_.size())));
@@ -610,7 +655,14 @@ void Page::about() {
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
     if (tab_->ownStock(*r)) fact(about_, tr("Stock"), tr("each device its own"));
-    if (r->kind == QLatin1String("int") && r->available) fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(r->min).arg(r->max));
+    if (r->kind == QLatin1String("int") && r->available) {
+        const auto limit = [&](qint64 n) { return shown(*r, QString::number(n)); };
+        const QString unit = unitOf(*r);
+        fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(limit(r->min), limit(r->max)) + (unit.isEmpty() || r->spin->hasExplicitUnits() ? QString() : QStringLiteral(" ") + unit));
+        if (r->spin->hasExplicitUnits() && !unit.isEmpty())
+            words(about_, (OptimizeTab::inBytes(r->key) ? tr("A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.")
+                                                       : tr("A number without a unit counts as %1. You can also type “500 us”, “20 ms” or “2 s”.").arg(unit)), "muted")->setTextFormat(Qt::PlainText);
+    }
     if (r->liveTip.contains(QLatin1Char('\n'))) words(about_, r->liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
 
     if (const QStringList parts = tab_->narrower(id); !parts.isEmpty()) {
@@ -777,7 +829,7 @@ void Page::showPage() {
                                       option ? option->name + option->state : QString()}.join(QLatin1Char('\n'));
     if (print == pageSignature_) return;
     pageSignature_ = print;
-    empty(pageAbout_);
+    const Refill refill(pageAbout_, QString::number(page_));
     if (launch) {
         head(pageAbout_, QStringLiteral("play"), open ? open->title : tr("Game Launch"), {});
         if (open) {
@@ -1269,7 +1321,7 @@ void Page::aboutReport() {
     const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle).arg(table_.isEmpty());
     if (print == reportSideSignature_) return;
     reportSideSignature_ = print;
-    empty(reportAbout_);
+    const Refill refill(reportAbout_, goal_);
     reportNote_->clear();
     if (report_.d.isEmpty()) {
         caption(reportAbout_, tr("What will happen"));
@@ -1655,7 +1707,7 @@ void Page::aboutPreset() {
                                       why, omitted.join(", "), proofTitle, proofText, QString::number(idle), QString::number(preset.value("values").toObject().size())}.join(QLatin1Char('|'));
     if (print == presetSideSignature_) return;
     presetSideSignature_ = print;
-    empty(presetAbout_);
+    const Refill refill(presetAbout_, preset_);
     if (preset.isEmpty()) { presetAbout_->addStretch(1); return; }
     head(presetAbout_, user ? QStringLiteral("star") : QStringLiteral("archive"), preset_, presetLine_);
     if (!said.isEmpty()) words(presetAbout_, said)->setTextFormat(Qt::PlainText);
@@ -1943,7 +1995,7 @@ void Page::aboutRecord() {
     const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(historyStamp_).arg(verifyStamp_).arg(record_).arg(idle).arg(tab_->rows_.size());
     if (print == recordSignature_) return;
     recordSignature_ = print;
-    empty(recordAbout_);
+    const Refill refill(recordAbout_, QString::number(record_));
     if (some) {
         const auto &r = history_.at(record_);
         QString glyph = QStringLiteral("sliders");

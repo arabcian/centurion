@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize and Autotune
+- **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
+  refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
+- **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD
+  they do not hold back themselves. Gaming on an X3D laptop still caps the frequency CCD at 70 %.
+- **A clock cap above what the CPU can do becomes its highest clock**, in the field and in a preset, instead of being refused or reported as not in effect.
+- **The allowed range names its unit** ("1 ms – 10 s" instead of "1000 – 10000000"), and the panel says what a number without a unit counts as.
+- **The panel beside the settings no longer flickers or jumps when a value changes.** It is filled in one step and stays where it was scrolled to.
+- **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
+  read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+
 ## [2026.12.2] - 2026-12-28
 
 ### Start, exit and hardware report

@@ -26,6 +26,7 @@
 #include <QDialog>
 #include <QGridLayout>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QPushButton>
 #include <QTreeWidget>
@@ -2769,6 +2770,24 @@ static void optimizeLazyTest() {
         number->setValue(60);
         QCoreApplication::processEvents();
         CHECK(!counted());
+        // The panel is filled again in one step: it stays where it was scrolled to, and every line has its place at once.
+        tab.resize(1700, 520);
+        for (int i = 0; i < 5; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QScrollArea *side = nullptr;
+        for (auto *area : tab.findChildren<QScrollArea *>())
+            for (auto *l : area->findChildren<QLabel *>()) if (l->isVisible() && l->text() == QStringLiteral("Value in the presets")) side = area;
+        CHECK(side && side->verticalScrollBar()->maximum() > 100);
+        side->verticalScrollBar()->setValue(100);
+        for (const int value : {35, 60}) {
+            number->setValue(value);
+            QCoreApplication::processEvents();
+            CHECK(side->verticalScrollBar()->value() == 100 && side->updatesEnabled());
+            int lines = 0, lowest = 0;
+            for (auto *l : side->widget()->findChildren<QLabel *>(Qt::FindDirectChildrenOnly)) if (l->isVisible()) { ++lines; lowest = std::max(lowest, l->geometry().bottom()); }
+            CHECK(lines > 5 && lowest > side->viewport()->height());
+        }
+        tab.resize(1700, 900);
+        QCoreApplication::processEvents();
         // One frame: the three panels and the names of the columns stand at one place in every view and on every page of it.
         search->clear();
         const auto settle = [] { for (int i = 0; i < 5; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };
