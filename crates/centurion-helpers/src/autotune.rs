@@ -4565,7 +4565,7 @@ mod tests {
             let mut p = legion();
             let mut cal = calib::Calibration::default();
             // One record of age `n` half-lives carries 2^-n runs.
-            cal.now = (n * 90.0 * 86_400.0) as u64;
+            cal.now = (n * calib::HALF_LIFE_DAYS * 86_400.0) as u64;
             sig(&mut cal, "thp", "madvise", "always", false, meas(0.0, -0.30, Some(0.0)), 1);
             p.calibration = Some(cal);
             let mut f = rule;

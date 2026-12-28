@@ -6330,7 +6330,7 @@ mod tests {
         cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.2));
         let p = progress(&cal, Phase::Idle, &fs);
         assert!(p.runs == 100 && p.stage() == Stage::Base, "{}", p.line());
-        assert!((cal.coverage("vm.a", Phase::Idle) - 10.0).abs() < 1e-9);
+        assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.2 * calib::OTHER_KERNEL).abs() < 1e-9);
         // Full runs of the old kernel shorten the base stage, they do not replace it ...
         cal.put_session(Phase::Idle, 2, rows(2, 50, "7.3.9-x", 1.0));
         assert_eq!(progress(&cal, Phase::Idle, &fs).stage(), Stage::Base);
