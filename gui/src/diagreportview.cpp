@@ -857,7 +857,8 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
         head_ = (new ActionBar(severity_, search_, sections_))->bare(HEAD_ROW);
         v->insertWidget(1, head_);
         for (QLabel *remark : {filterInfo_, snapshot_, about_}) v->addWidget(remark);
-        bar_ = new ActionBar(strip({archive_, crossBoot_, evidence_}), new Keys(copy_, preview_, save_), strip({pin_, compare_}));
+        // Two on each side of four: the same on both halves, also where the bar takes two lines.
+        bar_ = new ActionBar(strip({archive_, crossBoot_}), new FoldRow({evidence_, copy_, preview_, save_}, theme::GAP_S), strip({pin_, compare_}));
         v->addWidget(bar_);
     }
     connect(search_, &QLineEdit::textChanged, this, &DiagReportView::filterReport);
