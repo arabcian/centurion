@@ -7,6 +7,7 @@
 #include "lampcanvas.h"
 #include "lightingaccess.h"
 #include "privileged.h"
+#include "screenpicture.h"
 #include "screenportal.h"
 #include "simulationguard.h"
 #include "theme.h"
@@ -96,33 +97,33 @@ QString description(lighting::LiveMode mode) {
     case Mode::LightTunnel: return ReactiveLighting::tr("A flight through frames of light. The bass is the speed.");
     case Mode::DnaHelix: return ReactiveLighting::tr("Two strands wind around each other along the keyboard. The rungs between them light up on the beat.");
     case Mode::Glitch: return ReactiveLighting::tr("A television test card that every beat tears apart.");
-    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture, and nothing else.");
+    case Mode::Screen: return ReactiveLighting::tr("Every key takes the color of the part of the screen behind it. Black bars are left out, and a dark scene is lifted.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("A fire that burns movement: whatever moves on the screen goes up in flames, and a still picture leaves a bed of coals.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("A church window in the picture's colors, with dark lead between the panes and a sunbeam that wanders over them.");
-    case Mode::PanCompass: return ReactiveLighting::tr("A compass needle swings at rest. When the camera pans, colored arrows march the same way, one color for every direction.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("A church window in the picture's colors, with dark lead between the panes. The sun stands behind it where the screen is brightest.");
+    case Mode::PanCompass: return ReactiveLighting::tr("When the camera pans, colored arrows march the same way, one color for every direction. Afterwards the compass needle still points there.");
     case Mode::InkContour: return ReactiveLighting::tr("The outlines of the picture as neon tubes in the dark: upright lines in cyan, level ones in pink.");
     case Mode::DepthOfField: return ReactiveLighting::tr("A round lens shows the true colors where something happens; around it the picture melts into dark blue.");
-    case Mode::RainGlass: return ReactiveLighting::tr("A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again.");
-    case Mode::ColourRiver: return ReactiveLighting::tr("The four main colors of the picture as streams that wind along the keyboard. Movement makes the river run.");
+    case Mode::RainGlass: return ReactiveLighting::tr("A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again. Movement brings more rain.");
+    case Mode::ColourRiver: return ReactiveLighting::tr("The four main colors of the picture as streams that wind along the keyboard, each as wide as its share. Movement makes the river run.");
     case Mode::MotionComet: return ReactiveLighting::tr("A comet hunts whatever moves on the screen, circles it and drags a rainbow tail.");
-    case Mode::PaintSplash: return ReactiveLighting::tr("Every change throws a splash of loud paint on the keys. It runs down and dries slowly.");
-    case Mode::RisingBubbles: return ReactiveLighting::tr("Hollow soap bubbles in the picture's colors rise through dark water, swell and burst at the hinge.");
-    case Mode::FlipMosaic: return ReactiveLighting::tr("A split-flap board of large tiles. When the picture changes, they flip over one after the other to the opposite colors.");
-    case Mode::RadarSweep: return ReactiveLighting::tr("A green radar scope. The beam goes round and finds what is on the screen: amber echoes, red for what moves.");
-    case Mode::MirrorPrism: return ReactiveLighting::tr("White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture.");
-    case Mode::HeatCamera: return ReactiveLighting::tr("A thermal camera: dark is cold and blue, bright is hot, from green and yellow to red. The hottest key blinks white.");
+    case Mode::PaintSplash: return ReactiveLighting::tr("Every change on the screen throws paint of its own color, right where it happened: the bigger the change, the bigger the splash. It runs down and dries slowly.");
+    case Mode::RisingBubbles: return ReactiveLighting::tr("Hollow soap bubbles rise through dark water from whatever catches the eye on the screen, in its color. They swell and burst at the hinge.");
+    case Mode::FlipMosaic: return ReactiveLighting::tr("A split-flap board of large tiles in the picture's colors. A tile turns over when its part of the screen changes, and a cut sends a wave of opposite colors over the board.");
+    case Mode::RadarSweep: return ReactiveLighting::tr("A green radar scope. The beam goes round and finds what stands out on the screen: amber echoes, red for what moves.");
+    case Mode::MirrorPrism: return ReactiveLighting::tr("White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture, and a colorful picture opens the fan wide.");
+    case Mode::HeatCamera: return ReactiveLighting::tr("A thermal camera: fire, skin and lamps are hot and red, a blue sky and shadows are cold. What moves leaves a warm trail, and the hottest key blinks white.");
     case Mode::WaterTank: return ReactiveLighting::tr("A tank of water that a bright picture fills and a dark one drains. Movement makes waves that slosh from wall to wall.");
     case Mode::FlashBolt: return ReactiveLighting::tr("A plasma ball: violet arcs reach for the bright and moving parts of the picture, and a flash on the screen lets them all strike.");
-    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors.");
-    case Mode::ColourVortex: return ReactiveLighting::tr("A black hole in the middle swallows the main colors of the picture in long spiral arms. Movement spins it up.");
+    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors. A flash or a cut startles them.");
+    case Mode::ColourVortex: return ReactiveLighting::tr("A black hole in the middle swallows the main colors of the picture in long spiral arms. It turns the way the camera pans, and movement spins it up.");
     case Mode::ScreenPulse: return ReactiveLighting::tr("Three prints of the picture side by side in loud, wrong colors. Every beat of the sound prints them anew.");
-    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars that open from the middle row, painted in the picture's colors, bass in the center.");
-    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring from the most colorful spot of the picture across the dark keys.");
+    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars that open from the middle row, painted in the picture's colors, bass in the center. In silence they dance to the light and the movement of the picture.");
+    case Mode::ScreenShockwave: return ReactiveLighting::tr("The keys are dark until something goes off: a flash or a cut on the screen sends a ring from its very place, and so does every beat of the sound.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture pours over the hinge and runs to the front in waves. Every change of color is a bright crest.");
-    case Mode::SceneCurtain: return ReactiveLighting::tr("The picture plays on a stage between red velvet curtains with gold hems. They fall at every cut and open on the new scene.");
-    case Mode::ShadowTheatre: return ReactiveLighting::tr("The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it.");
-    case Mode::FallingBlocks: return ReactiveLighting::tr("Blocks in the picture's colors fall and pile up. A full row flashes and is gone; movement makes them fall faster.");
-    case Mode::KoiPond: return ReactiveLighting::tr("Three koi swim in a dark pond. They come to where something moves, and every movement leaves a ring in the water.");
+    case Mode::SceneCurtain: return ReactiveLighting::tr("The picture plays between red velvet curtains with gold hems, in a spotlight that follows the action. They fall at every cut and open on the new scene.");
+    case Mode::ShadowTheatre: return ReactiveLighting::tr("The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it. The lantern swings, and the shadows with it.");
+    case Mode::FallingBlocks: return ReactiveLighting::tr("Blocks in the picture's colors fall where something moves and pile up. A full row flashes and is gone, and a cut clears the lowest one.");
+    case Mode::KoiPond: return ReactiveLighting::tr("Three koi swim in a dark pond. They come to where something moves, and a flash on the screen scares them away.");
     default: return {};
     }
 }
@@ -192,10 +193,6 @@ constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
 // A running effect that lost its keyboard or sound source is tried again after these delays, then given up.
 constexpr int RecoverDelaysMs[] = {2000, 5000, 10000};
 constexpr int RecoverTries = int(std::size(RecoverDelaysMs));
-/// What the screen effects look at.
-QImage thumbnail(const QImage &image) {
-    return image.isNull() ? image : image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-}
 // A stream that ran this long was a working one: losing it later gets all tries again.
 constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
@@ -1282,7 +1279,7 @@ void ReactiveLighting::captureScreen() {
         grabbing_ = true;
         // A full screen takes tens of milliseconds to copy and shrink. Qt allows pixmaps off the GUI thread on xcb.
         grabs_.start([this, screen = QGuiApplication::primaryScreen(), stream = stream_] {
-            const QImage image = screen ? thumbnail(screen->grabWindow(0).toImage()) : QImage{};
+            const QImage image = screen ? lighting::screenPicture(screen->grabWindow(0).toImage()) : QImage{};
             QMetaObject::invokeMethod(this, [this, image, stream] {
                 grabbing_ = false;
                 if (stream != stream_) return; // stopped meanwhile
@@ -1310,7 +1307,7 @@ void ReactiveLighting::captureScreen() {
 void ReactiveLighting::screenImage(const QImage &image) {
     if (image.isNull()) return;
     screenDirty_ = true;
-    captured_ = thumbnail(image);
+    captured_ = lighting::screenPicture(image);
     startHelper();
     // Show a new picture at once instead of at the next tick.
     renderScreen();
@@ -1318,7 +1315,8 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = mode_ != Mode::Screen || rotates(mode_) || flashes_.held;
+    // An effect that has come to rest on a still picture has nothing new to show.
+    const bool animated = rotates(mode_) || flashes_.held || !motion_.show || !motion_.show->resting();
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     listen(motion_.seconds);

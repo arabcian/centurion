@@ -1,10 +1,12 @@
 #include "lightingframes.h"
+#include "screenpicture.h"
 #include "soundeffects.h"
 
 #include <QJsonArray>
 #include <QtEndian>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -239,8 +241,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     MotionHistory &state = motion ? *motion : transient;
     if (!state.show || state.mode != mode) state.show = screenShow(mode), state.mode = mode;
     if (!state.show) return {};
-    const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
-    return state.show->frame(layout, pixels, state.sound, state.seconds, paletteTurns);
+    const bool small = image.size() == QSize(PictureWidth, PictureHeight) && image.format() == QImage::Format_RGB32;
+    return state.show->frame(layout, small ? image : screenPicture(image), state.sound, state.seconds, paletteTurns);
 }
 
 // The lamps without a key that lie beyond all the keys, on the rear or on the front side.
@@ -346,10 +348,10 @@ void overlay(QByteArray &frame, const QHash<int, QRgb> &colors) {
 
 QVector<QRgb> frameColors(const QByteArray &frame) {
     QVector<QRgb> out;
-    for (qsizetype i = 0; i + 6 <= frame.size(); i += 6) {
-        bool ok;
-        const uint rgb = frame.mid(i, 6).toUInt(&ok, 16);
-        if (!ok) break;
+    out.reserve(frame.size() / 6);
+    for (const char *at = frame.constData(), *end = at + frame.size(); end - at >= 6; at += 6) {
+        uint rgb = 0;
+        if (std::from_chars(at, at + 6, rgb, 16).ptr != at + 6) break;
         out.append(0xff000000 | rgb);
     }
     return out;
