@@ -17,6 +17,8 @@
 //! are hidden from `describe` and report "not available" on the other vendor,
 //! so one preset file stays portable across both.
 
+use crate::tunerefusal::{needs_json, Code, Refusal};
+use crate::tunerisk::{self, Risk};
 use crate::{canonical_in_sysfs, read_trimmed, sysfs_write};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -264,20 +266,22 @@ pub struct Tunable {
     pub debugfs: bool,
     /// Everybody sees the file, only root may read it (mode 0600): users read root's copy.
     pub root_only: bool,
-    /// Can visibly hurt stability, thermals or idle power; the GUI marks it.
-    pub caution: bool,
     /// Only offered on this CPU vendor.
     pub vendor: Vendor,
 }
 
+impl Tunable {
+    /// Can cost more than speed: only the user decides, never autotune by itself (`tunerisk`).
+    pub fn risky(&self) -> bool { tunerisk::risk(self.key) >= Risk::High }
+}
+
 const fn t(key: &'static str, group: &'static str, label: &'static str, help: &'static str,
            kind: Kind, options: Options, target: Target) -> Tunable {
-    Tunable { key, group, label, help, kind, options, target, debugfs: false, root_only: false, caution: false, vendor: Vendor::Any }
+    Tunable { key, group, label, help, kind, options, target, debugfs: false, root_only: false, vendor: Vendor::Any }
 }
 const fn int(min: i64, max: i64) -> Kind { Kind::Int { min, max } }
 const fn dbg(mut x: Tunable) -> Tunable { x.debugfs = true; x }
 const fn root(mut x: Tunable) -> Tunable { x.root_only = true; x }
-const fn warn(mut x: Tunable) -> Tunable { x.caution = true; x }
 const fn amd(mut x: Tunable) -> Tunable { x.vendor = Vendor::Amd; x }
 const fn intel(mut x: Tunable) -> Tunable { x.vendor = Vendor::Intel; x }
 const BR: Options = Options::Bracketed;
@@ -456,12 +460,12 @@ pub const TUNABLES: &[Tunable] = &[
     intel(t("cpu.uncore_min_khz", "CPU", "Uncore min frequency (kHz)",
       "Floor of the uncore clock. Raising it (up to the max) removes the ramp-up delay of the ring/memory path after idle - a small but measurable win in frame-time consistency for latency-sensitive games, paid for with idle package power. Leave at the stock minimum on battery.",
       int(400_000, 8_000_000), NO, Target::Uncore("min_freq_khz"))),
-    warn(intel(t("cpu.rapl_pl1", "CPU", "RAPL PL1 · long term (W)",
+    intel(t("cpu.rapl_pl1", "CPU", "RAPL PL1 · long term (W)",
       "Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows.",
-      int(5, 250), NO, Target::RaplWatts("long_term")))),
-    warn(intel(t("cpu.rapl_pl2", "CPU", "RAPL PL2 · short term (W)",
+      int(5, 250), NO, Target::RaplWatts("long_term"))),
+    intel(t("cpu.rapl_pl2", "CPU", "RAPL PL2 · short term (W)",
       "Package short-term (turbo burst) power limit on both RAPL interfaces. Same caveat as PL1: the EC's 'ppt_pl2_sppt' firmware attribute rewrites it on a profile change. Keep it >= PL1.",
-      int(5, 250), NO, Target::RaplWatts("short_term")))),
+      int(5, 250), NO, Target::RaplWatts("short_term"))),
     intel(t("cpu.tcc_offset", "CPU", "TCC offset (°C below TjMax)",
       "Thermal Control Circuit activation offset (intel_tcc_cooling): the CPU starts throttling this many degrees below TjMax (e.g. 105 °C - 10 = 95 °C). Keeps a laptop's surface and fans calmer under sustained load and trims the hottest, least efficient turbo; 0 = stock. Not an undervolt: voltage is unchanged, the ceiling just arrives earlier.",
       int(0, 63), NO, Target::TccOffset)),
@@ -471,9 +475,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("cpu.idle_governor", "CPU", "cpuidle governor",
       "Which algorithm picks the C-state for an idle CPU. menu = the long-time default, predicts idle length from recent history and is tuned for older, deeper C-state tables. teo (timer events oriented) = looks at when the next timer is due and how often recent predictions were wrong; on modern CPUs with few C-states (Zen: C1/C2/C3) it usually picks the right state more often - fewer too-deep entries under light load (less wake latency) and fewer too-shallow ones at idle (less power). Takes effect immediately, safe to switch back.",
       Kind::Choice, Options::ListAt("/sys/devices/system/cpu/cpuidle/available_governors"), Target::File("/sys/devices/system/cpu/cpuidle/current_governor")),
-    warn(t("cpu.cstate_max", "CPU", "Deepest C-state kept",
+    t("cpu.cstate_max", "CPU", "Deepest C-state kept",
       "Disables every C-state deeper than the one you pick, on every CPU. Two reasons to touch this: (1) input-latency chasing - deep C-states add microseconds of wake-up jitter on the way back to full clock, so capping to a shallower state trims worst-case latency at the cost of idle power and heat; (2) Curve Optimizer validation - the transition out of a deep idle state back to boost clock is exactly where a marginal core first crashes, so capping C-states while dialing in offsets (paired with a short MCE poll interval) surfaces instability faster than gaming normally would. Day-to-day/battery use: leave at 'all enabled'. Meant to be temporary, not a permanent setting.",
-      Kind::Choice, Options::Special, Target::CState)),
+      Kind::Choice, Options::Special, Target::CState),
     t("cpu.wake_latency_us", "CPU", "CPU wake-up latency limit (µs)",
       "Per-CPU PM QoS resume-latency constraint (cpuN/power/pm_qos_resume_latency_us). Both cpuidle governors (menu and teo) skip every idle state whose exit latency is above this value, so it is the fine-grained, reversible sibling of 'Deepest C-state kept': instead of naming a state you give the wake-up time you can accept, and the kernel keeps every state that is fast enough. 0 = no constraint (the kernel default - every C-state allowed). Example on Zen: C1 exits in ~1 µs, C2 in tens of µs, C3/CC6 in hundreds; a limit just below the deepest state's latency trims the worst-case wake-up jitter while keeping the shallow savings. The cost is the same as capping C-states: idle power, heat and - on a laptop - less boost headroom for the busy cores, because sleeping cores no longer hand their share of the power budget back. The special 'n/a' value (poll forever, no idle at all) is deliberately not offered.",
       int(0, 100_000), NO, Target::PerCpu("power/pm_qos_resume_latency_us")),
@@ -750,12 +754,12 @@ pub const TUNABLES: &[Tunable] = &[
       "Physical RAM budget for the active zram device (0 = no memory limit). This is not the virtual disksize, and cannot change the compression algorithm of an active swap device.",
       int(0, 274_877_906_944), NO, Target::ZramMemLimit(1)),
     // ── Scheduler ─────────────────────────────────────────────────────────
-    warn(t("sched.ext", "Scheduler", "sched_ext scheduler",
+    t("sched.ext", "Scheduler", "sched_ext scheduler",
       "Select an allowlisted sched_ext scheduler. Centurion verifies kernel attachment and restores the previous scheduler and mode. External or ambiguous owners are left unchanged. none returns to the kernel fair scheduler.",
-      Kind::Choice, Options::Special, Target::SchedExt)),
-    warn(t("sched.ext_mode", "Scheduler", "sched_ext mode",
+      Kind::Choice, Options::Special, Target::SchedExt),
+    t("sched.ext_mode", "Scheduler", "sched_ext mode",
       "Select a configured scheduler mode. Scheduler and mode are applied and restored together; unsupported modes and untrusted arguments are refused.",
-      Kind::Choice, Options::Fixed(crate::scx::MODES), Target::SchedExtMode)),
+      Kind::Choice, Options::Fixed(crate::scx::MODES), Target::SchedExtMode),
     t("kernel.split_lock_mitigate", "Scheduler", "split_lock_mitigate",
       "The kernel detects unaligned atomic (split-lock) memory accesses and can throttle the offending core by roughly 1000x as a security/fairness mitigation. Some older x86 code compiled without alignment guarantees - a handful of Windows games under Wine/Proton, and some emulators - trigger this and get catastrophically slow for a moment. 0 disables the throttle (detection/logging still happens, it just does not slow the core down); safe to leave at 0 on a gaming system unless this machine also runs untrusted code from other users.", Kind::Bool, NO,
       Target::File("/proc/sys/kernel/split_lock_mitigate")),
@@ -888,9 +892,9 @@ pub const TUNABLES: &[Tunable] = &[
     dbg(t("sched.feat_place_rel_deadline", "Scheduler", "PLACE_REL_DEADLINE (debugfs)",
       "Kernel 6.12+: a task moved to another runqueue (migration, cgroup or priority change) keeps its deadline relative to its own progress (default on) instead of getting a fresh one there. On = a migrated task neither jumps the queue nor falls back behind it; off = it is placed like a new arrival, which can delay a thread the load balancer just moved to the other CCD.",
       Kind::Bool, NO, Target::SchedFeature("PLACE_REL_DEADLINE"))),
-    dbg(warn(t("sched.feat_wakeup_preemption", "Scheduler", "WAKEUP_PREEMPTION (debugfs)",
+    dbg(t("sched.feat_wakeup_preemption", "Scheduler", "WAKEUP_PREEMPTION (debugfs)",
       "Whether a task that wakes up may preempt the running one (default on). Off = no wake-up ever preempts: the running task keeps the CPU until its slice ends or the tick moves it on, as if everything ran as SCHED_BATCH. That is the most throughput a saturated machine gives (fewest context switches, warm caches) and the worst wake-up latency - input, audio and frame threads wait for a slice boundary. A batch/compile-box setting; never for gaming or desktop use.",
-      Kind::Bool, NO, Target::SchedFeature("WAKEUP_PREEMPTION")))),
+      Kind::Bool, NO, Target::SchedFeature("WAKEUP_PREEMPTION"))),
     dbg(t("sched.feat_pick_buddy", "Scheduler", "PICK_BUDDY (debugfs)",
       "Whether the scheduler may honour the 'next' buddy when it picks the next task (default on). The buddy is set by NEXT_BUDDY wake-up preemption, by yield_to() and by cgroup dequeue/pick; with PICK_BUDDY it runs next as long as it is still eligible, which keeps a waker and its wakee on warm caches. Off = the buddy is ignored and plain EEVDF order decides: strictly fair, a little less cache locality for hand-off heavy loads (game thread to render thread, compositor to client). It only matters while something sets a buddy, which is rare with NEXT_BUDDY off.",
       Kind::Bool, NO, Target::SchedFeature("PICK_BUDDY"))),
@@ -954,9 +958,9 @@ pub const TUNABLES: &[Tunable] = &[
     dbg(t("sched.rseq_slice_ext_nsec", "Scheduler", "rseq slice extension (debugfs)",
       "Upper bound (ns) of the time-slice extension a user thread may request through rseq: a thread inside a short critical section can ask to finish it before being preempted. Stock 5000. 0 effectively refuses the request. Only matters for programs that use the extension; the kernel clamps what it accepts, so a rejected value is reported by the write.",
       int(0, 100_000), NO, Target::File("/sys/kernel/debug/rseq/slice_ext_nsec"))),
-    warn(t("kernel.sched_rt_runtime_us", "Scheduler", "sched_rt_runtime_us",
+    t("kernel.sched_rt_runtime_us", "Scheduler", "sched_rt_runtime_us",
       "How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.",
-      int(-1, 1_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_runtime_us"))),
+      int(-1, 1_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_runtime_us")),
     t("kernel.sched_rr_timeslice_ms", "Scheduler", "sched_rr_timeslice_ms",
       "Time slice (ms) of SCHED_RR real-time tasks of equal priority before the next one runs. Stock 100. Only affects programs that run threads in SCHED_RR; ordinary and SCHED_FIFO tasks ignore it.",
       int(1, 10_000), NO, Target::File("/proc/sys/kernel/sched_rr_timeslice_ms")),
@@ -969,9 +973,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.laptop_mode", "Memory", "vm.laptop_mode",
       "Linux 7.0 and later ignore this value. Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
       int(0, 600), NO, Target::File("/proc/sys/vm/laptop_mode")),
-    warn(t("vm.numa_stat", "Memory", "NUMA allocation statistics",
+    t("vm.numa_stat", "Memory", "NUMA allocation statistics",
       "Track memory allocations by NUMA node. Turning this off clears the counters and affects monitoring. Turning it back on only counts new events.",
-      Kind::Bool, NO, Target::File("/proc/sys/vm/numa_stat"))),
+      Kind::Bool, NO, Target::File("/proc/sys/vm/numa_stat")),
     t("vm.min_slab_ratio", "Memory", "Reclaimable slab threshold (%)",
       "Threshold for reclaimable slab pages during local NUMA reclaim. Lower values allow reclaim sooner. Has no effect with zone_reclaim_mode disabled.",
       int(0, 100), NO, Target::File("/proc/sys/vm/min_slab_ratio")),
@@ -981,9 +985,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.oom_kill_allocating_task", "Memory", "vm.oom_kill_allocating_task",
       "When memory runs out: 0 = the OOM killer scans every task and kills the one with the worst score, 1 = it kills the task that triggered the allocation without scanning. 1 is quicker on machines with very many tasks but can kill an innocent small process. Behaviour, not performance: never part of a calibration.",
       Kind::Bool, NO, Target::File("/proc/sys/vm/oom_kill_allocating_task")),
-    warn(t("vm.overcommit_memory", "Memory", "vm.overcommit_memory",
+    t("vm.overcommit_memory", "Memory", "vm.overcommit_memory",
       "How the kernel answers requests for more memory than there is. 0 = a rough check, refuses only absurd requests (stock); 1 = never refuse (some databases and emulators want it); 2 = strict: total commitments may not exceed swap plus overcommit_ratio % of RAM. With 2, games, browsers and Wine that reserve large address ranges can fail to start or crash although memory is free.",
-      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/vm/overcommit_memory"))),
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/vm/overcommit_memory")),
     t("vm.overcommit_ratio", "Memory", "vm.overcommit_ratio (%)",
       "Share of RAM that may be committed with vm.overcommit_memory = 2 (stock 50); no effect in modes 0 and 1. Not offered while vm.overcommit_kbytes is set, because the kernel uses only one of the two.",
       int(10, 200), NO, Target::File("/proc/sys/vm/overcommit_ratio")),
@@ -993,12 +997,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.user_reserve_kbytes", "Memory", "vm.user_reserve_kbytes",
       "With vm.overcommit_memory = 2, memory a single program must leave free so its user can still act (stock: 3 % of the program's size, at most 131072). No effect in modes 0 and 1.",
       int(0, 4_194_304), NO, Target::File("/proc/sys/vm/user_reserve_kbytes")),
-    warn(t("vm.lowmem_reserve_ratio_dma32", "Memory", "Low-memory reserve ratio (DMA32)",
+    t("vm.lowmem_reserve_ratio_dma32", "Memory", "Low-memory reserve ratio (DMA32)",
       "Keeps part of the memory below 4 GB free for devices that can only reach that range. This is a divisor: a lower number reserves more (stock 256). Low values leave less memory for programs. The other zones of vm.lowmem_reserve_ratio stay as they are.",
-      int(16, 1024), NO, Target::Column("/proc/sys/vm/lowmem_reserve_ratio", 1))),
-    warn(t("vm.nr_hugepages", "Memory", "Reserved huge pages (hugetlb)",
+      int(16, 1024), NO, Target::Column("/proc/sys/vm/lowmem_reserve_ratio", 1)),
+    t("vm.nr_hugepages", "Memory", "Reserved huge pages (hugetlb)",
       "Number of huge pages (2 MB each on x86) taken out of normal memory for programs that ask for hugetlb memory: virtual machines, some databases, DPDK. Everything else, games included, uses transparent huge pages instead and simply loses this memory: 1024 pages = 2 GB. If memory is too fragmented the kernel reserves fewer and the row reports the difference.",
-      int(0, 65_536), NO, Target::File("/proc/sys/vm/nr_hugepages"))),
+      int(0, 65_536), NO, Target::File("/proc/sys/vm/nr_hugepages")),
     t("fs.fuse_max_pages_limit", "Memory", "FUSE largest request (pages)",
       "Largest read or write a FUSE file system may use, in 4 KB pages (stock 256 = 1 MB). Larger requests can speed up big sequential copies on FUSE mounts such as rclone or mergerfs, if the program asks for them. Applies to file systems mounted afterwards.",
       int(32, 65_535), NO, Target::File("/proc/sys/fs/fuse/max_pages_limit")),
@@ -1084,9 +1088,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.nr_overcommit_hugepages", "Memory", "Extra huge pages on demand",
       "2 MB pages programs may take beyond the reserved ones, returned after use. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.",
       int(0, 1_048_576), NO, Target::File("/proc/sys/vm/nr_overcommit_hugepages")),
-    warn(t("vm.nr_hugepages_1g", "Memory", "Reserved 1 GB pages",
+    t("vm.nr_hugepages_1g", "Memory", "Reserved 1 GB pages",
       "Takes whole gigabytes out of normal use for programs that ask for 1 GB pages. Only programs that ask for reserved huge pages use it, such as databases and virtual machines. Works best right after start; later there may be no free gigabyte in one piece.",
-      int(0, 1024), NO, Target::File("/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"))),
+      int(0, 1024), NO, Target::File("/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages")),
     t("vm.hugetlb_optimize_vmemmap", "Memory", "Shrink huge page records",
       "Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.",
       Kind::Bool, NO, Target::File("/proc/sys/vm/hugetlb_optimize_vmemmap")),
@@ -1312,9 +1316,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("irq.network", "Scheduler", "Network IRQ CPU affinity",
       "Which CPUs handle the interrupts of the network adapters (Wi-Fi and Ethernet on PCI Express). Useful for online games: point it at the CCD the game does not use.",
       Kind::Choice, Options::Special, Target::DeviceIrq("network")),
-    warn(t("irq.nvidia", "Scheduler", "NVIDIA GPU IRQ CPU affinity",
+    t("irq.nvidia", "Scheduler", "NVIDIA GPU IRQ CPU affinity",
       "Only NVIDIA display-controller MSI interrupts, not all PCI devices in the GPU tree. May be kernel-managed; do not change for a GPU experiencing Xid errors.",
-      Kind::Choice, Options::Special, Target::DeviceIrq("nvidia"))),
+      Kind::Choice, Options::Special, Target::DeviceIrq("nvidia")),
     // Hand-set rows with estimated effects (effects.rs)
     t("kernel.hung_task_timeout_s", "Scheduler", "Stuck task report",
       "Seconds a task may wait without a sign before the kernel reports it.",
@@ -1322,18 +1326,18 @@ pub const TUNABLES: &[Tunable] = &[
     t("kernel.hung_task_check_s", "Scheduler", "Stuck task check interval",
       "How often all tasks are looked at; 0 uses the report time above.",
       int(0, 3600), NO, Target::File("/proc/sys/kernel/hung_task_check_interval_secs")),
-    warn(t("kernel.soft_watchdog", "Scheduler", "Soft lockup watchdog",
+    t("kernel.soft_watchdog", "Scheduler", "Soft lockup watchdog",
       "Reports a CPU that ran kernel code for too long without a break. Has no effect while the watchdog as a whole (kernel.watchdog) is off.",
-      Kind::Bool, NO, Target::File("/proc/sys/kernel/soft_watchdog"))),
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/soft_watchdog")),
     t("kernel.task_delayacct", "Scheduler", "Per-task wait accounting",
       "Records how long each task waited for the disk, memory and CPU. Counts for tasks started after the change.",
       Kind::Bool, NO, Target::File("/proc/sys/kernel/task_delayacct")),
     t("kernel.bpf_stats", "Scheduler", "BPF run time counters",
       "Measures how long every BPF program runs.",
       Kind::Bool, NO, Target::File("/proc/sys/kernel/bpf_stats_enabled")),
-    warn(t("kernel.sched_rt_period_us", "Scheduler", "Real-time period",
+    t("kernel.sched_rt_period_us", "Scheduler", "Real-time period",
       "Length of the period in which real-time tasks may use their share. Must not be shorter than the real-time run time; set that row first when you lower it.",
-      int(1000, 10_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_period_us"))),
+      int(1000, 10_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_period_us")),
     t("kernel.rcu_first_fqs", "Scheduler", "RCU: first check",
       "Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.",
       int(0, 1000), NO, Target::File("/sys/module/rcutree/parameters/jiffies_till_first_fqs")),
@@ -1355,9 +1359,9 @@ pub const TUNABLES: &[Tunable] = &[
     dbg(t("sched.feat_rt_push_ipi", "Scheduler", "Real-time tasks: ask by interrupt",
       "A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock. Only matters for real-time tasks, such as audio servers. Matters most on processors with many cores.",
       Kind::Bool, NO, Target::SchedFeature("RT_PUSH_IPI"))),
-    warn(dbg(t("sched.feat_rt_runtime_share", "Scheduler", "Real-time tasks: borrow time",
+    dbg(t("sched.feat_rt_runtime_share", "Scheduler", "Real-time tasks: borrow time",
       "A CPU may borrow unused real-time share from the others. Only matters for real-time tasks, such as audio servers.",
-      Kind::Bool, NO, Target::SchedFeature("RT_RUNTIME_SHARE")))),
+      Kind::Bool, NO, Target::SchedFeature("RT_RUNTIME_SHARE"))),
     t("net.rps_cpus", "Network", "NIC RX steering (RPS)",
       "CPU mask for each physical NIC receive queue. Disabled by default on many multi-queue NICs; direct RPS to a separate CCD only if IRQ placement warrants it. RPS uses a hex CPU mask.",
       Kind::Choice, Options::Special, Target::NetQueueMask("rps_cpus")),
@@ -1392,15 +1396,15 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.async_depth", "Storage", "Asynchronous queue depth",
       "How many of the queue's requests writes and other background I/O may use, so that reads always find room (recent kernels only). Lower protects read latency during heavy writing; higher gives writes more throughput. At most nr_requests. Refused with the scheduler 'none', which has no such limit; changing the scheduler resets it.",
       int(1, 65_536), NO, Target::PerBlock("async_depth")),
-    warn(t("blk.io_timeout_ms", "Storage", "Request timeout (ms)",
+    t("blk.io_timeout_ms", "Storage", "Request timeout (ms)",
       "How long the kernel waits for a disk to answer a request before it aborts the request and resets the controller (stock 30000). Too low resets a healthy but busy drive, for example during a long discard. Higher only delays error handling.",
-      int(5_000, 600_000), NO, Target::PerBlock("io_timeout"))),
+      int(5_000, 600_000), NO, Target::PerBlock("io_timeout")),
     t("blk.discard_max_bytes", "Storage", "Largest discard request (bytes)",
       "Upper size of one TRIM request. Some SSDs stall other I/O while they work on a very large discard: a limit such as 67108864 (64 MB) splits it up. 0 turns discard off, so fstrim and the discard mount option stop working. Must be a multiple of the drive's discard granularity and at most its hardware limit.",
       int(0, 1_099_511_627_776_000), NO, Target::PerBlock("discard_max_bytes")),
-    warn(t("blk.write_cache", "Storage", "Volatile write cache handling",
+    t("blk.write_cache", "Storage", "Volatile write cache handling",
       "What the kernel assumes about the drive's write cache. back = the drive may lose its cache on power loss, so the kernel sends flushes (correct for almost every consumer SSD). through = the kernel stops sending flushes: fsync gets faster, but a power cut or a crash of the drive can destroy recent files or the whole file system. Use through only for a drive with power-loss protection.",
-      Kind::Choice, Options::Special, Target::PerBlock("write_cache"))),
+      Kind::Choice, Options::Special, Target::PerBlock("write_cache")),
     t("blk.max_sectors_kb", "Storage", "Max request size (KiB)",
       "Largest single request the block layer builds for every whole disk (the drive's own limit, max_hw_sectors_kb, is the ceiling: a larger value is refused for that disk only). Larger requests = fewer of them for sequential reads and writeback: least overhead, best streaming throughput. Smaller = a big write is cut into more pieces, so a small read waits behind less data per request: a shorter read tail while something writes, at a throughput cost. Pairs with read-ahead (a 128 KiB read-ahead never builds a bigger request anyway). centurion-calibrate measures it in the IO phase together with the other Storage rows.",
       int(4, 1_048_576), NO, Target::PerBlock("max_sectors_kb")),
@@ -1530,9 +1534,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("disk.sata_ramp_up_ms", "Storage", "Queue recovery time",
       "Milliseconds before the queue grows again after the drive said it was full. SATA, SAS and USB (UAS) disks only.",
       int(0, 600_000), NO, Target::Glob(&["/sys/block/sd*/device/queue_ramp_up_period"])),
-    warn(t("disk.scsi_eh_timeout_s", "Storage", "Wait for each repair step",
+    t("disk.scsi_eh_timeout_s", "Storage", "Wait for each repair step",
       "Seconds each recovery command may take when a drive stops answering. SATA, SAS and USB (UAS) disks only.",
-      int(1, 120), NO, Target::Glob(&["/sys/block/sd*/device/eh_timeout"]))),
+      int(1, 120), NO, Target::Glob(&["/sys/block/sd*/device/eh_timeout"])),
     t("disk.sata_ncq_prio", "Storage", "SATA priority commands",
       "Tells the drive which requests come from high priority programs. Only for SATA drives with NCQ priority; others refuse it.",
       Kind::Bool, NO, Target::Glob(&["/sys/block/sd*/device/ncq_prio_enable"])),
@@ -1608,9 +1612,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("fs.xfs_prealloc_s", "Storage", "XFS: keep spare space",
       "Seconds space set aside behind growing files is kept. XFS volumes only.",
       int(1, 86_400), NO, Target::File("/proc/sys/fs/xfs/speculative_prealloc_lifetime")),
-    warn(t("fs.btrfs_reclaim_pct", "Storage", "btrfs: tidy half-empty areas",
+    t("fs.btrfs_reclaim_pct", "Storage", "btrfs: tidy half-empty areas",
       "Percent of use below which a data area is moved together in the background. btrfs volumes only. The kernel refuses a value while \"tidy only when needed\" is on.",
-      int(0, 100), NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/bg_reclaim_threshold"]))),
+      int(0, 100), NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/bg_reclaim_threshold"])),
     t("fs.btrfs_dynamic_reclaim", "Storage", "btrfs: tidy only when needed",
       "btrfs picks the limit itself and tidies only when free space runs short. btrfs volumes only. Needs Linux 6.11 or newer.",
       Kind::Bool, NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"])),
@@ -1729,12 +1733,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.napi_defer_hard_irqs", "Network", "NAPI deferred interrupts",
       "Per network interface: how many empty polls NAPI keeps polling on the GRO timer above before it re-enables the device interrupt (default 0). Only acts together with a non-zero GRO flush timeout. More = fewer interrupts under steady traffic, at a little latency.",
       int(0, 1000), NO, Target::NetIf("napi_defer_hard_irqs")),
-    warn(t("net.busy_poll", "Network", "Socket busy poll (µs)",
+    t("net.busy_poll", "Network", "Socket busy poll (µs)",
       "poll()/select()/epoll on a socket spins on the device queue this long instead of sleeping (default 0 = off). Lowest receive latency (a few µs), but the CPU stays busy and out of idle states while it waits: high power cost, and over the internet the gain is tiny next to the round trip.",
-      int(0, 10_000), NO, Target::File("/proc/sys/net/core/busy_poll"))),
-    warn(t("net.busy_read", "Network", "Socket busy read (µs)",
+      int(0, 10_000), NO, Target::File("/proc/sys/net/core/busy_poll")),
+    t("net.busy_read", "Network", "Socket busy read (µs)",
       "Same busy polling for blocking reads on a socket (default 0 = off). Same trade: µs-level latency for a CPU that never idles while a game waits for packets.",
-      int(0, 10_000), NO, Target::File("/proc/sys/net/core/busy_read"))),
+      int(0, 10_000), NO, Target::File("/proc/sys/net/core/busy_read")),
     t("net.napi_threaded", "Network", "Threaded NAPI",
       "Per network interface: receive processing (NAPI) runs in its own napi/<if>-<n> kernel threads instead of as softirq on whatever CPU took the interrupt (default 0). Threads are scheduled like any other task: the game CPU partition (soft park) moves them off the game's CCD by itself, so network work stops stealing time from game threads there. Interfaces whose driver cannot do it refuse the write.",
       Kind::Bool, NO, Target::NetIf("threaded")),
@@ -1775,9 +1779,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.bql_limit_max", "Network", "Bytes queued in the network card",
       "Upper limit for the data the kernel hands to the card at once. Wired cards only; most Wi-Fi drivers do not use it. Lower it only on a slow link: on a fast one it costs speed.",
       int(3000, 1_879_048_192), NO, Target::NetQueueAttr("byte_queue_limits/limit_max")),
-    warn(t("net.bridge_nf_iptables", "Network", "Firewall on bridged traffic",
+    t("net.bridge_nf_iptables", "Network", "Firewall on bridged traffic",
       "Sends packets that only cross a bridge through iptables too. Shown only while the br_netfilter module is loaded, usually by Docker or Kubernetes.",
-      Kind::Bool, NO, Target::File("/proc/sys/net/bridge/bridge-nf-call-iptables"))),
+      Kind::Bool, NO, Target::File("/proc/sys/net/bridge/bridge-nf-call-iptables")),
     t("net.somaxconn", "Network", "Accept queue limit",
       "Finished connections that may wait until a server program accepts them. Only for a computer that others connect to. Counts for sockets opened after the change.",
       int(128, 65_535), NO, Target::File("/proc/sys/net/core/somaxconn")),
@@ -1923,36 +1927,36 @@ pub const TUNABLES: &[Tunable] = &[
     t("pci.aspm", "Devices", "PCIe ASPM policy",
       "PCIe Active State Power Management policy. 'performance' keeps every PCIe link at full power, no link-state transitions: removes the wake-up latency that shows as GPU or NVMe micro-jitter when a link drops to a power-saving state between traffic bursts - right for a plugged-in gaming session. 'powersave'/'powersupersave' let links drop to save power (better battery life, small idle power win) but on some hardware combinations actively cause dropouts on NVMe or Wi-Fi rather than just adding latency - if you see random Wi-Fi disconnects or NVMe timeouts, try 'performance' or 'default' here even outside gaming. 'default' defers to what the BIOS/ACPI tables request per device.",
       Kind::Choice, BR, Target::File("/sys/module/pcie_aspm/parameters/policy")),
-    warn(t("pci.aspm_links", "Devices", "PCIe ASPM per link",
+    t("pci.aspm_links", "Devices", "PCIe ASPM per link",
       "Overrides ASPM on each PCIe link where a driver or the firmware turned it off - the global policy above cannot re-enable those. l1 = allow L1 on every link; l1ss = also L1.1/L1.2 substates, the ones that matter for idle power (a Wi-Fi card or NVMe drive stuck without L1.2 can cost ~0.5-1 W at idle). Some devices disable ASPM on purpose because it breaks them (MediaTek Wi-Fi drops the connection on some firmware, older NVMe controllers stall): try it, and restore originals if a device misbehaves. Links that refuse are skipped.",
-      Kind::Choice, Options::Fixed(&["l1", "l1ss"]), Target::PciAspm)),
-    warn(t("pci.aspm_nvme1", "Devices", "NVMe 1 · PCIe ASPM",
+      Kind::Choice, Options::Fixed(&["l1", "l1ss"]), Target::PciAspm),
+    t("pci.aspm_nvme1", "Devices", "NVMe 1 · PCIe ASPM",
       "Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).",
-      Kind::Choice, Options::Special, Target::PciAspmNvme(0))),
-    warn(t("pci.aspm_nvme2", "Devices", "NVMe 2 · PCIe ASPM",
+      Kind::Choice, Options::Special, Target::PciAspmNvme(0)),
+    t("pci.aspm_nvme2", "Devices", "NVMe 2 · PCIe ASPM",
       "Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).",
-      Kind::Choice, Options::Special, Target::PciAspmNvme(1))),
-    warn(t("pci.aspm_network", "Devices", "Network · PCIe ASPM",
+      Kind::Choice, Options::Special, Target::PciAspmNvme(1)),
+    t("pci.aspm_network", "Devices", "Network · PCIe ASPM",
       "Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.",
-      Kind::Choice, Options::Special, Target::PciAspmNetwork)),
-    warn(t("pci.link_cap1", "Devices", "PCIe link speed cap · device 1",
+      Kind::Choice, Options::Special, Target::PciAspmNetwork),
+    t("pci.link_cap1", "Devices", "PCIe link speed cap · device 1",
       "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(0))),
-    warn(t("pci.link_cap2", "Devices", "PCIe link speed cap · device 2",
+      int(0, 8), NO, Target::PcieLinkCap(0)),
+    t("pci.link_cap2", "Devices", "PCIe link speed cap · device 2",
       "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(1))),
-    warn(t("pci.link_cap3", "Devices", "PCIe link speed cap · device 3",
+      int(0, 8), NO, Target::PcieLinkCap(1)),
+    t("pci.link_cap3", "Devices", "PCIe link speed cap · device 3",
       "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(2))),
-    warn(t("pci.link_cap4", "Devices", "PCIe link speed cap · device 4",
+      int(0, 8), NO, Target::PcieLinkCap(2)),
+    t("pci.link_cap4", "Devices", "PCIe link speed cap · device 4",
       "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(3))),
+      int(0, 8), NO, Target::PcieLinkCap(3)),
     t("pm.mem_sleep", "Devices", "Suspend mode (mem_sleep)",
       "What 'suspend' means. s2idle = modern standby: fast resume, firmware-managed, but the SoC and some devices stay partly powered, so overnight drain is higher and a laptop in a bag can warm up if something keeps waking it. deep = classic S3: everything but RAM powered off, lowest drain, slightly slower resume; only offered when the firmware advertises it. Put it in the boot preset to make it stick.",
       Kind::Choice, BR, Target::File("/sys/power/mem_sleep")),
-    warn(t("pm.ec_no_wakeup", "Devices", "No EC wake-ups in s2idle",
+    t("pm.ec_no_wakeup", "Devices", "No EC wake-ups in s2idle",
       "Stops the embedded controller (EC) from waking the laptop out of s2idle (modern standby). The EC reports battery level steps, AC changes, thermal and fan events; on many laptops these wake the CPU again and again through the night and drain the battery while it is 'asleep'. 1 = the EC may not wake the system (the power button still does). On some machines the lid switch or the AC adapter also go through the EC: then opening the lid or plugging in no longer wakes it, press the power button instead. Only matters with mem_sleep = s2idle; takes effect from the next suspend.",
-      Kind::Bool, NO, Target::File("/sys/module/acpi/parameters/ec_no_wakeup"))),
+      Kind::Bool, NO, Target::File("/sys/module/acpi/parameters/ec_no_wakeup")),
     t("pm.freeze_filesystems", "Devices", "Freeze file systems before suspend",
       "1 = before suspend or hibernation the kernel freezes every mounted file system, so no write is in flight when the devices power down. Helps when suspend fails or hangs because a task is stuck in a file system (FUSE, network shares); costs a little time on every suspend. Stock 0. Present only on kernels that have /sys/power/freeze_filesystems.",
       Kind::Bool, NO, Target::File("/sys/power/freeze_filesystems")),
@@ -2007,9 +2011,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("rf.bluetooth", "Devices", "Bluetooth radio",
       "Soft-blocks / unblocks every Bluetooth adapter through rfkill (1 = radio on, 0 = off). An idle but enabled adapter keeps its USB/PCIe link and firmware awake (a few hundred mW); TLP switches it off on battery when you list it in DEVICES_TO_DISABLE. Turning it off disconnects every Bluetooth device, so leave it on if a BT mouse or headset is in use.",
       Kind::Bool, NO, Target::Rfkill("bluetooth")),
-    warn(t("rf.wlan", "Devices", "Wi-Fi radio",
+    t("rf.wlan", "Devices", "Wi-Fi radio",
       "Soft-blocks / unblocks every Wi-Fi adapter through rfkill (1 = radio on, 0 = off). Off drops the connection completely - only for a wired-only or offline profile. Do not put it in a boot preset unless you are sure a wired link is available.",
-      Kind::Bool, NO, Target::Rfkill("wlan"))),
+      Kind::Bool, NO, Target::Rfkill("wlan")),
     t("rf.wwan", "Devices", "WWAN (mobile broadband) radio",
       "Soft-blocks / unblocks every WWAN modem through rfkill (1 = radio on, 0 = off). Only present on laptops with a cellular modem; a powered modem searching for a network is a large idle drain.",
       Kind::Bool, NO, Target::Rfkill("wwan")),
@@ -2112,9 +2116,9 @@ pub const TUNABLES: &[Tunable] = &[
     root(t("gpu.output_poll", "Devices", "Look for screens every 10 s",
       "Checks outputs that cannot report a plugged-in screen themselves. Only for outputs without plug detection, such as VGA.",
       Kind::Bool, NO, Target::File("/sys/module/drm_kms_helper/parameters/poll"))),
-    warn(t("gpu.i915_heartbeat_ms", "Devices", "Intel graphics: health check",
+    t("gpu.i915_heartbeat_ms", "Devices", "Intel graphics: health check",
       "Milliseconds between checks whether the GPU still answers. Intel graphics with the i915 driver only.",
-      int(0, 60_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/heartbeat_interval_ms"]))),
+      int(0, 60_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/heartbeat_interval_ms"])),
     t("gpu.i915_preempt_ms", "Devices", "Intel graphics: time to give way",
       "Milliseconds a job has to make room for a more important one before it is reset. Intel graphics with the i915 driver only. Raise it for long compute jobs only.",
       int(0, 60_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/preempt_timeout_ms"])),
@@ -2162,12 +2166,12 @@ pub const TUNABLES: &[Tunable] = &[
       "Polling interval (seconds) for correctable machine-check errors (early-warning signs of a marginal core/memory, short of a full crash). Stock is 300s. 10s (what the CO validation preset uses) catches a marginal Curve Optimizer offset within seconds of it starting to misbehave instead of up to 5 minutes later - pair with `dmesg -w` or rasdaemon open in a terminal while stress-testing a new offset. Set it back to the stock 300 s for normal use. 0 (no polling) is not offered: correctable errors - the early warning of failing RAM or a marginal core - would then go unnoticed until something crashes.",
       int(1, 3600), NO, Target::Mce),
     // ── Hot-plug (must stay last, see HOTPLUG_KEYS) ───────────────────────
-    warn(t("cpu.smt", "CPU", "SMT",
+    t("cpu.smt", "CPU", "SMT",
       "Turns SMT (the second logical thread per physical core) on or off system-wide. Most games are unaffected or slightly faster with SMT on (more threads available); a minority of titles - especially ones sensitive to cache contention between sibling threads, or with poor thread-count scaling - show better 1% lows with it off, since every physical core is then dedicated to one thread with no sibling contention. This is genuinely game-specific: test SMT on vs off on the specific title if chasing 1% lows. Hot-plugs half the CPUs off/online, which is why this row is always applied last and restored first - every other per-CPU setting needs the CPU online first to accept the write.",
-      Kind::Choice, Options::Fixed(&["on", "off"]), Target::File("/sys/devices/system/cpu/smt/control"))),
-    warn(t("cpu.ccd_park", "CPU", "Park a CCD / E-cores (offline)",
+      Kind::Choice, Options::Fixed(&["on", "off"]), Target::File("/sys/devices/system/cpu/smt/control")),
+    t("cpu.ccd_park", "CPU", "Park a CCD / E-cores (offline)",
       "On a hybrid Intel CPU this parks the E-cores instead (the P-cores hold cpu0 and can never be parked): the game then only ever shares the ring with P-cores - a test tool for titles with bad hybrid scheduling, not a daily setting. Takes an entire CCD fully offline (every CPU in it): no scheduling, no IRQs, no cross-CCD cache-coherency traffic can reach it at all. The most deterministic possible setup for an X3D chip - the game gets sole, uncontested use of one die's cache and cores with zero interference from the other die under any circumstance - at the obvious cost of losing that die's cores entirely until restored. The Competitive preset parks the frequency CCD as its most aggressive step; only reach for this if affinity plus workqueue/IRQ steering (which achieve most of the isolation benefit without losing any cores) is not enough for what you are chasing. cpu0's CCD can never be parked (the kernel needs cpu0 online), so on a 2-CCD chip you can only ever park 'the other one'. While any CPU is offline (park or SMT off) nvidia-powerd is stopped and restarted afterwards: it cannot handle hot-unplugged CPUs and on Blackwell laptops that ends in a GSP hang (Xid 79/119 -> 154, reboot needed). Dynamic Boost (+25 W GPU) is therefore off while parked. Game mode (centurion-gamemode PRE/RUN/WRAP) never takes the CCD offline: Wine/Proton count only online CPUs and map them 1:1 to CPU numbers, so the hole a parked CCD leaves (0-7,16-23) breaks thread pinning and some games do not start. There the CCD is emptied instead - the game gets the other CCD as a cgroup v2 cpuset partition (everything else is moved off it; needs the unified cgroup hierarchy, OpenRC rc_cgroup_mode=\"unified\", otherwise the game is only pinned), IRQs and unbound kernel work are moved onto the parked CCD, and WINE_CPU_TOPOLOGY maps the game's CPUs - which isolates the game just as well.",
-      Kind::Choice, Options::Special, Target::CcdPark)),
+      Kind::Choice, Options::Special, Target::CcdPark),
 ];
 
 /// Rows that were removed from the table; saved presets may still carry them and must not error.
@@ -4337,20 +4341,25 @@ pub fn part_of_file(t: &Tunable) -> bool { matches!(t.target, Target::SchedFeatu
 /// and then calling the normal writer would reopen it after a hotplug race.
 /// No truncate on open: the identity is checked before the first write.
 pub fn write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Value) -> Result<(), String> {
+    Ok(try_write_scoped_storage(t, path, data, expected)?)
+}
+
+/// `write_scoped_storage` with the reason as a code.
+pub fn try_write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Value) -> Result<(), Refusal> {
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     if storage_stamp(t, path).as_ref() != Some(expected) { return Err("storage target identity changed".into()); }
     let real = Path::new(expected["path"].as_str().ok_or("storage stamp path missing")?);
     let mut fd = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(real).map_err(|e| e.to_string())?;
-    let meta = fd.metadata().map_err(|e| e.to_string())?;
+        .open(real).map_err(|e| WriteError::plain(&e))?;
+    let meta = fd.metadata().map_err(|e| WriteError::plain(&e))?;
     if !meta.is_file() || expected["dev"].as_u64() != Some(meta.dev()) || expected["ino"].as_u64() != Some(meta.ino())
         || storage_stamp(t, path).as_ref() != Some(expected) {
         return Err("storage descriptor no longer matches the planned target".into());
     }
     check_gc_write(t, path, data)?;
     check_device_limit(t, path, data)?;
-    let n = retry_busy(busy_errno(t), || fd.write(data.as_bytes()).map_err(|e| WriteError { errno: e.raw_os_error(), text: e.to_string() }))?;
+    let n = retry_busy(busy_errno(t), || fd.write(data.as_bytes()).map_err(|e| WriteError::plain(&e)))?;
     if n != data.len() { return Err("short sysfs write".into()); }
     if storage_stamp(t, path).as_ref() != Some(expected) { return Err("storage target changed during write; result unknown".into()); }
     Ok(())
@@ -4361,9 +4370,14 @@ struct WriteError { errno: Option<i32>, text: String }
 
 impl WriteError {
     fn refused(text: String) -> Self { WriteError { errno: None, text } }
+    fn plain(e: &std::io::Error) -> Self { WriteError { errno: e.raw_os_error(), text: e.to_string() } }
     fn io(path: &str, e: &std::io::Error) -> Self { WriteError { errno: e.raw_os_error(), text: format!("{path}: {e}") } }
 }
 impl From<WriteError> for String { fn from(e: WriteError) -> String { e.text } }
+impl From<WriteError> for Refusal {
+    // Without an error number it was a check of ours that said no.
+    fn from(e: WriteError) -> Refusal { match e.errno { Some(n) => Refusal::os(n, e.text), None => Refusal::new(Code::Refused, e.text).by("centurion") } }
+}
 
 /// The error that only means "not now": F2FS while the volume works, a disk while its scheduler or queues are being changed.
 fn busy_errno(t: &Tunable) -> Option<i32> {
@@ -4402,15 +4416,21 @@ pub fn row_ceiling(t: &Tunable, fs: &[PathBuf]) -> Option<i64> {
 }
 
 /// The device's own limit, read right before the write: an earlier row can have changed the scheduler.
-fn check_device_limit(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
+fn check_device_limit(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal> {
     let Ok(want) = data.parse::<i64>() else { return Ok(()) };
-    if let Some(max) = file_ceiling(t, f).filter(|max| want > *max) { return Err(format!("{}: {want} is above this device's limit of {max}", f.display())); }
+    let above = |max: i64, by: &str, text: String| Refusal::new(Code::OutOfRange, format!("{}: {text}", f.display())).tried(data).limit(None, Some(max)).by(by);
+    if let Some(max) = file_ceiling(t, f).filter(|max| want > *max) { return Err(above(max, "driver", format!("{want} is above this device's limit of {max}"))); }
     if matches!(t.target, Target::PerBlock("nr_requests") | Target::NvmeQueue("nr_requests", _)) && no_disk_scheduler(f) {
         if let Some(max) = drive_queue(f).filter(|max| want > *max) {
-            return Err(format!("{}: {want} is above the drive's own queue of {max}; more needs an I/O scheduler", f.display()));
+            return Err(above(max, scheduler_key(t), format!("{want} is above the drive's own queue of {max}; more needs an I/O scheduler")));
         }
     }
     Ok(())
+}
+
+/// The row that sets the scheduler of the disks `t` writes to.
+fn scheduler_key(t: &Tunable) -> &'static str {
+    match t.target { Target::NvmeQueue(_, 0) => "blk.nvme1.scheduler", Target::NvmeQueue(..) => "blk.nvme2.scheduler", _ => "blk.scheduler" }
 }
 
 /// Requests the drive's own queue holds: the limit of nr_requests while no scheduler is set. `f`: a file of the disk's queue/.
@@ -4425,22 +4445,25 @@ fn no_disk_scheduler(f: &Path) -> bool {
 
 /// Writes one tunable value to one concrete target, dispatching the targets
 /// that are not plain files. Everything else goes through write_checked.
-pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
+pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> { Ok(try_write_value(t, f, data)?) }
+
+/// `write_value` with the reason as a code.
+pub fn try_write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal> {
+    let by_tool = |r: Result<(), String>| r.map_err(Refusal::from);
     match t.target {
-        Target::WifiPowerSave => wifi_set(f, data),
-        Target::EthWol => wol_set(f, data),
-        Target::EthEee => eee_set(f, data),
-        Target::NpuMode => crate::npu::set_mode(f, data),
-        Target::DiskApm(_) => apm_set(f, data),
-        Target::SchedExt | Target::SchedExtMode if f == Path::new(crate::scx::STATE) => crate::scx::write(data),
+        Target::WifiPowerSave => by_tool(wifi_set(f, data)),
+        Target::EthWol => by_tool(wol_set(f, data)),
+        Target::EthEee => by_tool(eee_set(f, data)),
+        Target::NpuMode => by_tool(crate::npu::set_mode(f, data)),
+        Target::DiskApm(_) => by_tool(apm_set(f, data)),
+        Target::SchedExt | Target::SchedExtMode if f == Path::new(crate::scx::STATE) => by_tool(crate::scx::write(data)),
         Target::SchedExt | Target::SchedExtMode => Err("invalid scheduler transaction target".into()),
         Target::SchedFeature(n) => {
-            if data != n && data.strip_prefix("NO_") != Some(n) { return Err(format!("{data}: not a state of {n}")); }
-            write_checked(f, data)
+            if data != n && data.strip_prefix("NO_") != Some(n) { return Err(format!("{data}: not a state of {n}").into()); }
+            Ok(try_write_checked(f, data)?)
         }
-        Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => write_checked(Path::new(ratio), &data[6..]),
-        _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") =>
-            write_checked(f, epp_mode(data)),
+        Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => Ok(try_write_checked(Path::new(ratio), &data[6..])?),
+        _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") => Ok(try_write_checked(f, epp_mode(data))?),
         _ => {
             check_device_limit(t, f, data)?;
             Ok(retry_busy(busy_errno(t), || try_write_checked(f, data))?)
@@ -5024,38 +5047,47 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
 pub fn netdev_budget_min_us(hz: u32) -> i64 { 2_000_000 / i64::from(hz) }
 
 /// Limits of the kernel that no fixed range can say.
-fn check_kernel_range(key: &str, n: i64, max: i64, hz: Option<u32>) -> Result<(), String> {
+fn check_kernel_range(key: &str, n: i64, max: i64, hz: Option<u32>) -> Result<(), Refusal> {
+    let out = |text: String| Refusal::new(Code::OutOfRange, text).tried(n.to_string()).by("kernel");
     match (key, hz) {
-        ("vm.percpu_pagelist_high_fraction", _) if (1..8).contains(&n) => Err(format!("{n}: the kernel takes 0 (automatic) or 8 and above")),
+        ("vm.percpu_pagelist_high_fraction", _) if (1..8).contains(&n) => Err(out(format!("{n}: the kernel takes 0 (automatic) or 8 and above")).near(vec!["0".into(), "8".into()])),
         ("net.netdev_budget_usecs", Some(hz)) if n < netdev_budget_min_us(hz) =>
-            Err(format!("{n} outside [{}, {max}]: this kernel takes nothing shorter than two timer ticks", netdev_budget_min_us(hz))),
+            Err(out(format!("{n} outside [{}, {max}]: this kernel takes nothing shorter than two timer ticks", netdev_budget_min_us(hz))).limit(Some(netdev_budget_min_us(hz)), Some(max))),
         _ => Ok(()),
     }
 }
 
 /// Validated value, still in preset terms.
-pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
+pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> { Ok(accept(t, v)?) }
+
+/// `validate` with the reason as a code. The value has to be written the way the kernel takes it; `check` is for what a
+/// person typed.
+pub fn accept(t: &Tunable, v: &Value) -> Result<String, Refusal> {
     let s = match v {
         Value::String(s) => s.trim().to_owned(),
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => if *b { "1".into() } else { "0".into() },
-        _ => return Err("value must be a string or number".into()),
+        _ => return Err(Refusal::new(Code::Malformed, "value must be a string or number")),
     };
+    let malformed = |text: String| Refusal::new(Code::Malformed, text).tried(s.as_str());
     if s.is_empty() || s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-.".contains(&b)) {
-        return Err(format!("'{s}' has an unexpected shape"));
+        return Err(malformed(format!("'{s}' has an unexpected shape")));
     }
     if matches!(t.target, Target::SchedExt) {
-        let (name, _) = crate::scx::request(&s)?;
-        return if name == "none" || crate::scx::binary(name).is_some() { Ok(s) } else { Err("scheduler binary unavailable".into()) };
+        let not_offered = |text: String| Refusal::new(Code::NotOffered, text).tried(s.as_str()).offers(options(t).into_iter().map(|(v, _)| v).collect());
+        let (name, _) = crate::scx::request(&s).map_err(not_offered)?;
+        return if name == "none" || crate::scx::binary(name).is_some() { Ok(s) } else { Err(not_offered("scheduler binary unavailable".into())) };
     }
     match t.kind {
         Kind::Int { min, max } => {
-            let n: i64 = s.parse().map_err(|_| format!("'{s}' is not an integer"))?;
-            if !(min..=max).contains(&n) { return Err(format!("{n} outside [{min}, {max}]")); }
+            let n: i64 = s.parse().map_err(|_| malformed(format!("'{s}' is not an integer")))?;
+            if !(min..=max).contains(&n) {
+                return Err(Refusal::new(Code::OutOfRange, format!("{n} outside [{min}, {max}]")).tried(s).limit(Some(min), Some(max)).by("centurion"));
+            }
             check_kernel_range(t.key, n, max, kernel_hz())?;
             Ok(n.to_string())
         }
-        Kind::Bool => bool_norm(&s).map(str::to_owned).ok_or_else(|| format!("'{s}' is not 0/1")),
+        Kind::Bool => bool_norm(&s).map(str::to_owned).ok_or_else(|| malformed(format!("'{s}' is not 0/1"))),
         Kind::Choice => {
             let s = if matches!(t.target, Target::WqCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NvmeIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
             let opts = options(t);
@@ -5063,10 +5095,124 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
                 epp_raw_value(&files(t), &s, cpu_vendor() == Vendor::Intel)
             } else { None };
             if opts.iter().any(|(v, _)| *v == s) { Ok(s) } else if let Some(v) = raw() { Ok(v) } else {
-                Err(format!("'{s}' is not offered here ({})", opts.iter().map(|o| o.0.as_str()).collect::<Vec<_>>().join(", ")))
+                let options: Vec<String> = opts.into_iter().map(|(v, _)| v).collect();
+                Err(Refusal::new(Code::NotOffered, format!("'{s}' is not offered here ({})", options.join(", "))).tried(s).by("kernel").offers(options))
             }
         }
     }
+}
+
+/// What a person typed as the value to write, with everything known before a write checked: spelling and unit (put right
+/// for harmless rows only), kind, list, range and the limits of the devices. `fs`: the resolved `files(t)`. What other
+/// rows have to say (`tunerisk::pair_conflicts`, `unmet`) and the safety audit are not part of it.
+pub fn check(t: &Tunable, v: &Value, fs: &[PathBuf]) -> Result<tunerisk::Normal, Refusal> {
+    let options: Vec<String> = if t.kind == Kind::Choice { options(t).into_iter().map(|(v, _)| v).collect() } else { Vec::new() };
+    let hz = kernel_hz();
+    let shape = tunerisk::Shape { kind: t.kind, risk: tunerisk::risk(t.key), unit: tunerisk::unit(t.key), options: &options, rounds: &|n| rounds_to(t, n, hz) };
+    let mut normal = tunerisk::normalize(&shape, v)?;
+    let asked = |mut r: Refusal| { if let Some(a) = &normal.asked { r.tried = Some(a.clone()); } r };
+    let value = accept(t, &Value::String(normal.value.clone())).map_err(asked)?;
+    if let (Ok(n), Some(l)) = (value.parse::<i64>(), limits(t, fs)) {
+        // A limit another row sets can be lifted by the same request: the write itself decides.
+        if !(l.min..=l.max).contains(&n) && find(l.by).is_none() {
+            return Err(asked(Refusal::new(Code::OutOfRange, format!("{n} outside [{}, {}]", l.min, l.max)).tried(value).limit(Some(l.min), Some(l.max)).by(l.by)));
+        }
+    }
+    normal.value = value;
+    Ok(normal)
+}
+
+/// What becomes of `n` when it is written: the kernel's rounding, or ours before the write (whole pages of read-ahead).
+fn rounds_to(t: &Tunable, n: i64, hz: Option<u32>) -> i64 {
+    match step(t, &[]) {
+        Some(step) if matches!(t.target, Target::PerBlock("read_ahead_kb") | Target::NvmeQueue("read_ahead_kb", _)) => n / step * step,
+        _ => kernel_rounds_to(t.key, n, hz).unwrap_or(n),
+    }
+}
+
+/// The distance of the numbers the kernel keeps, where they are evenly spaced and further apart than 1.
+fn step(t: &Tunable, fs: &[PathBuf]) -> Option<i64> {
+    let ticks = || kernel_hz().map(i64::from).filter(|hz| 1000 % hz == 0).map(|hz| 1000 / hz);
+    match t.target {
+        Target::PerBlock("read_ahead_kb") | Target::NvmeQueue("read_ahead_kb", _) => Some(unsafe { libc::sysconf(libc::_SC_PAGESIZE) } / 1024),
+        Target::NvmeQueue("max_sectors_kb", _) => nvme_request_limits(fs.first()?).map(|(step, _)| step),
+        Target::Uncore(_) => Some(100_000),
+        _ if t.key == MGLRU_MIN_TTL => Some(mglru_ttl_step_ms()),
+        _ if in_ticks(t.key) || matches!(t.key, "blk.io_timeout_ms" | "blk.dl_read_expire_ms" | "blk.dl_write_expire_ms" | "disk.sata_ramp_up_ms") => ticks(),
+        _ => None,
+    }.filter(|n| *n > 1)
+}
+
+/// The range a number row takes on this computer right now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Limits {
+    pub min: i64,
+    pub max: i64,
+    /// Whose limit is the narrow one: "kernel", "driver", "centurion" (the fixed range of the table), or the key of the
+    /// row that sets it.
+    pub by: &'static str,
+}
+
+/// None for rows that are no number.
+pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
+    let Kind::Int { min, max } = t.kind else { return None };
+    let mut l = Limits { min, max, by: "centurion" };
+    let mut below = |top: i64, by| if top < l.max { l.max = top; l.by = by; };
+    if let Some(top) = row_ceiling(t, fs) { below(top, "driver"); }
+    match t.target {
+        Target::NvmeQueue("max_sectors_kb", _) => if let Some((step, top)) = fs.first().and_then(|f| nvme_request_limits(f)) {
+            below(top, "driver");
+            l.min = l.min.max(step);
+        },
+        Target::PerBlock("nr_requests") | Target::NvmeQueue("nr_requests", _) =>
+            // The deepest queue; a disk with a scheduler has no such limit.
+            if let Some(top) = fs.iter().map(|f| drive_queue(f).filter(|_| no_disk_scheduler(f))).collect::<Option<Vec<_>>>().and_then(|v| v.into_iter().max()) {
+                below(top, scheduler_key(t));
+            },
+        Target::PcieLinkCap(_) => if let Some(top) = fs.first().and_then(|f| read(&f.with_file_name("max_state"))).and_then(|r| parse_int(&r)) { below(top, "driver"); },
+        Target::RaplWatts(_) => if let Some(top) = fs.iter().filter_map(|f| rapl_ceiling(f)).min() { below(top / 1_000_000, "driver"); },
+        _ if is_clock_cap(t) => if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max().and_then(|n| i64::try_from(n).ok()) { l.max = top; l.by = "driver"; },
+        _ if t.key == "net.netdev_budget_usecs" => if let Some(hz) = kernel_hz() { l.min = l.min.max(netdev_budget_min_us(hz)); l.by = "kernel"; },
+        _ => {}
+    }
+    Some(l)
+}
+
+/// The most a RAPL limit file takes, in microwatts, where the constraint names one.
+fn rapl_ceiling(f: &Path) -> Option<i64> {
+    let constraint = f.file_name()?.to_str()?.strip_suffix("_power_limit_uw")?;
+    parse_int(&read(&f.with_file_name(format!("{constraint}_max_power_uw")))?).filter(|m| *m > 0)
+}
+
+/// What to say about a file that was written with `asked` and reads `live`; None where it reads as asked. Both are what
+/// the file holds, which for a few rows (watts, degrees) is not what the row shows.
+pub fn outcome(t: &Tunable, asked: &str, live: &str) -> Option<Refusal> {
+    let numbers = parse_int(asked).zip(parse_int(live));
+    let say = |code, text: String| Some(Refusal::new(code, text).tried(asked).now(Some(live.to_owned())));
+    if same_value(t, live, asked) {
+        // A drive's warning temperature is kept in kelvins: the same whole degree is no change.
+        let degrees = matches!(t.target, Target::NvmeTempWarn | Target::NvmeTempWarnOf(_));
+        let rounded = !degrees && matches!((t.kind, numbers), (Kind::Int { .. }, Some((a, b))) if a != b);
+        return if rounded { say(Code::Rounded, format!("the kernel made {live} of {asked}")) } else { None };
+    }
+    if matches!(t.key, "vm.nr_hugepages" | "vm.nr_hugepages_1g") && matches!(numbers, Some((a, b)) if b < a) {
+        return say(Code::AllocatedLess, format!("{live} of {asked} huge pages could be reserved"));
+    }
+    say(Code::NotKept, format!("wrote {asked}, reads {live}"))
+}
+
+/// Choices of the row's own list that this kernel does not take.
+fn options_off(t: &Tunable, offered: &[(String, String)]) -> Vec<&'static str> {
+    match t.options {
+        Options::Fixed(all) | Options::BracketedOr(all) => all.iter().copied().filter(|o| !offered.iter().any(|(v, _)| v == o)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The row to open for a need: the general one, or where this computer has only narrower ones, the first of them.
+pub fn need_row(need: &tunerisk::Need) -> &'static str {
+    let here = |key: &&'static str| find(key).is_some_and(|t| !files(t).is_empty());
+    std::iter::once(need.on).chain(narrower(need.on)).find(here).unwrap_or(need.on)
 }
 
 // The block layer can silently clamp a large request or round it down to
@@ -5204,10 +5350,7 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             let uw = w * 1_000_000;
             // The kernel does not clamp a limit to the constraint's own maximum: refuse above it.
             fs.into_iter().map(|f| {
-                let max = f.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix("_power_limit_uw"))
-                    .and_then(|c| read(&f.with_file_name(format!("{c}_max_power_uw")))).and_then(|r| parse_int(&r))
-                    .filter(|&m| m > 0);
-                match max {
+                match rapl_ceiling(&f) {
                     Some(m) if uw > m => Err(format!("{w} W is above this package limit's maximum of {} W ({})", m / 1_000_000, f.display())),
                     _ => Ok((f, uw.to_string())),
                 }
@@ -5784,12 +5927,20 @@ pub fn describe_with(light: bool) -> Value {
     // One /proc walk per describe, not one per IRQ row (the light poll runs every 4 s).
     let irqbalance = irqbalance_running();
     let reclaim_off = read(Path::new("/proc/sys/vm/zone_reclaim_mode")).as_deref() == Some("0");
+    let known = if light { tunerisk::Known::default() } else { tunerisk::Known::load() };
+    // A few rows decide over many: each is read once.
+    let seen = std::cell::RefCell::new(std::collections::HashMap::<String, Option<String>>::new());
+    let live = |key: &str| seen.borrow_mut().entry(key.to_owned()).or_insert_with(|| find(key).and_then(current)).clone();
     let rows: Vec<Value> = TUNABLES.iter().filter(|t| vendor_ok(t)).map(|t| {
         if light && slow_to_read(t) { return json!({"key": t.key, "cached": true}); }
         let (fs, kept) = if is_irq(t) { irq_split(t) } else { (files(t), 0) };
         let draft = draft_identity(t, &fs);
-        let (min, max) = match t.kind { Kind::Int { min, max } => (json!(min), json!(max)), _ => (Value::Null, Value::Null) };
-        let opts: Vec<Value> = options(t).into_iter().map(|(v, l)| json!({"value": v, "label": l})).collect();
+        let limits = limits(t, &fs);
+        // A limit that another row sets is not the field's: a draft may change both.
+        let own = limits.filter(|l| find(l.by).is_none()).or(match t.kind { Kind::Int { min, max } => Some(Limits { min, max, by: "centurion" }), _ => None });
+        let offered = options(t);
+        let off = if light { Vec::new() } else { options_off(t, &offered) };
+        let opts: Vec<Value> = offered.into_iter().map(|(v, l)| json!({"value": v, "label": l})).collect();
         let floor = matches!(t.target, Target::MinFreq).then(|| min_policy_state(&fs));
         let current = match &floor {
             Some(state) => state.as_ref().map(|(name, _)| name.clone()),
@@ -5798,10 +5949,10 @@ pub fn describe_with(light: bool) -> Value {
         let mut row = json!({
             "key": t.key, "group": t.group, "label": row_label(t),
             "kind": match t.kind { Kind::Choice => "choice", Kind::Int { .. } => "int", Kind::Bool => "bool" },
-            "options": opts, "min": min, "max": max,
+            "options": opts, "min": own.map(|l| l.min), "max": own.map(|l| l.max),
             // debugfs is root-only (0700): unprivileged callers cannot tell; root checks at write time.
             "available": !fs.is_empty() || (t.debugfs && debugfs.map(|m| m.contains_key(t.key)).unwrap_or(true)),
-            "debugfs": t.debugfs, "root_only": t.root_only, "caution": t.caution, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
+            "debugfs": t.debugfs, "root_only": t.root_only, "caution": t.risky(), "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
             "current": current.or_else(|| if t.debugfs { debugfs } else if t.root_only { copy.as_ref() } else { None }.and_then(|m| copied(m, t.key))),
         });
@@ -5840,18 +5991,8 @@ pub fn describe_with(light: bool) -> Value {
             }
         }
         if let (Target::NpuMode, Some(dev)) = (t.target, fs.first()) { row["npu"] = crate::npu::describe(dev); }
-        if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) {
-            if let Some((step, ceiling)) = fs.first().and_then(|p| nvme_request_limits(p)) {
-                row["min"] = json!(step.max(4));
-                row["max"] = json!(ceiling);
-            } else {
-                row["available"] = json!(false);
-            }
-        }
-        if let Some(max) = row_ceiling(t, &fs) { row["max"] = json!(max); }
-        if let ("net.netdev_budget_usecs", Some(hz)) = (t.key, kernel_hz()) { row["min"] = json!(netdev_budget_min_us(hz)); }
-        if is_clock_cap(t) {
-            if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max() { row["max"] = json!(top); }
+        if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) && fs.first().and_then(|p| nvme_request_limits(p)).is_none() {
+            row["available"] = json!(false);
         }
         if matches!(t.target, Target::MinFreq) && row["current"] == "lowest_nonlinear" {
             if let Some((_, n)) = floor.flatten().filter(|(_, n)| *n > 0) {
@@ -5864,6 +6005,8 @@ pub fn describe_with(light: bool) -> Value {
                 if matches!(t.options, Options::BracketedOr(_)) { keep_offered_moves(&mut row); }
             }
             row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs));
+            describe_rules(t, &fs, limits, &off, &live, &mut row);
+            known.describe(t.key, &mut row);
         }
         if is_irq(t) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
@@ -5890,6 +6033,26 @@ pub fn describe_with(light: bool) -> Value {
         m.insert("refines".into(), REFINES.iter().map(|(g, k)| json!({"global": g, "keys": k})).collect());
     }
     Value::Object(m)
+}
+
+/// What a full describe says about a row besides its value: risk, unit, range, partners, and why it cannot be set now.
+/// The names are the contract with the GUI (docs/TECHNICAL.md).
+fn describe_rules(t: &Tunable, fs: &[PathBuf], limits: Option<Limits>, off: &[&str], live: tunerisk::Words, row: &mut Value) {
+    let now = row["current"].as_str().map(str::to_owned);
+    tunerisk::describe_risk(t.key, now.as_deref(), row);
+    let unit = tunerisk::unit(t.key);
+    if !unit.is_empty() { row["unit"] = json!(unit); }
+    if let Some(l) = limits { row["limits"] = json!({"min": l.min, "max": l.max, "by": l.by}); }
+    if matches!(t.key, "fs.pipe_max_size" | "mm.fault_around_bytes") { row["step"] = json!("pow2"); }
+    else if let Some(n) = step(t, fs) { row["step"] = json!(n); }
+    let pairs: Vec<Value> = tunerisk::partners(t.key).map(|(key, rel)| json!({"key": key, "rel": rel})).collect();
+    if !pairs.is_empty() { row["pairs"] = json!(pairs); }
+    if !off.is_empty() { row["options_off"] = json!(off); }
+    if let Some(need) = tunerisk::unmet(t.key, &|_| None, live) {
+        row["unavailable"] = json!({"code": Code::NeedsFirst.as_str(), "needs": needs_json(need_row(need), need.value)});
+    } else if row["available"] == false {
+        row["unavailable"] = json!({"code": Code::NotHere.as_str()});
+    }
 }
 
 /// Compare the exact key set using declared types. No live device reads or writes. Summaries are no values: a preset
@@ -5960,19 +6123,19 @@ fn sort_values(values: &Map<String, Value>) -> (Map<String, Value>, Vec<Value>, 
                 // As before for an absent row: left out, not fatal; now reported.
                 Err(e) => dropped.push(json!({"key": k, "error": format!("not available here and not storable: {e}")})),
             },
-            Some(t) => match validate(t, v) {
+            Some(t) => match accept(t, v) {
                 Ok(s) => { clean.insert(k.clone(), json!(s)); }
-                Err(e) => rejected.push(json!({"key": k, "error": e})),
+                Err(e) => rejected.push(e.to_row(k)),
             },
             None if RETIRED_KEYS.contains(&k.as_str()) => {}
-            None => rejected.push(json!({"key": k, "error": "unknown key"})),
+            None => rejected.push(Refusal::new(Code::UnknownKey, "unknown key").to_row(k)),
         }
     }
     // Values the safety audit refuses are never stored (reported, not fatal:
     // one bad legacy key must not block a whole batch of scene presets).
     for i in crate::autotune::audit(&clean, &crate::autotune::AuditCtx::live()).into_iter().filter(|i| i.reject) {
         clean.remove(&i.key);
-        dropped.push(json!({"key": i.key, "error": format!("refused by the safety audit: {}", i.msg)}));
+        dropped.push(Refusal::new(Code::SafetyLimit, format!("refused by the safety audit: {}", i.msg)).by("centurion").to_row(&i.key));
     }
     (clean, rejected, dropped)
 }
@@ -6913,6 +7076,97 @@ mod tests {
         }
     }
     impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn a_refused_value_says_why_in_a_code() {
+        let code = |key: &str, v: Value| accept(find(key).unwrap(), &v).unwrap_err();
+        let far = code("vm.swappiness", json!(999));
+        assert_eq!((far.code, far.tried.as_deref(), far.limit), (Code::OutOfRange, Some("999"), Some((Some(0), Some(200)))));
+        assert_eq!(code("vm.swappiness", json!("many")).code, Code::Malformed);
+        assert_eq!(code("vm.swappiness", json!([1])).code, Code::Malformed);
+        assert_eq!(code("kernel.watchdog", json!("2")).code, Code::Malformed);
+        assert_eq!(code("vm.percpu_pagelist_high_fraction", json!(3)).near, ["0", "8"]);
+        let word = code("pm.usb_runtime", json!("never"));
+        assert_eq!((word.code, word.options.clone()), (Code::NotOffered, vec!["auto".to_owned(), "on".to_owned()]));
+        // The text for the log and for older readers is the one `validate` gives.
+        assert_eq!(validate(find("vm.swappiness").unwrap(), &json!(999)).unwrap_err(), "999 outside [0, 200]");
+    }
+    #[test]
+    fn a_typed_value_is_put_right_only_where_it_can_do_no_harm() {
+        let of = |key: &str, v: &str| check(find(key).unwrap(), &json!(v), &[]);
+        assert_eq!(of("fs.pipe_max_size", "100000").unwrap(), tunerisk::Normal { value: "131072".into(), asked: Some("100000".into()) });
+        assert_eq!(of("vm.dirty_bytes", "256 MiB").unwrap().value, "268435456");
+        assert_eq!(of("pm.usb_runtime", "AUTO").unwrap().value, "auto");
+        let far = of("fs.pipe_max_size", "1 GiB").unwrap_err();
+        assert_eq!((far.code, far.tried.as_deref()), (Code::OutOfRange, Some("1 GiB")), "never cut to the limit");
+        let risky = of("vm.min_free_kbytes", "128 MiB").unwrap_err();
+        assert_eq!((risky.code, risky.near.clone()), (Code::Malformed, vec!["131072".to_owned()]));
+        assert_eq!(of("vm.min_free_kbytes", "131072").unwrap().asked, None);
+    }
+    #[test]
+    fn a_device_narrows_the_range_and_is_named() {
+        let dir = Fixture::new("limits");
+        let cap = dir.put("cooling/cur_state", "0");
+        dir.put("cooling/max_state", "4");
+        assert_eq!(limits(find("pci.link_cap1").unwrap(), std::slice::from_ref(&cap)).map(|l| (l.max, l.by)), Some((4, "driver")));
+        assert_eq!(check(find("pci.link_cap1").unwrap(), &json!("5"), &[cap]).unwrap_err().limit, Some((Some(0), Some(4))));
+        let rapl = dir.put("rapl/constraint_0_power_limit_uw", "45000000");
+        dir.put("rapl/constraint_0_max_power_uw", "95000000");
+        assert_eq!(limits(find("cpu.rapl_pl1").unwrap(), &[rapl]).map(|l| (l.max, l.by)), Some((95, "driver")));
+        // Without a scheduler the drive's queue is the limit; the same request may set one, so it is not held against the value.
+        let queue = dir.put("nvme0n1/queue/nr_requests", "1023");
+        dir.put("nvme0n1/mq/0/nr_tags", "1023");
+        dir.put("nvme0n1/queue/scheduler", "[none] mq-deadline");
+        let t = find("blk.nr_requests").unwrap();
+        assert_eq!(limits(t, std::slice::from_ref(&queue)).map(|l| (l.max, l.by)), Some((1023, "blk.scheduler")));
+        assert!(check(t, &json!("2048"), std::slice::from_ref(&queue)).is_ok());
+        let late = check_device_limit(t, &queue, "2048").unwrap_err();
+        assert_eq!((late.code, late.by.as_deref()), (Code::OutOfRange, Some("blk.scheduler")));
+        dir.put("nvme0n1/queue/scheduler", "none [mq-deadline]");
+        assert_eq!(limits(t, &[queue]).map(|l| l.by), Some("centurion"));
+        assert_eq!(limits(find("cpu.smt").unwrap(), &[]), None);
+        assert_eq!(limits(find("vm.swappiness").unwrap(), &[]), Some(Limits { min: 0, max: 200, by: "centurion" }));
+    }
+    #[test]
+    fn reading_back_tells_rounding_from_a_lost_value() {
+        let of = |key: &str, asked: &str, live: &str| outcome(find(key).unwrap(), asked, live).map(|r| r.code);
+        assert_eq!(of("vm.swappiness", "33", "33"), None);
+        assert_eq!(of("vm.swappiness", "33", "60"), Some(Code::NotKept));
+        assert_eq!(of("fs.pipe_max_size", "100000", "131072"), Some(Code::Rounded));
+        assert_eq!(of("fs.pipe_max_size", "100000", "262144"), Some(Code::NotKept));
+        assert_eq!(of("vm.nr_hugepages", "512", "300"), Some(Code::AllocatedLess));
+        assert_eq!(of("vm.nr_hugepages", "512", "600"), Some(Code::NotKept));
+        assert_eq!(of("nvme.temp_warn_c", "80000", "79850"), None);
+    }
+    #[test]
+    fn a_full_describe_carries_the_rules_and_the_light_one_does_not() {
+        let rows = |light: bool| describe_with(light)["tunables"].as_array().unwrap().clone();
+        let full = rows(false);
+        for row in &full {
+            let key = row["key"].as_str().unwrap();
+            let t = find(key).unwrap();
+            assert_eq!(row["risk"], tunerisk::risk(key) as u8, "{key}");
+            assert_eq!(row["caution"], row["risk"].as_u64().unwrap() >= 2, "{key}");
+            assert_eq!(row.get("risk_why").is_some(), row["caution"] == true, "{key}");
+            assert_eq!(row.get("limits").is_some(), matches!(t.kind, Kind::Int { .. }), "{key}");
+            assert!(row["available"] == true || row["unavailable"]["code"].is_string(), "{key}");
+        }
+        let of = |key: &str| full.iter().find(|r| r["key"] == key).unwrap();
+        assert_eq!(of("fs.pipe_max_size")["step"], "pow2");
+        assert_eq!(of("kernel.sched_rt_runtime_us")["pairs"], json!([{"key": "kernel.sched_rt_period_us", "rel": "<="}]));
+        assert_eq!((&of("vm.dirty_bytes")["unit"], &of("vm.dirty_bytes")["pairs"][0]["rel"]), (&json!("B"), &json!(">")));
+        for row in rows(true) {
+            for name in ["risk", "risk_why", "risk_when", "unit", "step", "limits", "pairs", "options_off", "unavailable", "confirmed", "suspect"] {
+                assert!(row.get(name).is_none(), "{} {name}", row["key"]);
+            }
+        }
+    }
+    #[test]
+    fn choices_the_kernel_does_not_take_are_named() {
+        let offered = |v: &[&str]| v.iter().map(|s| ((*s).to_owned(), (*s).to_owned())).collect::<Vec<_>>();
+        assert_eq!(options_off(find("sched.preempt").unwrap(), &offered(&["full", "lazy"])), ["none", "voluntary"]);
+        assert!(options_off(find("cpu.governor").unwrap(), &offered(&["performance"])).is_empty());
+    }
 
     #[test]
     fn the_tick_rate_comes_from_the_coarse_clock() {

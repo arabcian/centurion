@@ -2432,7 +2432,7 @@ fn estimate_pass(r: &mut Rules) -> Vec<Value> {
         let kept = |to: &str| start == to && boot != Some(to);
         let verdict = if start != stock && !kept(m.to) && !best.is_some_and(|b| kept(b.1.to)) { "yours" }
             else if u < margin { "small" }
-            else if t.caution || research.by_hand.is_some() { "by_hand" }
+            else if t.risky() || research.by_hand.is_some() { "by_hand" }
             else if best.map_or(true, |b| b.0 < margin) { "stability" }
             else { "chosen" };
         let (u, m) = if verdict == "chosen" { best.unwrap_or((u, m)) } else { (u, m) };
@@ -3773,7 +3773,7 @@ fn hand_advice(w: &Weights, weighed: &[Value], values: &Map<String, Value>) -> V
     let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
     weighed.iter().filter(|a| {
         let Some((t, e)) = a["key"].as_str().and_then(|k| Some((tune::find(k)?, crate::effects::of(k)?))) else { return false };
-        !t.caution && !values.contains_key(t.key) && match a["verdict"].as_str() {
+        !t.risky() && !values.contains_key(t.key) && match a["verdict"].as_str() {
             Some("by_hand" | "stability" | "chosen") => true,
             Some("small") => e.advise && e.moves.iter().any(|m| a["to"] == m.to && m.utility(weights) >= HAND_ADVICE_MIN - 1e-9),
             _ => false,
@@ -3816,7 +3816,7 @@ mod tests {
             let out = list(g, &researched_legion());
             assert!(keys(&out).len() <= HAND_ADVICE_MAX);
             for k in keys(&out) {
-                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().caution && tune::home(&k).is_empty(), "{g:?}: {k}");
+                assert!(out["preset"]["values"].get(&k).is_none() && !tune::find(&k).unwrap().risky() && tune::home(&k).is_empty(), "{g:?}: {k}");
             }
         }
         assert_eq!(keys(&list(Goal::Desktop, &researched_legion()))[0], "bat.cache_ms");
@@ -3860,7 +3860,7 @@ mod tests {
                 let e = &d["estimate"];
                 assert!(e["u"].as_f64().unwrap() >= MARGIN - 1e-3 && e["effects"]["stability"].as_i64().unwrap_or(0) >= 0, "{e}");
                 assert!(e["source"].as_str().unwrap().starts_with("https://") && e["by_hand"].is_null(), "{e}");
-                assert!(!tune::find(key).unwrap().caution, "{key}");
+                assert!(!tune::find(key).unwrap().risky(), "{key}");
                 assert!(out["rationale"][key].as_str().unwrap().contains(e["source"].as_str().unwrap()));
             }
             // The rest of the plan does not change.
