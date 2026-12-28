@@ -58,7 +58,6 @@ const ABI_STABLE: &str = "https://docs.kernel.org/admin-guide/abi-stable.html";
 const ABI_TESTING: &str = "https://docs.kernel.org/admin-guide/abi-testing.html";
 const HDA: &str = "https://docs.kernel.org/sound/designs/powersave.html";
 const USB: &str = "https://docs.kernel.org/driver-api/usb/power-management.html";
-const LAPTOP: &str = "https://www.kernel.org/doc/html/v6.6/admin-guide/laptops/laptop-mode.html";
 const PREEMPT: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/Kconfig.preempt";
 const INIT: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/init/Kconfig";
 const TCP: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/ipv4/Kconfig";
@@ -207,8 +206,6 @@ pub const TUNED: &[Tuned] = &[
       &[mv(To, "4294967296", [0, 0, 0, 1, -1, 0])]),
     docs(MEMORY, &["mm.fault_around_bytes"], Some("65536"),
       &[mv(Down, "4096", [0, -1, 0, 0, 0, 0])]),
-    docs(LAPTOP, &["vm.laptop_mode"], Some("0"),
-      &[mv(Up, "5", [0, 0, 1, 0, -1, 0])]),
     // Scheduler
     docs(SCX, &["sched.ext_mode"], Some("auto"),
       &[mv(To, "gaming", [1, -1, 0, 0, 0, 0]), mv(To, "lowlatency", [1, -1, 0, 0, 0, 0]), mv(To, "powersave", [-1, -1, 1, 0, 0, 0]), mv(To, "server", [-1, 1, 0, 0, 0, 0])]),
@@ -225,7 +222,7 @@ pub const TUNED: &[Tuned] = &[
     docs(KERNEL, &["kernel.timer_migration"], Some("1"),
       &[mv(Off, "0", [0, 0, -1, 0, 0, 0])]),
     docs(INIT, &["kernel.sched_autogroup"], None,
-      &[mv(Up, "1", [1, 0, 0, 0, 0, 0]), mv(Off, "0", [-1, 0, 0, 0, 0, 0])]),
+      &[mv(On, "1", [1, 0, 0, 0, 0, 0]), mv(Off, "0", [-1, 0, 0, 0, 0, 0])]),
     docs(BANDWIDTH, &["kernel.cfs_bandwidth_slice_us"], Some("5000"),
       &[mv(Up, "10000", [-1, 1, 0, 0, 0, 0]), mv(Down, "1000", [1, -1, 0, 0, 0, 0])]),
     docs(UCLAMP, &["kernel.sched_util_clamp_min_rt_default"], Some("1024"),
@@ -338,7 +335,7 @@ mod tests {
     const UNKNOWN: &[&str] = &[
         "cpu.pstate_status", "cpu.intel_pstate_status", "cpu.dynamic_epp", "cpu.floor_freq", "cpu.x3d_mode",
         "cpu.idle_governor", "cpu.ccd_park", "clock.source",
-        "vm.swappiness", "vm.zone_reclaim_mode", "vm.page_lock_unfairness", "vm.stat_interval",
+        "vm.swappiness", "vm.zone_reclaim_mode", "vm.page_lock_unfairness", "vm.stat_interval", "vm.laptop_mode",
         "vm.percpu_pagelist_high_fraction", "vm.extfrag_threshold", "mm.tlb_single_page_flush_ceiling", "mm.swap_vma_readahead",
         "f2fs.fs1.live.iostat_enable", "f2fs.fs1.live.gc_idle", "f2fs.fs1.live.gc_min_sleep_time",
         "f2fs.fs2.live.iostat_enable", "f2fs.fs2.live.gc_idle", "f2fs.fs2.live.gc_min_sleep_time",

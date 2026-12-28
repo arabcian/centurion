@@ -28,29 +28,24 @@ pub const DEBUGFS: &str = "/sys/kernel/debug";
 pub const MGLRU_MIN_TTL: &str = "mm.lru_gen_min_ttl";
 const MGLRU_MAX_TTL_MS: i64 = 60_000;
 
-/// Integer milliseconds that survive the kernel's round trip through jiffies.
-pub fn mglru_ttl_step_ms() -> i64 {
-    static STEP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    *STEP.get_or_init(|| {
-        let config_hz = |text: &str| text.lines()
-            .find_map(|line| line.strip_prefix("CONFIG_HZ="))
-            .and_then(|hz| hz.parse::<u32>().ok()).filter(|&hz| hz > 0);
-        let hz = Path::new("/proc/config.gz").is_file().then(|| {
-            let gzip = ["/usr/bin/gzip", "/bin/gzip"].into_iter().map(Path::new).find(|p| crate::trusted_path(p))?;
-            let out = crate::child_output::run(gzip, &["-dc", "/proc/config.gz"], std::time::Duration::from_secs(1), 1 << 20).ok()?;
-            (out.code == Some(0)).then(|| config_hz(&out.stdout)).flatten()
-        }).flatten().or_else(|| {
-            let release = read_trimmed(Path::new("/proc/sys/kernel/osrelease")).ok()?;
-            [format!("/boot/config-{release}"), format!("/lib/modules/{release}/build/.config")]
-                .iter().find_map(|path| config_hz(&std::fs::read_to_string(path).ok()?))
-        });
-        mglru_ttl_step_for_hz(hz)
-    })
+/// Timer ticks per second (CONFIG_HZ). The coarse clocks advance once per tick and name exactly that as their resolution.
+pub fn kernel_hz() -> Option<u32> {
+    let mut res = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    if unsafe { libc::clock_getres(libc::CLOCK_MONOTONIC_COARSE, &mut res) } != 0 || res.tv_sec != 0 { return None; }
+    hz_from_tick_ns(res.tv_nsec)
 }
+
+fn hz_from_tick_ns(ns: i64) -> Option<u32> {
+    if ns <= 0 { return None; }
+    u32::try_from((1_000_000_000 + ns / 2) / ns).ok().filter(|hz| (24..=10_000).contains(hz))
+}
+
+/// Integer milliseconds that survive the kernel's round trip through jiffies.
+pub fn mglru_ttl_step_ms() -> i64 { mglru_ttl_step_for_hz(kernel_hz()) }
 
 fn mglru_ttl_step_for_hz(hz: Option<u32>) -> i64 {
     // A duration is exact when milliseconds × HZ is divisible by 1000.
-    // Whole seconds survive at any HZ when the running config is unavailable.
+    // Whole seconds survive at any HZ when the tick rate is unknown.
     let (mut a, mut b) = (1000, hz.unwrap_or(1));
     while b != 0 { (a, b) = (b, a % b); }
     i64::from(1000 / a)
@@ -109,6 +104,8 @@ pub enum Options {
     ListFile(&'static str),
     /// Options embedded in the value file: "always [madvise] never".
     Bracketed,
+    /// `Bracketed`, and this list while nobody could read the file.
+    BracketedOr(&'static [&'static str]),
     /// Space-separated list in this absolute file (e.g. cpuidle/available_governors).
     ListAt(&'static str),
     /// Computed from hardware (min freq, C-states, CCD roles…).
@@ -556,7 +553,7 @@ pub const TUNABLES: &[Tunable] = &[
       Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/defrag")),
     t("thp.khugepaged_defrag", "Memory", "khugepaged defrag",
       "khugepaged periodically scans memory and compacts pages into huge pages in the background. 1 (default) = on; 0 = off, one less source of periodic background CPU/latency jitter, at the cost of huge pages building up more slowly for long-running processes. Worth setting 0 in any latency-focused preset; the memory-efficiency loss is minor over a gaming session's timescale.",
-      int(0, 1), NO, Target::File("/sys/kernel/mm/transparent_hugepage/khugepaged/defrag")),
+      Kind::Bool, NO, Target::File("/sys/kernel/mm/transparent_hugepage/khugepaged/defrag")),
     t("thp.mthp_16k", "Memory", "mTHP 16 KB anon",
       "Multi-size THP (kernel 6.8+): lets anonymous memory use 16 KB folios instead of only 4 KB or 2 MB pages. Mid-size folios cut TLB misses and page-fault count for mid-size allocations while wasting far less memory than 2 MB pages. inherit = follow THP enabled above; madvise = only regions that ask for huge pages; never = off (kernel default for these sizes). A reasonable trial is madvise for 64K-256K; measure before keeping it, gains are workload-dependent.",
       Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-16kB/enabled")),
@@ -760,14 +757,14 @@ pub const TUNABLES: &[Tunable] = &[
       "Select a configured scheduler mode. Scheduler and mode are applied and restored together; unsupported modes and untrusted arguments are refused.",
       Kind::Choice, Options::Fixed(crate::scx::MODES), Target::SchedExtMode)),
     t("kernel.split_lock_mitigate", "Scheduler", "split_lock_mitigate",
-      "The kernel detects unaligned atomic (split-lock) memory accesses and can throttle the offending core by roughly 1000x as a security/fairness mitigation. Some older x86 code compiled without alignment guarantees - a handful of Windows games under Wine/Proton, and some emulators - trigger this and get catastrophically slow for a moment. 0 disables the throttle (detection/logging still happens, it just does not slow the core down); safe to leave at 0 on a gaming system unless this machine also runs untrusted code from other users.", int(0, 1), NO,
+      "The kernel detects unaligned atomic (split-lock) memory accesses and can throttle the offending core by roughly 1000x as a security/fairness mitigation. Some older x86 code compiled without alignment guarantees - a handful of Windows games under Wine/Proton, and some emulators - trigger this and get catastrophically slow for a moment. 0 disables the throttle (detection/logging still happens, it just does not slow the core down); safe to leave at 0 on a gaming system unless this machine also runs untrusted code from other users.", Kind::Bool, NO,
       Target::File("/proc/sys/kernel/split_lock_mitigate")),
     t("kernel.watchdog", "Scheduler", "kernel.watchdog",
       "Kernel hang/lockup detector: periodic per-CPU timer interrupts plus an NMI watchdog, purely a diagnostic safety net. 0 removes those periodic interrupts (a small real reduction in background timer noise). Keep it enabled (1) while debugging kernel/driver issues - the CO validation preset deliberately re-enables it, since a real core failure is exactly the kind of hang you want logged.",
-      int(0, 1), NO, Target::File("/proc/sys/kernel/watchdog")),
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/watchdog")),
     t("kernel.nmi_watchdog", "Scheduler", "NMI watchdog (hard-lockup detector)",
       "The hard-lockup half of the kernel watchdog: a performance counter per CPU raises an NMI when that CPU has not taken a timer interrupt for the watchdog period, which is how a CPU stuck with interrupts off still gets a stack trace into the log. 0 turns only this half off (the soft-lockup detector of the row above keeps running): one hardware counter per CPU is freed and its NMIs stop - a small idle-power saving, and it is what TLP and powertop set by default. The price: a hard lockup then leaves nothing in the log. Keep it on while you chase freezes, a Curve Optimizer or undervolt offset; centurion-calibrate measures its idle power on this machine.",
-      int(0, 1), NO, Target::File("/proc/sys/kernel/nmi_watchdog")),
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/nmi_watchdog")),
     t("kernel.watchdog_thresh", "Scheduler", "Lockup watchdog threshold (s)",
       "Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.",
       int(0, 60), NO, Target::File("/proc/sys/kernel/watchdog_thresh")),
@@ -782,9 +779,9 @@ pub const TUNABLES: &[Tunable] = &[
       int(0, 3), NO, Target::File("/proc/sys/kernel/numa_balancing")),
     t("kernel.timer_migration", "Scheduler", "kernel.timer_migration",
       "1 (default) lets the kernel migrate a timer from an idle CPU to one already awake, so the idle CPU can stay in a deep sleep state instead of waking to fire it - good for battery life. 0 keeps every timer on the CPU that armed it: more predictable latency for that timer, which matters chasing worst-case jitter on a latency-critical thread. For gaming the effect is usually too small to matter either way; battery-focused presets should leave this at 1.",
-      int(0, 1), NO, Target::File("/proc/sys/kernel/timer_migration")),
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/timer_migration")),
     t("kernel.sched_autogroup", "Scheduler", "sched_autogroup_enabled",
-      "Groups each login session's tasks into its own scheduling entity, so one session hogging CPU does not starve another. Required (1) for the Game launch tab's 'renice the autogroup' option to have any effect - that option renices the whole session group, including the game's helper threads/processes spawned outside the immediate process tree. Leave enabled; disabling it is rarely useful outside specific server/scheduling benchmarks.", int(0, 1), NO,
+      "Groups each login session's tasks into its own scheduling entity, so one session hogging CPU does not starve another. Required (1) for the Game launch tab's 'renice the autogroup' option to have any effect - that option renices the whole session group, including the game's helper threads/processes spawned outside the immediate process tree. Leave enabled; disabling it is rarely useful outside specific server/scheduling benchmarks.", Kind::Bool, NO,
       Target::File("/proc/sys/kernel/sched_autogroup_enabled")),
     t("kernel.cfs_bandwidth_slice_us", "Scheduler", "sched_cfs_bandwidth_slice_us",
       "Internal time slice (µs) used when a cgroup has a CPU bandwidth quota enforced. Only matters if something on the system sets a cgroup CPU quota (some containers, systemd resource-control units); inert otherwise. Leave at default unless you run quota-limited cgroups yourself.",
@@ -802,8 +799,8 @@ pub const TUNABLES: &[Tunable] = &[
       "Lets the scheduler prefer the cores the firmware ranks fastest (Intel Turbo Boost Max 3.0 / AMD Preferred Core, reported through amd-pstate or intel_pstate). With it on, a lightly threaded load lands on the best-binned cores first: higher single-thread clocks, and idle cores stay idle. Kernel 6.14 moved the switch from /proc/sys/kernel to debugfs (x86/sched_itmt_enabled); whichever exists is used. Almost always best left on; off is for comparing or debugging core placement.",
       Kind::Bool, NO, Target::AnyFile(&["/proc/sys/kernel/sched_itmt_enabled", "/sys/kernel/debug/x86/sched_itmt_enabled"]))),
     dbg(t("sched.preempt", "Scheduler", "Preemption model (debugfs)",
-      "Live-switchable preemption model on PREEMPT_DYNAMIC kernels (shows 'root only' if the kernel was not built with it, or debugfs is not mounted - the row still activates, root just cannot read the current value from an unprivileged describe). full = a running task can be preempted almost anywhere: lowest latency, right for desktop/gaming and what the gaming presets set. voluntary = only at explicit preemption points: slightly higher latency, slightly higher throughput, a good middle ground. none = cooperative-style, maximum throughput minimum latency guarantees, essentially never wanted on a desktop. lazy (6.13+) = full's latency behaviour with some of voluntary's throughput via deferred preemption; use it for compile-heavy presets if your kernel supports it, otherwise voluntary is the fallback (see the Compile throughput preset).",
-      Kind::Choice, Options::Fixed(&["none", "voluntary", "full", "lazy"]), Target::File("/sys/kernel/debug/sched/preempt"))),
+      "Live-switchable preemption model on PREEMPT_DYNAMIC kernels (shows 'root only' if the kernel was not built with it, or debugfs is not mounted - the row still activates, root just cannot read the current value from an unprivileged describe). full = a running task can be preempted almost anywhere: lowest latency, right for desktop/gaming and what the gaming presets set. voluntary = only at explicit preemption points: slightly higher latency, slightly higher throughput, a good middle ground. none = cooperative-style, maximum throughput minimum latency guarantees, essentially never wanted on a desktop. lazy (6.13+) = full's latency behaviour with some of voluntary's throughput via deferred preemption; the Compile throughput presets use it. Recent kernels offer only full and lazy on x86; the list shows what the running kernel takes.",
+      Kind::Choice, Options::BracketedOr(&["none", "voluntary", "full", "lazy"]), Target::File("/sys/kernel/debug/sched/preempt"))),
     dbg(t("sched.tunable_scaling", "Scheduler", "Slice scaling by CPU count (debugfs)",
       "How the kernel scales the EEVDF base slice with the number of CPUs: 0 = not at all, 1 = logarithmic (stock), 2 = linear. The running slice does not change at once: it is computed again only when a CPU goes on or offline. Set the base slice row below for an immediate, exact value.",
       Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/sys/kernel/debug/sched/tunable_scaling"))),
@@ -842,7 +839,7 @@ pub const TUNABLES: &[Tunable] = &[
       Kind::Bool, NO, Target::SchedFeature("RUN_TO_PARITY"))),
     t("kernel.sched_bore", "Scheduler", "BORE scheduler",
       "BORE (Burst-Oriented Response Enhancer, in CachyOS kernels): demotes tasks by how long they ran since they last slept or yielded, so bursty CPU hogs (compiles, encoders, shader builds) lose priority to light interactive tasks (compositor, input, audio, the game's main thread). 1 = on, 0 = plain EEVDF weights; switching reweights every task at once, so it is safe at runtime. The rows below only exist while it is built in.",
-      int(0, 1), NO, Target::File("/proc/sys/kernel/sched_bore")),
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/sched_bore")),
     t("kernel.sched_burst_inherit_type", "Scheduler", "BORE burst inheritance",
       "What a freshly forked process inherits from its relatives: 0 = nothing (every new process starts un-penalised), 1 = the average penalty of its parent's children, 2 = the average over the closest ancestor that actually fans out into several children (stock). With 2 the many short helper processes of a launcher tree (Steam, pressure-vessel, Wine, build systems) inherit the penalty of their siblings instead of starting fresh. Higher = more consistent classification of process trees; 0 = every new process gets a clean slate.",
       int(0, 2), NO, Target::File("/proc/sys/kernel/sched_burst_inherit_type")),
@@ -970,7 +967,7 @@ pub const TUNABLES: &[Tunable] = &[
       "x86 TLB flush policy: when a range is not larger than this many pages the kernel invalidates the pages one by one, above it flushes the whole TLB (stock 33). Higher keeps unrelated translations cached on larger ranges but spends more instructions per flush; lower flushes everything sooner. Small effect, visible mostly in heavy munmap or mprotect loads.",
       int(1, 4096), NO, Target::File("/sys/kernel/debug/x86/tlb_single_page_flush_ceiling"))),
     t("vm.laptop_mode", "Memory", "vm.laptop_mode",
-      "Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
+      "Linux 7.0 and later ignore this value. Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
       int(0, 600), NO, Target::File("/proc/sys/vm/laptop_mode")),
     warn(t("vm.numa_stat", "Memory", "NUMA allocation statistics",
       "Track memory allocations by NUMA node. Turning this off clears the counters and affects monitoring. Turning it back on only counts new events.",
@@ -1169,7 +1166,7 @@ pub const TUNABLES: &[Tunable] = &[
       "How many packets one network softirq pass may process before yielding the CPU (stock 300). Higher = better throughput under heavy traffic, but other work on that core waits longer; lower = lower latency for everything else, at the risk of dropped packets on a very busy link. Works together with the time budget row below: whichever limit is hit first ends the pass.",
       int(1, 10_000), NO, Target::File("/proc/sys/net/core/netdev_budget")),
     t("net.netdev_budget_usecs", "Network", "Receive time budget per softirq (µs)",
-      "The longest time (µs) one network softirq pass may run before yielding the CPU (stock 6666 here; the kernel default is 8000). A shorter limit caps how long packet processing can delay a game thread on the same core; a longer one favours throughput. Works together with the packet budget row above.",
+      "The longest time (µs) one network softirq pass may run before yielding the CPU (stock: two timer ticks, which is 2000 at 1000 Hz, 6666 at 300 Hz and 8000 at 250 Hz). The kernel accepts nothing shorter than that, so this row can only be raised: a longer limit favours throughput, a game thread on the same core may wait longer. Works together with the packet budget row above.",
       int(100, 100_000), NO, Target::File("/proc/sys/net/core/netdev_budget_usecs")),
     t("net.dev_weight", "Network", "NAPI weight (packets per poll)",
       "How many packets one NAPI poll of a network device handles before it is rescheduled (stock 64). Lower = more even sharing of the CPU between devices and with other work, higher = fewer polls per second under load. Small effect on a laptop with one active adapter; changes take effect immediately for the receive path.",
@@ -1269,7 +1266,7 @@ pub const TUNABLES: &[Tunable] = &[
       int(4096, 1_073_741_824), NO, Target::File("/proc/sys/net/core/rmem_max")),
     t("net.wmem_max", "Network", "Socket send buffer ceiling (bytes)",
       "The largest send buffer a program may request for one socket with SO_SNDBUF (stock 4194304 here). Mostly relevant to programs that send bursts of UDP or stream large files; raising it lets them queue more before blocking, at the cost of kernel memory and longer queues. Does not change what ordinary programs get by default.",
-      int(4096, 1_073_741_824), NO, Target::File("/proc/sys/net/core/wmem_max")),
+      int(4608, 1_073_741_824), NO, Target::File("/proc/sys/net/core/wmem_max")),
     dbg(t("sched.mc_imbalance_pct", "Scheduler", "MC imbalance_pct (debugfs)",
       "Scheduling domain MC, covering one cache domain (on this CPU, the cores that share an L3). How much busier (in percent) one group must be than another before the load balancer moves tasks between them. Stock 117 = 17% busier. Lower = tasks spread earlier and more evenly (lower wake latency, more migrations and cache misses), higher = tasks stay where they are longer. Applies to every CPU's MC domain; the kernel rebuilds the domains on CPU hot-plug and cpuset changes, which resets the value. Present only when that level exists.",
       int(100, 200), NO, Target::SchedDomain("MC", "imbalance_pct"))),
@@ -1713,7 +1710,7 @@ pub const TUNABLES: &[Tunable] = &[
       Kind::Bool, NO, Target::WifiPowerSave),
     t("net.tcp_slow_start_after_idle", "Network", "TCP slow start after idle",
       "1 (stock) = a TCP connection that has been idle for about one RTO restarts from a small congestion window. 0 = it keeps the window it had, so a long-lived connection that goes quiet and bursts again (a game server link, SSH, a download resuming after a pause) gets its full speed back at once. Cheap and safe for a desktop; affects new sends on existing connections immediately.",
-      int(0, 1), NO, Target::File("/proc/sys/net/ipv4/tcp_slow_start_after_idle")),
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_slow_start_after_idle")),
     t("net.tcp_mtu_probing", "Network", "TCP MTU probing",
       "0 = off, 1 = packetization-layer path-MTU discovery switches on when an ICMP 'black hole' is detected (a router that drops the 'too big' messages, common on VPNs and some mobile networks: connections hang after the handshake), 2 = always probe. 1 costs nothing until it is needed and rescues the connections that would otherwise stall.",
       int(0, 2), NO, Target::File("/proc/sys/net/ipv4/tcp_mtu_probing")),
@@ -1740,7 +1737,7 @@ pub const TUNABLES: &[Tunable] = &[
       int(0, 10_000), NO, Target::File("/proc/sys/net/core/busy_read"))),
     t("net.napi_threaded", "Network", "Threaded NAPI",
       "Per network interface: receive processing (NAPI) runs in its own napi/<if>-<n> kernel threads instead of as softirq on whatever CPU took the interrupt (default 0). Threads are scheduled like any other task: the game CPU partition (soft park) moves them off the game's CCD by itself, so network work stops stealing time from game threads there. Interfaces whose driver cannot do it refuse the write.",
-      int(0, 1), NO, Target::NetIf("threaded")),
+      Kind::Bool, NO, Target::NetIf("threaded")),
     // Hand-set rows with estimated effects (effects.rs)
     t("net.rmem_default", "Network", "Default receive buffer",
       "Receive buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.",
@@ -1756,7 +1753,7 @@ pub const TUNABLES: &[Tunable] = &[
       Kind::Bool, NO, Target::File("/proc/sys/net/core/high_order_alloc_disable")),
     t("net.mem_pcpu_rsv", "Network", "Per-CPU network memory reserve",
       "Pages each CPU may charge for sockets before touching the shared counter. Matters most on processors with many cores.",
-      int(1, 16_384), NO, Target::File("/proc/sys/net/core/mem_pcpu_rsv")),
+      int(256, 16_384), NO, Target::File("/proc/sys/net/core/mem_pcpu_rsv")),
     t("net.netdev_tstamp_prequeue", "Network", "Stamp packets on arrival",
       "Takes the receive time before the packet is spread to another CPU. Only matters while RPS spreads packets over CPUs.",
       Kind::Bool, NO, Target::File("/proc/sys/net/core/netdev_tstamp_prequeue")),
@@ -2048,8 +2045,8 @@ pub const TUNABLES: &[Tunable] = &[
       "Runtime autosuspend of the USB devices plugged in right now (power/control) - the 'USB autosuspend delay' row only affects devices that bind later. auto = idle devices (webcam, fingerprint reader, Bluetooth, hubs) suspend; on = never. HID (mouse, keyboard, controller) and USB audio devices are always skipped: suspended input devices lose the first movement, suspended DACs pop.",
       Kind::Choice, Options::Fixed(&["auto", "on"]), Target::UsbRuntimePm),
     t("pm.sata_alpm", "Power", "SATA link power (ALPM)",
-      "AHCI link power management of every SATA port. med_power_with_dipm = the modern default (TLP recommends it for AC and battery): link and device may enter partial/slumber states when idle, a large idle saving with a tiny resume delay. min_power = deepest states, most saving, occasionally causes errors on older drives. max_performance = link always active, lowest latency. n/a on machines with only NVMe drives.",
-      Kind::Choice, Options::Fixed(&["max_performance", "medium_power", "med_power_with_dipm", "min_power"]), Target::ScsiHost("link_power_management_policy")),
+      "AHCI link power management of every SATA port. med_power_with_dipm = the modern default (TLP recommends it for AC and battery): link and device may enter partial/slumber states when idle, a large idle saving with a tiny resume delay. min_power_with_partial = the same with the deepest states allowed, but never straight from active into them. min_power = deepest states, most saving, occasionally causes errors on older drives. max_performance = link always active, lowest latency. n/a on machines with only NVMe drives.",
+      Kind::Choice, Options::Fixed(&["max_performance", "medium_power", "med_power_with_dipm", "min_power_with_partial", "min_power"]), Target::ScsiHost("link_power_management_policy")),
     t("pm.nvme1_latency_us", "Power", "NVMe 1 · APST latency (µs)",
       "Controller-specific NVMe APST latency ceiling; overrides the global APST row on this SSD. 0 disables non-operational power states and costs idle power.",
       int(0, 1_000_000), NO, Target::NvmeControllerLatency(0)),
@@ -2359,6 +2356,9 @@ pub fn debugfs_mounted() -> bool {
 /// unprivileged callers read this file instead, so nothing is opened up.
 pub const DEBUGFS_SNAPSHOT: &str = "/run/centurion/debugfs.json";
 
+/// Where root's copy keeps the option list of a row whose file only root can read.
+fn options_key(t: &Tunable) -> String { format!("{}#options", t.key) }
+
 /// Root only. Atomic (temp + rename), mode 0644, in a root-owned 0755 directory.
 fn save_debugfs_snapshot() -> Result<(), String> {
     if unsafe { libc::geteuid() } != 0 { return Err("debugfs snapshot requires root".into()); }
@@ -2368,6 +2368,9 @@ fn save_debugfs_snapshot() -> Result<(), String> {
         let fs = files(t);
         // A present but unreadable field is not an absent kernel capability.
         if !fs.is_empty() { m.insert(t.key.to_owned(), current_with(t,&fs).map(Value::String).unwrap_or(Value::Null)); }
+        if let (Options::BracketedOr(_), Some(raw)) = (t.options, fs.first().and_then(|f| read(f))) {
+            m.insert(options_key(t), json!(parse_bracketed(&raw).1.join(" ")));
+        }
     }
     crate::secure_dir("/run/centurion")?;
     crate::write_root_file(DEBUGFS_SNAPSHOT, Value::Object(m).to_string().as_bytes())
@@ -4323,7 +4326,7 @@ pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), Strin
 /// An interrupt or a mounted file system that went away took its own value with it.
 pub fn restore_moot(t: &Tunable, path: &Path) -> bool {
     (matches!(t.target, Target::Irq) || t.key.starts_with("disk.bdi_")) && !path.exists() || matches!(t.target, Target::PerBlock("async_depth"))
-        && read(&path.with_file_name("scheduler")).is_some_and(|s| s.trim() == "none" || s.contains("[none]"))
+        && no_disk_scheduler(path)
 }
 
 /// Keys that share one file, each with a part of its own (the scheduler's feature bits): an original per key.
@@ -4346,18 +4349,78 @@ pub fn write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Val
         return Err("storage descriptor no longer matches the planned target".into());
     }
     check_gc_write(t, path, data)?;
-    if fd.write(data.as_bytes()).map_err(|e| e.to_string())? != data.len() { return Err("short sysfs write".into()); }
+    check_device_limit(t, path, data)?;
+    let n = retry_busy(busy_errno(t), || fd.write(data.as_bytes()).map_err(|e| WriteError { errno: e.raw_os_error(), text: e.to_string() }))?;
+    if n != data.len() { return Err("short sysfs write".into()); }
     if storage_stamp(t, path).as_ref() != Some(expected) { return Err("storage target changed during write; result unknown".into()); }
     Ok(())
 }
 
-/// F2FS answers EAGAIN while the volume is busy: up to three tries, 50 ms apart. Any other error is final.
-fn retry_busy(mut write: impl FnMut() -> Result<(), String>) -> Result<(), String> {
-    let busy = format!("(os error {})", libc::EAGAIN);
+/// A failed write: the kernel's error number, where it gave one, and the text for people.
+struct WriteError { errno: Option<i32>, text: String }
+
+impl WriteError {
+    fn refused(text: String) -> Self { WriteError { errno: None, text } }
+    fn io(path: &str, e: &std::io::Error) -> Self { WriteError { errno: e.raw_os_error(), text: format!("{path}: {e}") } }
+}
+impl From<WriteError> for String { fn from(e: WriteError) -> String { e.text } }
+
+/// The error that only means "not now": F2FS while the volume works, a disk while its scheduler or queues are being changed.
+fn busy_errno(t: &Tunable) -> Option<i32> {
+    match t.target {
+        Target::F2fs(..) | Target::F2fsAll(_) => Some(libc::EAGAIN),
+        Target::PerBlock("scheduler" | "nr_requests") | Target::NvmeQueue("scheduler" | "nr_requests", _) => Some(libc::EBUSY),
+        _ => None,
+    }
+}
+
+/// Up to three tries, 50 ms apart, while the write fails with `busy`. Any other error is final.
+fn retry_busy<T>(busy: Option<i32>, mut write: impl FnMut() -> Result<T, WriteError>) -> Result<T, WriteError> {
     for _ in 0..2 {
-        match write() { Err(e) if e.contains(&busy) => std::thread::sleep(std::time::Duration::from_millis(50)), r => return r }
+        match write() { Err(e) if busy.is_some() && e.errno == busy => std::thread::sleep(std::time::Duration::from_millis(50)), r => return r }
     }
     write()
+}
+
+/// The most one file of the row takes, where the device says so. None: no such limit, or it cannot be read.
+pub fn file_ceiling(t: &Tunable, f: &Path) -> Option<i64> {
+    match t.target {
+        Target::PerBlock("max_sectors_kb") => nvme_request_limits(f).map(|(_, max)| max),
+        Target::Glob(_) if t.key == "disk.sata_queue_depth" => {
+            let device = f.parent()?.canonicalize().ok()?;
+            let host = device.ancestors().find(|d| d.file_name().and_then(|n| n.to_str()).is_some_and(|n| num_suffix(n, "host").is_some()))?;
+            parse_int(&read(&host.join("scsi_host").join(host.file_name()?).join("can_queue"))?).filter(|n| *n > 0)
+        }
+        Target::File(_) if matches!(t.key, "nvme.poll_queues" | "nvme.write_queues") => i64::try_from(possible_cpus().len()).ok().filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
+/// The most any device of the row takes. A smaller one refuses for itself when it is written.
+pub fn row_ceiling(t: &Tunable, fs: &[PathBuf]) -> Option<i64> {
+    fs.iter().map(|f| file_ceiling(t, f)).collect::<Option<Vec<_>>>()?.into_iter().max()
+}
+
+/// The device's own limit, read right before the write: an earlier row can have changed the scheduler.
+fn check_device_limit(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
+    let Ok(want) = data.parse::<i64>() else { return Ok(()) };
+    if let Some(max) = file_ceiling(t, f).filter(|max| want > *max) { return Err(format!("{}: {want} is above this device's limit of {max}", f.display())); }
+    if matches!(t.target, Target::PerBlock("nr_requests") | Target::NvmeQueue("nr_requests", _)) && no_disk_scheduler(f) {
+        if let Some(max) = drive_queue(f).filter(|max| want > *max) {
+            return Err(format!("{}: {want} is above the drive's own queue of {max}; more needs an I/O scheduler", f.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Requests the drive's own queue holds: the limit of nr_requests while no scheduler is set. `f`: a file of the disk's queue/.
+pub fn drive_queue(f: &Path) -> Option<i64> {
+    parse_int(&read(&f.parent()?.parent()?.join("mq/0/nr_tags"))?).filter(|n| *n > 0)
+}
+
+/// Whether the disk of this queue file runs without a scheduler. False when that cannot be read.
+fn no_disk_scheduler(f: &Path) -> bool {
+    read(&f.with_file_name("scheduler")).is_some_and(|s| s.trim() == "none" || s.contains("[none]"))
 }
 
 /// Writes one tunable value to one concrete target, dispatching the targets
@@ -4376,10 +4439,12 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
             write_checked(f, data)
         }
         Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => write_checked(Path::new(ratio), &data[6..]),
-        Target::F2fsAll(_) => retry_busy(|| write_checked(f, data)),
         _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") =>
             write_checked(f, epp_mode(data)),
-        _ => write_checked(f, data),
+        _ => {
+            check_device_limit(t, f, data)?;
+            Ok(retry_busy(busy_errno(t), || try_write_checked(f, data))?)
+        }
     }
 }
 
@@ -4499,9 +4564,16 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
 }
 
 fn epp_options(targets: &[PathBuf]) -> Vec<String> {
-    let mut lists = targets.iter().map(|p| read(&p.with_file_name("energy_performance_available_preferences")));
+    let mut choices = common_list(targets, "energy_performance_available_preferences");
+    choices.retain(|o| o != "custom");
+    choices
+}
+
+/// The words every target's neighbour `file` lists; none when one of them cannot be read.
+fn common_list(targets: &[PathBuf], file: &str) -> Vec<String> {
+    let mut lists = targets.iter().map(|p| read(&p.with_file_name(file)));
     let Some(Some(first)) = lists.next() else { return vec![] };
-    let mut choices: Vec<_> = first.split_whitespace().filter(|o| *o != "custom").map(str::to_owned).collect();
+    let mut choices: Vec<_> = first.split_whitespace().map(str::to_owned).collect();
     for other in lists {
         let Some(other) = other else { return vec![] };
         choices.retain(|o| other.split_whitespace().any(|v| v == o));
@@ -4567,21 +4639,26 @@ fn epp_raw_value(targets: &[PathBuf], s: &str, intel: bool) -> Option<String> {
     (v.parse::<u8>().is_ok() || epp_options(targets).contains(&v)).then_some(v)
 }
 
+/// The words of a bracketed list, or `fallback` where there is none to read.
+fn listed_or(raw: Option<&str>, fallback: &[&str]) -> Vec<String> {
+    let live = raw.map(|s| parse_bracketed(s).1).unwrap_or_default();
+    if live.is_empty() { fallback.iter().map(|s| (*s).to_owned()).collect() } else { live }
+}
+
 /// Live option list (value, label).
 pub fn options(t: &Tunable) -> Vec<(String, String)> {
     let same = |v: Vec<String>| v.into_iter().map(|s| (s.clone(), s)).collect();
     match (t.options, t.target) {
+        // Older kernels do not know the name.
+        (Options::Fixed(o), Target::ScsiHost("link_power_management_policy")) if kernel_version() < (5, 0) =>
+            same(o.iter().filter(|s| **s != "min_power_with_partial").map(|s| (*s).to_owned()).collect()),
         (Options::Fixed(o), _) => o.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
         (Options::ListFile("energy_performance_available_preferences"), _) => {
             // Governors can differ between CCDs and even across policies in one CCD.
             // Offer only values accepted by every policy this row will change.
             epp_choices(&files(t))
         }
-        (Options::ListFile(f), _) => {
-            let p = policies().into_iter().next().map(|p| p.join(f));
-            same(p.and_then(|p| read(&p)).map(|s| s.split_whitespace().map(str::to_owned).collect())
-                .unwrap_or_default())
-        }
+        (Options::ListFile(f), _) => same(common_list(&files(t), f)),
         (Options::ListAt(f), _) => same(read(Path::new(f)).map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()),
         (Options::Special, Target::SchedExt) => {
             let mut v = vec![("none".to_string(), "none (kernel fair scheduler)".to_string())];
@@ -4616,6 +4693,11 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
                 .map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
             if !v.iter().any(|x| x == "bbr") && kmod_available("tcp_bbr", "net/ipv4") { v.push("bbr".into()); }
             same(v)
+        }
+        (Options::BracketedOr(fallback), _) => {
+            let raw = files(t).first().and_then(|f| read(f));
+            let copy = || copied(&debugfs_snapshot()?, &options_key(t));
+            same(listed_or(raw.or_else(copy).as_deref(), fallback))
         }
         (Options::Bracketed, Target::File(p)) => same(read(Path::new(p)).map(|s| parse_bracketed(&s).1).unwrap_or_default()),
         (Options::Bracketed, Target::IntelGt { .. }) =>
@@ -4938,6 +5020,19 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
 
 // ── writes ────────────────────────────────────────────────────────────────
 
+/// The shortest receive time budget the kernel takes: two timer ticks.
+pub fn netdev_budget_min_us(hz: u32) -> i64 { 2_000_000 / i64::from(hz) }
+
+/// Limits of the kernel that no fixed range can say.
+fn check_kernel_range(key: &str, n: i64, max: i64, hz: Option<u32>) -> Result<(), String> {
+    match (key, hz) {
+        ("vm.percpu_pagelist_high_fraction", _) if (1..8).contains(&n) => Err(format!("{n}: the kernel takes 0 (automatic) or 8 and above")),
+        ("net.netdev_budget_usecs", Some(hz)) if n < netdev_budget_min_us(hz) =>
+            Err(format!("{n} outside [{}, {max}]: this kernel takes nothing shorter than two timer ticks", netdev_budget_min_us(hz))),
+        _ => Ok(()),
+    }
+}
+
 /// Validated value, still in preset terms.
 pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
     let s = match v {
@@ -4957,6 +5052,7 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
         Kind::Int { min, max } => {
             let n: i64 = s.parse().map_err(|_| format!("'{s}' is not an integer"))?;
             if !(min..=max).contains(&n) { return Err(format!("{n} outside [{min}, {max}]")); }
+            check_kernel_range(t.key, n, max, kernel_hz())?;
             Ok(n.to_string())
         }
         Kind::Bool => bool_norm(&s).map(str::to_owned).ok_or_else(|| format!("'{s}' is not 0/1")),
@@ -4991,6 +5087,9 @@ pub fn plan(t: &Tunable, value: &str) -> Result<Vec<(PathBuf, String)>, String> 
 /// `plan` for a caller that already resolved `files(t)` (apply_values).
 pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(PathBuf, String)>, String> {
     if fs.is_empty() { return Err("not available on this kernel/hardware".into()); }
+    if let Some(max) = row_ceiling(t, &fs).filter(|max| value.parse::<i64>().is_ok_and(|n| n > *max)) {
+        return Err(format!("{value} is above this device's limit of {max}"));
+    }
     let role = |v: &str| resolve_ccd(&ccx_groups(), v).ok_or_else(|| format!("'{v}' does not resolve to a CCD here"));
     let out = match t.target {
         Target::PerBlock("read_ahead_kb") | Target::NvmeQueue("read_ahead_kb", _) => {
@@ -5230,11 +5329,48 @@ fn in_ticks(key: &str) -> bool {
     key == "net.txq_reselection_ms" || key == "disk.dl_prio_aging_ms" || (key.starts_with("disk.bfq_") && key.ends_with("_ms"))
 }
 
+/// What a millisecond value reads as after the kernel kept it in timer ticks: rounded up both ways.
+fn ms_in_ticks(ms: i64, hz: i64) -> i64 {
+    let up = |a: i64, b: i64| (a + b - 1) / b;
+    up(up(ms * hz, 1000) * 1000, hz)
+}
+
+/// The value the kernel keeps when it is asked for `want`, for the rows it rounds or caps without an error. None: it
+/// keeps `want`, or what it makes of it is not certain from the number alone (see `held_by_neighbour`).
+pub fn kernel_rounds_to(key: &str, want: i64, hz: Option<u32>) -> Option<i64> {
+    let bytes = || u64::try_from(want).ok().map(|n| n.max(u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)));
+    let kept = match key {
+        "fs.pipe_max_size" => i64::try_from(bytes()?.checked_next_power_of_two()?).ok()?,
+        "mm.fault_around_bytes" => 1i64.checked_shl(bytes()?.ilog2())?,
+        "blk.io_timeout_ms" | "blk.dl_read_expire_ms" | "blk.dl_write_expire_ms" | "disk.sata_ramp_up_ms" => ms_in_ticks(want, i64::from(hz?)),
+        "kernel.rcu_first_fqs" | "kernel.rcu_next_fqs" => want.min(i64::from(hz?)),
+        "cpu.uncore_max_khz" | "cpu.uncore_min_khz" => want / 100_000 * 100_000,
+        _ => return None,
+    };
+    (kept != want).then_some(kept)
+}
+
+/// Whether the row reads `live` instead of `want` because another setting holds it there: the other end of the range,
+/// or the queue it is a part of.
+fn held_by_neighbour(t: &Tunable, live: i64, want: i64) -> bool {
+    let is_live = |p: &Path| read(p).and_then(|s| parse_int(&s)) == Some(live);
+    let held_at = |name: &str| files(t).iter().any(|f| is_live(f) && is_live(&f.with_file_name(name)));
+    match t.key {
+        "cpu.max_perf_pct" => want < live && held_at("min_perf_pct"),
+        "cpu.min_perf_pct" => want > live && held_at("max_perf_pct"),
+        "blk.async_depth" => want > live && held_at("nr_requests"),
+        _ => false,
+    }
+}
+
 /// True if writing `data` over a file whose saved value is `orig` changes nothing.
 pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     if orig == data { return true; }
     // The kernel keeps these in its own ticks and rounds.
     if in_ticks(t.key) { return matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() < mglru_ttl_step_ms().clamp(1, 10) && (a == 0) == (b == 0)); }
+    if let (Kind::Int { .. }, Some(live), Some(want)) = (t.kind, parse_int(orig), parse_int(data)) {
+        if kernel_rounds_to(t.key, want, kernel_hz()) == Some(live) || held_by_neighbour(t, live, want) { return true; }
+    }
     if t.key == "fs.btrfs_read_policy" && !data.contains(':') { return policy_name(orig) == data; }
     if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
         return epp_mode(orig) == epp_mode(data);
@@ -5266,7 +5402,9 @@ fn is_hotplug_file(f: &Path) -> bool {
     }
 }
 
-pub fn write_checked(f: &Path, data: &str) -> Result<(), String> {
+pub fn write_checked(f: &Path, data: &str) -> Result<(), String> { Ok(try_write_checked(f, data)?) }
+
+fn try_write_checked(f: &Path, data: &str) -> Result<(), WriteError> {
     // CPU hot-plug changes the L3 grouping: never serve a stale topology after it.
     // Only cpuN/online and smt/control are hot-plug writes: every power/control (PCI, USB, AHCI
     // runtime PM -- dozens of files per apply) used to pay the settle sleep and drop the cache too.
@@ -5281,7 +5419,7 @@ pub fn write_checked(f: &Path, data: &str) -> Result<(), String> {
     r
 }
 
-fn write_checked_inner(f: &Path, data: &str) -> Result<(), String> {
+fn write_checked_inner(f: &Path, data: &str) -> Result<(), WriteError> {
     let s = f.to_string_lossy();
     if s.starts_with("/proc/") {
         let ok = is_irq_file(f)
@@ -5291,29 +5429,29 @@ fn write_checked_inner(f: &Path, data: &str) -> Result<(), String> {
                 Target::DirtyBytes { bytes, ratio } => bytes == s || ratio == s,
                 _ => false,
             }));
-        if !ok { return Err(format!("{s}: refused (outside the allowlist)")); }
-        return sysfs_write(f, data.as_bytes()).map_err(|e| format!("{s}: {e}"));
+        if !ok { return Err(WriteError::refused(format!("{s}: refused (outside the allowlist)"))); }
+        return sysfs_write(f, data.as_bytes()).map_err(|e| WriteError::io(&s, &e));
     }
-    let Some(real) = canonical_in_sysfs(f) else { return Err(format!("{s}: refused (outside the allowlist)")) };
+    let Some(real) = canonical_in_sysfs(f) else { return Err(WriteError::refused(format!("{s}: refused (outside the allowlist)"))) };
     if real.file_name().is_some_and(|n| n == "config") {
-        if !is_pci_config(&real) { return Err(format!("{s}: refused (not a PCI config file)")); }
+        if !is_pci_config(&real) { return Err(WriteError::refused(format!("{s}: refused (not a PCI config file)"))); }
         // Never write config space of a GPU, its slot siblings or the bridges above it,
         // nor of a sleeping device: the write would wake it through ACPI (D state on a
         // firmware-disabled dGPU).
         let tree = gpu_tree();
-        if pci_unsafe_to_touch(&real, &tree, true) { return Err(format!("{s}: skipped (GPU tree or suspended device)")); }
-        return pci_latency_write_timeout(&real, data).map_err(|e| format!("{s}: {e}"));
+        if pci_unsafe_to_touch(&real, &tree, true) { return Err(WriteError::refused(format!("{s}: skipped (GPU tree or suspended device)"))); }
+        return pci_latency_write_timeout(&real, data).map_err(|e| WriteError::io(&s, &e));
     }
     if is_pci_link_or_power(&real) {
         // power/control 'on' is meant to wake a device: only the GPU tree is off limits there.
         let is_link = real.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "link");
-        if pci_unsafe_to_touch(&real, &gpu_tree(), is_link) { return Err(format!("{s}: skipped (GPU tree or suspended device)")); }
-        return write_with_timeout(real, data.to_owned()).map_err(|e| format!("{s}: {e}"));
+        if pci_unsafe_to_touch(&real, &gpu_tree(), is_link) { return Err(WriteError::refused(format!("{s}: skipped (GPU tree or suspended device)"))); }
+        return write_with_timeout(real, data.to_owned()).map_err(|e| WriteError::io(&s, &e));
     }
     if real.file_name().is_some_and(|n| n == "amd_x3d_mode") {
-        return write_with_timeout(real, data.to_owned()).map_err(|e| format!("{s}: {e}"));
+        return write_with_timeout(real, data.to_owned()).map_err(|e| WriteError::io(&s, &e));
     }
-    sysfs_write(&real, data.as_bytes()).map_err(|e| format!("{s}: {e}"))
+    sysfs_write(&real, data.as_bytes()).map_err(|e| WriteError::io(&s, &e))
 }
 
 /// `.../link/l1*_aspm`, `.../link/clkpm` and PCI `power/control` files: writes that can resume a device.
@@ -5366,9 +5504,9 @@ fn pci_latency_write_timeout(cfg: &Path, hex: &str) -> std::io::Result<()> {
 
 /// amd_x3d_mode can stall in a synchronous ACPI _DSM. The helper can return
 /// after the deadline while the child retains the firmware lock until it exits.
-fn write_with_timeout(p: PathBuf, data: String) -> Result<(), String> {
-    let guard = firmware_write_lock().map_err(|e| format!("firmware write lock: {e}"))?;
-    forked_firmware_write(&p, data.as_bytes(), None, &guard).map_err(|e| e.to_string())
+fn write_with_timeout(p: PathBuf, data: String) -> std::io::Result<()> {
+    let guard = firmware_write_lock().map_err(|e| std::io::Error::new(e.kind(), format!("firmware write lock: {e}")))?;
+    forked_firmware_write(&p, data.as_bytes(), None, &guard)
 }
 
 #[cfg(test)]
@@ -5625,6 +5763,12 @@ fn f2fs_gc_context(path: &Path) -> Value {
     Value::Object(counters)
 }
 
+/// Leaves out the estimates for values the running kernel does not offer.
+fn keep_offered_moves(row: &mut Value) {
+    let offered: Vec<Value> = row["options"].as_array().into_iter().flatten().map(|o| o["value"].clone()).collect();
+    if let Some(moves) = row["effects"]["moves"].as_array_mut() { moves.retain(|m| offered.contains(&m["to"])); }
+}
+
 /// Tunable list for the GUI.
 pub fn describe() -> Value { describe_with(false) }
 
@@ -5704,6 +5848,8 @@ pub fn describe_with(light: bool) -> Value {
                 row["available"] = json!(false);
             }
         }
+        if let Some(max) = row_ceiling(t, &fs) { row["max"] = json!(max); }
+        if let ("net.netdev_budget_usecs", Some(hz)) = (t.key, kernel_hz()) { row["min"] = json!(netdev_budget_min_us(hz)); }
         if is_clock_cap(t) {
             if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max() { row["max"] = json!(top); }
         }
@@ -5713,7 +5859,10 @@ pub fn describe_with(light: bool) -> Value {
             }
         }
         if !light {
-            if let Some(e) = crate::effects::of(t.key) { row["effects"] = e.to_json(); }
+            if let Some(e) = crate::effects::of(t.key) {
+                row["effects"] = e.to_json();
+                if matches!(t.options, Options::BracketedOr(_)) { keep_offered_moves(&mut row); }
+            }
             row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs));
         }
         if is_irq(t) && irqbalance {
@@ -6725,14 +6874,193 @@ mod tests {
     }
     #[test]
     fn a_busy_volume_is_tried_three_times() {
-        let tries = |errno: i32, ok_at: usize| {
+        let tries = |key: &str, errno: i32, ok_at: usize| {
             let mut n = 0;
-            let r = retry_busy(|| { n += 1; if n == ok_at { Ok(()) } else { Err(format!("/sys/x: {}", std::io::Error::from_raw_os_error(errno))) } });
+            let r = retry_busy(busy_errno(find(key).unwrap()), || {
+                n += 1;
+                if n == ok_at { Ok(()) } else { Err(WriteError::io("/sys/x", &std::io::Error::from_raw_os_error(errno))) }
+            });
             (n, r.is_ok())
         };
-        assert_eq!(tries(libc::EAGAIN, 3), (3, true));
-        assert_eq!(tries(libc::EAGAIN, 9), (3, false));
-        assert_eq!(tries(libc::EINVAL, 2), (1, false));
+        for key in ["fs.f2fs_cp_interval_s", "f2fs.fs1.live.gc_idle"] {
+            assert_eq!(tries(key, libc::EAGAIN, 3), (3, true), "{key}");
+            assert_eq!(tries(key, libc::EAGAIN, 9), (3, false), "{key}");
+            assert_eq!(tries(key, libc::EINVAL, 2), (1, false), "{key}");
+        }
+        for key in ["blk.scheduler", "blk.nr_requests", "blk.nvme1.scheduler", "blk.nvme2.nr_requests"] {
+            assert_eq!(tries(key, libc::EBUSY, 3), (3, true), "{key}");
+            assert_eq!(tries(key, libc::EINVAL, 2), (1, false), "{key}");
+        }
+        // Elsewhere "busy" is an answer (another owner), not a moment to wait for.
+        assert_eq!(tries("cpu.dynamic_epp", libc::EBUSY, 2), (1, false));
+        assert_eq!(String::from(WriteError::io("/sys/x", &std::io::Error::from_raw_os_error(libc::EBUSY))), "/sys/x: Device or resource busy (os error 16)");
+    }
+
+    /// A directory of its own for one test; removed when the test is over.
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("centurion-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Fixture(dir)
+        }
+        fn put(&self, name: &str, text: &str) -> PathBuf {
+            let file = self.0.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, text).unwrap();
+            file
+        }
+    }
+    impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn the_tick_rate_comes_from_the_coarse_clock() {
+        for (ns, hz) in [(10_000_000, Some(100)), (4_000_000, Some(250)), (3_333_333, Some(300)), (1_000_000, Some(1000)), (1, None), (0, None)] {
+            assert_eq!(hz_from_tick_ns(ns), hz);
+        }
+    }
+    #[test]
+    fn values_below_the_kernels_own_limits_are_refused_before_writing() {
+        for (key, low, first) in [("net.mem_pcpu_rsv", 255, 256), ("net.wmem_max", 4607, 4608)] {
+            let t = find(key).unwrap();
+            assert!(validate(t, &json!(low)).is_err() && validate(t, &json!(first)).is_ok(), "{key}");
+        }
+        let lists = find("vm.percpu_pagelist_high_fraction").unwrap();
+        for n in 1..8 { assert!(validate(lists, &json!(n)).is_err(), "{n}"); }
+        for n in [0, 8, 1000] { assert!(validate(lists, &json!(n)).is_ok(), "{n}"); }
+        let budget = |n: i64, hz: Option<u32>| check_kernel_range("net.netdev_budget_usecs", n, 100_000, hz).is_ok();
+        for (hz, min) in [(250, 8000), (300, 6666), (1000, 2000)] {
+            assert!(budget(min, Some(hz)) && !budget(min - 1, Some(hz)), "{hz}");
+        }
+        assert!(budget(100, None));  // unknown tick rate: the kernel decides
+    }
+    #[test]
+    fn the_kernels_own_rounding_is_no_failure_and_a_step_further_is() {
+        let kept = |key: &str, want: i64, hz: u32| kernel_rounds_to(key, want, Some(hz)).unwrap_or(want);
+        assert_eq!((kept("fs.pipe_max_size", 100_000, 250), kept("fs.pipe_max_size", 131_072, 250), kept("fs.pipe_max_size", 131_073, 250)), (131_072, 131_072, 262_144));
+        assert_eq!((kept("mm.fault_around_bytes", 100_000, 250), kept("mm.fault_around_bytes", 65_536, 250)), (65_536, 65_536));
+        for key in ["blk.io_timeout_ms", "blk.dl_read_expire_ms", "blk.dl_write_expire_ms", "disk.sata_ramp_up_ms"] {
+            assert_eq!([(501, 100), (501, 250), (500, 300), (501, 300), (501, 1000)].map(|(ms, hz)| kept(key, ms, hz)), [510, 504, 500, 504, 501], "{key}");
+        }
+        for key in ["kernel.rcu_first_fqs", "kernel.rcu_next_fqs"] { assert_eq!((kept(key, 900, 300), kept(key, 299, 300)), (300, 299)); }
+        assert_eq!((kept("cpu.uncore_max_khz", 4_250_000, 250), kept("cpu.uncore_min_khz", 800_000, 250)), (4_200_000, 800_000));
+        // No rule for a row, no difference allowed; a shortage of memory is no rounding.
+        for key in ["vm.swappiness", "vm.nr_hugepages", "vm.nr_hugepages_1g"] { assert_eq!(kernel_rounds_to(key, 101, Some(250)), None); }
+        let same = |key: &str, live: i64, want: i64| same_value(find(key).unwrap(), &live.to_string(), &want.to_string());
+        assert!(same("fs.pipe_max_size", 131_072, 100_000));
+        assert!(!same("fs.pipe_max_size", 262_144, 100_000) && !same("fs.pipe_max_size", 65_536, 100_000));
+        assert!(same("mm.fault_around_bytes", 65_536, 100_000));
+        assert!(!same("mm.fault_around_bytes", 131_072, 100_000) && !same("mm.fault_around_bytes", 32_768, 100_000));
+        assert!(same("cpu.uncore_max_khz", 4_200_000, 4_250_000));
+        assert!(!same("cpu.uncore_max_khz", 4_300_000, 4_250_000) && !same("cpu.uncore_max_khz", 4_100_000, 4_250_000));
+        assert!(!same("vm.nr_hugepages", 100, 101));
+        if let Some(hz) = kernel_hz() {
+            let shown = ms_in_ticks(501, i64::from(hz));
+            let step = 1000 / i64::from(hz) + 1;
+            assert!(same("blk.io_timeout_ms", shown, 501) && !same("blk.io_timeout_ms", shown + step, 501) && !same("blk.io_timeout_ms", shown - step, 501));
+            assert!(same("kernel.rcu_first_fqs", i64::from(hz), i64::from(hz) + 1) && !same("kernel.rcu_first_fqs", i64::from(hz) - 1, i64::from(hz) + 1));
+        }
+    }
+    #[test]
+    fn a_disk_says_what_it_can_take_before_it_is_written() {
+        let dir = Fixture::new("limits");
+        let queue = |disk: &str, hw: &str| {
+            dir.put(&format!("{disk}/queue/max_hw_sectors_kb"), hw);
+            dir.put(&format!("{disk}/queue/logical_block_size"), "512");
+            dir.put(&format!("{disk}/queue/max_sectors_kb"), "128")
+        };
+        let (stick, drive) = (queue("sda", "120"), queue("sdb", "4096"));
+        let size = find("blk.max_sectors_kb").unwrap();
+        let both = vec![stick.clone(), drive.clone()];
+        assert_eq!(row_ceiling(size, &both), Some(4096));
+        // Too much for every disk: nothing is planned. For one disk: only that one refuses.
+        assert!(plan_with(size, "4097", both.clone()).is_err());
+        assert_eq!(plan_with(size, "512", both).unwrap().len(), 2);
+        assert!(check_device_limit(size, &stick, "512").is_err() && check_device_limit(size, &drive, "512").is_ok());
+
+        dir.put("sda/mq/0/nr_tags", "32");
+        dir.put("sda/queue/scheduler", "[none] mq-deadline bfq");
+        let depth_file = dir.put("sda/queue/nr_requests", "32");
+        for key in ["blk.nr_requests", "blk.nvme1.nr_requests"] {
+            let depth = find(key).unwrap();
+            dir.put("sda/queue/scheduler", "[none] mq-deadline bfq");
+            assert!(check_device_limit(depth, &depth_file, "32").is_ok() && check_device_limit(depth, &depth_file, "33").is_err());
+            // A scheduler has a queue of its own; another row can set it in the same preset, so the plan never refuses.
+            dir.put("sda/queue/scheduler", "none [mq-deadline] bfq");
+            assert!(check_device_limit(depth, &depth_file, "256").is_ok());
+        }
+        assert!(plan_with(find("blk.nr_requests").unwrap(), "256", vec![depth_file]).is_ok());
+
+        dir.put("host3/scsi_host/host3/can_queue", "31");
+        let sata = dir.put("host3/target3:0:0/3:0:0:0/queue_depth", "31");
+        let depth = find("disk.sata_queue_depth").unwrap();
+        assert_eq!(row_ceiling(depth, std::slice::from_ref(&sata)), Some(31));
+        assert!(plan_with(depth, "32", vec![sata.clone()]).is_err() && plan_with(depth, "31", vec![sata]).is_ok());
+
+        let cpus = i64::try_from(possible_cpus().len()).unwrap();
+        for key in ["nvme.poll_queues", "nvme.write_queues"] {
+            let t = find(key).unwrap();
+            let file = vec![PathBuf::from("/fixture")];
+            assert!(plan_with(t, &cpus.to_string(), file.clone()).is_ok());
+            if cpus > 0 { assert!(plan_with(t, &(cpus + 1).to_string(), file).is_err(), "{key}"); }
+        }
+    }
+    #[test]
+    fn a_choice_is_offered_only_where_every_policy_takes_it() {
+        let dir = Fixture::new("governors");
+        let policy = |n: usize, list: &str| {
+            dir.put(&format!("policy{n}/scaling_available_governors"), list);
+            dir.put(&format!("policy{n}/scaling_governor"), "powersave")
+        };
+        let (a, b) = (policy(0, "performance powersave"), policy(1, "ondemand powersave"));
+        assert_eq!(common_list(&[a.clone(), b.clone()], "scaling_available_governors"), ["powersave"]);
+        assert_eq!(common_list(std::slice::from_ref(&a), "scaling_available_governors"), ["performance", "powersave"]);
+        std::fs::remove_file(b.with_file_name("scaling_available_governors")).unwrap();
+        assert!(common_list(&[a, b], "scaling_available_governors").is_empty());
+    }
+    #[test]
+    fn preemption_offers_what_the_kernel_lists() {
+        let Options::BracketedOr(known) = find("sched.preempt").unwrap().options else { panic!() };
+        assert_eq!(listed_or(Some("(full) lazy"), known), ["full", "lazy"]);
+        assert_eq!(listed_or(Some("none voluntary (full)"), known), ["none", "voluntary", "full"]);
+        assert_eq!(listed_or(None, known), known);
+        assert_eq!(listed_or(Some(""), known), known);
+        let mut row = json!({"options": [{"value": "full"}, {"value": "lazy"}], "effects": crate::effects::of("sched.preempt").unwrap().to_json()});
+        assert!(row["effects"]["moves"].as_array().unwrap().iter().any(|m| m["to"] == "voluntary"));
+        keep_offered_moves(&mut row);
+        assert_eq!(row["effects"]["moves"].as_array().unwrap().iter().map(|m| m["to"].as_str().unwrap()).collect::<Vec<_>>(), ["full"]);
+    }
+    #[test]
+    fn switches_keep_their_saved_zero_and_one() {
+        for key in ["thp.khugepaged_defrag", "kernel.split_lock_mitigate", "kernel.watchdog", "kernel.nmi_watchdog", "kernel.timer_migration",
+                    "kernel.sched_autogroup", "kernel.sched_bore", "net.tcp_slow_start_after_idle", "net.napi_threaded"] {
+            let t = find(key).unwrap();
+            assert_eq!(t.kind, Kind::Bool, "{key}");
+            for v in ["0", "1"] {
+                assert_eq!(validate(t, &json!(v)).as_deref(), Ok(v));
+                assert_eq!(validate(t, &json!(v.parse::<i64>().unwrap())).as_deref(), Ok(v));
+            }
+            assert!(validate(t, &json!(2)).is_err());
+        }
+    }
+    /// The built-in presets are written by hand in the GUI: every value has to be one the row takes.
+    #[test]
+    fn built_in_presets_hold_only_values_their_rows_take() {
+        const GUI: &str = include_str!("../../../gui/src/optimizetab.cpp");
+        let table = GUI.split_once("static const Builtin BUILTINS[] = {").unwrap().1.split_once("\n};").unwrap().0;
+        let presets: Vec<Value> = table.split("R\"(").skip(1).map(|p| serde_json::from_str(p.split_once(")\"").unwrap().0).unwrap()).collect();
+        assert!(presets.len() >= 11, "{}", presets.len());
+        for (key, v) in presets.iter().flat_map(|p| p["values"].as_object().unwrap()) {
+            let t = find(key).unwrap_or_else(|| panic!("{key}: no such row"));
+            match (t.kind, t.options) {
+                // Linux 7 on x86.
+                (_, Options::BracketedOr(known)) => assert!(listed_or(Some("(full) lazy"), known).iter().any(|o| v == o), "{key} {v}"),
+                // The other lists are read from the running kernel or need the hardware.
+                (Kind::Choice, o) if !matches!(o, Options::Fixed(_)) => {}
+                _ => assert!(validate(t, v).is_ok(), "{key} {v}: {:?}", validate(t, v)),
+            }
+        }
     }
     #[test]
     fn normal_rcu_waits_shadow_expedited_ones() {

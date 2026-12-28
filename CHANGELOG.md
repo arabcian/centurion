@@ -19,6 +19,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
+- **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
+  `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
+  memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
+  stop at what the device takes.
+- **Rounding by the kernel is no failure any more.** A largest pipe of 100000 becomes 131072 and counts as applied; before, a preset could go back
+  over it. The same holds for disk timeouts, deadlines, fault-around, RCU checks, the Intel uncore clock and three limits held by another setting.
+- **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
+- Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
+  SATA link power also offers `min_power_with_partial`.
 - **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
   kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
   keep the label that names their device.
