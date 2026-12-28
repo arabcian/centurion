@@ -14773,6 +14773,10 @@ ve son okumadaki değer yan yana.</translation>
             <translation>Seçili: 1 nokta</translation>
         </message>
         <message>
+            <source>Flatten: there is no point %1. This curve has %2 points.</source>
+            <translation>Düzleştirme: %1 numaralı nokta yok. Bu eğride %2 nokta var.</translation>
+        </message>
+        <message>
             <source>Selected: %1 pts</source>
             <translation>Seçili: %1 nokta</translation>
         </message>
@@ -23746,8 +23750,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Frekans (MHz)</translation>
         </message>
         <message>
-            <source>No curve loaded — press “Read Current Curve”.</source>
-            <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
+            <source>No curve loaded — press “Read Curve”.</source>
+            <translation>Eğri yüklenmedi — “Eğriyi oku” düğmesine basın.</translation>
         </message>
         <message><source>%1 mV · %2 MHz</source><translation>%1 mV · %2 MHz</translation></message>
     </context>

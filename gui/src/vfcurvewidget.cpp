@@ -32,6 +32,8 @@ VfCurveWidget::VfCurveWidget(QWidget *parent) : QWidget(parent) {
     setMouseTracking(true);  // hover highlight
 }
 
+static constexpr double DRAG_START = 4;  // px
+
 static double niceStep(double range, int targetTicks) {
     const double raw = range / std::max(1, targetTicks);
     const double mag = std::pow(10.0, std::floor(std::log10(raw)));
@@ -129,7 +131,25 @@ void VfCurveWidget::zoomAt(double factor, double anchorMv) {
     applyView();
 }
 
+void VfCurveWidget::cancelDrag() {
+    if (!dragging()) return;
+    if (dragIndex_ >= 0 && dragIndex_ < pts_.size()) pts_[dragIndex_].setY(dragStart_);
+    dragIndex_ = -1;
+    groupDrag_ = band_ = false;
+    unsetCursor();
+    if (!pts_.isEmpty()) applyView();
+}
+
+void VfCurveWidget::select(const QSet<int> &points, int current) {
+    sel_.clear();
+    for (int i : points) if (i >= 0 && i < pts_.size()) sel_.insert(i);
+    cur_ = anchor_ = std::clamp(current, 0, std::max(0, int(pts_.size()) - 1));
+    update();
+    Q_EMIT selectionChanged();
+}
+
 void VfCurveWidget::wheelEvent(QWheelEvent *e) {
+    if (dragging()) { e->accept(); return; }  // a drag is measured on the axes it began on
     if (pts_.isEmpty()) return QWidget::wheelEvent(e);
     const double steps = e->angleDelta().y() / 120.0;
     if (steps == 0) return QWidget::wheelEvent(e);
@@ -146,37 +166,50 @@ void VfCurveWidget::setPoints(const QVector<QPointF> &pts) {
     if (reshaped) { background_ = QPixmap(); hover_ = -1; }
     invalidPoints_.clear();
     if (reshaped) live_.clear();
-    if (reshaped && (dragIndex_ >= 0 || groupDrag_)) {  // the point under the mouse may not exist any more
+    // The point under the mouse may not exist any more, and a single point's preview is overwritten here.
+    if (dragIndex_ >= 0 || (reshaped && groupDrag_)) {
         dragIndex_ = -1;
         groupDrag_ = false;
         unsetCursor();
     }
     pts_ = pts;
     if (reshaped) { sel_.clear(); cur_ = 0; anchor_ = 0; band_ = false; fitAxes(); }
-    else if (dragIndex_ < 0 && !groupDrag_) applyView();  // keep edited points in frame
+    else if (!groupDrag_) applyView();  // keep edited points in frame
     update();
     Q_EMIT selectionChanged();
 }
 
+bool VfCurveWidget::liveInView(const QVector<QPointF> &points) const {
+    return std::any_of(points.cbegin(), points.cend(), [this](const QPointF &v) {
+        return v.x() >= xMin_ && v.x() <= xMax_ && v.y() >= yMin_ && v.y() <= yMax_;
+    });
+}
+
+void VfCurveWidget::revealLive() {
+    revealLive_ = live_.isEmpty();
+    if (!revealLive_ && zoom_ > 1.0001 && !dragging() && !liveInView(live_)) fitAxes();
+}
+
 void VfCurveWidget::setLivePoints(const QVector<QPointF> &points) {
     if (live_ == points) return;
-    if (zoom_ <= 1.0001 && points.size() == 1 && points.first().y() > yMax_) {
+    if (!dragging() && zoom_ <= 1.0001 && points.size() == 1 && points.first().y() > yMax_) {
         // A measured clock can exceed the draft and the visible references.
         yMax_ = points.first().y() + 100;
         background_ = QPixmap();
         update();
     }
-    // Reveal an off-screen match on activation, then respect manual zoom/pan.
-    if (live_.isEmpty() && !points.isEmpty() && zoom_ > 1.0001
-        && std::none_of(points.cbegin(), points.cend(), [this](const QPointF &v) {
-            return v.x() >= xMin_ && v.x() <= xMax_ && v.y() >= yMin_ && v.y() <= yMax_;
-        })) fitAxes();
+    if (revealLive_ && !points.isEmpty() && !dragging()) {
+        revealLive_ = false;
+        if (zoom_ > 1.0001 && !liveInView(points)) fitAxes();
+    }
+    // The bubble of a selected point comes and goes with the single live mark, and it can be anywhere.
+    if (theme::experimentalEnabled() && sel_.size() == 1 && (live_.size() == 1) != (points.size() == 1)) update();
     const QRectF area = plotRect();
     const auto invalidate = [&](const QVector<QPointF> &values) {
         for (const auto &v : values) {
             const auto px = toPixel(v, area);
             if (values.size() == 1) {
-                update(0, int(px.y()) - 16, width(), 34);
+                update(0, int(px.y()) - 24, width(), 50);  // with the axis numbers the tag covers
                 update(int(px.x()) - 90, 0, 182, height());
             }
             update(QRectF(px.x() - 20, px.y() - 20, 40, 40).toAlignedRect());
@@ -365,7 +398,7 @@ void VfCurveWidget::paintBackground(QPainter &p) {
 
     if (pts_.isEmpty()) {
         p.setPen(C(theme::MUTED));
-        p.drawText(r, Qt::AlignCenter, tr("No curve loaded — press “Read Current Curve”."));
+        p.drawText(r, Qt::AlignCenter, tr("No curve loaded — press “Read Curve”."));
         return;
     }
     p.setClipRect(r.adjusted(-6, -6, 6, 6));
@@ -629,6 +662,8 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
     dragIndex_ = -1;
     groupDrag_ = false;
     band_ = false;
+    pressAt_ = e->position();
+    moved_ = false;
     if (hit >= 0 && shift && e->button() == Qt::LeftButton) {
         // Shift+click: every point from the anchor to this one (Ctrl+Shift adds to the selection).
         if (!ctrl) sel_.clear();
@@ -662,8 +697,8 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
         sel_.clear();
         Q_EMIT selectionChanged();
     }
-    if (groupDrag_) { groupStartY_ = toValue(e->position()).y(); groupApplied_ = 0; setCursor(Qt::ClosedHandCursor); }
-    if (dragIndex_ >= 0) setCursor(Qt::ClosedHandCursor);
+    groupApplied_ = 0;
+    if (dragIndex_ >= 0 || groupDrag_) setCursor(Qt::ClosedHandCursor);
     if (band_) setCursor(Qt::CrossCursor);
     update();
 }
@@ -688,15 +723,22 @@ void VfCurveWidget::mouseMoveEvent(QMouseEvent *e) {
         update();
         return;
     }
-    const double y = toValue(e->position()).y();
+    // A hand that trembles during a click does not drag. A drag counts from where it was pressed, not from the point's
+    // centre: a point can be held up to 16 px beside it.
+    if (!moved_ && (e->position() - pressAt_).manhattanLength() < DRAG_START) return;
+    const bool first = !std::exchange(moved_, true);
+    const double shift = toValue(e->position()).y() - toValue(pressAt_).y();
     if (dragIndex_ >= 0) {
-        dragFreq_ = std::clamp(y, 0.0, fullY1_);
+        const bool known = dragIndex_ < baseRef_.size();
+        const double base = known ? baseRef_[dragIndex_].y() : 0;
+        const double lo = known ? std::max(0., base + lowest_) : 0, hi = known ? base + highest_ : std::max(fullY1_, yMax_);
+        dragFreq_ = std::clamp(dragStart_ + shift, lo, std::max(lo, hi));
         if (pts_[dragIndex_].y() == std::round(dragFreq_)) return;
         pts_[dragIndex_].setY(std::round(dragFreq_));  // local preview; model updates on release
         update();
     } else if (groupDrag_) {
-        const int total = int(std::lround(y - groupStartY_));
-        if (total != groupApplied_) { Q_EMIT selectionShifted(total - groupApplied_); groupApplied_ = total; }
+        const int total = int(std::lround(shift));
+        if (first || total != groupApplied_) { groupApplied_ = total; Q_EMIT curveDragged(total, first); }
     }
 }
 
@@ -717,15 +759,21 @@ void VfCurveWidget::mouseReleaseEvent(QMouseEvent *e) {
         update();
     }
     unsetCursor();
-    if (zoom_ > 1.0001) applyView();
+    if (!pts_.isEmpty()) applyView();  // the edited points may stand above the frame
 }
 
 void VfCurveWidget::keyPressEvent(QKeyEvent *e) {
     if (pts_.isEmpty()) return QWidget::keyPressEvent(e);
+    if (dragging()) {  // no other edit or zoom under a held mouse button; Esc takes the drag back
+        if (e->key() != Qt::Key_Escape) return;
+        if (groupDrag_ && groupApplied_) Q_EMIT curveDragged(0, false);
+        return cancelDrag();
+    }
     const int step = (e->modifiers() & Qt::ShiftModifier) ? 15 : (e->modifiers() & Qt::ControlModifier) ? 5 : 1;
     switch (e->key()) {
-    case Qt::Key_Right: cur_ = (cur_ + 1) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
-    case Qt::Key_Left: cur_ = (cur_ - 1 + pts_.size()) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
+    // With nothing selected the first arrow takes the point the ring stands on.
+    case Qt::Key_Right: if (!sel_.isEmpty()) cur_ = (cur_ + 1) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
+    case Qt::Key_Left: if (!sel_.isEmpty()) cur_ = (cur_ - 1 + pts_.size()) % pts_.size(); sel_.insert(cur_); Q_EMIT selectionChanged(); break;
     case Qt::Key_Up: if (!sel_.isEmpty()) Q_EMIT selectionShifted(step); break;
     case Qt::Key_Down: if (!sel_.isEmpty()) Q_EMIT selectionShifted(-step); break;
     case Qt::Key_Space:
