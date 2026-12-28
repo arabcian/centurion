@@ -23,6 +23,10 @@ ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/centurion
 StateDirectory=centurion
+# /run/centurion/debugfs.json, the settings only root can read. The directory also holds the originals of every changed
+# setting and the game state: it must outlive this service.
+RuntimeDirectory=centurion
+RuntimeDirectoryPreserve=yes
 # The boot-state / shutdown-state lines of /var/log/centurion/writes.log (the point of
 # that log): with ProtectSystem=strict and no writable log directory they were dropped.
 LogsDirectory=centurion

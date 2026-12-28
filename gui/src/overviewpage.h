@@ -7,6 +7,7 @@ namespace onscreen { class PollPause; }
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
+#include <QPointer>
 #include <QSet>
 #include <memory>
 #include "sysinfo.h"
@@ -33,7 +34,7 @@ class QHideEvent;
 class OverviewPage : public QWidget {
     Q_OBJECT
 public:
-    explicit OverviewPage(QWidget *parent = nullptr);
+    explicit OverviewPage(QWidget *parent = nullptr, QWidget *navigation = nullptr);
     ~OverviewPage() override;
     void setKernelAvailable(bool available);
     /// The event list of Events & Alerts (newest first): shown live under the cards, nothing is read twice.
@@ -58,6 +59,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    QPointer<QWidget> navigation_;
     onscreen::PollPause *pause_ = nullptr;
     void startRefresh();
     void finishRefresh();

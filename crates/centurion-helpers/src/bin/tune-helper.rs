@@ -698,7 +698,8 @@ fn snapshot_replace(st: &State, plan: &[(String, PathBuf, String)], whole: bool)
     let mut old = Vec::new();
     let mut stamps = StorageStamps::new();
     let mut seen = std::collections::HashSet::new();
-    for (key, path, _) in st.baseline.iter().filter(|_| whole).chain(plan.iter()) {
+    // What is gone for good has no value to come back to. A file of the plan was found just now.
+    for (key, path, _) in st.baseline.iter().filter(|(_, path, _)| whole && !tune::target_gone(path)).chain(plan.iter()) {
         if !seen.insert(path.clone()) { continue; }
         let t = tune::find(key).ok_or_else(|| ReplaceSnapshotError::Rejected(format!("{key}: tunable disappeared")))?;
         if tune::scoped_storage(t) {
@@ -735,7 +736,7 @@ fn rollback_replace(st: &mut State, before: State, saved: &ReplaceSnapshot, mut 
         tune::baseline_value(t, p).map_or(true, |live| !tune::same_value(t, &live, v))
     }).cloned().collect();
     let report = write_back(&changed, &saved.stamps);
-    let complete = report.errors.is_empty() && report.all_matched();
+    let complete = report.errors.is_empty() && report.settled();
     out["rollback_per_key"] = Value::Array(report.per_key);
     out["ok"] = json!(false);
     out["applied"] = json!(false);
@@ -1257,7 +1258,7 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
     // A file the kernel refused still has its value: writing it again would fail again.
     let moved: Vec<(String, PathBuf, String)> = files.iter().filter(|(k, p, v)| tune::find(k).map_or(true, |t| moves(t, p, v))).cloned().collect();
     let report = write_back(&moved, stamps);
-    let stuck: Vec<&(String, PathBuf, String)> = moved.iter().zip(&report.evidence).filter(|(_, e)| **e != RestoreEvidence::Matched).map(|(m, _)| m).collect();
+    let stuck: Vec<&(String, PathBuf, String)> = moved.iter().zip(&report.evidence).filter(|(_, e)| !e.settled()).map(|(m, _)| m).collect();
     for (_, p, _) in &files {
         if stuck.iter().any(|(_, q, _)| q == p) { continue; }  // its original stays on record
         if !start.has(p) { st.baseline.retain(|(_, q, _)| q != p); }
@@ -1283,14 +1284,22 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RestoreEvidence { Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched }
+enum RestoreEvidence {
+    Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched,
+    /// The target went away for good (tune::target_gone): nothing is left to restore.
+    Gone,
+}
+impl RestoreEvidence {
+    /// The original need not be kept any longer.
+    fn settled(self) -> bool { matches!(self, Self::Matched | Self::Gone) }
+}
 fn restore_receipts(items: &[(String, PathBuf, String)], evidence: &[RestoreEvidence]) -> Vec<Value> {
     let mut rows: std::collections::BTreeMap<&str, [usize; 6]> = std::collections::BTreeMap::new();
-    for ((key, _, _), result) in items.iter().zip(evidence.iter()) {
+    for ((key, _, _), result) in items.iter().zip(evidence.iter()).filter(|(_, e)| **e != RestoreEvidence::Gone) {
         let c = rows.entry(key).or_default();
         c[match result {
             RestoreEvidence::Failed => 0, RestoreEvidence::Deferred => 1, RestoreEvidence::PolicySkipped => 2,
-            RestoreEvidence::WrittenUnknown => 3, RestoreEvidence::Mismatch => 4, RestoreEvidence::Matched => 5,
+            RestoreEvidence::WrittenUnknown => 3, RestoreEvidence::Mismatch => 4, RestoreEvidence::Matched | RestoreEvidence::Gone => 5,
         }] += 1;
     }
     rows.into_iter().map(|(key, c)| {
@@ -1318,8 +1327,16 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
     let mut evidence = vec![RestoreEvidence::Failed; items.len()];
     let mut hotplug_done = false;
     let wireless = tune::wireless_lock();
-    for &i in &order {
+    let mut again = vec![false; items.len()];
+    let mut next = 0;
+    while let Some(&i) = order.get(next) {
+        next += 1;
         let (key, f, orig) = &items[i];
+        // A scheduler or governor that this very batch brings back brings its files along: look a second time at the end.
+        if tune::target_gone(f) {
+            if again[i] { evidence[i] = RestoreEvidence::Gone; } else { again[i] = true; order.push(i); }
+            continue;
+        }
         // Master switch outranks restore, but do not discard an original that
         // has not been restored. It can be retried after the switch is off.
         if let Some(w) = &wireless {
@@ -1383,6 +1400,9 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
                             }
                             RestoreEvidence::Mismatch
                         };
+                } else if tune::target_gone(f) || tune::left_with_choice(f) {
+                    // Written back, then gone, for example with the scheduler or governor that was restored after it.
+                    evidence[i] = RestoreEvidence::Matched;
                 }
             }
             if evidence[i] != RestoreEvidence::Matched { errs.push(json!({"key":key,"error":detail.as_deref().unwrap_or("restore readback missing or different")})); }
@@ -1417,17 +1437,20 @@ struct RestoreReport {
     evidence: Vec<RestoreEvidence>,
     errors: Vec<Value>,
     per_key: Vec<Value>,
+    /// Keys with a target that went away for good; such targets are not counted in `per_key`.
+    gone: std::collections::BTreeSet<String>,
 }
 
 impl RestoreReport {
     fn new(items: &[(String, PathBuf, String)], evidence: Vec<RestoreEvidence>, errors: Vec<Value>) -> Self {
         debug_assert_eq!(items.len(), evidence.len());
         let per_key = restore_receipts(items, &evidence);
-        Self { evidence, errors, per_key }
+        let gone = items.iter().zip(&evidence).filter(|(_, e)| **e == RestoreEvidence::Gone).map(|((k, _, _), _)| k.clone()).collect();
+        Self { evidence, errors, per_key, gone }
     }
 
-    fn all_matched(&self) -> bool {
-        self.evidence.iter().all(|e| *e == RestoreEvidence::Matched)
+    fn settled(&self) -> bool {
+        self.evidence.iter().all(|e| e.settled())
     }
 
     fn into_json(self) -> Value {
@@ -1435,6 +1458,7 @@ impl RestoreReport {
         let deferred = self.evidence.iter().filter(|e| matches!(e, RestoreEvidence::Deferred | RestoreEvidence::PolicySkipped)).count();
         let mut reply = json!({"restored": restored, "errors": self.errors, "per_key": self.per_key});
         if deferred > 0 { reply["deferred"] = json!(deferred); }
+        if !self.gone.is_empty() { reply["gone"] = json!(self.gone); }
         reply
     }
 }
@@ -1445,7 +1469,7 @@ impl State {
     fn forget_restored(&mut self, indices: &[usize], report: &RestoreReport) {
         let mut remove = vec![false; self.baseline.len()];
         for (&i, result) in indices.iter().zip(&report.evidence) {
-            remove[i] = *result == RestoreEvidence::Matched;
+            remove[i] = result.settled();
         }
         if let Some(game) = &mut self.game {
             let paths: std::collections::HashSet<_> = indices.iter().filter(|&&i| remove[i])
@@ -1509,7 +1533,7 @@ impl GameLayer {
         self.fresh.clear();
         self.prev.clear();
         for (i, row) in items.into_iter().enumerate() {
-            if report.evidence.get(i) == Some(&RestoreEvidence::Matched) { continue; }
+            if report.evidence.get(i).is_some_and(|e| e.settled()) { continue; }
             if i < fresh_count { self.fresh.insert(row.1); } else { self.prev.push(row); }
         }
     }
@@ -1537,7 +1561,7 @@ fn end_game(st: &mut State) -> Value {
     st.source = g.source.clone();
     if st.baseline.is_empty() { st.preset = None; st.partial.clear(); st.source = None; }
     else if st.source.is_none() { st.source = Some("manual".into()); }
-    if !report.all_matched() || report.errors.iter().any(|e| !service_restart_error(e)) {
+    if !report.settled() || report.errors.iter().any(|e| !service_restart_error(e)) {
         // Do not lose the pre-game values when restoring only that layer fails.
         g.retain_pending(items, fresh_idx.len(), &report);
         st.game = Some(g);
@@ -1772,6 +1796,8 @@ struct Ask<'a> {
     values: &'a Map<String, Value>,
     /// Keys of the request that never got as far as `values`: a drive that is gone.
     absent: Vec<Value>,
+    /// Keys whose drive is another one now or was never chosen: left out before the check, and missing of the preset.
+    omitted: &'a [String],
     game: bool,
     replace: bool,
     release: &'a [String],
@@ -1834,7 +1860,8 @@ fn apply_each(st: &mut State, ask: Ask) -> Value {
     drop(pass);
     let (written, _) = write_rows(st, rows, ask.game, Rule::Each, ask.storage);
     results.extend(written);
-    let waiting: Vec<&str> = tried.iter().map(|r| r.t.key).collect();
+    let omitted: Vec<&str> = ask.omitted.iter().map(String::as_str).filter(|k| tune::find(k).is_some()).collect();
+    let waiting: Vec<&str> = tried.iter().map(|r| r.t.key).chain(omitted.iter().copied()).collect();
     name_preset(st, &ask.preset, ask.replace, ask.game, ask.source, &results, &waiting, ask.values);
     let mut trial = Value::Null;
     let mut stuck = None;
@@ -1842,7 +1869,7 @@ fn apply_each(st: &mut State, ask: Ask) -> Value {
         let mut rows;
         (rows, trial, stuck) = try_rows(st, tried, ms, ask.storage);
         results.append(&mut rows);
-        if stuck.is_none() && !trial.is_null() { name_preset(st, &ask.preset, ask.replace, ask.game, ask.source, &results, &[], ask.values); }
+        if stuck.is_none() && !trial.is_null() { name_preset(st, &ask.preset, ask.replace, ask.game, ask.source, &results, &omitted, ask.values); }
     }
     if ask.values.is_empty() && st.baseline.is_empty() && st.refcount() == 0 { st.source = None; }
 
@@ -1850,7 +1877,7 @@ fn apply_each(st: &mut State, ask: Ask) -> Value {
     let applied = results.iter().any(in_place);
     let whole = restore_ok && !results.iter().any(failed);
     let ok = stuck.is_none() && (whole || applied);
-    let mut out = json!({"ok": ok, "applied": applied || whole, "partial": ok && !whole, "counts": counts(&results), "results": results, "restored": restored,
+    let mut out = json!({"ok": ok, "applied": applied || whole, "partial": ok && !(whole && omitted.is_empty()), "counts": counts(&results), "results": results, "restored": restored,
         "error": (!ok).then_some("some settings could not be applied")});
     if !trial.is_null() { out["trial"] = trial; }
     if let Some(errors) = stuck {
@@ -1869,7 +1896,7 @@ fn counts(results: &[Value]) -> Value {
            "refused": n(&|r| failed(r) && !skipped(r) && !back(r)), "reverted": n(&back)})
 }
 
-/// Which preset the tuning is called after now, and what of it is missing. `waiting`: settings about to be tried.
+/// Which preset the tuning is called after now, and what of it is missing. `waiting`: settings about to be tried or left out.
 #[allow(clippy::too_many_arguments)]
 fn name_preset(st: &mut State, preset: &Option<String>, replace: bool, game: bool, source: &str, results: &[Value], waiting: &[&str], values: &Map<String, Value>) {
     let stands = values.is_empty() || results.iter().any(in_place) || (waiting.is_empty() && !results.iter().any(failed));
@@ -2046,7 +2073,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                 "error": format!("game mode is active ({} session(s)); tuning left unchanged", st.refcount())});
         }
         if game { if let Some(reply) = begin_game(st, owner, false) { return reply; } }
-        let ask = Ask { values, absent, game, replace, release: &release, trial_ms, confirm: &req["confirm"], preset: preset.clone(), source: mode, storage: &approved_storage };
+        let ask = Ask { values, absent, omitted: &omitted, game, replace, release: &release, trial_ms, confirm: &req["confirm"], preset: preset.clone(), source: mode, storage: &approved_storage };
         if strict { apply_whole(st, ask) } else { apply_each(st, ask) }
     })()));
     if !omitted.is_empty() { out["storage_omitted_keys"] = json!(omitted); }
@@ -2206,7 +2233,7 @@ fn guard_run(base: autotune::Pressure, applied: &[(String, Option<String>)], gen
         let _ = write_root_file(GUARD_FILE, &serde_json::to_vec_pretty(&body).unwrap());
         // Warning level: the Health tab keeps it in its kernel-log history.
         let _ = fs::write("/dev/kmsg", format!("<4>centurion: autotune guard verdict {v}; verified restored files: {}\n", restored["restored"].as_u64().unwrap_or(0)));
-        tune::write_debugfs_snapshot();
+        let _ = tune::write_debugfs_snapshot();
     }
     if let Ok(_l) = lock() {
         let mut owners = load_guard_owners();
@@ -2358,7 +2385,7 @@ fn calibration_baseline(defaults: bool) -> Result<Value, String> {
     let failed = r["failed"].clone();
     // A default that could not be written keeps its original on record: put that one back instead.
     if defaults && !left(&r).is_empty() { r = originals(); }
-    tune::write_debugfs_snapshot();
+    let _ = tune::write_debugfs_snapshot();
     centurion_helpers::stability::record_now();
     if !r["state"].is_object() { return Err(r["error"].as_str().unwrap_or("the settings could not be restored").to_owned()); }
     let left = left(&r);
@@ -2966,7 +2993,7 @@ fn op_boot() -> Value {
     };
     let base = autotune::Pressure::sample();
     let mut out = locked(|st| apply_each(st, Ask {
-        values: &values, absent: Vec::new(), game: false, replace: false, release: &[], trial_ms: None, confirm: &Value::Null,
+        values: &values, absent: Vec::new(), omitted: &[], game: false, replace: false, release: &[], trial_ms: None, confirm: &Value::Null,
         preset: valid_preset(&b["preset"]), source: "boot", storage: &approved_storage,
     }));
     if let Some(rows) = out["results"].as_array_mut() {
@@ -3149,7 +3176,7 @@ fn run() -> Value {
         _ => json!({"ok": false, "error": "unknown op"}),
     };
     // Unprivileged describe reads the debugfs values from this copy (debugfs stays root-only).
-    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot" | "prune") { tune::write_debugfs_snapshot(); }
+    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot" | "prune") { let _ = tune::write_debugfs_snapshot(); }
     // The master switch is enforced while holding the tune lock, not here.
     if matches!(op, "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot") {
         // Field stability record: which knobs are changed from now on (see centurion_helpers::stability).
@@ -3250,6 +3277,21 @@ mod tests {
         let mut st = old;
         name(&mut st, true, &[ok("vm.swappiness")], &["vm.page_cluster"]);
         assert_eq!(st.partial, ["vm.page_cluster"]);
+    }
+
+    #[test]
+    fn a_setting_left_out_for_its_drive_makes_the_apply_partial() {
+        let key = tune::TUNABLES.iter().find(|t| tune::bound_storage(t)).unwrap().key;
+        let apply = |omitted: &[String]| {
+            let mut st = State::default();
+            let out = apply_each(&mut st, Ask { values: &Map::new(), absent: vec![], omitted, game: false, replace: true, release: &[], trial_ms: None,
+                confirm: &Value::Null, preset: Some("P".into()), source: "manual", storage: &StorageStamps::new() });
+            assert_eq!((out["ok"].as_bool(), st.preset.as_deref()), (Some(true), Some("P")));
+            (out["partial"] == true, st.partial)
+        };
+        assert_eq!(apply(&[key.to_owned()]), (true, vec![key.to_owned()]));
+        assert_eq!(apply(&["f2fs.retired".to_owned()]), (false, vec![]));  // no setting of this version
+        assert_eq!(apply(&[]), (false, vec![]));
     }
 
     #[test]
@@ -3389,7 +3431,7 @@ mod tests {
         use RestoreEvidence::*;
         let items = vec![original("/a"); 6];
         let report = RestoreReport::new(&items, vec![Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched], vec![]);
-        assert!(!report.all_matched());
+        assert!(!report.settled());
         assert_eq!(report.into_json(), json!({
             "restored": 1, "deferred": 2, "errors": [], "per_key": [{
                 "key": "vm.swappiness", "ok": false, "written": 3, "restored": 1,
@@ -3398,8 +3440,49 @@ mod tests {
             }]
         }));
         let empty = RestoreReport::new(&[], vec![], vec![]);
-        assert!(empty.all_matched());
+        assert!(empty.settled());
         assert_eq!(empty.into_json(), json!({"restored": 0, "errors": [], "per_key": []}));
+    }
+
+    /// (key, a file of it on a device, IRQ, mount or scheduler that is not there)
+    const VANISHED: [(&str, &str); 10] = [
+        ("irq.affinity", "/proc/irq/9999991/smp_affinity_list"), ("irq.nvme", "/proc/irq/9999992/smp_affinity_list"),
+        ("irq.nvidia", "/proc/irq/9999993/smp_affinity_list"), ("fs.ext4_stream_req", "/sys/fs/ext4/zz9/mb_stream_req"),
+        ("fs.btrfs_reclaim_pct", "/sys/fs/btrfs/zz9/allocation/data/bg_reclaim_threshold"), ("fs.f2fs_ram_thresh", "/sys/fs/f2fs/zz9/cp_interval"),
+        ("usb.lpm_u1_u2", "/sys/devices/pci9999:00/zz9/usb9/9-0:1.0/usb9-port1/usb3_lpm_permit"), ("disk.bdi_max_ratio", "/sys/devices/virtual/bdi/999:9/max_ratio"),
+        ("disk.dl_prio_aging_ms", "/sys/devices/pci9999:00/zz9/block/sdz/queue/iosched/prio_aging_expire"),
+        ("cpu.ondemand_up_threshold", "/sys/devices/system/cpu/cpufreq/ondemand/zz9"),
+    ];
+
+    #[test]
+    fn a_target_that_is_gone_does_not_hold_up_the_next_preset() {
+        for (key, path) in VANISHED {
+            assert!(tune::find(key).is_some(), "{key}");
+            let row = (key.to_owned(), PathBuf::from(path), "1".to_owned());
+            let mut st = State { baseline: vec![row.clone()],
+                game: Some(GameLayer { fresh: [row.1.clone()].into(), ..Default::default() }), ..Default::default() };
+            assert!(snapshot_replace(&st, &[], true).is_ok(), "{key}");
+            let report = write_back(&st.baseline, &StorageStamps::new());
+            st.forget_restored(&[0], &report);
+            assert!(st.baseline.is_empty() && st.game.unwrap().fresh.is_empty(), "{key}");
+            let reply = report.into_json();
+            assert!(obsolete_restore_ok(&reply) && restore_confirmed(&reply), "{key}: {reply}");
+            assert_eq!(reply, json!({"restored": 0, "errors": [], "per_key": [], "gone": [key]}));
+        }
+    }
+
+    #[test]
+    fn a_target_that_can_return_keeps_its_original() {
+        for (key, path) in [("cpu.min_freq", "/sys/devices/system/cpu/cpufreq/policy9999/scaling_min_freq"),
+                            ("cpu.cstate_max", "/sys/devices/system/cpu/cpu9999/cpuidle/state1/disable")] {
+            assert!(tune::find(key).is_some(), "{key}");
+            let row = (key.to_owned(), PathBuf::from(path), "1".to_owned());
+            let mut st = State { baseline: vec![row.clone()], ..Default::default() };
+            let report = write_back(&[row], &StorageStamps::new());
+            st.forget_restored(&[0], &report);
+            assert_eq!(st.baseline.len(), 1, "{key}");
+            assert!(!obsolete_restore_ok(&report.into_json()), "{key}");
+        }
     }
 
     #[test]
