@@ -6,6 +6,7 @@
 #include <QButtonGroup>
 #include <QFocusEvent>
 #include <QHBoxLayout>
+#include <QListWidget>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSettings>
@@ -187,4 +188,33 @@ void LightingPages::setCurrent(int index) {
 void LightingPages::restore() {
     const int saved = int(keys_.indexOf(guiSettings().value(QLatin1String(PageKey)).toString()));
     setCurrent(saved >= 0 ? saved : 0);
+}
+
+QPixmap LightingPages::colorDisc(const QColor &c) {
+    QPixmap pm(22, 22);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    p.drawEllipse(QRectF(1, 1, 20, 20));
+    return pm;
+}
+
+QWidget *LightingPages::side(QWidget *top, QWidget *foot) {
+    auto *host = new QWidget;
+    auto *v = new QVBoxLayout(host);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(theme::GAP_M);
+    v->addWidget(top, 1);
+    v->addWidget(foot);
+    return host;
+}
+
+QListWidget *LightingPages::effectList() {
+    auto *list = new QListWidget;
+    list->setObjectName(QStringLiteral("effectList"));
+    list->setMinimumHeight(90);
+    list->setIconSize({30, 30});
+    return list;
 }
