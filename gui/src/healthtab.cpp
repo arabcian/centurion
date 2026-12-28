@@ -819,6 +819,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     source_->setVisible(false);
 
     days_ = new DayBars;
+    days_->hide();  // no empty strip while there is no saved day to draw
     connect(days_, &DayBars::dayClicked, this, &HealthTab::filterDay);
     root->addWidget(days_);
     dayInfo_ = new QLabel;

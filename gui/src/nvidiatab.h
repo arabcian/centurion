@@ -168,6 +168,7 @@ private:
                               QStringLiteral("/opt/bin/nvidia-smi")};
     QString voltageTool() const;
     QLabel *usage_, *state_, *probeResult_;
+    QLabel *memoryUse_ = nullptr;  // Experimental: beside the caption of the load
     QPushButton *probeBtn_;
     void stopLive();
     void pauseLive();
