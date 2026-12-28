@@ -9,6 +9,9 @@
 namespace autotunereport {
 // key -> decision object; empty when the JSON predates the field (old report layout then).
 QHash<QString, QJsonObject> decisionsByKey(const QJsonObject &report);
+// Settings the report leaves out, key -> its "skipped" entry: `forGoal` those the goal has no use for (they carry a "code"),
+// else those this machine cannot take. Reports of older helpers know only the latter.
+QHash<QString, QJsonObject> leftOut(const QJsonObject &report, bool forGoal);
 // "Rule", "Estimate", "Measured", "Joint", "Pinned", "Evidence", "Audit", "Retired", translated; an unknown source as it is.
 QString badge(const QString &source);
 // Display name of an objective or weight key ("power"), translated; an unknown key as it is.

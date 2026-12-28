@@ -7,6 +7,7 @@
 #include "consolelog.h"
 #include "diagsources.h"
 #include "effectadvice.h"
+#include "workloadnote.h"
 #include "i18n.h"
 #include "knobcatalog.h"
 #include "int64spinbox.h"
@@ -538,6 +539,8 @@ void Page::about() {
     signature << goal << QString::fromUtf8(QJsonDocument(asked.value("values").toObject()).toJson(QJsonDocument::Compact)) << QString::number(int(forecast_.state))
               << QString::number(!shownPlan.changes.isEmpty() && forecast_.key == QJsonDocument(asked).toJson(QJsonDocument::Compact)) << forecast_.unknown;
     for (const double w : tab_->goalWeights(goal)) signature << QString::number(w);
+    const QStringList proposal = r ? proposalWords(r->key) : QStringList();
+    signature << goal_ << proposal;
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == aboutSignature_) return;
     aboutSignature_ = print;
@@ -604,6 +607,11 @@ void Page::about() {
         QStringList kept;
         for (const auto &v : r->confirmed) kept << shownOf(id, v);
         words(about_, tr("Tried and kept on this computer: %1").arg(kept.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
+    }
+
+    if (!proposal.isEmpty()) {
+        caption(about_, tr("Autotune for “%1”").arg(goalName(goal_)));
+        for (const QString &line : proposal) words(about_, line)->setTextFormat(Qt::PlainText);
     }
 
     caption(about_, tr("On this computer"));
@@ -1159,7 +1167,7 @@ void Page::chooseGoal(const QString &goal) {
     balanceIndex_ = report_.balance;
     taken_ = report_.taken;
     reportChosen_.clear();
-    openPlaced_ = openLeft_ = openClose_ = openByHand_ = false;
+    openPlaced_ = openLeft_ = openClose_ = openByHand_ = openUnneeded_ = false;
     reportSignature_.clear();
     reportSideSignature_.clear();
     setView(View::Autotune);
@@ -1280,6 +1288,15 @@ QString Page::reason(const QString &key) const {
     return said;
 }
 
+/// What the open proposal says about a setting and the workloads of its goal. Empty where it says nothing.
+QStringList Page::proposalWords(const QString &key) const {
+    QStringList out;
+    if (const auto left = autotunereport::leftOut(report_.d, true).value(key); !left.isEmpty()) out << workloadnote::leftWhy(left) << workloadnote::note(left);
+    else if (const auto d = autotunereport::decisionsByKey(report_.d).value(key); d.contains("relation")) out << workloadnote::chosenWhy(report_.d, d) << reason(key);
+    out.removeAll(QString());
+    return out;
+}
+
 void Page::showReport(const QJsonObject &report) {
     const QString goal = report.value("goal").toString();
     said_.clear();  // how far the work was
@@ -1345,7 +1362,7 @@ void Page::fillReport() {
     const auto measured = [&source](const QString &key) { const QString s = source.value(key); return s == QLatin1String("measured") || s == QLatin1String("joint"); };
     const auto estimated = [&source](const QString &key) { return source.value(key) == QLatin1String("researched"); };
 
-    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(openByHand_), QString::number(openWeighed_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
+    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(openByHand_), QString::number(openUnneeded_), QString::number(openWeighed_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
     int byMeasurement = 0, byEstimate = 0, proposed = 0;
     for (const Change &c : all.changes) {
         signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
@@ -1395,6 +1412,8 @@ void Page::fillReport() {
     if (reportIssues_)
         order << reportList_->remark("excluded", linked("excluded", tr("Show excluded values and reasons (%1)").arg(excluded.size())),
             [this, left] { showResults(tr("Excluded from Autotune"), {}, left); });
+    const auto decided = autotunereport::decisionsByKey(report_.d);
+    const auto unneeded = autotunereport::leftOut(report_.d, true);
     const auto add = [&](const Change &c) {
         knobs::ChangeFace f;
         const Row *r = tab_->row(c.key);
@@ -1403,6 +1422,8 @@ void Page::fillReport() {
         f.from = c.unknown ? tr("unknown") : shownOf(c.key, c.from);
         f.to = c.to.isNull() || c.to.isUndefined() ? tr("stock") : shownOf(c.key, c.to);
         f.why = reason(c.key);
+        f.use = workloadnote::chosenFor(report_.d, decided.value(c.key));
+        if (f.why.isEmpty() && c.toStock) f.why = workloadnote::leftWhy(unneeded.value(c.key));
         if (f.why.isEmpty()) f.why = c.toStock ? tr("Not part of this proposal, so it goes back.") : r ? brief(*r) : QString();
         f.measured = measured(c.key);
         f.estimated = estimated(c.key);
@@ -1444,11 +1465,11 @@ void Page::fillReport() {
         order << w;
     };
     const auto line = [this](const QString &key, const QString &value, const QString &why) {
-        return QStringLiteral("<b>%1</b>%2 · %3").arg(titleOf(key).toHtmlEscaped(), value.isEmpty() ? QString() : QStringLiteral(": ") + value.toHtmlEscaped(), why.toHtmlEscaped());
+        return QStringLiteral("<b>%1</b>%2%3").arg(titleOf(key).toHtmlEscaped(), value.isEmpty() ? QString() : QStringLiteral(": ") + value.toHtmlEscaped(), why.isEmpty() ? QString() : QStringLiteral(" · ") + why.toHtmlEscaped());
     };
     QStringList placedLines, leftLines, closeLines;
     for (const QString &key : std::as_const(placed)) placedLines << line(key, shownOf(key, values.value(key)), reason(key));
-    for (const auto &s : report_.d.value("skipped").toArray()) leftLines << line(s.toObject().value("key").toString(), {}, QCoreApplication::translate("TuneReasons", s.toObject().value("why").toString().toUtf8().constData()));
+    for (const auto &s : report_.d.value("skipped").toArray()) if (!unneeded.contains(s.toObject().value("key").toString())) leftLines << line(s.toObject().value("key").toString(), {}, QCoreApplication::translate("TuneReasons", s.toObject().value("why").toString().toUtf8().constData()));
     for (const auto &s : report_.d.value("sensitivity").toArray()) {
         const QString key = s.toObject().value("key").toString();
         QStringList flips;
@@ -1468,6 +1489,7 @@ void Page::fillReport() {
     fold(QStringLiteral("left"), openLeft_, tr("Not possible here, and why"), leftLines, int(leftLines.size()), &Page::openLeft_);
     // Weighed estimates the plan does not hold: pressing a value puts it in the draft.
     QSet<QString> advised;
+    int unknown = 0;  // rules nothing can put a size to
     QStringList handLines;
     int byHand = 0;
     for (const auto &v : report_.d.value("advice").toArray()) {
@@ -1478,11 +1500,17 @@ void Page::fillReport() {
         ++byHand;
         const QString what = effectadvice::action(a, [this, r](const QString &x) { return shown(*r, x); });
         advised.insert(key);
-        const QString why = effectadvice::verdict(a);
-        handLines << QStringLiteral("<b>%1</b> · %2 · %3").arg(titleOf(key).toHtmlEscaped(), pending(*r) ? tr("waiting").toHtmlEscaped() : linked(key + QLatin1Char('=') + to, what), effectadvice::effects(a.value("effects").toObject()).toHtmlEscaped())
+        const QString does = effectadvice::effects(a.value("effects").toObject());
+        QString why = effectadvice::verdict(a);
+        if (const QString note = workloadnote::note(unneeded.value(key)); !note.isEmpty()) why = note;  // says more than that it cannot be told
+        unknown += does.isEmpty();
+        handLines << QStringLiteral("<b>%1</b> · %2").arg(titleOf(key).toHtmlEscaped(), pending(*r) ? tr("waiting").toHtmlEscaped() : linked(key + QLatin1Char('=') + to, what))
+                         + (does.isEmpty() ? QString() : QStringLiteral(" · ") + does.toHtmlEscaped())
                          + (why.isEmpty() ? QString() : QStringLiteral(" · <i>%1</i>").arg(why.toHtmlEscaped()));
     }
-    if (byHand) handLines.prepend(tr("These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.").toHtmlEscaped());
+    if (byHand && unknown == byHand) handLines.prepend(tr("Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.").toHtmlEscaped());
+    else if (unknown) handLines.prepend(tr("Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.").toHtmlEscaped());
+    else if (byHand) handLines.prepend(tr("These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.").toHtmlEscaped());
     fold(QStringLiteral("hand"), openByHand_, tr("You can try by hand"), handLines, byHand, &Page::openByHand_);
     if (openByHand_ && byHand) {
         auto *l = static_cast<QLabel *>(order.constLast());
@@ -1493,6 +1521,24 @@ void Page::fillReport() {
             stage(link.left(at), link.mid(at + 1));
         });
     }
+    // What the goal has no use for, by the reason. What is offered above or in place already needs no explaining.
+    QStringList unneededLines, whys;
+    QHash<QString, QStringList> byWhy;
+    QSet<QString> explained;
+    for (const auto &v : report_.d.value("skipped").toArray()) {
+        const QJsonObject s = v.toObject();
+        const QString key = s.value("key").toString(), why = workloadnote::leftWhy(s);
+        const Row *r = tab_->row(key);
+        if (!unneeded.contains(key) || advised.contains(key) || !r || !r->available || (s.value("code").toString() == QLatin1String("uncertain") && r->current == text(s.value("value")))) continue;
+        explained.insert(key);
+        if (!byWhy.contains(why)) whys << why;
+        byWhy[why] << line(key, {}, workloadnote::note(s));
+    }
+    for (const QString &why : std::as_const(whys)) {
+        if (!unneededLines.isEmpty()) unneededLines << QString();
+        unneededLines << QStringLiteral("<i>%1</i>").arg(why.toHtmlEscaped()) << byWhy.value(why);
+    }
+    fold(QStringLiteral("unneeded"), openUnneeded_, tr("Left out for this goal, and why"), unneededLines, int(explained.size()), &Page::openUnneeded_);
     // Every other estimate that was weighed for this computer, with what became of it.
     QList<QJsonObject> weighed;
     int stockBest = 0;
@@ -1500,7 +1546,7 @@ void Page::fillReport() {
         const QJsonObject e = v.toObject();
         const QString key = e.value("key").toString();
         const Row *r = tab_->row(key);
-        if (!r || values.contains(key) || advised.contains(key) || r->current == e.value("to").toString()) continue;
+        if (!r || values.contains(key) || advised.contains(key) || explained.contains(key) || r->current == e.value("to").toString()) continue;
         if (e.value("u").toDouble() > 0) weighed << e; else ++stockBest;
     }
     if (const int all = int(weighed.size()) + stockBest) {
@@ -1546,6 +1592,11 @@ void Page::aboutReport() {
         caption(reportAbout_, tr("What will happen"));
         words(reportAbout_, tr("1. The proposal is worked out. This only reads.\n2. You look at the changes and switch off what you do not want.\n3. Apply writes them, the risky ones for 20 seconds at first. Without your answer those go back."));
         return;
+    }
+    if (const QString direct = workloadnote::goal(report_.d, "direct"); !direct.isEmpty()) {
+        caption(reportAbout_, tr("What this goal is for"));
+        words(reportAbout_, direct)->setTextFormat(Qt::PlainText);
+        if (const QString side = workloadnote::goal(report_.d, "indirect"); !side.isEmpty()) words(reportAbout_, tr("On the side: %1").arg(side), "muted")->setTextFormat(Qt::PlainText);
     }
     if (!plan.changes.isEmpty()) aboutWaiting(reportAbout_, plan, tr("What it does to the weights"));
     caption(reportAbout_, tr("Would you like another balance?"));

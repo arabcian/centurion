@@ -909,6 +909,12 @@ An Autotune proposal shows measurements as filled marks and researched estimates
 draws the whole proposal on the weights with the same `weightgraph` as a single setting. Which estimates Autotune may use is described in
 [AUTOTUNE.md](AUTOTUNE.md#settings-no-benchmark-sees).
 
+The proposal also says what its goal is for (`workloads` in the report; words in `workloadnote.h`): the side panel names the workloads, each row
+the one it was chosen for with the reason, and *Left out for this goal, and why* lists the `skipped` entries that carry a `code`. Entries without
+one stay under *Not possible here*. A setting's own side panel repeats what the open proposal says about it. Reports of older helpers lack these
+fields and show none of it. A new sentence in `workload.rs` needs its line in `optimization_translation_sources.cpp` and its Turkish text
+(ctest `workloadnote`).
+
 Every change is appended to `/var/lib/centurion/tune-history.jsonl` (`centurion_helpers::tunehistory`): time, boot id, source, preset, old and
 new values, refused settings, and in `failed` what was tried, what stands instead and the code of the reason. `trial` marks changes that wait for an answer,
 `batch` the changes that were asked for together with that trial and stay. A failure that repeats without any change is counted in `n` instead of

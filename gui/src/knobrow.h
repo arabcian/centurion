@@ -96,6 +96,7 @@ private:
 /// One difference between now and a plan. `take`: with a switch in front of it.
 struct ChangeFace {
     QString key, title, from, to, why, tag;
+    QString use;  ///< what it was chosen for, in a word; stands under the title
     bool measured = false, estimated = false, caution = false, chosen = false;  ///< what the change rests on; neither: a rule
     std::optional<bool> take;
     bool aside = false;  ///< no part of the plan: without a switch, but in line with the rows that have one

@@ -297,10 +297,11 @@ ChangeRow::ChangeRow(const ChangeFace &face, bool tags, QWidget *parent) : QAbst
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     QStringList said{face.title, tr("%1 to %2").arg(face.from, face.to)};
+    if (!face.use.isEmpty()) said << face.use;
     if (const QString effects = spoken(face.known); !effects.isEmpty()) said << effects;
     setAccessibleName(said.join(QStringLiteral(", ")));
     setToolTip(QStringLiteral("<div style='max-width:420px;'><b>%1</b><br>%2 → %3%4</div>").arg(face.title.toHtmlEscaped(), face.from.toHtmlEscaped(), face.to.toHtmlEscaped(),
-        face.why.isEmpty() ? QString() : QStringLiteral("<br>") + face.why.toHtmlEscaped()));
+        (face.use.isEmpty() ? QString() : QStringLiteral("<br><i>") + face.use.toHtmlEscaped() + QStringLiteral("</i>")) + (face.why.isEmpty() ? QString() : QStringLiteral("<br>") + face.why.toHtmlEscaped())));
 }
 QSize ChangeRow::sizeHint() const { return {400, rowHeight(this)}; }
 void ChangeRow::setChosen(bool on) { if (face_.chosen != on) { face_.chosen = on; update(); } }
@@ -340,8 +341,17 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     p.setFont(strong);
     p.setPen(dials::token(theme::FG));
     const QString title = sm.elidedText(face_.title, Qt::ElideRight, c.title - 12 - (face_.caution ? 22 : 0));
-    p.drawText(QRectF(x, 0, c.title - 12, height()), Qt::AlignLeft | Qt::AlignVCenter, title);
-    if (face_.caution) glyphs::paint(p, QRectF(x + sm.horizontalAdvance(title) + 7, height() / 2.0 - 7, 14, 14), QStringLiteral("notice"), dials::token(theme::WARN));
+    // Under the title: what it was chosen for, and the reason too where that has no column of its own.
+    QStringList under{face_.use, c.why ? QString() : face_.why};
+    under.removeAll(QString());
+    const double line = height() / 2.0;
+    p.drawText(under.isEmpty() ? QRectF(x, 0, c.title - 12, height()) : QRectF(x, line - 18, c.title - 12, 19), Qt::AlignLeft | Qt::AlignVCenter, title);
+    if (face_.caution) glyphs::paint(p, QRectF(x + sm.horizontalAdvance(title) + 7, under.isEmpty() ? line - 7 : line - 15.5, 14, 14), QStringLiteral("notice"), dials::token(theme::WARN));
+    if (!under.isEmpty()) {
+        p.setFont(small);
+        p.setPen(dials::token(theme::MUTED));
+        p.drawText(QRectF(x, line + 1, c.title - 12, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(under.join(QStringLiteral(" · ")), Qt::ElideRight, c.title - 12));
+    }
     x += c.title;
     // Old value, arrow, new value: the new one keeps its room, the old one is cut first.
     const double wide = c.change - 12, arrow = fm.horizontalAdvance(QStringLiteral("  →  "));
