@@ -21,6 +21,7 @@ import os
 import platform
 import pwd
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -30,6 +31,7 @@ RUN = Path("/run/nvcurve-gui")
 JOURNAL = "nvcurve_trial_owner.json"
 WORKER_ARG = b"--gpu-trial-worker"
 ENDED = ("kept", "restored", "stock", "superseded", "unknown")
+UNKNOWN = "unknown"
 LATE_MS = 10_000  # the worker looks twice a second and the rollback takes a moment
 WAKE_MS = 15_000  # after a resume it may first read the card again for this long (trial.rs, WAKE_READS)
 
@@ -42,21 +44,43 @@ def user():
 def out_dir():
     d = Path(user().pw_dir) / "centurion-legion"
     d.mkdir(exist_ok=True)
-    own(d)
+    fd = open_dir(d)
+    try:
+        own(fd)
+    finally:
+        os.close(fd)
     return d
 
 
-def own(path):
+def open_dir(path):
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+
+def own(fd):
     if os.geteuid() == 0:
-        os.chown(path, user().pw_uid, user().pw_gid)
+        os.fchown(fd, user().pw_uid, user().pw_gid)
+
+
+def save(name, body, append=False):
+    """Writes a result file. The user can put anything in this directory and root writes here too: a link is refused."""
+    folder = open_dir(out_dir())
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o644, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with open(fd, "a", encoding="utf-8") as f:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
+            raise OSError(f"{name} is not a plain file of its own; nothing written")
+        own(fd)
+        if not append:
+            os.ftruncate(fd, 0)
+        f.write(body)
 
 
 def report(text):
     print(text, flush=True)
-    log = out_dir() / "results.log"
-    with log.open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {text}\n")
-    own(log)
+    save("results.log", f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {text}\n", append=True)
 
 
 def text(path):
@@ -132,11 +156,9 @@ def start():
         "power": f"{text('/sys/firmware/acpi/platform_profile')}",
     }
     body = "\n".join(f"{k}: {v}" for k, v in rows.items())
-    env = out_dir() / "env.txt"
-    env.write_text(body + "\n", encoding="utf-8")
-    own(env)
+    save("env.txt", body + "\n")
     print(body)
-    report(f"start: saved {env}")
+    report(f"start: saved {out_dir() / 'env.txt'}")
     return 0
 
 
@@ -144,8 +166,10 @@ def lock_record(kind):
     try:
         v = json.loads((RUN / f"{kind}_0.json").read_text())
         return "released" if v["max_mhz"] is None else [v["min_mhz"], v["max_mhz"]]
-    except (OSError, ValueError, KeyError):
+    except FileNotFoundError:
         return "never written this boot"
+    except (OSError, ValueError, KeyError, TypeError):
+        return UNKNOWN  # nvcurve leaves {"unknown": true} behind when a write did not end cleanly
 
 
 def snap(name):
@@ -165,9 +189,7 @@ def snap(name):
         "power_limit_w": command("nvidia-smi", "--query-gpu=power.limit", "--format=csv,noheader,nounits"),
         "xid": [l for l in kernel.splitlines() if "Xid" in l][-5:] if kernel else "kernel log not readable",
     }
-    path = out_dir() / f"snap-{name}.json"
-    path.write_text(json.dumps(v, indent=1), encoding="utf-8")
-    own(path)
+    save(f"snap-{name}.json", json.dumps(v, indent=1))
     report(f"snap {name}: {summary(v)}")
     return 0
 
@@ -184,6 +206,8 @@ def summary(v):
 def compare(a, b):
     x, y = (json.loads((out_dir() / f"snap-{n}.json").read_text()) for n in (a, b))
     diff = [k for k in ("gpu", "core_cap", "vram_lock") if x[k] != y[k]]
+    # What nobody knows cannot be called the same, not even as another unknown.
+    diff += [f"{k} (unknown)" for k in ("core_cap", "vram_lock") if x[k] == y[k] == UNKNOWN]
     points = [i for i in sorted(set(x["offsets_khz"]) | set(y["offsets_khz"]), key=int)
               if x["offsets_khz"].get(i) != y["offsets_khz"].get(i)]
     if points:

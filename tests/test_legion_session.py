@@ -88,6 +88,38 @@ class Session(unittest.TestCase):
         self.assertEqual(ls.compare("a", "b"), 0)
         self.assertEqual(ls.compare("a", "c"), 1)
 
+    def test_an_unknown_lock_is_never_the_same(self):
+        self.assertEqual(ls.lock_record("mem_lock"), "never written this boot")
+        curve = json.dumps({"gpu": "G", "vf_curve": []})
+        with mock.patch.object(ls, "command", lambda *argv: curve if argv[0] == "nvcurve" else None):
+            ls.snap("before")
+            (self.dir / "mem_lock_0.json").write_text('{"unknown":true}')
+            self.assertEqual(ls.lock_record("mem_lock"), "unknown")
+            ls.snap("a")
+            ls.snap("b")
+            (self.dir / "mem_lock_0.json").write_text('{"min_mhz":null,"max_mhz":null}')
+            self.assertEqual(ls.lock_record("mem_lock"), "released")
+        self.assertEqual(ls.compare("before", "a"), 1)
+        self.assertEqual(ls.compare("a", "b"), 1)
+
+    def test_a_planted_link_is_not_followed(self):
+        victim = self.dir / "victim"
+        victim.write_text("untouched")
+        log = self.dir / "results.log"
+        for plant in (log.symlink_to, log.hardlink_to):
+            plant(victim)
+            with mock.patch.object(ls.os, "fchown") as chown, self.assertRaises(OSError):
+                ls.report("x")
+            chown.assert_not_called()
+            self.assertEqual(victim.read_text(), "untouched")
+            log.unlink()
+        ls.report("one")
+        ls.report("two")
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+        ls.save("env.txt", "a longer text")
+        ls.save("env.txt", "short")
+        self.assertEqual((self.dir / "env.txt").read_text(), "short")
+
 
 if __name__ == "__main__":
     unittest.main()

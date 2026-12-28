@@ -146,9 +146,10 @@ jobs:
         run: |
           gui=true
           if [ "$EVENT" = pull_request ]; then
-            # HEAD is the merge of the pull request, its first parent the base branch. Cargo.toml holds the GUI's version.
+            # HEAD is the merge of the pull request, its first parent the base branch. Cargo.toml holds the GUI's version,
+            # and GUI tests read tune.rs and workload.rs (gui/CMakeLists.txt).
             files="$(git diff --name-only HEAD^1 HEAD)"
-            grep -qE '^(gui/|Cargo\.toml$|\.github/workflows/ci\.yml$)' <<<"$files" || gui=false
+            grep -qE '^(gui/|crates/centurion-helpers/src/(tune|workload)\.rs$|Cargo\.toml$|\.github/workflows/ci\.yml$)' <<<"$files" || gui=false
           fi
           echo "gui=$gui" | tee -a "$GITHUB_OUTPUT"
 

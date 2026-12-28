@@ -2379,8 +2379,10 @@ fn save_debugfs_snapshot() -> Result<(), String> {
     crate::secure_dir("/run/centurion")?;
     crate::write_root_file(DEBUGFS_SNAPSHOT, Value::Object(m).to_string().as_bytes())
 }
-pub fn write_debugfs_snapshot() {
-    if unsafe { libc::geteuid() } == 0 { ensure_debugfs(); let _ = save_debugfs_snapshot(); }
+pub fn write_debugfs_snapshot() -> Result<(), String> {
+    if unsafe { libc::geteuid() } != 0 { return Ok(()); }
+    ensure_debugfs();
+    save_debugfs_snapshot()
 }
 
 /// Read-only refresh does not mount debugfs; atomically replaces stale values if unmounted.
@@ -4327,10 +4329,45 @@ pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), Strin
 
 /// An original that means nothing any more. The async depth is a limit of the disk scheduler: with "none" the
 /// kernel refuses every write to it (EINVAL) and has put its own default back when the scheduler went away.
-/// An interrupt or a mounted file system that went away took its own value with it.
+/// A device, an interrupt or a mounted file system that went away took its own value with it.
 pub fn restore_moot(t: &Tunable, path: &Path) -> bool {
-    (matches!(t.target, Target::Irq) || t.key.starts_with("disk.bdi_")) && !path.exists() || matches!(t.target, Target::PerBlock("async_depth"))
-        && no_disk_scheduler(path)
+    target_gone(path) || matches!(t.target, Target::PerBlock("async_depth")) && no_disk_scheduler(path)
+}
+
+/// The file went away for good, and the value written to it as well: whatever comes back in its place starts with the
+/// kernel's own. True for a device on a real bus, a virtual block device, an interrupt, a mounted file system, and the
+/// settings of a disk scheduler or CPU governor that is no longer the chosen one. Not for what returns with its old value
+/// or cannot be told: the files of a CPU that is offline, debugfs, firmware limits, a network interface with a new name.
+pub fn target_gone(path: &Path) -> bool {
+    if !not_there(path) { return false; }
+    if let Some(owner) = choice_dir(path) { return owner != "schedutil"; }  // schedutil keeps its values for the next time
+    let Some(dir) = path.parent() else { return false };
+    let under = |roots: &[&str]| roots.iter().any(|r| dir.starts_with(r));
+    if under(&["/proc/irq", "/sys/fs/ext4", "/sys/fs/btrfs", "/sys/fs/f2fs",
+               "/sys/devices/virtual/bdi", "/sys/devices/virtual/block", "/sys/devices/virtual/nvme-subsystem"]) { return not_there(dir); }
+    if !dir.strip_prefix("/sys/devices").is_ok_and(|p| p.to_str().is_some_and(|p| p.starts_with("pci"))) { return false; }
+    // A renamed interface leaves the `net` directory of its device where it was.
+    if let Some(net) = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "net")) { return not_there(net); }
+    // Attribute groups come and go on a device that stays.
+    let device = if dir.file_name().is_some_and(|n| n == "power" || n == "link") { dir.parent().unwrap_or(dir) } else { dir };
+    not_there(device)
+}
+
+/// The file belonged to a disk scheduler or CPU governor and went away with it.
+pub fn left_with_choice(path: &Path) -> bool { choice_dir(path).is_some() && not_there(path) }
+
+/// Not there. An error that says anything else is no proof of that.
+fn not_there(p: &Path) -> bool { std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) }
+
+/// One of the settings that exist only while their disk scheduler or CPU governor is the chosen one.
+pub fn belongs_to_choice(path: &Path) -> bool { choice_dir(path).is_some() }
+
+/// The directory that only exists while its disk scheduler (`iosched`) or CPU governor is the chosen one.
+fn choice_dir(path: &Path) -> Option<&str> {
+    let dir = path.parent()?;
+    let name = dir.file_name()?.to_str()?;
+    let governor = ["ondemand", "conservative", "schedutil"].contains(&name) && dir.starts_with(Path::new(CPU_DIR).join("cpufreq"));
+    (governor || name == "iosched" && dir.starts_with("/sys/devices")).then_some(name)
 }
 
 /// Keys that share one file, each with a part of its own (the scheduler's feature bits): an original per key.
@@ -7510,6 +7547,24 @@ mod tests {
         assert!(!restore_moot(depth, &dir.join("async_depth")));  // unknown is not moot
         assert!(["blk.async_depth", "blk.write_cache", "blk.io_timeout_ms"].iter().all(|k| crate::calib::excluded(k)));
     }
+
+    #[test]
+    fn a_target_is_gone_only_if_its_value_cannot_come_back() {
+        let gone = |p: &str| target_gone(Path::new(p));
+        for p in ["/proc/irq/9999999/smp_affinity_list", "/sys/fs/ext4/zz9/mb_stream_req", "/sys/fs/f2fs/zz9/cp_interval",
+                  "/sys/fs/btrfs/zz9/allocation/data/bg_reclaim_threshold", "/sys/devices/virtual/bdi/999:9/max_ratio",
+                  "/sys/devices/pci9999:00/zz9/host8/block/sdz/queue/nr_requests", "/sys/devices/pci9999:00/zz9/usb9/9-1/power/control",
+                  "/sys/devices/pci9999:00/zz9/net/eth9/queues/rx-0/rps_cpus", "/sys/devices/virtual/block/zram99/mem_limit",
+                  "/sys/devices/virtual/block/zz9/queue/iosched/read_expire", "/sys/devices/system/cpu/cpufreq/ondemand/zz9",
+                  "/sys/devices/system/cpu/cpufreq/policy9999/conservative/zz9"] { assert!(gone(p), "{p}"); }
+        for p in ["/sys/devices/system/cpu/cpu9999/cpuidle/state1/disable", "/sys/devices/system/cpu/cpufreq/policy9999/scaling_max_freq",
+                  "/sys/devices/system/cpu/cpufreq/schedutil/zz9", "/sys/kernel/debug/zz9/features", "/sys/class/net/zz9/tx_queue_len",
+                  "/sys/devices/virtual/thermal/cooling_device9999/cur_state", "/sys/devices/virtual/powercap/zz9/constraint_0_power_limit_uw",
+                  "/sys/module/zz9/parameters/x", "/proc/irq/default_smp_affinity", "/proc/irq/zz9"] { assert!(!gone(p), "{p}"); }
+        assert!(left_with_choice(Path::new("/sys/devices/system/cpu/cpufreq/schedutil/zz9")));
+        assert!(!left_with_choice(Path::new("/sys/devices/virtual/block/zz9/queue/nr_requests")));
+    }
+
     #[test]
     fn timed_out_pci_writer_releases_lock_on_exit() {
         let dir = std::env::temp_dir().join(format!("centurion-pci-lock-{}", std::process::id()));
