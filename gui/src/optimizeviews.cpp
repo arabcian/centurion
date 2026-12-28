@@ -1111,7 +1111,7 @@ QString Page::reason(const QString &key) const {
     why = why.trimmed();
     if (why.isEmpty()) return {};
     for (const auto &v : report_.d.value("decisions").toArray())
-        if (const QJsonObject d = v.toObject(), e = d.value("estimate").toObject(); d.value("key") == key && !e.isEmpty())
+        if (const QJsonObject d = v.toObject(), e = d.value("estimate").toObject(); d.value("key").toString() == key && !e.isEmpty())
             return tr("No benchmark sees it. Expected from research: %1.").arg(effectadvice::effects(e.value("effects").toObject()));
     if (why.startsWith(QLatin1String("Joint model:"))) return tr("The best of the values measured on this computer for this goal.");
     const QString said = QCoreApplication::translate("TuneReasons", why.toUtf8().constData());

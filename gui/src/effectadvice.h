@@ -82,9 +82,9 @@ inline QString byHand(const QJsonObject &all) {
 }
 /// What came of a weighed estimate (autotune's "estimates") that is not in the plan.
 inline QString verdict(const QJsonObject &row) {
-    if (const QString why = row.value("by_hand").toString(); row.value("verdict") == QLatin1String("by_hand"))
+    if (const QString why = row.value("by_hand").toString(); row.value("verdict").toString() == QLatin1String("by_hand"))
         return why.isEmpty() ? tr(QT_TRANSLATE_NOOP("KnobEffects", "It is marked as risky, so you decide.")) : tr(why.toUtf8().constData());
-    if (row.value("verdict") == QLatin1String("small") && row.value("reach") == QLatin1String("rare"))
+    if (row.value("verdict").toString() == QLatin1String("small") && row.value("reach").toString() == QLatin1String("rare"))
         return tr(QT_TRANSLATE_NOOP("KnobEffects", "It shows too seldom to count."));
     static const std::pair<const char *, const char *> SAID[] = {
         {"chosen", QT_TRANSLATE_NOOP("KnobEffects", "Good enough, but estimates are switched off.")},
@@ -95,7 +95,7 @@ inline QString verdict(const QJsonObject &row) {
         {"moot", QT_TRANSLATE_NOOP("KnobEffects", "Another setting of the plan leaves it without effect.")},
         {"retired", QT_TRANSLATE_NOOP("KnobEffects", "It was taken back after trouble before.")},
         {"refused", QT_TRANSLATE_NOOP("KnobEffects", "This computer does not take the value.")}};
-    for (const auto &[key, text] : SAID) if (row.value("verdict") == QLatin1String(key)) return tr(text);
+    for (const auto &[key, text] : SAID) if (row.value("verdict").toString() == QLatin1String(key)) return tr(text);
     return {};
 }
 /// The page it was read on, only when it is a web address.
