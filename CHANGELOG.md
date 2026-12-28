@@ -27,6 +27,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
+- **Autotune no longer adds effects up beyond what a score can show.** Memory, storage and power scores end at a limit; two settings that
+  both reach it were predicted at almost twice the limit. Predictions of memory use are far closer to the measurements, and Autotune may propose
+  other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
+- A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
