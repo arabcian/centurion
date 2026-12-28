@@ -6,7 +6,7 @@ Implementation details, design decisions and the full tuning reference. For inst
 
 - **Power profile (Home tab).** Pick a profile card; it's applied immediately
   through `legion-profile-helper`, no reboot needed.
-- **GPU curve (NVIDIA tab).** *Read Current Curve* first, drag points or set
+- **GPU curve (NVIDIA tab).** *Read Curve* first, drag points or set
   Core/Memory offsets, *Apply Offsets*. *Save As…* keeps a named profile;
   ★ *Default* auto-applies one at every boot (needs
   `systemctl enable --now nvcurve-autoload` / `rc-update add nvcurve-autoload default`,

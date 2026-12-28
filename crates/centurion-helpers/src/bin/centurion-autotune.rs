@@ -1,7 +1,7 @@
 //! centurion-autotune — profile this machine and derive an Optimizations preset.
 //!
 //!   centurion-autotune profile [--json]              hardware profile
-//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore]
+//!   centurion-autotune <goal> [--json] [--save [NAME]] [--weights latency=1.2,footprint=0.8,...] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]
 //!   centurion-autotune probe                         (root) measure the disk's sustained write rate
 //!   centurion-autotune audit [--fix] [FILE...]       check presets/scenes for unsafe values
 //!                                              (default: the user's scenes and tune presets)
@@ -22,7 +22,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
+    eprintln!("usage: centurion-autotune profile [--json]\n       centurion-autotune <powersave|gaming|throughput|desktop> [--json] [--save [NAME]] [--weights k=v,..] [--profile P] [--no-explore] [--estimate-margin N] [--measured-margin N]\n       centurion-autotune probe\n       centurion-autotune audit [--fix] [FILE...]\n       centurion-autotune report [SECONDS]");
     std::process::exit(2);
 }
 
@@ -96,7 +96,18 @@ fn goal_cmd(args: &[String]) {
             .unwrap_or_else(|| { eprintln!("--profile requires a power profile name"); usage() });
         opts["profile"] = json!(p);
     }
+    for (flag, key) in [("--estimate-margin", "estimate"), ("--measured-margin", "measured")] {
+        if let Some(i) = args.iter().position(|a| a == flag) {
+            let n = args.get(i + 1).and_then(|s| s.parse::<f64>().ok()).filter(|n| autotune::valid_margin(*n))
+                .unwrap_or_else(|| { eprintln!("{flag} requires a finite number from 0.001 to 0.200"); usage() });
+            opts["margins"][key] = json!(n);
+        }
+    }
     let out = autotune::autotune_req(goal, &weights, &opts);
+    if out["ok"] == json!(false) {
+        if json_out { println!("{out}"); } else { eprintln!("{}", out["error"]); }
+        std::process::exit(1);
+    }
     if json_out {
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
     } else {

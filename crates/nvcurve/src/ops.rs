@@ -194,8 +194,8 @@ pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::
         None => "all", Some(Domain::Gpu) => "GPU", Some(Domain::Memory) => "memory" }))
 }
 
-/// GUI Reset Curve also releases its core cap; memory NVML offsets/locks are
-/// deliberately left untouched (Reset All handles those separately).
+/// `reset_gpu_curve` also releases its core cap; memory NVML offsets/locks are
+/// deliberately left untouched (`reset_all` handles those separately).
 pub fn reset_gpu_curve_verified(gpu_index: usize) -> Result<String, String> {
     gpu::require_single_profile_target(gpu_index)?;
     let summary = reset_vf_offsets_verified(gpu_index, None)?;
@@ -230,7 +230,7 @@ pub fn guard_standalone_cap(requested: Option<(u32,u32)>) -> Result<(), String> 
     if state.points.iter().any(|p| p.domain == crate::types::Domain::Gpu && p.delta_khz != 0) {
         let old = limits::recorded_lock("core_cap", 0).flatten();
         if !matches!((requested,old), (Some((0,new)),Some((_,max))) if new <= max) {
-            return Err("Modified core curve may depend on its cap; use Reset Curve or apply a complete validated profile first".into());
+            return Err("Modified core curve may depend on its cap; use Reset All or apply a complete validated profile first".into());
         }
     }
     Ok(())

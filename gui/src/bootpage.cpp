@@ -247,9 +247,15 @@ void BootPage::buildStudio(QVBoxLayout *root, QWidget *panel, QWidget *left, QWi
     filter_->setItemText(1, tr("Without shutdown"));
     filter_->setItemText(3, tr("With a curve"));
     filter_->setMinimumHeight(HEAD_ROW - 4);
-    filter_->setFixedWidth(620);
+    filter_->setMaximumWidth(620);  // that wide where the page has the room
+    filter_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     filter_->setAccessibleName(tr("Boots to show"));
-    root->addWidget((new ActionBar(nullptr, filter_, nullptr))->bare(HEAD_ROW));
+    auto *choice = new QWidget;
+    choice->setMinimumHeight(HEAD_ROW);
+    auto *line = new QHBoxLayout(choice);
+    line->setContentsMargins(0, 0, 0, 0);
+    line->addWidget(filter_);
+    root->addWidget(choice);
 
     auto *tiles = new ReadingTiles;
     tileRow_ = tiles;

@@ -4,6 +4,29 @@ Autotune profiles the machine and proposes an Optimizations preset for one of
 four goals: **Power saving**, **Gaming**, **Bare throughput**, **Optimal desktop**.
 Nothing is written until you press *Apply checked* (or save it into a preset/scene).
 
+## Manual win thresholds
+
+In Optimize → Autotune → **Weights and thresholds…**, set two independent
+score margins (0.001–0.200, both default 0.016):
+
+- **Autotune**: minimum gain over the reference for estimated, scored choices.
+- **Calibration**: minimum gain for measured decisions, including joint-model
+  selection and calibration's automatic no-effect parking. Lowering it makes
+  settings automatically parked at a larger margin eligible for measurement
+  again; manual parks stay in effect. Existing measurements are not deleted.
+
+These are global decision preferences, not percentage performance gains.
+Safety refusals, uncertainty checks, benchmark acquisition (SEARCH_AT = 0.03),
+and verification thresholds remain separate. Changes apply on the next
+Autotune or calibration run; the report records the thresholds actually used.
+Restore Defaults returns both to 0.016.
+
+CLI: `centurion-autotune gaming --estimate-margin 0.010 --measured-margin 0.025`;
+`centurion-calibrate --list --json --measured-margin 0.025` (also for calibration
+runs and `--schedule-boot`). Helper requests accept
+`"margins":{"estimate":0.010,"measured":0.025}` for Autotune, and
+`"options":{"measured_margin":0.025}` for calibration.
+
 ## How a value is chosen
 
 There are two kinds of rules.
@@ -30,8 +53,8 @@ has an effect vector over five objectives relative to the reference
 | stability  | risk of hangs, resume failures, OOM kills (always a cost) |
 
 `U = Σ weight × effect − 0.10 × deviation`. A candidate is written only if it
-beats the reference by 0.03 — otherwise the setting is left alone. (The joint pass over
-calibrated knobs uses a modesty of 0.05 and a margin of 0.02, see *Decisions*.) Effects are
+beats the reference by 0.016 — otherwise the setting is left alone. (The joint pass over
+calibrated knobs uses a modesty of 0.05 and the same margin (0.016), see *Decisions*.) Effects are
 ordinal estimates taken from kernel documentation plus this machine's evidence;
 a knob that fixes a problem the machine does not show earns nothing.
 
@@ -332,6 +355,14 @@ that adapter is present; what the radio draws stays an estimate. The result hold
 point it was measured with: run it again on another network. The probe refuses to run
 while the wireless power-management switch is on, and it needs IPv4 and `iw`.
 
+With `--only KEY` the same probe measures the adapter's own sleep: `net.rtw88_no_deep_sleep`,
+`net.rtw89_no_sleep` (PCI cards) or `net.iwlwifi_uapsd` (its access-point bit). The drivers read these
+only when they start or connect, so the probe starts the interface again at every change, for
+rtw89 the driver on its card, and waits up to 45 s for the connection. Wi-Fi is gone for
+those seconds, about eight times in all. 802.11 power save must be on: the adapter sleeps only
+under it. Autotune decides such a row only after its probe; until then it stays a suggestion
+for trying by hand. The probe has not been tried on such an adapter yet.
+
 ## CPU-GPU budget
 
 On a laptop whose GPU takes what the CPU leaves (NVIDIA Dynamic Boost), a watt the CPU
@@ -627,7 +658,7 @@ hardware fingerprint (DMI product, CPU model, RAM ±2 %; a signature of other
 hardware is set aside, not merged).
 
 **Plan.** Generated from the tunable table (CPU, Scheduler, Memory, Storage groups),
-minus keys that are structural or unsafe to flip — CCD/core-type roles,
+minus keys that are structural or unsafe to flip — CCD governor and EPP roles,
 CPU offlining, driver switches, firmware power/thermal limits, the watchdog,
 khugepaged pacing (needs minutes), the periodic writeback interval and data age
 (5–60 s: longer than a run, so a run cannot see them) and the like
@@ -639,14 +670,56 @@ per-key ladders where that is wrong (swappiness 60…180, watermark headroom
 only, …). Ladders stay inside autotune's trust region: a dose it could never pick
 is a wasted run.
 
-**No frequency ladders.** `cpu.max_freq_ccd0/1` (and Intel's `max_perf_pct` /
-`min_perf_pct`) are out of the plan: a cap is a role the goal sets (the idle die
-while gaming, a quiet desktop), not a dose to search, and three levels per die
-were more than a third of the CPU plan on a two-CCD machine. `cpu.dynamic_epp`
-is out too: switching it lets the kernel rewrite every policy's EPP behind the
-journal, so the run measured an EPP change and later runs started from another
-EPP than the reference. Rows an older version logged for these keys stay in the
-model as context; they never decide the key (the goal's rule does).
+**Frequency caps.** One value per row, not a ladder. On an X3D chip each die's cap is tried
+on the quiet machine: 4.4 GHz on the V-Cache die (the desktop rule's cap) and 70 % of the
+maximum on the frequency die. Only the Desktop goal uses the result, and a measured loss
+takes its cap back; the other goals keep their own rule. A cap on a die whose boost ends up
+off is left out, because the base clock is lower. On Intel `max_perf_pct` is tried at 70
+(ignored by Gaming and Throughput) and `min_perf_pct` at twice its live value.
+`cpu.dynamic_epp` is out of the plan: switching it lets the kernel rewrite every policy's EPP
+behind the journal, so the run measured an EPP change and later runs started from another
+EPP than the reference. Rows an older version logged for it stay in the model as context.
+
+**Kernel work and interrupts.** `wq.cpumask` and `irq.affinity` are tried on every CPU against
+the frequency die (X3D) or the E-cores (Intel hybrid). Gaming keeps them off the game's
+cores whatever was measured. `irq.affinity` is skipped while irqbalance runs.
+
+**Switches** (`calib::SWITCH_KEYS`): `sched.ext`, `cpu.smt`, `cpu.pstate_status`, `cpu.intel_pstate_status`. Each
+replaces what other rows act on, so a run changes one of them and nothing else, and the design never combines them.
+Their runs stand next to the space-filling ones, take at most 15 % of a phase (one run at least), least measured first,
+and stop after 6 runs per value. `sched.ext` tries every installed scheduler and the modes that start it with
+other arguments (`lavd.gaming`), so `sched.ext_mode` has no runs of its own; it is skipped while a scheduler
+runs already. SMT is only ever switched off, for a run. Autotune does not follow these results: they are in
+`--show`, and the choice stays yours. The same holds for `kernel.sched_rt_runtime_us`, whose stock limit is compared
+with none, on 6.12+ only, where the kernel keeps time for ordinary tasks by itself.
+
+*What they reset.* A new driver mode starts every policy with its own governor, limits and EPP, and SMT takes
+CPUs away. Before such a write every CPU row's files, the scheduler domains' and (SMT) the interrupts' go into the
+journal. The restore puts the switch back first and then writes what differs. nvidia-powerd is stopped
+while CPUs are offline and started again afterwards.
+
+*After a kill.* Every calibration has a guard process in a session of its own. When the calibration ends in
+any way, SIGKILL included, and a journal is left, the guard runs `--restore`. After a crash of the whole
+machine these settings are back by themselves, and the in-flight record keeps the value from being tried again.
+
+**Interrupts of the NVMe drives.** `irq.nvme`, `irq.nvme1` and `irq.nvme2` are tried the same way in
+the storage phase, a numbered row only for the drive the suite reads from (`--dir PATH` picks
+the other one). The kernel places the disk queues itself, so only a drive's control interrupt
+moves and an effect is unlikely; the data will show it and leave the rows out. Autotune uses
+`irq.nvme` where its own rule only repeats the stock spread, never in Gaming, and never
+chooses a numbered row: the number may name another drive later.
+
+**Floor under a power limit.** `cpu.floor_freq` is tried in the load phase, where the package can reach its
+limit. Gaming keeps the rule's value, because a game shares the limit with the graphics card
+and no benchmark loads that. The row exists only on CPUs with AMD's CPPC Performance Priority.
+
+**Rows with an estimate that are measured.** `effects::MEASURED` names rows of the hand-set
+table the existing benchmarks can see: long kernel jobs and wait accounting, the 16 KB to
+1 MB shared-memory pages (`always` is left out: the wasted memory is not seen), and in the
+storage phase the limits per disk, the NVMe scatter-list threshold and the writeback
+threads. On other hardware: UMWAIT, C1 demotion, and the ondemand / conservative rows while
+that governor is in use. At most two values each. `cpu.wake_latency_ccd1` is tried at 20 and
+200 µs; when autotune picks it, the limit of the whole chip leaves the preset.
 
 **Settings the benchmarks cannot judge.** `vm.overcommit_memory` with its companions
 (`vm.overcommit_ratio`, `vm.user_reserve_kbytes`, `vm.admin_reserve_kbytes`),
@@ -661,6 +734,21 @@ loop, game-loop frame time and power): the two floors `lowest_nonlinear` and
 `cpuinfo_min` against each other. Autotune follows the measurement where the benchmarks
 see an effect and its rule otherwise. A floor that is neither of the two, or differs
 between cores, is not measured. Intel offers one floor only, so there is nothing to compare.
+
+**V-Cache preference.** `cpu.x3d_mode` (X3D chips with the `amd_x3d_vcache` driver) is
+measured on the quiet machine: `cache` against `frequency` in the game loop, the cache loop,
+single-thread speed and idle power. Not in the load phase: its spinners take the preferred
+die, and the probes would measure the other one. Autotune follows the measurement where the
+benchmarks see an effect and its rule otherwise (`cache` for gaming, `frequency` for
+throughput). Gaming always keeps `cache`: a game belongs on the V-Cache die, while the
+benchmark loops may land on either. Compare a real game with A/B verify.
+
+**Boost of the frequency die.** On an X3D chip with a boost file per die (kernel 6.11+) the
+frequency die's boost, `cpu.boost_ccd1` or `cpu.boost_ccd0`, is measured on against off, on
+the quiet machine. The desktop rule turns it off; a measured loss takes that back. Gaming
+and power saving ignore the result. The global `cpu.boost` row is not measured there: it
+writes both dies and would overwrite the other row. The benchmarks put no load on the
+graphics card, so what the saved power gives the GPU in a game is not in the result.
 
 **One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
 CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key
@@ -890,6 +978,40 @@ have on a wake-up.
 A CPU run now takes about 7.9 s idle and 5.4 s loaded (with the burst-job tail); the plan has
 fewer levels to cover. Rows of benchmark set 4 are kept and count 60 %.
 
+**RCU wait** (idle phase, only in a session with one of the five `kernel.rcu_*` rows, about
+0.4 s per run). `membarrier(MEMBARRIER_CMD_GLOBAL)` is `synchronize_rcu()` and nothing else:
+the wait that loading a module, starting a container or changing a cgroup sits through. The
+mean of up to 64 waits in 350 ms, each started at another point of the tick (back to back they
+lock to it and last a whole number of ticks), next to one computing thread (on an empty
+machine the first check ends every wait and the later-check row could never show). It is read
+against 100 ms, the time in which an action feels immediate: a wait of 8 ms cut to nothing is
+worth 7 % of its family, not a thousandfold gain. Not measured under load, where the wait flips
+between two lengths with where the threads happen to sit, nor on `nohz_full` kernels, which
+refuse the call. What the interrupts of expedited waits cost other programs is not measured.
+
+**Wait for the GPU** (idle phase, only in a session with `irq.nvidia`, about 0.3 s per run). `centurion-gpustress
+wait` sends the NVIDIA card pieces of work of about 0.5 ms and takes the GPU's own time off what the program waited:
+submission, interrupt and wake-up are left (*GPU wait*, latency). It is read against a tenth of a 60 Hz frame. On AC only
+and never on a sleeping card, because the open device keeps the card awake. There is no such benchmark for an NPU.
+
+**Collapse probe** (idle phase, only in a session with one of the three khugepaged limits
+`thp.khp_max_ptes_none`, `_shared`, `_swap`, about 0.1 s per run). A heap filled with small pages asks
+for huge pages, khugepaged visits it once, and two things are read: the memory it and its forked child
+hold afterwards (footprint), and the time of a random load over it (throughput). A quarter of the heap
+has a few empty pages, a quarter is almost empty, a quarter shares pages with the child, and a quarter
+has pages in swap, so each limit decides about its own part. What the footprint costs a real program
+depends on how its heap looks; this mix is an assumption. khugepaged is made to look at once by writing
+its live `scan_sleep_millisecs` back: that ends its pause and changes no setting. It visits all
+programs in turn, so other programs' heaps get their huge pages earlier than they would have, by the
+limits of that run. After 1.5 s the run goes on without a result. The lines read fit in the cache, so
+the time is the page walk almost alone; it is read against 100 ns, a load from memory. Not measured:
+khugepaged's pace (`pages_to_scan`, `scan_sleep_ms`, `alloc_sleep_ms`), which shows over minutes, and
+`khugepaged_defrag`, which acts only when no free 2 MB block is left. KSM is not measured either: its
+result repeats, but it only says how fast pages merge that the benchmark itself made equal.
+
+These groups are families of their own, and an objective sums over families, so the other rows
+keep their scale and the benchmark set numbers stay as they are.
+
 **Storage suite** (IO phase, `size` = 256 MiB, 512 with `--thorough`; unlinked
 temp files):
 
@@ -901,6 +1023,21 @@ temp files):
 | the same from several threads | IOPS (thr), busy CPU per read incl. irq (pwr) | iostats, add_random, nomerges, rq_affinity, scheduler |
 | random reads while a second writer streams and commits | read tail under writes (lat) | writeback throttling, scheduler, queue depth, dirty window |
 | sparse first touches of a cold mmap | mmap fault tail (lat), page cache brought in (mem) | read-ahead (fault read-around) |
+
+With a small-file row in the session (`calib::FILE_KEYS`: three ext4 rows, four F2FS rows of
+the two slots and the F2FS memory share) two more steps run, about 0.2 s per run:
+
+| step | metric (objective) | what moves it |
+|---|---|---|
+| list 8192 files in 64 directories with every file's record, straight after the cache drop | cold file listing ms (thr) | ext4 inode read-ahead, F2FS directory read-ahead |
+| write 256 files of 4, 32 and 128 KiB, every 8th fsynced, then commit; median of 3 rounds | small files written ms (thr) | ext4 small-file limit and preallocation, F2FS accounting |
+
+The listed files are made once per session, in a private `.centurion-files-*` directory in
+`--dir`. It is removed when the session ends; after a crash the next session removes it. The
+new files add 13 MiB of writes per run. A row is left out when `--dir` is on another file
+system or another F2FS volume, or with `CENTURION_IO_SCOPED_CACHE` (no global cache drop, so
+no cold listing). The rows of a numbered F2FS slot are measured for the report only: the
+number may name another volume later, so autotune does not pick them.
 
 The disk is the one holding `--dir` (default: the first of `/var/tmp`,
 `/var/cache`, `/home`, `/` on a local disk; found through mountinfo, LUKS/LVM
@@ -915,7 +1052,7 @@ runs the I/O benchmark, so a full session writes less than before.
 **Objective scale.** An objective used to be the mean of its metrics. A knob moves
 the one or two metrics it acts on, so every benchmark added made every knob look
 smaller: a 10 % better frame tail among eight latency metrics came out as 1.3 %,
-under the 0.03 margin whatever the evidence. An objective is the gain *summed*
+under the 0.03 margin of that time whatever the evidence. An objective is the gain *summed*
 over its scenarios, counted as if two of them carried it (mean × k/2, never below
 the mean): that frame tail is worth 5 %, and a knob lands on the same scale whether
 or not the session also ran the memory probes.
@@ -1022,7 +1159,7 @@ process per objective (Bayesian regression in kernel form):
 - then a **joint pass** searches the best combination of all calibrated knobs
   together — coordinate ascent, joint moves of coupled pairs, restarts — on the
   posterior mean minus 0.5 sd, minus modesty and learned rollback risk, and a
-  margin (0.02) that every change must pay by itself. Modesty counts half here
+  margin (0.016) that every change must pay by itself. Modesty counts half here
   (0.05 × deviation): these are measured values, not estimates, and with 0.03 and
   0.10 a knob needed a gain of about 6 %, so many small gains were lost one by one.
   The calibration still chooses its runs with
@@ -1032,7 +1169,9 @@ process per objective (Bayesian regression in kernel form):
   On eight simulated machines that were not used to choose the values (`calsim.rs`,
   `joint_thresholds`) this took 233 changes instead of 132 and 42 % more true gain, and
   still none where no knob had an effect; with effects 0.4 times as large, 21 instead of
-  2. 3 of these 254 changes made things worse. Not checked on hardware: verify a preset
+  2. 3 of these 254 changes made things worse. That was with a margin of 0.02; 0.016 on four of
+  the machines took 198 changes instead of 183, 2.4 % more true gain, still none where no knob
+  had an effect, and 2 changes that made things worse instead of none. Not checked on hardware: verify a preset
   as a whole with `centurion-calibrate --verify`. The per-knob choices are
   the starting point, so the outcome is never worse under the model; a rule's
   choice among them is held unless the model credibly contradicts it (see
@@ -1093,6 +1232,7 @@ sudo centurion-calibrate --scene Gaming            # measure in the Gaming scene
 sudo centurion-calibrate --verify "Auto Gaming"    # the whole preset against the boot state (ABBA)
 sudo centurion-calibrate --gpu-coupling            # while a GPU-bound game runs: CPU-GPU power coupling
 sudo centurion-calibrate --wifi-probe              # connected to Wi-Fi: what power save adds to the way to the gateway
+sudo centurion-calibrate --wifi-probe --only net.iwlwifi_uapsd   # the same for the adapter's own sleep (Intel, Realtek)
 sudo centurion-calibrate --field ~/flm/*.csv       # import game sessions' frame-time logs (A/B)
 sudo centurion-calibrate --schedule-boot --sessions 4   # calibrate at the next boot (idle, on AC)
 centurion-calibrate --status                       # boot calibration status
@@ -1104,6 +1244,8 @@ sudo centurion-calibrate --only @io --dir /mnt/games   # storage only, measured 
 sudo centurion-calibrate --budget 30 --phase load  # load phase only
 sudo centurion-calibrate --seed 7 --no-confirm     # other random design; skip the confirmation runs
 sudo centurion-calibrate --oat                     # legacy one-knob-at-a-time flow
+centurion-calibrate --parked --verdicts            # settings left out of calibration, and what the data say about the others
+sudo centurion-calibrate --park KEY                # leave a setting out; --unpark KEY measures it again
 centurion-calibrate --show                         # effects per value (n = evidence), pair/triple interactions, model quality
 ```
 
@@ -1127,13 +1269,15 @@ All options:
 | `--list` | the plan: knobs and values, excluded keys and why, depth or progressive stage per phase, runs and time, rows logged (no root needed) |
 | `--list --json [--need]` | the same as data, with the state of every group: coverage, minutes the first look still takes, knobs still open. `--need` also fits the model and ranks the groups by the expected loss of deciding with today's knowledge |
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
-| `--restore` | put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
+| `--parked [--verdicts] [--json]` | settings left out of calibration and why; `--verdicts` also judges the others (no root needed, see *Settings left out of calibration*) |
+| `--park K1,K2,…` / `--unpark K1,K2,…` | leave settings out of the calibrations to come / measure them again |
+| `--restore` | (the guard of a killed calibration runs it by itself) put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
 | `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
 | `--verify NAME [--rounds N] [--io] [--phase load] [--goal G\|all] [--sequential]` | the whole preset NAME against the boot state, ABBA |
 | `--gpu-coupling [--secs S]` | CPU-GPU power coupling while a GPU-bound load runs |
-| `--wifi-probe [--secs S]` | answer times of the local gateway with Wi-Fi power save on and off (default 180 s) |
+| `--wifi-probe [--only KEY] [--secs S]` | answer times of the local gateway with Wi-Fi power save, or the adapter's own sleep switch KEY, on and off (default 180 s) |
 | `--field LOG... [--game NAME]` | import game sessions' frame-time logs (see *Field evidence*) |
 | `--schedule-boot [--sessions N] [--budget MIN] [--scene NAME]`, `--cancel-boot` | calibration at the next boot |
 | `--status` | boot calibration status (JSON) |
@@ -1154,6 +1298,46 @@ the doubt is. Offline check of the design against a noisy synthetic machine
 centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep is
 `cargo test --release -p centurion-helpers --bin centurion-calibrate sweep -- --ignored --nocapture`.
 
+### Settings left out of calibration
+
+A session that ends normally judges every setting of the whole plan and stops measuring those the data show to
+have no effect, so later sessions spend their time on the rest. Only the measuring stops: the rows stay, and
+autotune keeps its rule for the setting and what the model knows about it.
+
+"No effect" and "not measured enough" are kept apart. A setting is left out by data only when
+
+- every value the plan offers was measured in at least 3 sessions, in every phase the setting belongs to;
+- every objective that counts has a model (one that no run of the phase could measure is named in `unmeasured`);
+- for every value, goal (and your own weights, if the session was given them) and measured context, the 80 % interval
+  of the effect lies inside the joint pass's margin, for the setting alone and on top of the goal's best configuration.
+
+The interval is what the runs alone say, without the model's prior. The prior expects small effects, so with it a
+setting that was hardly measured looks like one without any. The rule was chosen on synthetic machines
+(`calsim::parking_rates`, an ignored test, repeats the check on others).
+
+A setting you take back is measured again and can be left out by data only after 3 new sessions. One left out by data
+also comes back by itself when a phase's benchmark set changes, because the new one may see it. One you leave out
+stays out until you take it back. `--only KEY` measures a setting that is left out, without taking it back. What is
+excluded for safety or never offered here is not on this list and cannot be brought in with it (`--list` says why).
+
+`centurion-calibrate --parked --json` needs no root (`schema` 1, `kind` "calibration_parked"):
+
+- `parked[]`: `key`, `label` (null for the families without a row of their own), `by` ("data" or "user"), `t`,
+  `kernel`, `other_kernel` (recorded on another kernel version), `active` (false: measured again because the
+  benchmarks changed). By data also `reference`, `values`, `sessions` (of the least measured value), `runs`, `margin`,
+  `unmeasured` and `effect`, the widest one: `value`, `phase`, `goal`, `mean`, `lo`, `hi`, as utility (0.01 is about
+  1 %, + is better).
+- `taken_back[]`: `key`, `label`, `t`.
+- `verdicts`: null, or with `--verdicts` (fits the models, which takes seconds on a long log) one per setting still
+  measured: `verdict` "no_effect" (left out at the end of the next session), "effect" or "open", and for "open" `why`:
+  "sessions" (too few), "objective" (one that counts has no model yet), "precision" (the interval reaches over the
+  margin) or "combination" (it does so only on top of a goal's best configuration); `effect` can be null.
+- `margin`, `interval` and `min_sessions`: the rule's numbers.
+
+The page is Optimize → Calibration → Left out (`calibrationreportpage.cpp`): the list, and *Measure again* for the selected settings.
+The window changes the list through tune-helper: `{"op":"calibration_park","park":[key,..]}` or `"unpark"`; the answer
+is `{"ok":true}` or `ok` false with `error`. It is refused while a calibration runs.
+
 ## Settings added with benchmark set 5
 
 | knob | how it is decided |
@@ -1163,7 +1347,8 @@ centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep 
 | `kernel.nmi_watchdog` | scored: off saves a performance counter per CPU and its NMIs, and costs the hard-lockup trace. The estimate alone never clears the margin; a measured idle-power gain can. `nowatchdog` / `nmi_watchdog=` on the command line wins. The soft-lockup detector (`kernel.watchdog`) is still never turned off |
 | `sched.feat_sis_util`, `sched.feat_ttwu_queue`, `sched.feat_cache_hot_buddy`, `sched.feat_wakeup_preemption`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline` | measured only (no rule): wake-up search width, remote wake-ups by IPI or directly, buddies kept on their cache, batch behaviour |
 | `sched.feat_pick_buddy`, `sched.feat_delay_zero`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_wa_bias`, `sched.feat_util_est`, `sched.feat_ni_random` | measured only (no rule): honouring the next buddy, lag clipping of delayed dequeues, wake-affine idle / load / bias steps, utilisation estimates for frequency ramp-up, new-idle balancing by random draw. Idle and load phases like the other EEVDF bits |
-| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_hrtick_dl`, `sched.feat_paranoid_avg` | never tested and never set (`calib::EXCLUDED`): accounting or deadline-class switches whose effect a run cannot resolve. Manual only (Optimizations → Scheduler) |
+| `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_paranoid_avg` | measured only (no rule): idle and load phases like the other EEVDF bits |
+| `sched.feat_hrtick_dl` | never tested and never set (`calib::EXCLUDED`): only programs of the deadline class feel it, and the benchmarks have none. Manual only (Optimizations → Scheduler) |
 | `blk.max_sectors_kb` | measured in the IO phase: ¼ and ½ of the live request size, jointly with read-ahead and the elevator |
 | `clock.source` | structural: switched back to `tsc` when another clock is in use and the kernel still lists the TSC. Never benchmarked |
 | launch block `timerslack_ns` | Gaming: 1 ns for the game's process tree (`centurion-gamemode RUN` / `WRAP`); in the GUI: Game launch → *Precise timers* |
@@ -1177,10 +1362,11 @@ centurion-helpers --bin centurion-calibrate sequential`; the noise/budget sweep 
 | launch block `zram_recompress` | manual: game start marks every zram page idle, the POST that ends game mode recompresses the pages still idle (`type=idle`, at most 16384 pages per device). Needs a recompression algorithm from the boot zram configuration: the kernel refuses `recomp_algorithm` on an initialised device, so it is not a knob |
 | `blk.kyber_*`, `blk.dl_*`, `blk.bfq_*` | manual (`EXCLUDED`): `queue/iosched/*` of the active elevator; the rows exist only where that elevator runs and come after `blk.scheduler` in the table, so apply writes them once it is active |
 | `btrfs.discard_*` | manual (`EXCLUDED`): async discard pacing of every mounted btrfs file system |
-| `kernel.yield_type` | manual (`EXCLUDED`), Project C kernels only. On such a kernel the profile says so and the scheduler rules (`sched.*`, `kernel.sched_*`) are dropped |
+| `kernel.yield_type` | measured only (no rule), Project C kernels only. On such a kernel the profile says so and the scheduler rules (`sched.*`, `kernel.sched_*`) are dropped |
 | `net.tcp_notsent_lowat`, `net.tcp_fastopen`, `net.gro_flush_timeout`, `net.napi_defer_hard_irqs`, `net.busy_poll`, `net.busy_read`, `net.napi_threaded` | manual (Network group: no network benchmark). Per-interface rows cover every physical interface. NAPI threads are ordinary kthreads: the soft-park partition moves them off the game CCD by itself |
 | `thp.use_zero_page`, `vm.compact_unevictable_allowed` | measured in the load phase (generic flip) |
-| `thp.khp_max_ptes_shared`, `mm.ksm_advisor`, `vm.dirtytime_expire_seconds` | manual (`EXCLUDED`, same reasons as their khugepaged / KSM / dirty-expire siblings) |
+| `thp.khp_max_ptes_shared` | measured only (no rule), by the collapse probe |
+| `mm.ksm_advisor`, `vm.dirtytime_expire_seconds` | manual (`EXCLUDED`, same reasons as their KSM / dirty-expire siblings) |
 | `mm.ksm_pages_to_scan`, `mm.ksm_sleep_ms`, `mm.damon_reclaim` | manual (`EXCLUDED`): KSM scan pacing (no effect while KSM is off) and DAMON proactive reclaim (acts on pages idle for minutes). Kernel tuning page |
 | `pm.ec_no_wakeup`, `pm.freeze_filesystems`, `pm.disk_events_poll_ms` | manual (Devices group: no idle-power or suspend benchmark). EC wake-ups in s2idle, file-system freeze before suspend, removable-disk media polling |
 
@@ -1220,7 +1406,7 @@ picks it; a shallow cap with a real measured latency gain can still win for gami
   Jan 2026, and releases ship with it off. Only a measurement turns it on.
 - `wq.affinity_scope` goes back to the kernel's default: `cache_shard` since 7.1, `cache` before.
 - `kernel.rcu_expedited` left at 1 is set to 0, unless `rcupdate.rcu_expedited` is on the kernel
-  command line: then it is your choice and only noted. `kernel.rcu_normal` is manual.
+  command line: then it is your choice and only noted. A measurement can overrule it.
 
 ## Storage
 

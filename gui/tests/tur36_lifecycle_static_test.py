@@ -17,6 +17,11 @@ assert '&operations::Events::helperChanged' in co and 'QTimer::singleShot(250, t
 assert 'recoveryCancelled_ = true; stop_->setEnabled(false);' in co
 assert 'search_.reset(); replay_.reset();' in co
 assert 'window.prepareForSignalExit()' in main and 'sn->setEnabled(false);' in main
+# Nothing may wait for an answer before app.exec(): a quit signal is lost there, and the tray icon is not up yet.
+start=main[main.index('installQuitSignals(app, win);'):main.index('const int rc = app.exec();')]
+assert start.index('installTray(') < start.index('warnUnknownModel()') and '.exec()' not in start
+warn=main[main.index('static void warnUnknownModel() {'):]
+assert 'exec()' not in warn[:warn.index('\n}\n')]
 assert '&operations::Events::changed, &window, finish, Qt::QueuedConnection' in main
 assert '&operations::Events::changed, this, &MainWindow::sampleOperations' in window
 assert '&MainWindow::operationHistoryChanged, &dialog, refresh' in window

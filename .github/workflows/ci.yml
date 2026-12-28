@@ -59,34 +59,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2
 
-  gui:
+  # These read files of every part of the repository, so they run for every change.
+  python:
     runs-on: ubuntu-24.04
     env:
       QT_QPA_PLATFORM: offscreen
       ASAN_OPTIONS: detect_leaks=0  # Qt keeps process-lifetime allocations
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends
-             qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus ccache
-      # Pull requests start from the newest cache of experimental or main; only pushes there store one.
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: .ccache
-          key: ccache-gui-${{ github.run_id }}
-          restore-keys: ccache-gui-
-      - run: cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
-             -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF
-             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - run: ccache --zero-stats && cmake --build build --parallel "$(nproc)" && ccache --show-stats
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: github.event_name == 'push'
-        with:
-          path: .ccache
-          key: ccache-gui-${{ github.run_id }}
-      - run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
+             qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus
+             acpica-tools
       - run: python3 gui/tests/translation_tr_test.py
       - run: python3 gui/tests/console_watch_static_test.py
       - run: python3 gui/tests/review_98a6bee_static_test.py
@@ -142,10 +126,61 @@ jobs:
       - run: python3 tests/test_session_audit_static.py
       - run: python3 tests/gentoo_manifest_static_test.py
       - run: python3 tests/test_lpm_collect.py
-      - run: sudo apt-get install -y --no-install-recommends acpica-tools
       - run: python3 tests/test_lpm_collect_privacy.py
       - run: python3 tests/test_nov2026_security_fixes_static.py
       - run: python3 tests/test_security_2026_12_24.py
+
+  # The build of the interface and its tests: only for pull requests that can change them, and after every merge.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      gui: ${{ steps.paths.outputs.gui }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          gui=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the merge of the pull request, its first parent the base branch. Cargo.toml holds the GUI's version.
+            files="$(git diff --name-only HEAD^1 HEAD)"
+            grep -qE '^(gui/|Cargo\.toml$|\.github/workflows/ci\.yml$)' <<<"$files" || gui=false
+          fi
+          echo "gui=$gui" | tee -a "$GITHUB_OUTPUT"
+
+  gui:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.gui != 'false' }}
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      ASAN_OPTIONS: detect_leaks=0  # Qt keeps process-lifetime allocations
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends
+             qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus ccache
+      # Pull requests start from the newest cache of experimental or main; only pushes there store one.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .ccache
+          key: ccache-gui-${{ github.run_id }}
+          restore-keys: ccache-gui-
+      - run: cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
+             -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF
+             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: ccache --zero-stats && cmake --build build --parallel "$(nproc)" && ccache --show-stats
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: github.event_name == 'push'
+        with:
+          path: .ccache
+          key: ccache-gui-${{ github.run_id }}
+      - run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
       - name: Visual comparison artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

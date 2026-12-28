@@ -152,7 +152,9 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
 
     // A laptop shut in a bag but still awake gets one tray warning after this long (LidWatch; 0 = never).
     auto *bag = new QHBoxLayout;
-    bag->addWidget(new QLabel(tr("Warn when the lid has been closed this long and the machine is still awake (minutes, 0 = never):")));
+    auto *bagText = new QLabel(tr("Warn when the lid has been closed this long and the machine is still awake (minutes, 0 = never):"));
+    bagText->setWordWrap(true);
+    bag->addWidget(bagText, 1);
     auto *minutes = new QSpinBox;
     minutes->setRange(0, 240);
     minutes->setValue(guiSettings().value(QStringLiteral("sleep/bag_warn_min"), 10).toInt());

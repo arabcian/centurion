@@ -25,6 +25,7 @@ struct Entry {
 /// In a narrow window the list keeps only the pictures; the names are in the tooltips.
 class Key final : public QPushButton {
 public:
+    static constexpr int NARROW = 110;  ///< below this only the picture
     explicit Key(const QString &glyph, QWidget *parent = nullptr) : QPushButton(parent), glyph_(glyph) {
         setObjectName(QStringLiteral("groupKey"));
         setCheckable(true);
@@ -45,7 +46,7 @@ public:
     const Entry &entry() const { return entry_; }
     /// One height, with a second line or without: the keys of all views stand at the same places.
     QSize sizeHint() const override { return {200, std::max(46, fontMetrics().height() * 2 + 12)}; }
-    QSize minimumSizeHint() const override { return {44, sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {40, sizeHint().height()}; }
 protected:
     void paintEvent(QPaintEvent *) override {
         QStyleOptionButton option;
@@ -55,7 +56,7 @@ protected:
         style()->drawControl(QStyle::CE_PushButton, &option, &p, this);
         if (!isEnabled()) p.setOpacity(0.55);
         const double size = std::min(30.0, height() - 8.0);
-        const bool narrow = width() < 110;
+        const bool narrow = width() < NARROW;
         dials::tile(p, QRectF(narrow ? (width() - size) / 2 : 9, (height() - size) / 2, size, size), glyph_, glyphs::ink(glyph_));
         if (narrow) return;
         QRectF line = QRectF(rect()).adjusted(9 + size + 10, 0, -13, 0);
@@ -124,7 +125,9 @@ public:
         auto *l = new QLabel(text, host_);
         l->setProperty("role", "muted");
         l->setContentsMargins(10, keys_.isEmpty() ? 6 : 12, 4, 4);
+        l->setProperty("caption", true);
         add(l);
+        l->setVisible(width() >= Key::NARROW);
     }
     void line() {
         auto *rule = new QFrame(host_);
@@ -147,6 +150,13 @@ public:
         return nullptr;
     }
     void mark(const QString &id) { for (Key *k : std::as_const(keys_)) k->setChecked(k->property("id").toString() == id); }
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        // Beside pictures alone a caption would be cut, and make the list wider than its place.
+        for (QLabel *l : host_->findChildren<QLabel *>(Qt::FindDirectChildrenOnly))
+            if (l->property("caption").toBool()) l->setVisible(width() >= Key::NARROW);
+        QScrollArea::resizeEvent(e);
+    }
 private:
     void add(QWidget *w) { column_->insertWidget(column_->count() - 1, w); w->show(); }
     QWidget *host_;

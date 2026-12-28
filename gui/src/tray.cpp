@@ -309,6 +309,12 @@ void Tray::setUpMenu() {
     if (theme::experimentalEnabled() && TrayPopup::supported()) {
         card_ = new TrayMenu(menu_);
         connect(this, &QObject::destroyed, card_, &QObject::deleteLater);
+        // Closing this presentation cancels its watchdog and any queued refresh. A later
+        // popup resets drawn(), so an old watchdog must not judge that new presentation.
+        connect(card_, &TrayMenu::closed, this, [this] {
+            cardCheck_.stop();
+            cardRefresh_.stop();
+        });
         if (auto *access = win_->lightingAccess())
             connect(card_, &TrayMenu::closed, this, [this, access] {
                 if (adminFromTray_ && access->granted() && !(quick_ && quick_->isVisible())) adminRelease_.start();
@@ -317,11 +323,11 @@ void Tray::setUpMenu() {
         cardRefresh_.setSingleShot(true);
         cardRefresh_.setInterval(CARD_REFRESH_MS);
         connect(&cardRefresh_, &QTimer::timeout, card_, [this] {
-            if (!card_->isVisible()) return;
+            if (!card_ || !card_->isVisible()) return;
             rebuild();
-            card_->reload();
+            if (card_) card_->reload();
         });
-        const auto refresh = [this] { if (card_->isVisible()) cardRefresh_.start(); };
+        const auto refresh = [this] { if (card_ && card_->isVisible()) cardRefresh_.start(); };
         connect(card_, &TrayMenu::acted, card_, refresh);
         connect(&operations::events(), &operations::Events::changed, card_, refresh);
         connect(win_->home(), &HomeTab::profileChanged, card_, refresh);
@@ -350,17 +356,21 @@ void Tray::followMenu(QMenu *menu) {
 void Tray::openCard() {
     // Queued: the desktop waits for the answer to the call that brought us here.
     if (card_) QTimer::singleShot(0, card_, [this] {
-        if (card_->isVisible() || card_->justHidden()) return;
+        if (!card_ || card_->isVisible() || card_->justHidden()) return;
         quick_->hide();
         adminRelease_.stop();
         rebuild();
         const QRect icon = geometry();
-        card_->popup(icon.isValid() ? QPoint(icon.left() + TrayPopup::ICON_HALF, icon.center().y()) : QCursor::pos());
+        // Arm before popup: a synchronous close during show must cancel this check too.
         cardCheck_.start();
+        card_->popup(icon.isValid() ? QPoint(icon.left() + TrayPopup::ICON_HALF, icon.center().y()) : QCursor::pos());
     });
 }
 
 void Tray::giveMenuToDesktop() {
+    if (!card_) return;
+    cardCheck_.stop();
+    cardRefresh_.stop();
     qWarning("The tray menu could not be shown as a card; the desktop draws it from now on.");
     card_->hide();
     card_->deleteLater();
@@ -901,11 +911,11 @@ void Tray::rebuild() {
             if (claimCooldown()) applyGpuProfile(tr("GPU Curve"), n);
         });
     nm->addSeparator();
-    connect(nm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset curve")), &QAction::triggered, this, [this, nv] {
+    connect(nm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset All")), &QAction::triggered, this, [this, nv] {
         if (!claimCooldown()) return;
-        notify(tr("GPU Curve"), tr("Resetting the curve…"));
-        nv->resetCurve([this](bool ok, const QString &error) {
-            notify(tr("GPU Curve"), ok ? tr("The curve is back to stock.") : tr("The curve was not reset: %1").arg(error.isEmpty() ? tr("see the GPU Curve page") : error));
+        notify(tr("GPU Curve"), tr("Resetting the GPU…"));
+        nv->resetAll([this](bool ok, const QString &error) {
+            notify(tr("GPU Curve"), ok ? tr("The GPU is back to stock.") : tr("The GPU was not fully reset: %1").arg(error.isEmpty() ? tr("see the GPU Curve page") : error));
         });
     });
     nm->setEnabled(!nv->busy());  // greyed while an NVIDIA helper call is in flight
@@ -996,8 +1006,13 @@ void Tray::rebuild() {
             add(tr("Auto"), 0);
             sub->addSeparator();
             const int start = std::max(100, (f.min + 99) / 100 * 100);
-            for (int r = start; r <= top; r += 100) add(tr("%1 RPM").arg(r), r);
-            if (top % 100) add(tr("%1 RPM (max)").arg(top), top);
+            // About ten steps, so the menu fits a small screen; Overview takes any speed. The one that is set is always among them.
+            const int step = std::max(100, ((top - start) / 10 + 99) / 100 * 100);
+            QList<int> speeds;
+            for (int r = start; r < top; r += step) speeds.append(r);
+            if (f.target > 0 && f.target < top && !speeds.contains(f.target)) speeds.insert(std::lower_bound(speeds.begin(), speeds.end(), f.target), f.target);
+            for (int r : std::as_const(speeds)) add(tr("%1 RPM").arg(r), r);
+            if (top > 0) add(top % 100 ? tr("%1 RPM (max)").arg(top) : tr("%1 RPM").arg(top), top);
         }
         fm->setEnabled(!home->fanBusy());
     }

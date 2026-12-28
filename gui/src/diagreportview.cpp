@@ -273,6 +273,10 @@ void exploreHardware(QWidget *owner, diag::Table table, std::shared_ptr<QJsonObj
         }
     } else restore();
     if (!wanted.isEmpty()) restore();
+    for (int c = 0; c < model->columnCount(); ++c) {
+        tree->resizeColumnToContents(c);
+        tree->setColumnWidth(c, std::min(tree->columnWidth(c), tree->fontMetrics().averageCharWidth() * 60));
+    }
     updating = false;
     QObject::connect(search, &QLineEdit::textChanged, &dlg, [&](const QString &query) {
         updating = true;
@@ -449,7 +453,11 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
             }
             tree->expandToDepth(1);
             tree->header()->setStretchLastSection(true);
-            tree->resizeColumnToContents(0);
+            // Whole numbers and dates; a very long text stops where its column would push the others out.
+            for (int c = 0; c < tree->columnCount(); ++c) {
+                tree->resizeColumnToContents(c);
+                tree->setColumnWidth(c, std::min(tree->columnWidth(c), tree->fontMetrics().averageCharWidth() * 60));
+            }
             layout->addWidget(tree, 1);
             auto *details = new QPlainTextEdit; details->setReadOnly(true); details->setMaximumHeight(dlg.fontMetrics().height() * 8);
             layout->addWidget(details);
@@ -1203,7 +1211,7 @@ void DiagReportView::setCompact(bool compact) {
             static_cast<QVBoxLayout *>(layout())->insertWidget(1, head_);
             search_->setParent(this);  // still the incident focus, set by the page
             search_->hide();
-            old->deleteLater();
+            delete old;  // at once: it would still put the two lists it held in their old places
             bar_->hide();
             head_->setVisible(hasReport_);
         } else {

@@ -70,6 +70,15 @@ pub fn available() -> Vec<&'static str> {
         .filter(|n| binary(n).is_some())
         .collect()
 }
+/// What a calibration compares with the kernel's own scheduler: every installed one as it starts, then its modes
+/// that start it differently.
+pub fn trials(installed: &[&str]) -> Vec<String> {
+    let modes = installed.iter().flat_map(|n| {
+        let mut seen = vec![builtin_args(n, "auto")];
+        MODES.iter().filter(move |m| { let a = builtin_args(n, m); if seen.contains(&a) { false } else { seen.push(a); true } }).map(move |m| format!("{n}.{m}"))
+    });
+    installed.iter().map(|n| n.to_string()).chain(modes).collect()
+}
 fn mode_number(mode: &str) -> Option<u32> {
     MODES.iter().position(|m| *m == mode).map(|i| i as u32)
 }
@@ -1112,6 +1121,14 @@ pub fn conflict(values: &Map<String, Value>, currently_active: bool) -> Option<S
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+    #[test]
+    fn a_calibration_tries_every_scheduler_and_the_modes_that_differ() {
+        let t = trials(&["lavd", "rusty", "bpfland"]);
+        assert_eq!(t[..3], ["lavd", "rusty", "bpfland"], "the schedulers first");
+        assert_eq!(t[3..], ["lavd.gaming", "lavd.powersave", "lavd.server", "bpfland.gaming", "bpfland.powersave", "bpfland.lowlatency", "bpfland.server"]);
+        for v in &t { assert!(request(v).is_ok(), "{v}"); }
+        assert!(trials(&[]).is_empty());
+    }
     fn spec(b: Backend, n: &str, m: &str) -> Spec {
         Spec {
             backend: b,

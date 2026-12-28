@@ -21,7 +21,7 @@ checks = {
  'Ryzen tuning tabs precede monitoring tabs': ordered(files['ryzentab.cpp'], 'tabs->addTab(curveScroll, tr("Curve Optimizer"))', 'new RyzenAdvanced(tabs,', 'tabs->addTab(smu, tr("SMU Telemetry"))', 'tabs->addTab(raw, tr("Raw PM Table"))') and ordered(files['ryzenadvanced.cpp'], 'tabs_->addTab(curves_, tr("Curve Shaper / iGPU"))', 'tabs_->addTab(limits_, merged_ ? tr("Curve Shaper / PBO") : tr("PBO / DPTC"))'),
  'Ryzen readings stand over every page': 'readings_ = new PagesHeader(tabs)' in files['ryzentab.cpp'] and 'strip->addWidget(tiles)' in files['ryzentab.cpp'],
  'NVIDIA uses original full-width VfCurveWidget': 'root->addWidget(curve, 1)' in files['nvidiatab.cpp'] and 'vf_ = new VfCurveWidget' in files['nvidiatab.cpp'],
- 'NVIDIA original write/reset operations retained': all(t in files['nvidiatab.cpp'] for t in ['applyOffsets', 'reset_all', 'resetCurve', 'toggleDefault']),
+ 'NVIDIA original write/reset operations retained': all(t in files['nvidiatab.cpp'] for t in ['applyOffsets', 'reset_all', 'resetAll', 'toggleDefault']),
  'Optimize autotune parameters preserved': all(t in files['optimizetab.cpp'] for t in ['autoGoal_', 'autoCtx_', 'weightsBtn', 'calBtn', 'applySelected']),
  'Health reports from real overview helper': 'userhelper::run(req' in files['overviewpage.cpp'] and 'rebuildCards(cards)' in files['overviewpage.cpp'],
  'Health actions have actual destinations': all(t in files['healthtab.cpp'] for t in ['"smart"', '"tools"', '"klog"', 'showPage(page)']),

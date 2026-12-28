@@ -40,6 +40,7 @@ implemented and described here; the later phases are a proposal.
 centurion-gpustress list
 centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
 centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]
+centurion-gpustress wait --device <pci>
 ```
 
 - `--load` chooses the work of the core test: `mix` (§5d, the default) or one load alone: `classic` (§5), `exact` (§5a),
@@ -54,6 +55,14 @@ centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|
 - `--seconds` is the test time after start-up. The tool ends itself at the deadline (finishing the
   current pass is not required; no new submission after it, and those in flight are waited for and counted).
 - SIGTERM / SIGINT: submit nothing more, finish what is in flight (well under a second), print the `end` line with `"status":"stopped"`.
+
+## 2a. `wait`: how long a program waits for the GPU
+
+Not a stability test: `centurion-calibrate` measures the row *NVIDIA GPU IRQ CPU affinity* with it. The process opens the device
+and prints `{"ev":"ready"}`. For every line on stdin it sends short pieces of work (about 0.5 ms each) one after another for 0.3 s and prints
+`{"ev":"wait","us":U,"waits":N}`: the mean time from sending to being back, less the time the GPU worked by its own timestamps, as the
+median over blocks of 16. What is left is the submission, the interrupt and the wake-up. The end of stdin ends it (exit code 0); an
+error is one line `{"ev":"error","msg":"…"}`, then code 2 (the GPU failed) or 3 (no device, no timestamps).
 
 ## 3. Output (stdout, one JSON object per line, flushed per line)
 
@@ -346,7 +355,7 @@ bytes and FMA operations (excluding calibration/reference and comparisons).
 - NVIDIA uses NVML with memory clock type 2. AMD memory/core frequencies are converted from Hz to MHz. Intel clocks refer to the primary GT; unsupported sensor fields are omitted. `mem_mhz` is the loaded-window memory clock (native clock, not a derived effective data rate), with its own sample count. The separate active-window values are not represented as load-gated samples; this matters for drivers with no utilization sensor.
 - VRAM `progress` / `end` may include `gbps` and `traffic` (schema 1: completed logical read/write bytes, actual elapsed seconds, bandwidth in decimal GB/s, optional GPU-timestamp bandwidth only when all timings are valid). This is test payload throughput, not a DRAM hardware counter. The GUI compares only clean unchanged-curve tests, matching PCI, device, driver, exact allocation and requested duration, at least five complete passes and 60 seconds. A reduction of 5% or more is a warning only; cooling, competing workloads and driver scheduling can affect it.
 - `end.error_stats` contains per-pattern all reported wrong words, 32 XOR-bit counters, single-bit-word counts and word-index bounds, independent of the first-16 / 200-line example cap. Bounds are conservative when one result region spans multiple 2^32-word ranges; `bounds_exact` marks this limitation. CPU-sampled independent errors use the same summary. A lost or unfinished submission cannot report its unread results.
-- The undervolt planner treats weak passes as history, never authorization to lower voltage. A strong pass requires full suite-3 Mix, requested and active duration at least five minutes (two seconds scheduling tolerance), observed kernel log, unchanged curve and fully observed journal, full successful coverage with valid GPU timestamps, at least 40% of requested time in Classic, at least 3.5% in each other load and at least 70% total measured GPU time. These thresholds are conservative engineering choices, not proof of stability. Among comparable positive evidence, measured Classic time, total GPU time, duration and then recency decide which record is shown. A definitive failure outweighs passes; timeout alone stays inconclusive. An older Classic-only run can still be shown as weak evidence; the other single-load passes remain excluded from the planner. Incomplete trailing journal data does not by itself count as a curve change, but it rules out strong positive evidence.
+- The undervolt planner treats weak passes as history, never authorization to lower voltage. A strong pass requires full suite-3 Mix, requested and active duration at least five minutes (two seconds scheduling tolerance), observed kernel log, unchanged curve and fully observed journal, full successful coverage with valid GPU timestamps, at least 40% of requested time in Classic, at least 3.5% in Exact and in Droop, at least 1.5% in Step (it idles for most of its turn on purpose) and at least 70% total measured GPU time. These thresholds are conservative engineering choices, not proof of stability. Among comparable positive evidence, measured Classic time, total GPU time, duration and then recency decide which record is shown. A definitive failure outweighs passes; timeout alone stays inconclusive. An older Classic-only run can still be shown as weak evidence; the other single-load passes remain excluded from the planner. Incomplete trailing journal data does not by itself count as a curve change, but it rules out strong positive evidence.
 
 ### VRAM alternatives (V1, V4)
 

@@ -5,6 +5,7 @@
 #include "livetiles.h"
 #include "theme.h"
 
+#include <cmath>
 #include <QComboBox>
 #include <QStyleOption>
 #include <QStylePainter>
@@ -25,6 +26,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QHelpEvent>
 #include <QPainter>
 #include <QStyle>
@@ -50,7 +52,7 @@ inline QScrollArea *even(QScrollArea *area) {
         QLayout *page = area->widget() ? area->widget()->layout() : nullptr;
         if (!page) return;
         QMargins m = page->contentsMargins();
-        const int bar = max > 0 ? area->verticalScrollBar()->sizeHint().width() : 0;
+        const int bar = max > 0 || area->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOn ? area->verticalScrollBar()->sizeHint().width() : 0;
         if (m.left() == m.right() + bar) return;
         m.setLeft(m.right() + bar);
         page->setContentsMargins(m);
@@ -103,6 +105,33 @@ private:
     QString plain() const { return text().simplified(); }
 };
 
+/// The same with a second line where one is too short for it.
+class TwoLines final : public Line {
+public:
+    QSize sizeHint() const override { return {200, Line::sizeHint().height() + (lines() - 1) * fontMetrics().lineSpacing()}; }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize && lines() != lines_) { lines_ = lines(); updateGeometry(); }
+        return Line::event(e);
+    }
+    void paintEvent(QPaintEvent *e) override {
+        if (lines() == 1) return Line::paintEvent(e);
+        QTextLayout words(text().simplified(), font());
+        QPainter p(this);
+        p.setPen(palette().color(foregroundRole()));
+        words.beginLayout();
+        const QTextLine first = words.createLine();
+        QTextLine(first).setLineWidth(width());
+        words.endLayout();
+        const int end = first.textStart() + first.textLength(), high = fontMetrics().lineSpacing(), top = (height() - 2 * high) / 2;
+        p.drawText(QRect(0, top, width(), high), alignment(), words.text().left(end).trimmed());
+        p.drawText(QRect(0, top + high, width(), high), alignment(), fontMetrics().elidedText(words.text().mid(end).trimmed(), Qt::ElideRight, width()));
+    }
+private:
+    int lines() const { return fontMetrics().horizontalAdvance(text().simplified()) > width() ? 2 : 1; }
+    int lines_ = 1;
+};
+
 /// A reading for ActionBar::readings(): as wide as its text and the gap before it, nothing while it is empty, cut
 /// with "…" (all of it in the tooltip) where the row ends.
 class Reading final : public Line {
@@ -140,10 +169,10 @@ public:
 };
 
 /// The primary action with its two companions, which are equally wide, so the primary stays on the middle axis.
-/// Without room for three beside each other the companions stand under it.
+/// Without room for three beside each other the companions stand under it. Without a second companion its place stays free.
 class Keys final : public Folding {
 public:
-    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after}, primary_(primary), grid_(new QGridLayout(this)) {
+    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after ? after : new QWidget}, single_(!after), primary_(primary), grid_(new QGridLayout(this)) {
         grid_->setContentsMargins(0, 0, 0, 0);
         grid_->setSpacing(theme::GAP_S);
         place();
@@ -174,13 +203,16 @@ private:
         for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->removeWidget(w);
         if (two_) {
             grid_->addWidget(primary_, 0, 0, 1, 2, Qt::AlignCenter);
-            for (int i : {0, 1}) grid_->addWidget(sides_[i], 1, i, Qt::AlignVCenter);
+            if (single_) grid_->addWidget(sides_[0], 1, 0, 1, 2, Qt::AlignCenter);
+            else for (int i : {0, 1}) grid_->addWidget(sides_[i], 1, i, Qt::AlignVCenter);
         } else {
             int column = 0;
             for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->addWidget(w, 0, column++, Qt::AlignVCenter);
         }
     }
-    QWidget *sides_[2], *primary_;
+    QWidget *sides_[2];
+    const bool single_;
+    QWidget *primary_;
     QGridLayout *grid_;
     bool two_ = false, even_ = true;
 };
@@ -338,7 +370,8 @@ private:
                 y += tall + theme::GAP_S;
             };
             line({1});
-            if (sides) line({0, 2});
+            const bool pair = size[0].height() > 0 && size[2].height() > 0;
+            if (sides && (pair || readings_)) line({0, 2});  // one of them alone stands in the middle, as the keys over it
             else { line({0}); line({2}); }
             y -= theme::GAP_S;
         }
@@ -511,6 +544,8 @@ public:
         place();
         return value;
     }
+    /// The longest text a live value takes (as set on the label): its room is kept from the start.
+    void reserve(QLabel *value, const QString &longest) { longest_[value] = longest; place(); }
     QSize minimumSizeHint() const override {
         const int rows = tileRows();
         return {2 * 120, rows * tall() + std::max(0, rows - 1) * theme::GAP_S};
@@ -533,6 +568,8 @@ public:
     }
 protected:
     bool event(QEvent *e) override {
+        // Only another font, style or visit measures the tiles anew; see place().
+        if (e->type() == QEvent::Show || e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) widest_ = 0;
         if (isVisible() && (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest)) place();
         return QWidget::event(e);
     }
@@ -558,14 +595,28 @@ private:
     }
     int shown() const { return int(std::count_if(tiles_.begin(), tiles_.end(), [](const QWidget *t) { return !dropped(t); })); }
     int tall() const { return std::max(floorTall(), wish_); }
+    /// What the longest text of a value needs beyond the text it shows now.
+    int spare(const QLabel *value) const {
+        const auto longest = longest_.constFind(value);
+        if (longest == longest_.cend()) return 0;
+        const auto wide = [value](const QString &text) {
+            QTextDocument d;
+            d.setDocumentMargin(0);
+            d.setDefaultFont(value->font());
+            d.setHtml(text);
+            return int(std::ceil(d.idealWidth()));
+        };
+        return std::max(0, wide(*longest) - wide(value->text()));
+    }
     void place() {
         const int count = shown();
         if (!count) return;
         // Enlarged contents must not push tiles into a second row, where they would shrink and fit again.
-        if (tall() == floorTall() || !widest_) {
-            widest_ = 0;
-            for (const QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest_ = std::max(widest_, t->layout()->minimumSize().width());
-        }
+        // Nor may a live value: "27%" is a pixel wider than "26%", and at the wrong window width each reading would
+        // move the whole page. So the width only grows while the page is open.
+        if (count != placed_) widest_ = 0;
+        if (tall() == floorTall() || !widest_)
+            for (QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest_ = std::max(widest_, t->layout()->minimumSize().width() + spare(values_.value(t)));
         const int widest = widest_;
         const int fit = std::max(1, (width() + theme::GAP_S) / (std::max(widest, 150) + theme::GAP_S));
         int columns = count;
@@ -590,6 +641,7 @@ private:
     QList<QWidget *> tiles_;
     QHash<QWidget *, QLabel *> values_;
     QHash<QWidget *, dials::Ring *> rings_;
+    QHash<const QLabel *, QString> longest_;
     int columns_ = 0, placed_ = 0, wish_ = 0, widest_ = 0;
 };
 
@@ -862,6 +914,30 @@ private:
     int mode_ = 0;
 };
 
+/// Gives two cards that stand in different columns the height of the taller one, also after a change of font or text.
+class EqualHeight final : public QObject {
+public:
+    EqualHeight(QWidget *one, QWidget *other) : QObject(one), cards_{one, other} {
+        for (QWidget *w : cards_) w->installEventFilter(this);
+        fit();
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::Resize) fit();
+        return false;
+    }
+private:
+    void fit() {
+        int tall = 0;
+        for (const QWidget *w : cards_) {
+            if (!w) return;
+            tall = std::max({tall, w->sizeHint().height(), w->hasHeightForWidth() && w->isVisible() ? w->heightForWidth(w->width()) : 0});
+        }
+        for (QWidget *w : cards_) if (w->minimumHeight() != tall) w->setMinimumHeight(tall);
+    }
+    QPointer<QWidget> cards_[2];
+};
+
 /// A wide middle between two narrow sides of one width. Without the room the middle stands over both sides, then all
 /// three stack.
 class Flanks final : public QWidget {
@@ -916,17 +992,61 @@ private:
     int mode_ = 0, held_ = 0;
 };
 
-/// A choice whose text is cut with "…" instead of at the edge.
-class Choice : public QComboBox {
+/// Two parts beside each other with `one` : `two` of the width, or under each other where the two have less than `least`.
+class Halves final : public QWidget {
+public:
+    Halves(QWidget *first, int one, QWidget *second, int two, int least, int spacing) : box_(new QBoxLayout(QBoxLayout::LeftToRight, this)), least_(least) {
+        box_->setContentsMargins(0, 0, 0, 0);
+        box_->setSpacing(spacing);
+        box_->setSizeConstraint(QLayout::SetNoConstraint);
+        for (QWidget *w : {first, second}) w->setMinimumWidth(1);
+        box_->addWidget(first, one);
+        box_->addWidget(second, two);
+    }
+    bool stacked() const { return box_->direction() == QBoxLayout::TopToBottom; }
+    QSize minimumSizeHint() const override { return {1, box_->minimumSize().height()}; }
 protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        const auto want = width() < least_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+        if (box_->direction() == want) return;
+        box_->setDirection(want);
+        updateGeometry();
+    }
+private:
+    QBoxLayout *box_;
+    const int least_;
+};
+
+/// A choice whose text is cut with "…" instead of at the edge; the tooltip then starts with all of it.
+class Choice : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+    /// The text as it is written in the box.
+    QString shownText() const { return fontMetrics().elidedText(currentText(), Qt::ElideRight, room()); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::ToolTip && shownText() != currentText()) {
+            const QString more = toolTip();
+            QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), more.isEmpty() ? currentText() : currentText() + QStringLiteral("\n\n") + more, this);
+            return true;
+        }
+        return QComboBox::event(e);
+    }
     void paintEvent(QPaintEvent *) override {
         QStylePainter p(this);
         QStyleOptionComboBox o;
         initStyleOption(&o);
         p.drawComplexControl(QStyle::CC_ComboBox, o);
-        const int room = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6;
-        o.currentText = fontMetrics().elidedText(o.currentText, Qt::ElideRight, room);
+        o.currentText = shownText();
         p.drawControl(QStyle::CE_ComboBoxLabel, o);
+    }
+    /// What the text has of the width.
+    int room() const {
+        QStyleOptionComboBox o;
+        initStyleOption(&o);
+        const int icon = o.currentIcon.isNull() ? 0 : o.iconSize.width() + 4;
+        return style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6 - icon;
     }
 };
 

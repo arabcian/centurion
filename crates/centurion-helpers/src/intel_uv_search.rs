@@ -343,7 +343,7 @@ fn stress_bin(name: &str) -> Option<std::path::PathBuf> {
 
 /// centurion-gpustress without the caller's environment: as root, a Vulkan driver or layer must not come from
 /// a variable or a user's home directory.
-fn gpustress() -> Option<std::process::Command> {
+pub fn gpustress() -> Option<std::process::Command> {
     let mut c = std::process::Command::new(stress_bin("centurion-gpustress")?);
     c.env_clear().env("PATH", "/usr/bin:/bin").env("MESA_SHADER_CACHE_DISABLE", "true");
     Some(c)

@@ -362,6 +362,41 @@ fn a_failed_reset_leaves_the_trial_to_its_timer() {
     assert_eq!(trial_state(), "superseded");
 }
 
+/// Acceptance step 2.5: right after a resume the card did not read back as the trial had left it.
+#[test]
+fn a_trial_goes_back_after_a_sleep() {
+    // The second pair has no cap: while the driver wakes up, the card looks as if the baseline were already back.
+    for (a, b) in [(Empty, Manual), (Empty, Uniform), (Manual, Stable)] {
+        for waking in [0, 1, 2, 3, 9] {
+            let before = armed(a, b);
+            run(b).unwrap();
+            crate::trial::finish(Some(TRIAL_ID)).unwrap();
+            run_out();
+            sim::card(|c| { c.slept_ms += 60_000; c.waking = waking; });
+            crate::trial::before_write().unwrap();
+            assert_eq!((held(), trial_state().as_str()), (before, "restored"), "{a:?} → {b:?}, {waking}");
+            assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+        }
+    }
+}
+
+/// What somebody else wrote stays, with and without a sleep, and the journal says what it was.
+#[test]
+fn a_foreign_change_is_never_rolled_back() {
+    for slept in [0, 60_000] {
+        armed(Empty, Manual);
+        run(Manual).unwrap();
+        crate::trial::finish(Some(TRIAL_ID)).unwrap();
+        run_out();
+        sim::card(|c| { c.slept_ms += slept; c.ct[70] = 45_000; c.writes.clear(); });
+        let foreign = held();
+        let e = crate::trial::before_write().unwrap_err();
+        assert!(e.contains("no rollback write (ct[70]: 45000 instead of 200000)"), "{e}");
+        assert_eq!((held(), trial_state().as_str()), (foreign, "unknown"));
+        assert!(sim::card(|c| c.writes.is_empty()));
+    }
+}
+
 /// A curve whose cap is not known (another tool, a refused cap write) goes to stock before a new cap may rise.
 #[test]
 fn an_unknown_cap_does_not_block_the_next_profile() {

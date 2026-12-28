@@ -3,6 +3,7 @@
 //! accumulated across runs.
 //!
 //!   sudo centurion-calibrate [--budget MIN] [--depth lean|deep|max] [--all] [--phase both|idle,load,io,dev]
+//!                           [--measured-margin N]  measured decision/parking margin (default 0.016), not the acquisition margin
 //!                           [--io-budget GiB]   daily write budget of the storage suite (default 20)
 //!                           [--strict]          end the session cleanly when its first reference runs leave the history
 //!                           [--goal G --own-weights JSON]  plan the runs for these autotune weights too, not only the four goals
@@ -13,6 +14,9 @@
 //!                                               groups lack data most, judged by the model (calibrate/need.rs)
 //!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
 //!   centurion-calibrate --verify-history --json  read-only ABBA history without model fitting
+//!   centurion-calibrate --parked [--verdicts] [--json]  settings left out of calibration (calibrate/park.rs);
+//!                                               --verdicts: also what the data say about every other one
+//!   sudo centurion-calibrate --park KEY[,KEY] | --unpark KEY[,KEY]   leave settings out, or measure them again
 //!   sudo centurion-calibrate --restore          put back what an interrupted run changed
 //!   sudo centurion-calibrate --restore --drop   same, and give up originals that cannot be written back
 //!   sudo centurion-calibrate --scene NAME [...] measure in a scene's power context (profile, limits, fan)
@@ -21,7 +25,8 @@
 //!   sudo centurion-calibrate --verify-race NAME1,NAME2[,NAME3,NAME4] --goal G [--rounds N]
 //!                                               diagnostic idle ABBA race, no Apply receipt
 //!   sudo centurion-calibrate --gpu-coupling [--secs S]   CPU-GPU power coupling while a GPU-bound load runs
-//!   sudo centurion-calibrate --wifi-probe [--secs S]     what Wi-Fi power save adds to the way to the gateway
+//!   sudo centurion-calibrate --wifi-probe [--only KEY] [--secs S]     what Wi-Fi power save, or the adapter's own
+//!                                               sleep switch KEY (calib::WIFI_KEYS), adds to the way to the gateway
 //!   sudo centurion-calibrate --field LOG... [--game NAME] import game sessions' frame-time logs (FLM / MangoHud)
 //!   sudo centurion-calibrate --schedule-boot [--sessions N] [--budget MIN] [--scene NAME] | --cancel-boot
 //!   centurion-calibrate --status                boot calibration status
@@ -72,7 +77,9 @@
 //! Optimizations → Restore originals first.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
-use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, MARGIN};
+use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, JOINT_MARGIN, valid_margin};
+#[cfg(test)]
+use centurion_helpers::autotune::MARGIN;
 use centurion_helpers::field::t_crit;
 use centurion_helpers::bench;
 use centurion_helpers::calib::{self, Benches, Calibration, Metric, Objective, Phase, Row, Sample};
@@ -91,6 +98,8 @@ use std::time::{Duration, Instant};
 mod report;
 #[path = "calibrate/need.rs"]
 mod need;
+#[path = "calibrate/park.rs"]
+mod park;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
@@ -294,7 +303,8 @@ impl Journal {
             let orig = tune::baseline_value(t, &f).ok_or_else(|| format!("{key}: original unavailable for {}", f.display()))?;
             if !Self::identity(t, &f, stamp.as_ref()) { return Err("target changed while reading original".into()); }
             if let Some(entry) = recorded.get(&JournalEntry::slot(key, &f)) {
-                if entry.key != key || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
+                // A row next to the wider one it refines: whichever wrote first recorded the original.
+                if !(entry.key == key || tune::nested(&entry.key, key)) || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
             } else {
                 pending.push(JournalEntry { key: key.to_owned(), path: f.clone(), original: orig, stamp: stamp.clone() });
             }
@@ -303,7 +313,21 @@ impl Journal {
         let old_len = self.entries.len();
         self.entries.extend(pending);
         if let Err(e) = self.save() { self.entries.truncate(old_len); return Err(e); }
-        for (f, data, stamp) in &writes { Self::write(t, f, data, stamp.as_ref())?; }
+        let mut held = Vec::new();
+        for (f, data, stamp) in &writes {
+            if let Err(e) = Self::write(t, f, data, stamp.as_ref()) {
+                if !tune::irq_held(f, &e) { return Err(e); }
+                held.push(f.clone());
+            }
+        }
+        // Interrupts the kernel places itself took nothing, so there is nothing to put back.
+        if !held.is_empty() {
+            tune::remember_held_irqs(&held);
+            writes.retain(|(f, ..)| !held.contains(f));
+            self.entries.retain(|e| e.key != key || !held.contains(&e.path));
+            self.save()?;
+            if writes.is_empty() { return Err(format!("{key}: the kernel places every interrupt itself")); }
+        }
         let late = unsettled(writes.len(), |i| { let (f, data, stamp) = &writes[i]; Self::confirmed(t, f, data, stamp.as_ref()) }, std::thread::sleep);
         late.first().map_or(Ok(()), |i| {
             let (f, data, _) = &writes[*i];
@@ -311,8 +335,45 @@ impl Journal {
                         tune::baseline_value(t, f).as_deref().unwrap_or("nothing")))
         })
     }
+    /// Records the originals of everything a switch (`calib::SWITCH_KEYS`) resets behind the journal's back, before it
+    /// is written: a clock driver starts over with its own governor, limits and EPP, and a CPU that comes back
+    /// online with fresh scheduler domains. Nothing is written here, and the restore writes only what differs.
+    fn remember_resets(&mut self, key: &str) {
+        let irqs = key == "cpu.smt" && !tune::irqbalance_running();
+        let mut have: BTreeSet<(PathBuf, String)> = self.entries.iter().map(|e| { let (p, k) = JournalEntry::slot(&e.key, &e.path); (p.to_owned(), k.to_owned()) }).collect();
+        // The restore goes backwards, and in the table each row stands behind those it depends on (governor before EPP).
+        for t in tune::TUNABLES.iter().rev() {
+            if !["CPU", "Scheduler"].contains(&t.group) || !tune::vendor_ok(t) || tune::is_hotplug(t.key) || calib::switch_key(t.key) || tune::scoped_storage(t) { continue; }
+            for f in tune::files(t).into_iter().filter(|f| reset_by_switch(f, irqs)) {
+                let (p, k) = JournalEntry::slot(t.key, &f);
+                if have.contains(&(p.to_owned(), k.to_owned())) { continue; }
+                let Some(original) = tune::baseline_value(t, &f) else { continue };
+                have.insert((p.to_owned(), k.to_owned()));
+                self.entries.push(JournalEntry { key: t.key.to_owned(), path: f, original, stamp: None });
+            }
+        }
+    }
     fn restore(&mut self) -> Vec<String> {
-        self.restore_with(JournalEntry::restore, JournalEntry::confirmed, |journal| journal.save(), || {
+        let (had, resets) = (!self.entries.is_empty(), self.entries.iter().any(|e| resets_others(&e.key)));
+        let mut errs = self.restore_once(resets);
+        // What one row refused because another was not back yet (EPP under the driver's own governor) goes in now.
+        if resets && !errs.is_empty() { errs = self.restore_once(resets); }
+        // Only when `switch` stopped it and every CPU is back; one that does not start keeps its mark.
+        if had { if let Err(e) = tune::powerd_resume() { eprintln!("\n{e}"); } }
+        errs
+    }
+    /// `resets`: the journal holds a switch and, with it, every value the switch may have reset. The switch was
+    /// recorded last and goes back first; of the others only those that differ are written.
+    fn restore_once(&mut self, resets: bool) -> Vec<String> {
+        let write = |e: &JournalEntry| {
+            if !resets { return e.restore(); }
+            if !resets_others(&e.key) { return if e.confirmed() { Ok(()) } else { e.restore() }; }
+            let r = e.restore();
+            std::thread::sleep(tune::HOTPLUG_SETTLE);
+            tune::invalidate_topology();
+            r
+        };
+        self.restore_with(write, JournalEntry::confirmed, |journal| journal.save(), || {
             match std::fs::remove_file(JOURNAL) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -360,6 +421,27 @@ impl Journal {
     }
 }
 
+/// The switches that reset the values of other rows.
+fn resets_others(key: &str) -> bool { key != "sched.ext" && calib::switch_key(key) }
+
+/// The files such a switch may reset. `irqs`: also the interrupts, which leave a CPU that goes offline.
+fn reset_by_switch(path: &std::path::Path, irqs: bool) -> bool {
+    path.starts_with("/sys/devices/system/cpu") || path.starts_with("/sys/kernel/debug/sched/domains") || irqs && path.starts_with("/proc/irq")
+}
+
+/// Writes one switch, with what it resets on record.
+fn switch(j: &mut Journal, key: &str, value: &str) -> Result<(), String> {
+    j.remember_resets(key);
+    j.save()?;
+    // nvidia-powerd must be gone before a CPU is: it can hang the card's firmware otherwise.
+    if tune::offlines_cpus(key, value) { tune::powerd_pause()?; }
+    let r = j.set(key, value);
+    std::thread::sleep(tune::HOTPLUG_SETTLE);
+    tune::invalidate_topology();
+    if r.is_err() { let _ = tune::powerd_resume(); }  // does nothing while a CPU is still offline: then the restore does
+    r
+}
+
 /// Knob group -> writes for one value.
 fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result<(), String> {
     if centurion_helpers::scx::fair_key(key) && centurion_helpers::scx::active(){return Err("fair-class calibration unavailable while sched_ext is active".into());}
@@ -386,8 +468,21 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
             }
             Ok(())
         }
+        k if resets_others(k) => switch(j, k, value),
         _ => j.set(key, value),
     }
+}
+
+/// Order of a run's writes; the restore goes backwards.
+/// First what another row resets or takes away: the elevator resets nr_requests and (bfq) writeback throttling, and
+/// the files of ondemand / conservative go with their governor. Last the rows that refine a wider one, which would
+/// overwrite them. That also puts a die's clock cap before its boost: with boost off the cap's file reads the base
+/// clock, which would be recorded as the original.
+fn write_rank(key: &str) -> u8 {
+    // A switch comes last, so that the restore, which goes backwards, puts it back first.
+    if calib::switch_key(key) { u8::MAX } else if key == "blk.scheduler" || key.starts_with("cpu.ondemand_") || key.starts_with("cpu.conservative_") { 0 }
+    // One step later for every wider row: a drive's interrupts come after those of all drives, and those after all.
+    else { 1 + (tune::REFINES.iter().filter(|(_, k)| k.contains(&key)).count() + tune::SHADOWS.iter().filter(|(_, when, k)| when.is_none() && k.contains(&key)).count()) as u8 }
 }
 
 /// Puts what `apply` sets outside the journal back to its reference before a run's writes: the
@@ -426,6 +521,10 @@ fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
         let raw = std::fs::read_to_string(format!("/sys/block/{d}/queue/{attr}")).ok()?;
         let raw = raw.trim();
         return Some(match (raw.find('['), raw.find(']')) { (Some(a), Some(b)) if b > a => raw[a + 1..b].to_owned(), _ => raw.to_owned() });
+    }
+    // FUSE mounts have limits of their own: the disk the suite measures speaks for the row.
+    if let (Some(attr), Some(d)) = (key.strip_prefix("disk.bdi_"), disk) {
+        if let Ok(v) = std::fs::read_to_string(format!("/sys/block/{d}/bdi/{attr}")) { return Some(v.trim().to_owned()); }
     }
     match key {
         "vm.dirty" => Some("1".into()),
@@ -581,6 +680,9 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     if b.cpu || b.cpu_mem { if let Some(j) = bench::jobs_per_sec(&c.exe, ms(c, 450)) { s.insert(Metric::JobsPerSec, j); } }
     if b.cpu_mem { bench::probe_child(&c.exe, 512, &mut s)?; }
     if b.io { bench::io(&c.dir, c.io_size, &mut s)?; }
+    if b.rcu { if let Some(w) = bench::rcu_wait_ms(ms(c, 350)) { s.insert(Metric::RcuWaitMs, w); } }
+    if b.collapse { bench::collapse_child(&c.exe, &mut s)?; }
+    if b.gpu { if let Some(us) = bench::gpu_wait_us() { s.insert(Metric::GpuWaitUs, us); } }
     Ok(s)
 }
 
@@ -630,7 +732,9 @@ fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>
 
 /// One run of the IO phase: page cache dropped (the previous run's file pages must not serve
 /// this one's reads), then the storage suite on the measured disk.
-fn run_io(c: &Ctx) -> Result<Sample, String> {
+/// With `b.files` a cold listing comes first, straight after the drop, and the small writes last.
+fn run_io(b: Benches, c: &Ctx) -> Result<Sample, String> {
+    if b.files { bench::file_tree(&c.dir)?; }
     cold_cache(calib::scoped_io_enabled(), || {
         unsafe { libc::sync(); }
         std::fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| e.to_string())
@@ -639,7 +743,9 @@ fn run_io(c: &Ctx) -> Result<Sample, String> {
     // for the benchmark's own file and O_DIRECT for random reads. No global
     // cache eviction; benchmark version 8 prevents merging with old rows.
     let mut s = Sample::new();
+    if b.files { s.insert(Metric::FileScanMs, bench::file_scan_ms()?); }
     bench::io(&c.dir, c.io_size, &mut s)?;
+    if b.files { s.insert(Metric::SmallFilesMs, bench::small_files_ms()?); }
     Ok(s)
 }
 
@@ -694,9 +800,9 @@ fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
         // Two wake-up reads after 2.5 s each, now and then a third wait.
         Phase::Dev => 13.5 + if b.io { 6.0 } else { 0.0 },
         Phase::Idle => 0.3 + if b.io || b.cpu_mem { 0.8 } else { 0.0 } + if b.idle { 2.8 } else { 0.0 } + if b.cpu || b.cpu_mem { 1.1 } else { 0.0 }
-            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 },
+            + if b.cpu { 3.7 } else { 0.0 } + if b.cpu_mem { 1.8 } else { 0.0 } + if b.io { 4.0 } else { 0.0 } + if b.rcu { 0.4 } else { 0.0 } + if b.collapse { 0.3 } else { 0.0 } + if b.gpu { 0.3 } else { 0.0 },
         Phase::Load => 1.9 + if b.cpu { 3.5 } else { 0.0 } + if b.cpu_mem { 1.0 } else { 0.0 } + if b.io { 2.0 } else { 0.0 },
-        Phase::Io => 0.6 + 4.0,
+        Phase::Io => 0.6 + 4.0 + if b.files { 0.3 } else { 0.0 },
     };
     s * scale
 }
@@ -736,7 +842,59 @@ fn selects(x: &str, key: &str, group: &str) -> bool {
     }
 }
 
-fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, disk: &Result<String, String>, battery: bool) -> (Vec<Item>, Vec<(String, String)>) {
+/// Why a boost row is not measured, by the dies' roles. The global row writes both dies: next to the frequency
+/// die's own row it would overwrite that one on every change and every restore.
+fn boost_blocked(key: &str, cache_ccd: Option<usize>, freq_ccd: Option<usize>) -> Option<&'static str> {
+    let freq = freq_ccd.filter(|_| cache_ccd.is_some() && cache_ccd != freq_ccd);
+    let die = match key { "cpu.boost" => return freq.map(|_| "X3D: the frequency die's boost is measured instead"), "cpu.boost_ccd0" => 0, "cpu.boost_ccd1" => 1, _ => return None };
+    (freq != Some(die)).then_some("CCD role (structural): only the frequency die of an X3D chip is measured")
+}
+
+/// The values of a row that depend on this machine's dies, core types or uncore range (None = not such a row).
+/// Clock caps: the Desktop rule's cap for the V-Cache die, 70 % of its maximum for the frequency die. Kernel work and
+/// interrupts: every CPU, or the cores a game does not use.
+fn topology_values(key: &str, live: &str, dies: &[tune::Ccx], ecores: bool, uncore: Option<(u64, u64)>) -> Option<Vec<String>> {
+    let die = |r: &str| tune::resolve_ccd(dies, r);
+    let x3d = die("cache").zip(die("frequency")).filter(|(c, f)| c.index != f.index);
+    let below = |khz: u64| if live.parse::<u64>().is_ok_and(|l| khz > 0 && khz < l) { vec![khz.to_string()] } else { Vec::new() };
+    Some(match key {
+        "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" => {
+            let Some((cache, freq)) = x3d else { return Some(Vec::new()) };
+            let i = usize::from(key.ends_with('1'));
+            if i == cache.index { below(centurion_helpers::autotune::CACHE_DIE_CAP_KHZ) } else if i == freq.index { below(freq.max_khz * 7 / 10) } else { Vec::new() }
+        }
+        "wq.cpumask" | "irq.affinity" | "irq.nvidia" | "irq.nvme" | "irq.nvme1" | "irq.nvme2" => {
+            let Some(aside) = x3d.map(|(_, f)| format!("ccd{}", f.index)).or_else(|| ecores.then(|| "ecore".into())) else { return Some(Vec::new()) };
+            // "mixed" or a set of CPUs of its own is no value a run could go back to as its reference.
+            if live == "all" { vec![aside] } else if live == aside { vec!["all".into()] } else { Vec::new() }
+        }
+        // One point for both limits, so that a run with both never asks for a floor above the ceiling.
+        "cpu.uncore_max_khz" | "cpu.uncore_min_khz" => uncore.map(|(lo, hi)| centurion_helpers::autotune::uncore_low(lo, hi).to_string()).into_iter().collect(),
+        _ => return None,
+    })
+}
+
+/// Why a small-file row is not measured: its file system must be the one the storage suite writes to, and a cold
+/// listing needs the global cache drop.
+fn file_row_blocked(key: &str, volume: Option<&(String, String)>, files: &[PathBuf], scoped: bool) -> Option<&'static str> {
+    if scoped { return Some("a cold listing needs the global page-cache drop (CENTURION_IO_SCOPED_CACHE is on)"); }
+    let on = |fs: &str| volume.is_some_and(|(t, _)| t == fs);
+    if key.starts_with("fs.ext4_") { return (!on("ext4")).then_some("the storage suite's directory is not on ext4 (--dir PATH)"); }
+    if !on("f2fs") { return Some("the storage suite's directory is not on F2FS (--dir PATH)"); }
+    let here = |f: &PathBuf| f.parent().and_then(|d| d.file_name()).is_some_and(|n| volume.is_some_and(|(_, dev)| n.to_string_lossy() == *dev));
+    (key.starts_with("f2fs.fs") && !files.iter().any(here)).then_some("another F2FS volume than the storage suite's (--dir PATH)")
+}
+
+/// Why a drive interrupt row is not measured: the storage suite must read from the drive it moves. `drives` in the
+/// order of the numbered rows.
+fn nvme_irq_blocked(key: &str, disk: &str, drives: &[String]) -> Option<&'static str> {
+    let Some(at) = drives.iter().position(|d| d == disk) else { return Some("the storage suite's disk is not an NVMe drive (--dir PATH)") };
+    let slot = match key { "irq.nvme1" => 0, "irq.nvme2" => 1, _ => return None };
+    if drives.len() == 1 { return Some("the only drive: irq.nvme is measured instead"); }
+    (at != slot).then_some("another drive than the storage suite's (--dir PATH)")
+}
+
+fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: &str, cal: &Calibration, dir: &str, disk: &Result<String, String>, battery: bool, margin: f64) -> (Vec<Item>, Vec<(String, String)>) {
     let swap = bench::meminfo_kb("SwapTotal:").unwrap_or(0) > 0;
     let zram = std::fs::read_to_string("/proc/swaps").unwrap_or_default().contains("/dev/zram");
     let numa = std::fs::read_dir("/sys/devices/system/node").map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("node")).count()).unwrap_or(1);
@@ -754,18 +912,27 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
     }
     let scx_active = centurion_helpers::scx::active();
+    let uncore = centurion_helpers::autotune::uncore_range();
+    // The dies' roles, where each die has a boost file of its own (kernel 6.11+).
+    let dies = tune::ccx_groups();
+    let per_die = ["cpu.boost_ccd0", "cpu.boost_ccd1"].iter().all(|k| tune::find(k).is_some_and(|t| !tune::files(t).is_empty()));
+    let role = |r: &str| tune::resolve_ccd(&dies, r).map(|c| c.index).filter(|_| per_die);
+    let (cache_ccd, freq_ccd) = (role("cache"), role("frequency"));
+    let hybrid = tune::hybrid().is_some();
+    let (volume, rcu_ok) = (bench::volume_of(dir), bench::rcu_wait_supported());
+    let nvme_drives = tune::nvme_slots();
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
             skipped.push((t.key.into(), "sched_ext active: fair-class scheduler knob excluded".into()));
             continue;
         }
         // These hardware-targeted controls are manual: the calibration runner must not
-        // churn one drive's sleep limit, garbage collection, zram limits or IRQ routing.
+        // churn one drive's sleep limit, garbage collection, zram limits or network interrupts.
         // Even --only KEY cannot override this safety policy.
         const MANUAL: &[&str] = &["blk.nvme", "pm.nvme1", "pm.nvme2", "f2fs.fs", "zram.",
-            "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia",
+            "cpu.wake_latency_ccd0", "irq.network",
             "net.rps_cpus", "net.xps_cpus"];
-        if tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix)) {
+        if !calib::file_key(t.key) && (tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix))) {
             skipped.push((t.key.to_owned(), "manual hardware control: excluded from unattended calibration".into()));
             continue;
         }
@@ -775,12 +942,27 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             keys.push((t.key.to_owned(), "Devices"));
             continue;
         }
+        if calib::WIFI_KEYS.contains(&t.key) && !tune::missing(t) { skipped.push((t.key.to_owned(), "a probe of its own: --wifi-probe --only KEY".into())); }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
         if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
+        if let Some(why) = boost_blocked(t.key, cache_ccd, freq_ccd) { skipped.push((t.key.to_owned(), why.into())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
+            else if t.key == "cpu.epp" && hybrid { Some("P- and E-cores have an EPP of their own, which is measured instead") }
+            else if t.key == "sched.ext" && scx_active { Some("a sched_ext scheduler is running: set it to none first") }
+            else if t.key == "sched.ext" && tune::missing(t) { Some("no sched_ext scheduler is installed (or the kernel has no sched_ext)") }
+            else if t.key == "cpu.smt" && tune::current(t).as_deref() != Some("on") { Some("SMT is not on: it is only ever switched off for a run") }
+            else if t.key == "kernel.sched_rt_runtime_us" && tune::kernel_version() < (6, 12) { Some("before kernel 6.12 nothing else protects the machine from a runaway real-time thread") }
+            else if (["irq.affinity", "irq.nvidia"].contains(&t.key) || calib::NVME_IRQ_KEYS.contains(&t.key)) && tune::irqbalance_running() { Some("irqbalance is running: it would move the interrupts back during a run") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
+            else if calib::gpu_key(t.key) && battery { Some("measured on AC only: the benchmark keeps the NVIDIA card awake") }
+            else if calib::gpu_key(t.key) && bench::nvidia_asleep() { Some("the NVIDIA card is asleep: the benchmark would wake it") }
+            else if calib::gpu_key(t.key) && centurion_helpers::intel_uv_search::gpustress().is_none() { Some("centurion-gpustress is not installed") }
+            else if calib::rcu_key(t.key) && !rcu_ok { Some("this kernel refuses the call that waits for a grace period (nohz_full)") }
+            else if calib::file_key(t.key) { file_row_blocked(t.key, volume.as_ref(), &tune::files(t), calib::scoped_io_enabled()) }
+            else if let (true, Ok(d)) = (calib::NVME_IRQ_KEYS.contains(&t.key), disk) { nvme_irq_blocked(t.key, d, &nvme_drives) }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
-            else if (t.key == "vm.swappiness" || t.key == "vm.page_cluster") && !swap { Some("no swap") }
+            else if ["vm.swappiness", "vm.page_cluster", "thp.khp_max_ptes_swap"].contains(&t.key) && !swap { Some("no swap") }
+            else if calib::collapse_key(t.key) && !bench::khugepaged_on() { Some("huge pages are off: khugepaged does not run") }
             else if (t.key == "kernel.numa_balancing" || t.key == "vm.zone_reclaim_mode") && numa <= 1 { Some("single NUMA node") }
             else { None };
         if let Some(w) = why { skipped.push((t.key.to_owned(), w.to_owned())); continue; }
@@ -788,6 +970,10 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     }
     for (key, group) in keys {
         if only.as_ref().is_some_and(|o| !o.iter().any(|x| selects(x, &key, group))) { continue; }
+        // Named on its own by --only, it is measured all the same.
+        if cal.is_parked_at(&key, margin) && !only.as_ref().is_some_and(|o| o.contains(&key)) {
+            skipped.push((key, "left out of calibration (centurion-calibrate --parked; --unpark KEY measures it again)".into())); continue;
+        }
         if calib::io_key(&key) { if let Err(e) = disk { skipped.push((key, format!("no storage suite: {e} (--dir PATH on a local disk)"))); continue; } }
         if key.starts_with("kernel.sched_burst_") && live_label("kernel.sched_bore", None).as_deref() == Some("0") {
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
@@ -809,7 +995,8 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         let raw = match key.as_str() {
             "vm.dirty" => vec!["0.25".into(), "0.5".into(), "2".into()],
             "thp" => vec!["never".into(), "madvise".into(), "always".into(), "madvise+mthp".into(), "always+mthp".into()],
-            _ => calib::override_values(&key, &reference, ram / 1024).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
+            "sched.ext" => centurion_helpers::scx::trials(&centurion_helpers::scx::available()),
+            _ => topology_values(&key, &reference, &dies, hybrid, uncore).or_else(|| calib::override_values(&key, &reference, ram / 1024)).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
         };
         // No row of its own: what both CCD rows offer.
         if key == EPP_DIES_KEY {
@@ -824,7 +1011,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
                     .map(|h| centurion_helpers::autotune::wsf_for(h, ram).to_string()).collect()
             } else { vec![v] };
             for x in vs {
-                if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                if key != "sched.ext" && t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
                 if key == EPP_DIES_KEY && !opts.contains(&x) { continue; }
                 // Outside the key's own range: refused later, in the middle of a run.
                 if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
@@ -1454,8 +1641,7 @@ impl Runner<'_> {
         // Context pseudo-knobs (the heat state) are conditions of the run, never written.
         let knobs: Vec<(String, String)> = cfg.iter().filter(|(k, _)| !model::is_ctx(k)).cloned().collect();
         todo.extend(knobs.iter().cloned());
-        // The elevator first: switching it resets nr_requests and (bfq) writeback throttling.
-        todo.sort_by_key(|(k, _)| k != "blk.scheduler");
+        todo.sort_by_key(|(k, _)| write_rank(k));
         // The run in flight survives a hard hang: centurion-boot-guard turns it into an unsafe set on the
         // next boot. Recorded *before* the writes (a write itself can hang the machine - runtime PM, link
         // power) and only with the run's own changes: the session's starting point (the dirty window's
@@ -1524,7 +1710,7 @@ impl Runner<'_> {
         let tele0 = self.runtel.snapshot();
         let tele_t = Instant::now();
         let (r, oom_seen) = match phase { Phase::Idle => (run_idle(b, self.c), bench::Oom::None), Phase::Load => run_load(b, self.c),
-                                          Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(b, self.c), bench::Oom::None) };
+                                          Phase::Io => (run_io(b, self.c), bench::Oom::None), Phase::Dev => (run_dev(b, self.c), bench::Oom::None) };
         let mut tele = self.runtel.finish(tele0, tele_t.elapsed().as_secs_f64());
         let measured_at = now();
         let _ = self.budget_meter.sample();
@@ -1759,6 +1945,13 @@ fn goal_models(space: &Arc<model::Space>, fits: &[Option<Arc<model::Fit>>; 4], p
     Goal::ALL.iter().filter_map(|&g| Model::new(space.clone(), fits.clone(), goal_wts(g, phase)).map(|m| (g, m))).collect()
 }
 
+/// One phase's model on its own, read in the context `cx` (`Calibration::ctx_cfg`).
+fn phase_joint(phase: Phase, m: Model, cx: Cfg) -> Joint {
+    let mut j = Joint { idle: None, load: None, io: None, dev: None, share: 0.5, ctxs: if cx.is_empty() { Vec::new() } else { vec![(1.0, cx)] } };
+    match phase { Phase::Idle => j.idle = Some(m), Phase::Load => j.load = Some(m), Phase::Io => j.io = Some(m), Phase::Dev => j.dev = Some(m) }
+    j
+}
+
 /// How one candidate run is chosen: its expected cost in seconds (`cost`), and whether the design varies
 /// heat (`heat`: every candidate also enters heat-soaked, and the choice decides which state is run).
 /// `at`: the margin and modesty a change has to pay for (`SEARCH_AT`; the simulations compare others).
@@ -1773,11 +1966,11 @@ struct Choice<'a> { cost: &'a dyn Fn(&Cfg) -> f64, heat: bool, local_sensitivity
 struct Pick { worth: model::Worth, exact: bool }
 const BATCH_BY: Pick = Pick { worth: model::Worth::Calls, exact: false };
 /// The search weighs a change harder than the joint pass that decides (autotune's JOINT_MARGIN and
-/// JOINT_MODESTY, 0.02 and 0.05). Aligning the two was simulated at equal budgets (`search_thresholds`,
+/// JOINT_MODESTY; 0.02 and 0.05 when this was simulated). Aligning the two was simulated at equal budgets (`search_thresholds`,
 /// A-2) and not adopted: three changes out of pure noise on one machine where this search made none, and
 /// less true gain wherever the effects were small, though more on some machines with large ones. The local
 /// screening (`local_sensitivity_negligible`) uses the same margin.
-const SEARCH_AT: (f64, f64) = (MARGIN, 0.10);
+const SEARCH_AT: (f64, f64) = (0.03, 0.10);
 
 #[derive(Default)]
 struct LocalScreen { checks: usize, screened: usize }
@@ -2066,9 +2259,9 @@ fn save_with(cal: &Calibration, write: impl FnOnce(&Calibration) -> Result<(), S
 /// whatever the knobs, so every goal is decided from the same data; the IO phase runs the
 /// storage suite alone.
 fn union_benches(phase: Phase, its: &[&Item]) -> Benches {
-    if phase == Phase::Io { return Benches { io: true, ..Default::default() }; }
+    if phase == Phase::Io { return Benches { io: true, files: its.iter().any(|i| i.benches.files), ..Default::default() }; }
     let mut b = Benches { cpu_mem: true, cpu: true, ..Default::default() };
-    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; }
+    for i in its { b.io |= i.benches.io; b.idle |= i.benches.idle; b.rcu |= i.benches.rcu; b.collapse |= i.benches.collapse; b.gpu |= i.benches.gpu; }
     b
 }
 
@@ -2338,7 +2531,7 @@ impl Design<'_> {
         if !refused && self.phase == Phase::Io && rn.io_left() < 1 + usize::from(!cfg.is_empty()) { rn.io_limited = true; return Ok(()); }
         // A value already refused this session is skipped at once: not an attempt that costs run time.
         if !refused { self.tries += 1; }
-        let b = if full { self.bs } else { Benches { cpu_mem: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
+        let b = if full { self.bs } else { Benches { cpu_mem: false, rcu: false, collapse: false, gpu: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t: tt, temp, budget }) => {
@@ -2471,7 +2664,7 @@ fn writable(fs: &[Factor], refused: &[(String, String)]) -> Vec<Factor> {
 fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&Item], budget: f64, dp: &Depth, kernel: &str, seed: u64, explicit_seed: bool, confirm: bool,
                 refs: &BTreeMap<String, String>) -> Result<(), String> {
     let name = phase.name();
-    let mut factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
+    let mut factors = mixed_factors(its);
     let bs = union_benches(phase, its);
     // Heat as a design factor: heat-soaked runs, balanced against every knob like a knob itself, so
     // the model learns which knob effects change once boost headroom is spent and leakage is up.
@@ -2541,12 +2734,14 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             n += 1;
         }
     }
+    switch_runs(&mut d, cal, rn, its, if factors.is_empty() { 1.0 } else { SWITCH_SHARE })?;
     let ref_start = d.runs.len();
     d.exec(cal, rn, &none, false)?;
     let mut anchor = (d.runs.len() == ref_start + 1 && d.runs[ref_start].cfg.is_empty() && dependency_clean(&d.runs[ref_start])).then_some(ref_start);
     d.commit(cal, rn);
     d.retune.run(cal, phase, 2);
     save(cal)?;
+    if factors.is_empty() { return Ok(()); }  // switches only: nothing to combine
 
     // 2. Sequential: each batch where it removes the most decision (and interaction) doubt.
     // The confirmation's reserve: the smallest confirmation (reference, one candidate, reference) until
@@ -3054,6 +3249,45 @@ fn after_io(phases: &[(Phase, Vec<&Item>, f64)], left: f64, scale: f64) -> Optio
         .max_by(|a, b| a.1.2.total_cmp(&b.1.2)).map(|(i, _)| i)
 }
 
+/// Share of a phase's time for the switches (`calib::SWITCH_KEYS`), which take a run of their own each.
+const SWITCH_SHARE: f64 = 0.15;
+
+/// The switches' runs: each value alone, the least measured first, a reference after every third. They stand next to the
+/// space-filling runs and share the session's references. Within `share` of the phase's time, but one at least;
+/// a value with `BASE_RUNS` runs waits until a session has nothing else to measure (`share` 1).
+fn switch_runs(d: &mut Design, cal: &mut Calibration, rn: &mut Runner, its: &[&Item], share: f64) -> Result<(), String> {
+    let t = Instant::now();
+    let (mut done, mut round) = (0, 0);
+    loop {
+        let todo = switch_order(cal, d.phase, its, share >= 1.0);
+        let before = done;
+        for cfg in todo {
+            if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
+            if done > 0 && d.secs.is_finite() && t.elapsed().as_secs_f64() > d.secs * share { return Ok(()); }
+            let kept = d.runs.len();
+            d.exec(cal, rn, &cfg, true)?;
+            if d.runs.len() == kept { continue; }
+            done += 1;
+            if done % 3 == 0 { d.exec(cal, rn, &Cfg::new(), false)?; }
+        }
+        round += 1;
+        if share < 1.0 || done == before || round >= BASE_RUNS as usize { return Ok(()); }
+    }
+}
+
+/// Every value of the switches as a configuration of its own, the least measured first.
+fn switch_order(cal: &Calibration, phase: Phase, its: &[&Item], all: bool) -> Vec<Cfg> {
+    let runs = need::value_runs(cal, phase);
+    let mut v: Vec<(f64, Cfg)> = its.iter().filter(|i| calib::switch_key(&i.key)).flat_map(|i| i.values.iter().map(|x| (i.key.as_str(), x.as_str())))
+        .map(|(k, x)| (runs.get(&(k, x)).copied().unwrap_or(0.0), vec![(k.to_owned(), x.to_owned())]))
+        .filter(|(n, _)| all || *n < BASE_RUNS).collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.into_iter().map(|(_, c)| c).collect()
+}
+
+/// What a design combines: every setting but the switches.
+fn mixed_factors(its: &[&Item]) -> Vec<Factor> { let mut f = phase_factors(its); f.retain(|f| !calib::switch_key(&f.key)); f }
+
 fn phase_factors(its: &[&Item]) -> Vec<Factor> { its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect() }
 
 /// One design session over every phase. Returns false when the session's power source went away
@@ -3117,7 +3351,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         if STOP.load(Ordering::SeqCst) { break; }
         centurion_helpers::caljob::phase(ph.name());
         let pdp = if progressive {
-            let p = progress(cal, *ph, &phase_factors(its));
+            let p = progress(cal, *ph, &mixed_factors(its));
             eprintln!("\n{}: progressive stage {:?} - {}\n  log: {}", ph.name(), p.stage(), p.stage().what(), p.line());
             let sr = surprise_rate(cal, *ph);
             let surprising = sr.is_some_and(|r| r > SURPRISE_HIGH);
@@ -3155,7 +3389,8 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     for ph in Phase::ALL {
         let its: Vec<&Item> = items.iter().filter(|i| i.phase == ph).collect();
         let Some(pf) = cal.phase_fit(ph) else { continue };
-        let factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
+        let factors = mixed_factors(&its);
+        if factors.is_empty() { continue; }
         let Some(an) = analyse(goal_models(&pf.set.space, &pf.fits, ph), ph, &factors, &cal.unsafe_sets, 0, dp.pairs, dp.crowd, &mut Rng::new(seed), &cal.ctx_cfg(ph, &ctx.cx),
                                &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY }) else { continue };
         println!("{}: {} run(s), model R² {:.2}, 90 % interval coverage {:.0} %, decision doubt {:.2}, interactions up to {}", ph.name(),
@@ -3165,7 +3400,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     }
     if progressive {
         for (ph, its, _) in &phases {
-            let p = progress(cal, *ph, &phase_factors(its));
+            let p = progress(cal, *ph, &mixed_factors(its));
             println!("{}: next lean session: stage {:?} ({})", ph.name(), p.stage(), p.line());
         }
     }
@@ -3215,9 +3450,9 @@ fn show(c: &Calibration) {
             }
         }
     }
-    if let Some(w) = &c.wifi {
+    for (what, w) in c.wifi.iter().map(|w| ("Wi-Fi power save", w)).chain(c.wifi_rows.iter().map(|(k, w)| (k.as_str(), w))) {
         let ms = |k: &str, i: usize| w[k][i].as_f64().unwrap_or(f64::NAN);
-        println!("\nWi-Fi power save ({}): gateway answers typical / 9 of 10 within {:.1} / {:.1} ms on, {:.1} / {:.1} ms off",
+        println!("\n{what} ({}): gateway answers typical / 9 of 10 within {:.1} / {:.1} ms with the sleep, {:.1} / {:.1} ms without",
                  w["adapter"].as_str().unwrap_or("?"), ms("on_ms", 0), ms("on_ms", 1), ms("off_ms", 0), ms("off_ms", 1));
     }
     show_model(c);
@@ -3233,6 +3468,32 @@ fn show(c: &Calibration) {
     }
     if let Some((z, n)) = c.predcheck_optimism(50) {
         println!("  the predictions run optimistic: over {n} confirmed session phase(s) the measured gain fell {:.1} sd short of the predicted one on average", -z);
+    }
+}
+
+/// Starts the guard: a process of its own session that waits for this one to end. The pipe it reads is held open by
+/// this process alone (close-on-exec), so it closes however the process ends, SIGKILL included.
+fn start_guard() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut c = std::process::Command::new("/proc/self/exe");
+    c.arg("__guard").env_remove("CENTURION_CALIBRATE_RUN_ID").env_remove("CENTURION_CALIBRATE_OWNER").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    unsafe { c.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }); }
+    let mut child = c.spawn().map_err(|e| format!("the guard that restores after a kill did not start: {e}"))?;
+    std::mem::forget(child.stdin.take());
+    Ok(())
+}
+
+/// Puts back what the calibration left changed when it ended without doing so itself. Tried for 20 s: the killed process
+/// may still hold its lock for a moment.
+fn guard_main() {
+    unsafe { for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] { libc::signal(s, libc::SIG_IGN); } }
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    for _ in 0..20 {
+        if ![JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) { return; }
+        let done = std::process::Command::new("/proc/self/exe").arg("--restore").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()).status();
+        if done.is_ok_and(|s| s.success()) { return; }
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -3259,10 +3520,15 @@ fn main() {
         println!("{}", bench::probe_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(512)));
         return;
     }
+    if args.first().map(String::as_str) == Some("__collapse") {
+        println!("{}", bench::collapse_main());
+        return;
+    }
     if args.first().map(String::as_str) == Some("__job") {
         bench::job_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1_000_000));
         return;
     }
+    if args.first().map(String::as_str) == Some("__guard") { guard_main(); return; }
     if args.first().map(String::as_str) == Some("__ballast") {
         let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
         bench::ballast_main(n(1, 0) as usize, n(2, 1) as usize, n(3, 1024), n(4, 0) == 1);
@@ -3283,12 +3549,16 @@ fn main() {
     }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let margin = if flag("--measured-margin") {
+        opt("--measured-margin").and_then(|v| v.parse::<f64>().ok()).filter(|v| valid_margin(*v))
+            .unwrap_or_else(|| die("--measured-margin requires a finite number from 0.001 to 0.200"))
+    } else { JOINT_MARGIN };
     let race = if flag("--verify-race") {
         if centurion_helpers::caljob::managed_child() { die("preset race is not a managed verification option"); }
         Some(race_options(&args).unwrap_or_else(|e| die(&e)))
     } else { None };
-    if flag("--json") && ["--show", "--list", "--verify-history"].iter().filter(|f| flag(f)).count() != 1 {
-        die("--json requires exactly one read-only command: --show, --list or --verify-history");
+    if flag("--json") && ["--show", "--list", "--verify-history", "--parked"].iter().filter(|f| flag(f)).count() != 1 {
+        die("--json requires exactly one read-only command: --show, --list, --parked or --verify-history");
     }
     if flag("--verify-history") && !flag("--json") { die("--verify-history requires --json"); }
     if flag("--status") {
@@ -3301,7 +3571,7 @@ fn main() {
     }
     // The signature must be loaded AFTER acquiring the lock, not before. Read-only
     // commands and the boot supervisor never hold a lock across a child run.
-    let _lock = if flag("--show") || flag("--list") || flag("--verify-history") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
+    let _lock = if flag("--show") || flag("--list") || flag("--parked") || flag("--verify-history") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
         None
     } else {
         if unsafe { libc::geteuid() } != 0 { die("needs root (sudo centurion-calibrate)"); }
@@ -3368,7 +3638,26 @@ fn main() {
     let battery_now = bench::power_source() == "battery";
     // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
     if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
-    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &disk, battery_now);
+    let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, battery_now, margin);
+    if flag("--parked") {
+        let d = if flag("--verdicts") {
+            cal.use_fit_store();
+            let judged = park::judge(&cal, &items, &report::live_context(&cal), own_weights, margin);
+            cal.save_fit_store();
+            park::data(&cal, signature_status, Some(&judged), margin)
+        } else { park::data(&cal, signature_status, None, margin) };
+        if flag("--json") { println!("{d}"); } else { park::print(&d); }
+        return;
+    }
+    if flag("--park") || flag("--unpark") {
+        // Without a signature of this machine there is nothing to change in; a session sets the other file aside.
+        if matches!(prior, Prior::SetAside(_)) { die("the stored signature is not this machine's or is damaged: run a calibration first"); }
+        let keys = |f: &str| opt(f).filter(|s| !s.starts_with('-')).unwrap_or_else(|| die(&format!("{f} KEY[,KEY]"))).split(',').map(str::to_owned).collect::<Vec<_>>();
+        let done = if flag("--park") { park::by_user(&mut cal, &keys("--park"), &items, now()) } else { park::take_back(&mut cal, &keys("--unpark"), now()) };
+        if let Err(e) = done.and_then(|()| save(&cal)) { die(&e); }
+        park::print(&park::data(&cal, signature_status, None, margin));
+        return;
+    }
     let total_secs: f64 = items.iter().map(|i| i.secs).sum();
     let depth_opt = opt("--depth");
     if let Some(d) = &depth_opt { if !["lean", "deep", "max"].contains(&d.as_str()) { die("--depth: lean, deep or max"); } }
@@ -3391,7 +3680,7 @@ fn main() {
             println!();
             if progressive {
                 for (ph, its, _) in split(&items, scale, budget) {
-                    let p = progress(&cal, ph, &phase_factors(&its));
+                    let p = progress(&cal, ph, &mixed_factors(&its));
                     let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(&cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
                     println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
                 }
@@ -3435,7 +3724,7 @@ fn main() {
     if flag("--schedule-boot") || flag("--cancel-boot") {
         let user = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root");
         match centurion_helpers::calctx::schedule_boot(!flag("--cancel-boot"), sessions.unwrap_or(2),
-                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref(), &Value::Null) {
+                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref(), &json!({"measured_margin": margin})) {
             Ok(m) => println!("{m}"),
             Err(e) => die(&e),
         }
@@ -3475,6 +3764,7 @@ fn main() {
     if state_active { die("an Optimizations preset is active: Restore originals first, so every knob is measured from the boot state"); }
     catch_stop_signals();
     restore_on_panic();
+    start_guard().unwrap_or_else(|e| die(&e));
     // Session conditions: nothing else changes the power context while this runs (calibration hold),
     // a scene's power context if asked, the fan held at full speed if asked, the battery reading's cadence.
     // Before the teardown exists: die() skips destructors, and a failure after this point must not
@@ -3528,7 +3818,7 @@ fn main() {
     // written. A profile change can move live values (EPP follows the platform profile under dynamic EPP or
     // power-profiles-daemon): the references must be those of the context the session measures in, or a
     // "change" to the value that is live now would be measured as an effect of nothing.
-    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &disk, src == "battery").0 } else { items };
+    let items = if scene.is_some() { plan(rounds, scale, ram, &only, &phase, &cal, &dir, &disk, src == "battery", margin).0 } else { items };
     let heat_opt = if flag("--heat") { Some(true) } else if flag("--no-heat") { Some(false) } else { None };
     let ctx = Ctx {
         exe,
@@ -3605,7 +3895,8 @@ fn main() {
     }
 
     if flag("--wifi-probe") {
-        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180)) { drop(td); die(&format!("--wifi-probe: {e}")); }
+        let key = opt("--only");
+        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180), key.as_deref().unwrap_or(WIFI_PS)) { drop(td); die(&format!("--wifi-probe: {e}")); }
         drop(td); ensure_recovery_clear();
         return;
     }
@@ -3631,6 +3922,17 @@ fn main() {
         // The teardown runs first (process::exit skips destructors).
         centurion_helpers::caljob::phase("restoring");
         drop(td); ensure_recovery_clear();
+        // Everything is measured, stored and put back: what the data show to have no effect is left out from
+        // the next session on. The whole plan is judged, whatever this session was told to measure.
+        if power_ok && !STOP.load(Ordering::SeqCst) {
+            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
+            let judged = park::judge(&cal, &all, &ctx.cx, own_weights, margin);
+            let out = park::apply(&mut cal, &judged, now(), margin);
+            if !out.is_empty() {
+                if let Err(e) = save(&cal) { die(&e); }
+                println!("no effect found, left out of the next calibrations: {} (centurion-calibrate --parked shows why, --unpark KEY takes one back)", out.join(", "));
+            }
+        }
         if !power_ok { std::process::exit(EXIT_POWER); }
         if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
         return;
@@ -3686,7 +3988,7 @@ fn main() {
                     continue;
                 }
                 let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, &ctx), bench::Oom::None), Phase::Load => run_load(it.benches, &ctx),
-                                                Phase::Io => (run_io(&ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
+                                                Phase::Io => (run_io(it.benches, &ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
                 // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
                 // run that measured is laid on the value it changed; the others are reported, not pinned.
                 match (r, oom) {
@@ -3718,7 +4020,7 @@ fn main() {
     if let Err(e) = cal.save() { drop(td); die(&format!("save: {e}")); }
     if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
-    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
+    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
     let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0.0).count();
     println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
              cal.keys.len());
@@ -3742,6 +4044,7 @@ impl Drop for Teardown {
         if !centurion_helpers::calctx::recovery_exists(JOURNAL) && !centurion_helpers::calctx::recovery_exists(FAN_JOURNAL)
             && !centurion_helpers::calctx::recovery_exists(centurion_helpers::calctx::SCENE_JOURNAL) { centurion_helpers::stability::inflight_clear(); }
         if self.exposure { centurion_helpers::stability::record_calibration(false); }
+        bench::drop_file_tree();
         if self.hold { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); }
     }
 }
@@ -3891,7 +4194,10 @@ fn boot_run() -> i32 {
     let sessions = v["sessions"].as_u64().unwrap_or(2).clamp(1, 12);
     let budget = v["budget"].as_f64().unwrap_or(15.0).clamp(5.0, 60.0);
     let scene = v["scene"].as_str().map(str::to_owned);
-    let options = centurion_helpers::caljob::option_args(&v["options"]).unwrap_or_default();
+    let options = match centurion_helpers::caljob::option_args(&v["options"]) {
+        Ok(options) => options,
+        Err(e) => { eprintln!("invalid scheduled calibration options: {e}"); return 1; }
+    };
     let hold = take_hold("boot calibration");
     let me = std::process::id().to_string();
     watch_input();
@@ -4115,6 +4421,9 @@ fn verification_cfg_with(name: &str, values: &serde_json::Map<String, Value>, wi
     Ok((cfg, skipped))
 }
 
+/// Whether a configuration changes a row of the given kind: its own benchmark joins the runs.
+fn measures(cfg: &[(String, String)], kind: fn(&str) -> bool) -> bool { cfg.iter().any(|(k, _)| kind(k)) }
+
 /// The settings of a verified preset that also act in a phase the verification did not measure (memory
 /// settings under load, the dirty window on the disk): its verdict says nothing about that part.
 /// `phases` is empty for a setting no benchmark phase covers at all.
@@ -4241,7 +4550,9 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
     let weights = Weights::for_goal(goal);
     let wts = phase_weights(weights, ph);
     let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
-    let bs = Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false };
+    let bs = Benches { cpu_mem: true, cpu: true, idle: true, rcu: candidates.iter().any(|(c, ..)| measures(c, calib::rcu_key)),
+                       collapse: candidates.iter().any(|(c, ..)| measures(c, calib::collapse_key)),
+                       gpu: candidates.iter().any(|(c, ..)| measures(c, calib::gpu_key)), ..Default::default() };
     let mut rn = Runner::new(ctx, rate, ram);
     let none: Cfg = Vec::new();
     let sess = now() + 7;
@@ -4393,7 +4704,8 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
-    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false } };
+    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), collapse: measures(&cfg, calib::collapse_key), gpu: measures(&cfg, calib::gpu_key), ..Default::default() } };
+    let bs = Benches { files: measures(&cfg, calib::file_key), ..bs };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
     // (round, ABBA position) of every run kept, per phase: a run that drops out must not shift the pairing.
@@ -4822,7 +5134,7 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
 
 /// Whether the signature holds no result at all, the side measurements (coupling, Wi-Fi) included.
 fn nothing_measured(c: &Calibration) -> bool {
-    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none()
+    c.keys.is_empty() && c.rows.is_empty() && c.coupling.is_none() && c.wifi.is_none() && c.wifi_rows.is_empty()
 }
 
 // ── Wi-Fi power save ────────────────────────────────────────────────────────
@@ -4834,6 +5146,8 @@ struct WifiEffect { lat: f64, on: [f64; 2], off: [f64; 2], sent: usize, lost: us
 
 /// How long an answer is waited for; a lost one counts as this long.
 const PING_WAIT_MS: f64 = 1000.0;
+/// How long a restarted adapter may take to connect again.
+const WIFI_BACK: Duration = Duration::from_secs(45);
 /// Share of lost answers in a state above which the gateway or the radio link is no measure of power save.
 const WIFI_MAX_LOSS: f64 = 0.10;
 /// How far from zero a 95 % interval may reach and still show that power save makes no difference (log-ratio).
@@ -4866,7 +5180,7 @@ fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String
     }
     for i in 0..2 {
         if sent[i] == 0 || lost[i] as f64 > WIFI_MAX_LOSS * sent[i] as f64 {
-            return Err(format!("the gateway left {} of {} pings unanswered with power save {}", lost[i], sent[i], if i == 1 { "on" } else { "off" }));
+            return Err(format!("the gateway left {} of {} pings unanswered {} the sleep", lost[i], sent[i], if i == 1 { "with" } else { "without" }));
         }
     }
     let diffs: Vec<f64> = blocks.chunks_exact(2).zip(level.chunks_exact(2)).filter(|(b, _)| b[0].0 != b[1].0)
@@ -4879,26 +5193,92 @@ fn wifi_effect(blocks: &[(bool, Vec<Option<f64>>)]) -> Result<WifiEffect, String
     Ok(WifiEffect { lat, on: ping_levels(&mut on), off: ping_levels(&mut off), sent: sent[0] + sent[1], lost: lost[0] + lost[1] })
 }
 
+const WIFI_PS: &str = "net.wifi_power_save";
+
+/// What makes a changed setting count: nothing more, a new start of the interface (it connects again), or of the driver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WifiRestart { No, Interface, Driver }
+
+/// The two values a probe compares, [sleep off, sleep on], and what makes them count. `adapter` as `bench::wifi_adapter`
+/// names it: driver, and on PCI the model.
+fn wifi_states(key: &str, adapter: &str, live: &str) -> Result<([String; 2], WifiRestart), String> {
+    let (driver, pci) = (adapter.split(' ').next().unwrap_or(""), adapter.contains(' '));
+    let two = |off: &str, on: &str| [off.to_owned(), on.to_owned()];
+    match key {
+        WIFI_PS => Ok((two("0", "1"), WifiRestart::No)),
+        "net.rtw88_no_deep_sleep" if driver.starts_with("rtw_") => Ok((two("1", "0"), WifiRestart::Interface)),
+        // The driver has this sleep on PCI cards only, and settles it once, when it takes the card over.
+        "net.rtw89_no_sleep" if driver.starts_with("rtw89_") && pci => Ok((two("1", "0"), WifiRestart::Driver)),
+        "net.iwlwifi_uapsd" if driver == "iwlwifi" => {
+            // Bit 0: not towards an access point. The other bit is about direct links and stays as it is.
+            let bits: u8 = live.parse().ok().filter(|b| *b <= 3).ok_or("its live value cannot be read")?;
+            Ok((two(&(bits | 1).to_string(), &(bits & !1).to_string()), WifiRestart::Interface))
+        }
+        k if calib::WIFI_KEYS.contains(&k) => Err(format!("{k} does nothing for this adapter ({adapter})")),
+        k => Err(format!("{k} is no Wi-Fi sleep setting (one of {})", calib::WIFI_KEYS.join(", "))),
+    }
+}
+
+/// Starts the interface, or the driver on its card, again. The network manager connects as it does after a wake-up.
+fn wifi_restart(iface: &str, how: WifiRestart, card: &std::path::Path, driver: &std::path::Path) -> Result<(), String> {
+    match how {
+        WifiRestart::No => Ok(()),
+        WifiRestart::Interface => {
+            bench::set_link_up(iface, false)?;
+            std::thread::sleep(Duration::from_millis(500));
+            bench::set_link_up(iface, true)
+        }
+        WifiRestart::Driver => {
+            let id = card.file_name().and_then(|n| n.to_str()).ok_or("no device name")?;
+            let bound = || card.join("driver").exists();
+            if bound() { std::fs::write(driver.join("unbind"), id).map_err(|e| format!("{id}: cannot let go of the driver: {e}"))?; }
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(500));
+                let _ = std::fs::write(driver.join("bind"), id);
+                if bound() { return Ok(()); }
+            }
+            Err(format!("{id}: the driver did not take the card back; Wi-Fi returns with the next start of the computer"))
+        }
+    }
+}
+
 /// `--wifi-probe`: 802.11 power save off and on in 15 s blocks, while the local gateway (and nothing else) is
 /// pinged about twice a second: what a packet after a quiet moment waits for the radio. Autotune takes it in place
 /// of its estimate. The setting goes back whatever happens; the network's name and addresses are not stored.
-fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
-    const KEY: &str = "net.wifi_power_save";
-    let t = tune::find(KEY).ok_or("no Wi-Fi power save setting")?;
+/// With one of `calib::WIFI_KEYS` the same for the adapter's own sleep, which needs a new connection at every change.
+fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> {
+    let t = tune::find(WIFI_PS).ok_or("no Wi-Fi power save setting")?;
+    let row = tune::find(key).ok_or_else(|| format!("{key}: no such setting"))?;
     if tune::wireless_pm_locked() { return Err("the wireless power management switch holds power save off: turn the switch off first".into()); }
     let live = tune::current(t).ok_or("power save cannot be read (is iw installed, and Wi-Fi on?)")?;
     if live != "0" && live != "1" { return Err("the Wi-Fi interfaces differ in power save: set one value first".into()); }
+    if key != WIFI_PS && live != "1" { return Err("Wi-Fi power save is off, and the adapter sleeps only while it is on: turn it on first".into()); }
     let route = || std::fs::read_to_string("/proc/net/route").ok().and_then(|r| bench::wireless_gateway(&r, &bench::is_wireless));
     let (iface, gw) = route().ok_or("no IPv4 gateway behind a Wi-Fi interface: connect to a Wi-Fi network first")?;
     let adapter = bench::wifi_adapter(&iface).ok_or("the Wi-Fi adapter's driver cannot be read")?;
+    let (values, restart) = wifi_states(key, &adapter, &tune::current(row).ok_or_else(|| format!("{key} is not on this machine"))?)?;
+    let card = std::fs::canonicalize(format!("/sys/class/net/{iface}/device")).map_err(|e| format!("{iface}: {e}"))?;
+    let driver = std::fs::canonicalize(card.join("driver")).map_err(|e| format!("{iface}: {e}"))?;
     // Counts every loss and return of the link: a reconnect in between compares two different links.
     let link = || std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier_changes")).ok();
-    let link0 = link();
+    let mut link0 = link();
     let wait = Duration::from_millis(PING_WAIT_MS as u64);
     let mut pinger = bench::Pinger::new(&iface, gw)?;
     if (0..5).filter(|_| pinger.ping(wait).is_some()).count() < 3 { return Err("the gateway does not answer pings: nothing can be measured on this network".into()); }
     let n = ((secs / 15).max(8) / 4 * 4) as usize;
-    eprintln!("wifi: {n} blocks of 15 s, power save off / on alternating on {iface}; only the gateway is pinged. Leave the network idle");
+    eprintln!("wifi: {n} blocks of 15 s, {} off / on alternating on {iface}; only the gateway is pinged. Leave the network idle", if key == WIFI_PS { "power save" } else { "the adapter's sleep" });
+    if restart != WifiRestart::No { eprintln!("wifi: the connection drops for some seconds at every change, {} times in all", n / 2 + 2); }
+    let connected = || -> Option<bench::Pinger> {
+        let t0 = Instant::now();
+        while t0.elapsed() < WIFI_BACK && !STOP.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(500));
+            if route() != Some((iface.clone(), gw)) { continue; }
+            if let Some(p) = bench::Pinger::new(&iface, gw).ok().and_then(|mut p| p.ping(wait).map(|_| p)) { return Some(p); }
+        }
+        None
+    };
+    // The value the adapter runs with; what it started with is not known.
+    let mut running: Option<&str> = None;
     let mut rng = Rng::new(now());
     let mut j = Journal::default();
     let mut blocks = Vec::with_capacity(n);
@@ -4906,8 +5286,17 @@ fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     for b in 0..n {
         if STOP.load(Ordering::SeqCst) { failed = Some("interrupted: nothing stored".to_owned()); break; }
         let (on, t0) = (wifi_block_on(b), Instant::now());
-        let v = if on { "1" } else { "0" };
-        if let Err(e) = j.set(KEY, v) { failed = Some(format!("{KEY}: {e}")); break; }
+        let v = values[usize::from(on)].as_str();
+        if let Err(e) = j.set(key, v) { failed = Some(format!("{key}: {e}")); break; }
+        let mut t0 = t0;
+        if restart != WifiRestart::No && running != Some(v) {
+            running = Some(v);
+            if let Err(e) = wifi_restart(&iface, restart, &card, &driver) { failed = Some(e); break; }
+            let Some(p) = connected() else { failed = Some(format!("Wi-Fi did not connect again within {} s: nothing stored", WIFI_BACK.as_secs())); break };
+            pinger = p;
+            link0 = link();
+            t0 = Instant::now();
+        }
         std::thread::sleep(Duration::from_secs(2));
         let mut pings = Vec::new();
         while t0.elapsed() < Duration::from_secs(15) && !STOP.load(Ordering::SeqCst) {
@@ -4915,21 +5304,31 @@ fn wifi_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
             // Uneven gaps: an even one could always meet the same point between two beacons.
             std::thread::sleep(Duration::from_millis(400 + (rng.unit() * 200.0) as u64));
         }
-        if tune::current(t).as_deref() != Some(v) { failed = Some("another program changed power save during the probe: nothing stored".into()); break; }
+        if tune::current(row).as_deref() != Some(v) || (key != WIFI_PS && tune::current(t).as_deref() != Some("1")) {
+            failed = Some("another program changed power save during the probe: nothing stored".into()); break;
+        }
         if link() != link0 || route().as_ref() != Some(&(iface.clone(), gw)) { failed = Some("the Wi-Fi connection changed during the probe: nothing stored".into()); break; }
         blocks.push((on, pings));
         eprint!("\r  block {}/{n}", b + 1);
     }
     eprintln!();
     let errs = j.restore();
+    // The adapter still runs with the last value tried.
+    let back = if running.is_some() { wifi_restart(&iface, restart, &card, &driver) } else { Ok(()) };
     if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
+    back?;
     if let Some(e) = failed { return Err(e); }
     if STOP.load(Ordering::SeqCst) { return Err("interrupted: nothing stored".into()); }
     let e = wifi_effect(&blocks).map_err(|e| format!("{e}: nothing stored"))?;
-    println!("gateway answers, typical / 9 of 10 within: power save on {:.1} / {:.1} ms, off {:.1} / {:.1} ms ({} pings, {} lost)", e.on[0], e.on[1], e.off[0], e.off[1], e.sent, e.lost);
-    println!("{}", if e.lat > 0.0 { "power save makes the first packet after a quiet moment wait; autotune weighs that against the radio's power (an estimate)" }
-             else if e.lat < 0.0 { "answers were faster with power save on" } else { "no difference this probe can tell" });
-    cal.wifi = Some(json!({"adapter": adapter, "lat": round3(e.lat), "on_ms": e.on.map(round3), "off_ms": e.off.map(round3), "sent": e.sent, "lost": e.lost, "t": now()}));
+    println!("gateway answers, typical / 9 of 10 within: with the sleep {:.1} / {:.1} ms, without {:.1} / {:.1} ms ({} pings, {} lost)", e.on[0], e.on[1], e.off[0], e.off[1], e.sent, e.lost);
+    println!("{}", if e.lat > 0.0 { "the sleep makes the first packet after a quiet moment wait; autotune weighs that against the radio's power (an estimate)" }
+             else if e.lat < 0.0 { "answers were faster with the sleep on" } else { "no difference this probe can tell" });
+    let mut found = json!({"adapter": adapter, "lat": round3(e.lat), "on_ms": e.on.map(round3), "off_ms": e.off.map(round3), "sent": e.sent, "lost": e.lost, "t": now()});
+    if key == WIFI_PS { cal.wifi = Some(found); } else {
+        found["awake"] = json!(values[0]);
+        found["asleep"] = json!(values[1]);
+        cal.wifi_rows.insert(key.to_owned(), found);
+    }
     save(cal)
 }
 
@@ -5001,6 +5400,48 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    /// A switch goes back first, then only what it reset, each row behind those it depends on; what was refused
+    /// on the way gets a second pass.
+    #[test]
+    fn a_switch_is_put_back_before_what_it_reset() {
+        for k in calib::SWITCH_KEYS { assert_eq!(write_rank(k), u8::MAX, "{k}"); assert!(calib::why_excluded(k).is_none(), "{k}"); }
+        assert!(!resets_others("sched.ext") && resets_others("cpu.smt") && !resets_others("cpu.boost"));
+        let hit = |p: &str, irqs| reset_by_switch(std::path::Path::new(p), irqs);
+        assert!(hit("/sys/devices/system/cpu/cpufreq/policy3/scaling_governor", false) && hit("/sys/kernel/debug/sched/domains/cpu0/domain1/imbalance_pct", false));
+        assert!(!hit("/proc/irq/40/smp_affinity_list", false) && hit("/proc/irq/40/smp_affinity_list", true));
+        assert!(!hit("/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", true) && !hit("/proc/sys/vm/swappiness", true));
+        // The table order the restore relies on: `remember_resets` records it backwards.
+        let at = |k: &str| tune::TUNABLES.iter().position(|t| t.key == k).unwrap();
+        assert!(at("cpu.dynamic_epp") < at("cpu.epp") && at("cpu.governor") < at("cpu.epp") && at("cpu.governor") < at("cpu.epp_ccd0"));
+        let mut j = Journal::decode(&json!([["cpu.epp_ccd0", "/epp", "power", null], ["cpu.governor", "/gov", "powersave", null], ["cpu.smt", "/smt", "on", null]]).to_string()).unwrap();
+        let mut order = Vec::new();
+        assert!(j.restore_with(|e| { order.push(e.key.clone()); Ok(()) }, |_| true, |_| panic!(), || Ok(()), |_| ()).is_empty());
+        assert_eq!(order, ["cpu.smt", "cpu.governor", "cpu.epp_ccd0"]);
+    }
+
+    /// The switches never meet another setting: they leave the design and get runs of their own, the unmeasured first.
+    #[test]
+    fn switches_are_measured_alone() {
+        let item = |key: &str, values: &[&str]| Item { key: key.into(), phase: Phase::Idle, benches: Benches::default(), reference: "ref".into(),
+                                                       values: values.iter().map(|v| v.to_string()).collect(), secs: 1.0 };
+        let (smt, scx, boost) = (item("cpu.smt", &["off"]), item("sched.ext", &["lavd", "lavd.gaming"]), item("cpu.boost", &["0"]));
+        let its = [&smt, &scx, &boost];
+        assert_eq!(mixed_factors(&its).iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["cpu.boost"]);
+        assert_eq!(phase_factors(&its).len(), 3);
+        let mut c = Calibration::default();
+        let row = |k: &str, v: &str, t: u64| Row { phase: Phase::Idle, sess: 1, t, cfg: vec![(k.to_owned(), v.to_owned())], y: [0.0; 4], w: 1.0, bv: calib::bench_version(Phase::Idle), ..Default::default() };
+        for t in 0..7 { c.rows.push(row("cpu.smt", "off", t)); }
+        c.rows.push(row("sched.ext", "lavd", 9));
+        let keys = |all| switch_order(&c, Phase::Idle, &its, all).into_iter().map(|c| { assert_eq!(c.len(), 1); c[0].1.clone() }).collect::<Vec<_>>();
+        assert_eq!(keys(false), ["lavd.gaming", "lavd"], "SMT has its runs");
+        assert_eq!(keys(true), ["lavd.gaming", "lavd", "off"]);
+        // A phase with nothing but switches still has a plan.
+        let p = progress(&c, Phase::Idle, &mixed_factors(&[&smt, &scx]));
+        assert!(p.pairs2 == 1.0 && Depth::progressive(p.stage(), 0, p.polish, false).cap > 0);
+        assert!(initial_design_count(40, 0.5, &[], &[]) <= 40);
+        assert!(model::design(&[], 10, &mut Rng::new(1), &Mix::lean(), &[]).is_empty());
     }
 
     /// scaling_min_freq shows the old value until a kernel worker has run.
@@ -5631,6 +6072,30 @@ mod tests {
     }
 
     #[test]
+    fn an_adapters_sleep_is_probed_only_where_its_driver_has_it() {
+        let states = |k: &str, a: &str, live: &str| wifi_states(k, a, live).map(|(v, r)| (v.join(" "), r));
+        assert_eq!(states(WIFI_PS, "mt7925e 14c3:7925", "1"), Ok(("0 1".into(), WifiRestart::No)));
+        assert_eq!(states("net.rtw88_no_deep_sleep", "rtw_8822bu", "0"), Ok(("1 0".into(), WifiRestart::Interface)));
+        assert_eq!(states("net.rtw89_no_sleep", "rtw89_8852be 10ec:b852", "0"), Ok(("1 0".into(), WifiRestart::Driver)));
+        assert!(states("net.rtw89_no_sleep", "rtw89_8852bu", "0").is_err(), "no such sleep on USB");
+        // The bit for direct links stays.
+        for (live, want) in [("3", "3 2"), ("2", "3 2"), ("1", "1 0"), ("0", "1 0")] { assert_eq!(states("net.iwlwifi_uapsd", "iwlwifi 8086:2725", live), Ok((want.into(), WifiRestart::Interface))); }
+        for k in calib::WIFI_KEYS { assert!(states(k, "mt7925e 14c3:7925", "0").is_err_and(|e| e.contains("does nothing")), "{k}"); }
+        assert!(states("vm.swappiness", "iwlwifi 8086:2725", "0").is_err());
+    }
+
+    #[test]
+    fn drive_interrupts_are_measured_on_the_drive_that_is_read() {
+        let two = ["nvme1n1".to_owned(), "nvme0n1".to_owned()];
+        let ok = |disk: &str, drives: &[String]| calib::NVME_IRQ_KEYS.map(|k| nvme_irq_blocked(k, disk, drives).is_none());
+        assert_eq!(ok("nvme1n1", &two), [true, true, false]);
+        assert_eq!(ok("nvme0n1", &two), [true, false, true]);
+        assert_eq!(ok("nvme0n1", &two[1..]), [true, false, false], "one drive: the same as all drives");
+        assert_eq!(ok("sda", &two), [false; 3]);
+        assert!(write_rank("irq.affinity") < write_rank("irq.nvme") && write_rank("irq.nvme") < write_rank("irq.nvme2"));
+    }
+
+    #[test]
     fn a_signature_with_only_a_side_measurement_is_not_empty() {
         let mut c = Calibration::default();
         assert!(nothing_measured(&c));
@@ -5644,18 +6109,90 @@ mod tests {
     #[test]
     fn the_nvme_limit_is_planned_on_battery_and_single_drives_stay_manual() {
         let only = Some(vec!["@dev".to_owned(), "pm.nvme1_latency_us".to_owned()]);
-        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), battery).1;
+        let left_out = |battery: bool| plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), battery, JOINT_MARGIN).1;
         let why = |v: &[(String, String)], k: &str| v.iter().find(|(x, _)| x == k).map(|(_, w)| w.clone()).unwrap_or_default();
         assert!(why(&left_out(false), "pm.nvme_latency_us").contains("on battery only"));
         assert!(!why(&left_out(true), "pm.nvme_latency_us").contains("manual"));
         for k in ["pm.nvme1_latency_us", "pm.nvme2_latency_us"] { assert!(why(&left_out(true), k).contains("manual"), "{k}"); }
     }
 
+    /// On an X3D chip the frequency die's boost is measured, and the global row, which writes both dies, is not.
+    #[test]
+    fn only_the_frequency_dies_boost_is_measured() {
+        let measured = |cache, freq| ["cpu.boost", "cpu.boost_ccd0", "cpu.boost_ccd1"].map(|k| boost_blocked(k, cache, freq).is_none());
+        assert_eq!(measured(Some(0), Some(1)), [false, false, true]);
+        assert_eq!(measured(Some(1), Some(0)), [false, true, false]);
+        assert_eq!(measured(None, Some(1)), [true, false, false], "two equal dies: no roles");
+        assert_eq!(measured(Some(0), Some(0)), [true, false, false]);
+        assert_eq!(measured(None, None), [true, false, false], "one die, or no boost file per die");
+        assert!(boost_blocked("cpu.epp_boost", Some(0), Some(1)).is_none());
+    }
+
+    #[test]
+    fn small_file_rows_need_the_volume_the_suite_writes_to() {
+        let vol = |fs: &str| Some((fs.to_owned(), "nvme0n1p2".to_owned()));
+        let why = |k: &str, v: Option<(String, String)>, dev: &str| file_row_blocked(k, v.as_ref(), &[PathBuf::from(format!("/sys/fs/f2fs/{dev}/readdir_ra"))], false).is_none();
+        assert!(why("fs.ext4_inode_readahead", vol("ext4"), "") && !why("fs.ext4_inode_readahead", vol("f2fs"), "") && !why("fs.ext4_stream_req", None, ""));
+        assert!(why("fs.f2fs_ram_thresh", vol("f2fs"), "nvme1n1p1") && !why("fs.f2fs_ram_thresh", vol("ext4"), "nvme0n1p2"));
+        assert!(why("f2fs.fs1.readdir_ra", vol("f2fs"), "nvme0n1p2"));
+        assert!(!why("f2fs.fs2.readdir_ra", vol("f2fs"), "nvme1n1p1"), "the other volume");
+        assert!(file_row_blocked("fs.ext4_inode_readahead", vol("ext4").as_ref(), &[], true).is_some(), "no global cache drop, no cold listing");
+    }
+
+    #[test]
+    fn the_new_benchmarks_run_only_for_their_rows() {
+        let item = |key: &str, group: &str| { let (phase, benches) = calib::phases_for(key, group)[0]; Item { key: key.into(), phase, benches, reference: "0".into(), values: vec!["1".into()], secs: 1.0 } };
+        let khp = item("thp.khp_max_ptes_none", "Memory");
+        let (rcu, cpu, file, disk) = (item("kernel.rcu_normal", "Scheduler"), item("cpu.boost", "CPU"), item("fs.ext4_stream_req", "Storage"), item("blk.scheduler", "Storage"));
+        assert!(union_benches(Phase::Idle, &[&cpu, &rcu]).rcu && !union_benches(Phase::Idle, &[&cpu]).rcu);
+        assert!(union_benches(Phase::Idle, &[&cpu, &khp]).collapse && !union_benches(Phase::Idle, &[&cpu, &rcu]).collapse);
+        let gpu = item("irq.nvidia", "Scheduler");
+        assert!(union_benches(Phase::Idle, &[&cpu, &gpu]).gpu && !union_benches(Phase::Idle, &[&cpu, &khp]).gpu);
+        assert!((0.0..1.0).contains(&(est_secs(Phase::Idle, khp.benches, 1.0) - est_secs(Phase::Idle, Benches::default(), 1.0))));
+        assert!(union_benches(Phase::Io, &[&disk, &file]).files && !union_benches(Phase::Io, &[&disk]).files);
+        let extra = |ph, with: &[&Item], without: &[&Item]| est_secs(ph, union_benches(ph, with), 1.0) - est_secs(ph, union_benches(ph, without), 1.0);
+        assert!((0.0..1.0).contains(&extra(Phase::Idle, &[&cpu, &rcu], &[&cpu])));
+        assert!((0.0..2.0).contains(&extra(Phase::Io, &[&disk, &file], &[&disk])));
+        let cfg = |k: &str| vec![(k.to_owned(), "1".to_owned())];
+        assert!(measures(&cfg("kernel.rcu_normal"), calib::rcu_key) && !measures(&cfg("cpu.boost"), calib::rcu_key));
+    }
+
+    #[test]
+    fn values_that_depend_on_the_dies() {
+        let die = |index, l3_kib| tune::Ccx { index, cpus: vec![index], l3_kib, max_khz: 5_450_000 };
+        let (x3d, equal) = ([die(0, 98_304), die(1, 32_768)], [die(0, 32_768), die(1, 32_768)]);
+        let v = |k: &str, live: &str, dies: &[tune::Ccx]| topology_values(k, live, dies, false, None).unwrap();
+        assert_eq!(v("cpu.max_freq_ccd0", "5450000", &x3d), ["4400000"], "the cap of the Desktop rule");
+        assert_eq!(v("cpu.max_freq_ccd1", "5450000", &x3d), ["3815000"]);
+        assert!(v("cpu.max_freq_ccd1", "2500000", &x3d).is_empty() && v("cpu.max_freq_ccd1", "mixed", &x3d).is_empty());
+        for k in ["wq.cpumask", "irq.affinity", "irq.nvidia", "irq.nvme", "irq.nvme2"] {
+            assert_eq!(v(k, "all", &x3d), ["ccd1"]);
+            assert_eq!(v(k, "ccd1", &x3d), ["all"]);
+            assert!(v(k, "mixed", &x3d).is_empty() && v(k, "all", &equal).is_empty());
+            assert_eq!(topology_values(k, "all", &[], true, None).unwrap(), ["ecore"]);
+        }
+        assert!(v("cpu.max_freq_ccd0", "5450000", &equal).is_empty(), "two equal dies: no roles");
+        let u = |k: &str| topology_values(k, "0", &[], false, Some((800_000, 3_800_000))).unwrap();
+        assert_eq!((u("cpu.uncore_max_khz"), u("cpu.uncore_min_khz")), (vec!["2000000".to_owned()], vec!["2000000".to_owned()]));
+        assert!(topology_values("vm.swappiness", "60", &x3d, false, None).is_none());
+    }
+
+    /// With boost off a die's cap reads the base clock, and a governor takes its files along.
+    #[test]
+    fn a_run_writes_what_others_reset_first_and_refinements_last() {
+        for (first, then) in [("cpu.max_freq_ccd1", "cpu.boost_ccd1"), ("cpu.wake_latency_us", "cpu.wake_latency_ccd1"), ("cpu.epp", "cpu.epp_pcore"),
+                              ("cpu.ondemand_up_threshold", "cpu.governor"), ("cpu.conservative_freq_step", "cpu.governor"), ("blk.scheduler", "blk.nr_requests")] {
+            assert!(write_rank(first) < write_rank(then), "{first} before {then}");
+        }
+        assert!(tune::nested("cpu.wake_latency_us", "cpu.wake_latency_ccd1") && tune::nested("cpu.wake_latency_ccd1", "cpu.wake_latency_us"));
+        assert!(!tune::nested("cpu.max_freq_ccd1", "cpu.min_freq"));
+    }
+
     /// `--only KEY` cannot bring back a setting the calibration must not write.
     #[test]
     fn strict_overcommit_is_listed_as_left_out_even_when_asked_for() {
         let only = Some(vec!["vm.overcommit_memory".to_owned()]);
-        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), &Err("no disk".into()), false);
+        let (items, skipped) = plan(1, 1.0, 16 << 30, &only, "both", &Calibration::default(), "/", &Err("no disk".into()), false, JOINT_MARGIN);
         assert!(items.iter().all(|i| i.key != "vm.overcommit_memory"));
         assert!(skipped.iter().any(|(k, why)| k == "vm.overcommit_memory" && why.contains("refuse")), "{skipped:?}");
     }

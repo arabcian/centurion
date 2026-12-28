@@ -11,6 +11,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyle>
 #include <QTemporaryDir>
 #include <QThread>
 #include <cstdio>
@@ -63,6 +64,56 @@ int main(int argc, char **argv) {
     theme::load();
     CHECK(theme::experimentalEnabled());
     theme::apply(app);
+    // After a short window grows, the scrollbar itself must not keep a row folded.
+    {
+        auto *page = new QWidget;
+        auto *box = new QVBoxLayout(page);
+        box->setContentsMargins(0, 0, 0, 0);
+        auto *row = new pageparts::WrapRow;
+        for (int i = 0; i < 2; ++i) {
+            auto *key = new QWidget;
+            key->setFixedSize(200, 150);
+            row->addWidget(key);
+        }
+        box->addLayout(row);
+        pageparts::LowPage view(page);
+        const int width = 400 + row->spacing();
+        view.resize(width, 125);
+        view.show();
+        CHECK(unrest() == 0);
+        CHECK(view.verticalScrollBar()->maximum() > 0);
+        view.resize(width, 210);
+        CHECK(unrest() == 0);
+        CHECK(view.verticalScrollBar()->maximum() == 0);
+        CHECK(page->size() == view.viewport()->size());
+    }
+
+    // A row of a long text and three keys can be lower in less width. The bar must not come and go over that, at no size:
+    // an endless layout shows here as a test that runs out of time.
+    {
+        auto *page = new QWidget;
+        auto *box = new QVBoxLayout(page);
+        box->setContentsMargins(0, 0, 0, 0);
+        auto *row = new pageparts::WrapRow;
+        auto *text = new QLabel(QStringLiteral("A longer description of what this tool does, wrapped where the page is narrow. ").repeated(5));
+        text->setWordWrap(true);
+        row->addWidget(text, 1);
+        for (const char *name : {"Check the system", "Show the details", "Export"}) row->addWidget(new QPushButton(QString::fromLatin1(name)));
+        box->addLayout(row);
+        auto *list = new QWidget;
+        list->setMinimumHeight(200);
+        box->addWidget(list, 1);
+        pageparts::LowPage view(page);
+        view.show();
+        for (int width = 430; width <= 710; width += 3)
+            for (int height = 290; height <= 420; height += 4) {
+                view.resize(width, height);
+                for (int i = 0; i < 6; ++i) { QApplication::sendPostedEvents(); QApplication::processEvents(); }
+                CHECK(page->width() == view.viewport()->width());
+                CHECK(page->layout()->totalMinimumHeightForWidth(page->width()) <= page->height());
+                CHECK(page->height() - view.viewport()->height() == view.verticalScrollBar()->maximum());
+            }
+    }
 
     shell::TopBar bar;
     auto *chip = new QPushButton(QStringLiteral("Firmware controlled"));
@@ -70,8 +121,10 @@ int main(int argc, char **argv) {
     bar.addState(chip);
     QList<QPushButton *> keys;
     for (const char *name : {"Home", "Health", "CPU", "GPU", "Firmware", "Optimize", "Scenes", "Lighting"}) {
-        auto *key = new QPushButton(QString::fromLatin1(name));
+        auto *key = new shell::NavigationButton(QString::fromLatin1(name));
         key->setObjectName(QStringLiteral("expNavButton"));
+        key->setIcon(bar.style()->standardIcon(QStyle::SP_ComputerIcon));
+        key->setIconSize(QSize(20, 20));
         key->setCheckable(true);
         key->setProperty("navLabel", key->text());
         keys << key;
@@ -90,6 +143,44 @@ int main(int argc, char **argv) {
     chip->setText(chip->property("fullText").toString());
     CHECK(unrest() == 0);
     CHECK(chip->width() > before && chip->width() >= chip->sizeHint().width());
+
+    // The mark of the current page slides to the chosen one; choices in quick succession end under the last.
+    bar.setNamesWanted(false);
+    const auto *mark = bar.findChild<QFrame *>(QStringLiteral("expNavPill"));
+    CHECK(mark && mark->geometry() == keys.first()->geometry());
+    const auto choose = [&](int page) {
+        for (int i = 0; i < keys.size(); ++i) keys[i]->setChecked(i == page);
+        bar.refit();
+    };
+    if (theme::richGraphics()) {
+        choose(6);
+        bar.refit();
+        CHECK(mark->geometry() == keys.first()->geometry());
+        run(80);
+        const QRect midway = mark->geometry();
+        CHECK(midway.x() > keys.first()->x() && midway.x() < keys[6]->x());
+        bar.refit();
+        CHECK(mark->geometry() == midway);
+        for (const int page : {3, 7, 1, 4}) {
+            run(40);
+            const int stood = mark->x();
+            choose(page);
+            CHECK(mark->x() == stood);  // from where it was, without a jump
+        }
+    } else {
+        // Plain graphics have no animation: the mark stands under the chosen key at once.
+        for (const int page : {6, 3, 7, 1, 4}) {
+            choose(page);
+            CHECK(mark->geometry() == keys[page]->geometry());
+        }
+    }
+    run(400);
+    CHECK(mark->geometry() == keys[4]->geometry());
+    CHECK(unrest() == 0);
+    choose(2);
+    bar.resize(1500, shell::TopBar::HEIGHT);  // a new size puts it in its place at once
+    CHECK(mark->geometry() == keys[2]->geometry());
+    CHECK(unrest() == 0);
 
     QWidget page;
     auto *row = new QHBoxLayout(&page);
@@ -198,6 +289,163 @@ int main(int argc, char **argv) {
     columns.show();
     CHECK(unrest() == 0);
     CHECK(boxes[2]->y() == boxes[0]->y() && boxes[3]->y() > boxes[0]->y());
+
+    // A remark over the switches and lists under them take a row each; every column has the same switches in number, and the
+    // columns start on one line.
+    {
+        experimentalui::ColumnBox card(theme::GAP_M, true);
+        auto *board = card.addSwitches(QStringLiteral("Switches"), "switch");
+        auto *state = new QLabel(QStringLiteral("Camera privacy switch  Unknown"));
+        board->add(state, true);
+        QList<QCheckBox *> twelve;
+        for (int i = 0; i < 12; ++i) { twelve << new QCheckBox(QStringLiteral("Switch %1").arg(i)); board->add(twelve.last()); }
+        QList<QWidget *> lists;
+        for (int i = 0; i < 2; ++i) { lists << new QLabel(QStringLiteral("List")); board->add(lists.last(), true); }
+        card.show();
+        for (const int width : {340, 560}) {
+            card.resize(width, 500);
+            CHECK(unrest() == 0);
+            QMap<int, int> columns, rows;
+            for (const auto *s : std::as_const(twelve)) { ++columns[s->x()]; ++rows[s->y()]; }
+            CHECK(columns.size() >= 2 && rows.first() == columns.size());
+            for (const int n : std::as_const(columns)) CHECK(n == columns.first());
+            CHECK(state->geometry().bottom() < twelve[0]->y());
+            CHECK(lists[0]->x() == lists[1]->x() && lists[0]->width() == lists[1]->width() && lists[0]->y() < lists[1]->y());
+        }
+    }
+
+    // The heading of a card is as high as its words.
+    {
+        glyphs::Caption caption(QStringLiteral("Switches"), QStringLiteral("switch"), 17);
+        caption.setProperty("role", "cardTitle");
+        caption.show();
+        CHECK(caption.minimumSizeHint().height() >= caption.fontMetrics().height());
+    }
+
+    // The keys of a check keep their height under the program's own style sheet.
+    for (const int width : {600, 820, 1000}) {
+        QList<std::pair<QString, QString>> subjects;
+        for (int i = 0; i < 10; ++i) subjects.append({QStringLiteral("chip"), QStringLiteral("Subject %1").arg(i)});
+        QWidget host;
+        auto *column = new QVBoxLayout(&host);
+        auto *deck = new healthboard::Deck(subjects, QStringLiteral("Not checked"), QStringLiteral("A note"), new QPushButton(QStringLiteral("Check now")));
+        column->addWidget(deck);
+        column->addStretch(1);
+        host.resize(width, 700);
+        host.show();
+        CHECK(unrest() == 0);
+        const auto cells = deck->findChildren<QPushButton *>(QStringLiteral("scanCell"));
+        CHECK(cells.size() == 10);
+        for (const auto *cell : std::as_const(cells)) {
+            CHECK(cell->height() >= 44);
+            for (const auto *other : std::as_const(cells)) CHECK(cell == other || !cell->geometry().intersects(other->geometry()));
+        }
+    }
+
+    // Two processors beside each other: dials and facts on common lines, whatever each has to say.
+    {
+        QWidget host;
+        auto *line = new QHBoxLayout(&host);
+        using Series = livetiles::Sparkline::Series;
+        QList<livetiles::SensorCard *> cards;
+        QList<QLabel *> names, details;
+        for (int c = 0; c < 2; ++c) {
+            auto *card = new livetiles::SensorCard(QStringLiteral("Card"), "chip", c ? Series::Gpu : Series::Cpu, new QLabel(QStringLiteral("50 °C")));
+            for (int r = 0; r < (c ? 2 : 3); ++r) {
+                auto *name = new QLabel(QStringLiteral("Name %1").arg(r)), *value = new QLabel(QStringLiteral("51 °C")), *detail = new QLabel;
+                card->addRow(name, value, detail);
+                card->setDetail(detail, c ? QStringLiteral("MUX · iGPU off") : QStringLiteral("EPP power · Boost On · cap 4 GHz"));
+                if (!r) { names << name; details << detail; }
+            }
+            line->addWidget(card, 1);
+            cards << card;
+        }
+        cards[0]->setSubtitle(QStringLiteral("A processor"));
+        cards[0]->setPeer(cards[1]);
+        cards[1]->setPeer(cards[0]);
+        host.show();
+        const auto level = [&] {
+            return cards[0]->dial()->y() == cards[1]->dial()->y() && cards[0]->dial()->height() == cards[1]->dial()->height() && names[0]->y() == names[1]->y();
+        };
+        for (const int width : {405, 618}) {
+            host.resize(2 * width + 30, 560);
+            CHECK(unrest() == 0);
+            CHECK(level());
+        }
+        cards[1]->setDetail(details[1], QStringLiteral("MUX · iGPU off · one · two · three"));  // now the other one is the taller
+        CHECK(unrest() == 0 && level());
+        cards[1]->hide();
+        CHECK(unrest() == 0);
+    }
+
+    // The names of the power profiles are never cut in a card of a usual window.
+    for (const auto &names : {QStringList{"Power Saver", "Balanced", "Performance", "Extreme", "Custom"},
+                              QStringList{"Güç Tasarrufu", "Dengeli", "Performans", "Ekstrem", "Özel"}})
+        for (const int width : {345, 400, 600}) {  // from a window of 1100 on
+            QWidget card;
+            auto *row = new QHBoxLayout(&card);
+            row->setContentsMargins(theme::GAP_L, 0, theme::GAP_L, 0);
+            row->setSpacing(theme::GAP_XS);
+            QList<homeparts::GemButton *> gems;
+            for (const QString &name : names) { gems << new homeparts::GemButton(name, QStringLiteral("balanced")); row->addWidget(gems.last(), 1); }
+            card.resize(width, 160);
+            card.show();
+            CHECK(unrest() == 0);
+            for (const auto *gem : std::as_const(gems)) {
+                if (gem->lines().join(QLatin1Char(' ')) != gem->text()) std::fprintf(stderr, "%d px: %s\n", width, qPrintable(gem->lines().join(QLatin1Char('|'))));
+                CHECK(gem->lines().join(QLatin1Char(' ')) == gem->text());
+                CHECK(gem->y() == gems[0]->y() && gem->height() == gems[0]->height());
+            }
+        }
+
+    // A choice that is too long ends in "…", not at the edge.
+    {
+        pageparts::Choice choice;
+        choice.addItem(QStringLiteral("cpuinfo_min (hardware minimum)"));
+        choice.show();
+        choice.resize(100, theme::CONTROL_H);
+        CHECK(choice.shownText().endsWith(QChar(0x2026)));
+        choice.resize(500, theme::CONTROL_H);
+        CHECK(choice.shownText() == choice.currentText());
+    }
+
+    // Live values never move the page: at no width may another reading change the number of rows.
+    pageparts::ReadingTiles readingTiles;
+    QLabel *load = nullptr;
+    for (int i = 0; i < 8; ++i) load = readingTiles.add(QStringLiteral("Load"), new dials::GlyphTile(QStringLiteral("load"), 36));
+    const auto share = [](const char *gpu, const char *memory) {
+        return pageparts::figure(QStringLiteral("%1% · memory\u00a0%2%").arg(QLatin1String(gpu), QLatin1String(memory)));
+    };
+    load->setText(share("0", "11"));
+    readingTiles.reserve(load, share("100", "100"));
+    readingTiles.resize(2400, 80);
+    readingTiles.show();
+    run(20);
+    bool one = false, two = false;
+    for (int width = 2400; width >= 1200; width -= 3) {
+        readingTiles.resize(width, 80);
+        load->setText(share("0", "11"));
+        run(1);
+        const int rows = readingTiles.tileRows();
+        (rows == 1 ? one : two) = true;
+        for (const auto &text : {share("0", "26"), share("100", "100"), share("0", "11")}) {
+            load->setText(text);
+            run(1);
+            CHECK(readingTiles.tileRows() == rows);
+        }
+    }
+    CHECK(one && two);
+    // A text longer than expected may fold the tiles once; they do not unfold and fold again with every reading.
+    readingTiles.resize(2400, 80);
+    run(20);
+    CHECK(readingTiles.tileRows() == 1);
+    load->setText(QString(60, QLatin1Char('8')));
+    run(20);
+    const int folded = readingTiles.tileRows();
+    CHECK(folded > 1);
+    load->setText(share("0", "11"));
+    run(20);
+    CHECK(readingTiles.tileRows() == folded);
 
     // A note above the bar of a page grows with its text.
     QWidget footed;

@@ -7,6 +7,9 @@
 #include "../src/trialbar.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -52,6 +55,9 @@ diag::Table systemdiagnostics::cpuTopology(const QString &) { return {}; }
 struct IntelTabTestAccess {
     IntelTab &t;
     void apply() { t.runOp({{"op", "apply"}}); }
+    QComboBox *profiles() { return t.profileCombo_; }
+    bool loadSaved(const QString &name) { return t.loadProfile(name); }
+    void reload() { t.reloadProfiles(); }
     TrialBar *trial() { return t.trial_; }
     void read() { t.readStatus(); }
     void tick() { t.tjOn_->setChecked(true); t.pl1_.on->setChecked(true); }
@@ -66,10 +72,27 @@ int main(int argc, char **argv) {
     for (const char *name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"})
         qputenv(name, home.path().toUtf8());
     QApplication app(argc, argv);
+    CHECK(QDir().mkpath(inteluv::profilesDir()));
+    for (const char *name : {"First", "Second"}) {
+        QFile f(inteluv::profilesDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("{}") == 2);
+    }
     IntelTab tab;
     IntelTabTestAccess a{tab};
     const privileged::Result ok{true, {{"ok", true}}, {}}, failed{true, {{"ok", false}}, {}},
         cancelled{false, {}, QStringLiteral("dismissed")};
+
+    // A saved profile is not shown as loaded until one is, and a reset ends that.
+    CHECK(a.profiles()->count() == 2 && a.profiles()->currentIndex() == -1);
+    a.reload();
+    CHECK(a.profiles()->currentIndex() == -1);
+    CHECK(a.loadSaved(QStringLiteral("Second")));
+    a.reload();
+    CHECK(a.profiles()->currentData().toString() == QStringLiteral("Second"));
+    tab.applyReset();
+    reply(ok);
+    if (pendingReply) reply(ok);  // status read
+    CHECK(a.profiles()->currentIndex() == -1);
 
     // Without a trial, a failed manual reset starts none.
     tab.applyReset();

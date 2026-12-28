@@ -1520,6 +1520,7 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     if (!perCore) coallEdited_ = false;
                     if (perCore || op == QLatin1String("reset")) slotsEdited_ = false;
                 }
+                if (op == QLatin1String("reset")) profileCombo_->setCurrentIndex(-1);
                 curveChanged(perCore || writeParams.contains("profile"));
             } else if (r.json.value("state").toString() == QLatin1String("unknown")) {
                 curveChanged(false);  // the fields no longer say what the CPU runs with
@@ -1561,8 +1562,22 @@ void RyzenTab::reloadProfiles() {
     const QString prev = profileCombo_->currentData().toString();
     profileCombo_->clear();
     for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
-    if (int i = profileCombo_->findData(prev); i >= 0) profileCombo_->setCurrentIndex(i);
+    profileCombo_->setCurrentIndex(profileCombo_->findData(prev));  // none stays none
     updateVerified();  // a profile saved again under the same name changed its content
+}
+
+void RyzenTab::showActiveProfile(const QMap<QPair<int, int>, int> &live) {
+    using ryzenprofilediff::Match;
+    const auto read = [](const QString &name) { return profilediff::read(ryzen::profilesDir() + '/' + name + ".json").value_or(QJsonObject()); };
+    // A profile without offsets says nothing the read could contradict.
+    if (const QString name = profileCombo_->currentData().toString(); !name.isEmpty() && ryzenprofilediff::compare(read(name), live) != Match::No) return;
+    int found = -1;
+    for (int i = 0; found < 0 && i < profileCombo_->count(); ++i) {
+        const auto profile = read(profileCombo_->itemData(i).toString());
+        // The read says nothing about advanced settings, so such a profile is not claimed to be active.
+        if (!profile.contains("advanced") && ryzenprofilediff::compare(profile, live) == Match::Yes) found = i;
+    }
+    profileCombo_->setCurrentIndex(found);
 }
 
 // The badge next to the profile: the newest CPU test (Health → Curve stability) run while this profile, as it is
@@ -2017,11 +2032,12 @@ void RyzenTab::refreshLiveOffsets() {
     liveReadInFlight_ = true;
     liveCoRefresh_->setToolTip(tr("Reading active offsets…"));
     const quint64 revision = coFieldRevision_;
+    const QString picked = profileCombo_->currentData().toString();
     liveReadToken_.clear();
     const QString token = coStateToken();
     const qint64 suspend = sysinfo::suspendOffsetNs();
     privileged::runUntilExit(helperPath(), QJsonObject{{"op", "read_curve"}}, this,
-        [this, unavailable, revision, token, suspend](const privileged::Result &r) {
+        [this, unavailable, revision, picked, token, suspend](const privileged::Result &r) {
             liveReadInFlight_ = false;
             if (liveReadPending_) { refreshLiveOffsets(); return; }
             if (!isVisible()) return;
@@ -2081,6 +2097,7 @@ void RyzenTab::refreshLiveOffsets() {
             liveNote_->hide();
             loadedName_.clear();
             loadedState_ = {};
+            if (profileCombo_->currentData().toString() == picked) showActiveProfile(perCore);  // else chosen during the read
             liveCoRefresh_->setToolTip(tr("Active offsets read from the processor. Click to refresh."));
             log(tr("Active Curve Optimizer offsets read from the processor."), "ok");
             liveReadToken_ = token;

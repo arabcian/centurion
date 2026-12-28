@@ -36,6 +36,13 @@ inline std::optional<QJsonObject> parse(const QByteArray &bytes, bool plan) {
     }
     return o;
 }
+/// The settings left out of the measurements (`--parked --json`).
+inline std::optional<QJsonObject> parseParked(const QByteArray &bytes) {
+    const auto o=QJsonDocument::fromJson(bytes).object();
+    if(o.value("schema").toDouble()!=1||o.value("kind").toString()!=QStringLiteral("calibration_parked")||!o.value("signature_status").isString()
+       ||!o.value("parked").isArray()||!o.value("taken_back").isArray()||o.value("parked").toArray().size()>4096)return std::nullopt;
+    return o;
+}
 struct PairedInterval { double mean,se,lo,hi,level; int blocks; };
 inline std::optional<PairedInterval> pairedInterval(const QJsonValue &v) {
     const auto o=v.toObject();

@@ -124,7 +124,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Sets as many sessions as the missing data of the chosen groups takes, twelve at most.</source><translation>Oturum sayısını seçili grupların eksik verisine yetecek kadar ayarlar, en çok on iki.</translation></message>
         <message><source>Steadier temperatures, but loud. Not needed for a good result.</source><translation>Sıcaklık daha sabit kalır ama gürültülüdür. İyi sonuç için şart değildir.</translation></message>
         <message><source>Finds predictions that are too good to be true.</source><translation>Fazla iyimser tahminleri ortaya çıkarır.</translation></message>
-    </context>
+            <message>
+            <source>Measured win threshold: %1 (change in Weights and thresholds).</source>
+            <translation>Ölçülen kazanma eşiği: %1 (Ağırlıklar ve eşikler bölümünden değiştirilebilir).</translation>
+        </message>
+</context>
     <context>
         <name>BatteryPage</name>
         <message><source>&lt;span style=&apos;color:%1&apos;&gt;One sample per day the app runs; the trend shows after the second day.&lt;/span&gt;</source><translation>&lt;span style=&apos;color:%1&apos;&gt;Uygulamanın çalıştığı her gün için bir örnek alınır; eğilim ikinci günden sonra görünür.&lt;/span&gt;</translation></message>
@@ -3423,8 +3427,8 @@ Kernel uptime: %2
             <translation>1 araç</translation>
         </message>
         <message>
-            <source>What this computer is: model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery.</source>
-            <translation>Bu bilgisayarın bilgileri: model, donanım yazılımı, çekirdek, işlemci, bellek, grafik, ekranlar, diskler, ağ ve pil.</translation>
+            <source>Model, firmware, processor, memory, graphics, displays, drives, network and battery of this computer.</source>
+            <translation>Bu bilgisayarın modeli, donanım yazılımı, işlemcisi, belleği, grafiği, ekranları, diskleri, ağı ve pili.</translation>
         </message>
         <message>
             <source>Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), parts (fan, battery). Turkish or English. Enter opens the best match.</source>
@@ -3449,6 +3453,18 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message>
+            <source>package</source>
+            <translation>paket</translation>
+        </message>
+        <message>
+            <source>core</source>
+            <translation>çekirdek</translation>
+        </message>
+        <message>
+            <source>Notify on camera switch</source>
+            <translation>Kamera anahtarında bildir</translation>
+        </message>
         <message><source> s</source><translation> sn</translation></message>
         <message><source>Standard: %1 s. Shorter is smoother and uses more processor time and battery.</source><translation>Standart: %1 sn. Kısa aralık daha akıcıdır, ama daha çok işlemci ve pil harcar.</translation></message>
         <message><source>Could not save the refresh interval.</source><translation>Tazeleme aralığı kaydedilemedi.</translation></message>
@@ -10269,9 +10285,10 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
         <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
         <message><source>not applied</source><translation>uygulanmadı</translation></message>
         <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
-        <message><source>Resetting the curve…</source><translation>Eğri sıfırlanıyor…</translation></message>
-        <message><source>The curve is back to stock.</source><translation>Eğri stok değerlere döndü.</translation></message>
-        <message><source>The curve was not reset: %1</source><translation>Eğri sıfırlanamadı: %1</translation></message>
+        <message><source>Resetting the GPU…</source><translation>GPU sıfırlanıyor…</translation></message>
+        <message><source>The GPU is back to stock.</source><translation>GPU stok değerlere döndü.</translation></message>
+        <message><source>The GPU was not fully reset: %1</source><translation>GPU tam sıfırlanamadı: %1</translation></message>
+        <message><source>Reset All</source><translation>Tümünü sıfırla</translation></message>
         <message><source>see the GPU Curve page</source><translation>GPU Eğrisi sayfasına bakın</translation></message>
         <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
         <message><source>Max</source><translation>Azami</translation></message>
@@ -14748,6 +14765,34 @@ ve son okumadaki değer yan yana.</translation>
     <context>
         <name>NvidiaTab</name>
         <message>
+            <source>Zoom</source>
+            <translation>Yakınlaştırma</translation>
+        </message>
+        <message>
+            <source>Selected: 1 pt</source>
+            <translation>Seçili: 1 nokta</translation>
+        </message>
+        <message>
+            <source>Flatten: there is no point %1. This curve has %2 points.</source>
+            <translation>Düzleştirme: %1 numaralı nokta yok. Bu eğride %2 nokta var.</translation>
+        </message>
+        <message>
+            <source>Selected: %1 pts</source>
+            <translation>Seçili: %1 nokta</translation>
+        </message>
+        <message>
+            <source>Voltage: %1 mV</source>
+            <translation>Voltaj: %1 mV</translation>
+        </message>
+        <message>
+            <source>Freq: %1 MHz</source>
+            <translation>Frekans: %1 MHz</translation>
+        </message>
+        <message>
+            <source>Offset: %1 MHz</source>
+            <translation>Ofset: %1 MHz</translation>
+        </message>
+        <message>
             <source>Validate Draft</source>
             <translation>Taslağı Doğrula</translation>
         </message>
@@ -14889,8 +14934,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Apply the selected saved profile to the GPU as-is</source>
-            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula</translation>
+            <source>Apply the selected saved profile to the GPU as-is. Available while the GUI is locked.</source>
+            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Arayüz kilitliyken de kullanılabilir.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -15304,10 +15349,6 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
         <message>
             <source>Apply Offsets</source>
             <translation>Ofsetleri uygula</translation>
-        </message>
-        <message>
-            <source>Reset Curve</source>
-            <translation>Eğriyi sıfırla</translation>
         </message>
         <message>
             <source>Reset All</source>
@@ -18668,6 +18709,34 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>None of the %1 interrupts can be moved: the kernel places them itself.</source><translation>%1 kesmenin hiçbiri taşınamaz: yerlerini çekirdek kendisi belirler.</translation></message>
         <message><source>They belong to the disk queues and answer on the core that asked for the data.</source><translation>Bunlar disk kuyruklarına aittir ve veriyi isteyen çekirdekte yanıt verir.</translation></message>
         <message><source>&lt;br&gt;&lt;i&gt;The current value can only be read by root.&lt;/i&gt;</source><translation>&lt;br&gt;&lt;i&gt;Şu anki değeri yalnızca root okuyabilir.&lt;/i&gt;</translation></message>
+        <message>
+            <source>Weights and thresholds…</source>
+            <translation>Ağırlıklar ve eşikler…</translation>
+        </message>
+        <message>
+            <source>Weights and thresholds — %1</source>
+            <translation>Ağırlıklar ve eşikler — %1</translation>
+        </message>
+        <message>
+            <source>Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply.</source>
+            <translation>Kazanma eşikleri tüm hedefler için geçerlidir. Düşük değerler daha küçük puan kazançlarını kabul eder ve ölçüm gürültüsüne daha duyarlı olabilir; güvenlik kontrolleri geçerliliğini korur.</translation>
+        </message>
+        <message>
+            <source>Autotune win threshold (estimated)</source>
+            <translation>Autotune kazanma eşiği (tahmini)</translation>
+        </message>
+        <message>
+            <source>Calibration win threshold (measured)</source>
+            <translation>Kalibrasyon kazanma eşiği (ölçülen)</translation>
+        </message>
+        <message>
+            <source>Win thresholds saved; run Autotune again to use them.</source>
+            <translation>Kazanma eşikleri kaydedildi; kullanmak için Autotune’u yeniden çalıştırın.</translation>
+        </message>
+        <message>
+            <source>Win thresholds: Autotune %1 · Calibration %2</source>
+            <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -20719,8 +20788,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Bir kullanıcı iş parçacığının rseq ile isteyebileceği zaman dilimi uzatmasının üst sınırı (ns): kısa bir kritik bölümdeki iş parçacığı, kesilmeden önce onu bitirmeyi isteyebilir. Standart 5000. 0 isteği fiilen reddeder. Yalnız uzatmayı kullanan programlar için anlamlı; çekirdek kabul ettiğini sınırlar, reddedilen değeri yazma bildirir.</translation>
         </message>
         <message>
-            <source>How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. Never part of a calibration: a halved value would throttle them.</source>
-            <translation>Gerçek zamanlı görevlerin (SCHED_FIFO/RR), normal görevler aç kalmasın diye kısıtlanmadan önce sched_rt_period_us başına kaç mikrosaniye çalışabildiği. -1 veya periyoda eşit değer = kısıt yok (bu sistemde böyle). Düşürmek kaçak bir gerçek zamanlı iş parçacığına karşı masaüstünü korur, karşılığında gerçek zamanlı ses ve girdi iş parçacıklarını sınırlar. Kalibrasyona girmez: yarıya indirilmiş değer onları kısıtlardı.</translation>
+            <source>How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.</source>
+            <translation>Gerçek zamanlı görevlerin (SCHED_FIFO/RR), normal görevler aç kalmasın diye kısıtlanmadan önce sched_rt_period_us başına kaç mikrosaniye çalışabildiği. -1 veya periyoda eşit değer = kısıt yok (bu sistemde böyle). Düşürmek kaçak bir gerçek zamanlı iş parçacığına karşı masaüstünü korur, karşılığında gerçek zamanlı ses ve girdi iş parçacıklarını sınırlar. Kalibrasyon yalnızca stok sınırı sınırsız durumla karşılaştırır, o da yalnızca normal görevlere kendiliğinden süre ayıran bir çekirdekte; sonucu sizin yerinize hiçbir şey ayarlamaz.</translation>
         </message>
         <message>
             <source>Time slice (ms) of SCHED_RR real-time tasks of equal priority before the next one runs. Stock 100. Only affects programs that run threads in SCHED_RR; ordinary and SCHED_FIFO tasks ignore it.</source>
@@ -21315,7 +21384,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>How long an answer to a link check may take. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Bağlantı denetimine yanıtın ne kadar sürebileceği. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
         <message><source>Unanswered checks before Wi-Fi disconnects and looks for another access point. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Wi-Fi kopup başka erişim noktası aramadan önceki yanıtsız denetim sayısı. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
         <message><source>Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 5 kartlarını en derin uykudan uzak tutar. Yalnızca Realtek rtw88 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
-        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar. Yalnızca Realtek rtw89 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it takes over the card, so it counts from the next start of the driver.</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar. Yalnızca Realtek rtw89 kartları. Sürücü bunu kartı devralırken okur; sürücünün bir sonraki başlayışından itibaren geçerlidir.</translation></message>
         <message><source>Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.</source><translation>U-APSD kullanamayacak bağlantı türleri: 1 erişim noktası, 2 doğrudan bağlantı, 3 ikisi. Yalnızca Intel Wi-Fi kartları. Sonraki Wi-Fi bağlantısından itibaren geçerlidir.</translation></message>
         <message><source>Sends packets one by one on Marvell cards. Marvell mwifiex cards only.</source><translation>Marvell kartlarda paketleri tek tek gönderir. Yalnızca Marvell mwifiex kartları.</translation></message>
         <message><source>Seconds a task may wait without a sign before the kernel reports it.</source><translation>Çekirdek bildirmeden önce bir görevin hiç ses vermeden bekleyebileceği saniye.</translation></message>
@@ -23681,8 +23750,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Frekans (MHz)</translation>
         </message>
         <message>
-            <source>No curve loaded — press “Read Current Curve”.</source>
-            <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
+            <source>No curve loaded — press “Read Curve”.</source>
+            <translation>Eğri yüklenmedi — “Eğriyi oku” düğmesine basın.</translation>
         </message>
         <message><source>%1 mV · %2 MHz</source><translation>%1 mV · %2 MHz</translation></message>
     </context>
@@ -35521,6 +35590,8 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>AmdGpuTab</name>
+        <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
+        <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
         <message>
             <source>Capabilities…</source>
             <translation>Yetenekler…</translation>
@@ -50783,6 +50854,40 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>Weak</source><translation>Zayıf</translation></message>
         <message><source>Weighted historical effects (without posterior intervals): %1</source><translation>Ağırlıklı geçmiş etkiler (posterior aralık yok): %1</translation></message>
         <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>Left out</source><translation>Dışarıda kalanlar</translation></message>
+        <message><source>Reason</source><translation>Neden</translation></message>
+        <message><source>Values tried</source><translation>Denenen değerler</translation></message>
+        <message><source>Data</source><translation>Veri</translation></message>
+        <message><source>Largest effect seen</source><translation>Görülen en büyük etki</translation></message>
+        <message><source>Since</source><translation>Tarih</translation></message>
+        <message><source>Measure again</source><translation>Yeniden dahil et</translation></message>
+        <message><source>The selected settings are measured again from the next calibration on. Nothing is applied and no measurement starts now.</source><translation>Seçilen ayarlar bir sonraki kalibrasyondan itibaren yeniden ölçülür. Şu anda hiçbir şey uygulanmaz ve ölçüm başlamaz.</translation></message>
+        <message><source>Which settings are no longer measured?
+A setting that showed no effect in enough sessions is left out, so that calibration spends its time on the others. Too little data is never a reason.
+Largest effect seen: the widest result over all goals and phases, with its 80 % range. + is better.
+Measure again brings the selected settings back. The data can leave them out again only after new sessions.
+Autotune keeps its rule for these settings. What is excluded for safety is not on this list and cannot be brought back here.</source><translation>Hangi ayarlar artık ölçülmüyor?
+Yeterli sayıda oturumda etkisi görülmeyen ayar dışarıda bırakılır, böylece kalibrasyon süresini diğerlerine harcar. Verinin az olması hiçbir zaman neden değildir.
+Görülen en büyük etki: bütün amaçlar ve fazlar içindeki en geniş sonuç, % 80 aralığıyla. + daha iyidir.
+Yeniden dahil et, seçilen ayarları geri getirir. Veri onları ancak yeni oturumlardan sonra tekrar dışarıda bırakabilir.
+Autotune bu ayarlar için kuralını korur. Güvenlik nedeniyle dışlananlar bu listede yoktur ve buradan geri getirilemez.</translation></message>
+        <message><source>Settings that calibration skips, and why. Select one or more to measure them again.</source><translation>Kalibrasyonun atladığı ayarlar ve nedenleri. Yeniden ölçülmesi için bir veya daha fazlasını seçin.</translation></message>
+        <message><source>The list of settings left out could not be read.</source><translation>Dışarıda kalan ayarların listesi okunamadı.</translation></message>
+        <message><source>Measured again: the benchmarks changed</source><translation>Yeniden ölçülüyor: testler değişti</translation></message>
+        <message><source>No effect seen</source><translation>Etkisi görülmedi</translation></message>
+        <message><source>Left out by you</source><translation>Siz çıkardınız</translation></message>
+        <message><source>%1 sessions, %2 runs</source><translation>%1 oturum, %2 koşu</translation></message>
+        <message><source>%1 % (%2 to %3 %) · %4 · %5</source><translation>%1 % (%2 ile %3 % arası) · %4 · %5</translation></message>
+        <message><source>%1, kernel %2</source><translation>%1, çekirdek %2</translation></message>
+        <message><source>No setting is left out. One appears here once every value was measured in at least %1 sessions without an effect.</source><translation>Dışarıda kalan ayar yok. Bir ayar, her değeri en az %1 oturumda ölçülüp etkisi görülmediğinde burada belirir.</translation></message>
+        <message><source>Measured again because you asked: %1</source><translation>İsteğinizle yeniden ölçülenler: %1</translation></message>
+        <message><source>Saving…</source><translation>Kaydediliyor…</translation></message>
+        <message><source>Not changed: %1</source><translation>Değiştirilemedi: %1</translation></message>
+        <message><source>Gaming</source><translation>Oyun</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>Power saving</source><translation>Güç tasarrufu</translation></message>
+        <message><source>Your weights</source><translation>Sizin ağırlıklarınız</translation></message>
+        <message numerus="yes"><source>%n setting(s) left out.</source><translation><numerusform>%n ayar dışarıda.</numerusform></translation></message>
     </context>
     <context>
         <name>ryzenverification</name>
@@ -54220,6 +54325,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
         <message><source>Setting</source><translation>Ayar</translation></message>
         <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
         <message><source>Value</source><translation>Değer</translation></message>
         <message><source>Take</source><translation>Al</translation></message>
         <message><source>Now → proposed</source><translation>Şimdi → önerilen</translation></message>
@@ -54539,7 +54645,8 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Mine</source><translation>Benimkiler</translation></message>
         <message><source>Ready-made</source><translation>Hazır olanlar</translation></message>
         <message><source>Waiting for approval</source><translation>Onay bekliyor</translation></message>
-        <message><source>No preset</source><translation>Ön ayar yok</translation></message>
+        <message><source>No preset is loaded</source><translation>Yüklü ön ayar yok</translation></message>
+        <message><source>Pick one from the list to see what it changes.</source><translation>Neyi değiştirdiğini görmek için listeden birini seçin.</translation></message>
         <message><source>No preset has this name.</source><translation>Bu adda ön ayar yok.</translation></message>
         <message numerus="yes"><source>%n setting(s) differ from now</source><translation><numerusform>%n ayar şimdikinden farklı</numerusform></translation></message>
         <message><source>This is how the computer runs now</source><translation>Bilgisayar şimdi zaten böyle çalışıyor</translation></message>
@@ -54798,7 +54905,19 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>You can try by hand</source><translation>Elle deneyebileceklerin</translation></message>
         <message><source>These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.</source><translation>Bunlar kaynaktan çıkarılmış tahminlerdir, ölçülmedi. Autotune bunları kendisi yazmaz. Bir değere basarsan taslağa eklenir.</translation></message>
         <message><source>waiting</source><translation>bekliyor</translation></message>
-    </context>
+            <message>
+            <source>Weights and thresholds…</source>
+            <translation>Ağırlıklar ve eşikler…</translation>
+        </message>
+        <message>
+            <source>Win thresholds: Autotune %1 · Calibration %2</source>
+            <translation>Kazanma eşikleri: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
+        <message>
+            <source>Proposal used: Autotune %1 · Calibration %2</source>
+            <translation>Öneride kullanılan: Autotune %1 · Kalibrasyon %2</translation>
+        </message>
+</context>
     <context>
         <name>TuneReasons</name>
         <message><source>64 KB folios off (kernel default): no partially used large folios.</source><translation>64 KB sayfa öbekleri kapalı (çekirdek varsayılanı): yarım kullanılan büyük öbek kalmaz.</translation></message>

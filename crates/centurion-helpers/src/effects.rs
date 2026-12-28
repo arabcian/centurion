@@ -1,6 +1,7 @@
 //! What the hand-set rows are expected to do to the autotune weights. These are estimates read from the kernel's source
-//! and documentation, not measurements: the calibration never tests such a row and autotune never sets it. They are
-//! shown next to the setting, and autotune lists the ones that fit its weights as something to try by hand.
+//! and documentation, not measurements: the calibration never tests such a row and autotune never sets it, except for
+//! the rows in `MEASURED`. They are shown next to the setting, and autotune lists the hand-set ones that fit its
+//! weights as something to try by hand.
 
 use serde_json::{json, Map, Value};
 
@@ -69,8 +70,21 @@ pub fn of(key: &str) -> Option<&'static Effect> {
     EFFECTS.iter().find(|e| e.key == key).or_else(|| crate::effects_tuned::of(key))
 }
 
+/// Rows of `EFFECTS` that the calibration measures all the same: the benchmarks see what they do, and autotune
+/// follows the result. The values tried are the moves of the row (`calib::override_values`).
+pub const MEASURED: &[&str] = &[
+    "wq.cpu_intensive_us", "wq.writeback_nice", "wq.writeback_strict", "kernel.task_delayacct",
+    "thp.shmem_16k", "thp.shmem_32k", "thp.shmem_128k", "thp.shmem_256k", "thp.shmem_512k", "thp.shmem_1m",
+    "disk.bdi_strict_limit", "disk.bdi_max_ratio", "nvme.sgl_threshold",
+    "cpu.umwait_c02", "cpu.umwait_max_time", "cpu.intel_c1_demotion",
+    "cpu.ondemand_up_threshold", "cpu.ondemand_sampling_us", "cpu.ondemand_down_factor", "cpu.ondemand_io_busy",
+    "cpu.conservative_up_threshold", "cpu.conservative_down_threshold", "cpu.conservative_freq_step",
+    "kernel.rcu_first_fqs", "kernel.rcu_next_fqs", "kernel.rcu_wake_from_gp",
+    "fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
+];
+
 /// Rows that are set by hand only: neither the calibration nor autotune touches them.
-pub fn hand_only(key: &str) -> bool { EFFECTS.iter().any(|e| e.key == key) }
+pub fn hand_only(key: &str) -> bool { !MEASURED.contains(&key) && EFFECTS.iter().any(|e| e.key == key) }
 
 pub(crate) const fn mv(dir: Dir, to: &'static str, fx: [i8; 6]) -> Move { Move { dir, to, fx } }
 const fn e(key: &'static str, stock: Option<&'static str>, moves: &'static [Move], off: Option<(&'static str, &'static str)>, advise: bool) -> Effect {
@@ -566,7 +580,8 @@ mod tests {
     #[test]
     fn hand_set_rows_are_never_measured() {
         assert_eq!(EFFECTS.len(), 223);
-        assert!(EFFECTS.iter().all(|e| crate::calib::excluded(e.key)));
+        for k in MEASURED { assert!(EFFECTS.iter().any(|e| e.key == *k), "{k}: no estimate"); }
+        assert!(EFFECTS.iter().all(|e| crate::calib::excluded(e.key) != MEASURED.contains(&e.key)));
         // What changes neither speed nor power is on a System tools page, not on Optimize.
         for e in EFFECTS.iter().filter(|e| tune::home(e.key).is_empty()) {
             assert!(e.moves.iter().any(|m| m.fx[..3].iter().any(|n| *n != 0)), "{}", e.key);

@@ -4,6 +4,7 @@ struct HomeTabTest;
 #include <QFrame>
 #include <QLabel>
 #include <QList>
+#include <QPointer>
 #include <QWidget>
 
 #include <algorithm>
@@ -111,18 +112,29 @@ public:
     // Shown while `value` is not hidden; `detail` ("a · b · c") is one fact a line under a wing, one line otherwise.
     void addRow(QLabel *name, QLabel *value, QLabel *detail);
     void setDetail(QLabel *detail, const QString &text);
+    // The card that stands beside this one: both give their parts the height the larger one needs, so that the dials and the
+    // facts stand on common lines.
+    void setPeer(SensorCard *peer);
     QSize minimumSizeHint() const override;
     QSize sizeHint() const override;
 protected:
     bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
 private:
+    struct Parts {
+        int head = 0, wing = 0, foot = 0;
+        bool operator==(const Parts &) const = default;
+    };
+    Parts own() const;
+    Parts common() const;
     struct Group { QLabel *name, *value, *detail; };
     QList<Group> shown() const;
     bool wide(int width) const;
     int headHeight() const;
     int feet(const QList<Group> &groups, bool wings) const;
     void arrange();
+    QPointer<SensorCard> peer_;
+    Parts told_;  // what the peer was last arranged for
     QLabel *title_, *subtitle_;
     CrestDial *dial_;
     Sparkline *trace_;

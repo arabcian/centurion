@@ -1,4 +1,5 @@
 #include "panelcontrols.h"
+#include "dialoglook.h"
 #include "consolelog.h"
 
 #include <QCheckBox>
@@ -107,7 +108,7 @@ PanelControlsDialog::PanelControlsDialog(QWidget *parent) : QDialog(parent) {
     status_->setProperty("role", "muted");
     layout->addWidget(status_);
     auto *close = new QPushButton(tr("Close"));
-    layout->addWidget(close, 0, Qt::AlignRight);
+    layout->addLayout(dialoglook::foot({}, close));
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
 
     connect(bright_, &QSlider::valueChanged, this, [this](int percent) {
@@ -250,13 +251,9 @@ AudioControlsDialog::AudioControlsDialog(QWidget *parent) : QDialog(parent) {
     const auto speaker = addEndpoint(tr("Default output"), QStringLiteral("speaker"));
     const auto mic = addEndpoint(tr("Default microphone"), QStringLiteral("microphone"));
     layout->addLayout(form);
-    auto *buttons = new QHBoxLayout;
     auto *refresh = new QPushButton(tr("Refresh"));
     auto *close = new QPushButton(tr("Close"));
-    buttons->addStretch(1);
-    buttons->addWidget(refresh);
-    buttons->addWidget(close);
-    layout->addLayout(buttons);
+    layout->addLayout(dialoglook::foot({refresh}, close, false));
     connect(refresh, &QPushButton::clicked, this, [this, speaker, mic] {
         change(QStringLiteral("speaker"), speaker);
         change(QStringLiteral("microphone"), mic);

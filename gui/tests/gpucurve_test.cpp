@@ -4,7 +4,8 @@
 //  - the SM probe child is this binary (applicationFilePath() --vf-clock-probe);
 //  - root helpers are the privileged:: stand-ins below: nothing is written anywhere.
 // Arguments: none (full run), "--minimal" (NVML without utilisation/P-state symbols), "--widget" (the graph alone),
-// "--steady" (the readouts under the graph never move it; CENTURION_TEST_QM names a translation to load).
+// "--steady" (the readouts under the graph never move it; CENTURION_TEST_QM names a translation to load),
+// "--edit" (dragging, undo, reset and what counts as an unsaved edit).
 #include "../src/nvidiatab.h"
 #include "../src/theme.h"
 #include "../src/trialbar.h"
@@ -13,6 +14,7 @@
 #include "../src/vfclockprobe.h"
 #include "../src/vfcurvewidget.h"
 
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QApplication>
 #include <QCheckBox>
@@ -30,6 +32,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPlainTextEdit>
@@ -45,6 +48,7 @@
 #include <QTimer>
 #include <QToolTip>
 #include <QTranslator>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -202,6 +206,17 @@ struct NvidiaTabTestAccess {
     void loadProfile(const QJsonObject &data) { t.applyProfileToUi(data, QStringLiteral("test")); }
     TrialBar *trial() { return t.trial_; }
     void startTrial() { t.startTrial(); }
+    QSpinBox *point() { return t.pointSpin_; }
+    QSpinBox *core() { return t.coreSpin_; }
+    QSpinBox *mem() { return t.memSpin_; }
+    QSpinBox *lockMin() { return t.lockMinSpin_; }
+    QSpinBox *lockMax() { return t.lockMaxSpin_; }
+    QSpinBox *flat() { return t.flattenSpin_; }
+    QList<QLabel *> facts() { return {t.selLabel_, t.voltLabel_, t.freqLabel_, t.offLabel_}; }
+    int undoSteps() { return int(t.undoCurve_.size()); }
+    bool unsaved() { return t.draftProfileData() != t.lastReadDraft_; }
+    void lock() { t.vramLock(); }
+    void driverHangs() { t.statsPending_ = true; t.statusTimedOut_ = false; t.sampleAge_.start(); }
 };
 
 struct VfCurveWidgetTestAccess {
@@ -222,6 +237,10 @@ struct VfCurveWidgetTestAccess {
         out += QRectF(pos.x() - 14, pos.y() - 14, 28, 28).toAlignedRect();
         return out & w.rect();
     }
+    bool dragging() const { return w.dragIndex_ >= 0 || w.groupDrag_; }
+    QRectF plot() const { return w.plotRect(); }
+    double top() const { return w.yMax_; }
+    double mhzPerPx() const { return (w.yMax_ - w.yMin_) / w.plotRect().height(); }
     QPointF pixel(int i) { return w.toPixel(w.pts_[i], w.plotRect()); }
     void select(int from, int to) {
         w.sel_.clear();
@@ -958,6 +977,34 @@ static int widget() {
     paint();
     const qint64 first = w.background();
     CHECK(first);
+    // A re-read curve with fewer points ends a drag: the point under the pointer may be gone.
+    {
+        VfCurveWidget dragged;
+        VfCurveWidgetTestAccess d{dragged};
+        dragged.resize(900, 420);
+        dragged.setPoints(base);
+        dragged.fitAxes();
+        dragged.show();
+        (void)dragged.grab();
+        for (const int left : {40, 0}) {
+            dragged.setPoints(base);
+            const QPointF at = d.pixel(120);
+            d.select(120, 120);  // a press on a selected point starts the drag
+            const auto mouse = [&](QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons held) {
+                QMouseEvent e(type, pos, dragged.mapToGlobal(pos), button, held, Qt::NoModifier);
+                QApplication::sendEvent(&dragged, &e);
+            };
+            mouse(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+            CHECK(d.dragging());
+            const auto fewer = base.first(left);
+            dragged.setPoints(fewer);
+            CHECK(!d.dragging());
+            mouse(QEvent::MouseMove, at - QPointF(0, 30), Qt::NoButton, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, at - QPointF(0, 30), Qt::LeftButton, Qt::NoButton);
+            CHECK(dragged.points() == fewer);
+            (void)dragged.grab();
+        }
+    }
     // Same size, live marker, hover: the static layer stays.
     paint();
     curve.setLivePoints({QPointF(900, 2265)});
@@ -1140,6 +1187,20 @@ static int steady(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
         }
         if (!still) { ++moved; std::fprintf(stderr, "the graph moves at width %d\n", width); }
     }
+    // The selected point's values are whole at every width, in the language that is on.
+    a.load(readback(), QString::fromLatin1(UUID));
+    a.curve()->selectAll();
+    a.setOffset(0, -120);
+    for (int width = 900; width <= 1440; width += 6) {
+        window.resize(width, 852);
+        tab.resize(window.size());
+        settle(0);
+        for (int i = 0; i < 4; ++i) QCoreApplication::processEvents();
+        for (const QLabel *fact : a.facts()) if (fact->width() < fact->sizeHint().width()) {
+            std::fprintf(stderr, "\"%s\" is cut at width %d\n", qPrintable(fact->text()), width);
+            return EXIT_FAILURE;
+        }
+    }
     if (const QString shot = qEnvironmentVariable("CENTURION_TEST_SHOT"); !shot.isEmpty()) {
         window.resize(1726, 1040);
         tab.resize(window.size());
@@ -1150,6 +1211,425 @@ static int steady(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
     }
     if (moved) std::fprintf(stderr, "%d widths, by up to %d px\n", moved, worst);
     CHECK(moved == 0);
+    return EXIT_SUCCESS;
+}
+
+// ── editing the draft: what a hand does on the graph and in the boxes ──
+struct Hand {
+    QWidget *w;
+    QPointF at{};
+    void send(QEvent::Type type, Qt::MouseButton button, Qt::MouseButtons held, Qt::KeyboardModifiers keys = {}) {
+        QMouseEvent e(type, at, w->mapToGlobal(at), button, held, keys);
+        QApplication::sendEvent(w, &e);
+    }
+    void press(QPointF p, Qt::KeyboardModifiers keys = {}) { at = p; send(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton, keys); }
+    void move(double dx, double dy) { at += QPointF(dx, dy); send(QEvent::MouseMove, Qt::NoButton, Qt::LeftButton); }
+    void release() { send(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton); }
+    void click(QPointF p, Qt::KeyboardModifiers keys = {}) { press(p, keys); release(); }
+    void wheel(int delta) {
+        QWheelEvent e(at, w->mapToGlobal(at), {}, {0, delta}, Qt::LeftButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(w, &e);
+    }
+};
+static void typeKey(QWidget *w, int key, const QString &text = {}, Qt::KeyboardModifiers keys = {}) {
+    QKeyEvent e(QEvent::KeyPress, key, keys, text);
+    QApplication::sendEvent(w, &e);
+}
+
+static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
+    auto *curve = a.curve();
+    VfCurveWidgetTestAccess w{*curve};
+    Hand hand{curve};
+    a.tools({});
+    a.live()->setChecked(false);
+    window.resize(1480, 900);
+    tab.resize(window.size());
+    unlockUi(&window);
+    settle(100);
+    CHECK(curve->isEnabled());
+    const auto fresh = [&] {
+        a.cap()->setValue(0);
+        for (auto *box : {a.mem(), a.lockMin(), a.lockMax()}) box->setValue(0);
+        for (int i = 0; i < 2; ++i) a.load(readback(), QString::fromLatin1(UUID));  // the second one knows the card
+        curve->clearSelection();
+        curve->fitAxes();
+        settle(10);
+    };
+    const auto offsets = [&] { QList<int> out; for (int i = 0; i < 127; ++i) out << a.offset(i); return out; };
+    const QList<int> none(127, 0);
+    const auto shown = [&](int i) { return int(curve->points()[i].y()) - int(a.base()[i].y()); };
+    const auto reads = [] {
+        return std::count_if(helperCalls.cbegin(), helperCalls.cend(), [](const QJsonObject &c) { return c.value("op") == QStringLiteral("read_gpu_curve"); });
+    };
+    const auto key = [&](const char *text) {
+        const auto keys = tab.findChildren<QPushButton *>();
+        return *std::find_if(keys.cbegin(), keys.cend(), [&](auto *k) { return k->text() == QLatin1String(text); });
+    };
+    const QPointF empty(w.plot().left() + 60, w.plot().top() + 40);
+
+    const std::pair<const char *, std::function<int()>> cases[]{
+        {"a click beside the centre of a selected point moves nothing", [&] {
+            for (const double beside : {-12., -6., 6., 12.}) {
+                fresh();
+                hand.click(w.pixel(60));
+                hand.press(w.pixel(60) + QPointF(0, beside));
+                hand.move(1, 1);
+                hand.release();
+                CHECK(offsets() == none && a.undoSteps() == 0);
+            }
+            return EXIT_SUCCESS;
+        }},
+        {"a dragged point moves as far as the mouse", [&] {
+            for (const double beside : {-12., 0., 12.}) {
+                fresh();
+                hand.click(w.pixel(60));
+                hand.press(w.pixel(60) + QPointF(0, beside));
+                const double step = w.mhzPerPx();
+                hand.move(0, -10);
+                hand.move(0, -10);
+                CHECK(std::abs(shown(60) - 20 * step) <= 1);
+                hand.release();
+                CHECK(std::abs(a.offset(60) - 20 * step) <= 1 && a.undoSteps() == 1);
+            }
+            return EXIT_SUCCESS;
+        }},
+        {"the wheel and the keys leave a drag alone", [&] {
+            fresh();
+            curve->selectAll();
+            const double step = w.mhzPerPx();
+            hand.press(empty);
+            hand.move(0, 5);
+            hand.wheel(120);
+            for (const int k : {Qt::Key_Plus, Qt::Key_0, Qt::Key_Up, Qt::Key_Right}) typeKey(curve, k);
+            hand.move(0, 5);
+            hand.release();
+            CHECK(std::abs(a.offset(60) + 10 * step) <= 1 && curve->zoom() == 1);
+            return EXIT_SUCCESS;
+        }},
+        {"Esc takes a drag back", [&] {
+            fresh();
+            curve->selectAll();
+            hand.press(empty);
+            hand.move(0, 30);
+            CHECK(a.offset(60) != 0);
+            typeKey(curve, Qt::Key_Escape);
+            hand.move(0, 5);
+            hand.release();
+            CHECK(offsets() == none && !w.dragging());
+            hand.click(w.pixel(60));
+            hand.press(w.pixel(60));
+            hand.move(0, 30);
+            CHECK(shown(60) != 0);
+            typeKey(curve, Qt::Key_Escape);
+            hand.release();
+            CHECK(offsets() == none && shown(60) == 0);
+            return EXIT_SUCCESS;
+        }},
+        {"a raised point can be dragged further up", [&] {
+            fresh();
+            a.core()->setValue(400);
+            hand.click(w.pixel(126));
+            hand.press(w.pixel(126));
+            hand.move(0, -5);
+            hand.release();
+            CHECK(a.offset(126) > 400);
+            return EXIT_SUCCESS;
+        }},
+        {"a dragged point stops at the limit it will get", [&] {
+            fresh();
+            hand.click(w.pixel(60));
+            hand.press(w.pixel(60));
+            hand.move(0, -900 / w.mhzPerPx());
+            CHECK(shown(60) == 500);
+            hand.release();
+            CHECK(a.offset(60) == 500 && shown(60) == 500);
+            return EXIT_SUCCESS;
+        }},
+        {"the whole curve against a limit and back is where it was", [&] {
+            for (const double way : {1., -1.}) {
+                fresh();
+                a.setOffset(50, -30);
+                const auto before = offsets();
+                curve->selectAll();
+                const double far = way * 700 / w.mhzPerPx();
+                hand.press(way > 0 ? empty : QPointF(empty.x(), w.plot().bottom() - 60));
+                for (int i = 0; i < 10; ++i) hand.move(0, far / 10);
+                CHECK(offsets() != before);
+                for (int i = 0; i < 10; ++i) hand.move(0, -far / 10);
+                hand.release();
+                CHECK(offsets() == before);
+            }
+            return EXIT_SUCCESS;
+        }},
+        {"one drag of the whole curve is one undo step", [&] {
+            fresh();
+            hand.click(w.pixel(50));
+            a.point()->setValue(-30);
+            const auto first = offsets();
+            curve->selectAll();
+            hand.press(empty);
+            for (int i = 0; i < 40; ++i) hand.move(0, 1);
+            hand.release();
+            CHECK(offsets() != first);
+            const auto dragged = offsets();
+            a.undo();
+            CHECK(offsets() == first);
+            a.redo();
+            CHECK(offsets() == dragged);
+            a.undo();
+            a.undo();
+            CHECK(offsets() == none);
+            return EXIT_SUCCESS;
+        }},
+        {"a typed offset is one undo step", [&] {
+            fresh();
+            hand.click(w.pixel(50));
+            auto *line = a.point()->findChild<QLineEdit *>();
+            line->clear();
+            for (const QChar c : QStringLiteral("-150")) typeKey(line, 0, QString(c));
+            typeKey(line, Qt::Key_Return);
+            CHECK(a.offset(50) == -150 && a.undoSteps() == 1);
+            return EXIT_SUCCESS;
+        }},
+        {"a curve dragged up is in the frame after the release", [&] {
+            fresh();
+            curve->selectAll();
+            hand.press(QPointF(empty.x(), w.plot().bottom() - 60));
+            for (int i = 0; i < 10; ++i) hand.move(0, -50 / w.mhzPerPx());
+            hand.release();
+            CHECK(a.offset(126) == 500 && curve->points()[126].y() < w.top());
+            return EXIT_SUCCESS;
+        }},
+        {"Reset Graph also takes back the limits", [&] {
+            fresh();
+            a.flat()->setValue(60);
+            typeKey(a.flat()->findChild<QLineEdit *>(), Qt::Key_Return);
+            CHECK(a.flatFrom() == 60 && a.cap()->value() == 1815);
+            a.mem()->setValue(1000);
+            a.lockMax()->setValue(9000);
+            key("Reset Graph")->click();
+            CHECK(!a.unsaved() && offsets() == none && a.flatFrom() < 0);
+            CHECK(a.draft().value("gpu_clock_cap_mhz").isNull() && a.mem()->value() == 0 && a.lockMax()->value() == 0);
+            return EXIT_SUCCESS;
+        }},
+        {"a drag that is cut off leaves the graph as the draft is", [&] {
+            const std::function<void()> cuts[]{
+                [&] { tab.curveWrittenByScene(); if (pendingReply) reply({{"ok", false}}); },
+                [&] { tab.setEnabled(false); tab.setEnabled(true); },
+                [&] { curve->hide(); curve->show(); }};
+            for (int c = 0; c < 3; ++c) for (const bool whole : {false, true}) {
+                fresh();
+                if (whole) curve->selectAll(); else hand.click(w.pixel(60));
+                hand.press(whole ? empty : w.pixel(60));
+                hand.move(0, 40);
+                CHECK(shown(60) < 0);
+                cuts[c]();
+                a.readAgain();
+                CHECK(w.dragging() == (whole && !c));  // a scene does not touch the half-edited curve: that drag goes on
+                hand.move(0, 10);
+                hand.release();
+                for (int i = 0; i < 127; ++i) CHECK(shown(i) == a.offset(i));
+            }
+            return EXIT_SUCCESS;
+        }},
+        {"limits written on their own are no unsaved edit", [&] {
+            fresh();
+            a.lockMax()->setValue(9000);
+            CHECK(a.unsaved());
+            a.lock();
+            CHECK(pendingOp == QStringLiteral("set_vram_memlock"));
+            reply({{"ok", true}});
+            CHECK(!a.unsaved());
+            a.cap()->setValue(1800);
+            key("Cap")->click();
+            reply({{"ok", true}});
+            CHECK(!a.unsaved());
+            // An edit that was not written stays one.
+            a.mem()->setValue(500);
+            key("Uncap")->click();
+            reply({{"ok", true}});
+            CHECK(a.cap()->value() < 210 && a.unsaved());
+            a.mem()->setValue(0);
+            CHECK(!a.unsaved());
+            return EXIT_SUCCESS;
+        }},
+        {"another operation leaves the undo steps", [&] {
+            fresh();
+            hand.click(w.pixel(50));
+            a.point()->setValue(-30);
+            a.helper("set_powermizer");
+            reply({{"ok", false}});
+            a.readAgain();
+            CHECK(a.undoSteps() == 1);
+            a.undo();
+            CHECK(offsets() == none);
+            return EXIT_SUCCESS;
+        }},
+        {"a scene's change during an operation is read afterwards", [&] {
+            fresh();
+            const auto before = reads();
+            a.helper("set_powermizer");
+            tab.curveWrittenByScene();
+            CHECK(reads() == before);
+            reply({{"ok", true}});
+            CHECK(reads() == before + 1);
+            reply({{"ok", false}});
+            CHECK(!pendingReply);  // once
+            a.readAgain();
+            return EXIT_SUCCESS;
+        }},
+        {"the same curve read again keeps the view and the selection", [&] {
+            fresh();
+            curve->setZoom(4);
+            curve->setPan(0.7);
+            w.select(60, 64);
+            a.load(readback(15), QString::fromLatin1(UUID));
+            CHECK(std::abs(curve->zoom() - 4) < 1e-6 && std::abs(curve->pan() - 0.7) < 1e-6);
+            CHECK(curve->selection() == QSet<int>({60, 61, 62, 63, 64}) && a.point()->isEnabled());
+            auto other = readback();
+            other.removeLast();
+            a.load(other, QString::fromLatin1(UUID));
+            CHECK(curve->zoom() == 1 && curve->selection().isEmpty());
+            return EXIT_SUCCESS;
+        }},
+        {"live marks leave the zoom alone", [&] {
+            fresh();
+            curve->setZoom(6);
+            curve->setPan(1);
+            curve->setLivePoints({QPointF(1050, 2745)});
+            curve->setLivePoints({});
+            curve->setLivePoints({QPointF(500, 1000)});
+            CHECK(std::abs(curve->zoom() - 6) < 1e-6);
+            curve->setLivePoints({});
+            return EXIT_SUCCESS;
+        }},
+        {"live marks leave nothing of the picture before", [&] {
+            fresh();
+            hand.click(w.pixel(60));
+            QEvent leave(QEvent::Leave);
+            QApplication::sendEvent(curve, &leave);
+            settle(30);
+            const auto picture = [&] {
+                QImage out(curve->size(), QImage::Format_RGB32);
+                out.fill(Qt::black);
+                curve->render(&out, {}, {}, {});
+                return out;
+            };
+            PaintRegions painted;
+            QImage screen = picture();
+            const QVector<QPointF> marks[]{{QPointF(1050, 2745)}, {QPointF(700, 1000)}, {QPointF(702, 1020)}, {QPointF(704, 1045)}, {QPointF(480, 1070)}, {}};
+            for (const auto &mark : marks) {
+                painted.seen = {};
+                curve->installEventFilter(&painted);
+                curve->setLivePoints(mark);
+                settle(30);
+                curve->removeEventFilter(&painted);
+                const QImage now = picture();
+                for (int y = 0; y < now.height(); ++y) for (int x = 0; x < now.width(); ++x) {
+                    if (painted.seen.contains(QPoint(x, y))) screen.setPixel(x, y, now.pixel(x, y));
+                    else CHECK(screen.pixel(x, y) == now.pixel(x, y));
+                }
+            }
+            return EXIT_SUCCESS;
+        }},
+        {"several selected points show the first one", [&] {
+            fresh();
+            for (int i = 40; i <= 45; ++i) hand.click(w.pixel(i), Qt::ControlModifier);
+            hand.click(w.pixel(45), Qt::ControlModifier);
+            CHECK(curve->selection().size() == 5 && a.facts()[1]->text() == QStringLiteral("Voltage: 650 mV"));
+            return EXIT_SUCCESS;
+        }},
+        {"the first arrow takes the marked point", [&] {
+            fresh();
+            typeKey(curve, Qt::Key_Right);
+            CHECK(curve->selection() == QSet<int>{0});
+            typeKey(curve, Qt::Key_Right);
+            CHECK(curve->selection() == QSet<int>({0, 1}));
+            return EXIT_SUCCESS;
+        }},
+        {"a flatten beyond the curve says so", [&] {
+            fresh();
+            const auto before = a.log();
+            a.flat()->setValue(127);
+            typeKey(a.flat()->findChild<QLineEdit *>(), Qt::Key_Return);
+            CHECK(a.flatFrom() < 0 && a.log() != before);
+            return EXIT_SUCCESS;
+        }},
+        {"a driver that hangs leaves no old load on the page", [&] {
+            CHECK(a.poll() && a.usage() != QStringLiteral("GPU — · MEM —"));
+            a.driverHangs();
+            settle(8050);
+            a.kick();
+            CHECK(a.usage() == QStringLiteral("GPU — · MEM —"));
+            return EXIT_SUCCESS;
+        }},
+    };
+    int failed = 0;
+    for (const auto &[name, test] : cases) {
+        const bool passed = test() == EXIT_SUCCESS;
+        if (!passed) { std::fprintf(stderr, "  in: %s\n", name); ++failed; }
+        if (pendingReply) reply({{"ok", false}});
+        a.readAgain();
+        curve->setLivePoints({});
+    }
+    CHECK(failed == 0);
+    return EXIT_SUCCESS;
+}
+
+/// Counts how deep resize events nest in each other: a layout that answers its own resize runs out of stack.
+struct DepthApplication : QApplication {
+    using QApplication::QApplication;
+    int depth = 0, deepest = 0;
+    bool notify(QObject *o, QEvent *e) override {
+        if (e->type() != QEvent::Resize) return QApplication::notify(o, e);
+        deepest = std::max(deepest, ++depth);
+        CHECK(depth < 200);
+        const bool done = QApplication::notify(o, e);
+        --depth;
+        return done;
+    }
+};
+
+/// The page made as small as it goes and back, in steps and jumps, while the live values come in.
+static int shrink(DepthApplication &app, QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
+    a.load(readback(), QString::fromLatin1(UUID));
+    a.tools({});
+    a.live()->setChecked(true);
+    window.setMinimumSize(620, 420);
+    // Compact rows, a small font and a selected curve, pixel by pixel: with these the three cards under the graph once turned
+    // without end at the width where they just fit beside each other.
+    CHECK(theme::saveCompactDensity(true));
+    QFont small = app.font();
+    small.setPointSize(9);
+    app.setFont(small);
+    theme::load();
+    theme::apply(app);
+    a.curve()->selectAll();
+    app.deepest = 0;
+    for (int step = 0; step <= 600; ++step) {
+        window.resize(step <= 300 ? 1200 - step : 600 + step, 560);
+        tab.resize(window.size());
+        for (int i = 0; i < 3; ++i) QCoreApplication::processEvents();
+    }
+    CHECK(app.deepest <= 40);
+    QList<QSize> sizes;
+    for (int i = 0; i <= 60; ++i) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
+    for (int i = 60; i >= 0; i -= 2) sizes << QSize(1100 - 8 * i, 900 - 8 * i);
+    QRandomGenerator random(20261227);
+    for (int i = 0; i < 250; ++i) sizes << QSize(random.bounded(620, 1101), random.bounded(420, 901));
+    app.deepest = 0;
+    int n = 0;
+    for (const QSize &size : std::as_const(sizes)) {
+        window.resize(size);
+        tab.resize(window.size());
+        a.showClock(++n % 3 ? 180u : 1500u);
+        a.showProbe(n % 2 ? QStringLiteral("Possible stretching · gap 12.5%") : QString());
+        if (n % 4 == 0) (void)tab.grab();
+        for (int i = 0; i < 4; ++i) QCoreApplication::processEvents();
+        CHECK(app.depth == 0 && tab.size() == window.size());
+    }
+    std::fprintf(stderr, "%d sizes, resize events nested %d deep\n", n, app.deepest);
+    CHECK(app.deepest <= 40);
     return EXIT_SUCCESS;
 }
 
@@ -1189,11 +1669,13 @@ int main(int argc, char **argv) {
     smi.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     write("smi-mode", "875");
 
-    QApplication app(argc, argv);
+    DepthApplication app(argc, argv);
     if (widgetOnly) return widget();
     const bool steadyOnly = argc == 2 && QByteArray(argv[1]) == "--steady";
+    const bool shrinkOnly = argc == 2 && QByteArray(argv[1]) == "--shrink";
+    const bool editOnly = argc == 2 && QByteArray(argv[1]) == "--edit";
     QTranslator translation;
-    if (steadyOnly) {
+    if (steadyOnly || shrinkOnly || editOnly) {
         theme::apply(app);
         CHECK(theme::experimentalEnabled());
         if (const QString qm = qEnvironmentVariable("CENTURION_TEST_QM"); !qm.isEmpty()) {
@@ -1238,6 +1720,8 @@ int main(int argc, char **argv) {
     qunsetenv("CENTURION_FAKE_NVML_INIT_DELAY_MS");
     CHECK(a.metricCaptions().size() == 8);
     if (steadyOnly) return steady(window, *tab, a);
+    if (editOnly) return editing(window, *tab, a);
+    if (shrinkOnly) return shrink(app, window, *tab, a);
     if (int rc = status(a, minimal)) return rc;
     if (minimal) return EXIT_SUCCESS;
     a.load(readback(), QString::fromLatin1(UUID));

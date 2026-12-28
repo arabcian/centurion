@@ -42,8 +42,9 @@ set(CENTURION_GUI_SOURCES
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/refreshrate.h src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
+    src/crashlog.cpp     src/crashlog.h
     src/shell.cpp        src/shell.h
-    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
+    src/dials.h src/pageparts.h src/steadybar.h src/tablefit.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -579,6 +580,15 @@ if(CENTURION_BUILD_TESTS)
         endforeach()
     endforeach()
 
+    # Without the sanitizers, whatever the build: they answer a crash themselves.
+    add_executable(centurion-crashlog-test tests/crashlog_test.cpp src/crashlog.cpp src/crashlog.h)
+    target_link_libraries(centurion-crashlog-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-crashlog-test PRIVATE CENTURION_VERSION="fixture")
+    target_compile_options(centurion-crashlog-test PRIVATE -O0 -fno-sanitize=all)
+    target_link_options(centurion-crashlog-test PRIVATE -fno-sanitize=all)
+    add_test(NAME crashlog COMMAND centurion-crashlog-test)
+    set_tests_properties(crashlog PROPERTIES TIMEOUT 30)
+
     add_executable(centurion-frametime-test tests/frametime_test.cpp src/frametime.h)
     add_test(NAME frametime COMMAND centurion-frametime-test)
     add_executable(centurion-appearance-layout-test tests/appearance_layout_test.cpp src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
@@ -591,6 +601,18 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-dialogsizes-test tests/dialogsizes_test.cpp src/dialogsizes.h src/tablefit.h src/glyphs.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-dialogsizes-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-dialogsizes-test PRIVATE QT_NO_KEYWORDS)
+    foreach(ui experimental classic)
+        add_test(NAME dialogsizes-${ui} COMMAND centurion-dialogsizes-test ${ui})
+        set_tests_properties(dialogsizes-${ui} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    endforeach()
+    add_executable(centurion-columnturn-test tests/columnturn_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-columnturn-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-columnturn-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME columnturn COMMAND centurion-columnturn-test)
+    set_tests_properties(columnturn PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)
@@ -875,6 +897,12 @@ if(CENTURION_BUILD_TESTS)
     set(_steady_env "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
     add_test(NAME gpucurve-steady COMMAND centurion-gpucurve-test --steady)
     set_tests_properties(gpucurve-steady PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
+    # A hand on the graph: dragging, undo, reset, unsaved edits.
+    add_test(NAME gpucurve-edit COMMAND centurion-gpucurve-test --edit)
+    set_tests_properties(gpucurve-edit PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
+    # The page made as small as it goes, over and over.
+    add_test(NAME gpucurve-shrink COMMAND centurion-gpucurve-test --shrink)
+    set_tests_properties(gpucurve-shrink PROPERTIES TIMEOUT 120 ENVIRONMENT "${_steady_env}")
     if(Qt6LinguistTools_FOUND)
         add_dependencies(centurion-gpucurve-test centurion_lrelease)
         add_test(NAME gpucurve-steady-tr COMMAND centurion-gpucurve-test --steady)

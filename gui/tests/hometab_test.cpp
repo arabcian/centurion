@@ -1085,6 +1085,18 @@ struct HomeTabTest {
             required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
         // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
         const int around = home.width() - host->width();
+        // The profile keys stay the same widgets and all in view, in both directions; around 900 px they were once rebuilt for ever.
+        for (int step = 0; step <= 160; ++step) {
+            const int width = step <= 80 ? 1020 - 2 * step : 860 + 2 * (step - 80);
+            home.resize(width, 700);
+            settle();
+            const QList<QWidget *> keys(home.buttons_.cbegin(), home.buttons_.cend());
+            settle();
+            CHECK(keys.size() == 5 && keys == QList<QWidget *>(home.buttons_.cbegin(), home.buttons_.cend()));
+            for (auto *key : keys)
+                CHECK(key->isVisible() && key->width() >= 40 && key->height() >= 30
+                      && power->rect().contains(QRect(key->mapTo(power, QPoint()), key->size())));
+        }
         for (int width = 800; width < required + 20; width += 20) {
             home.resize(around + width, 960);
             settle();
@@ -2492,6 +2504,7 @@ static void setupWizardTest() {
     CHECK(scenes::saveAuto(initial));
     notifyprefs::save({{"heat","future"}, true, false});
     MainWindow win;
+    CHECK(win.minimumSize() == QSize(900, 600));
     // Opening favorites is read-only, even with a disabled page and an old ID.
     QSettings favorites(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
     const QString favoriteKey = QStringLiteral("ui/navigation_favorites_v1");
@@ -2725,6 +2738,14 @@ static void optimizeLazyTest() {
         knobs::Row *found = nullptr;
         for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible()) { CHECK(!found); found = row; }
         CHECK(found && found->face().title == QStringLiteral("Swap tendency"));
+        CHECK(!found->face().live.isEmpty());
+        // The running value has a column of its own wherever there is room, also before anything is edited.
+        for (const int width : {1000, 1200, 1700}) {
+            const auto c = knobs::Columns::setting(width);
+            CHECK(c.now() >= 90 && c.now() + c.editor == c.value && c.stock > 0);
+            CHECK(width - 2 * knobs::PAD - c.stock - c.value - c.undo - c.effects >= 220);  // the name stays readable
+        }
+        CHECK(knobs::Columns::setting(800).now() == 0 && knobs::Columns::setting(1700, knobs::Columns::Launch).now() == 0);
         QWidget *editor = nullptr;
         for (auto *spin : found->findChildren<QAbstractSpinBox *>()) editor = spin;
         CHECK(editor);
@@ -2819,6 +2840,13 @@ static void optimizeLazyTest() {
             for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
             return found;
         };
+        const auto level = [&](int i) {  // Essential, Changed, All
+            QComboBox *levels = nullptr;
+            for (auto *box : tab.findChildren<QComboBox *>()) if (box->isVisible() && box->count() == 3 && box->itemText(2) == QLatin1String("All")) levels = box;
+            CHECK(levels);
+            levels->setCurrentIndex(i);
+            Q_EMIT levels->activated(i);
+        };
         const auto label = [&](const char *part) {
             QLabel *found = nullptr;
             for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
@@ -2838,7 +2866,7 @@ static void optimizeLazyTest() {
         // The values can be read again without knowing the F5 key.
         CHECK(label("Read the values again"));
         // Settings this computer does not have are counted, and shown when they are asked for.
-        button("All")->click();
+        level(2);
         settle();
         CHECK(!label("Not on this kernel or hardware"));
         press(label("Show them"));
@@ -2847,7 +2875,7 @@ static void optimizeLazyTest() {
         CHECK(!label("Not on this kernel or hardware"));
         // What another program changed can be accepted.
         page->setDrift({QStringLiteral("vm.swappiness")}, {});
-        button("Changed")->click();
+        level(1);
         settle();
         CHECK(label("Changed by another program afterwards"));
         press(label("Leave it and hide the notice"));
@@ -2891,6 +2919,7 @@ static void optimizeLazyTest() {
         for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
         settle();
         CHECK(button("Written at every boot"));
+        CHECK(label("No preset is loaded"));  // none runs, so none is shown
         auto *filter = tab.findChild<QLineEdit *>("optimizeSettingSearch");
         CHECK(filter);
         page->openPreset("Mine");
@@ -2944,12 +2973,19 @@ static void optimizeLazyTest() {
             for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
             return found;
         };
+        const auto level = [&](int i) {  // Essential, Changed, All
+            QComboBox *levels = nullptr;
+            for (auto *box : tab.findChildren<QComboBox *>()) if (box->isVisible() && box->count() == 3 && box->itemText(2) == QLatin1String("All")) levels = box;
+            CHECK(levels);
+            levels->setCurrentIndex(i);
+            Q_EMIT levels->activated(i);
+        };
         const auto label = [&](const char *part) {
             QLabel *found = nullptr;
             for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
             return found;
         };
-        button("All")->click();
+        level(2);
         settle();
         const auto combo = [&](const char *key) {
             CHECK(page->reveal(QString::fromLatin1(key)));

@@ -71,6 +71,8 @@
 //!   {"op":"calibrate_now","sessions":N,"budget":MIN,"scene":"..","own":{..},"options":{..},"restore":"defaults"|"originals",
 //!    "recover":bool,"reapply":bool}                   tune-admin-helper only: start a calibration in the background, after
 //!       taking the settings back if asked (start_calibration); options: centurion_helpers::caljob::option_args
+//!   {"op":"calibration_park","park":[key]|"unpark":[key]}   tune-helper only: leave settings out of the calibrations to
+//!       come, or measure them again (centurion_helpers::caljob::park); the list: centurion-calibrate --parked --json
 //!   {"op":"flight_interval","seconds":N}               tune-helper only: flight recorder sample / sync interval
 //!       (5, 10, 30 or 60 s; omit "seconds" to query), see centurion_helpers::flight
 //!   {"op":"pstore_clear"}                              tune-helper only: copy every /sys/fs/pstore record (address-scrubbed) to
@@ -588,7 +590,7 @@ fn snapshot_replace(st: &State, plan: &[(String, PathBuf, String)]) -> Result<Re
             }
             stamps.insert(path.clone(), stamp);
         }
-        let Some(live) = tune::baseline_value(t, path) else {
+        let Some(live) = tune::original_value(t, path) else {
             // apply_values never writes an unreadable best-effort file (counted as refused): nothing to roll back.
             if tune::best_effort(t) { continue; }
             return Err(ReplaceSnapshotError::Rejected(format!("cannot snapshot {} before replacing preset; nothing changed", path.display())));
@@ -887,6 +889,8 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 errs.push("storage identity changed during original read".into()); continue;
             }
             if tune::same_value(t, &orig, &data) { checks.push((f, data)); continue; }
+            // The live value decided whether to write; the record holds what to go back to.
+            let orig = if tune::scoped_storage(t) { orig } else { tune::original_value(t, &f).unwrap_or(orig) };
             let fresh = !recorded.contains(&f);
             if fresh {
                 if st.baseline.len() >= MAX_BASELINE { errs.push("baseline full".into()); break; }
@@ -1181,6 +1185,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
                 if let Some(live) = checked_readback(t, f, stamps.get(f)) {
                     evidence[i] = if tune::same_value(t, &live, orig)
                         || (t.key == "cpu.min_freq" && tune::nonlinear_capped(f, orig, &live))
+                        || tune::boost_capped(f, orig, &live)
                         || tune::restore_moot(t, f) { RestoreEvidence::Matched } else {
                             if key == "cpu.min_freq" {
                                 detail = Some(format!("restore requested {orig} kHz, reads {live} kHz; check the policy maximum"));
@@ -2796,6 +2801,10 @@ fn run() -> Value {
                 Err(e) => json!({"ok": false, "error": e}),
             }
         }
+        "calibration_park" => match centurion_helpers::caljob::park(&req) {
+            Ok(()) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         // Calibration at the next boot (GUI): the caller's scene, if any, is resolved in its own home.
         "calibrate_on_boot" => {
             let user = std::env::var("PKEXEC_UID").ok().and_then(|u| centurion_helpers::calctx::user_of(&u));
@@ -3116,7 +3125,7 @@ mod tests {
         for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set", "testing_preset_boot"] {
             assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
         }
-        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore", "testing_preset_save", "testing_preset_apply", "testing_preset_delete"] {
+        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore", "testing_preset_save", "testing_preset_apply", "testing_preset_delete", "calibration_park"] {
             assert!(!ADMIN_OPS.contains(&op) && !PROFILE_OPS.contains(&op), "{op} must stay in tune-helper, behind the PIN");
         }
     }

@@ -382,7 +382,7 @@ private:
     QHash<QString, QLabel *> homeBootStatus_;
     QHash<QString, QPushButton *> homeBootLoad_;
     QTimer *poll_ = nullptr, *statusTimer_ = nullptr;
-    QString loadedPreset_;
+    QString loadedPreset_, activePreset_;  // activePreset_: the one the running values came from, as last shown in the list
     /// Autotune record ("autotune", "summary") of what the editor was last filled from; empty for a preset
     /// made by hand. Kept while rows are edited: the draft is still that proposal, and a changed value
     /// invalidates its verification by itself.

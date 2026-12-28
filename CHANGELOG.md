@@ -12,6 +12,147 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
   glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
 
+### "Back to stock" no longer writes a low clock back as a limit
+- With boost off the kernel reports the nominal clock as the highest one. Centurion recorded that as your setting and wrote it back once boost was on
+  again, so CCD1 could stay capped (seen at 2.5 GHz). Clock limits are now recorded as they were asked for.
+- A wrong value recorded before this fix does not repair itself: restart the computer first.
+
+### Optimize: the running value has its own column again
+- Each row shows the value in use under **Now**; before, it only stood in the editor.
+
+### Start, exit and hardware report
+- **A laptop that is not in the model list gets its tray icon at once.** The question whether to report the model held up the start: until it was
+  answered there was no tray icon, and a logout or `kill` in that time was lost, so Centurion had to be killed. It no longer waits for the answer.
+- **`centurion-collect`** makes the hardware report of `lpm-collect.sh` from an installed Centurion, without a copy of the repository.
+- System Information keeps "Related tools" beside its title at 1280 px, and Daily Traffic Charts has a Close key when there is no traffic record.
+
+### NVIDIA page: editing the V/F curve
+- **A click on a selected point no longer moves it.** One pixel of trembling could shift it by up to 169 MHz. A dragged point now moves exactly as far
+  as the mouse and stops at the offset limit; raised points can be dragged further up.
+- **Dragging the whole curve** against a limit and back gives the same curve again, is one undo step instead of one for each pixel, and is not thrown
+  off by the wheel or a key. The curve stays in the frame. Esc takes a drag back.
+- **Reset Graph also resets the core cap, memory offset and VRAM lock boxes.** A flatten's cap stayed there, and the next Apply sent it.
+- **What the graph shows is what Apply sends**, also when a drag is cut off by a lock, a page change or a new read.
+- **Zoom and selection stay** after Read Curve and Apply on the same card, and the live view no longer resets the zoom.
+- **Undo survives** a failed or unrelated operation (PowerMizer, locks), and a typed number is one step.
+- A profile, cap or lock that was just written no longer counts as an unsaved edit, and a scene's change during another operation is read afterwards.
+- The selected point's values are whole at every width; Load shows "—" when the driver hangs; the live mark leaves no pieces of an old box behind.
+
+### NVIDIA and Firmware pages: crashes in a small window are fixed
+- **Centurion no longer crashes when the window is made about 1050 px wide on the NVIDIA page.** The three cards under the graph asked for less room
+  beside each other than under each other, so they turned back and forth without end until the program ran out of stack. At which width, and whether
+  at all, depended on font, compact rows and scale. A card now asks for one width in both arrangements.
+- **The Firmware page had a second crash of this kind**, at about 980 px: its scroll bar came and went without end, because the page is taller beside
+  the bar's place than next to the bar. A scroll bar that flickers like this now stays, on every page and in every dialog, until the window gets
+  another size.
+- The panel change of PR 109 (minimum widths on Scenes, Lighting and the Curve Optimizer search) is taken back.
+
+### Dialogs and tables in small windows
+- **Dialogs** no longer shrink until their text and keys are cut, and none opens larger than the screen. Windows that ask for a name show a long one.
+  Their keys stand in the middle, the confirming one first.
+- **Boxes in lists and tables** have an edge when they are not ticked; they were black on black.
+- **Tables** use the whole width and show their column names whole (Sources & Conflicts, Live / Boot / Preset Diff, Wi-Fi Channel View, V/F and CO histories).
+- **Health report pages:** "Jump to section…" is back in the compact view. CO Search Presets scrolls in a low window instead of pressing its fields together.
+- **Tray:** a fan's menu offers about ten speeds instead of fifty and fits a small screen. Overview still takes any speed.
+- **V/F graph:** the measured values no longer cover the title and the numbers of the axes.
+
+### Interface: small windows and even rows
+- **Overview no longer rebuilds its profile keys for ever** at window widths of about 880 to 1000 px. A changing status text no longer moves the cards
+  either: both notes stand beside the tabs now. Fan keys, camera switch, firmware levels and the two processor cards line up.
+- **Health keys no longer shrink to a line** below about 1180 px, and tool pages with a scroll bar can no longer end in an endless layout pass.
+- **Firmware: a limit that reads 0 is not a change** until you change it. Before, *Apply All* counted it.
+- **Optimize, Backups, Boot, Curve Optimizer tests and Lighting** keep their keys, columns and names whole in narrow windows. A cut name is in full in the tooltip.
+- **The smallest window is 900 × 600** (was 620 × 420).
+- **NVIDIA page:** the readout above the graph is translated. A curve read again with fewer points during a drag no longer reaches past its end.
+
+### Crash record
+- **If Centurion crashes, the chain of calls is kept** in `~/.local/state/centurion/crash.txt` with the window size and the open page; the next start
+  renames it to `crash-last.txt`. It stays on the computer. It led to the cause of the crash on the NVIDIA page.
+
+### Calibration: schedulers, SMT, the clock driver's mode and NVIDIA interrupts
+- **Every installed sched_ext scheduler is measured**, with the modes that start it differently, and so are SMT off and the other modes of the clock
+  driver. Each gets runs of its own, at most 15 % of the time. Results are in the report; autotune does not choose any of them for you.
+- **NVIDIA interrupts** have a new short benchmark: how long a program waits for the card beyond the work itself (0.3 s per run, on AC).
+- **The real-time limit** (`sched_rt_runtime_us`) is only compared with no limit, on kernel 6.12 or newer.
+- **Everything comes back, also after a kill.** What SMT or a driver mode resets (governor, limits, EPP, sleep states, interrupts) is recorded before
+  the switch. If the calibration is killed, a guard process restores right away; before, that took `--restore` by hand.
+- **Not measured:** the NPU's power mode. Centurion has no benchmark that loads an NPU.
+- None of this has run on real hardware yet.
+
+### Calibration: eight more settings
+- **NVMe interrupts** (all drives, and each drive on its own) are measured in the storage phase, **PARANOID_AVG** with the other scheduler bits, and the
+  **floor under a power limit** in the load phase on CPUs that have it. No new benchmark.
+- **Realtek and Intel Wi-Fi sleep** (rtw88, rtw89, U-APSD): `centurion-calibrate --wifi-probe --only KEY`, only with such an adapter. Wi-Fi reconnects
+  about eight times during it. Not tried on such hardware yet.
+- **Still set by hand:** HRTICK_DL, extra huge pages on demand, smaller huge page records and the hardware error check. Nothing a benchmark runs feels them.
+
+### NVIDIA page: one reset button
+- **Reset All replaces Reset Curve and Reset All.** It puts everything back to stock without a question first: curve, core cap, VRAM offset and lock,
+  power limit and PowerMizer. The old Reset Curve left the VRAM offset on the card. The tray's *GPU Curve* menu does the same.
+
+### GPU trial: the rollback also works after a sleep
+- **A trial that ran out while the laptop slept is taken back after waking up.** The card was read once, right at the resume, did not read back as the
+  trial had left it, and the trial's settings stayed. It is now read again for up to 15 seconds. A change made by another program is still never
+  overwritten, and the journal now names the value that differed.
+
+### NVIDIA page no longer jumps while it measures
+- **Live readings no longer move the page.** At some window widths a load reading one pixel wider folded the tiles from one row into two and back,
+  and the V/F graph jumped with them. The tiles now keep room for the longest load reading; the other pages with such tiles fold at most once per visit.
+
+### Undervolt planner: a clean core test counts again
+- **A full Mix of 5 minutes or more is accepted as evidence.** The planner wanted more GPU time from the Step load than its pauses leave room for,
+  so on an RTX 5080 Laptop every clean test was called weak. Results already in the history are judged anew.
+
+### Autotune acts on smaller gains
+- **A change has to win by 0.016 instead of 0.03** (estimates) **or 0.02** (measured settings). Expect a few more changes than before. In simulation this gave
+  2.4 % more real gain, and 2 of 198 changes were wrong ones. How the calibration chooses its runs stays as it was.
+
+### Calibration: settings without an effect are left out
+- **A setting the data show to have no effect is no longer measured**, so later sessions are shorter or cover more. It takes at least 3 sessions per
+  value and an interval inside the margin for every goal; too little data is not "no effect". Autotune's rules and the stored measurements stay.
+- **`centurion-calibrate --parked`** lists them with the reason and the data, `--park KEY` leaves one out by hand and `--unpark KEY` measures it
+  again. One taken back is only left out again after 3 new sessions.
+- **Calibration → Left out** shows the same list with the reason, the data and the largest effect seen. *Measure again* brings the selected settings
+  back from the next calibration on. What is excluded for safety is not on it.
+
+### Calibration: when khugepaged makes huge pages
+- **Three more settings are measured:** how many empty, shared or swapped pages the kernel accepts when it turns small pages into a huge one in the
+  background. Each run takes about 0.1 s longer, and only when one of them is being measured. The result weighs memory used against memory speed.
+- **Not measured:** khugepaged's pace, its defragmentation switch, and KSM. The first shows only over minutes, the second only when memory is badly
+  fragmented, and KSM has nothing to merge unless a program such as a virtual machine asks for it.
+- `max_ptes_shared` moved to the Optimize page, because autotune can set it now.
+
+### Calibration: RCU waits and small files
+- **Two short benchmarks for 13 more settings.** One times how long the kernel waits for RCU (five settings, about 0.4 s per run), the other lists many
+  files with a cold cache and writes small ones (three ext4 and five F2FS settings, about 0.2 s per storage run). They run only when one of these
+  settings is being measured, and measurements you already have keep their full weight.
+- **File system settings are measured only where the test files are** (`--dir`), and never on another volume. The two settings that belong to a
+  numbered F2FS volume appear in the report, but autotune does not choose them.
+- The F2FS part has not been tried on a real F2FS disk yet.
+
+### Calibration: 40 more settings, measured by the existing benchmarks
+- **On this kind of laptop:** a clock cap per die, the sleep limit of CCD1, which CPUs do kernel work and take interrupts, long kernel jobs, shared
+  memory pages from 16 KB to 1 MB, two accounting switches, four scheduler switches, and for disks the limits per disk, the NVMe scatter list and the
+  writeback threads. At most two values each. Autotune follows the results.
+- **Gaming stays as it was** for clock caps, kernel work and interrupts: a game keeps the V-Cache die to itself, whatever was measured.
+- **On other hardware:** Intel performance limits, uncore clock, EPP per core type, UMWAIT and C1 demotion, the ondemand and conservative governors,
+  and the yield type of Project C kernels. None of these has been tried on real hardware.
+- **Five rows moved to the Optimize page** from the kernel tuning page, because autotune can set them now: four scheduler switches and the yield type.
+
+### Calibration: which die comes first on X3D processors
+- **`cpu.x3d_mode` is measured** (V-Cache die or higher-clocked die first), on the quiet machine only. Autotune follows the result and keeps its rule
+  where nothing was measured or no difference was seen. Not measured on a real X3D laptop yet.
+- **Gaming always keeps the V-Cache die first**, whatever was measured.
+- **Turbo of the higher-clocked die is measured** (on or off). Until now the Desktop goal turned it off without a measurement. Gaming and power saving
+  ignore the result, and the turbo row for both dies is no longer measured on these processors.
+
+### Profile lists are empty while no profile is loaded
+- **CPU, Intel, AMD GPU and Optimize showed the first saved profile** as if it were loaded, also right after a restart. The field is now empty until a
+  profile is loaded or applied, and empty again after a reset. NVIDIA Curve already did this.
+- **Ryzen: the list follows the offsets read from the processor.** It names the saved profile they belong to, or none. A profile with advanced
+  settings is only named after it was loaded here, because the read says nothing about those.
+- **AMD GPU: saving under a name that exists asks first.** It replaced the old profile without a word.
+
 ### Calibration: the frequency floor is measured again
 - **`cpu.min_freq` gave no result** and the session could end with "restore incomplete; stop measurements" although every setting was back. The kernel
   sets a new frequency limit a moment after the write returns; the calibration read it back at once and saw the old value. It now reads again for up to

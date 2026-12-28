@@ -80,6 +80,10 @@ const HYP_CACHE_VERSION: u64 = 2;
 
 /// One frame at 60 Hz (µs): what a rare wait is measured against (`Metric::eps`, `--wifi-probe`).
 pub const FRAME_US: f64 = 16_667.0;
+/// An action answered within this time (ms) feels immediate: what a wait inside one is measured against.
+pub const ACTION_MS: f64 = 100.0;
+/// A load from memory (ns), rounded: what a page walk comes on top of.
+pub const MEMORY_NS: f64 = 100.0;
 
 /// One benchmark metric and its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,6 +126,12 @@ pub enum Metric {
     GameW,          // CPU package power while the game loop delivers its fixed frames (power, lower better)
     DevWakeUs,      // first 4 KiB read of an NVMe drive left alone for 2.5 s: what waking it costs (latency, lower better)
     BurstJobTailMs, // short processes started while every CPU is taken: start-to-exit tail - what BORE's penalty and its inheritance decide (latency, lower better)
+    RcuWaitMs,      // mean wait for an RCU grace period next to one busy thread (latency, lower better)
+    FileScanMs,     // cold listing of 8192 files: names and records (throughput, lower better)
+    SmallFilesMs,   // 256 new files of 4 to 128 KiB, some fsynced, all on the disk (throughput, lower better)
+    CollapseMib,    // memory a 72 MiB heap and its fork hold after khugepaged's visit (footprint, lower better)
+    CollapseNs,     // dependent random loads over that heap (throughput, lower better)
+    GpuWaitUs,      // what a program waits for the GPU beyond its work: submission, interrupt, wake-up (latency, lower better)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +152,39 @@ impl Phase {
 }
 
 /// Keys measured by the storage suite (IO phase only).
-pub fn io_key(key: &str) -> bool { key == "vm.dirty" || key.starts_with("blk.") }
+pub fn io_key(key: &str) -> bool {
+    key.starts_with("blk.") || file_key(key) || matches!(key, "vm.dirty" | "disk.bdi_strict_limit" | "disk.bdi_max_ratio" | "nvme.sgl_threshold" | "wq.writeback_nice" | "wq.writeback_strict")
+        || NVME_IRQ_KEYS.contains(&key)
+}
+
+/// Where the drives' interrupts go: all drives, then the numbered ones.
+pub const NVME_IRQ_KEYS: [&str; 3] = ["irq.nvme", "irq.nvme1", "irq.nvme2"];
+
+/// Wi-Fi sleep switches the drivers read only when they start or connect: no row of a session, each has its own
+/// probe (`centurion-calibrate --wifi-probe --only KEY`).
+pub const WIFI_KEYS: [&str; 3] = ["net.rtw88_no_deep_sleep", "net.rtw89_no_sleep", "net.iwlwifi_uapsd"];
+
+/// Rows whose effect only the small-file benchmarks see (`Benches::files`).
+pub const FILE_KEYS: &[&str] = &["fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
+    "f2fs.fs1.live.iostat_enable", "f2fs.fs2.live.iostat_enable", "f2fs.fs1.readdir_ra", "f2fs.fs2.readdir_ra"];
+pub fn file_key(key: &str) -> bool { FILE_KEYS.contains(&key) }
+
+/// Rows whose effect only the grace-period wait sees (`Benches::rcu`).
+pub const RCU_KEYS: &[&str] = &["kernel.rcu_expedited", "kernel.rcu_normal", "kernel.rcu_first_fqs", "kernel.rcu_next_fqs", "kernel.rcu_wake_from_gp"];
+pub fn rcu_key(key: &str) -> bool { RCU_KEYS.contains(&key) }
+
+/// Which ranges khugepaged may turn into huge pages: only the collapse probe sees them (`Benches::collapse`).
+pub const COLLAPSE_KEYS: &[&str] = &["thp.khp_max_ptes_none", "thp.khp_max_ptes_shared", "thp.khp_max_ptes_swap"];
+pub fn collapse_key(key: &str) -> bool { COLLAPSE_KEYS.contains(&key) }
+
+/// The row whose effect only the wait for the GPU sees (`Benches::gpu`).
+pub fn gpu_key(key: &str) -> bool { key == "irq.nvidia" }
+
+/// Switches that replace what other rows act on: the scheduler, the clock driver, half of the CPUs. A run changes one
+/// of them and nothing else, so no other setting is ever measured under them, and what they reset is put back.
+/// The results are for the report: autotune leaves the choice to the user (`Rules::goal_role`).
+pub const SWITCH_KEYS: &[&str] = &["sched.ext", "cpu.smt", "cpu.pstate_status", "cpu.intel_pstate_status"];
+pub fn switch_key(key: &str) -> bool { SWITCH_KEYS.contains(&key) }
 
 /// Device power-state rows the DEV phase measures (battery only, whole-machine idle power). Left out
 /// on purpose: PCIe ASPM policy and per-link ASPM (they reach the NVIDIA dGPU's links - a D3cold
@@ -156,8 +198,9 @@ pub fn dev_key(key: &str) -> bool { DEV_KEYS.contains(&key) }
 
 /// A number that picks from a few states instead of setting a dose: the NVMe limit only decides which sleep
 /// states of the drive are allowed. The distance between two limits says nothing about their effects, and no
-/// effect lies between two measured ones (no trust region, no interpolated or refined values).
-pub fn stepped(key: &str) -> bool { key == "pm.nvme_latency_us" }
+/// effect lies between two measured ones (no trust region, no interpolated or refined values). A khugepaged
+/// limit accepts or refuses a range: between two tested limits the probe's heap has no range that would tell.
+pub fn stepped(key: &str) -> bool { matches!(key, "pm.nvme_latency_us" | "kernel.sched_rt_runtime_us") || collapse_key(key) }
 
 /// The phase family a knob belongs to: IO knobs only in IO, device knobs only in DEV, all others in
 /// IDLE/LOAD. Context pseudo-knobs (`ctx.*`) belong everywhere.
@@ -192,22 +235,23 @@ pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
 const MIN_PWR_ROWS: usize = 12;
 
 impl Metric {
-    pub const ALL: [Metric; 38] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
+    pub const ALL: [Metric; 44] = [Metric::WakeP99Us, Metric::FaultP99Us, Metric::FsyncP99Ms, Metric::RandReadP99Us,
         Metric::PingPongP99Us, Metric::StallsPerSec, Metric::MemBwGbs, Metric::AllocMs, Metric::WriteMbs, Metric::ReadMbs,
         Metric::ThpPct, Metric::CpuSingle, Metric::CpuMulti, Metric::IdleW, Metric::PkgW, Metric::CpuEff, Metric::ProbeRssMib,
         Metric::TlbRandNs, Metric::TlbHugeNs, Metric::ShmRandNs, Metric::FaultHugeP99Us, Metric::FrameP99Us, Metric::MixedReadP99Us,
         Metric::MmapFaultP99Us, Metric::IopsK, Metric::IoCpuUs, Metric::RaFootprintMib, Metric::FrameMedUs, Metric::GameFrameMs,
         Metric::GameTailMs, Metric::BusyFrameP99Us, Metric::JobsPerSec, Metric::CacheFrameMs, Metric::CacheTailMs, Metric::GameJitterUs,
-        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs];
+        Metric::GameW, Metric::BurstJobTailMs, Metric::DevWakeUs, Metric::RcuWaitMs, Metric::FileScanMs, Metric::SmallFilesMs,
+        Metric::CollapseMib, Metric::CollapseNs, Metric::GpuWaitUs];
     pub fn objective(self) -> Objective {
         use Metric::*;
         match self {
             WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | StallsPerSec | FaultHugeP99Us | FrameP99Us
-            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs => Objective::Lat,
+            | MixedReadP99Us | MmapFaultP99Us | FrameMedUs | GameTailMs | BusyFrameP99Us | CacheTailMs | GameJitterUs | BurstJobTailMs | DevWakeUs | RcuWaitMs | GpuWaitUs => Objective::Lat,
             MemBwGbs | AllocMs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | TlbRandNs | TlbHugeNs | ShmRandNs | IopsK
-            | GameFrameMs | JobsPerSec | CacheFrameMs => Objective::Thr,
+            | GameFrameMs | JobsPerSec | CacheFrameMs | FileScanMs | SmallFilesMs | CollapseNs => Objective::Thr,
             IdleW | PkgW | CpuEff | IoCpuUs | GameW => Objective::Pwr,
-            ProbeRssMib | RaFootprintMib => Objective::Mem,
+            ProbeRssMib | RaFootprintMib | CollapseMib => Objective::Mem,
         }
     }
     /// The scenario a metric stands for inside its objective (see `objective_gain`). Metrics of one
@@ -224,17 +268,23 @@ impl Metric {
             FsyncP99Ms | MixedReadP99Us => "lat.io_write",
             RandReadP99Us | MmapFaultP99Us => "lat.io_read",
             DevWakeUs => "lat.device",
+            RcuWaitMs => "lat.kernel_wait",
+            GpuWaitUs => "lat.gpu",
             CpuSingle | CpuMulti => "thr.compute",
             GameFrameMs | CacheFrameMs => "thr.game",
             JobsPerSec | AllocMs => "thr.process",
             TlbRandNs | TlbHugeNs | ShmRandNs | ThpPct | MemBwGbs => "thr.memory",
             WriteMbs => "thr.io_write",
             ReadMbs | IopsK => "thr.io_read",
+            FileScanMs => "thr.files_read",
+            SmallFilesMs => "thr.files_write",
+            CollapseNs => "thr.collapse",
             IdleW => "pwr.idle",
             PkgW | GameW | CpuEff => "pwr.loaded",
             IoCpuUs => "pwr.io",
             ProbeRssMib => "mem.heap",
             RaFootprintMib => "mem.cache",
+            CollapseMib => "mem.collapse",
         }
     }
     /// Smallest relative change that counts as real in the one-at-a-time path. p99 tails
@@ -242,12 +292,15 @@ impl Metric {
     pub fn noise_floor(self) -> f64 {
         use Metric::*;
         match self { WakeP99Us | FaultP99Us | FsyncP99Ms | RandReadP99Us | PingPongP99Us | FaultHugeP99Us | FrameP99Us | MixedReadP99Us
-                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs | DevWakeUs => 0.05, _ => 0.02 }
+                     | MmapFaultP99Us | GameTailMs | BusyFrameP99Us | CacheTailMs | BurstJobTailMs | DevWakeUs | FileScanMs | SmallFilesMs => 0.05, _ => 0.02 }
     }
     /// Offset inside the log-ratio: keeps counters that can be zero finite, and sets the scale below which a
     /// change does not matter. A drive's wake-up spans 0.1 to 25 ms, but it is one wait now and then: it is
-    /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse.
-    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, _ => 0.0 } }
+    /// read against a frame, so 8 ms instead of 0.1 is "half a frame later", not eighty times worse. A grace period
+    /// is waited for once in an action (a module loads, a container starts), so it is read against `ACTION_MS`. The heap khugepaged visited
+    /// is read from the cache, so its loads show the page walk almost alone; a program that walks also waits for memory.
+    /// A frame waits for the GPU a few times, so that wait is read against a tenth of a frame.
+    pub fn eps(self) -> f64 { match self { Metric::StallsPerSec | Metric::ThpPct => 1.0, Metric::DevWakeUs => FRAME_US, Metric::RcuWaitMs => ACTION_MS, Metric::CollapseNs => MEMORY_NS, Metric::GpuWaitUs => FRAME_US / 10.0, _ => 0.0 } }
     pub fn higher_better(self) -> bool {
         use Metric::*;
         matches!(self, MemBwGbs | WriteMbs | ReadMbs | ThpPct | CpuSingle | CpuMulti | CpuEff | IopsK | JobsPerSec)
@@ -266,6 +319,9 @@ impl Metric {
             BusyFrameP99Us => "frame tail, CPUs taken", JobsPerSec => "short jobs",
             CacheFrameMs => "cache-bound frame time", CacheTailMs => "cache-bound frame tail", GameJitterUs => "game frame pacing",
             GameW => "game-loop power", DevWakeUs => "drive wake-up", BurstJobTailMs => "short-job tail, CPUs taken",
+            RcuWaitMs => "RCU wait", FileScanMs => "cold file listing", SmallFilesMs => "small files written",
+            CollapseMib => "heap after khugepaged", CollapseNs => "TLB random (after khugepaged)",
+            GpuWaitUs => "GPU wait",
         }
     }
 }
@@ -384,6 +440,10 @@ const IO_GAIN_V3: [f64; 4] = [2.0, 1.5, 1.0, 1.0];
 /// Which benchmark groups a knob can influence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool,
+                     /// The grace-period wait, the small-file benchmarks, the collapse probe and the wait for the GPU: they run only in a
+                     /// session that measures a row of theirs. An objective is the sum over its families (`objective_gain`), so
+                     /// the other rows keep their scale with or without them, and `BENCH_VERSION` stays.
+                     pub rcu: bool, pub files: bool, pub collapse: bool, pub gpu: bool,
                      /// The idle run settles (page cache, compaction) as a run with the heap or I/O probes
                      /// does, though it leaves them out: a fast-scan run measures its idle power after the same
                      /// settling as the full runs it is compared with.
@@ -434,9 +494,11 @@ pub fn metric_effects(refs: &[Sample], cands: &[Sample]) -> BTreeMap<Metric, f64
         let c: Vec<f64> = cands.iter().filter_map(|s| s.get(&m).copied()).collect();
         let (Some(mr), Some(mc)) = (median(&mut r.clone()), median(&mut c.clone())) else { continue };
         if mr <= 0.0 || !mr.is_finite() || !mc.is_finite() { continue; }
-        let raw = mc / mr - 1.0;
+        // On the scale of `Metric::eps`, like the design's log-ratios.
+        let scale = mr / (mr + m.eps());
+        let raw = (mc / mr - 1.0) * scale;
         let delta = if m.higher_better() { raw } else { -raw };
-        let noise = (2.0 * rel_mad(&r).max(rel_mad(&c))).max(m.noise_floor());
+        let noise = (2.0 * scale * rel_mad(&r).max(rel_mad(&c))).max(m.noise_floor());
         out.insert(m, if delta.abs() <= noise { 0.0 } else { delta.clamp(-1.0, 1.0) });
     }
     out
@@ -510,31 +572,23 @@ pub fn group_of(key: &str, table: &str) -> &'static str {
 
 /// Keys never tested, with the reason (kept in `--show`).
 pub const EXCLUDED: &[(&str, &str)] = &[
-    ("cpu.pstate_status", "driver switch"), ("cpu.intel_pstate_status", "driver switch"), ("cpu.smt", "takes CPUs offline"),
     ("cpu.ccd_park", "takes CPUs offline"), ("cpu.rapl_pl1", "firmware power limit"), ("cpu.rapl_pl2", "firmware power limit"),
-    ("cpu.tcc_offset", "thermal limit"), ("cpu.uncore_max_khz", "Intel uncore limit"), ("cpu.uncore_min_khz", "Intel uncore limit"),
+    ("cpu.tcc_offset", "thermal limit"),
     ("cpu.governor_ccd0", "CCD role (structural)"), ("cpu.governor_ccd1", "CCD role (structural)"),
     ("cpu.epp_ccd0", "CCD role (structural)"), ("cpu.epp_ccd1", "CCD role (structural)"),
-    ("cpu.boost_ccd0", "CCD role (structural)"), ("cpu.boost_ccd1", "CCD role (structural)"),
-    ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
-    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
-    ("thp.khugepaged_defrag", "khugepaged: minutes"), ("thp.khp_max_ptes_none", "khugepaged: minutes"),
-    ("thp.khp_pages_to_scan", "khugepaged: minutes"), ("thp.khp_scan_sleep_ms", "khugepaged: minutes"),
-    ("thp.khp_max_ptes_swap", "khugepaged: minutes"), ("thp.khp_alloc_sleep_ms", "khugepaged: minutes"),
+    ("thp.khugepaged_defrag", "acts only when no free 2 MB block is left: a run cannot bring that about safely"),
+    ("thp.khp_pages_to_scan", "khugepaged's pace: huge pages build up over minutes, longer than a run"),
+    ("thp.khp_scan_sleep_ms", "khugepaged's pace: huge pages build up over minutes, longer than a run"),
+    ("thp.khp_alloc_sleep_ms", "the pause after a failed allocation: a minute, longer than a run"),
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
-    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
+    ("sched.ext_mode", "measured with its scheduler: the sched.ext values such as lavd.gaming"), ("kernel.watchdog", "never disabled"),
     ("kernel.cfs_bandwidth_slice_us", "only with CPU quotas"), ("kernel.sched_util_clamp_min_rt_default", "RT tasks only"),
-    ("wq.cpumask", "topology (structural)"), ("irq.affinity", "topology (structural)"),
     ("vm.dirty_writeback_centisecs", "periodic flush every 5-15 s: longer than a run, unmeasurable"),
     ("vm.dirty_expire_centisecs", "30-60 s data age: longer than a run, unmeasurable"),
-    // Frequency ceilings/floors are roles the goal sets (cap the idle die, quiet desktop), not doses
-    // to search: three levels per die cost a third of the CPU plan and told nothing a rule does not know.
-    ("cpu.max_freq_ccd0", "frequency cap: a role set by the goal, not a dose"), ("cpu.max_freq_ccd1", "frequency cap: a role set by the goal, not a dose"),
-    ("cpu.max_perf_pct", "frequency cap: a role set by the goal, not a dose"), ("cpu.min_perf_pct", "frequency floor, power only"),
     // Flipping it rewrites every policy's EPP behind the journal's back (the kernel owns EPP while it is
     // on and leaves its own default when it goes off): the run measured an EPP change, and every later
     // run of the session started from another EPP than the reference.
@@ -552,13 +606,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
     // spinners, so the probes got the lower-ranked cores and "on" measured worse than it is.
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
-    // Feature bits with no effect a run-length benchmark can resolve: deadline-class only, a bookkeeping check,
-    // accounting accuracy, a filter for nearly idle tasks, or an undocumented companion switch. Manual only.
+    // A feature bit with no effect a run-length benchmark can resolve: deadline-class only.
     // Scheduler/memory knobs added from a full /sys dump: the rest are measured with the generic doses.
-    ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("kernel.sched_rt_runtime_us", "halving it throttles real-time audio and input threads"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
-    ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"), ("sched.feat_paranoid_avg", "bookkeeping check, not a policy"),
-    ("sched.feat_attach_age_load", "load-tracking accuracy, not a lever"), ("sched.feat_nontask_capacity", "capacity accounting, not a lever"),
-    ("sched.feat_lb_min", "filter for nearly idle tasks: below what a run resolves"), ("sched.feat_ni_rate", "undocumented companion of NI_RANDOM"),
+    ("sched.numa_scan_size_mb", "single NUMA node: no effect"), ("sched.numa_scan_period_min_ms", "single NUMA node: no effect"), ("sched.numa_scan_period_max_ms", "single NUMA node: no effect"), ("sched.numa_scan_delay_ms", "single NUMA node: no effect"), ("sched.numa_hot_threshold_ms", "memory tiering only"), ("kernel.numa_promote_rate_limit", "memory tiering only"), ("vm.oom_kill_allocating_task", "behaviour, not performance"), ("mm.ksm_use_zero_pages", "no effect without mergeable memory"), ("mm.ksm_smart_scan", "no effect without mergeable memory"),
+    ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"),
     ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
     ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
     // "write through" tells the kernel to stop flushing: on a drive with a volatile cache that risks data at a power cut.
@@ -570,10 +621,9 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("btrfs.discard_iops_limit", "background TRIM pacing: the storage suite never waits for it"),
     ("btrfs.discard_kbps_limit", "background TRIM pacing: the storage suite never waits for it"),
     ("btrfs.discard_max_size", "background TRIM pacing: the storage suite never waits for it"),
-    ("kernel.yield_type", "Project C kernels only: manual"),
     ("fs.inotify.max_queued_events", "new inotify instances only"), ("fs.aio_max_nr", "system-wide AIO limit"),
     ("fs.inotify.max_user_instances", "a limit, not a cost"), ("fs.inotify.max_user_watches", "a limit, not a cost"),
-    ("thp.khp_max_ptes_shared", "khugepaged: minutes"), ("mm.ksm_advisor", "no effect without mergeable memory"),
+    ("mm.ksm_advisor", "no effect without mergeable memory"),
     ("vm.numa_stat", "disabling clears NUMA counters"),
     ("vm.min_slab_ratio", "manual NUMA reclaim threshold"),
     ("vm.min_unmapped_ratio", "manual NUMA reclaim threshold"),
@@ -581,8 +631,6 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_pages_to_scan", "no effect without mergeable memory"), ("mm.ksm_sleep_ms", "no effect without mergeable memory"),
     ("fs.f2fs_cp_interval_s", "periodic checkpoint every 60 s: longer than a run, unmeasurable"),
     ("fs.f2fs_wb_interval_ms", "periodic metadata writeback: too rare for a run to resolve"),
-    ("kernel.rcu_expedited", "grace-period waits do not occur in the benchmarks: unmeasurable"),
-    ("kernel.rcu_normal", "grace-period waits do not occur in the benchmarks: unmeasurable"),
     ("mm.damon_reclaim", "reclaims pages idle for 2 min: longer than a run, unmeasurable"),
 ];
 
@@ -626,7 +674,7 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // deny/force are the kernel's emergency/testing switches, not settings.
         "thp.shmem_enabled" => Some(["always", "within_size", "advise", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         // Wasted memory is nothing this measurement sees, so "always" is left out.
-        "thp.mthp_shmem_64k" => Some(["within_size", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        k if k == "thp.mthp_shmem_64k" || k.starts_with("thp.shmem_") => Some(["within_size", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         // Four doses across the range (64 only where the driver takes numbers); "default" and "dynamic" are no doses.
         "cpu.epp" | crate::autotune::EPP_DIES_KEY => Some(["performance", "64", "balance_performance", "balance_power", "power"].iter()
             .filter(|x| **x != live).take(4).map(|x| x.to_string()).collect()),
@@ -656,6 +704,16 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // up/tasks are test modes with wrong weight distribution, not candidates.
         "sched.cgroup_mode" => Some(["smp", "concur", "max"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         "cpu.wake_latency_us" => v(&[0, 20, 200]),
+        "cpu.wake_latency_ccd1" => v(&[20, 200]),
+        // One step up from the hardware's floor: half of it is below what the hardware takes.
+        "cpu.min_perf_pct" => v(&[(r * 2).clamp(1, 60)]),
+        // The cap that takes the least efficient turbo steps away.
+        "cpu.max_perf_pct" => v(&[70]),
+        "cpu.epp_pcore" | "cpu.epp_ecore" => Some(["performance", "balance_performance", "balance_power"].iter()
+            .filter(|x| **x != live).take(2).map(|x| x.to_string()).collect()),
+        "kernel.yield_type" => v(&[0, 1, 2].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
+        // Its estimate names 10, more than autotune's trust region around the stock 1 allows.
+        "cpu.ondemand_down_factor" => v(&[5]),
         // 0 = the kernel sizes the per-CPU free lists itself (between a low-watermark share and 1/8 of
         // the zone); a fraction pins them: 8 is the largest the kernel accepts, 1..7 are refused.
         "vm.percpu_pagelist_high_fraction" => v(&[8, 32, 128]),
@@ -674,6 +732,19 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "pm.ahci_runtime_timeout" => v(&[5000, 15_000, 60_000].into_iter().filter(|x| *x != r).collect::<Vec<_>>()),
         // min_power occasionally errors on older drives: never tried unattended.
         "pm.sata_alpm" => Some(["max_performance", "med_power_with_dipm"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // The limits the collapse probe's heap can tell apart; with a multi-size huge page on the kernel honours 0 and 511 only.
+        "thp.khp_max_ptes_none" => v(&[0, 64, 511].into_iter().filter(|x| *x != r).take(2).collect::<Vec<_>>()),
+        "thp.khp_max_ptes_shared" => v(&[if r < 192 { 256 } else { 0 }]),
+        "thp.khp_max_ptes_swap" => v(&[if r < 32 { 64 } else { 0 }]),
+        // The stock limit against none: a smaller share would cut into real-time audio and input threads.
+        "kernel.sched_rt_runtime_us" => v(match r { 950_000 => &[-1], -1 | 1_000_000 => &[950_000], _ => &[] }),
+        // The other modes of the clock driver. SMT is only ever switched off for a run, never on.
+        "cpu.smt" => Some(if live == "on" { vec!["off".into()] } else { Vec::new() }),
+        // Stock depends on the tick rate; 0 is a check at once, not a dose.
+        "kernel.rcu_first_fqs" | "kernel.rcu_next_fqs" => v(&[r / 2, r.max(1) * 2].into_iter().filter(|x| *x > 0 && *x != r).collect::<Vec<_>>()),
+        // The rows with an estimate: the values it speaks about.
+        k if crate::effects::MEASURED.contains(&k) => crate::effects::of(k)
+            .map(|e| e.moves.iter().map(|m| m.to).filter(|x| *x != live).take(2).map(str::to_owned).collect()),
         _ => None,
     }
 }
@@ -693,17 +764,31 @@ pub fn generic_values(kind: &crate::tune::Kind, live: &str, options: &[String]) 
 
 /// Phases and benchmarks for a key, by what it can influence.
 pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
-    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, settle: false };
-    if io_key(key) { return vec![(Phase::Io, b(false, true, false, false))]; }
+    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, ..Default::default() };
+    if io_key(key) { return vec![(Phase::Io, Benches { files: file_key(key), ..b(false, true, false, false) })]; }
+    // Idle power is the other side of these rows: more checks and direct wake-ups cost CPU time. Under load the
+    // wait flips between two lengths with where the threads happen to sit.
+    if rcu_key(key) { return vec![(Phase::Idle, Benches { rcu: true, ..b(false, false, true, false) })]; }
+    if gpu_key(key) { return vec![(Phase::Idle, Benches { gpu: true, ..b(false, false, true, false) })]; }
+    // Quiet machine only: under load khugepaged would spend its visits on the ballast.
+    if collapse_key(key) { return vec![(Phase::Idle, Benches { collapse: true, ..b(false, false, false, false) })]; }
     // `io`: the wake-up reads, which only the drive's own limit is worth the time of.
     if dev_key(key) { return vec![(Phase::Dev, b(false, key == "pm.nvme_latency_us", true, false))]; }
     match key {
         // THP modes change TLB reach (idle and loaded) and fault/compaction cost (loaded, fragmented).
-        k if k == "thp" || k == "thp.shmem_enabled" || k.starts_with("thp.mthp_") =>
+        k if k == "thp" || k.starts_with("thp.shmem_") || k.starts_with("thp.mthp_") =>
             vec![(Phase::Idle, b(true, false, false, false)), (Phase::Load, b(true, false, false, false))],
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
         // The floor only holds while a core has little to do: under load the governor is far above it.
-        "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
+        "cpu.min_freq" | "cpu.min_perf_pct" => vec![(Phase::Idle, b(false, false, true, true))],
+        // What firmware throttles to first: nothing to see until every core works and the package is at its limit.
+        "cpu.floor_freq" => vec![(Phase::Load, b(false, false, false, true))],
+        // Which die new threads go to first. Under load the ballast's spinners take that die, so the probes
+        // would measure the other one (as with sched.itmt).
+        // One die's boost, clock cap or sleep limit: the spinners fill both dies and hide which of them the probes got.
+        "cpu.x3d_mode" | "cpu.boost_ccd0" | "cpu.boost_ccd1" | "cpu.max_freq_ccd0" | "cpu.max_freq_ccd1" | "cpu.wake_latency_ccd1" => vec![(Phase::Idle, b(false, false, true, true))],
+        // Its power-saving schedulers and modes: idle power as well.
+        "sched.ext" => vec![(Phase::Idle, b(false, false, true, true)), (Phase::Load, b(true, false, false, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -1029,6 +1114,8 @@ pub struct Calibration {
     pub coupling: Option<Value>,
     /// What Wi-Fi power save does to the way to the gateway (`centurion-calibrate --wifi-probe`).
     pub wifi: Option<Value>,
+    /// The same for the adapter's own sleep switches (`WIFI_KEYS`), by key.
+    pub wifi_rows: Map<String, Value>,
     /// Reference levels of the last sessions (watts of the reference runs: "game_w", "pkg_w", "idle_w").
     pub ref_w: BTreeMap<String, f64>,
     /// Whole-preset A/B checks (`centurion-calibrate --verify`), newest last.
@@ -1059,6 +1146,12 @@ pub struct Calibration {
     /// took ("busy", "irq", "display", ...). The row holds only their product. A weakened row without an
     /// entry is from before the causes were kept: unknown.
     pub row_why: BTreeMap<(u64, u64), BTreeMap<String, f64>>,
+    /// Settings that new sessions leave out, with why (`calibrate/park.rs`): `{"by": "data"|"user", "t",
+    /// "kernel", ..}`; a record by data also holds the benchmark set of each phase it was judged on (`bv`).
+    /// Their rows stay, and autotune goes on using them.
+    pub parked: BTreeMap<String, Value>,
+    /// Settings the user took back, and when: only sessions after that can leave them out by data again.
+    pub unparked: BTreeMap<String, u64>,
     /// Current kernel (major.minor) and time used to weight records.
     pub kernel: String,
     pub now: u64,
@@ -1956,6 +2049,33 @@ impl Calibration {
     pub fn row_say(&self, r: &Row) -> f64 {
         r.w * if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 } * self.row_env_weight(r.sess)
     }
+    /// Whether new sessions leave `key` out. What the data showed holds for the benchmarks that showed it: a
+    /// phase with another set may see the setting, so it is measured again. The user's word always holds.
+    pub fn is_parked(&self, key: &str) -> bool { self.is_parked_at(key, crate::autotune::JOINT_MARGIN) }
+    /// A smaller winning margin asks for more precision. Data-parked keys
+    /// must be eligible again if the old evidence used a larger margin;
+    /// a key explicitly parked by the user is never silently taken back.
+    pub fn is_parked_at(&self, key: &str, margin: f64) -> bool {
+        self.parked.get(key).is_some_and(|p| p["by"] == "user" ||
+            p["margin"].as_f64().is_some_and(|old| crate::autotune::valid_margin(old) && old <= margin) &&
+            p["bv"].as_object().is_some_and(|m|
+                Phase::ALL.iter().all(|ph| m.get(ph.name()).map_or(true, |bv| *bv == json!(bench_version(*ph))))))
+    }
+    /// Takes a setting back into calibration; false when it was not parked.
+    pub fn unpark(&mut self, key: &str, now: u64) -> bool {
+        let was = self.parked.remove(key).is_some();
+        if was { self.unparked.insert(key.to_owned(), now); }
+        was
+    }
+    /// Designed sessions and runs that set `key` to `value` in `phase` after the user last took the key back,
+    /// on the benchmark set the phase's model is built for.
+    pub fn sessions_with(&self, key: &str, value: &str, phase: Phase) -> (usize, usize) {
+        let (bv, since) = (self.active_bv(phase), self.unparked.get(key).copied().unwrap_or(0));
+        let (mut sess, mut runs) = (BTreeSet::new(), 0);
+        for r in self.rows.iter().filter(|r| r.phase == phase && !r.field && r.bv == bv && r.w > 0.0 && r.t > since
+            && r.cfg.iter().any(|(k, v)| k == key && v == value)) { sess.insert(r.sess); runs += 1; }
+        (sess.len(), runs)
+    }
     /// Whether `kernel` is the running one (major.minor); an unknown current kernel tells nothing apart.
     pub fn this_kernel(&self, kernel: &str) -> bool { self.kernel.is_empty() || major_minor(kernel) == major_minor(&self.kernel) }
     /// Causes of the weakened design rows of `phase`: (cause, rows, mean factor), "unknown" for rows
@@ -2029,11 +2149,13 @@ impl Calibration {
     /// Every field of the signature but the two large ones, `keys` and `rows`.
     fn meta_json(&self) -> Map<String, Value> {
         let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
-               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling, "wifi": self.wifi,
+               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling, "wifi": self.wifi, "wifi_rows": self.wifi_rows,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
         }
+        if !self.parked.is_empty() { signature["parked"] = json!(self.parked); }
+        if !self.unparked.is_empty() { signature["unparked"] = json!(self.unparked); }
         if !self.row_why.is_empty() {
             signature["row_why"] = self.row_why.iter().map(|((s, t), w)| (format!("{s}.{t}"), json!(w))).collect::<Map<_, _>>().into();
         }
@@ -2104,6 +2226,7 @@ impl Calibration {
         }
         if v["coupling"].is_object() { c.coupling = Some(v["coupling"].clone()); }
         if v["wifi"].is_object() { c.wifi = Some(v["wifi"].clone()); }
+        for (k, x) in v["wifi_rows"].as_object().into_iter().flatten() { if x.is_object() && WIFI_KEYS.contains(&k.as_str()) { c.wifi_rows.insert(k.clone(), x.clone()); } }
         for (k, x) in v["ref_w"].as_object().into_iter().flatten() { if let Some(f) = x.as_f64() { c.ref_w.insert(k.clone(), f); } }
         c.verify = v["verify"].as_array().cloned().unwrap_or_default();
         c.field_sessions = v["fs"].as_array().cloned().unwrap_or_default();
@@ -2127,6 +2250,8 @@ impl Calibration {
             if let (Ok(s), Some(h)) = (s.parse::<u64>(), h.as_str()) { c.sess_env.insert(s, h.to_owned()); }
         }
         c.predcheck = v["predcheck"].as_array().cloned().unwrap_or_default();
+        for (k, p) in v["parked"].as_object().into_iter().flatten() { if p.is_object() { c.parked.insert(k.clone(), p.clone()); } }
+        for (k, t) in v["unparked"].as_object().into_iter().flatten() { if let Some(t) = t.as_u64() { c.unparked.insert(k.clone(), t); } }
         // Only for rows still in the log (the oldest are dropped from it).
         let rows: BTreeSet<(u64, u64)> = c.rows.iter().map(|r| (r.sess, r.t)).collect();
         for (id, w) in v["row_why"].as_object().into_iter().flatten() {
@@ -2737,11 +2862,10 @@ mod tests {
                 measured += 1;
             }
         }
-        // 12 bits were measured before; PICK_BUDDY, DELAY_ZERO, WA_IDLE, WA_WEIGHT, WA_BIAS, UTIL_EST, NI_RANDOM joined them.
-        assert_eq!(measured, 12 + 7);
-        for k in ["sched.feat_hrtick_dl", "sched.feat_paranoid_avg", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate"] {
-            assert!(excluded(k), "{k}");
-        }
+        // 12 bits were measured before; PICK_BUDDY, DELAY_ZERO, WA_IDLE, WA_WEIGHT, WA_BIAS, UTIL_EST, NI_RANDOM joined them,
+        // then ATTACH_AGE_LOAD, NONTASK_CAPACITY, LB_MIN, NI_RATE, and PARANOID_AVG.
+        assert_eq!(measured, 12 + 7 + 4 + 1);
+        assert!(excluded("sched.feat_hrtick_dl"));
     }
 
     #[test]
@@ -2851,9 +2975,7 @@ mod tests {
         assert!(generic_values(&Kind::Int { min: 0, max: 50 }, "0", &[]).is_empty());
         assert_eq!(generic_values(&Kind::Bool, "1", &[]), vec!["0"]);
         assert_eq!(generic_values(&Kind::Choice, "b", &["a".into(), "b".into(), "c".into()]), vec!["a", "c"]);
-        // Frequency caps are roles, not doses: no ladder, and never in the plan.
-        assert!(override_values("cpu.max_freq_ccd0", "5200000", 0).is_none());
-        assert!(excluded("cpu.max_freq_ccd0") && excluded("cpu.max_freq_ccd1") && excluded("cpu.dynamic_epp") && !excluded("cpu.boost"));
+        assert!(excluded("cpu.dynamic_epp") && !excluded("cpu.boost"));
         assert_eq!(override_values("vm.percpu_pagelist_high_fraction", "0", 0).unwrap(), vec!["8", "32", "128"]);
         assert_eq!(override_values("blk.max_sectors_kb", "1280", 0).unwrap(), vec!["320", "640"]);
         assert_eq!(phases_for("kernel.nmi_watchdog", "Scheduler"), vec![(Phase::Idle, Benches { idle: true, cpu: true, ..Default::default() })]);
@@ -3774,11 +3896,135 @@ mod tests {
     }
 
     #[test]
+    fn nvme_interrupts_are_a_storage_row_and_the_throttle_floor_a_load_row() {
+        for k in NVME_IRQ_KEYS {
+            let ph = phases_for(k, "Scheduler");
+            assert!(ph.len() == 1 && ph[0].0 == Phase::Io && ph[0].1.io && !ph[0].1.files, "{k}");
+            assert_eq!((why_excluded(k), group_of(k, "Scheduler")), (None, "storage"), "{k}");
+        }
+        let ph = phases_for("cpu.floor_freq", "CPU");
+        assert!(ph.len() == 1 && ph[0].0 == Phase::Load && ph[0].1.cpu);
+        assert_eq!(why_excluded("cpu.floor_freq"), None);
+    }
+
+    #[test]
     fn the_frequency_floor_is_measured_on_a_quiet_machine_only() {
         assert_eq!(why_excluded("cpu.min_freq"), None);
         let ph = phases_for("cpu.min_freq", "CPU");
         assert_eq!(ph.len(), 1);
         assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "idle power, frame time and game-loop power");
+    }
+
+    /// Rows the existing benchmarks see: at most two values each, none of them the live one, in a phase that fits.
+    #[test]
+    fn newly_measured_rows_have_few_values_and_a_phase() {
+        let vals = |k: &str, live: &str| override_values(k, live, 32 << 20).unwrap_or_else(|| {
+            let t = crate::tune::find(k).unwrap();
+            generic_values(&t.kind, live, &[])
+        });
+        let more = ["cpu.wake_latency_ccd1", "cpu.min_perf_pct", "cpu.max_perf_pct", "cpu.epp_pcore", "cpu.epp_ecore", "kernel.yield_type",
+                    "kernel.sched_schedstats", "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate", "sched.feat_paranoid_avg"];
+        for k in crate::effects::MEASURED.iter().chain(&more) {
+            let t = crate::tune::find(k).unwrap();
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert_eq!(crate::tune::home(k), "", "{k}: autotune drops the rows of the System tools pages");
+            let live = crate::effects::of(k).and_then(|e| e.stock).unwrap_or("1");
+            let v = vals(k, live);
+            assert!(!v.is_empty() && v.len() <= 2 && !v.iter().any(|x| x == live), "{k}: {v:?}");
+            assert!(!phases_for(k, t.group).is_empty(), "{k}");
+            assert_eq!(phases_for(k, t.group)[0].0 == Phase::Io, io_key(k), "{k}");
+        }
+        assert_eq!(vals("thp.shmem_16k", "never"), ["within_size"], "always wastes memory this measurement does not see");
+        for k in ["cpu.max_freq_ccd0", "cpu.max_freq_ccd1", "cpu.wake_latency_ccd1", "cpu.min_perf_pct"] {
+            let ph = phases_for(k, "CPU");
+            assert!(ph.len() == 1 && ph[0].0 == Phase::Idle, "{k}");
+        }
+        for k in ["wq.cpumask", "irq.affinity", "cpu.uncore_max_khz", "cpu.uncore_min_khz"] { assert_eq!(why_excluded(k), None, "{k}"); }
+    }
+
+    /// The grace-period wait and the small-file benchmarks join a session only for the rows that need them.
+    #[test]
+    fn rcu_and_small_file_rows_bring_their_own_benchmark() {
+        for k in RCU_KEYS.iter().chain(FILE_KEYS) {
+            let t = crate::tune::find(k).unwrap();
+            assert_eq!(why_excluded(k), None, "{k}");
+            let ph = phases_for(k, t.group);
+            assert_eq!(ph.len(), 1, "{k}");
+            let (phase, b) = ph[0];
+            assert_eq!((phase, b.rcu, b.files, b.io), if rcu_key(k) { (Phase::Idle, true, false, false) } else { (Phase::Io, false, true, true) }, "{k}");
+        }
+        assert!(TUNABLES_WITHOUT_THEM.iter().all(|k| phases_for(k, "Storage").iter().all(|(_, b)| !b.rcu && !b.files)));
+        assert_eq!(override_values("kernel.rcu_first_fqs", "3", 0).unwrap(), ["1", "6"]);
+        assert_eq!(override_values("kernel.rcu_first_fqs", "0", 0).unwrap(), ["2"]);
+        assert_eq!(override_values("kernel.rcu_next_fqs", "1", 0).unwrap(), ["2"], "0 is refused by the row");
+        assert_eq!(override_values("fs.ext4_inode_readahead", "32", 0).unwrap(), ["128", "8"]);
+    }
+    /// The probe's heap has 64 or 448 empty, 192 shared and 32 swapped pages of 512 in a range: every tested value
+    /// decides at least one part differently from the live one.
+    #[test]
+    fn khugepaged_limits_are_measured_by_the_collapse_probe() {
+        for k in COLLAPSE_KEYS {
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert!(stepped(k), "{k}");
+            let ph = phases_for(k, crate::tune::find(k).unwrap().group);
+            assert_eq!((ph.len(), ph[0].0, ph[0].1.collapse), (1, Phase::Idle, true), "{k}");
+        }
+        for k in ["thp.khugepaged_defrag", "thp.khp_pages_to_scan", "thp.khp_scan_sleep_ms", "thp.khp_alloc_sleep_ms", "mm.ksm_run"] { assert!(excluded(k), "{k}"); }
+        let v = |k: &str, live: &str| override_values(k, live, 0).unwrap();
+        assert_eq!(v("thp.khp_max_ptes_none", "511"), ["0", "64"]);
+        assert_eq!(v("thp.khp_max_ptes_none", "0"), ["64", "511"]);
+        assert_eq!((v("thp.khp_max_ptes_shared", "256"), v("thp.khp_max_ptes_shared", "0")), (vec!["0".to_owned()], vec!["256".to_owned()]));
+        assert_eq!((v("thp.khp_max_ptes_swap", "64"), v("thp.khp_max_ptes_swap", "0")), (vec!["0".to_owned()], vec!["64".to_owned()]));
+    }
+    /// The whole-machine switches, the real-time limit and the NVIDIA interrupts: few values, none of them risky.
+    #[test]
+    fn switches_and_the_real_time_limit_have_safe_values() {
+        for k in SWITCH_KEYS.iter().chain(&["kernel.sched_rt_runtime_us", "irq.nvidia"]) {
+            assert_eq!(why_excluded(k), None, "{k}");
+            assert!(!phases_for(k, crate::tune::find(k).unwrap().group).is_empty(), "{k}");
+        }
+        assert!(excluded("sched.ext_mode") && excluded("cpu.ccd_park"));
+        let v = |k: &str, live: &str| override_values(k, live, 0).unwrap();
+        assert_eq!(v("kernel.sched_rt_runtime_us", "950000"), ["-1"]);
+        assert_eq!((v("kernel.sched_rt_runtime_us", "-1"), v("kernel.sched_rt_runtime_us", "1000000")), (vec!["950000".to_owned()], vec!["950000".to_owned()]));
+        assert!(v("kernel.sched_rt_runtime_us", "500000").is_empty(), "a limit of the user's own");
+        assert_eq!(v("cpu.smt", "on"), ["off"]);
+        assert!(v("cpu.smt", "off").is_empty(), "never switched on");
+        let ph = phases_for("irq.nvidia", "Scheduler");
+        assert_eq!((ph.len(), ph[0].0, ph[0].1.gpu), (1, Phase::Idle, true));
+        assert!(stepped("kernel.sched_rt_runtime_us"), "no value between the limit and none");
+    }
+    const TUNABLES_WITHOUT_THEM: &[&str] = &["vm.dirty", "blk.scheduler", "disk.bdi_max_ratio", "vm.swappiness"];
+
+    /// 8 ms less in an action is a small gain, not a thousandfold one; and a session with these benchmarks puts
+    /// every other row on the same scale as one without.
+    #[test]
+    fn new_families_do_not_move_the_scale_of_other_rows() {
+        let wait = |ms| s(&[(Metric::RcuWaitMs, ms)]);
+        let e = metric_effects(&[wait(8.0), wait(8.1), wait(7.9)], &[wait(0.02), wait(0.03)])[&Metric::RcuWaitMs];
+        assert!((0.06..0.09).contains(&e), "{e}");
+        let load = |ns| s(&[(Metric::CollapseNs, ns)]);
+        let e = metric_effects(&[load(10.0), load(10.1), load(9.9)], &[load(6.4), load(6.5)])[&Metric::CollapseNs];
+        assert!((0.02..0.05).contains(&e), "a shorter page walk is a few percent of a load from memory: {e}");
+        let mut fx: BTreeMap<Metric, f64> = [(Metric::WakeP99Us, 0.1), (Metric::GameTailMs, 0.0), (Metric::ReadMbs, 0.1), (Metric::WriteMbs, 0.0)].into();
+        let before = fold(&fx);
+        fx.extend([(Metric::RcuWaitMs, 0.0), (Metric::FileScanMs, 0.0), (Metric::SmallFilesMs, 0.0), (Metric::CollapseNs, 0.0)]);
+        let after = fold(&fx);
+        for (a, b) in [(before.lat, after.lat), (before.thr, after.thr)] { assert!((a.unwrap() - b.unwrap()).abs() < 1e-12, "{a:?} {b:?}"); }
+    }
+
+    /// Under load the ballast's spinners take the preferred die, so the probes would measure the other one.
+    #[test]
+    fn the_v_cache_preference_is_measured_on_a_quiet_machine_only() {
+        assert_eq!(why_excluded("cpu.x3d_mode"), None);
+        let ph = phases_for("cpu.x3d_mode", "CPU");
+        assert_eq!(ph.len(), 1);
+        assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "power, game loop and cache loop");
+        assert!(why_excluded("sched.itmt").is_some());
+        for k in ["cpu.boost_ccd0", "cpu.boost_ccd1"] {
+            assert_eq!(why_excluded(k), None);
+            assert_eq!(phases_for(k, "CPU"), ph, "one die's boost: the spinners would fill both dies");
+        }
     }
 
     /// Device rows with a power and a drive wake-up effect per value of the NVMe sleep limit.
@@ -3821,6 +4067,8 @@ mod tests {
         assert!(c.wifi.is_none() && c.coupling.is_some());
         let mut c = c;
         c.wifi = Some(json!({"adapter": "mt7925e", "lat": 0.4}));
+        c.wifi_rows.insert("net.iwlwifi_uapsd".into(), json!({"adapter": "iwlwifi", "lat": 0.1}));
+        assert_eq!(Calibration::from_json(&c.to_json()).wifi_rows, c.wifi_rows);
         assert_eq!(Calibration::from_json(&c.to_json()).wifi, c.wifi);
         assert_eq!(serde_json::from_slice::<Value>(&c.file_body().unwrap()).unwrap()["wifi"]["lat"], json!(0.4), "the file too");
     }

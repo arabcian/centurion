@@ -74,6 +74,10 @@ pub struct Card {
     pub unknown_records: std::collections::BTreeSet<String>,
     /// The managed trial's journal (trial.rs).
     pub trial: Option<serde_json::Value>,
+    /// Time the machine has slept since it booted.
+    pub slept_ms: i64,
+    /// So many more reads of the clock table show stock offsets, as if the driver were still waking up.
+    pub waking: usize,
     /// Calls so far; `fault` hits call number .0, or every call from it on when .2 is set.
     pub calls: usize,
     pub fault: Option<(usize, Fault, bool)>,
@@ -90,7 +94,7 @@ thread_local! { static CARD: RefCell<Option<Card>> = const { RefCell::new(None) 
 
 impl Card {
     pub fn new(quirks: Quirks) -> Card {
-        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, nvml_gpus: 1, records: Default::default(), unknown_records: Default::default(), trial: None, calls: 0,
+        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, nvml_gpus: 1, records: Default::default(), unknown_records: Default::default(), trial: None, slept_ms: 0, waking: 0, calls: 0,
             fault: None, hit: None, writes: Vec::new(), rules: Vec::new(), mem_ceiling: MAX_MEM_RAW, violations: Vec::new() }
     }
     pub fn core(&self) -> &[i32] { &self.ct[..CORE_POINTS] }
@@ -206,7 +210,9 @@ unsafe extern "C" fn vfp(_: *mut c_void, b: *mut c_void) -> i32 {
 }
 unsafe extern "C" fn table(_: *mut c_void, b: *mut c_void) -> i32 {
     call("GetClockBoostTable", false, -1, |c| {
-        for (p, &khz) in c.ct.iter().enumerate() { put(b, CT_BASE + p * CT_STRIDE + CT_DELTA_OFF, khz as u32); }
+        let awake = c.waking == 0;
+        c.waking = c.waking.saturating_sub(1);
+        for (p, &khz) in c.ct.iter().enumerate() { let khz = if awake { khz } else { 0 }; put(b, CT_BASE + p * CT_STRIDE + CT_DELTA_OFF, khz as u32); }
         0
     })
 }
@@ -262,7 +268,7 @@ unsafe extern "C" fn get_offsets(_: usize, b: *mut c_void) -> i32 {
     let (kind, state) = (get(b, 4), get(b, 8) as usize);
     call("GetClockOffsets", false, UNKNOWN, |c| {
         if !STATES.contains(&state) { return UNSUPPORTED; }
-        put(b, 12, if kind == CLOCK_MEM { c.mem[state] as u32 } else { 0 });
+        put(b, 12, if kind == CLOCK_MEM && c.waking == 0 { c.mem[state] as u32 } else { 0 });
         put(b, 16, -2000i32 as u32); put(b, 20, MAX_MEM_RAW as u32);
         0
     })

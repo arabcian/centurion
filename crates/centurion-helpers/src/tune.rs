@@ -339,6 +339,9 @@ pub fn narrower(key: &str) -> impl Iterator<Item = &'static str> + '_ {
     REFINES.iter().filter(move |(g, _)| *g == key).flat_map(|(_, k)| k.iter().copied()).chain(shadows)
 }
 
+/// Whether `a` sets a part of what `b` sets, or the other way round.
+pub fn nested(a: &str, b: &str) -> bool { narrower(a).any(|k| k == b) || narrower(b).any(|k| k == a) }
+
 /// What `current` says about a row whose files disagree or hold no value the row offers. It describes the machine and
 /// cannot be written: in a preset it means "this row is left to the narrower ones". Presets saved from the live
 /// readback of an earlier version hold such words.
@@ -955,7 +958,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Upper bound (ns) of the time-slice extension a user thread may request through rseq: a thread inside a short critical section can ask to finish it before being preempted. Stock 5000. 0 effectively refuses the request. Only matters for programs that use the extension; the kernel clamps what it accepts, so a rejected value is reported by the write.",
       int(0, 100_000), NO, Target::File("/sys/kernel/debug/rseq/slice_ext_nsec"))),
     warn(t("kernel.sched_rt_runtime_us", "Scheduler", "sched_rt_runtime_us",
-      "How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. Never part of a calibration: a halved value would throttle them.",
+      "How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.",
       int(-1, 1_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_runtime_us"))),
     t("kernel.sched_rr_timeslice_ms", "Scheduler", "sched_rr_timeslice_ms",
       "Time slice (ms) of SCHED_RR real-time tasks of equal priority before the next one runs. Stock 100. Only affects programs that run threads in SCHED_RR; ordinary and SCHED_FIFO tasks ignore it.",
@@ -1911,7 +1914,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
       Kind::Bool, NO, Target::File("/sys/module/rtw88_core/parameters/disable_lps_deep")),
     t("net.rtw89_no_sleep", "Network", "Realtek: no low power (rtw89)",
-      "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
+      "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it takes over the card, so it counts from the next start of the driver.",
       Kind::Bool, NO, Target::File("/sys/module/rtw89_core/parameters/disable_ps_mode")),
     t("net.iwlwifi_uapsd", "Network", "Intel: U-APSD power saving off",
       "Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.",
@@ -2760,11 +2763,15 @@ pub fn set_thread_slice_us(us: u64) -> std::io::Result<()> {
 
 /// The slice request means something: EEVDF (6.12+) is the scheduler, not sched_ext or Project C.
 pub fn slice_supported() -> bool {
+    kernel_version() >= (6, 12) && !Path::new("/proc/sys/kernel/yield_type").exists()
+        && !crate::scx::active()
+}
+
+/// (major, minor) of the running kernel.
+pub fn kernel_version() -> (u32, u32) {
     let rel = read(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default();
     let mut it = rel.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());
-    let ver = (it.next().unwrap_or(0), it.next().unwrap_or(0));
-    ver >= (6, 12) && !Path::new("/proc/sys/kernel/yield_type").exists()
-        && !crate::scx::active()
+    (it.next().unwrap_or(0), it.next().unwrap_or(0))
 }
 
 // ── zram recompression ──────────────────────────────────────────────────
@@ -3242,13 +3249,12 @@ pub const HOME_KERNEL: &[&str] = &[
     "vm.min_unmapped_ratio",
     "fs.inotify.max_queued_events",
     "fs.aio_max_nr",
-    "thp.khp_alloc_sleep_ms", "thp.khp_max_ptes_shared", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
+    "thp.khp_alloc_sleep_ms", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
     "mm.ksm_pages_to_scan", "mm.ksm_sleep_ms", "mm.damon_reclaim",
     "vm.dirtytime_expire_seconds", "vm.oom_kill_allocating_task", "kernel.numa_promote_rate_limit",
     "fs.inotify.max_user_instances", "fs.inotify.max_user_watches",
-    "kernel.yield_type", "kernel.sched_rt_runtime_us",
-    "sched.feat_attach_age_load", "sched.feat_nontask_capacity", "sched.feat_lb_min", "sched.feat_ni_rate",
-    "sched.feat_hrtick_dl", "sched.feat_paranoid_avg",
+    "kernel.sched_rt_runtime_us",
+    "sched.feat_hrtick_dl",
     "sched.numa_scan_size_mb", "sched.numa_scan_period_min_ms", "sched.numa_scan_period_max_ms",
     "sched.numa_scan_delay_ms", "sched.numa_hot_threshold_ms",
     // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
@@ -3853,6 +3859,10 @@ fn nvme_namespaces_at(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 fn nvme_namespaces() -> Vec<(String, PathBuf)> { nvme_namespaces_at(Path::new("/sys/block")) }
+/// The namespaces (nvme0n1) in the order of the numbered rows.
+pub fn nvme_slots() -> Vec<String> {
+    nvme_namespaces().into_iter().filter_map(|(_, d)| Some(d.file_name()?.to_str()?.to_owned())).collect()
+}
 /// The controller (/sys/class/nvme/nvmeN) behind a slot. By serial: with multipath the N of a namespace is that of its
 /// subsystem. None for a second namespace of a drive that already has a slot.
 fn nvme_controller_at(blocks: &Path, class: &Path, slot: usize) -> Option<PathBuf> {
@@ -4287,8 +4297,9 @@ pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), Strin
 
 /// An original that means nothing any more. The async depth is a limit of the disk scheduler: with "none" the
 /// kernel refuses every write to it (EINVAL) and has put its own default back when the scheduler went away.
+/// An interrupt or a mounted file system that went away took its own value with it.
 pub fn restore_moot(t: &Tunable, path: &Path) -> bool {
-    matches!(t.target, Target::PerBlock("async_depth"))
+    (matches!(t.target, Target::Irq) || t.key.starts_with("disk.bdi_")) && !path.exists() || matches!(t.target, Target::PerBlock("async_depth"))
         && read(&path.with_file_name("scheduler")).is_some_and(|s| s.trim() == "none" || s.contains("[none]"))
 }
 
@@ -5120,6 +5131,41 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
         _ => restorable_at(f, &raw),
     })
+}
+
+/// Value to put on record before the first write. cpufreq shows a limit as it is in effect, not as it was asked for:
+/// with boost off the maximum reads as the nominal clock, and a minimum cannot read above the maximum. Written back
+/// later as it reads, it would stay a cap that nobody set. `baseline_value` stays what the file holds now.
+pub fn original_value(t: &Tunable, f: &Path) -> Option<String> {
+    let live = baseline_value(t, f)?;
+    Some(uncapped_request(f, &live).unwrap_or(live))
+}
+
+/// The limit behind a cpufreq limit that something else holds down; None where it reads as it was set.
+fn uncapped_request(f: &Path, live: &str) -> Option<String> {
+    match f.file_name()?.to_str()? {
+        "scaling_max_freq" => {
+            if read(&f.with_file_name("cpuinfo_max_freq")).as_deref() != Some(live) { return None; }
+            let top = read(&f.with_file_name("amd_pstate_max_freq"))?;
+            (top.parse::<u64>().ok()? > live.parse::<u64>().ok()?).then_some(top)
+        }
+        "scaling_min_freq" => read(&f.with_file_name("amd_pstate_lowest_nonlinear_freq")).filter(|want| nonlinear_capped(f, want, live)),
+        _ => None,
+    }
+}
+
+/// A maximum clock that was accepted and reads lower only because boost is off.
+pub fn boost_capped(f: &Path, requested: &str, live: &str) -> bool {
+    uncapped_request(f, live).is_some_and(|top| f.ends_with("scaling_max_freq")
+        && matches!((requested.parse::<u64>(), live.parse::<u64>(), top.parse::<u64>()), (Ok(want), Ok(got), Ok(top)) if got < want && want <= top))
+}
+
+/// `current` for the boot record: a maximum clock as it was asked for, also when the computer starts with boost off.
+pub fn boot_value(t: &Tunable) -> Option<String> {
+    if !matches!(t.target, Target::PerCcdPolicy("scaling_max_freq", _)) { return current(t); }
+    let mut vals = files(t).into_iter().map(|f| original_value(t, &f));
+    let first = vals.next()??;
+    Some(if vals.all(|v| v.as_ref() == Some(&first)) { first } else { "mixed".into() })
 }
 
 /// cpufreq keeps the requested minimum in QoS, but exports the effective
@@ -6463,6 +6509,37 @@ mod tests {
         assert!(!nonlinear_capped(&files[1], "1506850", "1232877"));
         std::fs::write(files[1].with_file_name("scaling_max_freq"), "4000000").unwrap();
         assert_eq!(min_policy_state(&files).unwrap().0, "mixed");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_clock_limit_goes_on_record_as_it_was_asked_for() {
+        let root = std::env::temp_dir().join(format!("centurion-max-test-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let set = |name: &str, v: &str| std::fs::write(root.join(name), v).unwrap();
+        let (max, min) = (root.join("scaling_max_freq"), root.join("scaling_min_freq"));
+        let (tmax, tmin) = (find("cpu.max_freq_ccd1").unwrap(), find("cpu.min_freq").unwrap());
+        for (name, v) in [("amd_pstate_max_freq", "5684932"), ("cpuinfo_max_freq", "2500000"), ("scaling_max_freq", "2500000"),
+                          ("cpuinfo_min_freq", "1232877"), ("amd_pstate_lowest_nonlinear_freq", "1506850"), ("scaling_min_freq", "1506850")] { set(name, v); }
+        // Boost off: the nominal clock is nobody's limit.
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("5684932"));
+        assert_eq!(baseline_value(tmax, &max).as_deref(), Some("2500000"));
+        assert!(boost_capped(&max, "5684932", "2500000"));
+        assert!(!boost_capped(&max, "2000000", "2500000"));
+        // A limit below it was set by somebody.
+        set("scaling_max_freq", "1250000");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("1250000"));
+        assert!(!boost_capped(&max, "5684932", "1250000"));
+        // ... and holds the minimum down.
+        set("scaling_min_freq", "1250000");
+        assert_eq!(original_value(tmin, &min).as_deref(), Some("1506850"));
+        // Boost on: 2.5 GHz is a real limit, the top clock is the top clock.
+        set("cpuinfo_max_freq", "5684932");
+        set("scaling_max_freq", "2500000");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("2500000"));
+        assert!(!boost_capped(&max, "5684932", "2500000"));
+        set("scaling_max_freq", "5684932");
+        assert_eq!(original_value(tmax, &max).as_deref(), Some("5684932"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
