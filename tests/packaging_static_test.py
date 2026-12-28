@@ -62,6 +62,15 @@ for recipe in (LAYOUT, SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', '
     for unit in sorted(units):
         check(names(text, unit), f'{recipe} does not know the service {unit}')
 
+# The boot guard writes /run/centurion/debugfs.json, and stopping it must not take the state of the other services along.
+guard = read('packaging/systemd/centurion-boot-guard.service').splitlines()
+check({'RuntimeDirectory=centurion', 'RuntimeDirectoryPreserve=yes'} <= set(guard), 'centurion-boot-guard.service cannot write /run/centurion, or empties it')
+
+# A pull request that changes a source file which GUI tests read has to build the GUI.
+gui_paths = re.search(r"grep -qE '(.+?)' <<<\"\$files\"", read('.github/workflows/ci.yml'))[1]
+for source in re.findall(r'/\.\./(crates/\S+?\.rs)', read('gui/CMakeLists.txt')):
+    check(re.search(gui_paths, source), f'CI skips the GUI tests that read {source} when only that file changes')
+
 # What the README and the user documents link to, in every package.
 wanted = expand(read(DEB))
 linked = set(re.findall(r'\]\(docs/([A-Z_]+)\.md', read('README.md')))
