@@ -312,7 +312,10 @@ beginning with a reference run; the model gives every segment an offset of its o
 of sessions (leave-one-session-out, parking) still sees one session. `row_seg` in the signature holds the
 segments after the first. On battery the whole machine is read: a run under another brightness than its
 segment's first run counts 20 % there, until the size of that effect has been measured. Rows weakened by the
-earlier rule (any change, 20 %, also on AC) stay as they are.
+earlier rule (any change, 20 %, also on AC) count in full again when they are read, in a segment of their
+own, because they do not say whether the brightness changed or the panel went off. Rows from before the
+causes were kept are known by a weight of exactly 0.2, which no other rule gave. The file keeps the stored
+weight; rows measured on battery stay weakened.
 
 **Power source interruptions.** A session watches its power source before and after every run. A
 charger pulled during an AC session (or plugged in during a battery session) moves the firmware
@@ -331,8 +334,11 @@ whose files were all skipped measured the reference under the candidate's label 
 reference runs, the reference runs' scatter per objective, runs that counted less (busy machine,
 forced idle, display or drive state), refused values, runs thrown away, power-source waits.
 Why a run counts less is kept beside its row (`row_why`: busy CPU, IRQ/disk/network/GPU traffic, power
-or thermal limit, power budget, SLC cache, display) and shown per phase; rows from before this was
-recorded say "unknown cause".
+or thermal limit, SLC cache, display on battery) and shown per phase; rows from before this was
+recorded say "unknown cause". A run that started with a full power budget counts in full: the model has a
+term for the budget kept with the row. It used to count half as well; such rows are read without that
+factor (`recovered` in the report counts the rows that got weight back). A run is thrown away for forced
+idle or for more than about 3 CPUs of other programs, never because small causes came together.
 Eight runs thrown away in a row (a machine that stays busy, a drive that stays at its warning
 temperature, firmware power capping) end the phase with what it measured. The storage phase is not
 planned at all on a drive whose temperature cannot be read (NVMe hwmon, or the `drivetemp` module
