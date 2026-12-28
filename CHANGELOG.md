@@ -17,6 +17,66 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Optimize: the running value has its own column again
 - Each row shows the value in use under **Now**; before, it only stood in the editor.
 
+### Screen effects
+- **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
+  mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
+  one in a wild game.
+- **No two are alike.** Heat camera no longer looks like Shadow theatre, nor Rain glass like Screen color sync: Heat camera tells warm colours from
+  cold ones and leaves warm trails, the lantern of Shadow theatre swings, and the fog of Rain glass is dim. **Panoramic compass** finds pans in real
+  pictures, where it stood still before. Stained glass, Color river, Paint splash, Flip mosaic, Prism, Screen shockwave, Rising bubbles, Color vortex
+  and Falling blocks now answer to what happens on the screen and where. Names and saved choices stay as they are.
+- **Less work:** the effects take about 40 % of the processor time they took (0.17 instead of 0.43 ms a frame on average, Motion comet 0.14 instead
+  of 3.8 ms) and next to no memory traffic. Screen color sync draws nothing while the screen stands still. On Wayland the desktop is asked for at
+  most 40 pictures a second instead of one for every frame of a 240 Hz screen, and the last picture of a change can no longer be missed. On X11
+  shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
+
+### Optimize and Autotune
+- **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
+  `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
+  memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
+  stop at what the device takes.
+- **Rounding by the kernel is no failure any more.** A largest pipe of 100000 becomes 131072 and counts as applied; before, a preset could go back
+  over it. The same holds for disk timeouts, deadlines, fault-around, RCU checks, the Intel uncore clock and three limits held by another setting.
+- **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
+- Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
+  SATA link power also offers `min_power_with_partial`.
+- **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
+  computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
+  every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
+  those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
+  A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
+- **Every setting of the Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
+  kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
+  keep the label that names their device.
+- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
+  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
+  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
+- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
+  "Estimates weighed and left out" says for each setting why it is not in.
+- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
+- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
+- **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
+  change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
+  about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.
+- **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
+  refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
+- **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD
+  they do not hold back themselves. Gaming on an X3D laptop still caps the frequency CCD at 70 %.
+- **A clock cap above what the CPU can do becomes its highest clock**, in the field and in a preset, instead of being refused or reported as not in effect.
+- **The allowed range names its unit** ("1 ms – 10 s" instead of "1000 – 10000000"), and the panel says what a number without a unit counts as.
+- **The panel beside the settings no longer flickers or jumps when a value changes.** It is filled in one step and stays where it was scrolled to.
+- **The lists stay where they are.** Going back to stock, "Show all", taking a proposed change out or folding a part of the proposal open no longer
+  scrolls the list elsewhere or selects another setting.
+- **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
+  read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+
+### Packages
+- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
+- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
+- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
+- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
+
 ### Start, exit and hardware report
 - **A laptop that is not in the model list gets its tray icon at once.** The question whether to report the model held up the start: until it was
   answered there was no tray icon, and a logout or `kill` in that time was lost, so Centurion had to be killed. It no longer waits for the answer.

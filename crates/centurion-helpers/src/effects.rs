@@ -1,7 +1,7 @@
-//! What the hand-set rows are expected to do to the autotune weights. These are estimates read from the kernel's source
-//! and documentation, not measurements: the calibration never tests such a row and autotune never sets it, except for
-//! the rows in `MEASURED`. They are shown next to the setting, and autotune lists the hand-set ones that fit its
-//! weights as something to try by hand.
+//! What the hand-set rows are expected to do to the autotune weights. These are estimates from documentation, source code
+//! and published tests, not measurements: the calibration tests only the rows in `MEASURED`. For the others on the
+//! Optimize page autotune weighs the estimate itself, with its source and reach from effects_research.rs. The rest is
+//! shown next to the setting and proposed as something to try by hand.
 
 use serde_json::{json, Map, Value};
 
@@ -27,7 +27,8 @@ pub struct Move { pub dir: Dir, pub to: &'static str, pub fx: [i8; 6] }
 pub struct Effect {
     pub key: &'static str, pub stock: Option<&'static str>, pub moves: &'static [Move],
     pub off: Option<(&'static str, &'static str)>, pub advise: bool,
-    /// Where a tuned row's estimate comes from: the kind of source and its address. None for the hand-set rows.
+    /// Where a tuned row's estimate comes from: the kind of source and its address. The hand-set rows have theirs in
+    /// effects_research.rs.
     pub evidence: Option<(Basis, &'static str)>,
 }
 
@@ -57,9 +58,16 @@ impl Effect {
             "moves": self.moves.iter().map(|m| json!({"dir": m.dir.key(), "to": m.to, "effects": m.effects_json()})).collect::<Vec<_>>(),
             "off": self.off.map(|(value, text)| json!({"value": value, "text": text})),
         });
-        if let Some((basis, source)) = self.evidence {
+        let research = crate::effects_research::of(self.key);
+        if let Some((basis, source)) = self.evidence.or_else(|| research.map(|r| (r.basis, r.source))) {
             v["basis"] = json!(basis.key());
             v["source"] = json!(source);
+        }
+        // What the calibration decides is not weighed as an estimate.
+        if let Some(r) = research.filter(|_| !MEASURED.contains(&self.key)) {
+            v["reach"] = json!(r.reach.key());
+            v["counts"] = json!(r.weight());
+            v["by_hand"] = json!(r.by_hand);
         }
         v
     }
@@ -83,7 +91,7 @@ pub const MEASURED: &[&str] = &[
     "fs.ext4_inode_readahead", "fs.ext4_stream_req", "fs.ext4_group_prealloc", "fs.f2fs_ram_thresh",
 ];
 
-/// Rows that are set by hand only: neither the calibration nor autotune touches them.
+/// Rows the calibration never tests: autotune has only the estimate for them.
 pub fn hand_only(key: &str) -> bool { !MEASURED.contains(&key) && EFFECTS.iter().any(|e| e.key == key) }
 
 pub(crate) const fn mv(dir: Dir, to: &'static str, fx: [i8; 6]) -> Move { Move { dir, to, fx } }
@@ -103,7 +111,7 @@ pub const EFFECTS: &[Effect] = &[
       None, false),
     e("net.high_order_alloc_disable", Some("0"), &[mv(On, "1", [0, -1, 0, 1, 0, 0])],
       Some(("0", "Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.")), true),
-    e("net.mem_pcpu_rsv", Some("256"), &[mv(Up, "1024", [0, 1, 0, -1, 0, 0]), mv(Down, "64", [0, -1, 0, 1, 0, 0])],
+    e("net.mem_pcpu_rsv", Some("256"), &[mv(Up, "1024", [0, 1, 0, -1, 0, 0])],
       None, true),
     e("net.netdev_tstamp_prequeue", Some("1"), &[mv(Off, "0", [-1, 1, 0, 0, 0, 0])],
       Some(("0", "Time is taken after spreading: a busy receiving CPU gets relief, time stamps get later.")), false),
@@ -147,7 +155,7 @@ pub const EFFECTS: &[Effect] = &[
       None, true),
     e("net.tcp_retries2", Some("15"), &[mv(Down, "8", [1, 0, 0, 0, -1, 0]), mv(Up, "20", [-1, 0, 0, 0, 1, 0])],
       None, true),
-    e("net.tcp_rto_max_ms", Some("120000"), &[mv(Down, "10000", [2, 0, -1, 0, 0, 0])],
+    e("net.tcp_rto_max_ms", Some("120000"), &[mv(Down, "10000", [1, 0, -1, 0, 0, 0])],
       None, true),
     e("net.tcp_reordering", Some("3"), &[mv(Up, "10", [-1, 1, 0, 0, 0, 0])],
       None, false),
@@ -179,8 +187,8 @@ pub const EFFECTS: &[Effect] = &[
       Some(("0", "TCP packets need a route lookup each.")), false),
     e("net.udp_early_demux", Some("1"), &[mv(Off, "0", [-1, 0, -1, 0, 0, 0])],
       Some(("0", "UDP packets of connected sockets, such as games and QUIC, need a route lookup each.")), false),
-    e("net.cubic_hystart", Some("1"), &[mv(Off, "0", [-2, 1, 0, 0, 0, 0])],
-      Some(("0", "The start runs until packets are lost: quicker on long clean lines, more queueing for everyone else.")), true),
+    e("net.cubic_hystart", Some("1"), &[mv(Off, "0", [-2, 0, 0, 0, 0, 0])],
+      Some(("0", "The start runs until packets are lost: more queueing for everyone, hardly more speed.")), true),
     e("net.cubic_fast_convergence", Some("1"), &[mv(Off, "0", [-1, 1, 0, 0, 0, 0])],
       Some(("0", "One long download holds its share longer, others wait.")), true),
     e("net.cubic_tcp_friendliness", Some("1"), &[mv(Off, "0", [0, -1, 0, 0, 0, 0])],
@@ -381,13 +389,13 @@ pub const EFFECTS: &[Effect] = &[
       None, false),
     e("nvme.apst_primary_ms", Some("100"), &[mv(Down, "50", [-1, 0, 1, 0, 0, 0]), mv(Up, "500", [1, 0, -1, 0, 0, 0])],
       None, true),
-    e("nvme.apst_primary_tol_us", Some("15000"), &[mv(Down, "5000", [1, 0, -1, 0, 0, 0]), mv(Up, "30000", [-1, 0, 1, 0, 0, 0]), mv(Off, "0", [1, 0, -2, 0, 0, 0])],
-      Some(("0", "The first sleep state is not used.")), true),
+    e("nvme.apst_primary_tol_us", Some("15000"), &[mv(Down, "5000", [1, 0, -1, 0, 0, 0]), mv(Up, "30000", [-1, 0, 1, 0, 0, 0]), mv(Off, "0", [1, 0, -1, 0, 0, 0])],
+      Some(("0", "The older sleep table is used: the drive waits 50 times the wake-up time of a state before it enters it.")), true),
     e("nvme.apst_secondary_ms", Some("2000"), &[mv(Down, "500", [-1, 0, 1, 0, 0, 0]), mv(Up, "10000", [1, 0, -1, 0, 0, 0])],
       None, true),
-    e("nvme.apst_secondary_tol_us", Some("100000"), &[mv(Down, "25000", [1, 0, -1, 0, 0, 0]), mv(Off, "0", [1, 0, -2, 0, 1, 0])],
+    e("nvme.apst_secondary_tol_us", Some("100000"), &[mv(Down, "25000", [1, 0, -1, 0, 0, 0]), mv(Off, "0", [1, 0, -2, 0, 0, 0])],
       Some(("0", "The deepest sleep state is not used. It works around drives that vanish after idling.")), true),
-    e("nvme.poll_queues", Some("0"), &[mv(Up, "2", [2, 0, -1, 0, 0, 0])],
+    e("nvme.poll_queues", Some("0"), &[mv(Up, "2", [1, 0, -2, 0, 0, 0])],
       Some(("0", "All queues use interrupts; polled requests are handled like normal ones.")), false),
     e("nvme.write_queues", Some("0"), &[mv(Up, "4", [1, -1, 0, 0, 0, 0])],
       Some(("0", "Reads and writes share the queues.")), false),
@@ -395,7 +403,7 @@ pub const EFFECTS: &[Effect] = &[
       Some(("0", "Requests are always described page by page, which every drive supports.")), false),
     e("nvme.iopolicy", Some("numa"), &[mv(To, "round-robin", [-1, 1, 0, 0, 0, 0]), mv(To, "queue-depth", [1, 1, 0, 0, 0, 0])],
       None, false),
-    e("raid.stripe_cache", Some("256"), &[mv(Up, "4096", [0, 2, 0, -1, 0, 0]), mv(Down, "128", [0, -1, 0, 1, 0, 0])],
+    e("raid.stripe_cache", Some("256"), &[mv(Up, "4096", [0, 1, 0, -1, 0, 0]), mv(Down, "128", [0, -1, 0, 1, 0, 0])],
       None, false),
     e("raid.group_threads", Some("0"), &[mv(Up, "4", [0, 2, -1, 0, 0, 0])],
       Some(("0", "One thread does all the work, which limits fast SSD arrays.")), false),
@@ -407,9 +415,9 @@ pub const EFFECTS: &[Effect] = &[
       None, false),
     e("raid.sync_max_kbps", Some("200000"), &[mv(Up, "1000000", [-1, 0, 0, 0, 1, 0]), mv(Down, "50000", [1, 0, 0, 0, -1, 0])],
       None, false),
-    e("crypt.max_read", Some("0"), &[mv(Up, "1048576", [-1, 1, 0, 0, 0, 0]), mv(To, "65536", [1, -1, 0, 0, 0, 0])],
+    e("crypt.max_read", Some("0"), &[mv(Up, "1048576", [-1, -2, 0, 0, 0, 0]), mv(To, "65536", [1, -1, 0, 0, 0, 0])],
       Some(("0", "The built-in limit of 128 KB is used.")), false),
-    e("crypt.max_write", Some("0"), &[mv(Up, "1048576", [-1, 1, 0, 0, 0, 0]), mv(To, "65536", [1, -1, 0, 0, 0, 0])],
+    e("crypt.max_write", Some("0"), &[mv(Up, "1048576", [-1, -2, 0, 0, 0, 0]), mv(To, "65536", [1, -1, 0, 0, 0, 0])],
       Some(("0", "The built-in limit of 128 KB is used.")), false),
     e("fs.ext4_inode_readahead", Some("32"), &[mv(Up, "128", [0, 1, 0, -1, 0, 0]), mv(Down, "8", [0, -1, 0, 1, 0, 0]), mv(Off, "0", [0, -2, 0, 1, 0, 0])],
       Some(("0", "Only the block asked for is read; listing big folders gets slow, most of all on a hard disk.")), true),

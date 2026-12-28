@@ -100,7 +100,8 @@ bool Int64SpinBox::parseEditor(const QString &text, qint64 *out) const {
 
 bool Int64SpinBox::parseInRange(const QString &text, qint64 *out) const {
     qint64 n = 0;
-    if (!parseEditor(text, &n) || n < min_ || n > max_) return false;
+    if (!parseEditor(text, &n) || n < min_) return false;
+    if (n > max_) { if (!clampAbove_) return false; n = max_; }
     if (out) *out = n;
     return true;
 }
@@ -146,6 +147,7 @@ QValidator::State Int64SpinBox::validate(QString &input, int &) const {
         qint64 n = 0;
         if (!parseEditor(t, &n)) return QValidator::Invalid;
         if (n >= min_ && n <= max_) return QValidator::Acceptable;
+        if (clampAbove_ && n > max_) return QValidator::Intermediate;  // becomes the maximum on Enter or focus-out
         return integerPrefixCanReach(n, negative, min_, max_) ? QValidator::Intermediate : QValidator::Invalid;
     }
 

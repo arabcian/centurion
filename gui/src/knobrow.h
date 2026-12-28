@@ -30,13 +30,15 @@ void steadyBar(QScrollArea *area);
 
 /// What the calibration knows about a value: nothing at all, only together with other settings, or its effects.
 struct Known {
-    enum Kind { NoCalibration, NotMeasured, Grouped, Measured } kind = NoCalibration;
+    enum Kind { NoCalibration, NotMeasured, Grouped, Measured, Estimated } kind = NoCalibration;
     effectwords::Effects effects;
+    std::array<std::optional<effectwords::Verdict>, 4> guess{};  ///< of an estimate: nobody measured these
     bool operator==(const Known &o) const;
 };
 
 /// Up to three arrows on a chip: green up is better, amber down is worse, a dot is no difference, "?" is unclear.
-void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<effectwords::Verdict> &v, bool chip = true);
+/// `guess`: an estimate, on a chip without a ground and with a broken edge.
+void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<effectwords::Verdict> &v, bool chip = true, bool guess = false);
 /// Four cells side by side, or one word where nothing was measured.
 void paintKnown(QPainter &p, const QRectF &area, const Known &known, bool chip = true);
 /// "latency very good, power slightly bad": the same for a screen reader and a tooltip.
@@ -94,8 +96,9 @@ private:
 /// One difference between now and a plan. `take`: with a switch in front of it.
 struct ChangeFace {
     QString key, title, from, to, why, tag;
-    bool measured = false, caution = false, chosen = false;
+    bool measured = false, estimated = false, caution = false, chosen = false;  ///< what the change rests on; neither: a rule
     std::optional<bool> take;
+    bool aside = false;  ///< no part of the plan: without a switch, but in line with the rows that have one
     Known known;
 };
 class ChangeRow final : public QAbstractButton {
@@ -176,7 +179,11 @@ public:
     explicit List(QWidget *parent = nullptr);
     QWidget *host() const { return host_; }
     void setHeads(Heads *heads) { heads_ = heads; }  ///< keeps their columns over the columns of the rows
+    /// The new order comes as one picture. The topmost row that stays keeps its place on the screen, so nothing moves
+    /// under the eye; a list that was cleared and filled again stays where it was scrolled to.
     void arrange(const QList<QWidget *> &order);
+    /// What the list is about (a group, a goal, a preset). Another subject starts at the top.
+    void setSubject(const QString &subject) { if (subject != subject_) { subject_ = subject; toTop_ = true; } }
     void forget(QWidget *w);
     void clear();  ///< deletes every widget
     /// A caption, a remark or a remark with a link, kept by id so that it is not made again for every arrangement.
@@ -192,6 +199,13 @@ private:
     QPointer<Heads> heads_;
     QList<QWidget *> shown_;
     QHash<QString, QWidget *> texts_;
+    QString subject_;
+    bool toTop_ = false;
 };
+/// Hiding or deleting the widget with the keyboard focus hands the focus to the next one, and a list scrolls to it.
+/// Before widgets of `area` go, the focus therefore moves to the area itself.
+void holdFocus(QScrollArea *area);
+/// Places what was just put into `area` now instead of one event later, and scrolls to `at`.
+void placeNow(QScrollArea *area, const std::function<int()> &at);
 
 }  // namespace knobs

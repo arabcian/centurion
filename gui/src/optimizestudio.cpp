@@ -658,8 +658,10 @@ Plan Page::viewPlan() const {
 Page::Shown Page::resolve(const Plan &plan) const { return resolve(plan, plan); }
 Page::Shown Page::resolve(const Plan &plan, const Plan &deciding) const {
     Shown s{plan, {}, system(plan.kind == Plan::Replace), {}};
+    for (auto &t : s.plan.targets)
+        if (const Row *r = tab_->row(t.key); r && r->max > 0 && OptimizeTab::clampsAbove(*r) && text(t.value).toLongLong() > r->max) t.value = typed(*r, QString::number(r->max));
     tuneplan::cover(deciding, s.system, tuneplan::shadows(tab_->shadows_));
-    s.changes = tuneplan::changes(plan, s.system, &s.missing);
+    s.changes = tuneplan::changes(s.plan, s.system, &s.missing);
     return s;
 }
 Plan Page::planBefore(int index) const {

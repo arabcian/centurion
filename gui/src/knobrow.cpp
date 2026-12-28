@@ -29,13 +29,17 @@ static bool sameEffects(const effectwords::Effects &a, const effectwords::Effect
         if (a[i].has_value() != b[i].has_value() || (a[i] && (a[i]->mean != b[i]->mean || a[i]->sd != b[i]->sd))) return false;
     return true;
 }
-bool Known::operator==(const Known &o) const { return kind == o.kind && sameEffects(effects, o.effects); }
+bool Known::operator==(const Known &o) const {
+    for (std::size_t i = 0; i < guess.size(); ++i)
+        if (guess[i].has_value() != o.guess[i].has_value() || (guess[i] && guess[i]->arrows != o.guess[i]->arrows)) return false;
+    return kind == o.kind && sameEffects(effects, o.effects);
+}
 bool Face::operator==(const Face &o) const {
     return title == o.title && brief == o.brief && advice == o.advice && stock == o.stock && stockInk == o.stockInk && live == o.live && caution == o.caution && staged == o.staged
         && chosen == o.chosen && undo == o.undo && dim == o.dim && known == o.known;
 }
 
-void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> &v, bool chip) {
+void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> &v, bool chip, bool guess) {
     const QPointF c = cell.center();
     if (!v || v->unclear) {
         p.setPen(dials::alpha(dials::token(theme::MUTED), v ? 0.9 : 0.5));
@@ -53,8 +57,8 @@ void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> 
     if (chip) {
         const double w = std::min(44.0, cell.width() - 6);  // neighbours keep a gap
         const QRectF pill(c.x() - w / 2, c.y() - 10, w, 20);
-        p.setPen(QPen(dials::alpha(ink, 0.38), 1));
-        p.setBrush(dials::alpha(ink, 0.13));
+        p.setPen(QPen(dials::alpha(ink, guess ? 0.55 : 0.38), 1, guess ? Qt::DashLine : Qt::SolidLine));
+        p.setBrush(guess ? QBrush(Qt::NoBrush) : QBrush(dials::alpha(ink, 0.13)));
         p.drawRoundedRect(pill, 10, 10);
         p.setBrush(Qt::NoBrush);
     }
@@ -69,6 +73,10 @@ void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> 
 
 void paintKnown(QPainter &p, const QRectF &area, const Known &known, bool chip) {
     if (known.kind == Known::NoCalibration) return;
+    if (known.kind == Known::Estimated) {
+        for (int i = 0; i < 4; ++i) paintVerdict(p, QRectF(area.x() + i * area.width() / 4, area.y(), area.width() / 4, area.height()), known.guess[std::size_t(i)], chip, true);
+        return;
+    }
     if (known.kind != Known::Measured) {
         p.setPen(dials::token(theme::MUTED));
         p.drawText(area, Qt::AlignCenter, p.fontMetrics().elidedText(known.kind == Known::Grouped ? tr("Measured as a group") : tr("Not measured"), Qt::ElideRight, int(area.width())));
@@ -86,6 +94,10 @@ QString spoken(const Known &known) {
     if (known.kind == Known::Grouped) return tr("Measured as a group");
     if (known.kind == Known::NotMeasured) return tr("Not measured");
     QStringList parts;
+    if (known.kind == Known::Estimated) {
+        for (int i = 0; i < 4; ++i) if (const auto &v = known.guess[std::size_t(i)]) parts << effectwords::objective(i) + QStringLiteral(": ") + effectwords::word(*v);
+        return tr("Estimate") + QStringLiteral(": ") + parts.join(QStringLiteral(", "));
+    }
     for (int i = 0; i < 4; ++i)
         if (const auto &e = known.effects[std::size_t(i)]) parts << effectwords::objective(i) + QStringLiteral(": ") + effectwords::word(effectwords::judge(*e, effectwords::KNOB));
     return parts.join(QStringLiteral(", "));
@@ -173,6 +185,8 @@ Row::Row(QWidget *editor, QWidget *parent, Columns::Kind kind) : QWidget(parent)
 void Row::setFace(const Face &face) {
     if (face == face_) return;
     face_ = face;
+    // The key goes while it has the focus: the editor beside it takes it, not some other row the list would scroll to.
+    if (!face_.undo && undo_->hasFocus()) editor_->setFocus(Qt::OtherFocusReason);
     undo_->setVisible(face_.undo);
     const QString what = face_.staged ? tr("Take the waiting change back") : tr("Put the stock value in the editor");
     undo_->setToolTip(what);
@@ -312,7 +326,7 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     paintGround(p, rect(), false, underMouse(), face_.chosen, hasFocus() && !face_.chosen);
-    const Columns c = Columns::change_(width(), face_.take.has_value(), tags_);
+    const Columns c = Columns::change_(width(), face_.take.has_value() || face_.aside, tags_);
     double x = PAD;
     if (face_.take) paintSwitch(p, QRectF(x, height() / 2.0 - 8.5, 29, 17), *face_.take);
     x += c.take;
@@ -355,7 +369,7 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     }
     p.setFont(small);
     if (c.tag) {
-        if (!face_.tag.isEmpty()) paintPill(p, QRectF(x, 0, c.tag - 10, height()), face_.tag, dials::token(face_.measured ? theme::OK : theme::INFO), true);
+        if (!face_.tag.isEmpty()) paintPill(p, QRectF(x, 0, c.tag - 10, height()), face_.tag, dials::token(face_.measured ? theme::OK : face_.estimated ? theme::MUTED : theme::INFO), true);
         x += c.tag;
     }
     if (c.cells) paintKnown(p, QRectF(x, 0, c.cells, height()), face_.known);
@@ -535,10 +549,32 @@ void List::resizeEvent(QResizeEvent *e) {
     if (heads_) heads_->setInset(bar);
 }
 
+void holdFocus(QScrollArea *area) {
+    const QWidget *has = area->window()->focusWidget();
+    if (has && area->widget() && area->widget()->isAncestorOf(has)) area->setFocus(Qt::OtherFocusReason);
+}
+void placeNow(QScrollArea *area, const std::function<int()> &at) {
+    QWidget *host = area->widget();
+    // Qt would show new widgets and place them one event later, which is one picture too late.
+    const auto parts = host->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+    for (QWidget *w : parts) if (!w->testAttribute(Qt::WA_WState_ExplicitShowHide)) w->show();
+    host->layout()->activate();
+    QEvent placed(QEvent::LayoutRequest);
+    QCoreApplication::sendEvent(area, &placed);  // the area gives its content the new height
+    area->verticalScrollBar()->setValue(at());
+}
+
 void List::arrange(const QList<QWidget *> &order) {
-    if (order == shown_) return;
-    host_->setUpdatesEnabled(false);
+    const bool top = std::exchange(toTop_, false);
+    if (order == shown_) { if (top) verticalScrollBar()->setValue(0); return; }
+    setUpdatesEnabled(false);
     const QSet<QWidget *> keep(order.begin(), order.end());
+    const int before = verticalScrollBar()->value();
+    QWidget *anchor = nullptr;
+    for (QWidget *w : std::as_const(shown_)) if (!anchor && keep.contains(w) && w->geometry().bottom() >= before) anchor = w;
+    const int offset = anchor ? anchor->y() - before : 0;
+    if (const QWidget *has = window()->focusWidget(); has && host_->isAncestorOf(has)
+        && std::none_of(order.cbegin(), order.cend(), [has](const QWidget *w) { return w == has || w->isAncestorOf(has); })) holdFocus(this);
     for (QWidget *w : std::as_const(shown_)) { column_->removeWidget(w); if (!keep.contains(w)) w->hide(); }
     int at = 0;
     bool alone = false;  // a picture and its sentence take the whole height
@@ -550,10 +586,12 @@ void List::arrange(const QList<QWidget *> &order) {
     }
     column_->setStretch(column_->count() - 1, alone ? 0 : 1);
     shown_ = order;
-    host_->setUpdatesEnabled(true);
+    placeNow(this, [&] { return top ? 0 : anchor && before > 0 ? anchor->y() - offset : before; });
+    setUpdatesEnabled(true);
 }
 void List::forget(QWidget *w) { column_->removeWidget(w); shown_.removeAll(w); }
 void List::clear() {
+    holdFocus(this);
     for (QWidget *w : host_->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) { column_->removeWidget(w); w->hide(); w->deleteLater(); }
     shown_.clear();
     texts_.clear();

@@ -97,6 +97,8 @@ public:
     /// presetapprovals::Actions::approve: unlocks first when needed, then shows every value and approves without applying.
     void approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done);
 
+    static bool inBytes(const QString &key) { return key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes")
+                                                            || key.endsWith(QLatin1String("_mem_limit_bytes")); }
     static bool validPresetName(const QString &n);
     static QString presetsDir();
     static QString configFile();
@@ -171,7 +173,6 @@ private:
     void buildAllRows();
     bool editable(const Row &r) const;
     static bool ccdRole(const QString &key);
-    static bool inBytes(const QString &key) { return key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"); }
     static QString shortLabel(const Row &r);
     static QString rowPart(const QString &group, const QString &home, const QString &key);
     static bool isBuiltin(const QString &name);  // and nobody edited it
@@ -200,6 +201,8 @@ private:
     QString draftFingerprint() const;
 
     static bool validFor(const Row &r, const QString &v);
+    /// A clock cap above what the CPU can do means "no cap": the CPU's highest clock.
+    static bool clampsAbove(const Row &r) { return r.key.startsWith(QLatin1String("cpu.max_freq")); }
     QString editorValue(const Row &r) const;
     QString canonicalCcd(const QString &v) const;
     bool setEditorValue(Row &r, const QString &v);

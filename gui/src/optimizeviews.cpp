@@ -38,6 +38,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -84,6 +85,31 @@ static void empty(QVBoxLayout *column) {
         delete item;
     }
 }
+/// Empties a side panel and lets it be filled again as one picture: nothing is drawn while the old widgets go and the
+/// new ones take their places, and a panel that still tells about the same thing stays where it was scrolled to.
+class Refill final {
+public:
+    Refill(QVBoxLayout *column, const QString &subject) : host_(column->parentWidget()) {
+        for (QWidget *w = host_; w && !area_; w = w->parentWidget()) area_ = qobject_cast<QScrollArea *>(w);
+        if (area_) {
+            area_->setUpdatesEnabled(false);
+            if (area_->property("subject").toString() == subject) at_ = area_->verticalScrollBar()->value();
+            area_->setProperty("subject", subject);
+            knobs::holdFocus(area_);
+        }
+        empty(column);
+    }
+    ~Refill() {
+        if (!area_) return;
+        knobs::placeNow(area_, [this] { return at_; });
+        area_->setUpdatesEnabled(true);
+    }
+    Q_DISABLE_COPY_MOVE(Refill)
+private:
+    QWidget *host_;
+    QScrollArea *area_ = nullptr;
+    int at_ = 0;
+};
 static QLabel *words(QVBoxLayout *column, const QString &text, const char *role = "sensorDetail", Qt::Alignment side = Qt::AlignLeft) {
     auto *l = new QLabel(text);
     l->setProperty("role", role);
@@ -145,6 +171,17 @@ static QString firstSentence(const QString &help) {
     return help.left(end < 0 ? help.size() : end).trimmed();
 }
 
+/// The unit a plain number of this setting has: "µs", "kHz"…; empty for a count or where it is not known.
+static QString unitOf(const auto &r) {
+    if (OptimizeTab::inBytes(r.key)) return QStringLiteral("B");
+    const QByteArray key = r.key.toUtf8();
+    if (const auto unit = integerunits::unitName(integerunits::timeUnitForKey({key.constData(), std::size_t(key.size())})); !unit.empty())
+        return unit == "us" ? QStringLiteral("µs") : QString::fromLatin1(unit.data(), qsizetype(unit.size()));
+    static const QStringList UNITS{QStringLiteral("µs"), QStringLiteral("ns"), QStringLiteral("ms"), QStringLiteral("s"), QStringLiteral("kHz"), QStringLiteral("KiB"), QStringLiteral("KiB/s"),
+                                   QStringLiteral("bytes"), QStringLiteral("%"), QStringLiteral("°C"), QStringLiteral("W")};
+    const QString last = r.label.section(QLatin1Char('('), -1).section(QLatin1Char(')'), 0, 0);
+    return UNITS.contains(last) ? last : QString();
+}
 static QString groupName(const QString &group) { return QCoreApplication::translate("OptimizationGroups", group.toUtf8().constData()); }
 static QString picture(const QString &group) {
     static const QHash<QString, const char *> PICTURES{{QStringLiteral("CPU"), "cores"}, {QStringLiteral("Memory"), "memory"},
@@ -339,8 +376,9 @@ void Page::listRows(bool keep) {
             order << list_->remark(QStringLiteral("discovered"), tr("Also offered by this kernel, unknown to Centurion and shown only: %1").arg(items.join(QStringLiteral(", "))).toHtmlEscaped());
         }
     }
+    // More or fewer settings of the same group are no reason to go back to the top.
+    list_->setSubject(query.isEmpty() && level_ != Level::Changed ? group_ : QStringLiteral("@") + query);
     list_->arrange(order);
-    if (!keep) list_->verticalScrollBar()->setValue(0);
     updateSoon();
 }
 
@@ -409,7 +447,7 @@ void Page::aboutWeights(const Row &r) {
     const QLocale locale(i18n::effective());
     const auto number = [&locale](double v) { return locale.toString(v, 'f', 2); };
     QString said = tr("Weights of “%1”: nothing is known to add up.").arg(name);
-    if (const auto t = weightgraph::total(g, waiting, weights)) {
+    if (const auto t = weightgraph::total(g, waiting, weights, r.effects.contains("counts") ? r.effects.value("counts").toDouble() : 1)) {
         const QString worth = (t->estimated ? QStringLiteral("≈ ") : QString()) + (t->worth > 0 ? QStringLiteral("+") : QString()) + locale.toString(t->worth, 'f', 3);
         said = (std::abs(t->worth) < 0.005 ? (waiting ? tr("Weights of “%1”: the change makes hardly a difference (%2).") : tr("Weights of “%1”: hardly a difference to stock (%2)."))
                 : t->worth > 0 ? (waiting ? tr("Weights of “%1”: the change is for the better (%2).") : tr("Weights of “%1”: better than stock (%2)."))
@@ -425,7 +463,7 @@ void Page::aboutWeights(const Row &r) {
         words(about_, tr("Load share %1, heat share %2 and CPU→GPU budget %3 are no effects of a setting: they decide how measurements count.").arg(number(weights.at(6)), number(weights.at(7)), number(weights.at(8))), "muted");
 }
 
-void Page::aboutWaiting(const Shown &waiting) {
+void Page::aboutWaiting(QVBoxLayout *to, const Shown &waiting, const QString &title) {
     QList<std::pair<QString, weightgraph::Estimate>> guessed;
     QStringList unknown;
     int counted = 0;  // changes the calibration knows
@@ -433,15 +471,15 @@ void Page::aboutWaiting(const Shown &waiting) {
     for (const Change &c : waiting.changes) {
         const Row *r = tab_->row(c.key);
         if (!r) continue;
-        const QString stock = stockOf(*r), to = c.toStock ? stock : text(c.to);
-        const auto kind = known(c.key, to, stock).kind;
+        const QString stock = stockOf(*r), will = c.toStock ? stock : text(c.to);
+        const auto kind = known(c.key, will, stock).kind;
         // What the calibration knows is in its own forecast, with how the settings act on each other.
         if ((kind == knobs::Known::Measured || kind == knobs::Known::Grouped) && !(answered && forecast_.unknown.contains(c.key))) { ++counted; continue; }
-        const auto e = weightgraph::difference(guess(*r, r->current), guess(*r, to));
+        const auto e = weightgraph::difference(guess(*r, r->current), guess(*r, will));
         if (e.known) guessed.append({c.key, e}); else unknown << titleOf(c.key);
     }
     const auto strongest = weightgraph::strongest(guessed);
-    caption(about_, tr("%n waiting change(s) together", nullptr, int(waiting.changes.size())));
+    caption(to, title);
     QList<WeightBars::Line> lines;
     for (std::size_t i = 0; i < weightgraph::AXES; ++i) {
         WeightBars::Line l{weightgraph::axis(i), QStringLiteral("–"), {}, weightgraph::meaning(i), {}, {}, {}, 0};
@@ -466,10 +504,16 @@ void Page::aboutWaiting(const Shown &waiting) {
         }
         lines.append(l);
     }
-    about_->addWidget(new WeightBars(lines));
-    if (!guessed.isEmpty()) words(about_, tr("Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting."), "muted");
-    if (counted && !answered) words(about_, tr("Measured settings: %1").arg(forecast_.state == Forecast::Failed ? tr("not worked out") : tr("working out…")), "muted");
-    if (!unknown.isEmpty()) words(about_, tr("Effect unknown: %1").arg(unknown.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
+    to->addWidget(new WeightBars(lines));
+    if (!guessed.isEmpty()) words(to, tr("Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting."), "muted");
+    if (counted && !answered) words(to, tr("Measured settings: %1").arg(forecast_.state == Forecast::Failed ? tr("not worked out") : tr("working out…")), "muted");
+    if (!unknown.isEmpty()) {
+        constexpr int NAMED = 3;  // a whole proposal can hold dozens; the tooltip has them all
+        const int more = int(unknown.size()) > NAMED + 1 ? int(unknown.size()) - NAMED : 0;
+        QLabel *l = words(to, tr("Effect unknown: %1").arg((more ? unknown.mid(0, NAMED) : unknown).join(QStringLiteral(", ")) + (more ? QLatin1Char(' ') + tr("and %n more", nullptr, more) : QString())), "muted");
+        l->setTextFormat(Qt::PlainText);
+        if (more) l->setToolTip(QStringLiteral("<div style='max-width:420px;'>%1</div>").arg(unknown.join(QStringLiteral(", ")).toHtmlEscaped()));
+    }
 }
 
 void Page::about() {
@@ -482,6 +526,8 @@ void Page::about() {
     if (r) for (const QString &part : tab_->narrower(r->key)) if (const Row *x = tab_->row(part)) signature << x->current;
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
                      << text(tab_->boot_.value("values").toObject().value(r->key)) << tab_->state_.value("preset").toString() << r->storageInstance;
+    if (r) signature << QString::number(r->available) << QString::number(r->min) << QString::number(r->max) << QString::number(r->cached) << r->storageTarget
+                     << QString::number(QFileInfo(OptimizeTab::presetsDir()).lastModified().toMSecsSinceEpoch());  // a preset was saved or deleted
     const Shown shownPlan = resolve(rowsPlan({}));
     const QJsonObject asked = question(shownPlan);
     const QString goal = tab_->autoGoal_->currentData().toString();
@@ -491,7 +537,7 @@ void Page::about() {
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == aboutSignature_) return;
     aboutSignature_ = print;
-    empty(about_);
+    const Refill refill(about_, r ? chosen_ : QStringLiteral("@") + group_);
     if (!r) {
         if (searching) {
             head(about_, QStringLiteral("lens"), tr("Search"), tr("%n setting(s) found", nullptr, int(listed_.size())));
@@ -502,7 +548,7 @@ void Page::about() {
             head(about_, all ? QStringLiteral("sliders") : picture(group_), all ? tr("Changed settings") : groupName(group_), under);
             words(about_, all ? tr("What waits for Apply and what differs from stock, from every group.") : introduction(group_));
         }
-        if (!shownPlan.changes.isEmpty()) aboutWaiting(shownPlan);
+        if (!shownPlan.changes.isEmpty()) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
         if (!tab_->reportedConflicts_.isEmpty()) {
             caption(about_, tr("Conflicts"));
             for (const auto &c : std::as_const(tab_->reportedConflicts_)) words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), QCoreApplication::translate("OptimizationBackend", c.toObject().value("message").toString().toUtf8().constData()).toHtmlEscaped()));
@@ -548,6 +594,7 @@ void Page::about() {
         words(about_, tr("Measured only together with: %1").arg(together.join(QStringLiteral(", "))));
         break;
     }
+    case knobs::Known::Estimated:
     case knobs::Known::NotMeasured: words(about_, table_.contains(id) ? tr("This value was not measured.") : tr("Not measured.")); break;
     case knobs::Known::NoCalibration: {
         QLabel *l = words(about_, tr("Nothing was measured on this computer yet.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
@@ -588,6 +635,7 @@ void Page::about() {
         basisLine->setTextFormat(Qt::RichText);
         basisLine->setOpenExternalLinks(true);
         if (!source.isEmpty()) basisLine->setToolTip(source.toHtmlEscaped());
+        if (const QString reach = effectadvice::reach(r->effects, QLocale(i18n::effective())); !reach.isEmpty()) words(about_, reach, "muted")->setTextFormat(Qt::PlainText);
         for (const auto &m : r->effects.value("moves").toArray()) {
             const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
             const bool can = r->available && to != wanted && r->shadowedBy.isEmpty() && tab_->validFor(*r, to);
@@ -595,6 +643,7 @@ void Page::about() {
             l->setTextFormat(Qt::RichText);
             connect(l, &QLabel::linkActivated, this, [this, id, to] { stage(id, to); });
         }
+        if (const QString hand = effectadvice::byHand(r->effects); !hand.isEmpty()) words(about_, hand, "muted")->setTextFormat(Qt::PlainText);
         if (const QString off = effectadvice::whenOff(r->effects); !off.isEmpty()) words(about_, off, "muted")->setTextFormat(Qt::PlainText);
         if (const QString basis = effectadvice::basis(r->effects, r->current, say); !basis.isEmpty()) words(about_, basis, "muted")->setTextFormat(Qt::PlainText);
     }
@@ -610,7 +659,14 @@ void Page::about() {
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
     if (tab_->ownStock(*r)) fact(about_, tr("Stock"), tr("each device its own"));
-    if (r->kind == QLatin1String("int") && r->available) fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(r->min).arg(r->max));
+    if (r->kind == QLatin1String("int") && r->available) {
+        const auto limit = [&](qint64 n) { return shown(*r, QString::number(n)); };
+        const QString unit = unitOf(*r);
+        fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(limit(r->min), limit(r->max)) + (unit.isEmpty() || r->spin->hasExplicitUnits() ? QString() : QStringLiteral(" ") + unit));
+        if (r->spin->hasExplicitUnits() && !unit.isEmpty())
+            words(about_, (OptimizeTab::inBytes(r->key) ? tr("A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.")
+                                                       : tr("A number without a unit counts as %1. You can also type “500 us”, “20 ms” or “2 s”.").arg(unit)), "muted")->setTextFormat(Qt::PlainText);
+    }
     if (r->liveTip.contains(QLatin1Char('\n'))) words(about_, r->liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
 
     if (const QStringList parts = tab_->narrower(id); !parts.isEmpty()) {
@@ -624,7 +680,7 @@ void Page::about() {
         }
     }
 
-    if (shownPlan.changes.size() > 1) aboutWaiting(shownPlan);
+    if (shownPlan.changes.size() > 1) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
 
     // Which presets set it, and to what: one line per value, in the order of the presets.
     QStringList given;
@@ -777,7 +833,7 @@ void Page::showPage() {
                                       option ? option->name + option->state : QString()}.join(QLatin1Char('\n'));
     if (print == pageSignature_) return;
     pageSignature_ = print;
-    empty(pageAbout_);
+    const Refill refill(pageAbout_, QString::number(page_));
     if (launch) {
         head(pageAbout_, QStringLiteral("play"), open ? open->title : tr("Game Launch"), {});
         if (open) {
@@ -1054,6 +1110,9 @@ QString Page::reason(const QString &key) const {
     why.remove(notes);
     why = why.trimmed();
     if (why.isEmpty()) return {};
+    for (const auto &v : report_.d.value("decisions").toArray())
+        if (const QJsonObject d = v.toObject(), e = d.value("estimate").toObject(); d.value("key").toString() == key && !e.isEmpty())
+            return tr("No benchmark sees it. Expected from research: %1.").arg(effectadvice::effects(e.value("effects").toObject()));
     if (why.startsWith(QLatin1String("Joint model:"))) return tr("The best of the values measured on this computer for this goal.");
     const QString said = QCoreApplication::translate("TuneReasons", why.toUtf8().constData());
     // Reasons with numbers in them have no translation; the catalogue's sentence is better than a foreign one.
@@ -1120,15 +1179,17 @@ void Page::fillReport() {
     // A setting another proposed one decides over is no change, until that one is switched off.
     QJsonArray excluded;
     const Shown all = resolve(reportPlan(true, &excluded), reportPlan());
+    // Only what the calibration decided is measured. "estimate" is a rule that weighed its own candidates.
     QHash<QString, QString> source;
     for (const auto &v : report_.d.value("decisions").toArray()) source.insert(v.toObject().value("key").toString(), v.toObject().value("source").toString());
-    const auto measured = [&source](const QString &key) { const QString s = source.value(key); return !s.isEmpty() && s != QLatin1String("structural"); };
+    const auto measured = [&source](const QString &key) { const QString s = source.value(key); return s == QLatin1String("measured") || s == QLatin1String("joint"); };
+    const auto estimated = [&source](const QString &key) { return source.value(key) == QLatin1String("researched"); };
 
-    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(openByHand_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
-    int byMeasurement = 0, proposed = 0;
+    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(openByHand_), QString::number(openWeighed_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
+    int byMeasurement = 0, byEstimate = 0, proposed = 0;
     for (const Change &c : all.changes) {
         signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
-        if (!c.toStock || source.contains(c.key)) { ++proposed; byMeasurement += measured(c.key); }
+        if (!c.toStock || source.contains(c.key)) { ++proposed; byMeasurement += measured(c.key); byEstimate += estimated(c.key); }
     }
     const QJsonObject values = reportValues();
     reportIssues_ = excluded.isEmpty() ? QString() :
@@ -1151,13 +1212,15 @@ void Page::fillReport() {
         tell(reportCount_, (all.changes.isEmpty() ? tr("Nothing to change") : tr("%n change(s) proposed", nullptr, int(all.changes.size()))) + QStringLiteral(" · ") + ago(report_.when));
         QStringList lines{tr("%n setting(s) are right already.", nullptr, int(placed.size()))};
         if (!excluded.isEmpty()) lines << tr("%n setting(s) excluded. See details below.", nullptr, int(excluded.size()));
-        if (proposed) lines << tr("%1 of the changes rest on measurements, %2 on rules for this hardware.").arg(byMeasurement).arg(proposed - byMeasurement);
+        if (proposed) lines << (byEstimate ? tr("%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.").arg(byMeasurement).arg(proposed - byMeasurement - byEstimate).arg(byEstimate)
+                                       : tr("%1 of the changes rest on measurements, %2 on rules for this hardware.").arg(byMeasurement).arg(proposed - byMeasurement));
         if (const int back = int(all.changes.size()) - proposed; back > 0) lines << tr("%n go(es) back to stock.", nullptr, back);
         tell(reportLine_, lines.join(QLatin1Char(' ')));
     }
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == reportSignature_) return;
     reportSignature_ = print;
+    reportList_->setSubject(goal_ + QString::number(report_.when));
     reportHeads_->setVisible(!report_.d.isEmpty() && !all.changes.isEmpty());
     reportHeads_->setMissing(table_.isEmpty(), [this] { tab_->openCalibration(false); });
     reportList_->clear();
@@ -1182,15 +1245,22 @@ void Page::fillReport() {
         f.why = reason(c.key);
         if (f.why.isEmpty()) f.why = c.toStock ? tr("Not part of this proposal, so it goes back.") : r ? brief(*r) : QString();
         f.measured = measured(c.key);
-        f.tag = f.measured ? tr("Measured") : tr("Rule");
+        f.estimated = estimated(c.key);
+        f.tag = f.measured ? tr("Measured") : f.estimated ? tr("Estimate") : tr("Rule");
         f.caution = c.risky;
         f.take = isTaken(c);
         f.known = known(c.key, text(c.to), r ? stockOf(*r) : QString());
+        // Where nothing was measured, the estimate stands in the same columns, drawn as one.
+        if (r && f.known.kind != knobs::Known::Measured && f.known.kind != knobs::Known::Grouped)
+            if (const auto e = weightgraph::difference(guess(*r, r->current), guess(*r, c.toStock ? stockOf(*r) : text(c.to))); e.known) {
+                f.known = {knobs::Known::Estimated, {}, {}};
+                for (std::size_t i = 0; i < f.known.guess.size(); ++i) if (e.steps[i]) f.known.guess[i] = weightgraph::estimated(*e.steps[i]).verdict;
+            }
         auto *w = new knobs::ChangeRow(f, true, reportList_->host());
         reportRows_.insert(c.key, w);
         connect(w, &knobs::ChangeRow::taken, this, [this, key = c.key](bool on) {
             taken_.insert(key, on);
-            for (const auto &s : tuneplan::shadows(tab_->shadows_)) if (s.global == key) updateSoon();  // what it covers comes or goes
+            updateSoon();  // the weights beside the list, and what a global setting covers
             updateBars();
             forecastSoon();
         });
@@ -1236,7 +1306,8 @@ void Page::fillReport() {
     fold(QStringLiteral("close"), openClose_, tr("Close calls"), closeLines, int(report_.d.value("sensitivity").toArray().size()), &Page::openClose_);
     fold(QStringLiteral("placed"), openPlaced_, tr("In place already"), placedLines, int(placedLines.size()), &Page::openPlaced_);
     fold(QStringLiteral("left"), openLeft_, tr("Not possible here, and why"), leftLines, int(leftLines.size()), &Page::openLeft_);
-    // Settings autotune never writes, with effects nobody measured: pressing a value puts it in the draft.
+    // Weighed estimates the plan does not hold: pressing a value puts it in the draft.
+    QSet<QString> advised;
     QStringList handLines;
     int byHand = 0;
     for (const auto &v : report_.d.value("advice").toArray()) {
@@ -1246,9 +1317,12 @@ void Page::fillReport() {
         if (!r || !r->available || !r->home.isEmpty() || r->current == to || !tab_->validFor(*r, to)) continue;
         ++byHand;
         const QString what = effectadvice::action(a, [this, r](const QString &x) { return shown(*r, x); });
-        handLines << QStringLiteral("<b>%1</b> · %2 · %3").arg(titleOf(key).toHtmlEscaped(), pending(*r) ? tr("waiting").toHtmlEscaped() : linked(key + QLatin1Char('=') + to, what), effectadvice::effects(a.value("effects").toObject()).toHtmlEscaped());
+        advised.insert(key);
+        const QString why = effectadvice::verdict(a);
+        handLines << QStringLiteral("<b>%1</b> · %2 · %3").arg(titleOf(key).toHtmlEscaped(), pending(*r) ? tr("waiting").toHtmlEscaped() : linked(key + QLatin1Char('=') + to, what), effectadvice::effects(a.value("effects").toObject()).toHtmlEscaped())
+                         + (why.isEmpty() ? QString() : QStringLiteral(" · <i>%1</i>").arg(why.toHtmlEscaped()));
     }
-    if (byHand) handLines.prepend(tr("These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.").toHtmlEscaped());
+    if (byHand) handLines.prepend(tr("These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.").toHtmlEscaped());
     fold(QStringLiteral("hand"), openByHand_, tr("You can try by hand"), handLines, byHand, &Page::openByHand_);
     if (openByHand_ && byHand) {
         auto *l = static_cast<QLabel *>(order.constLast());
@@ -1259,6 +1333,41 @@ void Page::fillReport() {
             stage(link.left(at), link.mid(at + 1));
         });
     }
+    // Every other estimate that was weighed for this computer, with what became of it.
+    QList<QJsonObject> weighed;
+    int stockBest = 0;
+    for (const auto &v : report_.d.value("estimates").toObject().value("rows").toArray()) {
+        const QJsonObject e = v.toObject();
+        const QString key = e.value("key").toString();
+        const Row *r = tab_->row(key);
+        if (!r || values.contains(key) || advised.contains(key) || r->current == e.value("to").toString()) continue;
+        if (e.value("u").toDouble() > 0) weighed << e; else ++stockBest;
+    }
+    if (const int all = int(weighed.size()) + stockBest) {
+        order << reportList_->remark(QStringLiteral("weighed"), linked(QStringLiteral("weighed"), QStringLiteral("%1 · %2 %3").arg(tr("Estimates weighed and left out")).arg(all).arg(openWeighed_ ? QStringLiteral("▴") : QStringLiteral("▾"))),
+                                     [this] { openWeighed_ = !openWeighed_; updateSoon(); });
+        if (openWeighed_) {
+            for (const QJsonObject &e : std::as_const(weighed)) {
+                const Row *r = tab_->row(e.value("key").toString());
+                knobs::ChangeFace f;
+                f.key = r->key;
+                f.title = titleOf(r->key);
+                f.from = shownOf(r->key, r->current);
+                f.to = shown(*r, e.value("to").toString());
+                f.why = effectadvice::verdict(e);
+                f.tag = tr("Estimate");
+                f.estimated = f.aside = true;
+                f.known.kind = knobs::Known::Estimated;
+                const QJsonObject fx = e.value("effects").toObject();
+                for (std::size_t i = 0; i < f.known.guess.size(); ++i)
+                    if (const int step = fx.value(QLatin1String(weightgraph::KEYS[i])).toInt()) f.known.guess[i] = weightgraph::estimated(step).verdict;
+                auto *w = new knobs::ChangeRow(f, true, reportList_->host());
+                connect(w, &QAbstractButton::clicked, this, [this, key = f.key] { reveal(key); });
+                order << w;
+            }
+            if (stockBest) order << reportList_->remark(QStringLiteral("weighed+"), tr("For %n more, the stock value is the best one for these weights.", nullptr, stockBest).toHtmlEscaped());
+        }
+    }
     reportList_->arrange(order);
 }
 
@@ -1266,16 +1375,19 @@ void Page::aboutReport() {
     askNeed();
     const QJsonArray others = report_.d.value("alternatives").toArray();
     const bool idle = !tab_->autoRunning_ && !tab_->busy_;
-    const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle).arg(table_.isEmpty());
+    const Shown plan = resolve(reportPlan());
+    QString print = QStringLiteral("%1|%2|%3|%4|%5|%6|%7").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle).arg(table_.isEmpty()).arg(int(forecast_.state)).arg(QString::fromUtf8(forecast_.key));
+    for (const Change &c : plan.changes) print += QLatin1Char('|') + c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
     if (print == reportSideSignature_) return;
     reportSideSignature_ = print;
-    empty(reportAbout_);
+    const Refill refill(reportAbout_, goal_);
     reportNote_->clear();
     if (report_.d.isEmpty()) {
         caption(reportAbout_, tr("What will happen"));
         words(reportAbout_, tr("1. The proposal is worked out. This only reads.\n2. You look at the changes and switch off what you do not want.\n3. Apply writes them for 20 seconds. Without your answer the old values come back."));
         return;
     }
+    if (!plan.changes.isEmpty()) aboutWaiting(reportAbout_, plan, tr("What it does to the weights"));
     caption(reportAbout_, tr("Would you like another balance?"));
     const auto add = [this](int index, const QString &name, const QJsonObject &predicted, int changes) {
         const QString detail = predicted.isEmpty() ? QString() : effectwords::character(effectwords::read(predicted));
@@ -1542,6 +1654,7 @@ void Page::fillPreset() {
     presetSignature_ = print;
     presetHeads_->setVisible(!s.changes.isEmpty());
     presetHeads_->setMissing(table_.isEmpty(), [this] { tab_->openCalibration(false); });
+    presetList_->setSubject(preset_);
     presetList_->clear();
     QList<QWidget *> order;
     QSet<QString> named;
@@ -1655,7 +1768,7 @@ void Page::aboutPreset() {
                                       why, omitted.join(", "), proofTitle, proofText, QString::number(idle), QString::number(preset.value("values").toObject().size())}.join(QLatin1Char('|'));
     if (print == presetSideSignature_) return;
     presetSideSignature_ = print;
-    empty(presetAbout_);
+    const Refill refill(presetAbout_, preset_);
     if (preset.isEmpty()) { presetAbout_->addStretch(1); return; }
     head(presetAbout_, user ? QStringLiteral("star") : QStringLiteral("archive"), preset_, presetLine_);
     if (!said.isEmpty()) words(presetAbout_, said)->setTextFormat(Qt::PlainText);
@@ -1943,7 +2056,7 @@ void Page::aboutRecord() {
     const QString print = QStringLiteral("%1|%2|%3|%4|%5").arg(historyStamp_).arg(verifyStamp_).arg(record_).arg(idle).arg(tab_->rows_.size());
     if (print == recordSignature_) return;
     recordSignature_ = print;
-    empty(recordAbout_);
+    const Refill refill(recordAbout_, QString::number(record_));
     if (some) {
         const auto &r = history_.at(record_);
         QString glyph = QStringLiteral("sliders");

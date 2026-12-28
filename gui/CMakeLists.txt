@@ -93,7 +93,7 @@ set(CENTURION_GUI_SOURCES
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
@@ -717,7 +717,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME tuningviewstate COMMAND centurion-tuningviewstate-test)
     add_executable(centurion-tuneplan-test tests/tuneplan_test.cpp src/tuneplan.h src/effectwords.h src/knobcatalog.h src/tunehistory.h)
     target_link_libraries(centurion-tuneplan-test PRIVATE Qt6::Core)
-    add_test(NAME tuneplan COMMAND centurion-tuneplan-test)
+    add_test(NAME tuneplan COMMAND centurion-tuneplan-test ${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/src/tune.rs)
     add_executable(centurion-weightgraph-test tests/weightgraph_test.cpp src/weightgraph.h src/effectwords.h)
     target_link_libraries(centurion-weightgraph-test PRIVATE Qt6::Core)
     add_test(NAME weightgraph COMMAND centurion-weightgraph-test)

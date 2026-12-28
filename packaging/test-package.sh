@@ -8,6 +8,15 @@ case $kind in
     fedora) dnf -y install /out/centurion-*.rpm ;;
     debian) export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y /out/centurion_*.deb ;;
 esac
+# Optional packages: a name the distribution does not have (renamed, dropped) is only reported.
+case $kind in
+    arch) for p in $(LC_ALL=C pacman -Qi centurion-experimental | sed -n '/^Optional Deps/,/^Required By/p' | grep -v '(AUR)' | sed -n 's/^\(Optional Deps *:\)\{0,1\} *\([a-z0-9_.-]*\): .*/\2/p'); do
+              pacman -Si "$p" >/dev/null 2>&1 || echo "::warning::$kind has no package $p"; done ;;
+    fedora) for p in $(rpm -q --recommends --suggests centurion-experimental | grep -v '(' | cut -d' ' -f1); do
+              [[ -n $(dnf -q repoquery --whatprovides "$p" 2>/dev/null) ]] || echo "::warning::$kind has no package $p"; done ;;
+    debian) for p in $(dpkg-query -W -f '${Recommends}, ${Suggests}' centurion-experimental | sed 's/ | /|/g' | tr -d ','); do
+              [[ $(apt-cache policy ${p//|/ } | sed -n 's/^ *Candidate: //p' | sort -r | grep -m1 '^[0-9]') ]] || echo "::warning::$(. /etc/os-release; echo "$ID $VERSION_ID") has no package $p"; done ;;
+esac
 bad=0
 for f in /usr/bin/centurion* /usr/bin/nvcurve /usr/libexec/centurion/*; do
     if ldd "$f" 2>/dev/null | grep 'not found'; then echo "missing libraries: $f" >&2; bad=1; fi
