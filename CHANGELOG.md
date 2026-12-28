@@ -5,6 +5,60 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize
+- **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
+  weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
+  chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
+
+### NVIDIA page
+- **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
+  step; both used to flatten or tear apart the curve between them. A number typed into the field still sets them all to that offset.
+- **A locked page can still be looked at.** Zoom, pan, selection and the values of a point work without unlocking; no point moves. Reset Graph, which
+  throws the draft away, now needs the unlock.
+- **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
+  part of the load stands beside its caption.
+
+### Interface
+- Reports without "Run again" have as many keys on the left of their bar as on the right.
+- Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
+- Events & Alerts keeps no empty strip free when there is no saved day to draw.
+- A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
+
+### Fixed
+- **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
+  nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
+- **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
+  was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
+  may propose other values than before, and its first run afterwards takes longer.
+- A calibration run is no longer thrown away because several small disturbances came together.
+- **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
+  all the same, only the run in progress is measured again.
+- **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
+- **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
+  driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
+- With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
+- A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+
+### Network
+- **Wi-Fi Channel View has the new look.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
+  channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
+  into it, and a sentence says how many share your channels and where the fewest are. A click finds a network in the chart and in the table.
+  Frequency, center, range source and freshness are behind "Technical details". Counts come from what networks advertise, not from measured traffic.
+- **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
+  results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
+  The classic interface is unchanged.
+
+### Development
+- `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
+- CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
+  six are built every week, for a version tag and on request.
+
+### Calibration
+- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
+  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
+  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
+  earlier versions weakened stay as they are.
+
 ## [2026.12.3] - 2026-12-28
 
 ### Screen effects

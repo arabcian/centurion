@@ -4,17 +4,22 @@
 #   scripts/ci-local.sh gui rust           only these parts: rust gpustress deny gui python
 #   scripts/ci-local.sh --prs 71 72        experimental with these pull requests merged in, tested once together
 #   scripts/ci-local.sh --prs 71 72 gui    the same, only these parts
+#   scripts/ci-local.sh --base main        main as it is on GitHub; with --prs the pull requests are merged into it
 # Exit code 0: at least one check ran and nothing failed. A part whose tool is missing is reported as SKIPPED, not as passed.
 set -uo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
 root="$(dirname "$(dirname "$self")")"
 work="${CENTURION_CI_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/centurion-ci}"
 
-prs=(); parts=(); want_prs=0
-for arg in "$@"; do
+prs=(); parts=(); want_prs=0; base=""
+while (($#)); do
+  arg="$1"; shift
   case "$arg" in
     --prs) want_prs=1 ;;
-    -h|--help) sed -n '2,7s/^# \{0,1\}//p' "$self"; exit 0 ;;
+    --base)
+      if [[ -z ${1:-} || $1 == -* ]]; then echo "--base needs a branch name" >&2; exit 2; fi
+      base="$1"; shift ;;
+    -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$self"; exit 0 ;;
     rust|gpustress|deny|gui|python) parts+=("$arg") ;;
     *) if ((want_prs)) && [[ $arg =~ ^#?[0-9]+$ ]]; then prs+=("${arg#\#}")
        else echo "unknown argument: $arg (see --help)" >&2; exit 2; fi ;;
@@ -30,12 +35,13 @@ mkdir -p "$work" || exit 1
 exec 9>"$work/lock"
 flock -n 9 || { echo "another ci-local.sh is already running in $work" >&2; exit 2; }
 
-tree="$root"
-if ((want_prs)); then
+tree="$root"; own_tree=0
+if ((want_prs)) || [[ -n $base ]]; then
+  own_tree=1; base="${base:-experimental}"
   # A worktree of its own: the checkout you work in is not touched. It stays, so the next round builds only what changed.
   tree="$work/tree"
   refs=(); for n in "${prs[@]}"; do refs+=("+refs/pull/$n/head:refs/ci-local/$n"); done
-  git -C "$root" fetch origin "+refs/heads/experimental:refs/ci-local/base" "${refs[@]}" || exit 1
+  git -C "$root" fetch origin "+refs/heads/$base:refs/ci-local/base" "${refs[@]}" || exit 1
   if [[ -e $tree/.git ]]; then
     git -C "$tree" merge --abort 2>/dev/null
     git -C "$tree" checkout -q --force --detach refs/ci-local/base && git -C "$tree" clean -fdq || exit 1
@@ -48,7 +54,7 @@ if ((want_prs)); then
   for n in "${prs[@]}"; do
     if ! git -C "$tree" -c core.attributesFile="$work/attributes" -c user.name=ci-local -c user.email=ci-local@localhost -c commit.gpgsign=false \
         merge -q --no-edit -m "ci-local: #$n" "refs/ci-local/$n"; then
-      echo "#$n does not merge with experimental and the pull requests before it. Conflicts:" >&2
+      echo "#$n does not merge with $base and the pull requests before it. Conflicts:" >&2
       git -C "$tree" diff --name-only --diff-filter=U >&2
       git -C "$tree" merge --abort; exit 1
     fi
@@ -147,8 +153,8 @@ for part in "${parts[@]}"; do "part_$part"; done
 
 {
   echo "commit $(git rev-parse HEAD)"
-  if ((want_prs)); then
-    echo "experimental $(git rev-parse --short refs/ci-local/base)"
+  if ((own_tree)); then
+    echo "$base $(git rev-parse --short refs/ci-local/base)"
     for n in "${prs[@]}"; do echo "#$n $(git rev-parse --short "refs/ci-local/$n")"; done
   fi
   printf '%s\n' "${summary[@]}"

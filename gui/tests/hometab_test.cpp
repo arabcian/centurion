@@ -3,9 +3,12 @@
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
+#include "../src/testingpage.h"
+#include "../src/unlock.h"
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
 #include <QLineEdit>
+#include <QTableWidget>
 #include "../src/notifyprefs.h"
 #include "../src/optimizestudio.h"
 #include <QPlainTextEdit>
@@ -482,6 +485,29 @@ static void overviewTest() {
             return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
+        if (theme::experimentalEnabled()) {
+            auto *emblem = overview->findChild<QFrame *>("healthEmblem");
+            auto *sensor = overview->findChild<QLabel *>("healthTemperature");
+            CHECK(emblem && sensor);
+            CHECK(qAbs(emblem->x() * 2 + emblem->width() - emblem->parentWidget()->width()) <= 1);
+            const QRect before = emblem->geometry();
+            const QString original = sensor->text();
+            // Find a width where only the longer message wraps with this font.
+            const QString normal = QStringLiteral("Current CPU temperature: 65.4 °C");
+            const QString missing = QStringLiteral("Current CPU temperature: unavailable");
+            const int width = sensor->fontMetrics().horizontalAdvance(normal) + 1;
+            sensor->setText(normal);
+            emblem->layout()->activate();
+            const int height = sensor->heightForWidth(width);
+            const QRect row = sensor->geometry();
+            for (const auto &text : {missing, QStringLiteral("Current CPU temperature: 100.0 °C"), QString()}) {
+                sensor->setText(text);
+                emblem->layout()->activate();
+                CHECK(sensor->heightForWidth(width) == height);
+                CHECK(sensor->geometry() == row && emblem->geometry() == before);
+            }
+            sensor->setText(original);
+        }
         const int firstHeight = areaGrid->rowMinimumHeight(0);
         host.resize(1651, 850);
         QApplication::processEvents();
@@ -933,6 +959,33 @@ struct HomeTabTest {
         dial.setValue(69.99);                           // the same ticks, one step cooler
         CHECK(dial.grab().toImage() != hot);
 
+        // A card repainted in part, as for a new point of its trace, looks as if it had been painted whole. Qt itself
+        // rounds a few pixels of the rim differently each time; light from another row would change thousands.
+        for (const double scale : {1.0, 1.25, 1.5}) {
+            livetiles::SensorCard card(QStringLiteral("Processor"), "cpu", livetiles::Sparkline::Series::Cpu, new QLabel(QStringLiteral("61 °C")));
+            card.dial()->setValue(61.);
+            card.resize(420, 400);
+            card.ensurePolished();
+            QImage whole(card.size() * scale, QImage::Format_ARGB32_Premultiplied);
+            whole.setDevicePixelRatio(scale);
+            whole.fill(QColor(theme::BG1));
+            QImage unlit = whole;
+            card.render(&whole, {}, QRegion(), QWidget::DrawChildren);
+            CHECK(!theme::richGraphics() || dials::light() || whole != unlit);
+            for (const QRect &part : {QRect(0, 300, 420, 100), QRect(0, 0, 420, 40), QRect(40, 120, 80, 60)}) {
+                QImage pieced = whole;
+                {
+                    QPainter p(&pieced);
+                    p.fillRect(part, QColor(theme::BG1));
+                }
+                card.render(&pieced, part.topLeft(), part, QWidget::DrawChildren);
+                int other = 0;
+                for (int y = 0; y < whole.height(); ++y)
+                    for (int x = 0; x < whole.width(); ++x) other += pieced.pixel(x, y) != whole.pixel(x, y);
+                CHECK(other < 50);
+            }
+        }
+
         // Ryzen red: the plain reading, the zone past the limit and the alarm are three different colours in every
         // palette, the red is readable there, and a palette change reaches the dial.
         const auto apart = [](const QColor &a, const QColor &b) {
@@ -1069,6 +1122,8 @@ struct HomeTabTest {
         };
         wide();
         CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
+        // The speeds have their full room before the first reading, whatever the font makes of an empty label.
+        for (const auto &fan : home.fans_) CHECK(fan.rpm->height() > 0 && fan.rpm->minimumSize() == fan.rpm->maximumSize());
         // The fan guard keeps the EC stream (GPU temperature) while a fixed speed below the maximum is set.
         home.lowManualFans_ = {QStringLiteral("fan1_target")};
         CHECK(home.keepEcStream());
@@ -3288,8 +3343,80 @@ static void optimizeLazyTest() {
         bool named = false;
         for (auto *row : tab.findChildren<knobs::ChangeRow *>()) named = named || (row->isVisible() && row->face().key == QLatin1String("irq.affinity") && row->face().use == QLatin1String("Games"));
         CHECK(named);
-        CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+        // A press on a value chooses it, in the proposal and beside it; a press on the name opens the setting.
+        const auto changeRow = [&](const char *key) {
+            knobs::ChangeRow *found = nullptr;
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) if (row->isVisible() && row->face().key == QLatin1String(key)) found = row;
+            CHECK(found);
+            return found;
+        };
+        const auto press = [&](knobs::ChangeRow *row, double x) {
+            const QPointF at(x, row->height() / 2.0);
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, at, row->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(row, &e);
+            }
+            settle();
+        };
+        const auto pressValue = [&](const char *key, bool proposed) {
+            knobs::ChangeRow *row = changeRow(key);
+            // The new value starts behind the old one and the arrow.
+            const auto c = knobs::Columns::change_(row->width(), true, true);
+            const double from = knobs::PAD + c.take + c.title;
+            press(row, proposed ? from + QFontMetricsF(row->font()).horizontalAdvance(row->face().from + QStringLiteral("  →  ")) + 18 : from + 3);
+        };
+        const auto applies = [&] {
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QLatin1String("Apply "))) return b->text().section(QLatin1Char(' '), 1, 1).toInt();
+            return 0;
+        };
+        const int before = applies(), on = taken();
+        const bool was = changeRow("irq.affinity")->face().take.value();
+        pressValue("irq.affinity", !was);
+        CHECK(taken() == on + (was ? -1 : 1) && changeRow("irq.affinity")->face().take == !was);
+        pressValue("irq.affinity", !was);  // it is chosen already
+        CHECK(changeRow("irq.affinity")->face().take == !was);
+        pressValue("irq.affinity", was);
+        CHECK(taken() == on && applies() == before);
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
         settle();
+        CHECK(changeRow("vm.max_map_count")->face().take == false);
+        pressValue("vm.max_map_count", true);
+        CHECK(changeRow("vm.max_map_count")->face().take == true && applies() == before + 1);
+        page->showReport(told);  // still offered, so still chosen
+        settle();
+        CHECK(applies() == before + 1);
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        pressValue("vm.max_map_count", false);
+        CHECK(changeRow("vm.max_map_count")->face().take == false && applies() == before);
+        // The researched values left to the user, and the weighed ones that were left out.
+        for (const auto &[list, title] : {std::pair("hand", "You can try by hand · 1"), std::pair("weighed", "Estimates weighed and left out · 1")}) {
+            QJsonObject more = told;
+            const QJsonArray rows{QJsonObject{{"key", "cpu.boost"}, {"to", "1"}, {"u", 0.1}, {"verdict", "small"}, {"effects", QJsonObject{{"latency", 1}}}}};
+            if (qstrcmp(list, "hand") == 0) more["advice"] = rows; else more["estimates"] = QJsonObject{{"rows", rows}};
+            page->showReport(more);
+            settle();
+            Q_EMIT label(title)->linkActivated(QString::fromLatin1(list));
+            settle();
+            CHECK(changeRow("cpu.boost")->face().take == false && changeRow("cpu.boost")->face().estimated);
+            pressValue("cpu.boost", true);
+            CHECK(changeRow("cpu.boost")->face().take == true);
+            pressValue("cpu.boost", false);
+            CHECK(changeRow("cpu.boost")->face().take == false && applies() == before);
+        }
+        page->showReport(told);
+        settle();
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        pressValue("vm.max_map_count", true);
+        page->showReport(proposal("gaming", "0", "all"));  // no longer offered
+        settle();
+        CHECK(applies() == before);
+        page->showReport(told);
+        settle();
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        press(changeRow("vm.max_map_count"), knobs::PAD + 50);  // opens the setting
         CHECK(label("Unlike the others."));
         for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(1);
         settle();
@@ -3314,6 +3441,20 @@ static void optimizeLazyTest() {
 }
 
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
+/// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
+static void miscPageTest() {
+    TestingPage page;
+    page.show();
+    CHECK(!page.isEnabled());
+    CHECK(!page.grab().isNull());
+    auto &lock = unlock::Manager::instance();
+    for (const bool unlocked : {true, false}) {
+        Q_EMIT lock.changed(unlocked);
+        CHECK(page.isEnabled() == unlocked);
+        CHECK(!page.grab().isNull());
+    }
+}
+
 static void studioWidgetsTest() {
     CHECK(theme::experimentalEnabled());
     using Curve = QVector<int>;
@@ -3419,6 +3560,16 @@ static void studioWidgetsTest() {
             off += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 12;
         }
     CHECK(off == 0);
+
+    // The table under the fan chart is whole before any fan has reported, and has no edge that shifts its columns.
+    theme::apply(*qApp);
+    FanCurveDialog fan(QStringLiteral("legion-profile-helper"), QStringLiteral("custom"));
+    fan.setAttribute(Qt::WA_DeleteOnClose, false);
+    fan.show();
+    QApplication::processEvents();
+    const auto *steps = fan.findChild<QTableWidget *>(QStringLiteral("flatTable"));
+    CHECK(steps && steps->rowCount() && steps->frameWidth() == 0);
+    CHECK(steps->viewport()->height() >= steps->rowViewportPosition(steps->rowCount() - 1) + steps->rowHeight(steps->rowCount() - 1));
 }
 
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
@@ -3440,6 +3591,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
     else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
+    else if (app.arguments().contains("--misc-page")) miscPageTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();

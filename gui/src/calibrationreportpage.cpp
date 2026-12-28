@@ -399,6 +399,7 @@ void CalibrationReportPage::setStatus(bool plan,const QString &s,bool history){
     if(!historyState_.isEmpty())parts<<tr("Verification: %1").arg(historyState_);
     status_->setText(parts.join(QStringLiteral(" · ")));
 }
+static QStringList measuredMargin(){return decisionmargins::calibrationArgs(decisionmargins::settings().value("measured").toDouble());}
 void CalibrationReportPage::showVerifyHistory(const QString &runId){
     requestedRun_=runId;
     tabs_->setCurrentWidget(verifyPage_);
@@ -411,7 +412,7 @@ void CalibrationReportPage::request(bool plan,bool history){
     refresh_->setEnabled(false);planButton_->setEnabled(false);verifyRefresh_->setEnabled(false);
     setStatus(plan,history?tr("Reading verification history…"):plan?tr("Reading plan…"):tr("Fitting calibration models in background…"),history);
     process_=read(QStringList{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")}
-                  +(plan?decisionmargins::calibrationArgs(decisionmargins::settings().value("measured").toDouble()):QStringList{}),
+                  +(plan?measuredMargin():QStringList{}),
                   [this,plan,history](const std::optional<QByteArray> &bytes,bool timedOut){
         process_.clear();
         refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);
@@ -456,7 +457,7 @@ void CalibrationReportPage::requestParked(){
     if(parkedProcess_)return;
     if(simulationguard::active.load()){parkedNote_->setText(tr("Live calibration reports are disabled in simulation."));return;}
     if(!QFileInfo(program_).isExecutable()){parkedNote_->setText(tr("Calibration helper not installed or executable."));return;}
-    parkedProcess_=read({QStringLiteral("--parked"),QStringLiteral("--json")},[this](const std::optional<QByteArray> &bytes,bool){
+    parkedProcess_=read(QStringList{QStringLiteral("--parked"),QStringLiteral("--json")}+measuredMargin(),[this](const std::optional<QByteArray> &bytes,bool){
         parkedProcess_.clear();
         const auto r=bytes?calibrationreport::parseParked(*bytes):std::nullopt;
         if(r)displayParked(*r);
@@ -529,6 +530,7 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
             weak<<tr("%1 run(s) %2 (×%3)").arg(value(o.value("rows")),cause=="unknown"?tr("unknown cause"):cause,number(o.value("mean_factor")));
         }
         if(!weak.isEmpty())lines<<tr("%1: runs that count less: %2").arg(name,weak.join(", "));
+        if(p.value("recovered").toInt()>0)lines<<tr("%1: %2 earlier run(s) count in full again: the brightness on AC and a full power budget no longer weaken a run.").arg(name,value(p.value("recovered")));
         QStringList poor;
         for(const auto &o:p.value("remeasure").toArray())poor<<value(o);
         if(!poor.isEmpty())lines<<tr("%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.").arg(name,poor.join(", "));

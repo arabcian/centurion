@@ -53,6 +53,8 @@ pub const CO_TRIAL: &str = "/run/centurion/ryzen-co-trial.json";
 pub const CO_VERIFY_ALERT: &str = "/run/centurion/ryzen-co-verify-alert.json";
 /// What `apply_scene_power` changed, for `restore` after an interrupted run.
 pub const SCENE_JOURNAL: &str = "/run/centurion/calibrate-scene.json";
+/// The Wi-Fi adapter a probe restarts, on record until it runs with the original setting again.
+pub const WIFI_JOURNAL: &str = "/run/centurion/calibrate-wifi.json";
 const HELPER_DIR: &str = match option_env!("CENTURION_HELPER_DIR") { Some(d) => d, None => "/usr/libexec/centurion" };
 
 /// Firmware attributes recorded as context (read through sysfs; never woken, never written here).

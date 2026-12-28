@@ -5,6 +5,7 @@
 #include "../src/experimentalui.h"
 #include "../src/onscreen.h"
 #include "../src/mainwindow.h"
+#include "../src/operationevents.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
 #include "../src/shell.h"
@@ -534,6 +535,50 @@ static void window() {
     CHECK(quit("Yes") == std::pair(true, false) && idle(h) && h.fanRecovery_);
     CHECK(quit("Cancel") == std::pair(true, false));
     CHECK(quit("Exit anyway") == std::pair(true, true));
+
+    // The end of the session asks nobody: a fixed speed goes back to Auto, and the exit waits for the firmware.
+    const auto targetsAre = [](const char *v) { return get("fans/fan1_target") == v && get("fans/fan2_target") == v; };
+    reset(h);
+    CHECK(w.prepareForSignalExit() && writes().isEmpty());  // nothing fixed: nothing written, no wait
+    w.fanReturn_.reset();
+    armLow(h);
+    CHECK(!w.prepareForSignalExit() && !w.prepareForSignalExit());
+    CHECK(until([&] { return w.prepareForSignalExit(); }) && !w.fanReturn_->hasExpired());
+    CHECK(targetsAre("0") && !h.hasGuardedFans());
+    CHECK(writes().count("fan1_target=0") == 1);  // asked for once
+    // Firmware that refuses, or a helper that never answers, does not hold the logout.
+    w.fanReturn_.reset();
+    armLow(h);
+    put("refuse", "fan1_target");
+    CHECK(until([&] { return w.prepareForSignalExit(); }) && !w.fanReturn_->hasExpired() && h.fanRecovery_);
+    reset(h);
+    w.fanReturn_.reset();
+    armLow(h);
+    put("delay", "7000");
+    int woken = 0;
+    const auto listening = QObject::connect(&operations::events(), &operations::Events::changed, &w, [&] { woken += w.fanReturn_ && w.fanReturn_->hasExpired(); });
+    QElapsedTimer held;
+    held.start();
+    CHECK(!w.prepareForSignalExit() && until([&] { return woken > 0; }) && w.prepareForSignalExit() && held.elapsed() < 6500);
+    QObject::disconnect(listening);
+    QFile::remove(root + "/delay");
+    CHECK(idle(h));
+    // No password prompt nobody can answer.
+    reset(h);
+    w.fanReturn_.reset();
+    armLow(h);
+    testSilentAccess = false;
+    CHECK(w.prepareForSignalExit() && writes().isEmpty() && !h.fanRecovery_);
+    testSilentAccess = true;
+    // Announced by a session manager: the way out waits for the writes. Last, it ends the event loop.
+    reset(h);
+    w.fanReturn_.reset();
+    armLow(h);
+    put("delay", "300");
+    w.prepareForSessionEnd();
+    QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    QApplication::exec();
+    CHECK(targetsAre("0") && !h.hasGuardedFans());
 }
 
 // ── C: rows, limits and the sensor stream around the guard ──────────────────

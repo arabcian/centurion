@@ -102,6 +102,7 @@ mod need;
 mod park;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
+use centurion_helpers::calctx::WIFI_JOURNAL;
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
 const EXIT_POWER: i32 = 75;
 
@@ -121,12 +122,14 @@ fn catch_stop_signals() {
         if libc::signal(libc::SIGHUP, stop) == libc::SIG_IGN { libc::signal(libc::SIGHUP, libc::SIG_IGN); }
     }
 }
-/// The knobs, then the fan, then (only when both are back) the scene's power context. Whatever is not
-/// confirmed keeps its journal.
+/// The knobs, then the fan, then (only when both are back) the scene's power context, and last the Wi-Fi adapter,
+/// which takes the settings it starts with. Whatever is not confirmed keeps its journal.
 fn restore_all(j: &mut Journal) -> Vec<String> {
     let mut errs = j.restore();
     if let Err(e) = fan_unlock() { errs.push(e); }
     if errs.is_empty() { errs.extend(centurion_helpers::calctx::restore_scene_power()); }
+    // Whatever else failed: without it the computer may have no network.
+    if let Err(e) = wifi_back() { errs.push(e); }
     errs
 }
 /// A panic aborts the release build before any destructor runs - printing to a closed terminal or a
@@ -1401,6 +1404,9 @@ fn baseline(runs: &[Run], phase: Phase, sess: u64, meta: &Meta) -> Value {
 #[derive(Default)]
 struct Causes(BTreeMap<String, f64>);
 impl Causes {
+    /// Whether the run is no measurement at all: forced idle, or more than about 3 CPUs of other programs. Smaller
+    /// causes that come together leave a weak row the robust fit can judge; their product used to decide.
+    fn invalid(&self) -> bool { self.0.contains_key("forced-idle") || self.0.get("busy").is_some_and(|w| *w < 0.2) }
     /// Notes `w` under `cause` when it takes anything, and hands it back.
     fn take(&mut self, cause: &str, w: f64) -> f64 {
         if w < 1.0 { self.0.insert(cause.to_owned(), round3(w)); }
@@ -1420,7 +1426,10 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// When the last heat soak ended (consecutive hot runs only top it up).
                     last_hot: Option<Instant>,
                     /// Display state of the phase's first run, and how many runs differed from it.
-                    disp0: Option<String>, disp_off: usize,
+                    /// The display state the current segment runs under, the segment's number, the segments of
+                    /// the runs after the first one by the run's time (`Calibration::row_seg`), and whether
+                    /// the segment still waits for its reference run.
+                    disp0: Option<bench::DisplayState>, segment: u32, seg: BTreeMap<u64, u32>, need_ref: bool, disp_off: usize,
                     /// Seconds spent waiting for the die (or, in the IO phase, the drive) to cool.
                     gate_s: f64,
                     /// Runs measured while the firmware forced CPUs idle / while the drive was at its warning temperature.
@@ -1464,7 +1473,9 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     last_oom: bench::Oom, oom_uncertain: Vec<Value>,
                     /// Seconds spent putting settings back (a phase's overrun past its deadline is reported
                     /// apart from this: `overrun_s` and `restore_s` in its quality record).
-                    restore_s: f64 }
+                    restore_s: f64,
+                    /// Seconds the machine had been suspended since its start, when last looked at (`slept`).
+                    asleep: f64 }
 
 /// Attempted runs in a row without a measurement after which a phase ends. Every one of them was
 /// thrown away for a reason that lasts (a machine kept busy by other programs, a drive that stays at
@@ -1479,13 +1490,13 @@ const POWER_WAIT: Duration = Duration::from_secs(120);
 impl Runner<'_> {
     fn new<'a>(c: &'a Ctx, rate: u64, ram: u64) -> Runner<'a> {
         Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
-                 cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), why: BTreeMap::new(),
+                 cool: [None; 4], last_hot: None, disp0: None, segment: 0, seg: BTreeMap::new(), need_ref: false, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), why: BTreeMap::new(),
                  runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
                  budget_meter: if cfg!(test) { centurion_helpers::runtel::BudgetMeter::disabled() } else { centurion_helpers::runtel::BudgetMeter::new() },
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0, io_seen: (0, 0), io_limited: false,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
-                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0 }
+                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0, asleep: suspended_s() }
     }
     /// Bytes the storage suite wrote today, every session counted.
     fn io_written_today(&self) -> u64 {
@@ -1604,6 +1615,47 @@ impl Runner<'_> {
         self.tally(phase, r.is_some(), thrown_away)?;
         Ok(r)
     }
+    /// The display before a run: the run's weight for it, 1 but for another brightness on battery, where the
+    /// whole machine's power is read. A panel that went off or on starts a new segment instead: its runs are
+    /// good runs with another zero, which the model gives every segment of its own.
+    fn note_display(&mut self, now: &bench::DisplayState, reference: bool) -> f64 {
+        let change = self.disp0.as_ref().map_or(bench::DisplayChange::None, |d0| d0.change(now));
+        if self.disp0.is_none() { self.disp0 = Some(now.clone()); }
+        match change {
+            bench::DisplayChange::Power => {
+                self.disp0 = Some(now.clone());
+                self.segment += 1;
+                self.need_ref = !reference;
+                eprintln!("\nthe internal display went off or on: the runs from here on are compared with a reference run of their own");
+                1.0
+            }
+            bench::DisplayChange::Brightness if self.c.battery => {
+                self.disp_off += 1;
+                if self.disp_off <= 2 { eprintln!("\nthe brightness changed during a session on battery: such runs count 20 % - leave the brightness alone while calibrating on battery"); }
+                0.2
+            }
+            _ => 1.0,
+        }
+    }
+    /// The segments of `rows` go into the signature beside them.
+    fn keep_segments(&self, cal: &mut Calibration, rows: &[Row]) {
+        for r in rows { if let Some(n) = self.seg.get(&r.t) { cal.row_seg.insert((r.sess, r.t), *n); } }
+    }
+    /// Whether the machine was suspended since the last look, `now` being what `suspended_s` reads. The next run
+    /// is then a reference: the die is cold and what the resume started is still running.
+    fn slept(&mut self, now: f64) -> bool {
+        let s = now - self.asleep;
+        self.asleep = now;
+        if s < 0.1 { return false; }
+        eprintln!("\nthe machine was suspended for {s:.0} s: a run it interrupted is thrown away and the next one is a reference run");
+        (self.need_ref, self.last_hot) = (true, None);
+        true
+    }
+    /// Whether the next run should be a reference: the panel went off or on, and the segment that starts
+    /// with it has none yet.
+    fn segment_wants_reference(&self) -> bool {
+        self.need_ref || self.disp0.as_ref().is_some_and(|d0| d0.change(&bench::display_state()) == bench::DisplayChange::Power)
+    }
     /// Counts thrown-away runs in a row (`BARREN_MAX`); a measured run starts the count again.
     fn tally(&mut self, phase: Phase, measured: bool, thrown_away: bool) -> Result<(), String> {
         if measured { self.barren = 0; }
@@ -1698,6 +1750,8 @@ impl Runner<'_> {
             }
         }
         let disp = bench::display_state();
+        let disp_w = self.note_display(&disp, cfg.is_empty());
+        let segment = self.segment;
         let skip: Vec<u32> = self.ballast.as_ref().map(|b| b.pid).into_iter().collect();
         let (fg, t1) = (bench::Foreign::snapshot(&skip), Instant::now());
         let sys0 = bench::SysCounters::read();
@@ -1720,6 +1774,8 @@ impl Runner<'_> {
         tele["t"] = json!(measured_at);
         tele["run"] = json!(self.runs);
         tele["reference"] = json!(cfg.is_empty());
+        tele["display"] = disp.to_json();
+        tele["segment"] = json!(segment);
         tele["cfg_count"] = json!(cfg.len());
         tele["cfg_preview"] = json!(cfg.iter().take(8).collect::<Vec<_>>());
         if let Ok(s) = &r {
@@ -1756,6 +1812,7 @@ impl Runner<'_> {
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
             if now != want { self.dropped += 1; return Ok(None); }
         }
+        if self.slept(suspended_s()) { self.dropped += 1; return Ok(None); }
         // The brakes stopped the ballast while this loaded run measured: part of it ran without the memory
         // pressure the load phase is about (its knobs would read as having relieved it). Thrown away; the
         // next run builds the ballast again (need_ballast). An OOM kill is kept: that is the knob's doing.
@@ -1795,9 +1852,9 @@ impl Runner<'_> {
             if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run discarded ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
         }
         // Package/thermal limits can confound the CPU results; keep missing data neutral.
-        // Avoid double-penalizing the same power limitation as the A1 telemetry.
-        let spent = if budget.is_some_and(|v|v>=centurion_helpers::runtel::BUDGET_GATE) && !is_hot(cfg) && matches!(phase,Phase::Idle|Phase::Load) {0.5} else {1.0};
-        w *= if telemetry_weight <= spent { why.take("power-or-thermal-limit", telemetry_weight) } else { why.take("power-budget", spent) };
+        // A budget that was already spent before the run costs no weight: the model has a term for the budget
+        // kept with the row, and under load a full one is the normal state.
+        w *= why.take("power-or-thermal-limit", telemetry_weight);
         // The drive reached its warning temperature: it may have throttled mid-suite.
         if let Some((t, lim)) = disk_hot {
             self.disk_hot += 1;
@@ -1812,23 +1869,11 @@ impl Runner<'_> {
             self.slc += 1;
             if self.slc <= 2 || self.slc % 10 == 0 { eprintln!("\nthe write speed fell by more than half mid-write (SLC cache exhausted): run counted at 30 % ({} such run(s))", self.slc); }
         }
-        // The display changed under the run (dimmed, blanked, brightness keys): its power is not comparable.
-        match &self.disp0 {
-            None => self.disp0 = Some(disp),
-            Some(d0) if *d0 != disp => {
-                w *= why.take("display", 0.2);
-                self.disp_off += 1;
-                if self.disp_off <= 2 { eprintln!("\nthe display changed during the session (brightness / blanking: {disp}): such runs count 20 % - turn off screen dimming and blanking for a calibration"); }
-            }
-            _ => {}
-        }
+        w *= why.take("display", disp_w);
         // Runs with severe external interference are not representative samples. The
         // regression already has reference drift correction, but down-weighting a run
         // cannot undo systematic bias from forced idle or competing workloads.
-        // Keep moderate disturbances for the robust fit and drop only severe ones. Judged on the final
-        // weight, after the SLC and display factors too: it was checked before them, so a run at 0.2 x 0.3
-        // was kept while one at 0.125 was dropped.
-        if forced > 0 || w < 0.20 {
+        if why.invalid() {
             self.dropped += 1;
             eprintln!("\ncalibration sample discarded: forced idle or severe external interference (weight {w:.2}: {})", why.line());
             return Ok(None);
@@ -1836,6 +1881,7 @@ impl Runner<'_> {
         // An OOM counter that could not be read: no measurement can say it ran without a kill.
         if oom_seen == bench::Oom::Unknown { self.dropped += 1; return Ok(None); }
         if !why.0.is_empty() { self.why.insert(measured_at, why.0); }
+        if segment > 0 { self.seg.insert(measured_at, segment); }
         match r { Ok(s) => Ok(Some(Done { s, oom, w, t: measured_at, temp, budget })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
     }
     /// Thermal conditions before a run. Hot: heat soak (every CPU busy; a top-up when the previous run
@@ -2239,6 +2285,55 @@ fn initial_design_count(total: usize, fraction: f64, factors: &[Factor], prior: 
     base.min(((total as f64 * target) as usize).max(floor).min(total))
 }
 
+/// Seconds this machine has been suspended since its start: the boot clock runs on in a sleep, the monotonic one
+/// stands still. The smallest of three readings, since the two clocks are not read in one step.
+fn suspended_s() -> f64 {
+    let read = |id| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::clock_gettime(id, &mut t) };
+        t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
+    };
+    (0..3).map(|_| { let awake = read(libc::CLOCK_MONOTONIC); read(libc::CLOCK_BOOTTIME) - awake }).fold(f64::INFINITY, f64::min)
+}
+
+/// Keeps the machine from suspending by itself for as long as it lives: logind's (or elogind's) own tool holds the
+/// lock while the program under it runs, a `cat` on a pipe that only this process holds open. However the
+/// calibration ends, SIGKILL included, the pipe closes and the lock goes with it.
+struct Awake(std::process::Child);
+
+impl Awake {
+    /// On battery the screen stays on as well: the whole machine's power is read there. On AC it may go off, which
+    /// costs one reference run and saves energy. The lid is left to the user's settings.
+    fn hold(battery: bool) -> Option<Awake> {
+        let a = Self::hold_with(&[&["systemd-inhibit"], &["elogind-inhibit"]], if battery { "sleep:idle" } else { "sleep" });
+        if a.is_none() { eprintln!("note: automatic sleep could not be blocked (no systemd-inhibit or elogind-inhibit, or it was refused): a run that a sleep interrupts is measured again later"); }
+        a
+    }
+    fn hold_with(tools: &[&[&str]], what: &str) -> Option<Awake> {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        tools.iter().find_map(|tool| {
+            // A process group of its own: Ctrl-C must not end the lock before everything is put back.
+            let mut child = std::process::Command::new(tool[0]).args(&tool[1..])
+                .args([&format!("--what={what}"), "--who=Centurion", "--why=Calibration is running", "--mode=block", "cat"])
+                .env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C").process_group(0)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+            // The tool starts `cat` only once it has the lock: an echo proves it.
+            let held = child.stdin.as_mut().is_some_and(|i| i.write_all(b"\n").is_ok()) && child.stdout.as_mut().is_some_and(|o| o.read_exact(&mut [0]).is_ok());
+            let a = Awake(child);
+            held.then_some(a)
+        })
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
 /// Saves the signature. A failure stops the session (STOP: the runs end and everything is put back)
 /// and is returned, so no session reports results it could not store.
 fn save(cal: &Calibration) -> Result<(), String> {
@@ -2338,7 +2433,9 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
                     /// The seed of the design's random stream (`design_seed`), kept in its quality record.
                     seed: u64,
                     /// What the runs cost, for the phase's deadline (`Design::may_start`).
-                    clock: Clock, retune: Retune, dependency: DependencyChecks, local: LocalScreen }
+                    clock: Clock, retune: Retune, dependency: DependencyChecks, local: LocalScreen,
+                    /// Runs written to the signature by the last commit.
+                    saved: std::cell::Cell<usize> }
 
 /// Opt-in diagnostic classification, not a new model feature or Verify/Apply path.
 const DEPENDENCY_LIMIT: usize = 3;
@@ -2493,6 +2590,9 @@ impl QualityBase {
 /// placement and random 5-7 blocks there: no gain over a fixed gap (classic coverage fell).
 fn ref_due(i: usize) -> bool { i % 6 == 5 }
 
+/// Measured runs after which a phase writes them down (`Design::save_often`).
+const SAVE_EVERY: usize = 6;
+
 /// Whether a phase may shorten exploratory design runs (`CENTURION_FAST_SCAN`: a short run
 /// keeps only its power objective). Idle only: in the load phase the
 /// shorter workload took the memory work out of the package-power window, so the shortened run's
@@ -2519,6 +2619,12 @@ impl Design<'_> {
         self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
     fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), String> {
+        rn.slept(suspended_s());
+        if !cfg.is_empty() && !rn.refused(cfg) && rn.segment_wants_reference() {
+            // Asked for once: a reference that could not be measured does not hold the design up.
+            rn.need_ref = false;
+            self.exec(cal, rn, &Cfg::new(), false)?;
+        }
         let t = Instant::now();
         let refused = rn.refused(cfg);
         // Decision-driven probes always measure every objective in the established suite;
@@ -2570,8 +2676,14 @@ impl Design<'_> {
                           u.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "));
             }
         }
+        self.save_often(cal, rn);
         self.spent += t.elapsed().as_secs_f64();
         Ok(())
+    }
+    /// Commits once `SAVE_EVERY` runs were measured since the last commit, so that a crash, a freeze or a power
+    /// cut costs no more than those. The models are not refitted for it.
+    fn save_often(&self, cal: &mut Calibration, rn: &Runner) {
+        if self.runs.len() >= self.saved.get() + SAVE_EVERY { self.commit(cal, rn); }
     }
     /// An error ends the phase (interrupted, the power source gone, the ballast braked, the write
     /// budget): the runs measured since the last commit are committed first, when there are enough
@@ -2614,6 +2726,7 @@ impl Design<'_> {
         self.commit_rows(cal, rn, rows);
     }
     fn commit_rows(&self, cal: &mut Calibration, rn: &Runner, rows: Vec<Row>) {
+        self.saved.set(self.runs.len());
         let mut q = session_quality(&rows, self, rn);
         // Per attempt, without the heat soaks: `run_cost_hint` adds `heat_secs` to hot runs itself.
         // The soaks as timed: hot runs of a batch follow each other and only the first pays a full
@@ -2622,6 +2735,7 @@ impl Design<'_> {
         let soak = (rn.soak_s - self.soak0).max(0.0);
         q["run_secs"] = json!(((self.spent - soak) / self.tries.max(1) as f64).max(0.0));
         for r in &rows { if let Some(why) = rn.why.get(&r.t) { cal.row_why.insert((r.sess, r.t), why.clone()); } }
+        rn.keep_segments(cal, &rows);
         cal.put_session(self.phase, self.sess, rows);
         // The environment this session ran in (BIOS, microcode, boot parameters): rows of another one count less.
         let (h, e) = calib::env_current();
@@ -2702,8 +2816,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
                          clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default(),
-                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default() };
+                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default(), saved: Default::default() };
     rn.disp0 = None;
+    (rn.segment, rn.need_ref) = (0, false);
     rn.barren = 0;
     // Quality metadata belongs to this phase rather than previous phases.
     rn.preflight_retries = 0;
@@ -2897,6 +3012,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 let scale = row_scale(&d.runs, phase, &d.meta);
                 let oom0 = rn.oom_uncertain.len();
                 d.exec(cal, rn, &none, false)?;
+                let segment = rn.segment;
                 for (r, ord) in confirm_order(uniq.len(), reps, seed).into_iter().enumerate() {
                     for i in ord { d.exec(cal, rn, &uniq[i].0, false)?; }
                     if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none, false)?; }
@@ -2906,7 +3022,8 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 // confirmation's runs on the frozen scale, against their own references.
                 let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
                 let held = rows_on(&scale, d.runs.get(first..).unwrap_or_default(), phase, sess, kernel, n_total, &d.meta);
-                let clean = rn.oom_uncertain.len() == oom0;
+                // Nor one the panel went off or on in: its references would stand for two zeros.
+                let clean = rn.oom_uncertain.len() == oom0 && rn.segment == segment;
                 let (mut checks, mut surprises) = (0u64, 0u64);
                 for (cfg, gs) in &uniq {
                     for (g, mu, sd) in gs {
@@ -2991,12 +3108,13 @@ fn phase_hyp(cal: &Calibration, phase: Phase) -> Vec<(String, Vec<u64>)> {
 }
 
 /// Fingerprint of what a phase's refit reads: every row of the phase (configuration, objectives,
-/// weight, time, session, source, context, version, field flag) and the power source its model uses.
+/// weight, time, session and segment, source, context, version, field flag) and the power source its model uses.
 fn retune_input(cal: &Calibration, phase: Phase) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for r in cal.rows.iter().filter(|r| r.phase == phase) {
-        (&r.cfg, r.sess, r.t, r.w.to_bits(), r.y.map(f64::to_bits), r.src.name(), &r.cx, r.bv, r.field, r.pos.to_bits()).hash(&mut h);
+        cal.row_seg.get(&(r.sess, r.t)).hash(&mut h);
+        (&r.cfg, r.sess, r.t, cal.run_weight(r).to_bits(), r.y.map(f64::to_bits), r.src.name(), &r.cx, r.bv, r.field, r.pos.to_bits()).hash(&mut h);
     }
     cal.pwr_source(phase).map(|s| s.name()).hash(&mut h);
     h.finish()
@@ -3489,7 +3607,7 @@ fn guard_main() {
     unsafe { for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] { libc::signal(s, libc::SIG_IGN); } }
     let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
     for _ in 0..20 {
-        if ![JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) { return; }
+        if !recovery_left() { return; }
         let done = std::process::Command::new("/proc/self/exe").arg("--restore").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()).status();
         if done.is_ok_and(|s| s.success()) { return; }
@@ -3708,7 +3826,7 @@ fn main() {
     if flag("--restore") {
         if centurion_helpers::calibration_hold().is_some() { die("live calibration hold: stop it before manual recovery"); }
         let mut j = Journal::load().unwrap_or_else(|e| die(&e));
-        let n = j.entries.len();
+        let (n, wifi) = (j.entries.len(), centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL));
         let errs = restore_all(&mut j);
         let left = j.entries.len();
         println!("restored {} of {n} file(s)", n - left);
@@ -3716,6 +3834,11 @@ fn main() {
             std::fs::remove_file(JOURNAL).unwrap_or_else(|e| die(&format!("journal: {e}")));
             println!("{left} original(s) explicitly dropped; live values may remain changed");
         } else if left > 0 { eprintln!("{left} original(s) retained; run --restore again"); }
+        if wifi && !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { println!("the interrupted Wi-Fi probe is cleaned up"); }
+        else if wifi && flag("--drop") {
+            std::fs::remove_file(WIFI_JOURNAL).unwrap_or_else(|e| die(&format!("Wi-Fi journal: {e}")));
+            println!("the Wi-Fi adapter's record explicitly dropped; Wi-Fi may stay off until the next start of the computer");
+        }
         if !errs.is_empty() { die(&format!("restoration incomplete: {}", errs.join("; "))); }
         centurion_helpers::stability::inflight_clear();
         if centurion_helpers::calibration_hold().is_none() { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); centurion_helpers::stability::record_calibration(false); }
@@ -3733,6 +3856,7 @@ fn main() {
     if flag("--boot-run") { std::process::exit(boot_run()); }
     if !Journal::load().unwrap_or_else(|e| die(&e)).entries.is_empty()
         || centurion_helpers::calctx::recovery_exists(FAN_JOURNAL)
+        || centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL)
         || centurion_helpers::calctx::recovery_exists(centurion_helpers::calctx::SCENE_JOURNAL) {
         die("an interrupted run left changes: sudo centurion-calibrate --restore first");
     }
@@ -3863,6 +3987,7 @@ fn main() {
     // The probe measures no phase: the power source on record stays that of the calibration.
     if !flag("--wifi-probe") { cal.on_battery = src == "battery"; }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
+    let _awake = Awake::hold(ctx.battery);
     if let Some((names, goal, rounds)) = race {
         let r = verify_race(&cal, &ctx, &names, goal, rounds, rate, ram, &kernel);
         centurion_helpers::autotune::evidence_taint(&ev0);
@@ -4075,8 +4200,12 @@ fn take_hold(why: &str) -> bool {
 }
 
 const FAN_JOURNAL: &str = "/run/centurion/calibrate-fan.json";
+/// Whether anything a calibration changed is still on record.
+fn recovery_left() -> bool {
+    [JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL, WIFI_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p))
+}
 fn ensure_recovery_clear() {
-    if [JOURNAL, FAN_JOURNAL, centurion_helpers::calctx::SCENE_JOURNAL].iter().any(|p| centurion_helpers::calctx::recovery_exists(p)) {
+    if recovery_left() {
         die("calibration restoration incomplete; run --restore before another session");
     }
 }
@@ -4812,6 +4941,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         }
         // The runs join the design log when every change is a knob the model calibrates from the same reference.
         if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && skipped.is_empty() && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
+            rn.keep_segments(cal, rows);
             cal.put_session(ph, sess, rows.clone());
             stored = true;
         }
@@ -5242,6 +5372,44 @@ fn wifi_restart(iface: &str, how: WifiRestart, card: &std::path::Path, driver: &
     }
 }
 
+/// The adapter a probe restarts. A process killed between "off" and "on" leaves no Wi-Fi behind, so this is written
+/// before the first restart and removed after the last one, with the original setting back in place.
+#[derive(Clone, Debug, PartialEq)]
+struct WifiCard { iface: String, how: WifiRestart, card: PathBuf, driver: PathBuf }
+
+impl WifiCard {
+    fn encode(&self) -> String {
+        json!({"iface": self.iface, "restart": if self.how == WifiRestart::Driver { "driver" } else { "interface" }, "card": self.card, "driver": self.driver}).to_string()
+    }
+    fn decode(text: &str) -> Option<WifiCard> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let path = |k: &str, root: &str| v[k].as_str().map(PathBuf::from)
+            .filter(|p| p.starts_with(root) && p.components().all(|c| c != std::path::Component::ParentDir));
+        Some(WifiCard {
+            iface: v["iface"].as_str().filter(|i| !i.is_empty() && !i.contains('/') && *i != "." && *i != "..")?.to_owned(),
+            how: match v["restart"].as_str()? { "driver" => WifiRestart::Driver, "interface" => WifiRestart::Interface, _ => return None },
+            card: path("card", "/sys/devices")?, driver: path("driver", "/sys/bus")?,
+        })
+    }
+    /// Starts the adapter again. One that was taken out meanwhile has nothing to go back to; a name that
+    /// belongs to another adapter by now is left alone.
+    fn back(&self, restart: impl FnOnce(&WifiCard) -> Result<(), String>) -> Result<(), String> {
+        if !self.card.exists() { return Ok(()); }
+        if self.how == WifiRestart::Interface && !self.card.join("net").join(&self.iface).exists() {
+            return Err(format!("{}: the Wi-Fi interface is gone from its adapter", self.iface));
+        }
+        restart(self)
+    }
+}
+
+/// Brings back the adapter of an unfinished probe; nothing to do without a record.
+fn wifi_back() -> Result<(), String> {
+    if !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { return Ok(()); }
+    let w = centurion_helpers::read_root_file(WIFI_JOURNAL, 4096).as_deref().and_then(WifiCard::decode).ok_or("Wi-Fi journal unreadable; retained")?;
+    w.back(|w| wifi_restart(&w.iface, w.how, &w.card, &w.driver))?;
+    std::fs::remove_file(WIFI_JOURNAL).map_err(|e| format!("Wi-Fi journal: {e}"))
+}
+
 /// `--wifi-probe`: 802.11 power save off and on in 15 s blocks, while the local gateway (and nothing else) is
 /// pinged about twice a second: what a packet after a quiet moment waits for the radio. Autotune takes it in place
 /// of its estimate. The setting goes back whatever happens; the network's name and addresses are not stored.
@@ -5290,6 +5458,10 @@ fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> 
         if let Err(e) = j.set(key, v) { failed = Some(format!("{key}: {e}")); break; }
         let mut t0 = t0;
         if restart != WifiRestart::No && running != Some(v) {
+            if running.is_none() {
+                let w = WifiCard { iface: iface.clone(), how: restart, card: card.clone(), driver: driver.clone() };
+                if let Err(e) = centurion_helpers::write_root_file(WIFI_JOURNAL, w.encode().as_bytes()) { failed = Some(e); break; }
+            }
             running = Some(v);
             if let Err(e) = wifi_restart(&iface, restart, &card, &driver) { failed = Some(e); break; }
             let Some(p) = connected() else { failed = Some(format!("Wi-Fi did not connect again within {} s: nothing stored", WIFI_BACK.as_secs())); break };
@@ -5314,7 +5486,7 @@ fn wifi_main(cal: &mut Calibration, secs: u64, key: &str) -> Result<(), String> 
     eprintln!();
     let errs = j.restore();
     // The adapter still runs with the last value tried.
-    let back = if running.is_some() { wifi_restart(&iface, restart, &card, &driver) } else { Ok(()) };
+    let back = wifi_back();
     if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
     back?;
     if let Some(e) = failed { return Err(e); }
@@ -5400,6 +5572,31 @@ mod tests {
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    #[test]
+    fn a_killed_wifi_probe_leaves_a_record_that_brings_the_adapter_back() {
+        let w = WifiCard { iface: "wlan0".into(), how: WifiRestart::Driver, card: "/sys/devices/pci0000:00/0000:04:00.0".into(), driver: "/sys/bus/pci/drivers/rtw89_8852ce".into() };
+        assert_eq!(WifiCard::decode(&w.encode()), Some(w.clone()));
+        for (from, to) in [("wlan0", "../x"), ("/sys/devices/", "/tmp/"), ("/sys/bus/", "/sys/bus/../../tmp/"), (":\"driver\"", ":\"no\""), ("{", "")] {
+            assert!(w.encode().contains(from), "{from}");
+            assert_eq!(WifiCard::decode(&w.encode().replacen(from, to, 1)), None, "{from}");
+        }
+        let card = std::env::temp_dir().join(format!("centurion-wifi-card-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&card);
+        // Taken out: nothing is started, nothing is left to do.
+        let mut w = WifiCard { card: card.clone(), ..w };
+        assert_eq!(w.back(|_| panic!("no adapter")), Ok(()));
+        // Without its driver the card has no interface; that is what the driver's start brings back.
+        std::fs::create_dir_all(&card).unwrap();
+        assert_eq!(w.back(|_| Err("busy".into())), Err("busy".into()));
+        assert_eq!(w.back(|_| Ok(())), Ok(()));
+        // An interface is started by name only while it is this card's.
+        w.how = WifiRestart::Interface;
+        assert!(w.back(|_| panic!("another adapter's name")).is_err());
+        std::fs::create_dir_all(card.join("net/wlan0")).unwrap();
+        assert_eq!(w.back(|_| Ok(())), Ok(()));
+        std::fs::remove_dir_all(card).unwrap();
     }
 
     /// A switch goes back first, then only what it reset, each row behind those it depends on; what was refused
@@ -6279,7 +6476,7 @@ mod tests {
         let mut d = Design { phase: Phase::Io, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: f64::INFINITY, spent: 0.0,
                              meta: Meta::new(&cal, calib::PowerSrc::Rapl, String::new()), strategy: "test", tries: 0, checked: false, soak0: 0.0, q0: QualityBase::of(&rn), seed: 0,
-                             clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         assert_eq!(d.left(&rn), 4);
         rn.io.reserve("b", today(), gib(4.0));
         assert_eq!(rn.io_left(), 1);
@@ -6328,6 +6525,10 @@ mod tests {
         let mut cal = Calibration::default();
         cal.kernel = "7.4.1-x".into();
         cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.2));
+        // These runs were CPU-bound by other processes. An unexplained 0.2 on AC means a legacy display penalty.
+        for r in &cal.rows {
+            cal.row_why.insert((r.sess, r.t), BTreeMap::from([("busy".into(), r.w)]));
+        }
         let p = progress(&cal, Phase::Idle, &fs);
         assert!(p.runs == 100 && p.stage() == Stage::Base, "{}", p.line());
         assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.2 * calib::OTHER_KERNEL).abs() < 1e-9);
@@ -6342,6 +6543,32 @@ mod tests {
         assert_eq!(initial_design_count(40, 0.55, &fs, &cfg(0.02)), 22);
         assert!(initial_design_count(40, 0.55, &fs, &cfg(1.0)) < 22);
     }
+    /// The display costs a run on AC nothing; a panel that goes off or on starts a segment with a reference of its own.
+    #[test]
+    fn the_display_starts_a_segment_and_weakens_nothing_on_ac() {
+        let ctx = |battery| Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery, bat_period: None,
+                                  heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let disp = |b: &str, p: &str| bench::DisplayState { backlight: vec![("nvidia_0".into(), b.into())], power: vec![("card1-eDP-1".into(), p.into())] };
+        let (ac, bat) = (ctx(false), ctx(true));
+        let mut rn = Runner::new(&ac, 0, 0);
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.note_display(&disp("10", "On"), false), rn.segment, rn.need_ref), (1.0, 1.0, 0, false));
+        // Off before a candidate: a new segment that still wants its reference; off before a reference: it has it.
+        assert_eq!((rn.note_display(&disp("10", "Off"), false), rn.segment, rn.need_ref), (1.0, 1, true));
+        assert_eq!((rn.note_display(&disp("10", "Off"), false), rn.segment), (1.0, 1));
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.segment, rn.need_ref), (1.0, 2, false));
+        // On battery the whole machine is read: another brightness still counts less, a panel off is a segment as on AC.
+        let mut rn = Runner::new(&bat, 0, 0);
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.note_display(&disp("10", "On"), false), rn.segment), (1.0, 0.2, 0));
+        assert_eq!((rn.note_display(&disp("10", "Off"), true), rn.note_display(&disp("10", "Off"), false), rn.segment), (1.0, 1.0, 1));
+
+        // The segment reaches the signature with its rows.
+        let mut rn = Runner::new(&ac, 0, 0);
+        rn.seg = [(103, 1), (104, 1)].into();
+        let mut cal = Calibration::default();
+        rn.keep_segments(&mut cal, &[Row { sess: 7, t: 102, ..Default::default() }, Row { sess: 7, t: 103, ..Default::default() }]);
+        assert_eq!(cal.row_seg, BTreeMap::from([((7, 103), 1)]));
+    }
+
     /// AT-11: the causes of a run's weight are kept apart and reach the row they belong to.
     #[test]
     fn a_weakened_run_keeps_its_causes() {
@@ -6351,14 +6578,19 @@ mod tests {
         let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
                         heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
         let mut rn = Runner::new(&ctx, 0, 0);
+        // Three small causes together are a weak run, not a lost one.
+        let causes = |v: &[(&str, f64)]| { let mut c = Causes::default(); for (k, w) in v { c.take(k, *w); } c.invalid() };
+        assert_eq!([causes(&[("irq", 0.5), ("disk", 0.5), ("network", 0.5)]), causes(&[("busy", 0.21), ("slc-cache", 0.3)]), causes(&[("busy", 0.19)]), causes(&[("forced-idle", 0.1)])],
+                   [false, false, true, true]);
         rn.why.insert(103, why.0);
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 6, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         for i in 0..6 { d.runs.push(Run { order: i, t: 100 + i as u64, w: if i >= 3 { 0.2 } else { 1.0 }, ..run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]) }); }
         let mut cal = Calibration::default();
         d.commit(&mut cal, &rn);
+        for r in &mut cal.rows { r.src = calib::PowerSrc::Battery; } // on AC the display weakens no run
         let back = Calibration::from_json(&serde_json::from_str(&cal.to_json().to_string()).unwrap());
         assert_eq!(back.row_why, cal.row_why);
         // Rows without a kept cause say so.
@@ -6382,7 +6614,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
@@ -6392,6 +6624,50 @@ mod tests {
         assert!(d.exec(&mut cal, &mut rn, &Vec::new(), false).is_err());
         assert_eq!(cal.rows.iter().filter(|r| r.sess == 7 && r.phase == Phase::Idle).count(), 6, "the measured runs are in the signature");
         assert_eq!(cal.quality.len(), 1);
+    }
+
+    /// A crash costs at most the runs since the last multiple of `SAVE_EVERY`, also in the first scan.
+    #[test]
+    fn runs_are_saved_every_six() {
+        let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
+                        heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let rn = Runner::new(&ctx, 0, 0);
+        let refs = BTreeMap::new();
+        let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 60, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
+                             t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
+        let mut cal = Calibration::default();
+        for i in 0..15 {
+            d.runs.push(Run { order: i, t: 100 + i as u64, ..run(if i % 6 == 0 { Vec::new() } else { vec![("vm.a".into(), "1".into())] }, &[(Metric::WakeP99Us, 100.0 + i as f64)]) });
+            d.save_often(&mut cal, &rn);
+            assert_eq!(cal.rows.len(), (i + 1) / SAVE_EVERY * SAVE_EVERY);
+        }
+        // Another commit starts the count again, and a session keeps one record however often it is saved.
+        d.commit(&mut cal, &rn);
+        assert_eq!((cal.rows.len(), d.saved.get(), cal.quality.len()), (15, 15, 1));
+    }
+
+    #[test]
+    fn a_suspend_asks_for_a_reference() {
+        let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
+                        heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let mut rn = Runner::new(&ctx, 0, 0);
+        let t = suspended_s();
+        assert!((t - rn.asleep).abs() < 0.1 && t > -0.1, "{t}");
+        rn.last_hot = Some(Instant::now());
+        assert!(!rn.slept(t + 0.01) && !rn.need_ref && rn.last_hot.is_some());
+        assert!(rn.slept(t + 60.0) && rn.need_ref && rn.last_hot.is_none());
+        assert!(!rn.slept(t + 60.0), "one sleep counts once");
+    }
+
+    #[test]
+    fn the_sleep_lock_ends_with_its_holder() {
+        assert!(Awake::hold_with(&[&["no-such-inhibitor"], &["false"]], "sleep").is_none());
+        let a = Awake::hold_with(&[&["no-such-inhibitor"], &["sh", "-c", "exec cat"]], "sleep").expect("the second tool holds it");
+        let pid = a.0.id();
+        assert!(PathBuf::from(format!("/proc/{pid}")).exists());
+        drop(a);
+        assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
     }
 
     /// A phase's quality record counts that phase's events: the Runner lives for the whole session,
@@ -6409,7 +6685,7 @@ mod tests {
         let refs = BTreeMap::new();
         let d = Design { phase: Phase::Load, bs: Benches::default(), fast_scan: false, sess: 8, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                          t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::of(&rn),
-                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         // The second phase: 2 thrown away, one more refusal, one IRQ storm, one disk one.
         rn.dropped += 2;
         rn.unwritable.push(("vm.b".into(), "1".into()));
