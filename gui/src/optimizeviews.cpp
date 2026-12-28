@@ -22,7 +22,6 @@
 #include "tunerail.h"
 #include "unlock.h"
 
-#include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -96,18 +95,13 @@ public:
             area_->setUpdatesEnabled(false);
             if (area_->property("subject").toString() == subject) at_ = area_->verticalScrollBar()->value();
             area_->setProperty("subject", subject);
+            knobs::holdFocus(area_);
         }
         empty(column);
     }
     ~Refill() {
         if (!area_) return;
-        // Qt would show the new widgets and place them one event later, which is one picture too late.
-        const auto parts = host_->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
-        for (QWidget *w : parts) if (!w->testAttribute(Qt::WA_WState_ExplicitShowHide)) w->show();
-        host_->layout()->activate();
-        QEvent placed(QEvent::LayoutRequest);
-        QApplication::sendEvent(host_, &placed);
-        area_->verticalScrollBar()->setValue(at_);
+        knobs::placeNow(area_, [this] { return at_; });
         area_->setUpdatesEnabled(true);
     }
     Q_DISABLE_COPY_MOVE(Refill)
@@ -382,8 +376,9 @@ void Page::listRows(bool keep) {
             order << list_->remark(QStringLiteral("discovered"), tr("Also offered by this kernel, unknown to Centurion and shown only: %1").arg(items.join(QStringLiteral(", "))).toHtmlEscaped());
         }
     }
+    // More or fewer settings of the same group are no reason to go back to the top.
+    list_->setSubject(query.isEmpty() && level_ != Level::Changed ? group_ : QStringLiteral("@") + query);
     list_->arrange(order);
-    if (!keep) list_->verticalScrollBar()->setValue(0);
     updateSoon();
 }
 
@@ -1210,6 +1205,7 @@ void Page::fillReport() {
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == reportSignature_) return;
     reportSignature_ = print;
+    reportList_->setSubject(goal_ + QString::number(report_.when));
     reportHeads_->setVisible(!report_.d.isEmpty() && !all.changes.isEmpty());
     reportHeads_->setMissing(table_.isEmpty(), [this] { tab_->openCalibration(false); });
     reportList_->clear();
@@ -1594,6 +1590,7 @@ void Page::fillPreset() {
     presetSignature_ = print;
     presetHeads_->setVisible(!s.changes.isEmpty());
     presetHeads_->setMissing(table_.isEmpty(), [this] { tab_->openCalibration(false); });
+    presetList_->setSubject(preset_);
     presetList_->clear();
     QList<QWidget *> order;
     QSet<QString> named;

@@ -2788,6 +2788,45 @@ static void optimizeLazyTest() {
         }
         tab.resize(1700, 900);
         QCoreApplication::processEvents();
+        // Back to stock with the key of the row: the key goes, and the focus stays in this row.
+        number->setValue(35);
+        QCoreApplication::processEvents();
+        auto *undo = found->findChild<QPushButton *>(QStringLiteral("knobUndo"));
+        CHECK(undo && undo->isVisible());
+        undo->setFocus();
+        undo->click();
+        QCoreApplication::processEvents();
+        CHECK(number->value() == 60 && undo->isHidden() && found->isAncestorOf(tab.window()->focusWidget()));
+        // A list: rows come and go above, a cleared one is filled again, and the picture stays; another subject starts at the top.
+        {
+            knobs::List list;
+            list.resize(400, 200);
+            QList<QWidget *> all;
+            const auto fill = [&] { all.clear(); for (int i = 0; i < 20; ++i) { auto *b = new QWidget(list.host()); b->setFocusPolicy(Qt::StrongFocus); b->setFixedHeight(40); b->hide(); all << b; } };
+            fill();
+            list.setSubject(QStringLiteral("a"));
+            list.arrange(all);
+            list.show();
+            QCoreApplication::processEvents();
+            list.verticalScrollBar()->setValue(410);
+            all.at(12)->setFocus();
+            auto fewer = all;
+            fewer.removeAt(12);
+            fewer.removeAt(2);
+            list.arrange(fewer);
+            QCoreApplication::processEvents();
+            CHECK(list.verticalScrollBar()->value() == 370);  // one row less above
+            list.arrange(all);
+            CHECK(list.verticalScrollBar()->value() == 410);
+            list.clear();
+            fill();
+            list.arrange(all);
+            QCoreApplication::processEvents();
+            CHECK(list.verticalScrollBar()->value() == 410);
+            list.setSubject(QStringLiteral("b"));
+            list.arrange(all.mid(1));
+            CHECK(list.verticalScrollBar()->value() == 0);
+        }
         // One frame: the three panels and the names of the columns stand at one place in every view and on every page of it.
         search->clear();
         const auto settle = [] { for (int i = 0; i < 5; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };

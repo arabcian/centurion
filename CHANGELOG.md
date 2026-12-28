@@ -13,6 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A clock cap above what the CPU can do becomes its highest clock**, in the field and in a preset, instead of being refused or reported as not in effect.
 - **The allowed range names its unit** ("1 ms – 10 s" instead of "1000 – 10000000"), and the panel says what a number without a unit counts as.
 - **The panel beside the settings no longer flickers or jumps when a value changes.** It is filled in one step and stays where it was scrolled to.
+- **The lists stay where they are.** Going back to stock, "Show all", taking a proposed change out or folding a part of the proposal open no longer
+  scrolls the list elsewhere or selects another setting.
 - **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
   read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
 
