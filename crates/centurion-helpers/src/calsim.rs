@@ -971,8 +971,7 @@ fn weight_rules() {
         .flat_map(|(m, s)| (0..jobs.len()).map(move |j| (j, m, s))).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(vec![BTreeMap::<(u64, u64), f64>::new(); jobs.len()]);
-    std::thread::scope(|sc| for _ in 0..4 { sc.spawn(|| loop {
-        let Some(&(j, m, s)) = tasks.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) else { break };
+    std::thread::scope(|sc| for _ in 0..4 { sc.spawn(|| while let Some(&(j, m, s)) = tasks.get(next.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) {
         let (_, strength, rule) = jobs[j];
         let mut machine = Scenario::realistic(m);
         (machine.budget, machine.sessions, machine.noise.budget) = (240, 4, strength);
@@ -981,7 +980,10 @@ fn weight_rules() {
         for _ in 0..machine.sessions {
             b.session();
             b.run(&Cfg::new());
-            for i in 0..machine.budget / machine.sessions { if let Some(c) = design.next() { b.run(&c); } if ref_due(i) { b.run(&Cfg::new()); } }
+            for i in 0..machine.budget / machine.sessions {
+                if let Some(c) = design.next() { b.run(&c); }
+                if ref_due(i) { b.run(&Cfg::new()); }
+            }
         }
         let per = b.rows.len() / machine.sessions;
         for (i, r) in b.rows.iter_mut().enumerate() {
