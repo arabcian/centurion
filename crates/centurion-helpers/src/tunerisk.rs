@@ -394,7 +394,7 @@ pub fn unmet(key: &str, want: Words, live: Words) -> Option<&'static Need> {
 
 pub fn need_refusal(need: &Need, now: Option<String>) -> Refusal {
     let text = match need.value { Some(v) => format!("works only with {} = {v}", need.on), None => format!("works only while {} is not none", need.on) };
-    Refusal { needs: Some((need.on.into(), need.value.map(str::to_owned))), ..Refusal::new(Code::NeedsFirst, text) }.now(now)
+    Refusal::new(Code::NeedsFirst, text).needs(need.on, need.value).now(now)
 }
 
 /// Puts `rows` into an order in which no pair is the wrong way round at any moment, and a row comes after the one it
@@ -428,32 +428,13 @@ pub fn write_order(rows: &mut Vec<&'static Tunable>, want: Lookup, live: Lookup,
 
 // ── typed values ──────────────────────────────────────────────────────────
 
-/// Which numbers between the limits the kernel keeps, and what it makes of the others.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Step { Down(i64), Up(i64), Pow2Down, Pow2Up }
-
-impl Step {
-    pub fn to_json(self) -> Value { match self { Step::Down(n) | Step::Up(n) => json!(n), Step::Pow2Down | Step::Pow2Up => json!("pow2") } }
-
-    /// The nearest kept values at or below and at or above `n`.
-    pub fn around(self, n: i64) -> (i64, i64) {
-        match self {
-            Step::Down(s) | Step::Up(s) => {
-                let below = n.div_euclid(s) * s;
-                (below, if below == n { n } else { below.saturating_add(s) })
-            }
-            Step::Pow2Down | Step::Pow2Up if n < 1 => (n, n),
-            Step::Pow2Down | Step::Pow2Up => {
-                let below = 1i64 << (63 - n.leading_zeros());
-                (below, if below == n { n } else { below.saturating_mul(2) })
-            }
-        }
-    }
-
-    pub fn apply(self, n: i64) -> i64 {
-        let (below, above) = self.around(n);
-        if matches!(self, Step::Down(_) | Step::Pow2Down) { below } else { above }
-    }
+/// The nearest numbers at or below and at or above `n` that `rounds` leaves alone. Looks no further than two seconds of
+/// milliseconds: the only risky rows the kernel rounds are kept in timer ticks.
+fn neighbours(n: i64, rounds: &dyn Fn(i64) -> i64) -> Vec<i64> {
+    let kept = |n: &i64| rounds(*n) == *n;
+    let below = (1..2000).filter_map(|d| n.checked_sub(d)).take_while(|n| *n > 0).find(kept);
+    let above = (1..2000).filter_map(|d| n.checked_add(d)).find(kept);
+    below.into_iter().chain(above).collect()
 }
 
 /// What `normalize` has to know about a row.
@@ -463,7 +444,8 @@ pub struct Shape<'a> {
     pub risk: Risk,
     pub unit: &'a str,
     pub options: &'a [String],
-    pub step: Option<Step>,
+    /// What the kernel makes of a number.
+    pub rounds: &'a dyn Fn(i64) -> i64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -509,12 +491,12 @@ pub fn normalize(shape: &Shape, v: &Value) -> Result<Normal, Refusal> {
         Value::Bool(b) => if *b { "1".into() } else { "0".into() },
         _ => return Err(Refusal::new(Code::Malformed, "value must be a string or number")),
     };
-    let malformed = |error: String, near: Option<String>| Refusal { near: near.into_iter().collect(), ..Refusal::new(Code::Malformed, error).tried(raw.as_str()) };
+    let malformed = |error: String, near: Option<String>| Refusal::new(Code::Malformed, error).tried(raw.as_str()).near(near.into_iter().collect());
     let strict = shape.risk >= Risk::High;
-    let (value, step) = match shape.kind {
+    let (value, rounded) = match shape.kind {
         Kind::Int { .. } => {
             let n = number(&raw, shape.unit).ok_or_else(|| malformed(format!("'{raw}' is not an integer"), None))?;
-            (n.to_string(), shape.step.filter(|s| s.apply(n) != n).map(|s| (s, n)))
+            (n.to_string(), Some((shape.rounds)(n)).filter(|kept| *kept != n))
         }
         Kind::Bool => (on_off(&raw).ok_or_else(|| malformed(format!("'{raw}' is not 0/1"), None))?.to_owned(), None),
         Kind::Choice => {
@@ -525,13 +507,13 @@ pub fn normalize(shape: &Shape, v: &Value) -> Result<Normal, Refusal> {
     };
     if strict {
         if value != raw { return Err(malformed(format!("'{raw}' has to be written as '{value}'"), Some(value))); }
-        if let Some((step, n)) = step {
-            let (below, above) = step.around(n);
-            return Err(Refusal { near: vec![below.to_string(), above.to_string()], ..Refusal::new(Code::OffStep, format!("{n} is between {below} and {above}")).tried(raw) });
+        if rounded.is_some() {
+            let near: Vec<String> = neighbours(value.parse().unwrap_or(0), shape.rounds).iter().map(i64::to_string).collect();
+            return Err(Refusal::new(Code::OffStep, format!("{value} is no value the kernel keeps")).tried(raw).near(near));
         }
         return Ok(Normal { value, asked: None });
     }
-    let value = step.map_or(value, |(s, n)| s.apply(n).to_string());
+    let value = rounded.map_or(value, |kept| kept.to_string());
     let asked = (value != raw).then_some(raw);
     Ok(Normal { value, asked })
 }
@@ -656,9 +638,9 @@ mod tests {
         assert_eq!(of("vm.min_free_kbytes", None), json!({"risk": 2, "risk_why": "memory"}));
     }
 
-    fn norm(kind: Kind, risk: Risk, unit: &str, options: &[&str], step: Option<Step>, v: impl Into<Value>) -> Result<Normal, Refusal> {
+    fn norm(kind: Kind, risk: Risk, unit: &str, options: &[&str], rounds: Option<&dyn Fn(i64) -> i64>, v: impl Into<Value>) -> Result<Normal, Refusal> {
         let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
-        normalize(&Shape { kind, risk, unit, options: &options, step }, &v.into())
+        normalize(&Shape { kind, risk, unit, options: &options, rounds: rounds.unwrap_or(&|n| n) }, &v.into())
     }
     const INT: Kind = Kind::Int { min: 0, max: 1 << 40 };
 
@@ -685,22 +667,22 @@ mod tests {
         assert!(norm(Kind::Bool, Risk::Low, "", &[], None, json!([1])).is_err());
     }
 
+    fn up4(n: i64) -> i64 { (n + 3).div_euclid(4) * 4 }
+    fn pow2(n: i64) -> i64 { if n < 1 { n } else { 1 << (63 - n.leading_zeros()) } }
+
     #[test]
-    fn a_number_goes_to_the_step_the_kernel_takes() {
-        let n = |step, v: i64| norm(INT, Risk::Low, "", &[], Some(step), v).unwrap();
-        assert_eq!(n(Step::Pow2Up, 100_000), Normal { value: "131072".into(), asked: Some("100000".into()) });
-        assert_eq!(n(Step::Pow2Down, 100_000).value, "65536");
-        assert_eq!(n(Step::Pow2Up, 65_536), Normal { value: "65536".into(), asked: None });
-        assert_eq!((n(Step::Down(4), 131).value.as_str(), n(Step::Up(4), 129).value.as_str()), ("128", "132"));
-        assert_eq!((Step::Pow2Up.around(i64::MAX), Step::Pow2Up.apply(0)), ((1 << 62, i64::MAX), 0));
-        let e = norm(INT, Risk::Critical, "ms", &[], Some(Step::Up(4)), 30_001).unwrap_err();
-        assert_eq!((e.code, e.near), (Code::OffStep, vec!["30000".to_owned(), "30004".to_owned()]));
+    fn a_number_goes_where_the_kernel_puts_it() {
+        assert_eq!(norm(INT, Risk::Low, "", &[], Some(&pow2), 100_000).unwrap(), Normal { value: "65536".into(), asked: Some("100000".into()) });
+        assert_eq!(norm(INT, Risk::Low, "", &[], Some(&pow2), 65_536).unwrap(), Normal { value: "65536".into(), asked: None });
+        let e = norm(INT, Risk::Critical, "ms", &[], Some(&up4), 30_001).unwrap_err();
+        assert_eq!((e.code, e.near.clone()), (Code::OffStep, vec!["30000".to_owned(), "30004".to_owned()]));
+        assert_eq!(norm(INT, Risk::Critical, "ms", &[], Some(&up4), 2).unwrap_err().near, ["4"]);
     }
 
     #[test]
     fn a_risky_row_names_the_right_spelling_and_does_not_use_it() {
         let e = norm(INT, Risk::High, "KiB", &[], None, "128 MiB").unwrap_err();
-        assert_eq!((e.code, e.near, e.tried), (Code::Malformed, vec!["131072".to_owned()], Some("128 MiB".into())));
+        assert_eq!((e.code, e.near.clone(), e.tried.clone()), (Code::Malformed, vec!["131072".to_owned()], Some("128 MiB".into())));
         assert_eq!(norm(Kind::Bool, Risk::High, "", &[], None, "on").unwrap_err().near, ["1"]);
         assert_eq!(norm(Kind::Choice, Risk::High, "", &["deep", "s2idle"], None, "Deep").unwrap_err().near, ["deep"]);
         assert_eq!(norm(Kind::Choice, Risk::High, "", &["deep"], None, " deep ").unwrap().value, "deep");
@@ -713,18 +695,18 @@ mod tests {
             kind in prop_oneof![Just(INT), Just(Kind::Bool), Just(Kind::Choice)],
             risk in prop_oneof![Just(Risk::High), Just(Risk::Critical)],
             unit in prop_oneof![Just("KiB"), Just("ms"), Just("kHz"), Just("")],
-            step in prop_oneof![Just(None), Just(Some(Step::Up(4))), Just(Some(Step::Pow2Down))],
+            rounds in prop_oneof![Just(None), Just(Some(up4 as fn(i64) -> i64)), Just(Some(pow2 as fn(i64) -> i64))],
         ) {
-            if let Ok(n) = norm(kind, risk, unit, &["deep", "none"], step, typed.as_str()) {
+            if let Ok(n) = norm(kind, risk, unit, &["deep", "none"], rounds.as_ref().map(|f| f as &dyn Fn(i64) -> i64), typed.as_str()) {
                 prop_assert_eq!(n, Normal { value: typed.trim().to_owned(), asked: None });
             }
         }
 
         #[test]
         fn a_corrected_value_stands_as_it_is(n in 0i64..1 << 30, unit in prop_oneof![Just("KiB"), Just("us"), Just("")],
-                                             step in prop_oneof![Just(Step::Up(4)), Just(Step::Down(100)), Just(Step::Pow2Down), Just(Step::Pow2Up)]) {
-            let once = norm(INT, Risk::Low, unit, &[], Some(step), n).unwrap();
-            let twice = norm(INT, Risk::Low, unit, &[], Some(step), once.value.as_str()).unwrap();
+                                             rounds in prop_oneof![Just(up4 as fn(i64) -> i64), Just(pow2 as fn(i64) -> i64)]) {
+            let once = norm(INT, Risk::Low, unit, &[], Some(&rounds), n).unwrap();
+            let twice = norm(INT, Risk::Low, unit, &[], Some(&rounds), once.value.as_str()).unwrap();
             prop_assert_eq!(twice, Normal { value: once.value, asked: None });
         }
     }

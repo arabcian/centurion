@@ -90,9 +90,16 @@ impl Code {
     }
 }
 
-/// One setting's outcome. Fields that say nothing are left out of the reply.
+/// One setting's outcome, boxed: it travels as the error of functions that nearly always succeed.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Refusal {
+pub struct Refusal(Box<Reason>);
+
+impl std::ops::Deref for Refusal { type Target = Reason; fn deref(&self) -> &Reason { &self.0 } }
+impl std::ops::DerefMut for Refusal { fn deref_mut(&mut self) -> &mut Reason { &mut self.0 } }
+
+/// Fields that say nothing are left out of the reply.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reason {
     pub code: Code,
     /// English, for the log.
     pub error: String,
@@ -112,18 +119,25 @@ pub struct Refusal {
 
 impl Refusal {
     pub fn new(code: Code, error: impl Into<String>) -> Refusal {
-        Refusal { code, error: error.into(), tried: None, now: None, old: None, limit: None, options: Vec::new(), by: None, needs: None, near: Vec::new(), errno: None }
+        Refusal(Box::new(Reason {
+            code, error: error.into(), tried: None, now: None, old: None, limit: None, options: Vec::new(), by: None, needs: None, near: Vec::new(), errno: None,
+        }))
     }
 
     /// The answer of the kernel to a write.
     pub fn os(errno: i32, error: impl Into<String>) -> Refusal {
-        Refusal { errno: Some(errno), ..Refusal::new(Code::of_errno(errno), error) }
+        let mut r = Refusal::new(Code::of_errno(errno), error);
+        r.errno = Some(errno);
+        r
     }
 
     pub fn tried(mut self, v: impl Into<String>) -> Refusal { self.tried = Some(v.into()); self }
     pub fn now(mut self, v: Option<String>) -> Refusal { self.now = v; self }
     pub fn old(mut self, v: Option<String>) -> Refusal { self.old = v; self }
     pub fn by(mut self, v: impl Into<String>) -> Refusal { self.by = Some(v.into()); self }
+    pub fn near(mut self, v: Vec<String>) -> Refusal { self.near = v; self }
+    pub fn needs(mut self, key: &str, value: Option<&str>) -> Refusal { self.needs = Some((key.to_owned(), value.map(str::to_owned))); self }
+    pub fn offers(mut self, v: Vec<String>) -> Refusal { self.options = v; self }
     pub fn limit(mut self, min: Option<i64>, max: Option<i64>) -> Refusal { self.limit = Some((min, max)); self }
 
     /// The row of a reply.
@@ -147,6 +161,11 @@ impl Refusal {
         Value::Object(row)
     }
 }
+
+/// A text that says no and nothing more.
+impl From<String> for Refusal { fn from(error: String) -> Refusal { Refusal::new(Code::Refused, error) } }
+impl From<&str> for Refusal { fn from(error: &str) -> Refusal { Refusal::new(Code::Refused, error) } }
+impl From<Refusal> for String { fn from(r: Refusal) -> String { r.0.error } }
 
 pub fn needs_json(key: &str, value: Option<&str>) -> Value {
     match value { Some(v) => json!({"key": key, "value": v}), None => json!({"key": key}) }

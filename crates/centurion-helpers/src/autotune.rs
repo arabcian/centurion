@@ -3705,7 +3705,7 @@ fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn
     for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && crate::effects::hand_only(e.key) && tune::home(e.key).is_empty()) {
         let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
         if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
-        let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
+        let Some(t) = tune::find(e.key).filter(|t| crate::tunerisk::risk(t.key) < crate::tunerisk::Risk::High) else { continue };
         let (Some(live), boot) = state(e.key) else { continue };
         let untouched = match e.stock { Some(stock) => live == stock, None => boot.as_ref() == Some(&live) };
         if !untouched || live == best.1.to || covered(e.key) || !usable(t, best.1.to) { continue; }
@@ -3759,7 +3759,7 @@ mod tests {
         assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
         assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 8, 8, 3], "measured rows are not proposed by hand");
         for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
-        for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
+        for a in list(Goal::Gaming) { assert!(crate::tunerisk::risk(a["key"].as_str().unwrap()) < crate::tunerisk::Risk::High); }
     }
 
     #[test]
