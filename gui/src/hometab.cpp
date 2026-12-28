@@ -3428,6 +3428,12 @@ void HomeTab::exitMaxMode() {
     requestFanRecovery();
 }
 
+bool HomeTab::returnFixedFans() {
+    if (!hasGuardedFans() || !silentAccess()) return false;
+    exitMaxMode();
+    return true;
+}
+
 QList<HomeTab::FanInfo> HomeTab::fanInfo(bool cached) const {
     QList<FanInfo> out;
     const auto age = sysinfo::presentationClock().count() - fanInfoAt_;

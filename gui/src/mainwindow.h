@@ -1,8 +1,10 @@
 #pragma once
+#include <QDeadlineTimer>
 #include <QMainWindow>
 #include <QList>
 #include <QStringList>
 #include <functional>
+#include <optional>
 
 class AmdGpuTab;
 class FwattrTab;
@@ -63,7 +65,10 @@ public:
     bool canQuit();
     /// Closing the window stops the live measurements: asks first and names them. False: keep the window open.
     bool confirmStopMeasurements();
+    /// False: something still has to end. Asked again whenever an operation changes, and by itself when the fans took too long.
     bool prepareForSignalExit();
+    /// The session manager announces the end: fixed fan speeds go back to Auto, and the exit waits for them.
+    void prepareForSessionEnd();
     void setForceQuit(bool v) { forceQuit_ = v; }
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.
@@ -148,6 +153,10 @@ private:
     DriftWatch *drift_ = nullptr;
     SmartWatch *smart_ = nullptr;
     LidWatch *lid_ = nullptr;
+    static constexpr int FAN_RETURN_MS = 5000;  // a logout does not wait longer for the firmware
+    std::optional<QDeadlineTimer> fanReturn_;   // set once, when the session ends
+    void returnFansOnce();
+    bool fansSettled() const;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;
     bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
     bool updateNotesPending_ = false;
