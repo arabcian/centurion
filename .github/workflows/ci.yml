@@ -157,7 +157,13 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.gui != 'false' }}
     runs-on: ubuntu-24.04
+    # Every test runs with both looks: experimental draws the rich one, the 0.9.1 line the plain one.
+    strategy:
+      fail-fast: false
+      matrix:
+        graphics: [rich, plain]
     env:
+      CENTURION_GRAPHICS: ${{ matrix.graphics }}
       QT_QPA_PLATFORM: offscreen
       ASAN_OPTIONS: detect_leaks=0  # Qt keeps process-lifetime allocations
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -167,7 +173,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends
              qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev libwayland-dev dbus ccache
-      # Pull requests start from the newest cache of experimental or main; only pushes there store one.
+      # Pull requests start from the newest cache of experimental or main; only pushes there store one,
+      # and only from one of the two jobs, which compile the same files.
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .ccache
@@ -178,7 +185,7 @@ jobs:
              -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - run: ccache --zero-stats && cmake --build build --parallel "$(nproc)" && ccache --show-stats
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.graphics == 'rich'
         with:
           path: .ccache
           key: ccache-gui-${{ github.run_id }}
@@ -187,6 +194,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: qt-visual-artifacts
+          name: qt-visual-artifacts-${{ matrix.graphics }}
           path: build/visual-artifacts
           if-no-files-found: ignore
