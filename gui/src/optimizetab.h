@@ -15,6 +15,8 @@ namespace onscreen { class PollPause; }
 #include <QSet>
 #include <QJsonObject>
 #include "presetapprovals.h"
+#include "tuneplan.h"
+#include "tunerefusal.h"
 #include <QMap>
 #include <QPointer>
 #include <QProcess>
@@ -57,6 +59,8 @@ public:
     QString presetNote(const QString &name, bool *approved) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
+    /// The System tools page that has the setting ("network", "storage", "kernel"); empty: this tab.
+    static QString homeOf(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
     static QJsonObject presetObject(const QString &name);
     /// A scene was deleted: drop it as the game scene (tune.json), so centurion-gamemode is not sent to a missing scene.
@@ -109,6 +113,8 @@ Q_SIGNALS:
     void presetApprovalCheckRequested();
     void waitingApprovalsRequested();
     void sceneRequested(const QString &name);  ///< show this scene on its page
+    void settingRequested(const QString &key); ///< show this setting, on this page or in System tools
+    void attentionRequested();                 ///< this page waits for an answer: bring the window up
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -129,7 +135,19 @@ private:
         QString conflict;  // another daemon fights this row (irqbalance vs irq.affinity)
         QList<Option> options;
         qint64 min = 0, max = 0;
-        bool available = false, debugfs = false, caution = false, hotplug = false;
+        bool available = false, debugfs = false;
+        // What the full describe says of the setting beyond its value; a light one leaves it as it is.
+        int risk = 0;             // tuneplan::Risk, the highest any of its values has
+        QJsonObject riskWhen;     // the values that is for (tuneplan::riskOf)
+        bool hotplug = false;
+        QString riskWhy, unit;    // unit: of a plain number
+        QJsonValue step;          // a number, or "pow2"
+        QJsonObject limits;       // {"min", "max", "by"}: what holds at this moment, within min and max
+        QJsonObject blocked;      // {"code", "needs"}: why it cannot be set now
+        QJsonArray confirmed, suspects;  // risky values the user kept here, and values the computer went down with
+        QStringList off;          // choices this kernel does not take: shown, not to be chosen
+        bool risky() const { return risk >= tuneplan::High; }
+        int riskOf(const QJsonValue &value) const { return tuneplan::riskOf(risk, riskWhen, value); }
         bool rootOnly = false;    // the file can be seen by all and read by root only; `debugfs` is set for it too
         QJsonObject effects;      // what a change is expected to do (effectadvice.h); empty for most rows
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
@@ -179,6 +197,7 @@ private:
     QString includeTip(const Row &r) const;
     bool focusSettingKey(const QString &key);
     static void revealRow(const Row &r);
+    static void readFacts(Row &r, const QJsonObject &o);
     QString pendingNavigationKey_;
     void updateRow(Row &r, const QJsonObject &o);
     void updateStateBanner();
@@ -293,14 +312,14 @@ private:
 
     void applySelected(const QString &home = {});  // home: only that page's checked rows
     QString readbackQuality(const Row &r) const;
-    QStringList riskyChanges(const QJsonObject &values) const;  // caution rows that would change
+    QStringList riskyChanges(const QJsonObject &values, int level = tuneplan::High, QStringList *keys = nullptr) const;  // rows of that risk that would change
     /// High-risk Autotune changes need a current ABBA proof or an explicit override. false: do not apply.
     /// `autotune`: the preset's Autotune record (goal, weights), empty for a preset made by hand. Fills
     /// `verifiedFor` with the goal and weights the proof was found for.
     bool confirmAutotuneRisk(const QString &name, const QJsonObject &values, const QJsonObject &autotune, QJsonObject *verifiedFor);
     /// `verifiedFor` not empty: the helper applies only with a verification for that goal and those weights.
     void applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor = {}, bool approvedPreset = false,
-                     const QJsonObject &storageInstances = {});
+                     const QJsonObject &storageInstances = {}, bool trial = false);
     void revertRow(const QString &key);
     /// `unreached` gets the reason when no helper answered (`then` is not called); nothing at all is called while busy_.
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {},
@@ -311,7 +330,6 @@ private:
     /// `force`: values this computer refuses are left out of the approved copy instead of refusing the preset.
     void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then, bool force = false);
     struct Approving { QString name; QJsonObject preset; std::function<void()> then; } approving_;  ///< the one under way
-    std::function<void()> wayOn_;  ///< what "Apply anyway" does after the last operation; none: it was not refused
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
     void refreshPresetApplyLock();
@@ -339,8 +357,13 @@ private:
 
     QLabel *banner_ = nullptr, *bannerDetail_ = nullptr, *status_ = nullptr, *bootLabel_ = nullptr;
     QJsonArray reportedConflicts_;
-    QString lastIssues_;
-    QString issueDetails(const QJsonObject &request, const QJsonObject &reply);
+    /// What did not stand after `request`, as text: for a message box and for the approval of several presets.
+    QString issueDetails(const QJsonObject &request, const QJsonObject &reply) const;
+    tunerefusal::Words words() const;
+    /// Classic: 20 seconds to keep the risky values, in a window of their own.
+    void offerTrial(const QJsonObject &trial);
+    /// Classic: the values of the highest risk, each confirmed by itself. False: one was not.
+    bool confirmCritical(const QJsonObject &values, QJsonObject *confirmed);
     QStringList reportedDrift_;
     QString reportedDriftCandidates_, firmware_, swapTiers_;
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)

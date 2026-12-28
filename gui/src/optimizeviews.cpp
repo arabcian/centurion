@@ -173,6 +173,7 @@ static QString firstSentence(const QString &help) {
 
 /// The unit a plain number of this setting has: "µs", "kHz"…; empty for a count or where it is not known.
 static QString unitOf(const auto &r) {
+    if (!r.unit.isEmpty()) return r.unit;
     if (OptimizeTab::inBytes(r.key)) return QStringLiteral("B");
     const QByteArray key = r.key.toUtf8();
     if (const auto unit = integerunits::unitName(integerunits::timeUnitForKey({key.constData(), std::size_t(key.size())})); !unit.empty())
@@ -383,6 +384,7 @@ void Page::listRows(bool keep) {
 }
 
 void Page::choose(const QString &key, bool pressed) {
+    if (pressed) setPanel(Panel::View);
     if (key != chosen_) {
         if (knobs::Row *w = rows_.value(chosen_)) w->setChosen(false);
         chosen_ = key;
@@ -396,6 +398,7 @@ void Page::choose(const QString &key, bool pressed) {
 bool Page::reveal(const QString &key) {
     const Row *r = tab_->row(key);
     if (!r || !r->home.isEmpty()) return false;
+    setPanel(Panel::View);
     page_ = -1;
     if (!listed_.contains(key) || view_ != View::Settings) {
         group_ = r->group;
@@ -527,6 +530,7 @@ void Page::about() {
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
                      << text(tab_->boot_.value("values").toObject().value(r->key)) << tab_->state_.value("preset").toString() << r->storageInstance;
     if (r) signature << QString::number(r->available) << QString::number(r->min) << QString::number(r->max) << QString::number(r->cached) << r->storageTarget
+                     << tunerefusal::sentence(checked_.value(r->key)) << QString::number(r->risk) << QString::fromUtf8(QJsonDocument(QJsonArray{r->blocked, r->limits, r->confirmed, r->suspects}).toJson(QJsonDocument::Compact))
                      << QString::number(QFileInfo(OptimizeTab::presetsDir()).lastModified().toMSecsSinceEpoch());  // a preset was saved or deleted
     const Shown shownPlan = resolve(rowsPlan({}));
     const QJsonObject asked = question(shownPlan);
@@ -577,9 +581,30 @@ void Page::about() {
     connect(helpText, &QLabel::linkActivated, this, [this] { longHelp_ = true; about(); });
     const auto warn = [this](const QString &t) { words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), t.toHtmlEscaped()))->setTextFormat(Qt::RichText); };
     if (refused_.contains(id)) warn(tr("The last write failed: %1").arg(refused_.value(id)));
+    if (pending(*r) && checked_.contains(id)) {
+        const QJsonObject row = checked_.value(id);
+        if (tunerefusal::stands(tunerefusal::code(row))) words(about_, tunerefusal::sentence(row, wording(), true))->setTextFormat(Qt::PlainText);
+        else warn(tunerefusal::sentence(row, wording(), true));
+    }
+    if (!r->blocked.isEmpty() && r->available) {
+        QJsonObject row = r->blocked;
+        row["key"] = id;
+        warn(tunerefusal::sentence(row, wording()));
+        if (const auto way = tunerefusal::way(row, r->risk, wording()); way.kind != tunerefusal::Way::None && way.key != id) {
+            QLabel *l = words(about_, linked(QStringLiteral("way"), way.label));
+            l->setTextFormat(Qt::RichText);
+            connect(l, &QLabel::linkActivated, this, [this, way] { take(way); });
+        }
+    }
+    for (const auto &v : r->suspects) warn(tr("%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.").arg(shownOf(id, v)));
     if (!r->shadowedBy.isEmpty()) warn(tr("“%1” decides over this setting while it waits.").arg(r->shadowedBy));
     if (!r->conflict.isEmpty()) warn(QCoreApplication::translate("OptimizationBackend", r->conflict.toUtf8().constData()));
-    if (r->caution) warn(tr("Can cost stability, heat or idle power. It is tried for 20 seconds first."));
+    if (r->riskOf(pending(*r) ? typed(*r, wanted) : QJsonValue()) >= tuneplan::High) warn(riskText(*r) + QLatin1Char(' ') + tr("It is tried for 20 seconds first."));
+    if (!r->confirmed.isEmpty()) {
+        QStringList kept;
+        for (const auto &v : r->confirmed) kept << shownOf(id, v);
+        words(about_, tr("Tried and kept on this computer: %1").arg(kept.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
+    }
 
     caption(about_, tr("On this computer"));
     const knobs::Known measured = known(id, wanted, stock);
@@ -663,6 +688,13 @@ void Page::about() {
         const auto limit = [&](qint64 n) { return shown(*r, QString::number(n)); };
         const QString unit = unitOf(*r);
         fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(limit(r->min), limit(r->max)) + (unit.isEmpty() || r->spin->hasExplicitUnits() ? QString() : QStringLiteral(" ") + unit));
+        const QString by = r->limits.value("by").toString();
+        QStringList more;
+        if (!by.isEmpty()) more << (by == QLatin1String("kernel") ? tunerefusal::tr("The limit comes from the kernel.") : by == QLatin1String("driver") ? tunerefusal::tr("The limit comes from the driver.")
+                                    : by == QLatin1String("centurion") ? tr("The limit is the safety check of Centurion.") : tunerefusal::tr("The limit comes from “%1”.").arg(titleOf(by)));
+        if (r->step.isString()) more << tr("The kernel takes powers of two.");
+        else if (r->step.toInteger() > 1) more << tr("In steps of %1.").arg(r->step.toInteger());
+        if (!more.isEmpty()) words(about_, more.join(QLatin1Char(' ')), "muted")->setTextFormat(Qt::PlainText);
         if (r->spin->hasExplicitUnits() && !unit.isEmpty())
             words(about_, (OptimizeTab::inBytes(r->key) ? tr("A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.")
                                                        : tr("A number without a unit counts as %1. You can also type “500 us”, “20 ms” or “2 s”.").arg(unit)), "muted")->setTextFormat(Qt::PlainText);
@@ -722,6 +754,129 @@ void Page::about() {
     about_->addWidget(back);
 }
 
+// ── the panel after an operation, and before a risky one ────────────────────
+
+QString Page::riskText(const Row &r) const {
+    static const QHash<QString, const char *> WHY{
+        {QStringLiteral("freeze"), QT_TRANSLATE_NOOP("optimizestudio::Page", "A bad value can freeze the computer or make it stutter badly.")},
+        {QStringLiteral("heat"), QT_TRANSLATE_NOOP("optimizestudio::Page", "Can bring heat and power draw to the limit.")},
+        {QStringLiteral("memory"), QT_TRANSLATE_NOOP("optimizestudio::Page", "Can use up the memory, so that the system closes programs.")},
+        {QStringLiteral("data"), QT_TRANSLATE_NOOP("optimizestudio::Page", "Can cost data. The 20 seconds of a trial do not show this: it happens when the power fails or the drive is busy for long.")},
+        {QStringLiteral("device"), QT_TRANSLATE_NOOP("optimizestudio::Page", "A drive or the graphics card can disappear until the next restart.")},
+        {QStringLiteral("link"), QT_TRANSLATE_NOOP("optimizestudio::Page", "The picture, the input or a connection can break off.")},
+        {QStringLiteral("sleep"), QT_TRANSLATE_NOOP("optimizestudio::Page", "The computer may not wake up from sleep. The 20 seconds of a trial do not show this: it only shows when it wakes up.")}};
+    const char *why = WHY.value(r.riskWhy);
+    return why ? tr(why) : tr("Can cost stability, heat or idle power.");
+}
+
+/// One paragraph for each setting: its name, which opens it, what was asked for and what stands, why, and what helps.
+void Page::failures(QVBoxLayout *to, const QList<QJsonObject> &rows) {
+    constexpr int SHOWN = 40;
+    const tunerefusal::Words say = wording();
+    const auto link = [this, to](const QString &html, const std::function<void()> &go) {
+        QLabel *l = words(to, html);
+        l->setTextFormat(Qt::RichText);
+        connect(l, &QLabel::linkActivated, this, go);
+        return l;
+    };
+    for (const QJsonObject &row : rows.mid(0, SHOWN)) {
+        const QString key = row.value("key").toString();
+        const Row *r = tab_->row(key);
+        to->addSpacing(theme::GAP_S);
+        if (r) link(linked(QStringLiteral("open"), titleOf(key)), [this, key] { openSetting(key); })->setToolTip(key);
+        else if (!key.isEmpty()) words(to, titleOf(key))->setTextFormat(Qt::PlainText);
+        const QJsonValue tried = row.value("tried"), now = tunerefusal::blank(row.value("now")) && r && !r->current.isEmpty() ? QJsonValue(r->current) : row.value("now");
+        QStringList values;
+        if (!tunerefusal::blank(tried)) values << tr("Asked for: %1").arg(say.value(key, tried));
+        if (!tunerefusal::blank(now)) values << tr("now: %1").arg(say.value(key, now));
+        if (!values.isEmpty()) words(to, values.join(QStringLiteral(" · ")), "muted")->setTextFormat(Qt::PlainText);
+        words(to, tunerefusal::sentence(row, say))->setTextFormat(Qt::PlainText);
+        // The name opens the setting already.
+        if (const auto way = tunerefusal::way(row, level(key), say); r && way.kind != tunerefusal::Way::None && !(way.kind == tunerefusal::Way::Open && way.key == key))
+            link(linked(QStringLiteral("way"), way.label), [this, way] { take(way); });
+    }
+    if (rows.size() > SHOWN) words(to, tr("and %n more", nullptr, int(rows.size()) - SHOWN), "muted");
+}
+
+void Page::fillResults() {
+    const Refill refill(resultAbout_, QStringLiteral("results"));
+    QList<QJsonObject> wrong, notes;
+    QList<tuneplan::Target> tries;
+    for (const QJsonObject &row : std::as_const(results_)) {
+        (tunerefusal::harmless(tunerefusal::code(row)) ? notes : wrong) << row;
+        if (const auto way = tunerefusal::way(row, level(row.value("key").toString())); way.kind == tunerefusal::Way::Try) tries.append({way.key, way.value});
+    }
+    head(resultAbout_, wrong.isEmpty() ? QStringLiteral("check") : QStringLiteral("notice"), resultTitle_.isEmpty() ? tr("Last change") : resultTitle_,
+         wrong.isEmpty() ? tr("%n note(s)", nullptr, int(notes.size())) : tr("%n not applied", nullptr, int(wrong.size())));
+    if (!resultNote_.isEmpty()) words(resultAbout_, resultNote_)->setTextFormat(Qt::PlainText);
+    if (results_.isEmpty() && resultNote_.isEmpty()) words(resultAbout_, tr("Everything was applied as asked."));
+    failures(resultAbout_, wrong);
+    if (!notes.isEmpty() && !wrong.isEmpty()) caption(resultAbout_, tr("Notes"));
+    failures(resultAbout_, notes);
+    resultAbout_->addStretch(1);
+    resultAbout_->addSpacing(theme::GAP_S);
+    if (tries.size() > 1) {
+        auto *all = key(tr("Try all of them…"), "shield");
+        connect(all, &QPushButton::clicked, this, [this, tries, preset = resultPreset_] { askToTry(tries, preset); });
+        resultAbout_->addWidget(all);
+    }
+    if (resultGo_.second) {
+        auto *go = key(resultGo_.first, "check");
+        go->setObjectName(QStringLiteral("wayOn"));
+        connect(go, &QPushButton::clicked, this, [this, then = resultGo_.second] { setPanel(Panel::View); then(); });
+        resultAbout_->addWidget(go);
+    }
+    auto *close = key(tr("Close"), "check");
+    connect(close, &QPushButton::clicked, this, [this] { setPanel(Panel::View); });
+    resultAbout_->addWidget(close);
+}
+
+void Page::fillRisk() {
+    const Refill refill(riskAbout_, QStringLiteral("risk"));
+    const tunerefusal::Words say = wording();
+    const auto &changes = risk_.shown.changes;
+    const int risky = int(std::count_if(changes.cbegin(), changes.cend(), [](const Change &c) { return c.risky(); })), rest = int(changes.size()) - risky;
+    head(riskAbout_, QStringLiteral("shield"), tr("Before you apply"), tr("%n risky setting(s)", nullptr, risky));
+    words(riskAbout_, tr("Tried for 20 seconds. Without your answer the old values come back by themselves, also if this window is closed.")
+                          + (rest > 0 ? QLatin1Char(' ') + tr("The other %n change(s) are written first and stay.", nullptr, rest) : QString()));
+    auto *go = key(tr("Try for 20 seconds"), "shield");
+    go->setObjectName(QStringLiteral("tryRisky"));
+    // A critical one nobody ticked is left out; there must be something else to write then.
+    const auto ready = [this, go] {
+        const auto &all = risk_.shown.changes;
+        go->setEnabled(std::any_of(all.cbegin(), all.cend(), [this](const Change &c) { return c.risk < tuneplan::Critical || risk_.ticked.contains(c.key); }));
+    };
+    for (const Change &c : changes) {
+        if (!c.risky()) continue;
+        const Row *r = tab_->row(c.key);
+        if (!r) continue;
+        riskAbout_->addSpacing(theme::GAP_S);
+        QLabel *name = words(riskAbout_, linked(QStringLiteral("open"), titleOf(c.key)));
+        name->setTextFormat(Qt::RichText);
+        name->setToolTip(c.key);
+        connect(name, &QLabel::linkActivated, this, [this, key = c.key] { openSetting(key); });
+        words(riskAbout_, QStringLiteral("%1 → %2").arg(c.unknown ? tr("unknown") : say.value(c.key, c.from), tunerefusal::blank(c.to) ? tr("stock") : say.value(c.key, c.to)), "muted")->setTextFormat(Qt::PlainText);
+        words(riskAbout_, riskText(*r))->setTextFormat(Qt::PlainText);
+        if (std::any_of(r->suspects.begin(), r->suspects.end(), [&c](const QJsonValue &v) { return tuneplan::same(v, c.to); }))
+            words(riskAbout_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), tunerefusal::sentence({{"key", c.key}, {"code", "suspect"}}, say).toHtmlEscaped()))->setTextFormat(Qt::RichText);
+        if (c.risk < tuneplan::Critical) continue;
+        auto *box = new QCheckBox(tr("I want to try this one"));
+        box->setProperty("setting", c.key);
+        box->setChecked(risk_.ticked.contains(c.key));
+        box->setToolTip(tr("Without the tick it is left out."));
+        connect(box, &QCheckBox::toggled, this, [this, ready, key = c.key](bool on) { if (on) risk_.ticked.insert(key); else risk_.ticked.remove(key); ready(); });
+        riskAbout_->addWidget(box);
+    }
+    riskAbout_->addStretch(1);
+    riskAbout_->addSpacing(theme::GAP_S);
+    ready();
+    connect(go, &QPushButton::clicked, this, [this] { if (const auto then = risk_.go) then(); });
+    riskAbout_->addWidget(go);
+    auto *no = key(tr("Cancel"), "undo");
+    connect(no, &QPushButton::clicked, this, [this] { setPanel(Panel::View); });
+    riskAbout_->addWidget(no);
+}
+
 /// F5 does the same. Values that only root can read are read this way too.
 void Page::readAgain() {
     QLabel *l = words(about_, linked(QStringLiteral("read"), tr("Read the values again")));
@@ -749,6 +904,9 @@ void Page::buildPages() {
     pages_->setDocumentMode(true);
     pageSide_ = sidePanel(pageAbout_);
     right_->addWidget(pageSide_);
+    resultSide_ = sidePanel(resultAbout_);
+    riskSide_ = sidePanel(riskAbout_);
+    for (QWidget *side : {resultSide_, riskSide_}) right_->addWidget(side);
     right_->addWidget(gamesSide_);
 
     // Beside the calibration report: what the open part of it answers, how far a calibration is and its keys.
@@ -1060,7 +1218,7 @@ static QJsonObject valuesOf(const QJsonObject &report, int balance) {
 }
 QJsonObject Page::reportValues() const { return valuesOf(report_.d, balanceIndex_); }
 
-bool Page::isTaken(const Change &c) const { return taken_.value(c.key, !c.risky); }
+bool Page::isTaken(const Change &c) const { return taken_.value(c.key, !c.risky()); }
 
 /// `everything`: the switched-off ones too. Settings Centurion changed and the proposal leaves out go back to stock:
 /// what a verification measures is the proposal alone.
@@ -1070,14 +1228,17 @@ Plan Page::reportPlan(bool everything, QJsonArray *excluded) const {
     if (report_.d.isEmpty()) return plan;
     const QJsonObject values = reportValues();
     bool whole = true;
-    const auto exclude = [&](const QString &key, const QString &why) {
+    const auto exclude = [&](const QString &key, const char *code = nullptr) {
         whole = false;
-        if (excluded) excluded->append(QJsonObject{{"key", key}, {"error", why}});
+        if (!excluded) return;
+        QJsonObject row = leftOut(key, values.value(key));
+        if (code) row["code"] = QLatin1String(code);
+        excluded->append(row);
     };
     QSet<QString> remaining;
     for (const auto &key : values.keys()) remaining.insert(key);
     const auto take = [&](const Row &r) {
-        const bool on = everything || isTaken({r.key, {}, {}, false, r.caution || r.hotplug || tuneplan::drastic(r.key), false});
+        const bool on = everything || isTaken({r.key, {}, {}, false, r.riskOf(values.value(r.key)), false});
         whole = whole && on;
         return on;
     };
@@ -1085,19 +1246,18 @@ Plan Page::reportPlan(bool everything, QJsonArray *excluded) const {
     QList<tuneplan::Target> back;
     for (const Row &r : std::as_const(tab_->rows_)) {
         if (!r.home.isEmpty() || r.userSwitch || !r.available) {
-            if (remaining.remove(r.key)) exclude(r.key, !r.available ? tr("Unavailable here") :
-                r.userSwitch ? tr("Manual switch") : tr("Managed in System tools"));
+            if (remaining.remove(r.key)) exclude(r.key, !r.available ? "not_here" : "held_by_system");
             continue;
         }
         if (const QJsonValue v = values.value(r.key); !v.isUndefined()) {
             remaining.remove(r.key);
             const QString raw = OptimizeTab::ccdRole(r.key) ? tab_->canonicalCcd(text(v)) : text(v);
             if ((v.isDouble() && QJsonValue(v.toInteger()) != v) || !tab_->validFor(r, raw))
-                exclude(r.key, tr("Invalid value for this setting"));
+                exclude(r.key);
             else if (raw != r.current && take(r)) plan.targets.append({r.key, typed(r, raw)});
         } else if (held.contains(r.key) && take(r)) back.append({r.key, {}, true});
     }
-    for (const auto &key : values.keys()) if (remaining.contains(key)) exclude(key, tr("Unknown setting"));
+    for (const auto &key : values.keys()) if (remaining.contains(key)) exclude(key, "unknown_key");
     plan.targets += back;
     if (whole && balanceIndex_ < 0) plan.preset = report_.d.value("name").toString();
     return plan;
@@ -1192,9 +1352,9 @@ void Page::fillReport() {
         if (!c.toStock || source.contains(c.key)) { ++proposed; byMeasurement += measured(c.key); byEstimate += estimated(c.key); }
     }
     const QJsonObject values = reportValues();
-    reportIssues_ = excluded.isEmpty() ? QString() :
-        tab_->issueDetails({{"values", values}}, {{"results", excluded}});
-    signature << reportIssues_;
+    const auto left = tunerefusal::rows({}, {{"results", excluded}});
+    reportIssues_ = int(left.size());
+    signature << QString::fromUtf8(QJsonDocument(excluded).toJson(QJsonDocument::Compact));
     for (const auto &a : report_.d.value("advice").toArray()) if (const Row *r = tab_->row(a.toObject().value("key").toString())) signature << r->current + QLatin1Char(pending(*r) ? '*' : ' ');
     QSet<QString> ignored;
     for (const auto &item : std::as_const(excluded)) ignored.insert(item.toObject().value("key").toString());
@@ -1229,12 +1389,12 @@ void Page::fillReport() {
     if (report_.d.isEmpty()) {
         reportList_->arrange({reportList_->empty(working() ? QStringLiteral("sync") : QStringLiteral("curve"), working() ? tr("You can go on working meanwhile.")
             : tr("Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. "
-                 "You see each one with its reason and decide. Nothing is written before you press Apply, and the result is tried for 20 seconds first."))});
+                 "You see each one with its reason and decide. Nothing is written before you press Apply, and risky changes are tried for 20 seconds first."))});
         return;
     }
-    if (!reportIssues_.isEmpty())
+    if (reportIssues_)
         order << reportList_->remark("excluded", linked("excluded", tr("Show excluded values and reasons (%1)").arg(excluded.size())),
-            [this] { tuneissues::show(this, tr("Excluded from Autotune"), reportIssues_); });
+            [this, left] { showResults(tr("Excluded from Autotune"), {}, left); });
     const auto add = [&](const Change &c) {
         knobs::ChangeFace f;
         const Row *r = tab_->row(c.key);
@@ -1247,7 +1407,7 @@ void Page::fillReport() {
         f.measured = measured(c.key);
         f.estimated = estimated(c.key);
         f.tag = f.measured ? tr("Measured") : f.estimated ? tr("Estimate") : tr("Rule");
-        f.caution = c.risky;
+        f.caution = c.risky();
         f.take = isTaken(c);
         f.known = known(c.key, text(c.to), r ? stockOf(*r) : QString());
         // Where nothing was measured, the estimate stands in the same columns, drawn as one.
@@ -1384,7 +1544,7 @@ void Page::aboutReport() {
     reportNote_->clear();
     if (report_.d.isEmpty()) {
         caption(reportAbout_, tr("What will happen"));
-        words(reportAbout_, tr("1. The proposal is worked out. This only reads.\n2. You look at the changes and switch off what you do not want.\n3. Apply writes them for 20 seconds. Without your answer the old values come back."));
+        words(reportAbout_, tr("1. The proposal is worked out. This only reads.\n2. You look at the changes and switch off what you do not want.\n3. Apply writes them, the risky ones for 20 seconds at first. Without your answer those go back."));
         return;
     }
     if (!plan.changes.isEmpty()) aboutWaiting(reportAbout_, plan, tr("What it does to the weights"));
@@ -1669,7 +1829,7 @@ void Page::fillPreset() {
         f.from = c.unknown ? tr("unknown") : shownOf(c.key, c.from);
         f.to = c.to.isNull() || c.to.isUndefined() ? tr("stock") : shownOf(c.key, c.to);
         f.why = r ? brief(*r) : QString();
-        f.caution = c.risky;
+        f.caution = c.risky();
         f.known = known(c.key, text(c.to), r ? stockOf(*r) : QString());
         auto *w = new knobs::ChangeRow(f, false, presetList_->host());
         connect(w, &QAbstractButton::clicked, this, [this, key = c.key] { reveal(key); });
@@ -1772,11 +1932,6 @@ void Page::aboutPreset() {
     if (preset.isEmpty()) { presetAbout_->addStretch(1); return; }
     head(presetAbout_, user ? QStringLiteral("star") : QStringLiteral("archive"), preset_, presetLine_);
     if (!said.isEmpty()) words(presetAbout_, said)->setTextFormat(Qt::PlainText);
-    auto *anyway = key(tr("Apply anyway…"), "shield");
-    anyway->setEnabled(idle);
-    anyway->setToolTip(tr("Writes every setting of this preset that this computer takes, skips the rest and keeps the result. The usual Apply takes the whole preset back when one setting is refused."));
-    connect(anyway, &QPushButton::clicked, this, [this] { applyAnyway(preset_); });
-    presetAbout_->addWidget(anyway);
     caption(presetAbout_, tr("Where it is used"));
     const auto toggle = [&](const QString &name, bool on, const QString &tip, const std::function<void(bool)> &then) {
         auto *box = new QCheckBox(name);
@@ -1872,7 +2027,7 @@ void Page::setBoot(bool on) {
     if (on && values.isEmpty()) return;
     if (on) {
         QStringList risky;
-        for (const Row &r : std::as_const(tab_->rows_)) if (values.contains(r.key) && (r.caution || tuneplan::drastic(r.key))) risky << title(r);
+        for (const Row &r : std::as_const(tab_->rows_)) if (values.contains(r.key) && r.riskOf(values.value(r.key)) >= tuneplan::High) risky << title(r);
         const QString other = tab_->boot_.value("preset").toString();
         QString question = tr("“%1” is then written early at every start of the system.").arg(name);
         if (!tab_->boot_.isEmpty()) question += QLatin1Char(' ') + tr("It takes the place of “%1”.").arg(other.isEmpty() ? tr("unnamed") : other);
@@ -1966,6 +2121,7 @@ QString Page::recordTitle(const tunehistory::Record &r) const {
     const QString op = r.op;
     if (r.source == QLatin1String("trial")) return tunehistory::declined(r) ? tr("Trial taken back") : tr("Trial ran out");
     if (tunehistory::isVerification(r)) return tr("“%1” compared with stock").arg(r.preset);
+    if (tunehistory::crashed(r)) return tr("The computer stopped during a trial");
     if (r.source == QLatin1String("guard")) return tr("The guard took values back");
     if (r.source == QLatin1String("undo")) return tr("Undone");
     if (r.source == QLatin1String("defaults") || op == QLatin1String("restore_defaults")) return tr("Written as at boot");
@@ -1981,7 +2137,8 @@ QString Page::recordTag(const tunehistory::Record &r) const {
     if (tunehistory::isVerification(r)) { const char *tone = nullptr; return found(r.measured, &tone); }
     if (r.source == QLatin1String("trial")) return tunehistory::declined(r) ? tr("Taken back") : tr("No answer");
     if (r.source == QLatin1String("guard")) return tr("Taken back automatically");
-    if (!r.refused.isEmpty()) return tr("%n not accepted", nullptr, int(r.refused.size()));
+    if (tunehistory::crashed(r)) return tr("Not written again");
+    if (!r.failed.isEmpty()) return tr("%n not applied", nullptr, int(r.failed.size()));
     return r.ok ? r.trial.isEmpty() ? tr("Done") : tr("Tried") : tr("Incomplete");
 }
 
@@ -2007,8 +2164,10 @@ void Page::fillHistory(bool force) {
             if (author_ != tunehistory::Who::All && tunehistory::who(r) != author_) continue;
             QStringList names;
             for (const auto &c : r.changes) names << titleOf(c.key);
+            if (names.isEmpty()) for (const auto &x : r.failed) names << titleOf(x.value("key").toString());
             if (!query.isEmpty() && !knobcatalog::fold(recordTitle(r) + QLatin1Char(' ') + names.join(QLatin1Char(' '))).contains(query)
-                && std::none_of(r.changes.cbegin(), r.changes.cend(), [&](const auto &c) { return knobcatalog::fold(c.key).contains(query); })) continue;
+                && std::none_of(r.changes.cbegin(), r.changes.cend(), [&](const auto &c) { return knobcatalog::fold(c.key).contains(query); })
+                && std::none_of(r.failed.cbegin(), r.failed.cend(), [&](const auto &x) { return knobcatalog::fold(x.value("key").toString() + QLatin1Char(' ') + titleOf(x.value("key").toString())).contains(query); })) continue;
             const QDateTime when = QDateTime::fromSecsSinceEpoch(r.when);
             if (when.date() != day) {
                 day = when.date();
@@ -2020,9 +2179,9 @@ void Page::fillHistory(bool force) {
             f.glyph = QStringLiteral("sliders");
             for (const Author &a : AUTHORS) if (a.who == tunehistory::who(r)) f.glyph = QString::fromLatin1(a.glyph);
             f.title = recordTitle(r);
-            f.detail = tunehistory::isVerification(r) ? tr("Measured for %1").arg(goalName(r.measured.value("goal").toString())) : names.isEmpty() ? tr("nothing changed") : tr("%n setting(s): %1", nullptr, int(names.size())).arg(names.mid(0, 4).join(QStringLiteral(", ")) + (names.size() > 4 ? QStringLiteral("…") : QString()));
+            f.detail = tunehistory::isVerification(r) ? tr("Measured for %1").arg(goalName(r.measured.value("goal").toString())) : r.changes.isEmpty() ? (r.failed.isEmpty() ? tr("nothing changed") : tr("nothing changed: %1").arg(names.mid(0, 4).join(QStringLiteral(", ")))) : tr("%n setting(s): %1", nullptr, int(names.size())).arg(names.mid(0, 4).join(QStringLiteral(", ")) + (names.size() > 4 ? QStringLiteral("…") : QString()));
             f.tag = recordTag(r);
-            f.tone = !r.refused.isEmpty() || !r.ok || r.source == QLatin1String("trial") || r.source == QLatin1String("guard") ? knobs::EventFace::Warn : knobs::EventFace::Good;
+            f.tone = !r.failed.isEmpty() || !r.ok || r.source == QLatin1String("trial") || r.source == QLatin1String("guard") ? knobs::EventFace::Warn : knobs::EventFace::Good;
             if (tunehistory::isVerification(r)) {
                 const auto v = tunehistory::verdict(r.measured);
                 f.glyph = QStringLiteral("curve");
@@ -2074,11 +2233,9 @@ void Page::aboutRecord() {
             words(recordAbout_, tr("Stock and the preset ran in turn. Afterwards the settings were put back as they were."), "muted");
         }
         if (r.source == QLatin1String("guard")) words(recordAbout_, r.reason.isEmpty() ? tr("Every program had to wait too long after the change, so the values were taken back.") : r.reason)->setTextFormat(Qt::PlainText);
-        if (!r.refused.isEmpty()) {
-            QStringList names;
-            for (const QString &k : r.refused) names << titleOf(k);
-            words(recordAbout_, tr("Not accepted by the kernel: %1").arg(names.join(QStringLiteral(", "))))->setTextFormat(Qt::PlainText);
-        }
+        if (tunehistory::crashed(r)) words(recordAbout_, tr("The computer did not shut down properly while these values were being tried. They may have been the reason, so they were not written again."));
+        if (!r.failed.isEmpty()) caption(recordAbout_, tr("Not applied"));
+        failures(recordAbout_, r.failed);
         if (!r.changes.isEmpty()) caption(recordAbout_, tr("What changed"));
         for (const auto &c : r.changes.mid(0, 60)) fact(recordAbout_, titleOf(c.key), QStringLiteral("%1 → %2").arg(c.from.isNull() ? tr("unknown") : shownOf(c.key, c.from), c.to.isNull() ? tr("unknown") : shownOf(c.key, c.to)), true);
         if (r.changes.size() > 60) words(recordAbout_, tr("and %n more", nullptr, int(r.changes.size() - 60)), "muted");
@@ -2126,16 +2283,18 @@ void Page::fillHome(const QString &home, QWidget *holder) {
     connect(bar->primary, &QPushButton::clicked, this, [this, home] {
         if (!trial_.isEmpty()) { decideTrial(true); return; }
         const Shown now = resolve(rowsPlan(home));
-        const bool trial = tuneplan::needsTrial(now.plan, now.changes);
+        const bool trial = tuneplan::needsTrial(now.changes);
         if (now.changes.isEmpty() || !blocked(now, trial).isEmpty()) return;
-        whenUnlocked([this, home, wanted = identity(now), trial] {
-            const Shown again = resolve(rowsPlan(home));
-            const auto why = blocked(again, trial);
-            if (!why.isEmpty()) say(why.toHtmlEscaped(), theme::WARN, 10000);
-            else if (identity(again) != wanted || tuneplan::needsTrial(again.plan, again.changes) != trial)
-                say(tr("Settings changed. Review them before applying."), theme::WARN, 10000);
-            else write(again, trial, home);
-        });
+        const auto go = [this, home, wanted = identity(now), trial] {
+            whenUnlocked([this, home, wanted, trial] {
+                const Shown again = resolve(rowsPlan(home));
+                const auto why = blocked(again, trial);
+                if (!why.isEmpty()) say(why.toHtmlEscaped(), theme::WARN, 10000);
+                else if (identity(again) != wanted) say(tr("Settings changed. Review them before applying."), theme::WARN, 10000);
+                else write(again, trial, home);
+            });
+        };
+        if (trial) askRisk(now, true, go); else go();
     });
     connect(bar->first, &QPushButton::clicked, this, [this, home] { if (trial_.isEmpty()) discard(home); else decideTrial(false); });
     connect(bar->second, &QPushButton::clicked, this, [this, home] { whenUnlocked([this, home] { tab_->setBoot(home); }); });

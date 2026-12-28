@@ -354,6 +354,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(home_, &HomeTab::whatsNewRequested, this, [this] { showWhatsNew(false); });
     connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
     connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, &MainWindow::showApprovalList);
+    connect(optimize_, &OptimizeTab::settingRequested, this, &MainWindow::openSetting);
+    connect(optimize_, &OptimizeTab::attentionRequested, this, [this] { showTab(QStringLiteral("Optimizations")); });
     connect(optimize_, &OptimizeTab::sceneRequested, this, [this](const QString &name) {
         showTab(QStringLiteral("Scenes"));
         auto *lazy = dynamic_cast<LazyWidget *>(tabs_->currentWidget());
@@ -1325,6 +1327,14 @@ void MainWindow::updateOverlay() {
 bool MainWindow::viewingScenes() const {
     return isVisible() && !isMinimized() && isActiveWindow()
         && tabs_->tabBar()->tabData(tabs_->currentIndex()).toString() == QLatin1String("Scenes");
+}
+
+void MainWindow::openSetting(const QString &key) {
+    const QString home = OptimizeTab::homeOf(key);
+    showTab(home.isEmpty() ? QStringLiteral("Optimizations") : QStringLiteral("Health"));
+    if (home.isEmpty() ? tabs_->currentWidget() != optimize_
+                       : tabs_->currentWidget() != health_ || !health_->openNavigationTarget(QStringLiteral("tool:") + home.left(1).toUpper() + home.mid(1) + QStringLiteral(" tuning"))) return;
+    if (!key.isEmpty()) optimize_->navigateSetting(key);
 }
 
 void MainWindow::showTab(const QString &label) {

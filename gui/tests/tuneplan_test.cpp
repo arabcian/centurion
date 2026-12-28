@@ -64,7 +64,9 @@ static void plans() {
     const auto diff = tuneplan::changes(competitive, stock, &missing);
     CHECK(diff.size() == 25);
     CHECK(missing == QStringList{QStringLiteral("kernel.numa_balancing")});
-    CHECK(tuneplan::needsTrial(competitive, diff));  // it parks a CCD
+    CHECK(!tuneplan::needsTrial(diff));  // no row says it is risky
+    stock[QStringLiteral("cpu.ccd_park")].risk = tuneplan::High;
+    CHECK(tuneplan::needsTrial(tuneplan::changes(competitive, stock)));
 
     // A value and back again is no change; a changed setting that goes back to stock is released, not written.
     tuneplan::System now{{"a", Live{"1", "1"}}, {"b", Live{"5", "3", true}}, {"c", Live{"9", "7", true}}, {"d", Live{"4", "2"}},
@@ -76,9 +78,9 @@ static void plans() {
     const QJsonObject req = tuneplan::request(mine, partial, now, 0);
     CHECK(req["release"].toArray() == QJsonArray{"b"} && req["values"].toObject() == (QJsonObject{{"d", "2"}}));
     CHECK(!req.contains("trial_ms") && !req.contains("preset") && !req.contains("origin"));
-    CHECK(!tuneplan::needsTrial(mine, partial));
+    CHECK(!tuneplan::needsTrial(partial));
     mine.origin = Plan::Autotune;
-    CHECK(tuneplan::needsTrial(mine, partial) && tuneplan::request(mine, partial, now, 20000)["trial_ms"].toInt() == 20000);
+    CHECK(!tuneplan::needsTrial(partial) && tuneplan::request(mine, partial, now, 20000)["trial_ms"].toInt() == 20000);
 
     // A whole state: what Centurion changed and the plan leaves out goes back, the radio stays as it is.
     Plan whole{QStringLiteral("P"), Plan::Replace, Plan::User, {{"b", 5}}};
@@ -237,6 +239,56 @@ static void history() {
     CHECK(givenBefore(later, 0, "now", "a") == QJsonValue("2") && givenBefore(later, 3, "now", "a").isUndefined() && givenBefore(later, 0, "other", "a").isUndefined());
 }
 
+/// The level of a setting and of one value of it.
+static void risks() {
+    using namespace tuneplan;
+    const auto level = [](const char *json) { return risk(QJsonDocument::fromJson(json).object()); };
+    CHECK(level(R"({"key":"a","risk":0,"caution":true})") == Low && level(R"({"key":"cpu.ccd_park","risk":1})") == Medium && level(R"({"key":"a","risk":3})") == Critical);
+    // A helper from before the levels: its warnings count as high.
+    CHECK(level(R"({"key":"a","caution":true})") == High && level(R"({"key":"a","hotplug":true})") == High && level(R"({"key":"cpu.ccd_park"})") == High && level(R"({"key":"vm.swappiness"})") == Low);
+    // Only some values are risky; the others are medium. What nobody can judge counts as risky.
+    const QJsonObject words{{"values", QJsonArray{"full", 2}}}, above{{"above", 100}};
+    CHECK(riskOf(High, words, "full") == High && riskOf(High, words, "2") == High && riskOf(High, words, "lazy") == Medium);
+    CHECK(riskOf(Critical, above, 101) == Critical && riskOf(Critical, above, "100") == Medium && riskOf(High, {}, "x") == High && riskOf(Low, words, "full") == Low);
+
+    // One plan: the level goes with each value, and the way back to stock is never risky.
+    System now{{"a", Live{"1", "1"}}, {"b", Live{"9", "7", true}}};
+    now["a"].risk = now["b"].risk = High;
+    now["a"].riskWhen = QJsonObject{{"above", 5}};
+    CHECK(!needsTrial(changes({{}, Plan::Partial, Plan::User, {{"a", 4}}}, now)) && needsTrial(changes({{}, Plan::Partial, Plan::User, {{"a", 6}}}, now)));
+    CHECK(!needsTrial(changes({{}, Plan::Partial, Plan::User, {{"b", 7}}}, now)));
+}
+
+/// What the tray tells about, and what a partly kept trial leaves to undo.
+static void news() {
+    using namespace tunehistory;
+    const QByteArray text =
+        R"({"t":1,"boot":"now","op":"apply","source":"scene","ok":true,"changes":[],"failed":[{"key":"a","code":"out_of_range"},{"key":"x","code":"not_here"}]})" "\n"
+        R"({"t":2,"boot":"now","op":"apply","source":"user","ok":true,"changes":[["a","1","2"],["b","0","5"]],"failed":[{"key":"c","code":"busy"}],"trial":"T"})" "\n"
+        R"({"t":3,"boot":"now","op":"trial","source":"trial","ok":true,"changes":[["b","5","0"]],"trial":"T"})" "\n"
+        R"({"t":4,"boot":"now","op":"tune_revert","source":"trial","ok":true,"changes":[["b","5","0"]],"trial":"U"})" "\n"
+        R"({"t":5,"boot":"now","op":"apply","source":"scene","ok":true,"changes":[],"failed":[{"key":"a","code":"out_of_range"}]})" "\n"
+        R"({"t":6,"boot":"now","op":"crash","source":"guard","ok":false,"changes":[],"failed":[{"key":"b","tried":5,"code":"suspect"}]})" "\n";
+    const auto r = parse(text);
+    CHECK(r.size() == 6 && crashed(r[0]) && r[4].failed.size() == 1);
+    // "a" stayed, so there is something to undo.
+    CHECK(!failedTrial(r, 4) && last(r, "now") == 4);
+    // An apply with risky settings writes two records: undone together when the trial was kept, else only what stayed.
+    const QByteArray stay = R"({"t":7,"boot":"now","op":"apply","source":"user","ok":true,"changes":[["a","1","2"]],"batch":"V"})" "\n",
+                     tried = R"({"t":7,"boot":"now","op":"apply","source":"user","ok":true,"changes":[["b","0","5"]],"trial":"V"})" "\n",
+                     over = R"({"t":8,"boot":"now","op":"trial","source":"trial","ok":true,"changes":[["b","5","0"]],"trial":"V"})" "\n";
+    CHECK(last(parse(stay + tried), "now") == 1 && before(parse(stay + tried), 1, "now").targets.size() == 2);
+    CHECK(last(parse(stay + tried + over), "now") == 2 && last(parse(tried), "now") == 0);
+    QSet<QString> told;
+    const auto all = notices(r, 0, told);
+    CHECK(all.size() == 3 && all[0].kind == Notice::Crash && all[0].keys == QStringList{"b"} && all[1].kind == Notice::Skipped && all[1].record == 1
+          && all[1].keys == QStringList{"a"} && all[2].kind == Notice::Expired && all[2].record == 3);
+    // The same scene leaves the same setting out again: said once. What is older than the last look is not told.
+    CHECK(notices(r, 0, told).size() == 2);
+    told.clear();
+    CHECK(notices(r, 6, told).isEmpty() && notices(r, 5, told).size() == 1);
+}
+
 /// Settings of several devices that disagree.
 static void mixed() {
     using namespace tuneplan;
@@ -291,6 +343,8 @@ int main() {
     words();
     catalogue();
     history();
+    risks();
+    news();
     mixed();
     return failures ? 1 : 0;
 }

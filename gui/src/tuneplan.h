@@ -11,6 +11,10 @@
 
 namespace tuneplan {
 
+/// What the worst likely outcome of a setting is: a change of speed, a stutter or a short break, a freeze or a lost
+/// device, lost data. From High on a value is tried for 20 seconds first; Critical is confirmed one by one.
+enum Risk { Low, Medium, High, Critical };
+
 /// A number or a switch equals its text form: 60 and "60", true and "1".
 inline bool same(const QJsonValue &x, const QJsonValue &y) {
     if (x == y) return true;
@@ -60,17 +64,21 @@ struct Live {
     QJsonValue now, stock;
     bool changed = false;     ///< Centurion holds its original value (state.keys)
     bool available = true;
-    bool risky = false;       ///< caution or hot-plug
+    int risk = 0;             ///< Risk of the setting, the highest any of its values has
     bool fixed = false;       ///< never changed by a plan that did not name it: radios, unverified drives, System tools rows
     bool shadowed = false;    ///< another setting of the plan decides over it
     bool loose = false;       ///< `now` describes several devices or lies outside the list: nothing that can be stored
+    QJsonObject riskWhen;     ///< the values that risk is for; empty: every one
 };
 using System = QHash<QString, Live>;
 
 struct Change {
     QString key;
     QJsonValue from, to;
-    bool toStock = false, risky = false, unknown = false;  ///< unknown: the running value cannot be read; it is written
+    bool toStock = false;
+    int risk = 0;
+    bool unknown = false;     ///< the running value cannot be read; it is written
+    bool risky() const { return risk >= High; }
 };
 
 /// tune::SHADOWS of the helper: while a request holds `global` (with `when`: at that value), it skips `keys`.
@@ -111,10 +119,22 @@ inline void cover(const Plan &plan, System &system, const QList<Shadow> &shadows
     }
 }
 
-/// Settings that can cost the picture, the input or the running session, whatever their table entry says.
-inline bool drastic(const QString &key) {
-    static const QSet<QString> keys{QStringLiteral("clock.source"), QStringLiteral("sched.ext"), QStringLiteral("cpu.ccd_park"), QStringLiteral("cpu.smt")};
-    return keys.contains(key) || key.startsWith(QLatin1String("cpu.max_freq"));
+/// The level of a setting as the helper describes it. One that does not say it yet gets the careful answer.
+inline int risk(const QJsonObject &row) {
+    if (const QJsonValue level = row.value(QLatin1String("risk")); level.isDouble()) return std::clamp(level.toInt(), int(Low), int(Critical));
+    static const QSet<QString> drastic{QStringLiteral("clock.source"), QStringLiteral("sched.ext"), QStringLiteral("cpu.ccd_park"), QStringLiteral("cpu.smt")};
+    const QString key = row.value(QLatin1String("key")).toString();
+    return row.value(QLatin1String("caution")).toBool() || row.value(QLatin1String("hotplug")).toBool() || drastic.contains(key) || key.startsWith(QLatin1String("cpu.max_freq")) ? High : Low;
+}
+/// The level of one value of it. `when`: {"values": [..]} or {"above": N}; every other value is no more than Medium.
+/// A value nobody knows counts as risky.
+inline int riskOf(int level, const QJsonObject &when, const QJsonValue &value) {
+    if (level < High || when.isEmpty() || value.isNull() || value.isUndefined()) return level;
+    const QJsonArray values = when.value(QLatin1String("values")).toArray();
+    bool number = false;
+    const bool there = std::any_of(values.begin(), values.end(), [&value](const QJsonValue &v) { return same(v, value); })
+        || (when.contains(QLatin1String("above")) && (value.toVariant().toLongLong(&number) > when.value(QLatin1String("above")).toInteger() || !number));
+    return there ? level : Medium;
 }
 
 /// Only real differences, in the order of the plan; settings a Replace plan puts back follow in alphabetical order.
@@ -131,7 +151,9 @@ inline QList<Change> changes(const Plan &plan, const System &system, QStringList
         if (t.toStock && !it->changed && (to.isNull() || to.isUndefined())) continue;
         const bool unknown = it->now.isNull() || it->now.isUndefined();
         if (!unknown && !to.isNull() && !to.isUndefined() && same(it->now, to)) continue;
-        out << Change{t.key, it->now, to, t.toStock || (!it->stock.isNull() && !it->stock.isUndefined() && same(it->stock, to)), it->risky || drastic(t.key), unknown};
+        out << Change{t.key, it->now, to, t.toStock || (!it->stock.isNull() && !it->stock.isUndefined() && same(it->stock, to)), 0, unknown};
+        // The value the system started with is written back without asking, as "Back to stock" does.
+        if (!out.last().toStock || !it->changed) out.last().risk = riskOf(it->risk, it->riskWhen, to);
     }
     if (plan.kind != Plan::Replace) return out;
     QStringList back;
@@ -143,15 +165,14 @@ inline QList<Change> changes(const Plan &plan, const System &system, QStringList
         const bool known = !l.stock.isNull() && !l.stock.isUndefined() && !l.now.isNull() && !l.now.isUndefined();
         // Listed as changed and yet at its stock value: nothing to see, the helper only forgets its original.
         if (known && same(l.stock, l.now)) continue;
-        out << Change{key, l.now, l.stock, true, l.risky || drastic(key), l.now.isNull() || l.now.isUndefined()};
+        out << Change{key, l.now, l.stock, true, 0, l.now.isNull() || l.now.isUndefined()};
     }
     return out;
 }
 
-/// Written for 20 seconds first, and kept only when the user says so.
-inline bool needsTrial(const Plan &plan, const QList<Change> &changes) {
-    if (changes.isEmpty()) return false;
-    return plan.origin == Plan::Autotune || std::any_of(changes.begin(), changes.end(), [](const Change &c) { return c.risky; });
+/// The risky ones are written for 20 seconds first, and kept only when the user says so. The others just stay.
+inline bool needsTrial(const QList<Change> &changes) {
+    return std::any_of(changes.begin(), changes.end(), [](const Change &c) { return c.risky(); });
 }
 
 /// The helper request for exactly these changes. A changed setting going back to its stock value is released (its

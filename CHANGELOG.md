@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Optimize and Autotune
+- **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
+  was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
+  setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.
+- **Risky settings are asked for before they are tried**, each with what can happen. One that can cost data or make a device disappear needs its own
+  tick. The rest is written at once and stays, also when the trial of the risky ones is not confirmed.
+- **The page says before Apply what will become of a value**: rounded, outside the limit, or waiting for another setting. Fields know the limits of the
+  running kernel, where they come from, and the unit.
+- **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
+  computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
+- "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
   documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
   An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
