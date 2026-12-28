@@ -54443,7 +54443,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Idle core search, second switch</source><translation>Boş çekirdek araması, ikinci anahtar</translation></message>
         <message><source>The kernel does not say what it does exactly; leave it at stock</source><translation>Çekirdek tam olarak ne yaptığını açıklamıyor; ilk halinde bırakın</translation></message>
         <message><source>Inside a cache group: when to move</source><translation>Grup içinde: ne zaman taşı</translation></message>
-        <message><source>How much busier one core must be before tasks move; 117 is 17% (%)</source><translation>Görev taşınması için bir çekirdeğin ne kadar daha meşgul olması gerektiği; 117, %17 demek (%)</translation></message>
+        <message><source>How much busier one core must be before tasks move; 117 means 17 percent (%)</source><translation>Görev taşınması için bir çekirdeğin ne kadar daha meşgul olması gerektiği; 117, yüzde 17 demek (%)</translation></message>
         <message><source>Inside a cache group: shortest pause</source><translation>Grup içinde: en kısa ara</translation></message>
         <message><source>Least time between two balancing passes; lower spreads work sooner (ms)</source><translation>İki dengeleme arasındaki en az süre; düşüğü işi daha erken yayar (ms)</translation></message>
         <message><source>Inside a cache group: longest pause</source><translation>Grup içinde: en uzun ara</translation></message>
@@ -54451,7 +54451,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Inside a cache group: rest while busy</source><translation>Grup içinde: meşgulken ara</translation></message>
         <message><source>How many times longer a busy core waits between balancing passes</source><translation>Meşgul çekirdeğin dengelemeler arasında kaç kat daha uzun beklediği</translation></message>
         <message><source>Between cache groups: when to move</source><translation>Gruplar arasında: ne zaman taşı</translation></message>
-        <message><source>How much busier one group must be before tasks move; 117 is 17% (%)</source><translation>Görev taşınması için bir grubun ne kadar daha meşgul olması gerektiği; 117, %17 demek (%)</translation></message>
+        <message><source>How much busier one group must be before tasks move; 117 means 17 percent (%)</source><translation>Görev taşınması için bir grubun ne kadar daha meşgul olması gerektiği; 117, yüzde 17 demek (%)</translation></message>
         <message><source>Between cache groups: shortest pause</source><translation>Gruplar arasında: en kısa ara</translation></message>
         <message><source>Between cache groups: longest pause</source><translation>Gruplar arasında: en uzun ara</translation></message>
         <message><source>Between cache groups: rest while busy</source><translation>Gruplar arasında: meşgulken ara</translation></message>
