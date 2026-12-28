@@ -42384,36 +42384,36 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Koi havuzu</translation>
     </message>
     <message>
-        <source>The four main colors of the picture as streams that wind along the keyboard. Movement makes the river run.</source>
-        <translation>Görüntünün dört ana rengi klavye boyunca kıvrılan akıntılar olur. Hareket nehri hızlandırır.</translation>
+        <source>The four main colors of the picture as streams that wind along the keyboard, each as wide as its share. Movement makes the river run.</source>
+        <translation>Görüntünün dört ana rengi klavye boyunca kıvrılan akıntılar olur, her biri görüntüdeki payı kadar geniştir. Hareket nehri hızlandırır.</translation>
     </message>
     <message>
         <source>A comet hunts whatever moves on the screen, circles it and drags a rainbow tail.</source>
         <translation>Bir kuyruklu yıldız ekranda ne kıpırdarsa onu avlar, etrafında döner ve gökkuşağı renginde bir kuyruk sürükler.</translation>
     </message>
     <message>
-        <source>Every change throws a splash of loud paint on the keys. It runs down and dries slowly.</source>
-        <translation>Her değişim tuşlara çarpıcı renkte boya fırlatır. Boya aşağı akar ve yavaşça kurur.</translation>
+        <source>Every change on the screen throws paint of its own color, right where it happened: the bigger the change, the bigger the splash. It runs down and dries slowly.</source>
+        <translation>Ekrandaki her değişim, olduğu yere kendi renginde boya fırlatır: değişim ne kadar büyükse leke o kadar büyüktür. Boya aşağı akar ve yavaşça kurur.</translation>
     </message>
     <message>
-        <source>Hollow soap bubbles in the picture&apos;s colors rise through dark water, swell and burst at the hinge.</source>
-        <translation>Görüntünün renklerinde içi boş sabun köpükleri karanlık suda yükselir, büyür ve menteşede patlar.</translation>
+        <source>Hollow soap bubbles rise through dark water from whatever catches the eye on the screen, in its color. They swell and burst at the hinge.</source>
+        <translation>Ekranda göze çarpan yerlerden, oranın renginde içi boş sabun köpükleri karanlık suda yükselir. Büyür ve menteşede patlarlar.</translation>
     </message>
     <message>
-        <source>A split-flap board of large tiles. When the picture changes, they flip over one after the other to the opposite colors.</source>
-        <translation>Eski havaalanlarındaki gibi iri yapraklı bir pano. Görüntü değişince yapraklar sırayla karşıt renklere döner.</translation>
+        <source>A split-flap board of large tiles in the picture's colors. A tile turns over when its part of the screen changes, and a cut sends a wave of opposite colors over the board.</source>
+        <translation>Görüntünün renklerinde, eski havaalanlarındaki gibi iri yapraklı bir pano. Bir yaprak kendi yeri değişince döner; sahne değişince panodan karşıt renkli bir dalga geçer.</translation>
     </message>
     <message>
-        <source>A green radar scope. The beam goes round and finds what is on the screen: amber echoes, red for what moves.</source>
-        <translation>Yeşil bir radar ekranı. Işın döner ve ekrandakileri bulur: yankılar kehribar, hareket edenler kırmızıdır.</translation>
+        <source>A green radar scope. The beam goes round and finds what stands out on the screen: amber echoes, red for what moves.</source>
+        <translation>Yeşil bir radar ekranı. Işın döner ve ekranda öne çıkanları bulur: yankılar kehribar, hareket edenler kırmızıdır.</translation>
     </message>
     <message>
-        <source>White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture.</source>
-        <translation>Beyaz ışık cam prizmaya girer ve gökkuşağı olarak çıkar. Her renk şeridi, o renk görüntüde ne kadar güçlüyse o kadar parlaktır.</translation>
+        <source>White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture, and a colorful picture opens the fan wide.</source>
+        <translation>Beyaz ışık cam prizmaya girer ve gökkuşağı olarak çıkar. Her renk şeridi, o renk görüntüde ne kadar güçlüyse o kadar parlaktır; renkli görüntü yelpazeyi iyice açar.</translation>
     </message>
     <message>
-        <source>A thermal camera: dark is cold and blue, bright is hot, from green and yellow to red. The hottest key blinks white.</source>
-        <translation>Termal kamera: karanlık soğuk ve mavi, parlak sıcaktır; yeşil ve sarıdan kırmızıya çıkar. En sıcak tuş beyaz yanıp söner.</translation>
+        <source>A thermal camera: fire, skin and lamps are hot and red, a blue sky and shadows are cold. What moves leaves a warm trail, and the hottest key blinks white.</source>
+        <translation>Termal kamera: ateş, ten ve lambalar sıcak ve kırmızı, mavi gökyüzü ve gölgeler soğuktur. Hareket eden sıcak bir iz bırakır, en sıcak tuş beyaz yanıp söner.</translation>
     </message>
     <message>
         <source>A tank of water that a bright picture fills and a dark one drains. Movement makes waves that slosh from wall to wall.</source>
@@ -42424,40 +42424,40 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Bir plazma küresi: mor arklar görüntünün parlak ve hareketli yerlerine uzanır, ekranda bir flaş çakınca hepsi birden çarpar.</translation>
     </message>
     <message>
-        <source>Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors.</source>
-        <translation>Ateş böcekleri karanlık çimenlerin üstünde uçuşur, görüntünün ışıklarında toplanır ve onun renklerinde yanıp söner.</translation>
+        <source>Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors. A flash or a cut startles them.</source>
+        <translation>Ateş böcekleri karanlık çimenlerin üstünde uçuşur, görüntünün ışıklarında toplanır ve onun renklerinde yanıp söner. Bir parlama ya da sahne değişimi onları ürkütür.</translation>
     </message>
     <message>
-        <source>A black hole in the middle swallows the main colors of the picture in long spiral arms. Movement spins it up.</source>
-        <translation>Ortadaki kara delik görüntünün ana renklerini uzun sarmal kollar halinde yutar. Hareket onu hızlandırır.</translation>
+        <source>A black hole in the middle swallows the main colors of the picture in long spiral arms. It turns the way the camera pans, and movement spins it up.</source>
+        <translation>Ortadaki kara delik görüntünün ana renklerini uzun sarmal kollar halinde yutar. Kameranın kaydığı yöne döner, hareket onu hızlandırır.</translation>
     </message>
     <message>
         <source>Three prints of the picture side by side in loud, wrong colors. Every beat of the sound prints them anew.</source>
         <translation>Görüntünün yan yana üç baskısı, çarpıcı ve yanlış renklerde. Sesin her vuruşu onları yeniden basar.</translation>
     </message>
     <message>
-        <source>Sound bars that open from the middle row, painted in the picture&apos;s colors, bass in the center.</source>
-        <translation>Orta sıradan açılan, görüntünün renklerine boyanmış ses çubukları; bas ortada.</translation>
+        <source>Sound bars that open from the middle row, painted in the picture&apos;s colors, bass in the center. In silence they dance to the light and the movement of the picture.</source>
+        <translation>Orta sıradan açılan, görüntünün renklerine boyanmış ses çubukları; bas ortada. Sessizlikte görüntünün ışığı ve hareketiyle oynarlar.</translation>
     </message>
     <message>
-        <source>Every beat sends a ring from the most colorful spot of the picture across the dark keys.</source>
-        <translation>Her vuruş, görüntünün en renkli noktasından karanlık tuşlara bir halka yollar.</translation>
+        <source>The keys are dark until something goes off: a flash or a cut on the screen sends a ring from its very place, and so does every beat of the sound.</source>
+        <translation>Bir şey patlayana kadar tuşlar karanlıktır: ekrandaki bir parlama ya da sahne değişimi tam olduğu yerden bir halka yollar, sesin her vuruşu da öyle.</translation>
     </message>
     <message>
-        <source>Blocks in the picture&apos;s colors fall and pile up. A full row flashes and is gone; movement makes them fall faster.</source>
-        <translation>Görüntünün renklerinde bloklar düşer ve yığılır. Dolan sıra parlar ve kaybolur; hareket blokları hızlandırır.</translation>
+        <source>Blocks in the picture&apos;s colors fall where something moves and pile up. A full row flashes and is gone, and a cut clears the lowest one.</source>
+        <translation>Görüntünün renklerinde bloklar hareketin olduğu yere düşer ve yığılır. Dolan sıra parlar ve kaybolur, sahne değişimi en alttakini siler.</translation>
     </message>
     <message>
-        <source>Three koi swim in a dark pond. They come to where something moves, and every movement leaves a ring in the water.</source>
-        <translation>Karanlık bir havuzda üç koi yüzer. Hareketin olduğu yere gelirler, her hareket suda bir halka bırakır.</translation>
+        <source>Three koi swim in a dark pond. They come to where something moves, and a flash on the screen scares them away.</source>
+        <translation>Karanlık bir havuzda üç koi yüzer. Hareketin olduğu yere gelirler, ekrandaki bir parlama onları kaçırır.</translation>
     </message>
     <message>
         <source>Rain glass</source>
         <translation>Yağmur camı</translation>
     </message>
     <message>
-        <source>A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again.</source>
-        <translation>Buğulu bir pencere: yağmur damlaları camda temiz izler açar, görüntü oralardan görünür ve cam yeniden buğulanır.</translation>
+        <source>A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again. Movement brings more rain.</source>
+        <translation>Buğulu bir pencere: yağmur damlaları camda temiz izler açar, görüntü oralardan görünür ve cam yeniden buğulanır. Hareket yağmuru artırır.</translation>
     </message>
     <message>
         <source>Resource Reactive</source>
@@ -42708,13 +42708,13 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Görüntünün alt kenarı menteşeden dökülür ve dalgalar halinde öne akar. Her renk değişimi parlak bir dalga sırtıdır.</translation>
         </message>
         <message>
-            <source>The picture plays on a stage between red velvet curtains with gold hems. They fall at every cut and open on the new scene.</source>
-            <translation>Görüntü, altın kenarlı kırmızı kadife perdelerin arasındaki sahnede oynar. Her kesmede perde kapanır ve yeni sahneye açılır.</translation>
-        </message>
+            <source>The picture plays between red velvet curtains with gold hems, in a spotlight that follows the action. They fall at every cut and open on the new scene.</source>
+        <translation>Görüntü, altın kenarlı kırmızı kadife perdelerin arasında, hareketi izleyen bir spot ışığında oynar. Her kesmede perde kapanır ve yeni sahneye açılır.</translation>
+    </message>
         <message>
-            <source>The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it.</source>
-            <translation>Görüntünün aydınlık yerleri kehribar rengi fener ışığıdır, karanlık olan her şey önünde siyah bir siluet olur.</translation>
-        </message>
+            <source>The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it. The lantern swings, and the shadows with it.</source>
+        <translation>Görüntünün aydınlık yerleri kehribar rengi fener ışığıdır, karanlık olan her şey önünde siyah bir siluet olur. Fener sallanır, gölgeler de onunla.</translation>
+    </message>
         <message>
             <source>Live lighting is disabled in simulation or training.</source>
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
@@ -42848,20 +42848,20 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Her vuruşun parçaladığı bir televizyon test ekranı.</translation>
     </message>
     <message>
-        <source>The keys take the colors of the picture, and nothing else.</source>
-        <translation>Tuşlar görüntünün renklerini alır, başka hiçbir şey eklemez.</translation>
+        <source>Every key takes the color of the part of the screen behind it. Black bars are left out, and a dark scene is lifted.</source>
+        <translation>Her tuş, ekranın arkasına denk gelen yerinin rengini alır. Siyah bantlar atlanır, karanlık sahneler biraz aydınlatılır.</translation>
     </message>
     <message>
         <source>A fire that burns movement: whatever moves on the screen goes up in flames, and a still picture leaves a bed of coals.</source>
         <translation>Hareketle yanan bir ateş: ekranda ne kıpırdarsa alev alır, durgun görüntüden geriye kor yatağı kalır.</translation>
     </message>
     <message>
-        <source>A church window in the picture&apos;s colors, with dark lead between the panes and a sunbeam that wanders over them.</source>
-        <translation>Görüntünün renklerinde bir kilise penceresi: camların arasında koyu kurşun, üzerlerinde gezinen bir güneş huzmesi.</translation>
+        <source>A church window in the picture&apos;s colors, with dark lead between the panes. The sun stands behind it where the screen is brightest.</source>
+        <translation>Görüntünün renklerinde bir kilise penceresi: camların arasında koyu kurşun. Güneş, ekranın en parlak yerinin arkasında durur.</translation>
     </message>
     <message>
-        <source>A compass needle swings at rest. When the camera pans, colored arrows march the same way, one color for every direction.</source>
-        <translation>Pusula iğnesi dururken salınır. Kamera kayınca renkli oklar aynı yöne yürür, her yönün kendi rengi vardır.</translation>
+        <source>When the camera pans, colored arrows march the same way, one color for every direction. Afterwards the compass needle still points there.</source>
+        <translation>Kamera kayınca renkli oklar aynı yöne yürür, her yönün kendi rengi vardır. Ardından pusula iğnesi o yönü göstermeyi sürdürür.</translation>
     </message>
     <message>
         <source>The outlines of the picture as neon tubes in the dark: upright lines in cyan, level ones in pink.</source>

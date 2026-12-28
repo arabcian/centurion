@@ -32,7 +32,7 @@
 class ScreenPortal : public QObject, protected QDBusContext {
     Q_OBJECT
 public:
-    /// Every frame is this size (BGRx, 4 bytes a pixel); the consumer scales it further.
+    /// GStreamer's pictures have this size (BGRx, 4 bytes a pixel); the native reader's are smaller (screenPicture).
     static constexpr int Width = 256, Height = 144;
 
     explicit ScreenPortal(QObject *parent = nullptr);
