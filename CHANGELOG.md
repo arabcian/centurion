@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Sound effects
+- **They wake the computer less.** Centurion reads the sound from PipeWire itself instead of through `parec`, which stays for PulseAudio. The window
+  wakes 31 instead of 111 times a second while music plays (measured in a virtual machine with a virtual output, not on a laptop).
+- **Silence is rest.** After 10 seconds without sound nothing is drawn until something plays, and the sound card can go to sleep. `parec` kept it awake.
+- **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
+  twice between two beats.
+- Only the four effects that show the spectrum still work it out.
+
 ## [2026.12.3] - 2026-12-28
 
 ### Screen effects
