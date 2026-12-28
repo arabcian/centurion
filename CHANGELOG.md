@@ -5,6 +5,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA page
+- **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
+  step; both used to flatten or tear apart the curve between them. A number typed into the field still sets them all to that offset.
+- **A locked page can still be looked at.** Zoom, pan, selection and the values of a point work without unlocking; no point moves. Reset Graph, which
+  throws the draft away, now needs the unlock.
+- **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
+  part of the load stands beside its caption.
+
+### Interface
+- Reports without "Run again" have as many keys on the left of their bar as on the right.
+- Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
+- Events & Alerts keeps no empty strip free when there is no saved day to draw.
+
+### Fixed
+- **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
+  driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
+- With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
+- A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+
 ### Network
 - **Wi-Fi Channel View has the new look.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
   channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
@@ -13,12 +32,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
   results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
   The classic interface is unchanged.
-
-### Fixed
-- **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
-  driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
-- With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
-- A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
 ### Development
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
