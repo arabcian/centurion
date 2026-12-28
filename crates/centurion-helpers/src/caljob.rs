@@ -194,7 +194,7 @@ pub fn verification_preset(name: &str) -> Result<Value, String> {
 fn matches_id(v: &Value, id: &str) -> bool { valid_id(id) && v["run_id"].as_str() == Some(id) }
 fn cancelled(id: &str) -> bool { read(CANCEL).is_some_and(|v| matches_id(&v, id)) }
 fn recovery_pending() -> bool {
-    ["/run/centurion/calibrate.json", "/run/centurion/calibrate-fan.json", crate::calctx::SCENE_JOURNAL]
+    ["/run/centurion/calibrate.json", "/run/centurion/calibrate-fan.json", crate::calctx::SCENE_JOURNAL, crate::calctx::WIFI_JOURNAL]
         .iter().any(|path| crate::calctx::recovery_exists(path))
 }
 fn command() -> Command {
