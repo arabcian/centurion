@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
     CHECK(d.size() == 3);
     CHECK(badge(d["blk.read_ahead_kb"]["source"].toString()) == "Joint");
     CHECK(badge("structural") == "Rule" && badge("measured") == "Measured" && badge("retired") == "Retired");
-    CHECK(badge("future") == "future");
+    CHECK(badge("researched") == "Researched" && badge("future") == "future");
     CHECK(confidence(d["blk.read_ahead_kb"]) == "+0.120 ± 0.040 · n 5");
     CHECK(confidence(d["cpu.epp_boost"]).isEmpty());
     CHECK(confidence(d["vm.swappiness"]) == "unseen");

@@ -9,6 +9,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
   kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
   keep the label that names their device.
+- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
+  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
+  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
+- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
+  "Estimates weighed and left out" says for each setting why it is not in.
+- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
+- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
 - **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
   change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
   about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.
