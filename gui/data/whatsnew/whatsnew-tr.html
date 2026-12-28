@@ -1,121 +1,88 @@
 <html>
 <body>
-<h2>Centurion Experimental 2026.12.1'de neler yeni</h2>
-<p>Son bir haftanın bütün yenilikleri, 18–25 Aralık 2026.</p>
+<h2>Centurion Experimental 2026.12.2'de neler yeni</h2>
+<p>2026.12.1'den bu yana bütün yenilikler, 25–28 Aralık 2026.</p>
 
-<h3 class="important">Önemli: ön ayarlarınızı ve sahnelerinizi onaylayın</h3>
-<p><b>Neden önemli?</b> Centurion işlemcinize, ekran kartınıza, donanım yazılımına ve çekirdeğe yönetici olarak yazar. Ön ayarlarınız
-ve sahneleriniz ise ev dizininizdeki sıradan dosyalardır; çalıştırdığınız herhangi bir program onları değiştirebilir. Bu yüzden
-yalnızca <b>sizin</b>, PIN ile kilidi açılmış pencerede onayladığınız değerler otomatik uygulanır. Onay tam olarak o değerleri
-kapsar: bir ön ayarı düzenlerseniz ya da bir güncelleme bir ayarı farklı denetlerse bir kez daha onaylamanız gerekir.</p>
-<p><b>Onaylamazsanız ne olur?</b> Şarj değişimi, oturum açma, uykudan dönüş, oyun başlatma ve kısayollar size soru soramaz. Onaysız
-adımlar reddedilir; sahne yalnızca kısmen uygulanır, açılış da eski kopyasını kullanmayı sürdürür.</p>
-<p><b>Nasıl onaylanır?</b> Yukarıdaki <b>Gözden geçir ve onayla…</b> düğmesine basın (<b>Optimizasyonlar</b>'da da <b>Onay
-bekleyenler</b> adıyla var). Liste neyin, neden beklediğini söyler:</p>
-<ol>
-<li><b>Optimizasyon ön ayarları:</b> listede <b>Ön ayarları onayla…</b>'ya basın. Her değeri ve son onayınızdan bu yana değişenleri
-görürsünüz. Birkaçını birden onaylayabilirsiniz; bu işlem hiçbir şeyi uygulamaz. Sizin yapmadığınız bir değişiklik görürseniz
-onaylamayın.</li>
-<li><b>Sahneler:</b> Centurion'un kilidi açıkken her birini <b>Sahneler</b> sayfasından bir kez uygulayın. Donanım yazılımı sınırları,
-işlemci eğrisi, fan eğrisi, klavye ayarları, komutları ve ön ayarı birlikte onaylanır.</li>
-<li><b>Açılış ön ayarı:</b> açılış kendi kopyasını kullanır. <b>Optimizasyonlar → Ön ayarlar</b>'da <b>Her açılışta yazılır</b>
-seçeneğini kapatıp yeniden açın (Klasik: <b>Açılışta uygula</b>). Yönetici parolası sorulur.</li>
-<li><b>Gelişmiş Ryzen ayarları</b> (Curve Shaper, PBO sınırları): <b>İşlemci Eğrisi</b>'nde, kullandığınız her güç modunda deneyin ve
-onay kutusu işaretliyken koruyun.</li>
-</ol>
-
-<h3 class="important">Önemli: bunları da bir kez yapın</h3>
+<h3 class="important">Önemli: bu güncellemeden sonra</h3>
 <ul>
-<li><b>Dört haneli PIN'i yenileyin.</b> Yeni PIN'ler 6–12 haneli ya da 12–64 karakterlik bir parola. Eskisi çalışmayı sürdürür, ama
-bilgisayarınızdaki bir program ile donanım sınırlarınız arasında duran tek şey odur. Yukarıdaki <b>PIN'i değiştir…</b>'e basın.</li>
+<li><b>Onay bekleyenlere bakın.</b> Sahneler, oyun başlatma ve açılış yalnızca <b>sizin</b> onayladığınız değerleri yazar. Bekleyen varsa
+yukarıdaki kutu söyler; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
 <li><b>Bilgisayarı yeniden başlatın</b>: açılış hizmetlerini ya da ağ korumasını kullanıyorsanız gerekli. O zamana kadar eski sürümleri
 çalışır.</li>
-<li><b>Açılış hizmetleri artık açılış korumasına bağlı.</b> Koruma başlayamazsa hiçbir açılış ön ayarı uygulanmaz. Ana sayfa açılış ön
-ayarlarının duraklatıldığını söylüyorsa önce nedeni giderin (çoğunlukla fazla derin bir undervolt), sonra <b>Açılış ön ayarlarını
-sürdür</b>'e basın.</li>
-<li><b>Polkit kurallarının kendi kopyanız</b> (<code>/etc/polkit-1/rules.d/49-centurion.rules</code>) yeni, daha sıkı kuralların önüne
-geçer. Silin ya da kurulu dosyayla karşılaştırın. Böyle bir kopya yapmadıysanız bir şey gerekmez.</li>
+<li><b>Otomatik ayar biraz daha çok değişiklik önerebilir.</b> Artık daha küçük kazançları da değerlendiriyor. Birçok ayarın henüz ölçümü yok;
+bilgisayarı boş bırakabildiğinizde yeniden kalibre edin.</li>
+<li><b>GPU eğrinizi yeniden test edin</b>: undervolt planlayıcı onu hâlâ denenmemiş sayıyorsa gerekli. Bazı eski sonuçlar bir eğriye
+bağlanamıyor.</li>
 </ul>
 
-<h3>Optimizasyon: yeni sayfa</h3>
+<h3>Düzeltildi: çökmeler ve zıplayan sayfalar</h3>
 <ul>
-<li>Tek çerçevede dört görünüm: <b>Ayarlar</b>, <b>Otomatik ayar</b>, <b>Ön ayarlar</b> ve <b>Geçmiş</b>. Her ayar ne yaptığını ve
-kalibrasyonun bu bilgisayarda ne ölçtüğünü sade sözlerle söylüyor.</li>
-<li>Değişiklikler siz uygulayana kadar bekliyor. Riskli olanlar 20 saniye deneniyor ve <b>Tut</b> demezseniz kendiliğinden geri
-dönüyor.</li>
-<li><b>Son değişikliği geri al</b> ve kim yapmış olursa olsun her değişikliğin geçmişi.</li>
-<li>Bir ön ayarı uygulamak sistemi tam olarak o ön ayara getiriyor: içinde olmayan ayarlar stok değerine dönüyor.</li>
-<li>33 yeni çekirdek, ağ ve depolama ayarı ile NPU güç modu.</li>
+<li><b>NVIDIA</b> ya da <b>Donanım yazılımı</b> sayfasında pencere daraltılınca Centurion çöküyordu.</li>
+<li>Yine çökerse çağrı zinciri <code>~/.local/state/centurion/crash.txt</code> dosyasında saklanıyor. Dosya bilgisayarınızda kalır.</li>
+<li>Canlı değerler NVIDIA sayfasını ve grafiğini artık oynatmıyor, pencereyi boyutlandırmak titreme yapmıyor.</li>
+<li>Küçük pencerelerde düğmeler, sütunlar ve adlar kesilmiyor, iletişim kutuları ekrana sığıyor, listelerdeki kutuların kenarı görünüyor. En
+küçük pencere 900 × 600.</li>
+<li>Model listesinde olmayan bir dizüstünde tepsi simgesi hemen geliyor.</li>
+</ul>
+
+<h3>NVIDIA Eğrisi</h3>
+<ul>
+<li><b>Grafiği düzenleme:</b> tıklamak noktayı artık kaydırmıyor, sürüklenen nokta fareyi birebir izliyor, bütün eğriyi sürüklemek tek bir geri
+alma adımı.</li>
+<li>Artık tek sıfırlama düğmesi var: <b>Tümünü sıfırla</b>. Bellek ofsetini, kilitleri, güç sınırını ve PowerMizer'ı da, önceden sormadan geri
+alıyor.</li>
+<li><b>Denemeler:</b> dizüstü uyurken süresi dolan deneme uyanınca geri alınıyor, yarıda kesilen deneme stokta bitiyor.</li>
+<li>Profiller ve sahneler, bellek hız aşırtmasıyla birlikte yeniden çalışıyor.</li>
+<li>Çekirdek testleri profil işaretlerinde ve undervolt planlayıcıda yeniden sayılıyor.</li>
+</ul>
+
+<h3>Optimizasyon</h3>
+<ul>
+<li><b>Ağırlıklara etkisi:</b> altı çubuk, bir ayarın gecikme, iş hacmi, güç, bellek, kararlılık ve depolamaya ne yaptığını siz uygulamadan
+gösteriyor. Dolu çubuk bu bilgisayarda ölçüldü, taralı çubuk tahmin.</li>
+<li><b>223 yeni çekirdek ayarı</b>; her biri yükseltmenin ya da düşürmenin ne yapmasının beklendiğini söylüyor. Bilgisayarınızda olmayan ayar
+gösterilmiyor.</li>
+<li>O an geçerli değeri gösteren <b>Şimdi</b> sütunu, her NVMe sürücüsüne ayrı satır ve kesmeleri seçtiğiniz CCD'ye taşıma.</li>
+<li><b>Karma · tek tek</b>, her CCD'nin, aygıtın ya da sürücünün kendi değerini korumasını sağlıyor.</li>
+<li>Bir ön ayarın tek bir değeri reddedilirse ötekileri tutabiliyorsunuz: <b>Onlar olmadan onayla</b> ve <b>Yine de uygula</b>.</li>
+<li>Profil listeleri, bir profil yüklenene kadar her sayfada boş duruyor.</li>
 </ul>
 
 <h3>Kalibrasyon ve otomatik ayar</h3>
 <ul>
-<li>Yeni kalibrasyon penceresi: seçimi otomatiğe bırakın ya da ölçülecek grupları seçin. Çubuklar en çok hangisinin veriye ihtiyacı
-olduğunu gösteriyor.</li>
-<li>Günlük disk yazma sınırı plana katılıyor, kalibrasyonu artık yarıda bitirmiyor. Fanlar yalnızca siz isterseniz tam hızda dönüyor.</li>
-<li>Sonuçlar, daha iyi mi daha kötü mü olduğunu ve bunun ne kadar kesin olduğunu söyleyen bir grafikle açılıyor.</li>
-<li>Otomatik ayar her değişikliği nedeniyle gösteriyor; istemediklerinizi tek tek çıkarabiliyorsunuz.</li>
-<li>Düzeltildi: bir ön ayar etkinken <b>Şimdi kalibre et</b> hiçbir şey yapmıyordu, bazı koşular da geri yükleme eksik diye bitiyordu.</li>
+<li><b>Çok daha fazla ayar ölçülüyor:</b> CCD başına saat sınırları, X3D işlemcilerde hangi yonganın önce geldiği, kesmeler, çekirdek
+beklemeleri, küçük dosyalar, büyük sayfalar, sched_ext zamanlayıcıları ve SMT.</li>
+<li><b>Dışarıda kalanlar</b>, verilere göre etkisi olmayan ayarları listeliyor. Bunlar artık ölçülmüyor; <b>Yeniden dahil et</b> geri
+getiriyor.</li>
+<li>Otomatik ayar kapattıklarınızı hatırlıyor. <b>Sınırda kararlar</b>, <b>Tam rapor…</b> ve <b>Oyunlar için kullan</b> geri geldi.</li>
+<li><b>Oyun</b> hedefi, ölçüm ne derse desin V-Cache yongasını önde tutuyor.</li>
+<li>Katı bellek ayırma sınırı artık hiç denenmiyor; oyunların açılmasını engelleyebiliyordu.</li>
 </ul>
 
-<h3>İşlemci ve ekran kartı</h3>
+<h3>İşlemci, fanlar ve testler</h3>
 <ul>
-<li><b>GPU Eğrisi:</b> <b>Undervolt planlayıcı…</b> bir hedefle başlıyor, GPU testlerinizde hangi gerilimlerin geçip kaldığını hatırlıyor
-ve sıradaki değeri söylüyor. Test sırasında bilgisayar kapanırsa sonraki açılış bunu başarısız diye kaydediyor.</li>
-<li><b>İşlemci Eğrisi:</b> canlı değerler her sekmede yerinde duruyor, kaydederken hangi ofsetleri istediğiniz soruluyor, kaydedilmemiş
-düzenlemeler korunuyor.</li>
-<li><b>CPU testi:</b> altı yeni stres yükü ve CO aramasında kendi test komutunuz.</li>
-<li><b>Fan eğrisi:</b> hazır ve kayıtlı eğriler, <b>Daha sessiz</b> ve <b>Daha serin</b>, geri alma ve Özel profile geçiren bir düğme.</li>
-<li><b>Bellek zamanlamaları:</b> düzenleyici yazılacak her değeri adıyla gösteriyor ve farklı olanı işaretliyor.</li>
-<li><b>Intel undervolt:</b> bütün yazmaçlar yeniden denetlendi. Henüz bir Intel işlemcide çalıştırılmadı.</li>
+<li><b>Fanları Otomatik'e almak</b>, ancak donanım yazılımı doğrulayınca tamamlanmış sayılıyor. Sabit hızla kapatırken Centurion önce soruyor;
+<code>centurion-safe-mode</code> da fanları geri veriyor.</li>
+<li><b>CO Arama Ön Ayarları:</b> kendi doğrulamanızı stres testlerinden oluşturun.</li>
+<li><b>GPU testi:</b> ani yük değişimleri ve duraklamalar daha çok kararsız eğri buluyor. Önce işinizi kaydedin: böyle bir eğri bilgisayarı
+dondurabilir.</li>
+<li><b>Intel undervolt:</b> sıfırlamadan sonra açılış hizmeti kendi sınırlarını artık geri yazmıyor.</li>
 </ul>
 
-<h3>Sahneler</h3>
+<h3>Aydınlatma, tepsi ve görünüm</h3>
 <ul>
-<li><b>Uygulama ve oyun kuralları</b> kayıtlı her sahneyi kullanabiliyor. Uygulama kapanınca, elle uyguladığınız bir sahne de olsa, önceki
-sahne geri geliyor.</li>
-<li><b>Sahne seçenekleri</b> yeni bir pencere: katmanlar, aygıtlar, eylemler ve uyarlanabilir denetim tek düzende.</li>
-<li>Sahnelerin resimleri var; bildirimler sahnenin tam uygulanıp uygulanmadığını söylüyor. Bir sahne <b>Copilot + F1</b> … <b>F12</b>
-tuşlarını kullanabiliyor.</li>
-<li>Düzeltildi: CPU stres testi sürerken sahne değiştirme ve HDR'yi kapatan bir sahneden sonraki parlaklık.</li>
+<li>Vuruşu izleyen <b>28 ses efekti</b>; canlı çalan müzisyenlere ve 5/8, 7/8, 9/8 gibi aksak ritimlere de uyuyor. Ayrıca birbirine
+benzemeyen <b>27 ekran efekti</b>.</li>
+<li>048D:C197 denetleyicili klavyelerde daha akıcı efektler.</li>
+<li>Tepsi menüsünde ışıkları söndürüp yakan tek bir seçenek var. Sabit fan hızları PIN istiyor.</li>
+<li>Üst çubuktaki işaret, seçtiğiniz sayfaya kayıyor.</li>
 </ul>
 
-<h3>Sağlık ve tanılama</h3>
-<ul>
-<li><b>Sistem bilgisi</b>, bu bilgisayarla ilgili her şeyin bulunduğu yeni bir sayfa; destek isterken kopyalanabiliyor.</li>
-<li><b>Açılış geçmişi</b> her oturumda ne olduğunu anlatıyor. <b>Canlı ölçümler</b> ne anlama geldiklerini söylüyor ve birkaçı birlikte
-çalışabiliyor.</li>
-<li><b>Misc</b> (eski adıyla Test) ayarlarını ön ayar olarak kaydediyor; PCIe, NVMe, güç sınırı ve uyku için yeni testler var.</li>
-<li>İncelendi diye işaretlediğiniz hatalar artık her başlangıçta yeniden bildirilmiyor.</li>
-</ul>
+<h3>Destek isterken</h3>
+<p><code>sudo centurion-collect</code> bir donanım raporu hazırlar. Donanım ayarı yazmaz, hiçbir şey göndermez. Paylaşmadan önce arşivin içine
+bakın.</p>
 
-<h3>Aydınlatma</h3>
-<ul>
-<li>Çizim artık gerçek klavyeniz; düzeni algılanıyor, Türkçe dahil. Efektler arka ve ön ışık şeritlerinde devam ediyor.</li>
-<li>Bütün ses efektleri yenilendi. Ekran efektleri ve genel kısayollar KDE Wayland'de yeniden çalışıyor.</li>
-</ul>
-
-<h3>Görünüm ve hız</h3>
-<ul>
-<li>Üstte ortalanmış çubuk, simetrik kartlar ve sayfayı artık kaydırmayan sekmeler. Uygulama, sahneler ve güç modları için yeni simgeler.</li>
-<li>Tepsi menüsü simgenin yanında açılan ve seçimden sonra açık kalan bir kart.</li>
-<li>Pastel temaların yerini 20 fütüristik tema aldı; kayıtlı bir pastel tema, yerine gelenle açılıyor. Bütün paletlerde kontrast arttı,
-renk geçişlerindeki basamaklar gitti.</li>
-<li>Yenileme aralıkları Ana sayfadaki <b>Tercihler</b>'den 0,5 ile 10 saniye arasında ayarlanabiliyor.</li>
-<li>Tepside gizliyken çok daha az iş ve bellek. Düzeltildi: açık Sahneler sayfası bir işlemci iş parçacığını sürekli meşgul ediyordu.</li>
-</ul>
-
-<h3>Güvenlik</h3>
-<ul>
-<li>PIN ile açılan kilit yalnızca pencereye ait; Centurion'un başlattığı programlar onu kullanamıyor.</li>
-<li>Ağ korumasındaki ve sistem ayarlarındaki değişiklikler her seferinde yönetici parolası istiyor.</li>
-<li>Fan koruması, pencere kilitliyken ve hiçbir sıcaklık okunamadığında da fanları Otomatik'e döndürüyor.</li>
-</ul>
-
-<h3>Kendi paketi</h3>
-<p>Experimental dalı <b>Centurion Experimental</b> adıyla paketleniyor ve sürümünü tarihten alıyor: yıl.ay.yapı. <i>centurion</i> paketinin
-yerine geçer; ayarlarınız, sahneleriniz ve ön ayarlarınız yerinde kalır.</p>
-
-<p>Yukarıdaki donanım özelliklerinin bir kısmı şimdilik yalnızca benzetimle sınandı. Tam liste <code>CHANGELOG.md</code> dosyasında.</p>
+<p>Yukarıdaki donanım özelliklerinin birçoğu, en başta yeni kalibrasyon ölçümleri, şimdilik yalnızca benzetimle sınandı. Tam liste
+<code>CHANGELOG.md</code> dosyasında.</p>
 </body>
 </html>

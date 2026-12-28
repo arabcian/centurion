@@ -91,7 +91,7 @@ Install the appropriate kernel modules for your **running kernel**. Do not enabl
 
 ### Ready-made packages (no compiling)
 
-[Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages of the stable program for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
+[Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. Those of this branch are named `centurion-experimental`, those of the stable program `centurion`. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
 
 To build one of this branch with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages/<image>`.
 

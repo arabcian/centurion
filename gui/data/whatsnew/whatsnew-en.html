@@ -1,113 +1,79 @@
 <html>
 <body>
-<h2>What's new in Centurion Experimental 2026.12.1</h2>
-<p>Everything from the last week, 18 to 25 December 2026.</p>
+<h2>What's new in Centurion Experimental 2026.12.2</h2>
+<p>Everything since 2026.12.1, 25 to 28 December 2026.</p>
 
-<h3 class="important">Important: approve your presets and scenes</h3>
-<p><b>Why it matters.</b> Centurion writes to your processor, graphics card, firmware and kernel as the administrator. Your
-presets and scenes are ordinary files in your home folder, so any program you run could change them. That is why only values
-<b>you</b> approved, in the window unlocked with your PIN, are applied automatically. An approval covers exactly those
-values: if you edit a preset, or an update checks a setting differently, it has to be approved once more.</p>
-<p><b>What happens without it.</b> Changing the charger, logging in, waking up, starting a game or using a shortcut cannot ask you
-anything. Steps that are not approved are refused, so a scene is applied only in part, and startup keeps using its older copy.</p>
-<p><b>How to approve.</b> Press <b>Review and approve…</b> above (also in <b>Optimizations</b>, as <b>Waiting for approval</b>).
-The list says what waits, and why:</p>
-<ol>
-<li><b>Optimizations presets:</b> press <b>Approve presets…</b> in the list. You see every value, and what changed since your last approval.
-Approve several at once; nothing is applied by this. If you see a change you did not make, do not approve it.</li>
-<li><b>Scenes:</b> apply each one once from the <b>Scenes</b> page while Centurion is unlocked. This approves its firmware limits, CPU curve,
-fan curve, keyboard settings, commands and preset together.</li>
-<li><b>Startup preset:</b> startup uses its own copy. In <b>Optimizations → Presets</b>, turn <b>Written at every boot</b> off and on again
-(Classic: <b>Apply at boot</b>). It asks for the administrator password.</li>
-<li><b>Advanced Ryzen settings</b> (Curve Shaper, PBO limits): test them on <b>CPU Curve</b> in each power mode you use and
-keep them with the approval box checked.</li>
-</ol>
-
-<h3 class="important">Important: also do this once</h3>
+<h3 class="important">Important: after this update</h3>
 <ul>
-<li><b>Renew a four-digit PIN.</b> New PINs have 6 to 12 digits, or are a passphrase of 12 to 64 characters. An old one keeps working, but
-it is all that stands between a program on your computer and your hardware limits. Press <b>Change PIN…</b> above.</li>
+<li><b>Look at what waits for approval.</b> Scenes, game launches and startup write only values <b>you</b> approved. If something waits, the box above
+says so; <b>Review and approve…</b> leads to the list.</li>
 <li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
-<li><b>Boot services now depend on the boot guard.</b> If it cannot start, no boot preset is applied. When Home says that boot presets
-are paused, fix the cause first, usually an undervolt that is too deep, then press <b>Resume boot presets</b>.</li>
-<li><b>Your own copy of the polkit rules</b> in <code>/etc/polkit-1/rules.d/49-centurion.rules</code> overrides the new, stricter ones.
-Remove it, or compare it with the installed file. If you never made one, there is nothing to do.</li>
+<li><b>Expect a few more changes from Autotune.</b> It now acts on smaller gains. Many settings have no measurement yet, so calibrate again
+when the computer can be left alone.</li>
+<li><b>Test your GPU curve again</b> if the undervolt planner still calls it untested. Some older results cannot be tied to a curve.</li>
 </ul>
 
-<h3>Optimize: a new page</h3>
+<h3>Fixed: crashes and jumping pages</h3>
 <ul>
-<li>Four views on one frame: <b>Settings</b>, <b>Autotune</b>, <b>Presets</b> and <b>History</b>. Every setting says in plain words what it does and what
-the calibration measured for it on this computer.</li>
-<li>Changes wait until you press Apply. Risky ones are tried for 20 seconds and go back by themselves unless you press <b>Keep</b>.</li>
-<li><b>Undo last change</b>, and a history of every change, whoever made it.</li>
-<li>Applying a preset now makes the system exactly that preset: what it does not name goes back to stock.</li>
-<li>33 more kernel, network and storage settings, and an NPU power mode.</li>
+<li>Centurion crashed when the window was made narrow on the <b>NVIDIA</b> or <b>Firmware</b> page.</li>
+<li>If it ever crashes again, the chain of calls is kept in <code>~/.local/state/centurion/crash.txt</code>. It stays on your computer.</li>
+<li>Live readings no longer move the NVIDIA page and its graph, and resizing no longer flickers.</li>
+<li>Keys, columns and names stay whole in small windows, dialogs fit the screen, and boxes in lists have an edge. The smallest window is
+900 × 600.</li>
+<li>A laptop that is not in the model list gets its tray icon at once.</li>
+</ul>
+
+<h3>NVIDIA Curve</h3>
+<ul>
+<li><b>Editing the graph:</b> a click no longer moves a point, a dragged one follows the mouse exactly, and dragging the whole curve is one undo step.</li>
+<li><b>Reset All</b> is the only reset key now. It also takes back the memory offset, the locks, the power limit and PowerMizer, without a question first.</li>
+<li><b>Trials:</b> one that ran out while the laptop slept is taken back after waking up, and one that was cut off ends at stock.</li>
+<li>Profiles and scenes work together with a memory overclock again.</li>
+<li>Core tests count again for the profile marks and the undervolt planner.</li>
+</ul>
+
+<h3>Optimize</h3>
+<ul>
+<li><b>Effect on the weights:</b> six bars show what a setting does to latency, throughput, power, memory, stability and storage, before you apply it.
+Solid is measured on this computer, hatched is an estimate.</li>
+<li><b>223 more kernel settings</b>, each with what raising or lowering it is expected to do. What your computer lacks is not shown.</li>
+<li>A column with the value that is live <b>now</b>, one row per NVMe drive, and interrupts on the CCD you choose.</li>
+<li><b>Mixed · one by one</b> lets every CCD, device or drive keep its own value.</li>
+<li>If one value of a preset is refused, you can keep all the others: <b>Approve without them</b> and <b>Apply anyway</b>.</li>
+<li>Profile lists stay empty until a profile is loaded, on every page.</li>
 </ul>
 
 <h3>Calibration and Autotune</h3>
 <ul>
-<li>A new calibration window: leave it to the automatic choice, or pick the groups to measure. Bars show which ones need data most.</li>
-<li>The daily disk write limit is planned for and no longer ends the calibration. Fans run at full speed only if you ask for it.</li>
-<li>Results open with a chart that says better or worse, and how sure that is.</li>
-<li>Autotune shows each change with its reason; single changes can be left out.</li>
-<li>Fixed: <b>Calibrate now</b> did nothing while a preset was active, and some runs ended with "restore incomplete".</li>
+<li><b>Many more settings are measured:</b> clock limits per CCD, which die comes first on X3D processors, interrupts, kernel waits, small files, huge pages,
+sched_ext schedulers and SMT.</li>
+<li><b>Left out</b> lists the settings the data show to have no effect. They are no longer measured; <b>Measure again</b> brings them back.</li>
+<li>Autotune remembers what you switched off. <b>Close calls</b>, <b>Full report…</b> and <b>Use for games</b> are back.</li>
+<li><b>Gaming</b> always keeps the V-Cache die first, whatever was measured.</li>
+<li>Strict memory overcommit is never tried any more; it could stop games from starting.</li>
 </ul>
 
-<h3>Processor and graphics</h3>
+<h3>Processor, fans and tests</h3>
 <ul>
-<li><b>GPU Curve:</b> the <b>Undervolt planner…</b> starts from a goal, remembers which voltages passed or failed your GPU tests and names the
-next one to try. If the machine goes down during a test, the next start records it as a failure.</li>
-<li><b>CPU Curve:</b> live readings stay in place on every tab, saving asks which offsets you mean, and unsaved edits are kept.</li>
-<li><b>CPU test:</b> six more stress workloads, and your own test command in CO Search.</li>
-<li><b>Fan curve:</b> ready-made and saved curves, <b>Quieter</b> and <b>Cooler</b>, undo, and a key that switches to the Custom profile.</li>
-<li><b>Memory timings:</b> the editor names every value it will write and marks what differs.</li>
-<li><b>Intel undervolt:</b> every register was checked again. Not yet run on an Intel processor.</li>
+<li><b>Fans to Auto</b> counts as done only when the firmware confirms it. Closing Centurion with a fixed speed asks first, and
+<code>centurion-safe-mode</code> gives the fans back too.</li>
+<li><b>CO Search Presets:</b> put your own verification together from stress tests.</li>
+<li><b>GPU test:</b> sudden load changes and pauses find more unstable curves. Save your work first: such a curve can freeze the computer.</li>
+<li><b>Intel undervolt:</b> after a reset, the boot service no longer writes its limits back.</li>
 </ul>
 
-<h3>Scenes</h3>
+<h3>Lighting, tray and look</h3>
 <ul>
-<li><b>App and game rules</b> can use every saved scene. When the app closes, the scene that was active before comes back, also one you
-applied by hand.</li>
-<li><b>Scene options</b> is a new window: layers, devices, actions and adaptive control on one grid.</li>
-<li>Scenes have pictures, and notifications say whether a scene was applied fully. A scene can use <b>Copilot + F1</b> to <b>F12</b>.</li>
-<li>Fixed: changing the scene during the CPU stress test, and the brightness after a scene that turns HDR off.</li>
+<li><b>28 sound effects</b> that follow the beat, also of people who play and of 5/8, 7/8 and 9/8 rhythms, and <b>27 screen effects</b>, no two alike.</li>
+<li>Smoother effects on keyboards with the 048D:C197 controller.</li>
+<li>The tray menu has one entry to turn the lights off and on. Fixed fan speeds need the PIN.</li>
+<li>The mark in the top bar slides to the page you choose.</li>
 </ul>
 
-<h3>Health and diagnostics</h3>
-<ul>
-<li><b>System Information</b> is a new page with everything about this computer, ready to copy for a support request.</li>
-<li><b>Boot history</b> tells what happened in each session. <b>Live measurements</b> say what they mean, and several can run at once.</li>
-<li><b>Misc</b> (formerly Testing) saves its settings as presets, with new tests for PCIe, NVMe, power limits and sleep.</li>
-<li>Errors you marked reviewed are no longer announced at every start.</li>
-</ul>
+<h3>For a support request</h3>
+<p><code>sudo centurion-collect</code> makes a hardware report. It writes no hardware setting and sends nothing. Look into the archive before you share it.</p>
 
-<h3>Lighting</h3>
-<ul>
-<li>The drawing is your real keyboard, its layout detected, Turkish included. Effects continue on the rear and front light strips.</li>
-<li>Every sound effect was reworked. Screen effects and global shortcuts work again on KDE Wayland.</li>
-</ul>
-
-<h3>Look and speed</h3>
-<ul>
-<li>A centred bar at the top, symmetric cards, and tabs that no longer move the page. New icons for the app, scenes and power modes.</li>
-<li>The tray menu is a card that opens at the icon and stays open after a choice.</li>
-<li>20 futuristic themes replace the pastel ones; a saved pastel theme opens as its successor. All palettes have more contrast, without
-bands in the gradients.</li>
-<li>Refresh intervals can be set in <b>Preferences</b> on Home, from 0.5 to 10 seconds.</li>
-<li>Far less work and memory while hidden in the tray. Fixed: the open Scenes page kept a processor thread busy.</li>
-</ul>
-
-<h3>Security</h3>
-<ul>
-<li>The PIN unlock belongs to the window alone; programs that Centurion starts cannot use it.</li>
-<li>Changes to the network guard and to system settings ask for the administrator password every time.</li>
-<li>The fan guard returns the fans to Auto also while the window is locked, and when no temperature can be read.</li>
-</ul>
-
-<h3>Its own package</h3>
-<p>The experimental branch is packaged as <b>Centurion Experimental</b> and counts by date: year.month.build. It replaces the
-<i>centurion</i> package; settings, scenes and presets stay in place.</p>
-
-<p>Some of the hardware features above were tested only in simulation so far. The full list is in <code>CHANGELOG.md</code>.</p>
+<p>Many of the hardware features above were tested only in simulation so far, above all the new calibration measurements. The full list is in
+<code>CHANGELOG.md</code>.</p>
 </body>
 </html>
