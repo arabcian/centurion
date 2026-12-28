@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 5; ++i) app.processEvents();
     for (const auto *s : std::as_const(switches)) CHECK(s->mapTo(&window, QPoint(s->width(), 0)).x() <= window.width());
     // Too narrow for three columns: one under the other, at the normal row distance.
-    window.resize(560, 700);
+    window.resize(window.minimumSizeHint().width(), 700);  // the widest column alone, whatever font the machine has
     for (int i = 0; i < 5; ++i) app.processEvents();
     CHECK(fans->verticalSpacing() == experimentalui::SwitchBoard::ROW_GAP && power->verticalSpacing() == fans->verticalSpacing());
     CHECK(bottom(fans, &window) < bottom(power, &window) && bottom(power, &window) < bottom(board, &window));
