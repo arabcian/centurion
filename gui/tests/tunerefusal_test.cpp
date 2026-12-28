@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QHash>
 #include <QTranslator>
+#include <QRegularExpression>
 #include <QXmlStreamReader>
 #include <cstdio>
 
@@ -42,6 +43,9 @@ private:
     QHash<QString, QString> texts_;
 };
 
+/// A place left empty in a sentence. A bare percent sign can belong to the setting's own title.
+static bool hole(const QString &s) { return s.contains(QRegularExpression(QStringLiteral("%[0-9]"))); }
+
 /// One row of each code with every fact the helper can add, and one with none.
 static QList<QJsonObject> samples(const QString &code) {
     const QJsonObject bare{{"key", "vm.dirty_bytes"}, {"code", code}};
@@ -72,7 +76,7 @@ static void sentences() {
     QStringList first;
     for (const QString &c : std::as_const(codes)) for (const auto &row : samples(c)) {
         const QString s = sentence(row);
-        CHECK(!s.isEmpty() && !s.contains(QLatin1String("%")) && !(c.contains(QLatin1Char('_')) && s.contains(c)));
+        CHECK(!s.isEmpty() && !hole(s) && !(c.contains(QLatin1Char('_')) && s.contains(c)));
         english[c] << s;
     }
     for (const QString &c : std::as_const(codes)) first << english[c].first();
