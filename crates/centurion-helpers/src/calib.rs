@@ -1150,7 +1150,8 @@ pub struct Calibration {
     pub sess_env: BTreeMap<u64, String>,
     /// Why a design row counts less than a full run: (session, row time) -> each cause and the factor it
     /// took ("busy", "irq", "display", ...). The row holds only their product. A weakened row without an
-    /// entry is from before the causes were kept: unknown.
+    /// entry is from before the causes were kept: unknown. What a cause counts is judged when a row is read
+    /// (`Calibration::run_weight`), so a rule that proves wrong costs no measurement.
     pub row_why: BTreeMap<(u64, u64), BTreeMap<String, f64>>,
     /// Segment of a design row inside its session: (session, row time) -> 1, 2, ... (no entry = 0, the first).
     /// The internal panel went off or on between two segments; the model gives each its own offset.
@@ -1510,7 +1511,7 @@ impl Calibration {
                     }
                 }
             }
-            let mut w = r.w * 0.5f64.powf(age / HALF_LIFE_DAYS) * k * b;
+            let mut w = self.run_weight(r) * 0.5f64.powf(age / HALF_LIFE_DAYS) * k * b;
             if r.field {
                 let n = cfg.len().max(1);
                 cfg.retain(|(k, _)| designed.contains(k.as_str()));
@@ -1521,7 +1522,7 @@ impl Calibration {
             let mut y = r.y;
             if let Some(s) = src { if r.src != s { y[2] = f64::NAN; } }
             if y.iter().all(|v| v.is_nan()) { continue; }
-            out.push(model::Row { cfg, y, w, sess: model::segment_id(r.sess, self.row_seg.get(&(r.sess, r.t)).copied().unwrap_or(0)), pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
+            out.push(model::Row { cfg, y, w, sess: model::segment_id(r.sess, self.segment_of(r)), pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
         }
         for (key, gs) in &self.keys {
             if matches!(phase, Phase::Io | Phase::Dev) || io_key(key) || dev_key(key) { continue; }
@@ -2055,7 +2056,37 @@ impl Calibration {
     /// kernel (`OTHER_KERNEL`) and less in another environment, as the model weighs it. Age is left out: a value does not
     /// become unmeasured from one day to the next.
     pub fn row_say(&self, r: &Row) -> f64 {
-        r.w * self.kernel_say(&r.kernel) * self.row_env_weight(r.sess)
+        self.run_weight(r) * self.kernel_say(&r.kernel) * self.row_env_weight(r.sess)
+    }
+    /// The factor an earlier version took for the display from a row measured on AC, where the package power
+    /// is read: 28 Dec 2026, 80 % against 10 % brightness moved it by 0.05 W of 22 W. None = no such factor.
+    /// A row from before the causes were kept is known by its weight: no other rule ever gave exactly 0.2.
+    fn display_penalty(&self, r: &Row) -> Option<f64> {
+        if r.field || r.src != PowerSrc::Rapl { return None; }
+        match self.row_why.get(&(r.sess, r.t)) {
+            Some(why) => why.get("display").copied().filter(|f| *f > 0.0 && *f < 1.0),
+            None => ((r.w - 0.2).abs() < 1e-9).then_some(0.2),
+        }
+    }
+    /// The factor an earlier version took for a full power budget. The model corrects for the budget kept
+    /// with the row, so the penalty counted the same effect twice.
+    fn budget_penalty(&self, r: &Row) -> Option<f64> {
+        r.budget?;
+        self.row_why.get(&(r.sess, r.t))?.get("power-budget").copied().filter(|f| *f > 0.0 && *f < 1.0)
+    }
+    /// What the run itself counts (1 = undisturbed): the weight it was stored with, without the factors that
+    /// measurements have shown to be wrong since. The file keeps the stored one.
+    pub fn run_weight(&self, r: &Row) -> f64 {
+        (r.w / self.display_penalty(r).unwrap_or(1.0) / self.budget_penalty(r).unwrap_or(1.0)).min(1.0)
+    }
+    /// The row's segment in its session (`row_seg`). A row the earlier display rule weakened stands in one of
+    /// its own: it does not say whether the brightness changed or the panel went off, which does move the power.
+    fn segment_of(&self, r: &Row) -> u32 {
+        self.row_seg.get(&(r.sess, r.t)).copied().unwrap_or_else(|| u32::from(self.display_penalty(r).is_some()))
+    }
+    /// Design rows of `phase` that count more than the weight they were stored with (`run_weight`).
+    pub fn recovered(&self, phase: Phase) -> usize {
+        self.rows.iter().filter(|r| r.phase == phase && !r.field && self.run_weight(r) > r.w + 1e-9).count()
     }
     /// Whether new sessions leave `key` out. What the data showed holds for the benchmarks that showed it: a
     /// phase with another set may see the setting, so it is measured again. The user's word always holds.
@@ -2089,13 +2120,16 @@ impl Calibration {
     /// What a measurement made on `kernel` counts on the running one.
     fn kernel_say(&self, kernel: &str) -> f64 { if self.this_kernel(kernel) { 1.0 } else { OTHER_KERNEL } }
     /// Causes of the weakened design rows of `phase`: (cause, rows, mean factor), "unknown" for rows
-    /// from before the causes were kept; the most frequent first.
+    /// from before the causes were kept; the most frequent first. Factors no longer taken are left out.
     pub fn weight_causes(&self, phase: Phase) -> Vec<(String, usize, f64)> {
         let mut by: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
-        for r in self.rows.iter().filter(|r| r.phase == phase && !r.field && r.w < 0.999) {
+        for r in self.rows.iter().filter(|r| r.phase == phase && !r.field && self.run_weight(r) < 0.999) {
             let mut note = |k, w| { let e = by.entry(k).or_default(); e.0 += 1; e.1 += w; };
             match self.row_why.get(&(r.sess, r.t)) {
-                Some(why) => for (k, w) in why { note(k.as_str(), *w); },
+                Some(why) => for (k, w) in why {
+                    let undone = match k.as_str() { "display" => self.display_penalty(r), "power-budget" => self.budget_penalty(r), _ => None };
+                    if undone.is_none() { note(k.as_str(), *w); }
+                },
                 None => note("unknown", r.w),
             }
         }
@@ -2704,6 +2738,8 @@ impl Calibration {
             if !causes.is_empty() {
                 s.push_str(&format!("; runs that count less: {}", causes.iter().map(|(k, n, w)| format!("{n} {k} (x{w:.2})")).collect::<Vec<_>>().join(", ")));
             }
+            let back = self.recovered(ph);
+            if back > 0 { s.push_str(&format!("; {back} earlier run(s) count in full again (brightness on AC, full power budget)")); }
             s.push_str(&format!("; benchmark {active}, {} incompatible rows excluded", total - rows.len()));
             if other_k > 0 { s.push_str(&format!("; {other_k} run(s) on another kernel count x{OTHER_KERNEL:.2}")); }
             if age_d > 120.0 { s.push_str("; old - a fresh calibration session is due"); }
@@ -3479,6 +3515,55 @@ mod tests {
         c.kernel = "7.4.0".into();
         assert_eq!(c.pre_rows(Phase::Load)[0].w, w[0]);
         assert_eq!((c.row_say(&c.rows[0]), c.coverage("vm.a", Phase::Load)), (OTHER_KERNEL, 2.0 * OTHER_KERNEL));
+    }
+
+    /// Rows weakened by rules that were wrong count in full again when they are read; the file stays as it is.
+    #[test]
+    fn rows_weakened_by_earlier_rules_are_recovered() {
+        let row = |t: u64, w: f64, src: PowerSrc, budget: Option<f64>| Row { phase: Phase::Load, sess: 7, t, w, src, budget, cfg: vec![("vm.a".into(), "1".into())],
+                                                                           y: [0.1; 4], bv: BENCH_VERSION, ..Default::default() };
+        let (ac, bat) = (PowerSrc::Rapl, PowerSrc::Battery);
+        // (row, its causes, what it counts now, its segment)
+        type Case<'a> = (Row, &'a [(&'a str, f64)], f64, u32);
+        let cases: Vec<Case> = vec![
+            (row(1, 1.0, ac, None), &[], 1.0, 0),
+            (row(2, 0.2, ac, None), &[("display", 0.2)], 1.0, 1),
+            (row(3, 0.1, ac, None), &[("display", 0.2), ("irq", 0.5)], 0.5, 1),
+            (row(4, 0.2, ac, None), &[], 1.0, 1),                                 // from before the causes were kept
+            (row(5, 0.25, ac, None), &[], 0.25, 0),                               // some other cause
+            (row(6, 0.2, bat, None), &[("display", 0.2)], 0.2, 0),                // the whole machine was read
+            (row(7, 0.2, bat, None), &[], 0.2, 0),
+            (row(8, 0.5, ac, Some(0.1)), &[("power-budget", 0.5)], 1.0, 0),
+            (row(9, 0.5, ac, None), &[("power-budget", 0.5)], 0.5, 0),            // no budget for the model to correct with
+            (row(10, 0.5, ac, Some(0.1)), &[("power-or-thermal-limit", 0.5)], 0.5, 0),
+            (Row { field: true, ..row(11, 0.2, ac, None) }, &[], 0.2, 0),
+        ];
+        let mut c = Calibration { rows: cases.iter().map(|x| x.0.clone()).collect(), ..Default::default() };
+        for (r, why, ..) in &cases { if !why.is_empty() { c.row_why.insert((7, r.t), why.iter().map(|(k, w)| (k.to_string(), *w)).collect()); } }
+        for (r, _, w, seg) in &cases {
+            assert!((c.run_weight(r) - w).abs() < 1e-12 && (c.row_say(r) - w).abs() < 1e-12 && c.segment_of(r) == *seg, "row {}: {} {}", r.t, c.run_weight(r), c.segment_of(r));
+        }
+        assert_eq!(c.recovered(Phase::Load), 4);
+        let mut causes = c.weight_causes(Phase::Load);
+        causes.sort_by(|a, b| a.0.cmp(&b.0));
+        let n = |k: &str, n: usize| (k.to_owned(), n);
+        assert_eq!(causes.into_iter().map(|(k, n, _)| (k, n)).collect::<Vec<_>>(), [n("display", 1), n("irq", 1), n("power-budget", 1), n("power-or-thermal-limit", 1), n("unknown", 2)]);
+        // One session for every count, and the stored weights are untouched.
+        assert_eq!(c.sessions_with("vm.a", "1", Phase::Load).0, 1);
+        let saved: serde_json::Value = serde_json::from_str(&c.to_json().to_string()).unwrap();
+        let rows = saved["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), cases.len());
+        for (stored, (r, ..)) in rows.iter().zip(&cases) {
+            assert_eq!(stored["t"], r.t);
+            assert_eq!(stored["w"].as_f64(), Some(r.w));
+        }
+        // The loader deliberately excludes legacy field rows from benchmark evidence.
+        let back = Calibration::from_json(&saved);
+        assert_eq!(back.rows.iter().map(|r| (r.t, r.w)).collect::<Vec<_>>(),
+                   cases.iter().filter(|(r, ..)| !r.field).map(|(r, ..)| (r.t, r.w)).collect::<Vec<_>>());
+        // An older run's segment, where the file holds one, stands.
+        c.row_seg.insert((7, 2), 3);
+        assert_eq!(c.segment_of(&c.rows[1]), 3);
     }
 
     /// A session whose panel went off holds two segments: two offsets for the model, one session for every count.
