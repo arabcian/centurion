@@ -99,7 +99,7 @@ pub fn worker(id: &str) -> i32 {
         }
         let _ = locked(|_| json!({"ok": true}));
         if load().map_or(true, |t| t.id != id) {
-            tune::write_debugfs_snapshot();
+            let _ = tune::write_debugfs_snapshot();
             centurion_helpers::stability::record_now();
             return 0;
         }

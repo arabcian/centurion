@@ -579,7 +579,8 @@ fn snapshot_replace(st: &State, plan: &[(String, PathBuf, String)]) -> Result<Re
     let mut old = Vec::new();
     let mut stamps = StorageStamps::new();
     let mut seen = std::collections::HashSet::new();
-    for (key, path, _) in st.baseline.iter().chain(plan.iter()) {
+    // What is gone for good has no value to come back to. A file of the plan was found just now.
+    for (key, path, _) in st.baseline.iter().filter(|(_, path, _)| !tune::target_gone(path)).chain(plan.iter()) {
         if !seen.insert(path.clone()) { continue; }
         let t = tune::find(key).ok_or_else(|| ReplaceSnapshotError::Rejected(format!("{key}: tunable disappeared")))?;
         if tune::scoped_storage(t) {
@@ -616,7 +617,7 @@ fn rollback_replace(st: &mut State, before: State, saved: &ReplaceSnapshot, mut 
         tune::baseline_value(t, p).map_or(true, |live| !tune::same_value(t, &live, v))
     }).cloned().collect();
     let report = write_back(&changed, &saved.stamps);
-    let complete = report.errors.is_empty() && report.all_matched();
+    let complete = report.errors.is_empty() && report.settled();
     out["rollback_per_key"] = Value::Array(report.per_key);
     out["ok"] = json!(false);
     out["applied"] = json!(false);
@@ -1089,14 +1090,22 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RestoreEvidence { Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched }
+enum RestoreEvidence {
+    Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched,
+    /// The target went away for good (tune::target_gone): nothing is left to restore.
+    Gone,
+}
+impl RestoreEvidence {
+    /// The original need not be kept any longer.
+    fn settled(self) -> bool { matches!(self, Self::Matched | Self::Gone) }
+}
 fn restore_receipts(items: &[(String, PathBuf, String)], evidence: &[RestoreEvidence]) -> Vec<Value> {
     let mut rows: std::collections::BTreeMap<&str, [usize; 6]> = std::collections::BTreeMap::new();
-    for ((key, _, _), result) in items.iter().zip(evidence.iter()) {
+    for ((key, _, _), result) in items.iter().zip(evidence.iter()).filter(|(_, e)| **e != RestoreEvidence::Gone) {
         let c = rows.entry(key).or_default();
         c[match result {
             RestoreEvidence::Failed => 0, RestoreEvidence::Deferred => 1, RestoreEvidence::PolicySkipped => 2,
-            RestoreEvidence::WrittenUnknown => 3, RestoreEvidence::Mismatch => 4, RestoreEvidence::Matched => 5,
+            RestoreEvidence::WrittenUnknown => 3, RestoreEvidence::Mismatch => 4, RestoreEvidence::Matched | RestoreEvidence::Gone => 5,
         }] += 1;
     }
     rows.into_iter().map(|(key, c)| {
@@ -1114,6 +1123,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
     let mut order: Vec<usize> = (0..items.len()).collect();
     // Returning to a non-overlapping GC interval may require the opposite
     // order to apply. Delay a blocked end until its peer has been restored.
+    // The settings of a disk scheduler or governor go back while it is still the chosen one: they leave with it.
     order.sort_by_cached_key(|&i| {
         let (key, path, value) = &items[i];
         let blocked = tune::find(key).is_some_and(|t| {
@@ -1121,14 +1131,22 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
                 && stamps.get(path).is_some_and(|stamp| tune::storage_stamp(t, path).as_ref() == Some(stamp))
                 && tune::check_gc_write(t, path, value).is_err()
         });
-        (!tune::is_hotplug(key), blocked, i)
+        (!tune::is_hotplug(key), !tune::belongs_to_choice(path), blocked, i)
     });
     let mut errs = Vec::new();
     let mut evidence = vec![RestoreEvidence::Failed; items.len()];
     let mut hotplug_done = false;
     let wireless = tune::wireless_lock();
-    for &i in &order {
+    let mut again = vec![false; items.len()];
+    let mut next = 0;
+    while let Some(&i) = order.get(next) {
+        next += 1;
         let (key, f, orig) = &items[i];
+        // A scheduler or governor that this very batch brings back brings its files along: look a second time at the end.
+        if tune::target_gone(f) {
+            if again[i] { evidence[i] = RestoreEvidence::Gone; } else { again[i] = true; order.push(i); }
+            continue;
+        }
         // Master switch outranks restore, but do not discard an original that
         // has not been restored. It can be retried after the switch is off.
         if let Some(w) = &wireless {
@@ -1192,6 +1210,9 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
                             }
                             RestoreEvidence::Mismatch
                         };
+                } else if tune::target_gone(f) || tune::left_with_choice(f) {
+                    // Written back, then gone, for example with the scheduler or governor that was restored after it.
+                    evidence[i] = RestoreEvidence::Matched;
                 }
             }
             if evidence[i] != RestoreEvidence::Matched { errs.push(json!({"key":key,"error":detail.as_deref().unwrap_or("restore readback missing or different")})); }
@@ -1226,17 +1247,20 @@ struct RestoreReport {
     evidence: Vec<RestoreEvidence>,
     errors: Vec<Value>,
     per_key: Vec<Value>,
+    /// Keys with a target that went away for good; such targets are not counted in `per_key`.
+    gone: std::collections::BTreeSet<String>,
 }
 
 impl RestoreReport {
     fn new(items: &[(String, PathBuf, String)], evidence: Vec<RestoreEvidence>, errors: Vec<Value>) -> Self {
         debug_assert_eq!(items.len(), evidence.len());
         let per_key = restore_receipts(items, &evidence);
-        Self { evidence, errors, per_key }
+        let gone = items.iter().zip(&evidence).filter(|(_, e)| **e == RestoreEvidence::Gone).map(|((k, _, _), _)| k.clone()).collect();
+        Self { evidence, errors, per_key, gone }
     }
 
-    fn all_matched(&self) -> bool {
-        self.evidence.iter().all(|e| *e == RestoreEvidence::Matched)
+    fn settled(&self) -> bool {
+        self.evidence.iter().all(|e| e.settled())
     }
 
     fn into_json(self) -> Value {
@@ -1244,6 +1268,7 @@ impl RestoreReport {
         let deferred = self.evidence.iter().filter(|e| matches!(e, RestoreEvidence::Deferred | RestoreEvidence::PolicySkipped)).count();
         let mut reply = json!({"restored": restored, "errors": self.errors, "per_key": self.per_key});
         if deferred > 0 { reply["deferred"] = json!(deferred); }
+        if !self.gone.is_empty() { reply["gone"] = json!(self.gone); }
         reply
     }
 }
@@ -1254,7 +1279,7 @@ impl State {
     fn forget_restored(&mut self, indices: &[usize], report: &RestoreReport) {
         let mut remove = vec![false; self.baseline.len()];
         for (&i, result) in indices.iter().zip(&report.evidence) {
-            remove[i] = *result == RestoreEvidence::Matched;
+            remove[i] = result.settled();
         }
         if let Some(game) = &mut self.game {
             let paths: std::collections::HashSet<_> = indices.iter().filter(|&&i| remove[i])
@@ -1318,7 +1343,7 @@ impl GameLayer {
         self.fresh.clear();
         self.prev.clear();
         for (i, row) in items.into_iter().enumerate() {
-            if report.evidence.get(i) == Some(&RestoreEvidence::Matched) { continue; }
+            if report.evidence.get(i).is_some_and(|e| e.settled()) { continue; }
             if i < fresh_count { self.fresh.insert(row.1); } else { self.prev.push(row); }
         }
     }
@@ -1345,7 +1370,7 @@ fn end_game(st: &mut State) -> Value {
     st.source = g.source.clone();
     if st.baseline.is_empty() { st.preset = None; st.source = None; }
     else if st.source.is_none() { st.source = Some("manual".into()); }
-    if !report.all_matched() || report.errors.iter().any(|e| !service_restart_error(e)) {
+    if !report.settled() || report.errors.iter().any(|e| !service_restart_error(e)) {
         // Do not lose the pre-game values when restoring only that layer fails.
         g.retain_pending(items, fresh_idx.len(), &report);
         st.game = Some(g);
@@ -1701,13 +1726,15 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             if !replace { st.preset = preset.clone().or(st.preset.take()); }
             st.source = Some(mode.to_owned());
         }
+        // Left out before the check because their drive is another one now. Retired keys are no settings any more.
+        let drive_missing = omitted.iter().any(|k| tune::find(k).is_some());
         let values = &combined;
         let (mut results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
         // Best-effort per-device refusals (managed IRQs, suspended PCI/USB devices) stay "refused" in
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.
         if allow_partial {
-            let whole = ok && left_out.is_empty() && obsolete_restore_ok(&restored);
+            let whole = ok && left_out.is_empty() && !drive_missing && obsolete_restore_ok(&restored);
             if !(replace && whole) { st.preset = None; } // A part must never claim to be the complete preset.
             if !ok { ok = partial_trial_possible(&results); }
             else if restored["restored"].as_u64().unwrap_or(0) == 0 && !results.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0) {
@@ -1719,7 +1746,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             }
         }
         if !allow_partial { ok &= obsolete_restore_ok(&restored); }
-        let mut partial = allow_partial && ok && (!left_out.is_empty() || !obsolete_restore_ok(&restored));
+        let mut partial = allow_partial && ok && (!left_out.is_empty() || drive_missing || !obsolete_restore_ok(&restored));
         results.extend(left_out);
         if values.is_empty() && st.baseline.is_empty() && st.refcount() == 0 { st.source = None; }
         partial |= allow_partial && ok && results.iter().any(|r| r["ok"] != true
@@ -1898,7 +1925,7 @@ fn guard_run(base: autotune::Pressure, applied: &[(String, Option<String>)], gen
         let _ = write_root_file(GUARD_FILE, &serde_json::to_vec_pretty(&body).unwrap());
         // Warning level: the Health tab keeps it in its kernel-log history.
         let _ = fs::write("/dev/kmsg", format!("<4>centurion: autotune guard verdict {v}; verified restored files: {}\n", restored["restored"].as_u64().unwrap_or(0)));
-        tune::write_debugfs_snapshot();
+        let _ = tune::write_debugfs_snapshot();
     }
     if let Ok(_l) = lock() {
         let mut owners = load_guard_owners();
@@ -2047,7 +2074,7 @@ fn calibration_baseline(defaults: bool) -> Result<Value, String> {
     let failed = r["failed"].clone();
     // A default that could not be written keeps its original on record: put that one back instead.
     if defaults && !left(&r).is_empty() { r = originals(); }
-    tune::write_debugfs_snapshot();
+    let _ = tune::write_debugfs_snapshot();
     centurion_helpers::stability::record_now();
     if !r["state"].is_object() { return Err(r["error"].as_str().unwrap_or("the settings could not be restored").to_owned()); }
     let left = left(&r);
@@ -2817,7 +2844,7 @@ fn run() -> Value {
         _ => json!({"ok": false, "error": "unknown op"}),
     };
     // Unprivileged describe reads the debugfs values from this copy (debugfs stays root-only).
-    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot" | "prune") { tune::write_debugfs_snapshot(); }
+    if matches!(op, "snapshot" | "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot" | "prune") { let _ = tune::write_debugfs_snapshot(); }
     // The master switch is enforced while holding the tune lock, not here.
     if matches!(op, "apply" | "apply_preset" | "apply_scene_preset" | "release" | "restore" | "restore_keys" | "restore_defaults" | "tune_keep" | "tune_revert" | "boot") {
         // Field stability record: which knobs are changed from now on (see centurion_helpers::stability).
@@ -3005,7 +3032,7 @@ mod tests {
         use RestoreEvidence::*;
         let items = vec![original("/a"); 6];
         let report = RestoreReport::new(&items, vec![Failed, Deferred, PolicySkipped, WrittenUnknown, Mismatch, Matched], vec![]);
-        assert!(!report.all_matched());
+        assert!(!report.settled());
         assert_eq!(report.into_json(), json!({
             "restored": 1, "deferred": 2, "errors": [], "per_key": [{
                 "key": "vm.swappiness", "ok": false, "written": 3, "restored": 1,
@@ -3014,8 +3041,49 @@ mod tests {
             }]
         }));
         let empty = RestoreReport::new(&[], vec![], vec![]);
-        assert!(empty.all_matched());
+        assert!(empty.settled());
         assert_eq!(empty.into_json(), json!({"restored": 0, "errors": [], "per_key": []}));
+    }
+
+    /// (key, a file of it on a device, IRQ, mount or scheduler that is not there)
+    const VANISHED: [(&str, &str); 10] = [
+        ("irq.affinity", "/proc/irq/9999991/smp_affinity_list"), ("irq.nvme", "/proc/irq/9999992/smp_affinity_list"),
+        ("irq.nvidia", "/proc/irq/9999993/smp_affinity_list"), ("fs.ext4_stream_req", "/sys/fs/ext4/zz9/mb_stream_req"),
+        ("fs.btrfs_reclaim_pct", "/sys/fs/btrfs/zz9/allocation/data/bg_reclaim_threshold"), ("fs.f2fs_ram_thresh", "/sys/fs/f2fs/zz9/cp_interval"),
+        ("usb.lpm_u1_u2", "/sys/devices/pci9999:00/zz9/usb9/9-0:1.0/usb9-port1/usb3_lpm_permit"), ("disk.bdi_max_ratio", "/sys/devices/virtual/bdi/999:9/max_ratio"),
+        ("disk.dl_prio_aging_ms", "/sys/devices/pci9999:00/zz9/block/sdz/queue/iosched/prio_aging_expire"),
+        ("cpu.ondemand_up_threshold", "/sys/devices/system/cpu/cpufreq/ondemand/zz9"),
+    ];
+
+    #[test]
+    fn a_target_that_is_gone_does_not_hold_up_the_next_preset() {
+        for (key, path) in VANISHED {
+            assert!(tune::find(key).is_some(), "{key}");
+            let row = (key.to_owned(), PathBuf::from(path), "1".to_owned());
+            let mut st = State { baseline: vec![row.clone()],
+                game: Some(GameLayer { fresh: [row.1.clone()].into(), ..Default::default() }), ..Default::default() };
+            assert!(snapshot_replace(&st, &[]).is_ok(), "{key}");
+            let report = write_back(&st.baseline, &StorageStamps::new());
+            st.forget_restored(&[0], &report);
+            assert!(st.baseline.is_empty() && st.game.unwrap().fresh.is_empty(), "{key}");
+            let reply = report.into_json();
+            assert!(obsolete_restore_ok(&reply) && restore_confirmed(&reply), "{key}: {reply}");
+            assert_eq!(reply, json!({"restored": 0, "errors": [], "per_key": [], "gone": [key]}));
+        }
+    }
+
+    #[test]
+    fn a_target_that_can_return_keeps_its_original() {
+        for (key, path) in [("cpu.min_freq", "/sys/devices/system/cpu/cpufreq/policy9999/scaling_min_freq"),
+                            ("cpu.cstate_max", "/sys/devices/system/cpu/cpu9999/cpuidle/state1/disable")] {
+            assert!(tune::find(key).is_some(), "{key}");
+            let row = (key.to_owned(), PathBuf::from(path), "1".to_owned());
+            let mut st = State { baseline: vec![row.clone()], ..Default::default() };
+            let report = write_back(&[row], &StorageStamps::new());
+            st.forget_restored(&[0], &report);
+            assert_eq!(st.baseline.len(), 1, "{key}");
+            assert!(!obsolete_restore_ok(&report.into_json()), "{key}");
+        }
     }
 
     #[test]
