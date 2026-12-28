@@ -1141,8 +1141,9 @@ process per objective (Bayesian regression in kernel form):
   the strongest credible interactions — pairs and triples, per objective, as
   **synergy** (more together), **overlap** (both help, less together) or
   **conflict** (together credibly worse than the better one alone) — are
-  printed after a calibration and by `--show`. Rows decay with a 90-day
-  half-life, another kernel (major.minor) counts half, rows from an older
+  printed after a calibration and by `--show`. Rows decay with a 180-day
+  half-life, another kernel (major.minor) counts 0.8 however many versions lie between, another BIOS or
+  microcode 0.85, other `mitigations=` or `preempt=` boot parameters 0.5, rows from an older
   benchmark version 0.6, at most 1100 idle / 1100 load / 600 IO / 300 DEV rows kept per phase
   (oldest first; one shared cap of 1600 used to let long idle/load logs push out the rare IO and
   battery-only DEV runs), 1100 fitted per phase. The old

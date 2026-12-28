@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Optimize and Autotune
+- **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
+  change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
+  about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.
 - **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
   refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
 - **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD
