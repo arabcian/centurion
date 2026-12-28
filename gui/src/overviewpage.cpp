@@ -153,7 +153,7 @@ const char *levelColor(int level) {
 
 } // namespace
 
-OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
+OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(parent), navigation_(navigation) {
     const bool studio = theme::experimentalEnabled();
     // One scroll surface keeps both the actions and the findings reachable at large font sizes.
     auto *root = new QVBoxLayout(this);
@@ -206,7 +206,11 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
     heroLayout->addWidget(status_);
-    sensorStatus_ = new QLabel;
+    if (studio)
+        sensorStatus_ = new healthboard::TemperatureLabel(tr("Current CPU temperature: %1 °C").arg(QStringLiteral("888.8")),
+                                                          tr("Current CPU temperature: unavailable"));
+    else
+        sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
 
     coverage_ = new QLabel;
@@ -908,6 +912,7 @@ void OverviewPage::buildStudio(QVBoxLayout *root) {
     middle->setSpacing(theme::GAP_S);
     seal_ = new healthboard::Seal;
     middle->addStretch(1);
+    seal_->setMaximumHeight(healthboard::Seal::MaxDiameter);
     middle->addWidget(seal_, 12);
     for (QLabel *l : {summary_, counts_, status_, sensorStatus_, recommendation_}) l->setAlignment(Qt::AlignCenter);
     middle->addWidget(summary_);
@@ -921,8 +926,12 @@ void OverviewPage::buildStudio(QVBoxLayout *root) {
     middle->addWidget(advice_);
     refreshButton_->setObjectName(QStringLiteral("btnAccent"));
     refreshButton_->setProperty("pill", true);
-    middle->addWidget(refreshButton_, 0, Qt::AlignHCenter);
-    middle->addWidget(triage_, 0, Qt::AlignHCenter);
+    auto *buttons = new QVBoxLayout;
+    buttons->setSpacing(theme::GAP_S);
+    buttons->addWidget(refreshButton_);
+    buttons->addWidget(triage_);
+    middle->addLayout(buttons);
+    middle->setAlignment(buttons, Qt::AlignHCenter);
     middle->addStretch(1);
 
     board_ = new healthboard::Board(emblem_);
@@ -996,18 +1005,18 @@ void OverviewPage::buildStudio(QVBoxLayout *root) {
 
 void OverviewPage::placeStudio() {
     // The checks stand beside the board, as wide as the page list at the other end, or below it.
-    const bool beside = scroll_->viewport()->width() >= 1250;
+    const int railWidth = navigation_ ? navigation_->width() : 236;
+    const bool beside = scroll_->viewport()->width() >= healthboard::Board::WideMinimum + theme::GAP_M + railWidth;
     const auto way = beside ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-    if (halves_->direction() != way || side_->minimumWidth() != (beside ? 236 : 0)) {
+    if (halves_->direction() != way || side_->minimumWidth() != (beside ? railWidth : 0)) {
         halves_->setDirection(way);
-        side_->setMinimumWidth(beside ? 236 : 0);
-        side_->setMaximumWidth(beside ? 236 : QWIDGETSIZE_MAX);
+        side_->setMinimumWidth(beside ? railWidth : 0);
+        side_->setMaximumWidth(beside ? railWidth : QWIDGETSIZE_MAX);
         halves_->activate();
     }
     // Four words side by side, or the list it is anywhere else.
     if (const int filter = width() >= 1250 ? 440 : 190; areaFilter_->minimumWidth() != filter) areaFilter_->setFixedWidth(filter);
-    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0,
-                    scroll_->viewport()->height() - (recent_->isHidden() ? 0 : recent_->minimumSizeHint().height() + theme::GAP_M));
+    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0);
 }
 
 void OverviewPage::syncSeal() {
@@ -1037,8 +1046,10 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
     const auto look = looks.value(id, {"note", ""});
     auto *card = new QFrame;
     card->setObjectName(QStringLiteral("healthCard"));
-    card->setProperty("tint", look.second);
-    if (!acknowledged && level > kOk) card->setProperty("alert", level == kAttention ? "problem" : "watch");
+    if (!acknowledged && level > kOk) {
+        card->setProperty("tint", look.second);
+        card->setProperty("alert", level == kAttention ? "problem" : "watch");
+    }
     auto *col = new QVBoxLayout(card);
     col->setContentsMargins(14, 10, 14, 10);
     col->setSpacing(4);

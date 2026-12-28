@@ -17,7 +17,6 @@
 #include <QWidget>
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 
 namespace healthboard {
 
@@ -26,6 +25,7 @@ enum class Mark { Fine, Watch, Problem, Unknown, Look };
 /// The verdict as a lit seal: a tick, an exclamation mark or a question mark in the colour of the state.
 class Seal final : public QWidget {
 public:
+    static constexpr int MaxDiameter = 280;
     explicit Seal(QWidget *parent = nullptr) : QWidget(parent) {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -41,7 +41,7 @@ public:
     }
 protected:
     void paintEvent(QPaintEvent *) override {
-        const double s = std::min({double(width()), double(height()), 280.0});
+        const double s = std::min({double(width()), double(height()), double(MaxDiameter)});
         const QPointF c(width() / 2.0, height() / 2.0);
         const bool light = dials::light();
         const QColor ink = Seal::ink(mark_), ground = light ? QColor(Qt::white) : dials::token(theme::BG0);
@@ -110,9 +110,36 @@ private:
     bool faded_ = true;
 };
 
+// The live reading and its expiry message share one footprint, even at a wrap boundary.
+class TemperatureLabel final : public QLabel {
+public:
+    TemperatureLabel(const QString &sample, const QString &missing) : sample_(sample), missing_(missing) {
+        setObjectName(QStringLiteral("healthTemperature"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+        QFont digits = font();
+        digits.setFeature("tnum", 1);
+        setFont(digits);
+#endif
+    }
+    QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
+    QSize sizeHint() const override {
+        const auto fm = fontMetrics();
+        return {std::max(fm.horizontalAdvance(sample_), fm.horizontalAdvance(missing_)), fm.height()};
+    }
+    int heightForWidth(int width) const override {
+        const auto height = [this, width](const QString &s) {
+            return fontMetrics().boundingRect(0, 0, std::max(1, width), QWIDGETSIZE_MAX, Qt::TextWordWrap, s).height();
+        };
+        return std::max(height(sample_), height(missing_));
+    }
+private:
+    const QString sample_, missing_;
+};
+
 /// Cards in two columns on each side of the emblem. With less room the emblem stands above four, two or one column.
 class Board final : public QWidget {
 public:
+    static constexpr int WideMinimum = 980;
     /// Not a layout item: it lies over the free column of the cards.
     explicit Board(QWidget *emblem) : grid_(new QGridLayout(this)), emblem_(emblem) {
         emblem_->setParent(this);
@@ -122,12 +149,10 @@ public:
     }
     /// Holds the cards alone; the emblem lies over the free column.
     QGridLayout *grid() const { return grid_; }
-    /// `measure`: the page is on screen, so the rows can take the height of the tallest card. In a `room` too low for that
-    /// each row takes the height of its own.
-    void arrange(const QList<QFrame *> &cards, bool measure, int room = QWIDGETSIZE_MAX) {
+    void arrange(const QList<QFrame *> &cards, bool measure) {
         const int gap = grid_->spacing(), wide = width();
-        const bool around = wide >= 980;
-        const int columns = around ? 5 : wide >= 760 ? 4 : wide >= 440 ? 2 : 1, across = around ? 4 : columns;
+        const bool around = wide >= WideMinimum && cards.size() > 1;
+        const int columns = around ? 5 : cards.size() == 1 ? 1 : wide >= 760 ? 4 : wide >= 440 ? 2 : 1, across = around ? 4 : columns;
         const int n = int(cards.size()), rows = (n + across - 1) / across;
         if (columns != columns_ || cards != cards_) {
             columns_ = columns;
@@ -150,24 +175,22 @@ public:
         }
         const int middle = around ? std::max(emblem_->minimumSizeHint().width(), int(wide * 0.235)) : wide;
         if (grid_->columnMinimumWidth(2) != (around ? middle : columns > 2)) grid_->setColumnMinimumWidth(2, around ? middle : columns > 2);
-        const int seal = std::max(emblem_->minimumSizeHint().height(), emblem_->heightForWidth(middle));
+        // Measure at the actual column widths. The stretched middle can be wider than its minimum.
+        grid_->activate();
+        const int centreWidth = around && measure ? centreRect().width() : middle;
+        const int seal = std::max(emblem_->minimumSizeHint().height(), emblem_->heightForWidth(std::max(1, centreWidth)));
         int tallest = 0;
-        QList<int> heights(rows, 0);
         if (measure && n) {
-            const int card = around ? (wide - middle - 4 * gap) / 4 : (wide - (columns - 1) * gap) / columns;
-            for (int i = 0; i < n; ++i) {
-                const QSize need = cards.at(i)->minimumSizeHint();
-                int &row = heights[i / across];
-                row = std::max({row, need.height(), cards.at(i)->heightForWidth(std::max(card, need.width()))});
-                tallest = std::max(tallest, row);
+            for (QFrame *card : cards) {
+                const QSize need = card->minimumSizeHint();
+                tallest = std::max({tallest, need.height(), card->heightForWidth(std::max(card->width(), need.width()))});
             }
             if (around) tallest = std::max(tallest, (seal - (rows - 1) * gap + rows - 1) / rows);
         }
-        if (!around || rows * tallest + (rows - 1) * gap <= room) heights.fill(tallest);
-        const int stack = std::accumulate(heights.cbegin(), heights.cend(), std::max(0, rows - 1) * gap);
+        const int stack = rows * tallest + std::max(0, rows - 1) * gap;
         for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) {
             // Setting an identical minimum invalidates the layout again in some Qt versions.
-            if (const int height = r < rows ? heights.at(r) : 0; grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
+            if (const int height = r < rows ? tallest : 0; grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
             if (grid_->rowStretch(r) != (r < rows)) grid_->setRowStretch(r, r < rows);
         }
         const int top = around || !n ? 0 : seal + gap;
@@ -193,10 +216,13 @@ private:
             emblem_->setGeometry((width() - wide) / 2, 0, wide, rows_ ? grid_->contentsMargins().top() - grid_->spacing() : height());
             return;
         }
-        // Between the two inner columns, over all rows.
+        const QRect centre = centreRect();
+        if (centre.isValid()) emblem_->setGeometry(centre);
+    }
+    QRect centreRect() const {
         const QRect left = grid_->cellRect(0, 1), right = grid_->cellRect(0, 3);
-        if (left.isValid() && right.isValid())
-            emblem_->setGeometry(left.right() + 1 + grid_->spacing(), 0, right.left() - left.right() - 1 - 2 * grid_->spacing(), height());
+        const int inset = std::max(left.right() + 1, width() - right.left()) + grid_->spacing();
+        return {inset, 0, width() - 2 * inset, height()};
     }
     QGridLayout *grid_;
     QWidget *emblem_;
