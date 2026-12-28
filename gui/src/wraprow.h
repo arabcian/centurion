@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include <QEvent>
 #include <QMetaObject>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QWidget>
 #include <algorithm>
@@ -139,6 +140,7 @@ public:
         body->installEventFilter(this);
     }
     QSize minimumSizeHint() const override { return {widget()->minimumSizeHint().width(), 120}; }
+    QSize sizeHint() const override { return widget()->sizeHint().expandedTo(minimumSizeHint()); }
 
 protected:
     void resizeEvent(QResizeEvent *e) override {
@@ -151,15 +153,27 @@ protected:
     }
 
 private:
+    /// The bar is there when the page does not fit without it, whatever the page measures beside the bar: a row of keys can be
+    /// lower in less width, and a bar that asked for itself would come and go without end.
     void fit() {
-        const int wide = viewport()->width();
+        if (fitting_) return;
+        const QScopedValueRollback busy(fitting_, true);
         const QLayout *page = widget()->layout();
-        const int least = page->hasHeightForWidth() ? page->totalMinimumHeightForWidth(wide) : page->totalMinimumSize().height();
-        widget()->resize(wide, std::max(least, viewport()->height()));
+        const auto least = [page](int width) { return page->hasHeightForWidth() ? page->totalMinimumHeightForWidth(width) : page->totalMinimumSize().height(); };
+        const QSize full = contentsRect().size();  // maximumViewportSize() takes the bar off once it is switched on
+        const bool bar = least(full.width()) > full.height();
+        setVerticalScrollBarPolicy(bar ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+        const int wide = viewport()->width();
+        widget()->resize(wide, std::max(least(wide), viewport()->height()));
     }
+    bool fitting_ = false;
 };
 
-/// The row of a page's controls: it wraps in Experimental and stays the plain row in Classic.
-inline QHBoxLayout *wrapRow() { return theme::experimentalEnabled() ? new WrapRow : new QHBoxLayout; }
+/// The row of a page's controls. It wraps in both interfaces: centred in Experimental, from the left in Classic.
+inline QHBoxLayout *wrapRow() {
+    auto *row = new WrapRow;
+    row->setLeading(!theme::experimentalEnabled());
+    return row;
+}
 
 }  // namespace pageparts

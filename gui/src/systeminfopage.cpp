@@ -279,10 +279,15 @@ void SystemInfoPage::applyFilter() {
 }
 
 void SystemInfoPage::arrange() {
-    const int columns = std::clamp(scroll_->viewport()->width() / CARD_WIDTH, 1, 3);
+    // Full rows where the cards allow it: eight stand 4 + 4 or in pairs, not 3 + 3 + 2.
+    const int room = std::clamp(scroll_->viewport()->width() / CARD_WIDTH, 1, 4);
+    const int cards = int(std::count_if(sections_.cbegin(), sections_.cend(), [this](const auto &s) { return cards_.value(s.key).frame->property("match").toBool(); }));
+    int columns = room;
+    while (columns > 2 && cards % columns) --columns;
+    if (columns == 2 && cards % 2) columns = std::min(room, 3);
     if (columns == columns_) return;
     columns_ = columns;
-    for (int c = 0; c < 3; ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
+    for (int c = 0; c < 4; ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
     int at = 0;
     for (const auto &section : std::as_const(sections_)) {
         QFrame *frame = cards_.value(section.key).frame;

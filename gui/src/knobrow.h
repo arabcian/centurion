@@ -46,7 +46,8 @@ QString spoken(const Known &known);
 struct Columns {
     /// Tuning: stock, value and effects. Launch: a value alone. Option: a state and a switch.
     enum Kind { Tuning, Launch, Option };
-    int stock = 0, value = 0, editor = 0, effects = 0, undo = 0;             // a setting
+    int stock = 0, value = 0, editor = 0, effects = 0, undo = 0;             // a setting; the running value and the editor share `value`
+    int now() const { return value - editor >= 90 ? value - editor : 0; }    ///< the running value has a column of its own
     int take = 0, title = 0, change = 0, why = 0, tag = 0, cells = 0;        // a change
     static Columns setting(int width, Kind kind = Tuning);
     static Columns change_(int width, bool switches, bool tags);

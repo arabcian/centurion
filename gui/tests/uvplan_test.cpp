@@ -229,6 +229,18 @@ static int files() {
         {"step",QJsonObject{{"passes",100},{"gpu_s",40},{"errors",0}}}};
     graded["test_loads"]=full;
     CHECK(!uvevidence::fromTest(graded, gpu, boot)->weak && !uvevidence::fromTest(record(10, "fail", boot), gpu, boot)->weak);
+    // GPU seconds of a clean 300 s mix on an RTX 5080 Laptop: step idles most of its turn, the pass is still a strong one.
+    auto real = graded;
+    real["requested_seconds"]=300; real["seconds"]=300; real["active_s"]=300.5;
+    const auto withStep = [&](double gpuSeconds) {
+        real["test_loads"]=QJsonObject{{"classic",QJsonObject{{"passes",1722},{"gpu_s",178.8},{"errors",0}}},
+            {"exact",QJsonObject{{"passes",309},{"gpu_s",30.1},{"errors",0}}},
+            {"droop",QJsonObject{{"passes",725},{"gpu_s",58.2},{"errors",0}}},
+            {"step",QJsonObject{{"passes",197},{"gpu_s",gpuSeconds},{"errors",0}}}};
+        return uvevidence::fromTest(real, gpu, boot);
+    };
+    CHECK(!withStep(9.7)->weak);
+    CHECK(withStep(3)->weak);  // hardly ran
     // A load on its own can only show that a curve fails.
     for (const char *load : {"power-4", "droop-fma", "exact", "step"}) {
         auto single = record(10, "pass", boot);

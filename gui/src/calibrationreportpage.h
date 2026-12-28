@@ -3,6 +3,8 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QWidget>
+#include <functional>
+#include <optional>
 #include <utility>
 class QComboBox;
 class QLabel;
@@ -17,11 +19,14 @@ class BarChart;
 class LineChart;
 namespace calibrationcharts { class ScoreChart; }
 
-/// Fits run in the unprivileged CLI. The page never starts calibration or applies settings.
+/// Fits run in the unprivileged CLI. The page never starts calibration or applies settings. The one thing it changes is
+/// the list of settings left out of calibration, through `takeBack`.
 class CalibrationReportPage final : public QWidget {
     Q_OBJECT
 public:
-    explicit CalibrationReportPage(QWidget *parent=nullptr,QString program=QStringLiteral("/usr/bin/centurion-calibrate"));
+    /// Asks root to measure these settings again; `done` gets the error, empty when it worked.
+    using TakeBack=std::function<void(const QStringList &keys,QObject *context,std::function<void(const QString &error)> done)>;
+    explicit CalibrationReportPage(QWidget *parent=nullptr,QString program=QStringLiteral("/usr/bin/centurion-calibrate"),TakeBack takeBack={});
     /// Experimental: the page fits the window; neither a wrapped hint nor the tables ask for their full height.
     bool hasHeightForWidth() const override;
     QSize sizeHint() const override;
@@ -34,7 +39,12 @@ public:
 Q_SIGNALS:
     void partChanged();
 private:
+    /// Runs the CLI in the background. `done` gets its output, or nothing when it failed or (`timedOut`) took too long.
+    QProcess *read(const QStringList &args,std::function<void(const std::optional<QByteArray> &bytes,bool timedOut)> done);
     void request(bool plan,bool history=false);
+    void requestParked();
+    void takeBackSelected();
+    void displayParked(const QJsonObject &list);
     void displayVerifyHistory(const QJsonObject &history);
     void displayVerifyResult(const QJsonObject &record);
     void displayReport(const QJsonObject &report);
@@ -47,9 +57,13 @@ private:
     QString signatureState(const QJsonObject &r) const;
     QString program_,modelState_,planState_,historyState_,requestedRun_;
     void setStatus(bool plan,const QString &status,bool history=false);
-    QPointer<QProcess> process_;
+    TakeBack takeBack_;
+    QPointer<QProcess> process_,parkedProcess_;
     QLabel *status_=nullptr,*pageLabel_=nullptr;
     QPushButton *refresh_=nullptr,*planButton_=nullptr,*previous_=nullptr,*next_=nullptr,*verifyRefresh_=nullptr;
+    QPushButton *parkedBack_=nullptr;
+    QLabel *parkedNote_=nullptr,*parkedState_=nullptr;
+    QTableWidget *parked_=nullptr;
     QTabWidget *tabs_=nullptr;
     QWidget *verifyPage_=nullptr,*foot_=nullptr;
     QTableWidget *verifyObjectives_=nullptr;

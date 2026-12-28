@@ -1012,6 +1012,9 @@ QCheckBox::indicator { border-radius: 4px; } QRadioButton::indicator { border-ra
 QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @ACCENT; background: @ACCENT_TINT; }
 QCheckBox::indicator:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @ACCENT_HI, stop:1 @ACCENT); border-color: @ACCENT_SOFT; border-top-color: @ACCENT_TOP; image: url(:/theme/check.png); }
 QCheckBox::indicator:indeterminate { background: @ACCENT_SOFT; border-color: @ACCENT_SOFT; }
+QAbstractItemView::indicator { width: 14px; height: 14px; margin-right: 4px; border: 1px solid @MUTED; border-radius: 4px; background: @WELL; }
+QAbstractItemView::indicator:checked { background: @ACCENT; border-color: @ACCENT_SOFT; image: url(:/theme/check.png); }
+QAbstractItemView::indicator:disabled { border-color: @BORDER_SOFT; }
 QRadioButton::indicator:checked { border-color: @ACCENT;
   background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 @ACCENT_HI, stop:0.40 @ACCENT, stop:0.50 @WELL, stop:1 @WELL); }
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: transparent; border-color: @BORDER_SOFT; }
@@ -1089,9 +1092,12 @@ QPushButton#expNavButton { color: @FG_DIM; background: transparent; border: 1px 
     border-radius: 21px; font-weight: 500; padding: 0 10px; min-height: 40px; }
 QPushButton#expNavButton:hover { background: @HILITE; color: @FG; }
 QPushButton#expNavButton:pressed { background: @HILITE2; }
-QPushButton#expNavButton:checked { color: @FG; background: @NAV_ON; border-color: @ACCENT_RIM; border-top-color: @NAV_LIT; font-weight: 600; }
+QPushButton#expNavButton:checked { color: @FG; background: transparent; font-weight: 600; }
+/* The mark of the current page: it stands under the keys and moves to the one that is chosen. */
+QFrame#expNavPill { background: @NAV_ON; border: 1px solid @ACCENT_RIM; border-top-color: @NAV_LIT; border-radius: 21px; }
 QPushButton#expNavButton:disabled { color: @MUTED; }
 QPushButton#expNavButton[bare="true"] { padding: 0; min-width: 40px; }
+QPushButton#expNavButton[solo="true"] { padding: 0 10px; min-width: 20px; text-align: left; }
 QPushButton#expRound, QToolButton#lockButton { background: transparent; border: 1px solid @RIM; border-radius: 18px;
     padding: 0; min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; }
 QPushButton#expRound:hover, QToolButton#lockButton:hover { background: @HILITE2; border-color: @EDGE; }
@@ -1196,7 +1202,7 @@ QFrame#tunePanel { background: @GLASS; border: 1px solid @RIM; border-top-color:
 QFrame#tuneBand { background: @TINT_BAND; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
 QFrame#tuneBand[tint="danger"] { background: @TINT_BAND_BAD; }
 QPushButton#conflictKey[alert="true"] { color: @WARN; border-color: @WARN; }
-QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 0; }
+QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 42px; }
 QPushButton#groupKey:hover { background: @HILITE; }
 QPushButton#groupKey:checked { background: @NAV_ON; border-color: @EDGE; }
 QPushButton#groupKey:focus { border-color: @ACCENT; }
@@ -1208,7 +1214,7 @@ QPushButton#knobUndo { padding: 0; min-height: 0; }
 QFrame#actionBar[trial="true"] { border-color: @WARN; }
 QComboBox[staged="true"], Int64SpinBox[staged="true"] { border-color: @ACCENT; }
 QScrollBar[idle="true"]::handle:vertical { background: transparent; }
-QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
+QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 42px; padding: 0; }
 QPushButton#scanCell:hover { background: @HILITE2; alternate-background-color: transparent; }
 QPushButton#scanCell:focus { border-color: @ACCENT; }
 QPushButton#scanCell:checked { background: @TINT_PURPLE; border-color: @PURPLE; }
@@ -1299,6 +1305,10 @@ QCheckBox::indicator:checked { background: @TRACK_ON; border-color: @ACCENT_SOFT
 QCheckBox::indicator:indeterminate { background: @ACCENT_TINT; border-color: @ACCENT_SOFT; image: url(:/theme/knob-mid.png); }
 QCheckBox::indicator:disabled { background: @HILITE; border-color: @RIM; image: url(:/theme/knob-off-dim.png); }
 QCheckBox::indicator:checked:disabled { background: @TRACK_OFF; border-color: @RIM; image: url(:/theme/knob-on-dim.png); }
+/* Boxes inside lists, tables and trees: without this an empty one is black on black. */
+QAbstractItemView::indicator { width: 14px; height: 14px; margin-right: 4px; border: 1px solid @MUTED; border-radius: 4px; background: @WELL; }
+QAbstractItemView::indicator:checked { background: @ACCENT; border-color: @ACCENT_SOFT; image: url(:/theme/check.png); }
+QAbstractItemView::indicator:disabled { border-color: @RIM; }
 QRadioButton::indicator { border: 1px solid @BORDER; }
 QRadioButton::indicator:hover { border-color: @ACCENT; background: @WELL; }
 QRadioButton::indicator:checked { border-color: @ACCENT;

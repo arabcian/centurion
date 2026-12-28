@@ -26,6 +26,7 @@ struct HomeTabTest;
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
+#include <QStyle>
 #include <QStyledItemDelegate>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -466,14 +467,14 @@ public:
         for (int c = 0; c < UNITS; ++c) setColumnStretch(c, 1);
     }
     static constexpr int ROW_GAP = 6;
-    // Wide cells added before the first switch stay above the switches, later ones go below them.
+    // Wide cells take a row each. Those added before the first switch stay above the switches, later ones go below them.
     void add(QWidget *cell, bool wide = false) {
         (wide ? switches_.isEmpty() ? above_ : below_ : switches_).append(cell);
         arrange(across_);
     }
     int width(int across) const {
         int need = 0;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)}) {
             QList<int> column(count, 0);
             for (qsizetype i = 0; i < cells.size(); ++i)
                 column[i % count] = std::max(column[i % count], cells[i]->minimumSizeHint().width());
@@ -485,7 +486,7 @@ public:
     }
     int height(int across) const {
         int all = -ROW_GAP;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)})
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)})
             for (qsizetype i = 0; i < cells.size(); i += count) {
                 int row = 0;
                 for (qsizetype j = i; j < std::min<qsizetype>(i + count, cells.size()); ++j)
@@ -499,7 +500,7 @@ public:
     void fit(int width, int beside, bool widest = false) {
         int best = 1;
         for (int n = 2; n <= 3; ++n)
-            // On a card of its own the pairs above and below may narrow; they do not decide how the switches stand.
+            // On a card of its own the rows above and below may narrow; they do not decide how the switches stand.
             if ((widest ? switchesWidth(n) : this->width(n)) <= width && (widest || std::abs(height(n) - beside) < std::abs(height(best) - beside))) best = n;
         if (best != across_) arrange(best);
     }
@@ -515,7 +516,7 @@ private:
     void arrange(int across) {
         across_ = across;
         int row = 0;
-        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+        for (const auto &[cells, count] : {std::pair(above_, 1), std::pair(switches_, across), std::pair(below_, 1)}) {
             for (qsizetype i = 0; i < cells.size(); ++i) {
                 removeWidget(cells[i]);
                 addWidget(cells[i], row + int(i) / count, int(i) % count * (UNITS / count), 1, UNITS / count);
@@ -565,11 +566,18 @@ public:
     // Side by side where `width` has room for every part, else one under the other. Side by side, the columns
     // end on one line: the switches take the count across that comes closest, the rest is shared between rows.
     void fit(int width) {
+        for (const Column &c : std::as_const(columns_)) if (c.grid) holdSpacing(c.grid);
         int all = -row_->spacing(), shown = 0;
         for (const Column &c : std::as_const(columns_))
             if (!c.part->isHidden()) { all += minimumWidth(c) + row_->spacing(); ++shown; }
-        const auto want = !stacked_ && width >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-        if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
+        auto want = !stacked_ && width >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        if (row_->direction() != want) {
+            // A scrolling page lays itself out anew inside this very pass. Should the columns ever need another width beside
+            // each other than under each other, they stay under each other instead of turning until the stack is used up.
+            if (!turns_) QMetaObject::invokeMethod(this, [this] { turns_ = 0; }, Qt::QueuedConnection);
+            if (++turns_ > 3) want = QBoxLayout::TopToBottom;
+            if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
+        }
         const bool across = want == QBoxLayout::LeftToRight;
         const int share = (across && shown ? (width - (shown - 1) * row_->spacing()) / shown : width) - padding();
         int tallest = 0;
@@ -618,7 +626,7 @@ protected:
 
 private:
     struct Column { QWidget *part; QGridLayout *grid; SwitchBoard *board; };
-    static constexpr int MAX_EXTRA = 2 * theme::GAP_L;  // past this the rows no longer read as one group
+    static constexpr int MAX_EXTRA = 3 * theme::GAP_L;  // past this the rows no longer read as one group
 
     void addTitled(const QString &title, const char *glyph, QGridLayout *grid) {
         auto *host = panels_ ? new QFrame : new QWidget;
@@ -654,6 +662,20 @@ private:
         }
         return int(used.size());
     }
+    // A row of controls inside a cell takes its spacing from the grid while the grid has one spacing, else from the style. The
+    // space fit() puts between the rows can make the two equal: the columns would become wider and narrower with it.
+    void holdSpacing(QGridLayout *grid) const {
+        for (int i = 0; i < grid->count(); ++i) {
+            auto *row = qobject_cast<QBoxLayout *>(grid->itemAt(i)->layout());
+            if (!row || row->property("held").toBool()) continue;
+            const int now = grid->verticalSpacing();
+            grid->setVerticalSpacing(SwitchBoard::ROW_GAP);
+            const int own = row->spacing();  // below zero: none of its own
+            grid->setVerticalSpacing(now);
+            row->setSpacing(own >= 0 ? own : style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, this));
+            row->setProperty("held", true);
+        }
+    }
     // Without the space fit() has put between the rows.
     static int naturalHeight(const QGridLayout *grid) {
         return grid->sizeHint().height() - std::max(0, rows(grid) - 1) * (grid->verticalSpacing() - SwitchBoard::ROW_GAP);
@@ -662,6 +684,7 @@ private:
     const bool panels_;
     QBoxLayout *row_;
     bool stacked_ = false;
+    int turns_ = 0;  // changes of direction since the event loop last ran
     QList<Column> columns_;
 };
 }

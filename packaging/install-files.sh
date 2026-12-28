@@ -66,6 +66,11 @@ done
 install "${own[@]}" -D -m 0644 packaging/logrotate/centurion "$DESTDIR/etc/logrotate.d/centurion"
 subst packaging/centurion-safe-mode > "$DESTDIR$PREFIX/bin/centurion-safe-mode"
 chmod 0755 "$DESTDIR$PREFIX/bin/centurion-safe-mode"
+# Hardware report (README, "Help improve Centurion"): the script and the monitor it starts stay side by side.
+install -d "${own[@]}" -m 0755 "$DESTDIR$LIBEXEC/collect"
+install "${own[@]}" -m 0755 lpm-collect.sh centurion-monitor.py "$DESTDIR$LIBEXEC/collect/"
+subst packaging/centurion-collect > "$DESTDIR$PREFIX/bin/centurion-collect"
+chmod 0755 "$DESTDIR$PREFIX/bin/centurion-collect"
 [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR"/etc/init.d/{nvcurve-autoload,centurion-tune,centurion-intel-uv,centurion-intel-uv-daemon,centurion-boot-guard,centurion-netguard,centurion-calibrate-boot} "$DESTDIR$UNITDIR"/{nvcurve-autoload,centurion-tune,centurion-intel-uv,centurion-intel-uv-daemon,centurion-boot-guard,centurion-netguard,centurion-calibrate-boot}.service
 # elogind resume hook (re-applies the Intel undervolt boot profile; systemd uses the unit's sleep targets).
 ELOGIND_SLEEP=${ELOGIND_SLEEP:-}

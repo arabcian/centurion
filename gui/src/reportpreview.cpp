@@ -20,6 +20,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QSplitter>
 #include <QStringList>
 #include <QSignalBlocker>
@@ -77,6 +78,7 @@ ReportPreview::ReportPreview(const QJsonObject &preview, const QString &snapshot
         }
         list_->addItem(item);
     }
+    list_->setMinimumWidth(std::min(280, list_->sizeHintForColumn(0) + list_->verticalScrollBar()->sizeHint().width() + 2 * list_->frameWidth()));  // the names whole
     split->addWidget(list_);
     split->addWidget(text_);
     split->setStretchFactor(0, 1);

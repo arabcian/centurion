@@ -31,6 +31,7 @@ JOURNAL = "nvcurve_trial_owner.json"
 WORKER_ARG = b"--gpu-trial-worker"
 ENDED = ("kept", "restored", "stock", "superseded", "unknown")
 LATE_MS = 10_000  # the worker looks twice a second and the rollback takes a moment
+WAKE_MS = 15_000  # after a resume it may first read the card again for this long (trial.rs, WAKE_READS)
 
 
 def user():
@@ -197,7 +198,7 @@ def verdict(v, end, resumed=0, kill=None):
     late = end - max(v["deadline_ms"], resumed)
     when = f"{late / 1000:+.1f} s from its deadline" + (" (counted from the resume)" if resumed > v["deadline_ms"] else "")
     # Only an apply that died may end at stock: its half-written curve is not put back.
-    ok = state in ("restored", "stock") if kill == "helper" else state == "restored" and late <= LATE_MS
+    ok = state in ("restored", "stock") if kill == "helper" else state == "restored" and late <= LATE_MS + (WAKE_MS if resumed > v["deadline_ms"] else 0)
     if state in ("kept", "superseded"):
         return True, f"{state}, {when}"
     return ok, f"{state}, {when}" + (f"; {detail}" if detail else "")

@@ -37,14 +37,16 @@ static void gradePass(uvplan::Evidence &e, const QJsonObject &r) {
     bool coverage = true;
     double total = 0;
     const double requested = r.value("requested_seconds").toDouble();
-    for (const auto *n : {"classic", "exact", "droop", "step"}) {
+    // Least GPU time of each load, as a share of the requested time. Step has a tenth of the mix like exact, but idles
+    // for most of it on purpose: a clean mix measured about 3 % (RTX 5080 Laptop), and a faster calibration gives about 2 %.
+    const std::pair<const char *, double> shares[]{{"classic", 0.40}, {"exact", 0.035}, {"droop", 0.035}, {"step", 0.015}};
+    for (const auto &[n, share] : shares) {
         const auto load = loads.value(n).toObject();
         const double seconds = gpuTimed ? load.value("gpu_s").toDouble() : 0;
         const double valid = std::isfinite(seconds) && seconds > 0 ? seconds : 0;
         if (QLatin1String(n) == QLatin1String("classic")) e.classicSeconds = valid;
         total += valid;
-        const double minimum = QLatin1String(n) == QLatin1String("classic") ? requested*0.40 : requested*0.035;
-        if (load.value("passes").toInteger() <= 0 || !load.value("errors").isDouble() || load.value("errors").toInteger() != 0 || valid < minimum)
+        if (load.value("passes").toInteger() <= 0 || !load.value("errors").isDouble() || load.value("errors").toInteger() != 0 || valid < requested*share)
             coverage = false;
     }
     e.gpuSeconds = total;

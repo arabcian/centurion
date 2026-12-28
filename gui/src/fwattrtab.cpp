@@ -666,7 +666,7 @@ void FwattrTab::refreshDrafts() {
         const FwAttr &a = row.info;
         const int v = row.spin->value();
         const bool editable = !a.readOnly && (a.ranged || a.viaWmi()), known = !a.viaWmi() || row.wmiKnown;
-        row.line->setDirty(editable && known && snapped(row) != a.current);
+        row.line->setDirty(editable && known && touched(row) && snapped(row) != a.current);
         const QString unit = QString::fromUtf8(limitLook(a).unit);
         QLabel *delta = row.line->parts().delta;
         delta->setText(!editable || !known || a.def < row.spin->minimum() || v == a.def ? QString()
@@ -984,7 +984,7 @@ void FwattrTab::refreshOnEntry() {
     // hardware identity and refresh their baselines independently.
     QMap<QString, int> drafts = entryWmiDrafts_;
     for (const Row &r : std::as_const(rows_))
-        if (!r.info.readOnly && (!r.info.viaWmi() || r.wmiKnown) && r.spin->value() != r.info.current)
+        if (!r.info.readOnly && (!r.info.viaWmi() || r.wmiKnown) && touched(r))
             drafts.insert(r.info.device + '/' + r.info.name, r.spin->value());
     rebuild();
     for (Row &r : rows_) {
@@ -995,6 +995,12 @@ void FwattrTab::refreshOnEntry() {
             r.spin->setValue(drafts[key]);
     }
     if (wmiStale_) readWmi();
+}
+
+/// The box holds something other than what the firmware has. A value outside the offered range (0 where 1 is the least that
+/// is written) shows as the nearest one that can be chosen; that alone is no change.
+bool FwattrTab::touched(const Row &r) {
+    return r.spin->value() != std::clamp(r.info.current, r.spin->minimum(), r.spin->maximum());
 }
 
 /// Value snapped onto the driver's min + k·step grid (the helper checks the
@@ -1098,10 +1104,10 @@ void FwattrTab::applyAll() {
     for (int i = 0; i < rows_.size(); ++i) {
         Row &r = rows_[i];
         if (r.info.readOnly) continue;
-        if (r.info.viaWmi()) { if (wmiReady_ && !wmiStale_ && r.wmiKnown && r.wmiWritable && r.spin->value() != r.info.current) wmiChanged << i; continue; }
+        if (r.info.viaWmi()) { if (wmiReady_ && !wmiStale_ && r.wmiKnown && r.wmiWritable && touched(r)) wmiChanged << i; continue; }
         if (!r.info.ranged) continue;
         const int v = snapped(r);
-        if (v == r.info.current) continue;
+        if (!touched(r) || v == r.info.current) continue;
         changed << i;
         items.append(QJsonObject{{"path", r.info.path}, {"value", v}, {"expected", r.info.current}});
     }
@@ -1246,7 +1252,7 @@ void FwattrTab::readWmi() {
             if (have) {
                 const auto key = row.info.device + '/' + row.info.name;
                 const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
-                    : row.spin->value() != row.info.current && wasKnown ? row.spin->value() : 0;
+                    : touched(row) && wasKnown ? row.spin->value() : 0;
                 const int v = value.toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);

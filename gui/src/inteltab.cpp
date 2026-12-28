@@ -1397,6 +1397,7 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
         // Only a confirmed write takes over (or ends) the revert responsibility; a cancelled password
         // prompt or a failed reset keeps the running trial and its revert.
         if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }
+        if (r.ok() && op == QLatin1String("reset")) profileCombo_->setCurrentIndex(-1);
         if (r.ok() && j.value("boot_profile").toBool()) {
             if (op == QLatin1String("reset") && held)
                 log(tr("The boot service leaves these values alone until you store a boot profile again or restart the computer."));
@@ -1690,7 +1691,7 @@ void IntelTab::reloadProfiles() {
     const QString prev = profileCombo_->currentData().toString();
     profileCombo_->clear();
     for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
-    if (int i = profileCombo_->findData(prev); i >= 0) profileCombo_->setCurrentIndex(i);
+    profileCombo_->setCurrentIndex(profileCombo_->findData(prev));  // none stays none
 }
 
 void IntelTab::saveProfile() {

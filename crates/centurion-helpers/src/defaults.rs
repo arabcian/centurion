@@ -95,7 +95,7 @@ pub fn capture() -> Result<Value, String> {
         // Only what can be written back: "mixed" (per-file values differ) and a byte-form dirty limit of 0
         // (the system runs the ratio form) are states, not values. Stored, they made every return to the
         // boot defaults report those knobs as failed.
-        if let Some(v) = tune::current(t).filter(|v| storable(t, v)) { values.insert(t.key.to_owned(), json!(v)); }
+        if let Some(v) = tune::boot_value(t).filter(|v| storable(t, v)) { values.insert(t.key.to_owned(), json!(v)); }
     }
     let body = json!({"boot_id": id, "kernel": kr, "time": now(), "clean": clean, "unclean": unclean, "values": values});
     crate::secure_dir(DIR)?;

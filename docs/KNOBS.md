@@ -71,7 +71,7 @@ Canlı değerin üzerinde bekleyin. F2FS üst sınırında okunabilen boş ve ki
 | Kernel Tuning | `fs.aio_max_nr` | Linux AIO için 65.536–1.048.576 istek, io_uring kapsam dışı |
 | Network Tuning | `net.tcp_moderate_rcvbuf` | TCP alım tamponunu otomatik büyütme, 0 veya 1 |
 | Network Tuning | `net.tcp_min_tso_segs`, `net.tcp_tso_win_divisor` | 1–64, TCP gönderim gruplarını etkiler |
-| Storage Tuning | `f2fs.fs{1,2}.readdir_ra` | Her F2FS bölümünde dizin okurken inode ön okuması, 0 veya 1 |
+| Storage Tuning | `f2fs.fs{1,2}.readdir_ra` | Her F2FS bölümünde dizin okurken inode ön okuması, 0 veya 1. Kalibrasyon, `live.iostat_enable` ile birlikte, yalnız `--dir` klasörünün durduğu bölümde ölçer; autotune seçmez |
 | Storage Tuning | `f2fs.fs{1,2}.gc_idle_interval`, `f2fs.fs{1,2}.discard_idle_interval` | Bölüm başına 1–60 saniye. Discard satırının etkisi arka plan discard desteğine bağlıdır. |
 
 Genel `blk.nomerges` ve `blk.wbt_lat_usec` satırları seçilirse karşılık gelen disk satırları atlanır. NVMe sırası denetleyici seri numarası ve ad alanına göre belirlenir. Linux aygıt numarasına bakarak tahmin etmeyin.
@@ -90,51 +90,51 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 - **Autotune**: *ölçüm (joint)* = ortak modelden seçilir; *kural + ölçüm* = kural ön bilgidir, ölçüm güvenle aksini gösterirse ezer; *yalnız kural* = ölçülmeden kuralla; — = hiç ayarlanmaz (yalnız elle).
 - Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`, `cpu.epp_dies`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı; `cpu.epp_dies` birden çok CCD varken iki CCD'nin EPP'si, idle+load.
 
-Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
+Not (tahminli 223 satır hariç, onların kendi tablosu var; içlerinden `effects::MEASURED` listesindeki 30 satır da ölçülür ve autotune sonucu izler): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
-Özet: 265 knob · kalibre + autotune 124 · yalnız autotune kuralı 57 · hiçbiri 84
+Özet: 266 knob · kalibre + autotune 146 · yalnız autotune kuralı 45 · hiçbiri 75 (son iki gruptan 7 satır ölçülür, sonucu yalnız raporda görünür)
 
 ## CPU (38)
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
-| `cpu.pstate_status` | hayır | — | yalnız kural | driver switch |
-| `cpu.intel_pstate_status` | hayır | — | yalnız kural | driver switch |
+| `cpu.pstate_status` | evet [tek başına] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
+| `cpu.intel_pstate_status` | evet [tek başına] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
 | `cpu.dynamic_epp` | hayır | — | yalnız kural | hands EPP to the kernel: rewrites every EPP row (structural) |
 | `cpu.governor` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.epp_boost` | evet [Amd] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
-| `cpu.boost` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
+| `cpu.boost` | evet [X3D'de hayır: frekans CCD'si ölçülür] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.min_freq` | evet | idle[cpu+power] | kural + ölçüm |  |
-| `cpu.floor_freq` | hayır | — | yalnız kural | floor, power only |
+| `cpu.floor_freq` | evet [CPPC Performance Priority] | load[cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `cpu.governor_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.governor_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.epp_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
 | `cpu.epp_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
-| `cpu.boost_ccd0` | hayır | — | yalnız kural | CCD role (structural) |
-| `cpu.boost_ccd1` | hayır | — | yalnız kural | CCD role (structural) |
-| `cpu.max_freq_ccd0` | hayır | — | yalnız kural | frequency cap: a role set by the goal, not a dose |
-| `cpu.max_freq_ccd1` | hayır | — | yalnız kural | frequency cap: a role set by the goal, not a dose |
+| `cpu.boost_ccd0` | evet [Amd, X3D: yalnız frekans CCD'si] | idle[cpu+power] | kural + ölçüm |  |
+| `cpu.boost_ccd1` | evet [Amd, X3D: yalnız frekans CCD'si] | idle[cpu+power] | kural + ölçüm |  |
+| `cpu.max_freq_ccd0` | evet [X3D] | idle[cpu+power] | kural + ölçüm (yalnız Desktop) |  |
+| `cpu.max_freq_ccd1` | evet [X3D] | idle[cpu+power] | kural + ölçüm (yalnız Desktop) |  |
 | `cpu.hwp_dynamic_boost` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
-| `cpu.max_perf_pct` | hayır | — | — | frequency cap: a role set by the goal, not a dose |
-| `cpu.min_perf_pct` | hayır | — | — | frequency floor, power only |
+| `cpu.max_perf_pct` | evet [Intel] | idle[cpu+power] load[cpu] | ölçüm (Gaming ve Throughput hariç) |  |
+| `cpu.min_perf_pct` | evet [Intel] | idle[cpu+power] | ölçüm (joint) |  |
 | `cpu.epb` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
-| `cpu.epp_pcore` | hayır | — | yalnız kural | core-type role (structural) |
-| `cpu.epp_ecore` | hayır | — | yalnız kural | core-type role (structural) |
+| `cpu.epp_pcore` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
+| `cpu.epp_ecore` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
 | `cpu.max_freq_pcore` | hayır | — | — | core-type role (structural) |
 | `cpu.max_freq_ecore` | hayır | — | — | core-type role (structural) |
-| `cpu.uncore_max_khz` | hayır | — | yalnız kural | Intel uncore limit |
-| `cpu.uncore_min_khz` | hayır | — | yalnız kural | Intel uncore limit |
+| `cpu.uncore_max_khz` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
+| `cpu.uncore_min_khz` | evet [Intel] | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.rapl_pl1` | hayır | — | — | firmware power limit |
 | `cpu.rapl_pl2` | hayır | — | — | firmware power limit |
 | `cpu.tcc_offset` | hayır | — | — | thermal limit |
-| `cpu.x3d_mode` | hayır | — | yalnız kural | V-Cache role (structural) |
+| `cpu.x3d_mode` | evet [Amd] | idle[cpu+power] | kural + ölçüm |  |
 | `cpu.idle_governor` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.cstate_max` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.wake_latency_us` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `cpu.schedutil_rate_limit_us` | evet | idle[cpu+power] load[cpu] | kural + ölçüm |  |
 | `clock.source` | hayır | — | yalnız kural | repair only (structural) |
-| `cpu.smt` | hayır | — | yalnız kural | takes CPUs offline |
+| `cpu.smt` | evet [tek başına; yalnız açıkken] | idle[güç+cpu] load[cpu] | yalnız kural (ölçüm raporda) |  |
 | `cpu.ccd_park` | hayır | — | yalnız kural | takes CPUs offline |
 
 ## Memory (64)
@@ -144,7 +144,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `thp.enabled` | hayır | — | yalnız kural (birleşik knob üzerinden) | tested as the thp group |
 | `thp.shmem_enabled` | evet | idle[mem] load[mem] | ölçüm (joint) |  |
 | `thp.defrag` | evet | load[mem] | kural + ölçüm |  |
-| `thp.khugepaged_defrag` | hayır | — | — | khugepaged: minutes |
+| `thp.khugepaged_defrag` | hayır | — | — | acts only when no free 2 MB block is left |
 | `thp.mthp_16k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
 | `thp.mthp_32k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
 | `thp.mthp_64k` | hayır | — | yalnız kural (birleşik knob üzerinden) | thp group |
@@ -153,16 +153,16 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `thp.mthp_512k` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_1m` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_shmem_64k` | evet | idle[mem] load[mem] | ölçüm (joint) |  |
-| `thp.khp_max_ptes_none` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_pages_to_scan` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_scan_sleep_ms` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_max_ptes_swap` | hayır | — | yalnız kural | khugepaged: minutes |
-| `thp.khp_alloc_sleep_ms` | hayır | — | — | khugepaged: minutes |
+| `thp.khp_max_ptes_none` | evet (THP kapalıysa atlanır) | idle[khugepaged] | kural + ölçüm |  |
+| `thp.khp_pages_to_scan` | hayır | — | yalnız kural | khugepaged's pace: minutes |
+| `thp.khp_scan_sleep_ms` | hayır | — | yalnız kural | khugepaged's pace: minutes |
+| `thp.khp_max_ptes_swap` | evet (THP kapalıysa veya takas yoksa atlanır) | idle[khugepaged] | kural + ölçüm |  |
+| `thp.khp_alloc_sleep_ms` | hayır | — | — | a pause of a minute |
 | `mm.lru_gen` | evet | idle[mem+cpu] load[mem+cpu] | kural + ölçüm |  |
 | `mm.lru_gen_min_ttl` | evet | load[mem] | kural + ölçüm |  |
 | `mm.ksm_run` | hayır | — | yalnız kural | no effect without mergeable memory |
 | `mm.ksm_advisor` | hayır | — | — | no effect without mergeable memory |
-| `thp.khp_max_ptes_shared` | hayır | — | — | khugepaged: minutes |
+| `thp.khp_max_ptes_shared` | evet (THP kapalıysa atlanır) | idle[khugepaged] | ölçüm (joint) |  |
 | `thp.use_zero_page` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.compact_unevictable_allowed` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.dirtytime_expire_seconds` | hayır | — | — | 12 h timestamp age: longer than a run, unmeasurable |
@@ -210,19 +210,19 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
-| `sched.ext` | hayır | — | yalnız kural | needs a userspace scheduler |
+| `sched.ext` | evet [tek başına; scx_* kuruluysa; modlarıyla: `lavd.gaming` …] | idle[güç+cpu] load[mem+cpu] | — (ölçüm raporda) |  |
 | `kernel.split_lock_mitigate` | hayır | — | yalnız kural | no split locks in the benchmarks: unmeasurable |
 | `kernel.watchdog` | hayır | — | yalnız kural | never disabled |
 | `kernel.nmi_watchdog` | evet | idle[cpu+power] | kural + ölçüm |  |
-| `kernel.rcu_expedited` | hayır | — | yalnız kural | grace-period waits do not occur in the benchmarks: unmeasurable |
-| `kernel.rcu_normal` | hayır | — | — | grace-period waits do not occur in the benchmarks: unmeasurable |
+| `kernel.rcu_expedited` | evet (nohz_full yoksa) | idle[RCU+power] | kural + ölçüm |  |
+| `kernel.rcu_normal` | evet (nohz_full yoksa) | idle[RCU+power] | ölçüm (joint) |  |
 | `kernel.numa_balancing` | evet (tek NUMA düğümünde atlanır) | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.timer_migration` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.sched_autogroup` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.cfs_bandwidth_slice_us` | hayır | — | — | only with CPU quotas |
 | `kernel.sched_util_clamp_min_rt_default` | hayır | — | yalnız kural | RT tasks only |
 | `kernel.sched_energy_aware` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
-| `kernel.sched_schedstats` | hayır | — | yalnız kural | debug counters |
+| `kernel.sched_schedstats` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `sched.itmt` | hayır | — | yalnız kural | preferred cores go to the load phase's ballast, not to the probes (structural) |
 | `sched.preempt` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `sched.base_slice_ns` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
@@ -242,7 +242,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `kernel.sched_burst_penalty_offset` | evet (BORE kapalıysa atlanır) | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `kernel.sched_burst_penalty_scale` | evet (BORE kapalıysa atlanır) | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `kernel.sched_burst_cache_lifetime` | evet (BORE kapalıysa atlanır) | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `kernel.yield_type` | hayır | — | — | Project C kernels only: manual |
+| `kernel.yield_type` | evet [Project C] | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `kernel.infinity_smt_divisor` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_preempt_short` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_delay_dequeue` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
@@ -260,17 +260,19 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `sched.feat_wa_weight` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_wa_bias` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_util_est` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `sched.feat_attach_age_load` | hayır | — | — | load-tracking accuracy, not a lever |
-| `sched.feat_nontask_capacity` | hayır | — | — | capacity accounting, not a lever |
-| `sched.feat_lb_min` | hayır | — | — | filter for nearly idle tasks: below what a run resolves |
+| `sched.feat_attach_age_load` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
+| `sched.feat_nontask_capacity` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
+| `sched.feat_lb_min` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_ni_random` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `sched.feat_ni_rate` | hayır | — | — | undocumented companion of NI_RANDOM |
+| `sched.feat_ni_rate` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_hrtick_dl` | hayır | — | — | SCHED_DEADLINE entities only |
-| `sched.feat_paranoid_avg` | hayır | — | — | bookkeeping check, not a policy |
+| `sched.feat_paranoid_avg` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `wq.affinity_scope` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
-| `wq.cpumask` | hayır | — | yalnız kural | topology (structural) |
-| `irq.affinity` | hayır | — | yalnız kural | topology (structural) |
-| `irq.nvme1`, `irq.nvme2` | hayır | — | — | `irq.nvme` seçiliyse atlanır; yalnız taşınabilen kesmeler yazılır |
+| `wq.cpumask` | evet [X3D veya hibrit] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
+| `irq.affinity` | evet [X3D veya hibrit; irqbalance çalışmıyorken] | idle[cpu] load[mem+cpu] | kural + ölçüm (Gaming: yalnız kural) |  |
+| `irq.nvidia` | evet [`irq.affinity` gibi; prizde, NVIDIA kartı uyanıkken] | idle[güç+GPU beklemesi] | ölçüm (Gaming: yok) |  |
+| `irq.nvme` | evet [X3D veya hibrit; irqbalance çalışmıyorken] | io[storage] | ölçüm (Gaming: seçilmez) | yalnız taşınabilen kesmeler yazılır |
+| `irq.nvme1`, `irq.nvme2` | evet [birden çok sürücü; yalnız test edilen disk] | io[storage] | — | ölçülür, seçimi elle; `irq.nvme` seçiliyse atlanır |
 | `sched.llc_epoch_period` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_epoch_affinity_timeout` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.numa_scan_size_mb` | hayır | — | — | single NUMA node: no effect |
@@ -279,7 +281,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `sched.numa_scan_delay_ms` | hayır | — | — | single NUMA node: no effect |
 | `sched.numa_hot_threshold_ms` | hayır | — | — | memory tiering only |
 | `sched.rseq_slice_ext_nsec` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `kernel.sched_rt_runtime_us` | hayır | — | — | halving it throttles real-time audio and input threads |
+| `kernel.sched_rt_runtime_us` | evet [6.12+; yalnız 950000 ile sınırsız] | idle[cpu] load[mem+cpu] | — (ölçüm raporda) |  |
 | `kernel.sched_rr_timeslice_ms` | hayır | — | — | SCHED_RR programs only: none in the benchmarks |
 | `sched.mc_imbalance_pct` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.mc_min_interval` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
@@ -324,6 +326,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 | `net.tcp_congestion` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `net.default_qdisc` | hayır | — | yalnız kural | grup kalibrasyon kapsamı dışında |
 | `net.wifi_power_save` | ayrı komut | `--wifi-probe` | kural + ölçüm | ana oturumda ölçülmez |
+| `net.rtw88_no_deep_sleep`, `net.rtw89_no_sleep`, `net.iwlwifi_uapsd` | ayrı komut [bu sürücülerde] | `--wifi-probe --only ANAHTAR` | yalnız ölçüm | ana oturumda ölçülmez; her değişiklikte Wi-Fi yeniden bağlanır |
 | `net.tcp_slow_start_after_idle` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.tcp_mtu_probing` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 | `net.netdev_max_backlog` | hayır | — | — | grup kalibrasyon kapsamı dışında |
@@ -406,7 +409,7 @@ Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Auto
 
 ## Elle ayarlanan satırlar (223)
 
-`crates/centurion-helpers/src/effects.rs` tablosu. Kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
+`crates/centurion-helpers/src/effects.rs` tablosu. `effects::MEASURED` listesindeki 30 satır dışında kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
 makinede ölçülmedi**: −3…+3, artı her zaman daha iyi demektir (güç +1 = daha az güç). "Varsayılan" çekirdeğin kendi değeridir; "—" makineye göre değişir. Dosyası olmayan makinede satır
 görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir anahtarın parçaları Sistem araçları'ndadır (34 satır), gerisi Optimize → Tümü'dedir (189 satır).
 
@@ -636,7 +639,7 @@ görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir
 | `amd.pmf_actions_ms` | AMD Smart PC: karar aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
 | `snd.acp_power_gating` | AMD mikrofon: boştayken kapat | Optimize | 0 | 1 → güç +1, gecikme −1 |
 
-## Araştırılmış etkiler (155)
+## Araştırılmış etkiler (156)
 
 `crates/centurion-helpers/src/effects_tuned.rs` tablosu: kalibrasyonun ölçebildiği satırlar ve yalnızca ağırlık grafiğinde görünecek olanlar. Değerler belgelerden ve yayımlanmış testlerden
 çıkarılmış **tahmindir, hiçbiri bu makinede ölçülmedi**; gerçek ölçüm varsa o geçerlidir. Kaynak yönü destekler, büyüklük (−3…+3) yorumdur. Artı her zaman daha iyidir. Bu satırlar
@@ -676,6 +679,7 @@ kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayım
 | `thp.khp_pages_to_scan` | 4096 | 16384 → işlem hacmi +1, güç −1; 1024 → işlem hacmi −1, güç +1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.khp_scan_sleep_ms` | 10000 | 60000 → işlem hacmi −1, güç +1; 1000 → işlem hacmi +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.khp_max_ptes_swap` | 64 | 0 → işlem hacmi −1, bellek +1, depolama +1; 256 → işlem hacmi +1, bellek −1, depolama −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_max_ptes_shared` | 256 | 0 → işlem hacmi −1, bellek +1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `thp.use_zero_page`, `thp.shrink_underused` | 1 | 0 → bellek −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
 | `mm.lru_gen` | 7 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
 | `mm.lru_gen_min_ttl` | 0 | 1000 → gecikme +2, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
@@ -760,7 +764,7 @@ kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayım
 | `npu.power_mode` | default | low → işlem hacmi −1, güç +1; high → işlem hacmi +1, güç −1; turbo → işlem hacmi +1, güç −2 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/accel/amdxdna/aie2_pm.c) |
 | `mce.check_interval` | 300 | 10 → kararlılık +1 | [belge](https://docs.kernel.org/admin-guide/abi-testing.html) |
 
-### Etkisi bilinmeyenler (101)
+### Etkisi bilinmeyenler (107)
 
 Yönünü destekleyen güvenilir bir kaynak bulunamadı ya da yön makineye veya iş yüküne göre değişiyor. Bunlara tahmin yazılmadı:
-`cpu.pstate_status`, `cpu.intel_pstate_status`, `cpu.dynamic_epp`, `cpu.floor_freq`, `cpu.x3d_mode`, `cpu.idle_governor`, `cpu.ccd_park`, `clock.source`, `vm.swappiness`, `vm.zone_reclaim_mode`, `vm.page_lock_unfairness`, `vm.stat_interval`, `vm.percpu_pagelist_high_fraction`, `vm.extfrag_threshold`, `mm.tlb_single_page_flush_ceiling`, `mm.swap_vma_readahead`, `f2fs.fs1.live.iostat_enable`, `f2fs.fs1.live.gc_idle`, `f2fs.fs1.live.gc_min_sleep_time`, `f2fs.fs2.live.iostat_enable`, `f2fs.fs2.live.gc_idle`, `f2fs.fs2.live.gc_min_sleep_time`, `fs.f2fs_cp_interval_s`, `fs.f2fs_wb_interval_ms`, `sched.ext`, `kernel.numa_balancing`, `sched.migration_cost_ns`, `sched.cgroup_mode`, `sched.llc_imb_pct`, `sched.llc_overload_pct`, `sched.llc_epoch_period`, `sched.llc_epoch_affinity_timeout`, `kernel.sched_burst_inherit_type`, `kernel.sched_burst_smoothness`, `kernel.sched_burst_cache_lifetime`, `kernel.sched_burst_penalty_offset`, `kernel.sched_burst_penalty_scale`, `kernel.infinity_smt_divisor`, `sched.feat_delay_dequeue`, `sched.feat_delay_zero`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline`, `sched.feat_wa_bias`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_hrtick`, `sched.feat_next_buddy`, `sched.feat_pick_buddy`, `net.rps_cpus`, `wq.affinity_scope`, `sched.feat_ni_random`, `kernel.sched_rr_timeslice_ms`, `sched.mc_imbalance_pct`, `sched.mc_min_interval`, `sched.mc_max_interval`, `sched.mc_busy_factor`, `sched.pkg_imbalance_pct`, `sched.pkg_min_interval`, `sched.pkg_max_interval`, `sched.pkg_busy_factor`, `wq.cpumask`, `irq.affinity`, `irq.nvme`, `irq.nvme1`, `irq.nvme2`, `irq.network`, `irq.nvidia`, `net.xps_cpus`, `net.mt76_runtime_pm`, `net.mt76_idle_timeout`, `net.mt76_deep_sleep`, `net.wol`, `blk.nomerges`, `blk.iostats`, `blk.add_random`, `blk.nr_requests`, `blk.max_sectors_kb`, `blk.nvme1.nomerges`, `blk.nvme1.iostats`, `blk.nvme1.nr_requests`, `blk.nvme1.max_sectors_kb`, `blk.nvme2.nomerges`, `blk.nvme2.iostats`, `blk.nvme2.nr_requests`, `blk.nvme2.max_sectors_kb`, `pm.freeze_filesystems`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `pm.disk_events_poll_ms`, `pci.latency_timer`, `snd.acp_pdm_gain`, `nvme.temp_warn_c`, `nvme1.temp_warn_c`, `nvme2.temp_warn_c`, `rf.bluetooth`, `rf.wwan`, `gpu.intel_max_mhz`, `gpu.intel_min_mhz`, `gpu.intel_slpc_profile`.
+`cpu.pstate_status`, `cpu.intel_pstate_status`, `cpu.dynamic_epp`, `cpu.floor_freq`, `cpu.x3d_mode`, `cpu.idle_governor`, `cpu.ccd_park`, `clock.source`, `vm.swappiness`, `vm.zone_reclaim_mode`, `vm.page_lock_unfairness`, `vm.stat_interval`, `vm.percpu_pagelist_high_fraction`, `vm.extfrag_threshold`, `mm.tlb_single_page_flush_ceiling`, `mm.swap_vma_readahead`, `f2fs.fs1.live.iostat_enable`, `f2fs.fs1.live.gc_idle`, `f2fs.fs1.live.gc_min_sleep_time`, `f2fs.fs2.live.iostat_enable`, `f2fs.fs2.live.gc_idle`, `f2fs.fs2.live.gc_min_sleep_time`, `fs.f2fs_cp_interval_s`, `fs.f2fs_wb_interval_ms`, `sched.ext`, `kernel.numa_balancing`, `sched.migration_cost_ns`, `sched.cgroup_mode`, `sched.llc_imb_pct`, `sched.llc_overload_pct`, `sched.llc_epoch_period`, `sched.llc_epoch_affinity_timeout`, `kernel.sched_burst_inherit_type`, `kernel.sched_burst_smoothness`, `kernel.sched_burst_cache_lifetime`, `kernel.sched_burst_penalty_offset`, `kernel.sched_burst_penalty_scale`, `kernel.infinity_smt_divisor`, `sched.feat_delay_dequeue`, `sched.feat_delay_zero`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline`, `sched.feat_wa_bias`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_hrtick`, `sched.feat_next_buddy`, `sched.feat_pick_buddy`, `net.rps_cpus`, `wq.affinity_scope`, `sched.feat_ni_random`, `kernel.sched_rr_timeslice_ms`, `sched.feat_attach_age_load`, `sched.feat_nontask_capacity`, `sched.feat_lb_min`, `sched.feat_ni_rate`, `sched.feat_paranoid_avg`, `kernel.yield_type`, `sched.mc_imbalance_pct`, `sched.mc_min_interval`, `sched.mc_max_interval`, `sched.mc_busy_factor`, `sched.pkg_imbalance_pct`, `sched.pkg_min_interval`, `sched.pkg_max_interval`, `sched.pkg_busy_factor`, `wq.cpumask`, `irq.affinity`, `irq.nvme`, `irq.nvme1`, `irq.nvme2`, `irq.network`, `irq.nvidia`, `net.xps_cpus`, `net.mt76_runtime_pm`, `net.mt76_idle_timeout`, `net.mt76_deep_sleep`, `net.wol`, `blk.nomerges`, `blk.iostats`, `blk.add_random`, `blk.nr_requests`, `blk.max_sectors_kb`, `blk.nvme1.nomerges`, `blk.nvme1.iostats`, `blk.nvme1.nr_requests`, `blk.nvme1.max_sectors_kb`, `blk.nvme2.nomerges`, `blk.nvme2.iostats`, `blk.nvme2.nr_requests`, `blk.nvme2.max_sectors_kb`, `pm.freeze_filesystems`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `pm.disk_events_poll_ms`, `pci.latency_timer`, `snd.acp_pdm_gain`, `nvme.temp_warn_c`, `nvme1.temp_warn_c`, `nvme2.temp_warn_c`, `rf.bluetooth`, `rf.wwan`, `gpu.intel_max_mhz`, `gpu.intel_min_mhz`, `gpu.intel_slpc_profile`.

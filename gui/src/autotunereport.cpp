@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 #include "autotunereport.h"
 
 #include <QCoreApplication>
@@ -91,14 +92,15 @@ QString tradeoff(const QJsonObject &candidate) {
 }
 
 static std::optional<double> utility(const QJsonObject &c, const QJsonObject &w) {
-    const QJsonObject fx = c.value(QStringLiteral("fx")).toObject();
+    const QJsonObject fx = c.value(c.contains("score_fx") ? QStringLiteral("score_fx") : QStringLiteral("fx")).toObject();
     if (fx.isEmpty()) return std::nullopt;
-    double u = -c.value(QStringLiteral("modesty")).toDouble(0);
+    double u = -c.value(c.contains("score_modesty") ? QStringLiteral("score_modesty") : QStringLiteral("modesty")).toDouble(0);
     for (const char *k : OBJECTIVES) u += w.value(QLatin1String(k)).toDouble(0) * fx.value(QLatin1String(k)).toDouble(0);
     return u;
 }
 
 int winnerUnder(const QJsonArray &trace, const QJsonObject &weights) {
+    const double margin = decisionmargins::value(trace.isEmpty() ? QJsonValue() : trace.first().toObject().value("margin"));
     int best = -1;
     double bestU = 0, reference = 0;
     for (int i = 0; i < trace.size(); ++i) {
@@ -106,7 +108,7 @@ int winnerUnder(const QJsonArray &trace, const QJsonObject &weights) {
         if (!u) return -1;
         // An alternative has to beat the reference by the helper's margin (autotune.rs MARGIN).
         if (i == 0) reference = *u;
-        else if (*u - reference < 0.03 - 1e-9) continue;
+        else if (*u - reference < margin - 1e-9) continue;
         if (best < 0 || *u > bestU) { best = i; bestU = *u; }
     }
     return best;

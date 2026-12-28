@@ -102,6 +102,10 @@ QWidget *makeWorkspace(QApplication &app) {
     };
     QObject::connect(edit,&QSpinBox::valueChanged,root,[=](int){updateCurve();result->clear();});
     QObject::connect(curve,&VfCurveWidget::selectionShifted,root,[=](int delta){edit->setValue(edit->value()+delta);});
+    QObject::connect(curve,&VfCurveWidget::curveDragged,root,[=,from=0](int total,bool first) mutable {
+        if(first) from=edit->value();
+        edit->setValue(from+total);
+    });
     QObject::connect(curve,&VfCurveWidget::pointEdited,root,[=](int index,int frequency){
         // Fixture intentionally models one global offset, not per-point hardware edits.
         if(index>=0 && index<base.size()) {edit->setValue(frequency-int(base[index].y()));updateCurve();}

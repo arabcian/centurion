@@ -1,4 +1,5 @@
 #include "calibrationdialog.h"
+#include "dialoglook.h"
 #include "consolelog.h"
 #include "glyphs.h"
 #include "pageparts.h"
@@ -109,10 +110,7 @@ public:
         grid->setVerticalSpacing(1);
         box = new QCheckBox;
         box->setAccessibleName(a.name);
-        // Automatic: no switch, because an open one would say that the group is left out. Its place stays.
-        QSizePolicy keep = box->sizePolicy();
-        keep.setRetainSizeWhenHidden(true);
-        box->setSizePolicy(keep);
+        // Automatic: no switch, because an open one would say that the group is left out; the words get its place.
         auto *mark = new QLabel;
         mark->setPixmap(glyphs::icon(QLatin1String(a.glyph)).pixmap(20, 20));
         grid->addWidget(box, 0, 0, 2, 1, Qt::AlignVCenter);
@@ -245,13 +243,8 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     start_ = new QPushButton;
     start_->setObjectName(QStringLiteral("btnAccent"));
     start_->setDefault(true);
-    auto *foot = new QHBoxLayout;
-    foot->setSpacing(theme::GAP_S);
-    foot->addLayout(words, 1);
-    foot->addWidget(cancelBoot_);
-    foot->addWidget(close);
-    foot->addWidget(start_);
-    all->addLayout(foot);
+    all->addLayout(words);
+    all->addLayout(dialoglook::foot({start_, cancelBoot_}, close, false));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     connect(start_, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBoot_, &QPushButton::clicked, this, [this] { cancelScheduled_ = true; accept(); });
@@ -388,6 +381,7 @@ QWidget *CalibrationDialog::optionsCard() {
     remark(tr("Steadier temperatures, but loud. Not needed for a good result."));
 
     title(tr("Accuracy"));
+    remark(tr("Measured win threshold: %1 (change in Weights and thresholds).").arg(setup_.measuredMargin, 0, 'f', 3));
     depth_ = choice({{tr("Automatic, by the time given"), "auto"}, {tr("Broad: single settings"), "lean"}, {tr("Deep: settings and pairs"), "deep"},
                      {tr("Deepest: larger combinations"), "max"}});
     line(tr("Depth"), depth_, tr("How far settings are changed together to find out how they act on each other. Automatic grows with the time and with what is already known."));
@@ -488,7 +482,9 @@ QJsonObject CalibrationDialog::request() const {
                     {QStringLiteral("sessions"), sessions_->value()}, {QStringLiteral("budget"), minutes_->value()}};
     if (atBoot()) req.insert(QStringLiteral("cancel"), cancelScheduled_);
     if (const QString scene = scene_->currentData().toString(); !scene.isEmpty()) req.insert(QStringLiteral("scene"), scene);
-    if (const QJsonObject o = toJson(options()); !o.isEmpty()) req.insert(QStringLiteral("options"), o);
+    QJsonObject o = toJson(options());
+    if (setup_.measuredMargin != decisionmargins::DEFAULT) o["measured_margin"] = setup_.measuredMargin;
+    if (!o.isEmpty()) req.insert(QStringLiteral("options"), o);
     if (own_ && own_->isChecked() && !atBoot())
         req.insert(QStringLiteral("own"), QJsonObject{{QStringLiteral("goal"), setup_.goal}, {QStringLiteral("weights"), setup_.ownWeights}});
     return req;
@@ -591,5 +587,6 @@ void CalibrationDialog::load(bool need) {
     QTimer::singleShot(120000, p, [p] { p->kill(); });
     QStringList args{QStringLiteral("--list"), QStringLiteral("--json")};
     if (need) args << QStringLiteral("--need");
+    args += decisionmargins::calibrationArgs(setup_.measuredMargin);
     p->start(setup_.program, args);
 }

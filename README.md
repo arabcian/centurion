@@ -151,7 +151,7 @@ Lenovo-specific writes are gated by hardware identity and interface discovery. U
 
 **Own a Lenovo laptop? Please send a hardware report, particularly if your model is not recognized or a feature is missing.** The collector is useful even before installing Centurion. Reports let the developer discover model-specific WMI/ACPI methods, firmware limits, drivers and kernel interfaces, improve detection, investigate regressions and build a more accurate model whitelist.
 
-Use the current [collector script](lpm-collect.sh) from a repository checkout:
+An installed Centurion has it as `centurion-collect`, with the same options. For the newest version use the [collector script](lpm-collect.sh) from a repository checkout:
 
 ```sh
 # Collect a full hardware report (recommended for adding a model)

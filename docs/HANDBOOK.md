@@ -102,7 +102,7 @@ Needs **Custom** profile for most limits.
 2. Quick way: set the **Core offset** (negative = undervolt) → *Apply Offsets*. Detailed way: drag or select points on the graph (*Fit* shows all, *Reset Graph* drops unapplied edits).
    Or let the **Undervolt planner…** build the curve: pick a goal (*Full speed*, *Balanced*, *Cool and quiet*) or a clock, choose what happens *Above it* (stop there, or boost on at stock voltage), take the row the planner names and press *Use as draft*, then *Apply*. Run the **Core** GPU test (*GPU test…* opens it) and open the planner again: the *Tested* column shows what passed (✓) and failed (✗), and the line above the table names the next voltage, until the limit is found and it proposes one with some room. Powers and clocks are estimates.
 3. Stress test a game. Stable → *Save As…*; add ★ **Default** to apply at boot (needs `nvcurve-autoload`).
-4. Other controls: **Lock / Unlock** the VRAM clock, **Cap / Uncap** the GPU core clock, **Driver options…** (NVIDIA module parameters). *Reset Curve* / *Reset All* go back to stock.
+4. Other controls: **Lock / Unlock** the VRAM clock, **Cap / Uncap** the GPU core clock, **Driver options…** (NVIDIA module parameters). *Reset All* puts the curve, core cap, VRAM offset and lock, power limit and PowerMizer back to stock.
 
 ### Ryzen CPU (Ryzen tab)
 - **All-core:** enter an offset (negative = undervolt) → *Apply All-Core*.

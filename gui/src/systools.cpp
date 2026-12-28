@@ -877,7 +877,7 @@ public:
             if (find_) { find_->setFixedWidth(420); find_->setProperty("pill", true); }
             when_->setMinimumWidth(when_->fontMetrics().horizontalAdvance(QStringLiteral("0")));
             tablePage(v, find_ ? (new ActionBar(nullptr, find_, findCount_))->bare(HEAD_ROW) : nullptr, {when_, about},
-                      new ActionBar(serialsBtn_, structured_ ? static_cast<QWidget *>(new Keys(copy, primary(run), structured_)) : primary(run), structured_ ? nullptr : copy));
+                      new ActionBar(serialsBtn_, new Keys(copy, primary(run), structured_), nullptr));
             delete top;
         }
         if (s.manual) text_->setPlainText(QCoreApplication::translate("systools", "Not run yet: press \"Run again\" to read this page."));

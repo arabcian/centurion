@@ -258,6 +258,11 @@ src_install() {
 	use netguard && dobin "${r}"/centurion-netguard
 	_centurion_subst packaging/centurion-safe-mode "${T}"/centurion-safe-mode
 	dobin "${T}"/centurion-safe-mode
+	# Hardware report: the script and the monitor it starts stay side by side.
+	exeinto /usr/libexec/centurion/collect
+	doexe lpm-collect.sh centurion-monitor.py
+	_centurion_subst packaging/centurion-collect "${T}"/centurion-collect
+	dobin "${T}"/centurion-collect
 
 	cmake_src_install
 

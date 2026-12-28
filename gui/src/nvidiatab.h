@@ -57,7 +57,7 @@ public:
     /// `done` gets the outcome for a caller that does not see this page (the tray).
     using Told = std::function<void(bool ok, const QString &error)>;
     void applyNamedProfile(const QString &name, Told done = {});
-    void resetCurve(Told done = {});
+    void resetAll(Told done = {});
 
 Q_SIGNALS:
     void profilesChanged();
@@ -92,6 +92,7 @@ private:
     void updateCurveHistory();
     void restoreCurveDraft(bool redo);
     QList<CurveDraft> undoCurve_, redoCurve_;
+    CurveDraft dragFrom_{};  // the draft when the drag of the whole curve began
     bool restoringCurve_ = false;
     int previousCap_ = 209;
     QPushButton *undoCurveBtn_ = nullptr, *redoCurveBtn_ = nullptr;
@@ -108,6 +109,8 @@ private:
     void updateCoreOffsetUi();
     void onSelectionChanged();
     void resetGraphToLastRead();
+    void discardEdits();
+    void limitsWritten(std::initializer_list<QLatin1String> keys);
     bool loadCurveFile(const QString &file, const QString &requestId, QJsonArray *out, const QJsonObject &expectedDevice = {}, QJsonObject *result = nullptr);
     void showCurveTransactions();
     void applyMemOffset(const QJsonObject &result);
@@ -214,6 +217,7 @@ private:
     QJsonObject lastReadDraft_;
     QString pciDevicesDir_ = QStringLiteral("/sys/bus/pci/devices");
     bool curveReadbackValid_ = false;
+    bool sceneWrote_ = false;  // a scene changed the curve while another operation ran
     // Root-owned: configuration, profiles and the VRAM lock last set (hal/limits.rs).
     QString configFile_ = QStringLiteral("/etc/nvcurve/config.json"), profilesDir_ = QStringLiteral("/etc/nvcurve/profiles");
     QString memLockFile_ = QStringLiteral("/run/nvcurve-gui/mem_lock_0.json");
@@ -245,5 +249,4 @@ private:
     qint64 keepPressedAt_ = 0;  // TrialBar::nowMs()
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
-    void resetCurveImpl(bool fromTrial, const Told &done = {});
 };

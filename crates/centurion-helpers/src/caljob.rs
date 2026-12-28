@@ -90,7 +90,7 @@ fn own_weights(req: &Value) -> Result<Option<(&str, &Value)>, String> {
 /// What a request may choose besides time and context, as arguments of centurion-calibrate. Every name and
 /// value is checked against a fixed list: nothing of the request reaches the command line as it was written.
 /// `{"groups": [id], "phases": [name], "depth": .., "heat": .., "fan_max": b, "strict": b, "thorough": b,
-/// "confirm": b, "io_budget": GiB}`; everything is optional and absent means the automatic choice.
+/// "confirm": b, "io_budget": GiB, "measured_margin": number}`; everything is optional and absent means the automatic choice.
 pub fn option_args(options: &Value) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let o = match options { Value::Null => return Ok(out), Value::Object(o) => o, _ => return Err("invalid calibration options".into()) };
@@ -113,6 +113,10 @@ pub fn option_args(options: &Value) -> Result<Vec<String>, String> {
             "strict" => if flag()? { out.push("--strict".into()); },
             "thorough" => if flag()? { out.push("--thorough".into()); },
             "confirm" => if !flag()? { out.push("--no-confirm".into()); },
+            "measured_margin" => {
+                let n = v.as_f64().filter(|x| crate::autotune::valid_margin(*x)).ok_or("invalid calibration measured margin")?;
+                out.extend(["--measured-margin".into(), n.to_string()]);
+            }
             "io_budget" => { let g = v.as_u64().filter(|g| (1..=200).contains(g)).ok_or("invalid calibration storage budget")?; out.extend(["--io-budget".into(), g.to_string()]); }
             _ => return Err(format!("unknown calibration option {k}")),
         }
@@ -138,6 +142,23 @@ pub fn recover() -> Result<(), String> {
     if out.status.success() && !recovery_pending() { return Ok(()); }
     let text = String::from_utf8_lossy(&out.stderr);
     Err(format!("calibration recovery incomplete: {}", text.trim().lines().last().unwrap_or("no detail")))
+}
+/// Leaves settings out of calibration (`{"park": [key]}`) or takes them back (`{"unpark": [key]}`): what
+/// `centurion-calibrate --park` / `--unpark` does, whose own checks decide which keys are allowed.
+pub fn park(req: &Value) -> Result<(), String> {
+    root()?;
+    let args = park_args(req)?;
+    if !crate::trusted_path(Path::new(EXE)) { return Err("centurion-calibrate executable is missing or unsafe".into()); }
+    let out = command().args(args).output().map_err(|e| format!("centurion-calibrate: {e}"))?;
+    if out.status.success() { return Ok(()); }
+    let text = String::from_utf8_lossy(&out.stderr);
+    Err(text.trim().lines().last().map_or("centurion-calibrate failed", |l| l.trim_start_matches("centurion-calibrate: ")).to_owned())
+}
+fn park_args(req: &Value) -> Result<[String; 2], String> {
+    let (flag, keys) = match (&req["park"], &req["unpark"]) { (k, Value::Null) => ("--park", k), (Value::Null, k) => ("--unpark", k), _ => return Err("either park or unpark".into()) };
+    let known = |k: &str| k.starts_with(|c: char| c.is_ascii_lowercase()) && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+    let keys: Option<Vec<&str>> = keys.as_array().filter(|a| (1..=500).contains(&a.len())).and_then(|a| a.iter().map(|k| k.as_str().filter(|k| known(k))).collect());
+    Ok([flag.into(), keys.ok_or("park / unpark need a list of settings")?.join(",")])
 }
 fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
     let name = preset_name(&req["preset"])?;
@@ -379,6 +400,9 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                // Killed before it could put everything back: its guard does that now (`centurion-calibrate __guard`).
+                let t = Instant::now();
+                while recovery_pending() && t.elapsed() < Duration::from_secs(30) { std::thread::sleep(Duration::from_millis(200)); }
                 let detail = tail.lock().ok().map(|t| String::from_utf8_lossy(&t).trim().chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect::<String>()).unwrap_or_default();
                 return Ok(finish(&mut s, status.code(), &detail));
             }
@@ -433,6 +457,15 @@ pub fn phase(name: &str) {
 mod tests {
     use super::*;
     #[test]
+    fn park_requests_name_settings_and_nothing_else() {
+        assert_eq!(park_args(&json!({"park":["vm.swappiness","thp.shmem_64k"]})).unwrap(), ["--park", "vm.swappiness,thp.shmem_64k"]);
+        assert_eq!(park_args(&json!({"unpark":["thp"]})).unwrap()[0], "--unpark");
+        for bad in [json!({}), json!({"park":[]}), json!({"park":"thp"}), json!({"park":["--restore"]}), json!({"park":["a,b"]}), json!({"park":["a b"]}),
+                    json!({"park":[1]}), json!({"park":["thp"],"unpark":["thp"]})] {
+            assert!(park_args(&bad).is_err(), "{bad}");
+        }
+    }
+    #[test]
     fn verification_snapshot_only_accepts_exact_approved_values_and_bounded_metadata() {
         let id = "0123456789abcdef0123456789abcdef";
         let approved=json!({"values":{"vm.swappiness":"10"}});
@@ -485,6 +518,10 @@ mod tests {
         assert_eq!(args(json!({"fan_max":true})), Ok(vec!["--fan-max".to_owned()]));
         assert_eq!(args(json!({"groups":["thp","sched","thp"]})), Ok(vec!["--groups".to_owned(), "sched,thp".to_owned()]));
         assert_eq!(args(json!({"phases":["load","idle"],"io_budget":5})).unwrap().len(), 4);
+        assert_eq!(args(json!({"measured_margin":0.035})), Ok(vec!["--measured-margin".to_owned(), "0.035".to_owned()]));
+        for bad in [json!(0), json!(0.201), json!("--restore"), Value::Null] {
+            assert!(args(json!({"measured_margin":bad})).is_err());
+        }
         for bad in [json!([]), json!({"groups":[]}), json!({"groups":["--restore"]}), json!({"groups":"sched"}), json!({"phases":["both"]}), json!({"depth":"--drop"}),
                     json!({"fan_max":1}), json!({"io_budget":0}), json!({"io_budget":"5"}), json!({"dir":"/tmp"})] { assert!(args(bad.clone()).is_err(), "{bad}"); }
         assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["cpu"]}})).is_ok());

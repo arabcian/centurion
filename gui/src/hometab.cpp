@@ -215,10 +215,11 @@ protected:
     }
     // Equal corners keep the tabs in the exact middle of the page.
     void balance() {
-        QWidget *left = cornerWidget(Qt::TopLeftCorner), *right = cornerWidget(Qt::TopRightCorner);
+        auto *left = static_cast<pageparts::Wing *>(cornerWidget(Qt::TopLeftCorner)), *right = static_cast<pageparts::Wing *>(cornerWidget(Qt::TopRightCorner));
         if (!left || !right) return;
-        const int side = std::max(left->layout()->minimumSize().width(), right->layout()->minimumSize().width());
-        for (QWidget *w : {left, right}) if (w->minimumWidth() != side) w->setFixedWidth(side);
+        // All the room beside the tabs, for the messages in the left one.
+        const int side = std::max({left->need(), right->need(), (width() - tabBar()->sizeHint().width()) / 2 - theme::GAP_S});
+        for (auto *w : {left, right}) w->hold(side);
     }
     void resizeEvent(QResizeEvent *event) override {
         QTabWidget::resizeEvent(event);
@@ -414,7 +415,10 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         root->setSpacing(theme::GAP_S);
     }
     QPushButton *preferencesButton = nullptr;
-    auto *title = new QLabel(sysinfo::dmi("product_version").value_or(sysinfo::dmi("product_name").value_or("Lenovo Legion")));
+    auto *title = new pageparts::Line;  // cut with "…" in a narrow window, whole in the tooltip
+    title->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    title->setMinimumWidth(170);
+    title->setText(sysinfo::dmi("product_version").value_or(sysinfo::dmi("product_name").value_or("Lenovo Legion")));
     title->setProperty("role", "title");
     QStringList sub{sysinfo::cpuModel().value_or(tr("unknown CPU"))};
     if (handler_) sub << tr("driver: %1").arg(handler_->name);
@@ -892,7 +896,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     }
 
     // Single-line feedback; full text remains available in the tooltip.
-    status_ = muted(QString(), this);
+    if (studio) {
+        status_ = new pageparts::Line;
+        status_->setParent(this);
+        status_->setProperty("role", "muted");
+        status_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        status_->setContentsMargins(theme::GAP_S, 0, 0, 0);
+    } else status_ = muted(QString(), this);
     status_->setMinimumHeight(status_->fontMetrics().height() + 2);
     status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(false);
@@ -935,18 +945,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                 .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
-        // Profile and device feedback must stay visible on either tab.
-        if (dev) {
-            auto *foot = new QHBoxLayout;
-            foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, 0);
-            foot->addWidget(status_, 1);
-            if (sceneStatus_) {
-                sceneStatus_->setWordWrap(false);
-                sceneStatus_->setProperty("tone", "warn");
-                foot->addWidget(sceneStatus_);
-            }
-            detailLayout->addLayout(foot);
-        }
+        if (sceneStatus_) sceneStatus_->setProperty("tone", "warn");
         panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
     } else {
         panels = {{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors},
@@ -984,7 +983,10 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QList<QWidget *> sensors;
             if (!liveSensors->isHidden()) for (QWidget *w : {static_cast<QWidget *>(cpuCard_), static_cast<QWidget *>(gpuCard_)}) if (w) sensors.append(w);
             // Three across while each card keeps its own minimum width; else the profile gets a row of its own.
-            int widest = profileBox->minimumSizeHint().width();  // five profile keys side by side are wider than a sensor card
+            // Five profile keys side by side are wider than a sensor card. Counted, not asked of the card: its answer changes
+            // with the arrangement chosen here, and the two would replace each other without end.
+            const int keys = int(buttons_.size());
+            int widest = keys ? keys * homeparts::GemButton::LEAST + (keys - 1) * grid_->horizontalSpacing() + 2 * theme::GAP_L : 0;
             for (const auto *w : std::as_const(sensors)) widest = std::max(widest, w->minimumSizeHint().width());
             const int across = int(sensors.size()) + 1;
             const bool oneRow = sensors.isEmpty() || width >= std::max(across * widest + (across - 1) * cells->spacing(), 840);
@@ -1181,10 +1183,17 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         });
         if (experimental) {  // beside the tabs, across from Preferences
             for (const auto &[key, corner] : {std::pair(preferencesButton, Qt::TopLeftCorner), std::pair(dashboardMenu, Qt::TopRightCorner)}) {
-                auto *host = new QWidget;
-                auto *h = new QHBoxLayout(host);
+                const bool left = corner == Qt::TopLeftCorner;
+                auto *host = new pageparts::Wing;
+                auto *h = host->row();
                 h->setContentsMargins(0, 0, 0, theme::GAP_XS);
-                h->addWidget(key, 0, (corner == Qt::TopLeftCorner ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+                if (!left) h->addStretch(1);
+                h->addWidget(key, 0, Qt::AlignVCenter);
+                // Profile and device feedback stays visible on either tab, and in no row of its own: that would be empty
+                // most of the time.
+                if (left && dev) h->addWidget(status_, 1, Qt::AlignVCenter);
+                else if (left) h->addStretch(1);
+                if (left && sceneStatus_) h->addWidget(sceneStatus_, 0, Qt::AlignVCenter);
                 detailTabs->setCornerWidget(host, corner);
             }
         } else {
@@ -1380,6 +1389,8 @@ void HomeTab::buildProcessorCards() {
     if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: its card would stay empty
     gpuCard_ = new livetiles::SensorCard(tr("Graphics"), "gpu", Series::Gpu, new QLabel(QStringLiteral("—")));
     gpuCard_->setObjectName(QStringLiteral("homeGpuCard"));
+    cpuCard_->setPeer(gpuCard_);
+    gpuCard_->setPeer(cpuCard_);
     gpuLiveKey_ = new QLabel(QStringLiteral("NVIDIA"));
     gpuLiveValue_ = hidden(new QLabel);
     gpuLiveDetail_ = new QLabel;
@@ -1421,6 +1432,11 @@ void HomeTab::showReading(const LiveRow &live, const QString &text) {
         big = m.captured(2);
         rest = rest.isEmpty() ? m.captured(1) : m.captured(1) + QStringLiteral("  ·  ") + rest;
     }
+    if (live.metric == sysinfo::PresentationMetric::PackagePower) {
+        // The kernel's names of the counters.
+        static const QRegularExpression package(QStringLiteral("\\bpackage\\b")), core(QStringLiteral("\\bcore\\b"));
+        rest.replace(package, tr("package")).replace(core, tr("core"));
+    }
     if (live.metric == sysinfo::PresentationMetric::Battery && batteryRing_) {
         static const QRegularExpression percent(QStringLiteral("(\\d+)\\s*%"));
         const auto m = percent.match(big);
@@ -1432,8 +1448,11 @@ void HomeTab::showReading(const LiveRow &live, const QString &text) {
         card->setDetail(live.detail, QString(rest).replace(QStringLiteral("  ·  "), QStringLiteral(" · ")));
         return;
     }
-    live.detail->setText(rest);
     live.detail->setToolTip(rest);  // the line is cut where the tile is narrow
+    // The voltage of a resting battery stays in the tooltip: with it the line does not fit its tile.
+    static const QRegularExpression volts(QStringLiteral("\\s*·\\s*\\d+\\.\\d+V$"));
+    if (live.metric == sysinfo::PresentationMetric::Battery) rest.remove(volts);
+    live.detail->setText(rest);
     live.detail->setVisible(!rest.isEmpty());
 }
 
@@ -1444,7 +1463,8 @@ QGroupBox *HomeTab::buildLiveBox() {
     if (theme::experimentalEnabled()) outer->setContentsMargins(0, 0, 0, 0);
     else outer->setContentsMargins(6, 2, 6, 4);
 #ifndef CENTURION_HOME_TEST
-    auto *sceneStatus=new QLabel(box);
+    auto *sceneStatus=theme::experimentalEnabled() ? new pageparts::Reading : new QLabel;
+    sceneStatus->setParent(box);
     sceneStatus->setTextFormat(Qt::PlainText);
     sceneStatus->setWordWrap(true);
     auto *sceneTimer=new QTimer(sceneStatus);
@@ -1464,7 +1484,7 @@ QGroupBox *HomeTab::buildLiveBox() {
     };
     connect(sceneTimer,&QTimer::timeout,sceneStatus,updateScene);
     onscreen::whenShown(this,updateScene);
-    if (theme::experimentalEnabled()) sceneStatus_ = sceneStatus;  // goes under the device cards
+    if (theme::experimentalEnabled()) sceneStatus_ = sceneStatus;  // goes beside the tabs of the device cards
     else outer->addWidget(sceneStatus);
 #endif
     auto *tiles = new livetiles::TileGrid;
@@ -2283,11 +2303,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
     int row = 0;
     // Row labels never wrap: a wrapped "Battery charge" made column 0 jump in width.
     auto label = [](const QString &t) { QLabel *l = muted(t); l->setWordWrap(false); return l; };
-    // A caption and its reading or control as one cell of the switch board.
+
+    // A caption and its control as one cell of the switch board.
     auto captioned = [](QLabel *caption, QWidget *control) {
         auto *cell = new QWidget;
         auto *h = new QHBoxLayout(cell);
         h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(theme::GAP_S);
         h->addWidget(caption);
         h->addWidget(control, 1);
         return cell;
@@ -2304,7 +2326,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const auto bits = rdText(base + QStringLiteral("/capabilities/sw")).section(QLatin1Char(' '), -1).toULongLong(&ok, 16);
             if (rdText(base + QStringLiteral("/name")) != QLatin1String("Ideapad extra buttons") || !ok || !(bits & (1ULL << 9))) continue;
             cameraSwitch_ = new QLabel(tr("Unknown"));
-            // A hardware notification must not move the fan controls in this column.
+            // A hardware notification must not move the controls beside it.
             const auto metrics = cameraSwitch_->fontMetrics();
             cameraSwitch_->setMinimumWidth(std::max({metrics.horizontalAdvance(tr("Unknown")),
                 metrics.horizontalAdvance(tr("Camera blocked")), metrics.horizontalAdvance(tr("Camera unblocked"))}));
@@ -2319,8 +2341,19 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 updateCameraDemand();
             });
             if (board) {
-                board->add(captioned(label(tr("Camera privacy switch")), cameraSwitch_), true);
-                board->add(cameraNotify_, true);
+                // A reading, not a switch: on the middle axis over them, so that both columns start with a switch.
+                auto *state = new QWidget;
+                auto *line = new QHBoxLayout(state);
+                line->setContentsMargins(0, 0, 0, 0);
+                line->setSpacing(theme::GAP_S);
+                line->addStretch(1);
+                line->addWidget(label(tr("Camera privacy switch")));
+                line->addWidget(cameraSwitch_);
+                line->addStretch(1);
+                cameraSwitch_->setMinimumWidth(0);
+                board->add(state, true);
+                cameraNotify_->setText(tr("Notify on camera switch"));
+                board->add(cameraNotify_);
                 ++row;
             } else {
                 g->addWidget(label(tr("Camera privacy switch")), row, 0);
@@ -2673,19 +2706,23 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 for (QCheckBox *mode : {autoBox, maxBox}) { mode->setObjectName(QStringLiteral("segment")); mode->setCursor(Qt::PointingHandCursor); }
                 edit->setObjectName(QStringLiteral("fanTarget"));
                 edit->setAlignment(Qt::AlignCenter);
-                edit->setFixedWidth(56);
+                edit->setMinimumWidth(48);
+                edit->setMaximumWidth(QWIDGETSIZE_MAX);
+                edit->setSizePolicy(QSizePolicy::Ignored, edit->sizePolicy().verticalPolicy());  // as wide as the key over it
                 set->setObjectName(QStringLiteral("fanSet"));
                 set->setMinimumWidth(0);
                 set->setMaximumWidth(QWIDGETSIZE_MAX);
-                for (const auto &[left, right] : {std::pair<QWidget *, QWidget *>(autoBox, maxBox), std::pair<QWidget *, QWidget *>(edit, set)}) {
-                    auto *pair = new QHBoxLayout;
-                    pair->setSpacing(theme::GAP_XS);
-                    pair->addStretch(1);
-                    pair->addWidget(left);
-                    pair->addWidget(right);
-                    pair->addStretch(1);
-                    cell->addLayout(pair);
-                }
+                set->setSizePolicy(QSizePolicy::Minimum, set->sizePolicy().verticalPolicy());
+                // Two rows of two on common edges.
+                auto *keys = new QGridLayout;
+                keys->setSpacing(theme::GAP_XS);
+                keys->setColumnStretch(0, 1);
+                keys->setColumnStretch(3, 1);
+                keys->addWidget(autoBox, 0, 1);
+                keys->addWidget(maxBox, 0, 2);
+                keys->addWidget(edit, 1, 1);
+                keys->addWidget(set, 1, 2);
+                cell->addLayout(keys);
                 fanCells->addLayout(cell, 1);
                 // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
                 caption->ensurePolished();
@@ -2950,18 +2987,20 @@ void HomeTab::refreshFirmwareToggles() {
 
 // Firmware settings with more than two states: the profile's power sub-level and the white backlight level.
 void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &place, const QJsonObject &levels) {
-    const auto add = [&place](const QString &text, const QString &tip) {
+    QList<QLabel *> captions;
+    const auto add = [&place, &captions](const QString &text, const QString &tip) {
         auto *cell = new QWidget;
         auto *h = new QHBoxLayout(cell);
         h->setContentsMargins(0, 0, 0, 0);
-        auto *box = new QComboBox;
+        h->setSpacing(theme::GAP_S);
+        auto *box = new pageparts::Choice;
         box->setToolTip(tip);
         if (theme::experimentalEnabled()) {
-            // Two of them share a row of the switches: a long choice is cut there, not the card made wider.
+            // A long choice is cut in a narrow card, not the card made wider.
             box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             box->setMinimumContentsLength(4);
         }
-        h->addWidget(new QLabel(text));
+        h->addWidget(captions.emplace_back(new QLabel(text)));
         h->addWidget(box, 1);
         place(cell, true);
         return box;
@@ -3046,6 +3085,10 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
         show(levels.value("kbd_white_level").toObject());
         lock();
     }
+    // The lists under each other start at one line.
+    int wide = 0;
+    for (QLabel *l : std::as_const(captions)) { l->ensurePolished(); wide = std::max(wide, l->sizeHint().width()); }
+    for (QLabel *l : std::as_const(captions)) l->setMinimumWidth(wide);
 }
 
 HomeTab::DevicePaths HomeTab::devicePaths() const {

@@ -1,3 +1,4 @@
+#include "decisionmargins.h"
 #include "operationevents.h"
 #include "onscreen.h"
 #include "glyphs.h"
@@ -20,6 +21,8 @@
 #include "dials.h"
 #include "pageparts.h"
 #include "tunerail.h"
+#include "tablefit.h"
+#include "wraprow.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
 #include "calibrationjobstatus.h"
@@ -489,7 +492,7 @@ void OptimizeTab::buildUi() {
     conflictBanner_->hide();
     auto *conflictRow = new QHBoxLayout;
     conflictRow->addWidget(conflictBanner_, 1);
-    auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…"));
+    auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…").replace(QLatin1Char('&'), QStringLiteral("&&")));
     connect(sourceInspector, &QPushButton::clicked, this, &OptimizeTab::sourceWorkspace);
     if (!studio) { conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow); }
 
@@ -632,7 +635,7 @@ void OptimizeTab::buildUi() {
     pl->addWidget(presetApprovalList_, 2, 2, 1, 6, Qt::AlignLeft);
 
     // Autotune: pick a base, the helper profiles the hardware and fills the rows.
-    auto *autoRow = new QHBoxLayout;
+    auto *autoRow = pageparts::wrapRow();
     autoRow->setSpacing(6);
     auto *autoLbl = new QLabel(QCoreApplication::translate("OptimizeTab", "Autotune for"));
     autoGoal_ = new QComboBox;
@@ -665,7 +668,7 @@ void OptimizeTab::buildUi() {
     // the whole preset was loaded again, dropping every check the user had changed).
     connect(autoExploreBtn_, &QPushButton::clicked, this, [this] { runAutotune(true); });
     connect(autoMode_, &QComboBox::currentIndexChanged, this, [this] { autoExploreBtn_->setEnabled(false); });
-    auto *weightsBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Weights…"));
+    auto *weightsBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Weights and thresholds…"));
     weightsBtn->setToolTip(QCoreApplication::translate("OptimizeTab", "How much this base values latency, throughput, power, memory footprint, stability\n"
                                           "and how much the calibrated storage benchmarks count.\n"
                                           "Autotune writes a setting only when its expected gain under these weights beats leaving it alone;\n"
@@ -1219,7 +1222,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     autogroup_->setChecked(true);
     g->addWidget(autogroup_, 1, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "CPU affinity")), 2, 0);
-    affinity_ = new QComboBox;
+    affinity_ = new pageparts::Choice;
     affinity_->setMinimumWidth(180);
     g->addWidget(affinity_, 2, 1);
     g->addWidget(muted(sysinfo::isIntel()
@@ -1231,13 +1234,13 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                               "and Wine's waits wake when they asked to. Costs a few more timer interrupts; needs RUN / WRAP."));
     g->addWidget(preciseTimers_, 3, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Time slice")), 4, 0);
-    sliceUs_ = new QComboBox;
+    sliceUs_ = new pageparts::Choice;
     for (const auto &[label, us] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"1 ms", 1000}, {"2 ms", 2000}, {"3 ms", 3000}}) sliceUs_->addItem(label, us);
     g->addWidget(sliceUs_, 4, 1);
     g->addWidget(muted(tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
                        "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.")), 4, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game CPU share")), 5, 0);
-    gameShare_ = new QComboBox;
+    gameShare_ = new pageparts::Choice;
     for (const auto &[label, w] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"2× the rest", 200}, {"4× the rest", 400}, {"8× the rest", 800}}) gameShare_->addItem(label, w);
     g->addWidget(gameShare_, 5, 1);
     g->addWidget(muted(tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
@@ -1248,25 +1251,25 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                                "Needs a recompression algorithm set in the boot zram configuration (it cannot be set on a live device)."));
     g->addWidget(zramRecompress_, 6, 1, 1, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game uclamp minimum")), 7, 0);
-    uclampMin_ = new QComboBox;
+    uclampMin_ = new pageparts::Choice;
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"12.5%", 128}, {"25%", 256}, {"37.5%", 384}, {"50%", 512}, {"75%", 768}}) uclampMin_->addItem(label, val);
     g->addWidget(uclampMin_, 7, 1);
     g->addWidget(muted(tr("Minimum scheduler utilization for the game. Raising it can increase power use.")), 7, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game uclamp maximum")), 8, 0);
-    uclampMax_ = new QComboBox;
+    uclampMax_ = new pageparts::Choice;
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
         {"off (100%)", 1024}, {"93.75%", 960}, {"87.5%", 896}, {"75%", 768}, {"50%", 512}, {"25%", 256}}) uclampMax_->addItem(label, val);
     g->addWidget(uclampMax_, 8, 1);
     g->addWidget(muted(tr("Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload.")), 8, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Protect game memory")), 9, 0);
-    memoryLow_ = new QComboBox;
+    memoryLow_ = new pageparts::Choice;
     for (const auto &[label, mib] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"1 GiB", 1024}, {"2 GiB", 2048}, {"4 GiB", 4096}, {"8 GiB", 8192}}) memoryLow_->addItem(label, mib);
     g->addWidget(memoryLow_, 9, 1);
     g->addWidget(muted(tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.")), 9, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Reserve L3 cache for the game")), 10, 0);
-    l3Reserve_ = new QComboBox;
+    l3Reserve_ = new pageparts::Choice;
     for (const auto &[label, pct] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"50%", 50}, {"75%", 75}, {"90%", 90}}) l3Reserve_->addItem(label, pct);
     g->addWidget(l3Reserve_, 10, 1);
@@ -1281,7 +1284,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ug->setVerticalSpacing(6);
     const QJsonObject cfg = readJsonFile(configFile());
     ug->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Scene")), 0, 0);
-    gameScene_ = new QComboBox;
+    gameScene_ = new pageparts::Choice;
     gameScene_->setMinimumWidth(160);
     gameScene_->setToolTip(QCoreApplication::translate("OptimizeTab", "The first game to start switches the machine to this scene; when the last game exits it goes "
                            "back to the scene active before (or to the AC / battery scene if automatic switching is on).\n"
@@ -1940,6 +1943,12 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     }
     updateStateBanner();
     reloadPresets(presetCombo_->currentData().toString(), true);
+    // The list names the preset that runs, or none; one picked by hand stays.
+    const QString active = state_.value("active").toBool() ? state_.value("preset").toString() : QString();
+    if (const QString before = std::exchange(activePreset_, active); before != active) {
+        const QString shown = presetCombo_->currentData().toString();
+        if (shown.isEmpty() || shown == before) presetCombo_->setCurrentIndex(active.isEmpty() ? -1 : presetCombo_->findData(active));
+    }
     // Out of the describe callback: it may open a question.
     if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
@@ -2113,7 +2122,12 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     groups_->addTab(buildLaunchPage(), tr("Game Launch"));
     groups_->addTab(new LazyWidget([] { return new BootAdvisor; }), tr("Boot Options"));  // built on first open
     if(!calibrationPage){
-        calibrationPage=new LazyWidget([]{return new CalibrationReportPage;});
+        calibrationPage=new LazyWidget([]{
+            return new CalibrationReportPage(nullptr,CALIBRATE,[](const QStringList &keys,QObject *context,std::function<void(const QString &)> done){
+                privileged::run(helperPath(),QJsonObject{{"op","calibration_park"},{"unpark",QJsonArray::fromStringList(keys)}},context,
+                                [done](const privileged::Result &r){done(r.ok()?QString():r.message());});
+            });
+        });
         calibrationPage->setProperty("calibrationReportTab",true);
     }
     groups_->addTab(calibrationPage,tr("Calibration"));
@@ -2383,7 +2397,7 @@ QWidget *OptimizeTab::makeEditor(Row &r, QWidget *page) {
             if (Row *x = row(key)) x->touched = !studio_ || differs(*x);
         });
     } else {
-        r.combo = new QComboBox(page);
+        r.combo = new pageparts::Choice(page);
         r.combo->setMinimumWidth(120);
         r.combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         editor = r.combo;
@@ -2992,7 +3006,7 @@ void OptimizeTab::reloadPresets(const QString &select, bool poll) {
             const int index = presetCombo_->count();
             presetCombo_->addItem(label, name);
             model->item(index)->setEnabled(enabled);
-            if (enabled && (current < 0 || name == keep)) current = index;
+            if (enabled && name == keep) current = index;
         }
         presetCombo_->setCurrentIndex(current);
     }
@@ -3670,7 +3684,7 @@ void OptimizeTab::showAutotuneHistory() {
         const QStringList cells{record.value("started").toString(),req.value("goal").toString(),req.value("mode").toString(),label,profilediff::display(record.value("elapsed_ms")),record.value("boot").toString(),id};
         const int r=table->rowCount(); table->insertRow(r); for(int c=0;c<cells.size();++c)table->setItem(r,c,new QTableWidgetItem(cells.at(c)));
     }
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive); table->setSortingEnabled(true); layout->addWidget(table,1);
+    TableFit::apply(table); table->setSortingEnabled(true); layout->addWidget(table,1);
     auto *detail=new QPlainTextEdit; detail->setReadOnly(true); layout->addWidget(detail,1);
     connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,detail,byId] {
         const int r=table->currentRow(); if(r<0 || !table->item(r,6)) {detail->clear();return;}
@@ -3727,6 +3741,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         req["record"] = false;  // the Fast run recorded this state already (history, "seen")
     } else {
         if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) req["weights"] = w;
+        req["margins"] = decisionmargins::settings();
         if (autoCtx_ && !autoCtx_->currentData().toString().isEmpty()) req["profile"] = autoCtx_->currentData().toString();
         exploreReq_ = mode == QLatin1String("fast") ? req : QJsonObject();
     }
@@ -3881,7 +3896,7 @@ void OptimizeTab::cancelAutotune() {
 }
 
 QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
-    return {{"weights", autotuneWeights(goal)}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
+    return {{"weights", autotuneWeights(goal)}, {"margins", decisionmargins::settings()}, {"profile", autoCtx_ ? autoCtx_->currentData().toString() : QString()},
             {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}};
 }
 
@@ -4035,10 +4050,10 @@ void OptimizeTab::showAutotuneWeights() {
     }
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("autotuneWeights"));
-    dlg.setWindowTitle(tr("Autotune Weights — %1").arg(autoGoal_->currentText()));
+    dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
     auto *form = new QFormLayout(&dlg);
     if (studio_) {
-        dlg.setWindowTitle(tr("Weights · %1").arg(autoGoal_->currentText()));
+        dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
         form->setHorizontalSpacing(24);
         form->setVerticalSpacing(10);
         auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
@@ -4055,6 +4070,23 @@ void OptimizeTab::showAutotuneWeights() {
                                       "Heat share (0-1): how much the calibration's heat-soaked runs count (long games and builds run hot).\n"
                                       "GPU budget (0-1): credit CPU power savings as GPU clock where the GPU takes what the CPU leaves\n"
                                       "(NVIDIA Dynamic Boost; gaming only).")));
+    const auto savedMargins = decisionmargins::settings();
+    auto *marginHint = muted(tr("Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply."));
+    marginHint->setWordWrap(true);
+    form->addRow(marginHint);
+    const auto marginBox = [&](const QString &label, const QString &name, const char *key) {
+        auto *box = new QDoubleSpinBox;
+        box->setObjectName(name);
+        box->setAccessibleName(label);
+        box->setDecimals(3);
+        box->setRange(decisionmargins::MIN, decisionmargins::MAX);
+        box->setSingleStep(0.001);
+        box->setValue(savedMargins.value(key).toDouble());
+        form->addRow(label, box);
+        return box;
+    };
+    auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
+    auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
     const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
                                 tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
                                 tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
@@ -4146,7 +4178,7 @@ void OptimizeTab::showAutotuneWeights() {
         auto *close=new QDialogButtonBox(QDialogButtonBox::Close); connect(close,&QDialogButtonBox::rejected,&comparison,&QDialog::reject); layout->addWidget(close); comparison.exec();
     });
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); });
+    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); });
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(bb);
@@ -4163,7 +4195,11 @@ void OptimizeTab::showAutotuneWeights() {
     const QString key = QStringLiteral("autotune/weights/") + goal;
     if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
     else QSettings().remove(key);
-    showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
+    const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
+    if (margins != savedMargins) {
+        QSettings().setValue(QStringLiteral("autotune/decision_margins"), QJsonDocument(margins).toJson(QJsonDocument::Compact));
+        showStatus(tr("Win thresholds saved; run Autotune again to use them."), theme::OK, 6000);
+    } else showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
                       : tr("%1 uses its default weights.").arg(autoGoal_->currentText()), theme::OK, 6000);
     if (studio_) studio_->optionsChanged();
 }
@@ -4264,6 +4300,7 @@ void OptimizeTab::openCalibration(bool atBoot) {
     setup.goal = autoGoal_->currentData().toString();
     setup.goalName = autoGoal_->currentText();
     setup.ownWeights = autotuneWeights(setup.goal);
+    setup.measuredMargin = decisionmargins::settings().value("measured").toDouble();
     setup.scenes << qMakePair(tr("Current power context"), QString());
     for (const QString &name : scenes::names()) setup.scenes << qMakePair(presetstorage::label(name), name);
     setup.changed = changedForCalibration(state_);
@@ -4576,7 +4613,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         auto *layout = new QVBoxLayout(page);
         layout->setSpacing(6);
         scroll->setWidget(page);
-        tabs->addTab(scroll, studio_ ? QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : title);
+        tabs->addTab(scroll, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
         return layout;
     };
     auto *v = scrollPage(tr("Summary & evidence"));
@@ -4669,6 +4706,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         wl->setTextFormat(Qt::RichText);
         wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(wl);
+        if (const auto margins = d.value("margins").toObject(); !margins.isEmpty()) {
+            auto *thresholds = muted(tr("Win thresholds: Autotune %1 · Calibration %2")
+                .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3));
+            v->addWidget(thresholds);
+        }
         // Context, joint-model and evidence messages (older reports mixed them into "constraints").
         if (const QJsonArray notes = d.value(QStringLiteral("notes")).toArray(); !notes.isEmpty()) {
             QStringList nl;
@@ -4810,6 +4852,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
                 run.value("timerslack_ns").toInt(0) > 0 ? tr(" · precise timers") : QString())
                 + (run.value("slice_us").toInt(0) > 0 ? tr(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
     table->resizeRowsToContents();
+    // Again with the width the last column has on screen: the text in it wraps.
+    QTimer::singleShot(0, table, &QTableWidget::resizeRowsToContents);
     onlyChanges->setText(tr("Changes or unverified"));
     auto *count = new QLabel;
     filters->addWidget(count);
@@ -5925,7 +5969,7 @@ void OptimizeTab::sourceWorkspace() {
         const int n = table->rowCount(); table->insertRow(n);
         for (int c = 0; c < cells.size(); ++c) table->setItem(n, c, new QTableWidgetItem(cells.at(c)));
     }
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); table->horizontalHeader()->setStretchLastSection(true); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
+    TableFit::apply(table); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
     connect(search, &QLineEdit::textChanged, table, [table](const QString &q) { for (int r = 0; r < table->rowCount(); ++r) { bool match = q.isEmpty(); for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r,c)->text().contains(q, Qt::CaseInsensitive); table->setRowHidden(r, !match); } });
     auto *relations = new QTableWidget(0, 3); relations->setHorizontalHeaderLabels({tr("Covering setting"),tr("Required value"),tr("Covered setting")}); relations->setEditTriggers(QAbstractItemView::NoEditTriggers);
     for (const auto &entry : shadows_) {
@@ -5934,12 +5978,12 @@ void OptimizeTab::sourceWorkspace() {
             for (int c = 0; c < cells.size(); ++c) relations->setItem(r,c,new QTableWidgetItem(cells.at(c)));
         }
     }
-    relations->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents); relations->horizontalHeader()->setStretchLastSection(true); tabs->addTab(relations,tr("Coverage rules"));
+    TableFit::apply(relations); tabs->addTab(relations,tr("Coverage rules"));
     auto *conflicts = new QPlainTextEdit; conflicts->setReadOnly(true); QStringList lines;
     for (const auto &entry : reportedConflicts_) { const auto o = entry.toObject(); lines << o.value("kind").toString() + QStringLiteral(": ") + o.value("message").toString(); }
     if (lines.isEmpty()) lines << tr("No conflict messages in the last response; this does not prove there are no conflicts.");
     if (!reportedDrift_.isEmpty()) { lines << QString() << tr("Last observed drift:") << reportedDrift_; if (!reportedDriftCandidates_.isEmpty()) lines << tr("Possible competing services: %1").arg(reportedDriftCandidates_); }
-    conflicts->setPlainText(lines.join(QLatin1Char('\n'))); tabs->addTab(conflicts,tr("Conflict & drift"));
+    conflicts->setPlainText(lines.join(QLatin1Char('\n'))); tabs->addTab(conflicts,tr("Conflict & drift").replace(QLatin1Char('&'), QStringLiteral("&&")));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *semantic = buttons->addButton(tr("Live / Boot / Preset Diff…"),QDialogButtonBox::ActionRole);
     connect(semantic,&QPushButton::clicked,this,&OptimizeTab::showSemanticDiff);
@@ -5974,7 +6018,7 @@ void OptimizeTab::showSemanticDiff() {
     auto *different=new QCheckBox(tr("Hide verified equal rows")); auto *checked=new QCheckBox(tr("Checked draft only"));
     controls->addWidget(preset,1);controls->addWidget(filter,2);controls->addWidget(different);controls->addWidget(checked);layout->addLayout(controls);
     auto *table=new QTableWidget(0,9);table->setHorizontalHeaderLabels({tr("Setting"),tr("Live"),tr("Boot preset"),tr("Selected preset"),tr("Checked draft"),tr("Live / Boot"),tr("Live / Preset"),tr("Boot / Preset"),tr("Scope / Coverage")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);layout->addWidget(table,1);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);table->horizontalHeader()->setStretchLastSection(true);layout->addWidget(table,1);
     auto *summary=new QLabel;layout->addWidget(summary);
     const auto relation=[](Relation r){switch(r){case Relation::Equal:return tr("Match");case Relation::Different:return tr("Different");case Relation::LeftMissing:return tr("Left missing");case Relation::RightMissing:return tr("Right missing");case Relation::BothMissing:return tr("Both missing");case Relation::Invalid:return tr("Invalid value");default:return tr("Unknown");}};
     // JSON integers are converted losslessly by Qt, never through double or QVariant rounding.
@@ -6008,13 +6052,15 @@ void OptimizeTab::showSemanticDiff() {
     const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("optimization/semantic-diff"));const auto state=workspace::read(stateKey);
     auto *header=table->horizontalHeader();const int count=table->columnCount();const auto order=workspace::integers(state.value("order")),widths=workspace::integers(state.value("widths"));
     if(workspacefields::permutation(order,count))for(int i=0;i<count;++i)header->moveSection(header->visualIndex(order[i]),i);
-    if(workspacefields::widths(widths,count,header->minimumSectionSize()))for(int i=0;i<count;++i)table->setColumnWidth(i,widths[i]);
+    // Names and values whole at first; a very long value stops at a third of the window. The last column takes what is left.
+    const auto ownWidths=[=]{table->resizeColumnsToContents();for(int i=0;i<count;++i)table->setColumnWidth(i,std::max(header->sectionSizeHint(i),std::min(table->columnWidth(i),360)));};
+    if(workspacefields::widths(widths,count,header->minimumSectionSize()))for(int i=0;i<count;++i)table->setColumnWidth(i,widths[i]);else ownWidths();
     const auto optionalColumn=[](int i){return (i>=1 && i<=4)||i==8;};
     const auto hidden=state.value("hidden").toArray();if(hidden.size()==count)for(int i=1;i<count;++i)if(optionalColumn(i)&&hidden.at(i).isBool())table->setColumnHidden(i,hidden.at(i).toBool());
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);auto *columnButton=buttons->addButton(tr("Columns"),QDialogButtonBox::ActionRole);auto *menu=new QMenu(columnButton);
     QList<QAction*> columnActions;
     for(int i=1;i<count;++i){if(!optionalColumn(i))continue;auto *action=menu->addAction(table->horizontalHeaderItem(i)->text());columnActions<<action;action->setCheckable(true);action->setChecked(!table->isColumnHidden(i));connect(action,&QAction::toggled,table,[table,i](bool on){table->setColumnHidden(i,!on);});}columnButton->setMenu(menu);
-    menu->addSeparator();auto *reset=menu->addAction(tr("Reset columns"));connect(reset,&QAction::triggered,&dlg,[=]{for(auto *action:columnActions)action->setChecked(true);for(int i=0;i<count;++i){header->moveSection(header->visualIndex(i),i);table->setColumnWidth(i,header->defaultSectionSize());}});
+    menu->addSeparator();auto *reset=menu->addAction(tr("Reset columns"));connect(reset,&QAction::triggered,&dlg,[=]{for(auto *action:columnActions)action->setChecked(true);for(int i=0;i<count;++i){header->moveSection(header->visualIndex(i),i);}ownWidths();});
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);layout->addWidget(buttons);dlg.exec();
     if(!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")){QJsonArray o,w,h;for(int i=0;i<count;++i){o.append(header->logicalIndex(i));w.append(table->isColumnHidden(i)?std::max(header->minimumSectionSize(),header->defaultSectionSize()):table->columnWidth(i));h.append(table->isColumnHidden(i));}workspace::write(stateKey,QJsonObject{{"order",o},{"widths",w},{"hidden",h}});}
 }

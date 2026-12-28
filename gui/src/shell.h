@@ -2,13 +2,15 @@
 // The Experimental window: a lit backdrop under every page and a top bar whose page keys stand in the exact
 // centre. Presentation only; MainWindow owns the pages, the actions and the hardware gates behind them.
 #include <QFrame>
+#include <QPushButton>
+#include <QTimer>
 #include <QList>
 #include <QPixmap>
 #include <QString>
+#include <QVariantAnimation>
 
 class QHBoxLayout;
 class QLabel;
-class QPushButton;
 class QToolButton;
 
 namespace shell {
@@ -25,6 +27,14 @@ protected:
 private:
     QPixmap scene_;
     quint64 revision_ = 0;
+};
+
+/// Keep the icon stationary while the available label width changes.
+class NavigationButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+protected:
+    void paintEvent(QPaintEvent *event) override;
 };
 
 /// Brand and health at the left, the page keys in the middle, state chips and round tool keys at the right.
@@ -49,9 +59,10 @@ protected:
 private:
     void apply(int level);
     int navWidth() const;
+    void animateSelection(double time);
     QStringList parts() const;
     QWidget *left_, *right_;
-    QFrame *nav_;
+    QFrame *nav_, *pill_;
     QHBoxLayout *navRow_, *rightRow_;
     QLabel *model_;
     QWidget *words_;
@@ -61,6 +72,12 @@ private:
     bool names_ = true, fitting_ = false;
     int level_ = -1;
     QStringList fitted_;
+    QPushButton *lit_ = nullptr;  // the key the pill stands under, or moves to
+    QTimer startMotion_;
+    QVariantAnimation motion_;
+    QRect navFrom_, navTo_, pillFrom_, pillTo_;
+    QSize fittedSize_;
+    QList<int> widthFrom_, widthTo_;
 };
 
 }  // namespace shell

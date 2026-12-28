@@ -95,7 +95,8 @@ Columns Columns::setting(int width, Kind kind) {
     Columns c;
     if (kind == Option) { c.stock = width >= 560 ? 120 : 0; c.value = c.editor = 40; return c; }
     if (kind == Launch) { c.value = c.editor = width >= 780 ? 300 : width >= 560 ? 220 : 170; return c; }
-    if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
+    if (width >= 1200) { const int more = std::min(180, (width - 1200) / 3); c.stock = 160; c.value = 362 + more; c.editor = 202 + more; c.effects = EFFECTS; c.undo = 48; }
+    else if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
     else if (width >= 780) { c.stock = 84; c.value = 190; c.editor = 156; c.effects = 216; c.undo = 46; }
     else { c.value = 200; c.editor = 150; c.effects = width >= 600 ? 180 : 0; c.undo = c.effects ? 46 : 36; }
     return c;
@@ -252,11 +253,18 @@ void Row::paintEvent(QPaintEvent *) {
     p.drawText(QRectF(PAD, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(face_.brief, Qt::ElideRight, room));
     p.setFont(font());
     const QFontMetricsF fm(font());
-    const double stockRoom = face_.staged ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
+    const double stockRoom = face_.staged || c.now() ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
     if (face_.stockInk) p.setPen(dials::token(face_.stockInk));
     const QString stock = fm.elidedText(face_.stock.isEmpty() ? QStringLiteral("—") : face_.stock, Qt::ElideRight, stockRoom);
     if (c.stock) p.drawText(QRectF(stockX, 0, stockRoom, height()), Qt::AlignLeft | Qt::AlignVCenter, stock);
-    if (face_.staged) {  // the running value may use what the stock value leaves free
+    if (kind_ == Columns::Tuning && c.now()) {
+        const double w = c.now() - 10;
+        const QString arrow = face_.staged ? QStringLiteral(" →") : QString();
+        const bool away = !face_.live.isEmpty() && !face_.stock.isEmpty() && face_.live != face_.stock;
+        p.setPen(dials::token(away ? theme::WARN : theme::FG_DIM));
+        p.drawText(QRectF(valueX, 0, w, height()), Qt::AlignLeft | Qt::AlignVCenter,
+                   fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - fm.horizontalAdvance(arrow)) + arrow);
+    } else if (face_.staged) {  // the running value may use what the stock value leaves free
         const double from = c.stock ? std::min(valueX, stockX + fm.horizontalAdvance(stock) + 14) : valueX, w = editorX - from - 8;
         p.setPen(dials::token(theme::FG_DIM));
         p.drawText(QRectF(from, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - 20) + QStringLiteral(" →"));
@@ -419,14 +427,25 @@ void Heads::setMissing(bool on, std::function<void()> calibrate) {
         missing_->setProperty("role", "muted");
         connect(missing_, &QLabel::linkActivated, this, [this] { if (calibrate_) calibrate_(); });
     }
-    missing_->setText(QStringLiteral("%1 <a href='c' style='color:%3'>%2</a>").arg(tr("Effects were not measured on this computer.").toHtmlEscaped(), tr("Calibrate…").toHtmlEscaped(), QLatin1String(theme::ACCENT)));
     missing_->setVisible(on);
     place();
     update();
 }
 void Heads::place() {
     if (!missing_) return;
-    const int w = std::min(span() / 2, missing_->sizeHint().width() + 8);
+    int room = span() / 2;
+    if (kind_ == Settings || kind_ == Launch || kind_ == Options) {  // what the name of the editor's column leaves
+        const Columns c = Columns::setting(span(), kind_ == Settings ? Columns::Tuning : kind_ == Launch ? Columns::Launch : Columns::Option);
+        const int name = QFontMetrics(smallFont(this)).horizontalAdvance(kind_ == Options ? tr("Add") : tr("Value"));
+        room = c.effects + c.undo + c.editor - name - theme::GAP_M;
+    }
+    const QString why = tr("Effects were not measured on this computer.");
+    const QString link = QStringLiteral("<a href='c' style='color:%2'>%1</a>").arg(tr("Calibrate…").toHtmlEscaped(), QLatin1String(theme::ACCENT));
+    missing_->setText(why.toHtmlEscaped() + QLatin1Char(' ') + link);
+    const bool whole = missing_->sizeHint().width() + 8 <= room;
+    if (!whole) missing_->setText(link);
+    missing_->setToolTip(whole ? QString() : why);
+    const int w = std::min(room, missing_->sizeHint().width() + 8);
     missing_->setGeometry(inset_ + span() - PAD - w, 0, w, height());
 }
 void Heads::resizeEvent(QResizeEvent *) { place(); }
@@ -449,6 +468,7 @@ void Heads::paintEvent(QPaintEvent *) {
         const double effectX = span() - PAD - c.effects, valueX = effectX - c.undo - c.value;
         put(PAD, valueX - c.stock - PAD, kind_ == Options ? tr("Option") : tr("Setting"));
         put(valueX - c.stock, c.stock, kind_ == Options ? tr("State") : tr("Stock"));
+        if (kind_ == Settings) put(valueX, c.now(), tr("Now"));
         put(effectX - c.undo - c.editor, c.editor, kind_ == Options ? tr("Add") : tr("Value"));
         objectives(effectX, c.effects);
         return;
