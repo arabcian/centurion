@@ -7,9 +7,11 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EBUILD = 'packaging/gentoo/sys-power/centurion-experimental/centurion-experimental-9999.ebuild'
-SPEC = 'packaging/fedora/centurion-experimental.spec'
-PKGBUILD = 'packaging/arch/centurion-experimental-git/PKGBUILD'
+EBUILD = 'packaging/gentoo/sys-power/centurion/centurion-9999.ebuild'
+SPEC = 'packaging/fedora/centurion.spec'
+PKGBUILD = 'packaging/arch/centurion-git/PKGBUILD'
+# Pinned to a commit: it may be older than this tree, so its documents and pkgver are its own.
+PINNED = 'packaging/arch/centurion/PKGBUILD'
 DEB = 'packaging/debian/build-deb.sh'
 LAYOUT = 'packaging/install-files.sh'
 
@@ -57,7 +59,7 @@ for recipe in (LAYOUT, SPEC, EBUILD):
 
 units = {p.stem for p in (ROOT / 'packaging/systemd').glob('*.service')}
 check(units == {p.name for p in (ROOT / 'packaging/openrc').iterdir()}, 'systemd and OpenRC do not have the same services')
-for recipe in (LAYOUT, SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', 'packaging/arch/centurion-experimental-git/centurion.install'):
+for recipe in (LAYOUT, SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', 'packaging/arch/centurion-git/centurion.install', 'packaging/arch/centurion/centurion.install'):
     text = read(recipe)
     for unit in sorted(units):
         check(names(text, unit), f'{recipe} does not know the service {unit}')
@@ -76,11 +78,19 @@ for recipe in (PKGBUILD, SPEC, EBUILD):
 version = re.search(r'^version = "([\d.]+)"', read('Cargo.toml'), re.M)[1]
 rust = re.search(r'Rust ([\d.]+) or later', read('README.md'))[1]
 check(re.search(r'^Version:\s*(\S+)', read(SPEC), re.M)[1] == version, 'the spec has another version than Cargo.toml')
-check(f' - {version}-1' in read(SPEC), 'the spec has no %changelog entry for this version')
+check(re.search(rf' - (\d+:)?{re.escape(version)}-1$', read(SPEC), re.M) is not None, 'the spec has no %changelog entry for this version')
 check(re.search(r'^pkgver=([\d.]+)\.r', read(PKGBUILD), re.M)[1] == version, 'the PKGBUILD has another version than Cargo.toml')
 check(f'<release version="{version}"' in read('gui/data/io.github.arabcian.centurion.metainfo.xml'), 'the metainfo has no release entry for this version')
 check((ROOT / f'docs/releases/v{version}.md').is_file(), f'docs/releases/v{version}.md is missing')
 check(f'rust >= {rust}' in read(SPEC) and f'RUST_MIN_VER="{rust}' in read(EBUILD), 'the recipes and the README name different Rust versions')
+
+
+def optional(recipe):
+    return re.search(r"^optdepends=\((.*?')\)$", read(recipe), re.M | re.S)[1]
+
+
+check(optional(PINNED) == optional(PKGBUILD), 'the two PKGBUILDs have different optional packages')
+check(read('packaging/arch/centurion/centurion.install') == read('packaging/arch/centurion-git/centurion.install'), 'the two centurion.install files differ')
 
 flags = set(re.search(r'^IUSE="(.*?)"', read(EBUILD), re.M)[1].replace('+', '').split())
 described = set(re.findall(r'<flag name="(.+?)"', read(str(Path(EBUILD).parent / 'metadata.xml'))))

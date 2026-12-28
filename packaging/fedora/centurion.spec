@@ -47,6 +47,33 @@ Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
 Suggests:       mangohud
+# Encrypted backups, MQTT export, screen settings of Scenes.
+Suggests:       age
+Suggests:       mosquitto
+Suggests:       libkscreen
+Suggests:       wlr-randr
+Suggests:       xrandr
+Suggests:       setxkbmap
+Suggests:       brightnessctl
+# Network settings and lookups.
+Suggests:       iw
+Suggests:       ethtool
+Suggests:       traceroute
+Suggests:       whois
+# Health -> System tools.
+Suggests:       lm_sensors
+Suggests:       dmidecode
+Suggests:       smartmontools
+Suggests:       nvme-cli
+Suggests:       pciutils
+Suggests:       usbutils
+Suggests:       kernel-tools
+Suggests:       numactl
+Suggests:       fwupd
+Suggests:       mokutil
+Suggests:       memtester
+Suggests:       vulkan-tools
+Suggests:       glx-utils
 
 %description
 Centurion is a Qt6 tray application with Rust root helpers for Lenovo Legion
@@ -96,8 +123,8 @@ fi
 %udev_rules_update
 
 %files
-%license LICENSE NOTICE
-%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md
+%license LICENSE NOTICE gui/data/fonts/OFL-*.txt
+%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md
 %{_bindir}/centurion
 %{_bindir}/centurion-health-collector
 %{_bindir}/nvcurve

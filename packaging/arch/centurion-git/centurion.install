@@ -5,7 +5,7 @@ post_install() {
 ==> Centurion installed.
     Log out and back in once (polkit rules).
     Optional boot services — enable only what you use:
-      systemctl enable centurion-boot-guard.service     # records clean shutdowns (recommended)
+      systemctl enable centurion-boot-guard.service     # pauses boot presets after a crash (recommended)
       systemctl enable nvcurve-autoload.service         # ★ default GPU curve
       systemctl enable centurion-tune.service           # Optimizations boot preset
       systemctl enable --now centurion-netguard.service # network guard (needs nftables)
