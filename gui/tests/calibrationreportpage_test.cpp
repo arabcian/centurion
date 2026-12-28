@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QSettings>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
@@ -162,6 +163,15 @@ int main(int argc,char **argv){
     back->click();
     CHECK(until([&]{return parked->rowCount()==1&&note->text().contains("Example");}));
     CHECK(answer->isHidden()&&!back->isEnabled());
+    delete lists;
+    // The list is judged with the margin the calibration itself will use.
+    QSettings::setPath(QSettings::NativeFormat,QSettings::UserScope,tmp.filePath("config"));
+    QCoreApplication::setOrganizationName("centurion-test");QCoreApplication::setApplicationName("calibrationreportpage");
+    QSettings().setValue("autotune/decision_margins",QByteArray(R"({"estimate":0.02,"measured":0.05})"));
+    CHECK(write(program,"#!/bin/sh\ncase \"$*\" in '--show --json') exec cat '"+modelJson.toUtf8()+"';; '--parked --json --measured-margin 0.05') exec cat '"+parkedJson.toUtf8()+"';; esac\nexit 2\n"));
+    lists=new CalibrationReportPage(nullptr,program);
+    parked=lists->findChild<QTableWidget*>("calibrationParkedTable");CHECK(parked);
+    CHECK(until([&]{return parked->rowCount()==1;}));
     delete lists;
     // Destroy with a running request; no synchronous wait on a hung fitter.
     CHECK(write(program,"#!/bin/sh\nexec sleep 10\n"));refresh->click();
