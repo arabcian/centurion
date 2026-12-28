@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize
+- **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
+  weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
+  chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
+
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
   step; both used to flatten or tear apart the curve between them. A number typed into the field still sets them all to that offset.
