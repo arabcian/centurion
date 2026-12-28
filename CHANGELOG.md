@@ -22,6 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
 - Events & Alerts keeps no empty strip free when there is no saved day to draw.
+- A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
