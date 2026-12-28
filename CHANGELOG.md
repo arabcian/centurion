@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2026.12.3] - 2026-12-28
+
 ### Screen effects
 - **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
   mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large

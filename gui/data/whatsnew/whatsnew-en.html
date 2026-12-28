@@ -1,19 +1,44 @@
 <html>
 <body>
-<h2>What's new in Centurion Experimental 2026.12.2</h2>
-<p>Everything since 2026.12.1, 25 to 28 December 2026.</p>
+<h2>What's new in Centurion Experimental 2026.12.3</h2>
+<p>New in this version first, then what 2026.12.2 brought, 25 to 28 December 2026.</p>
 
 <h3 class="important">Important: after this update</h3>
 <ul>
+<li><b>Risky settings now need your yes.</b> Scenes, games and startup write a risky value only if you kept it once on this computer. Risky values in
+presets that were already stored for them count as kept. If something is left out, a notification says so; try the setting on the <b>Optimize</b> page and press
+<b>Keep</b>.</li>
+<li><b>Turn on the boot guard</b> if it is off: <code>sudo systemctl enable centurion-boot-guard</code>, or on OpenRC
+<code>sudo rc-update add centurion-boot-guard boot</code>. It notices best when the computer froze on a setting.</li>
+<li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
 <li><b>Look at what waits for approval.</b> Scenes, game launches and startup write only values <b>you</b> approved. If something waits, the box above
 says so; <b>Review and approve…</b> leads to the list.</li>
-<li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
-<li><b>Expect a few more changes from Autotune.</b> It now acts on smaller gains. Many settings have no measurement yet, so calibrate again
-when the computer can be left alone.</li>
-<li><b>Test your GPU curve again</b> if the undervolt planner still calls it untested. Some older results cannot be tied to a curve.</li>
 </ul>
 
-<h3>Fixed: crashes and jumping pages</h3>
+<h3>New: Optimize forgives mistakes</h3>
+<ul>
+<li><b>One refused setting no longer takes the whole preset back.</b> The others stay; only settings that belong together go back together.</li>
+<li><b>Show why</b> lists every setting that was not applied, with the reason and what helps. A click on its name opens the setting.</li>
+<li><b>Every setting has a risk level.</b> Risky ones are tried for 20 seconds and go back unless you press <b>Keep</b>; harmless ones stay at once.
+One that can cost data needs its own tick.</li>
+<li><b>If the computer freezes during a trial</b>, that value is remembered and not applied again by itself.</li>
+<li>The page says before Apply if a value will be rounded, is outside the limit or waits for another setting. Rounding by the kernel is no failure any more.</li>
+<li>Settings no longer offer values your kernel refuses, and all of them have a plain name and a short description.</li>
+</ul>
+
+<h3>New: Autotune keeps to your goal</h3>
+<ul>
+<li>It proposes only what the chosen goal is for, such as games or battery, and says why for every setting. <b>Left out for this goal, and why</b> lists the rest.</li>
+<li>Settings no benchmark can show are weighed with researched estimates. <b>Weights and thresholds…</b> switches this off.</li>
+<li>Calibrations keep their say much longer, also after a kernel update. You need not measure again for this.</li>
+</ul>
+
+<h3>New: screen effects</h3>
+<ul>
+<li>The 27 effects follow the picture more closely, no two look alike, and they need less than half the processor time.</li>
+</ul>
+
+<h3>From 2026.12.2: crashes and jumping pages</h3>
 <ul>
 <li>Centurion crashed when the window was made narrow on the <b>NVIDIA</b> or <b>Firmware</b> page.</li>
 <li>If it ever crashes again, the chain of calls is kept in <code>~/.local/state/centurion/crash.txt</code>. It stays on your computer.</li>
@@ -39,7 +64,6 @@ Solid is measured on this computer, hatched is an estimate.</li>
 <li><b>223 more kernel settings</b>, each with what raising or lowering it is expected to do. What your computer lacks is not shown.</li>
 <li>A column with the value that is live <b>now</b>, one row per NVMe drive, and interrupts on the CCD you choose.</li>
 <li><b>Mixed · one by one</b> lets every CCD, device or drive keep its own value.</li>
-<li>If one value of a preset is refused, you can keep all the others: <b>Approve without them</b> and <b>Apply anyway</b>.</li>
 <li>Profile lists stay empty until a profile is loaded, on every page.</li>
 </ul>
 

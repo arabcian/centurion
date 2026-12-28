@@ -1,21 +1,48 @@
 <html>
 <body>
-<h2>Centurion Experimental 2026.12.2'de neler yeni</h2>
-<p>2026.12.1'den bu yana bütün yenilikler, 25–28 Aralık 2026.</p>
+<h2>Centurion Experimental 2026.12.3'te neler yeni</h2>
+<p>Önce bu sürümün yenilikleri, ardından 2026.12.2 ile gelenler, 25–28 Aralık 2026.</p>
 
 <h3 class="important">Önemli: bu güncellemeden sonra</h3>
 <ul>
-<li><b>Onay bekleyenlere bakın.</b> Sahneler, oyun başlatma ve açılış yalnızca <b>sizin</b> onayladığınız değerleri yazar. Bekleyen varsa
-yukarıdaki kutu söyler; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
+<li><b>Riskli ayarlar artık sizin onayınızı istiyor.</b> Sahneler, oyunlar ve açılış, riskli bir değeri yalnızca bu bilgisayarda bir kez
+tuttuysanız yazıyor. Onlar için önceden saklanmış ön ayarlardaki riskli değerler tutulmuş sayılıyor. Dışarıda kalan olursa bildirim söylüyor; ayarı
+<b>Optimizasyon</b> sayfasında deneyip <b>Tut</b>'a basın.</li>
+<li><b>Açılış korumasını etkinleştirin</b>, kapalıysa: <code>sudo systemctl enable centurion-boot-guard</code>, OpenRC'de
+<code>sudo rc-update add centurion-boot-guard boot</code>. Bilgisayarın bir ayar yüzünden donduğunu en iyi o fark eder.</li>
 <li><b>Bilgisayarı yeniden başlatın</b>: açılış hizmetlerini ya da ağ korumasını kullanıyorsanız gerekli. O zamana kadar eski sürümleri
 çalışır.</li>
-<li><b>Otomatik ayar biraz daha çok değişiklik önerebilir.</b> Artık daha küçük kazançları da değerlendiriyor. Birçok ayarın henüz ölçümü yok;
-bilgisayarı boş bırakabildiğinizde yeniden kalibre edin.</li>
-<li><b>GPU eğrinizi yeniden test edin</b>: undervolt planlayıcı onu hâlâ denenmemiş sayıyorsa gerekli. Bazı eski sonuçlar bir eğriye
-bağlanamıyor.</li>
+<li><b>Onay bekleyenlere bakın.</b> Sahneler, oyun başlatma ve açılış yalnızca <b>sizin</b> onayladığınız değerleri yazar. Bekleyen varsa
+yukarıdaki kutu söyler; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
 </ul>
 
-<h3>Düzeltildi: çökmeler ve zıplayan sayfalar</h3>
+<h3>Yeni: Optimizasyon hataları hoş görüyor</h3>
+<ul>
+<li><b>Reddedilen tek bir ayar artık bütün ön ayarı geri aldırmıyor.</b> Ötekiler kalıyor; yalnızca birbirine bağlı ayarlar birlikte geri
+dönüyor.</li>
+<li><b>Nedenini göster</b>, uygulanamayan her ayarı nedeni ve çözümüyle listeliyor. Adına tıklayınca ayar açılıyor.</li>
+<li><b>Her ayarın bir risk düzeyi var.</b> Riskliler 20 saniye deneniyor ve <b>Tut</b> demezseniz geri dönüyor; zararsızlar hemen kalıyor. Veri
+kaybettirebilecek bir ayar ayrıca işaretlenmek istiyor.</li>
+<li><b>Bilgisayar bir deneme sırasında donarsa</b> o değer hatırlanıyor ve kendiliğinden yeniden uygulanmıyor.</li>
+<li>Sayfa, bir değer yuvarlanacaksa, sınırın dışındaysa ya da başka bir ayarı bekliyorsa bunu uygulamadan önce söylüyor. Çekirdeğin yuvarlaması artık
+hata sayılmıyor.</li>
+<li>Ayarlar, çekirdeğinizin reddettiği değerleri artık sunmuyor; hepsinin sade bir adı ve kısa açıklaması var.</li>
+</ul>
+
+<h3>Yeni: otomatik ayar hedefinize bağlı kalıyor</h3>
+<ul>
+<li>Yalnızca seçtiğiniz hedefe, örneğin oyuna ya da pile yarayanı öneriyor ve her ayarın nedenini söylüyor. Gerisi <b>Bu hedef için dışarıda
+bırakılanlar ve nedeni</b> altında.</li>
+<li>Hiçbir testin gösteremediği ayarlar araştırılmış tahminlerle tartılıyor. <b>Ağırlıklar ve eşikler…</b> bunu kapatıyor.</li>
+<li>Kalibrasyonlar, çekirdek güncellemesinden sonra da çok daha uzun süre geçerli kalıyor. Bunun için yeniden ölçmeniz gerekmiyor.</li>
+</ul>
+
+<h3>Yeni: ekran efektleri</h3>
+<ul>
+<li>27 efekt görüntüyü daha yakından izliyor, hiçbiri ötekine benzemiyor ve yarısından az işlemci süresi harcıyor.</li>
+</ul>
+
+<h3>2026.12.2'den: çökmeler ve zıplayan sayfalar</h3>
 <ul>
 <li><b>NVIDIA</b> ya da <b>Donanım yazılımı</b> sayfasında pencere daraltılınca Centurion çöküyordu.</li>
 <li>Yine çökerse çağrı zinciri <code>~/.local/state/centurion/crash.txt</code> dosyasında saklanıyor. Dosya bilgisayarınızda kalır.</li>
@@ -44,7 +71,6 @@ gösteriyor. Dolu çubuk bu bilgisayarda ölçüldü, taralı çubuk tahmin.</li
 gösterilmiyor.</li>
 <li>O an geçerli değeri gösteren <b>Şimdi</b> sütunu, her NVMe sürücüsüne ayrı satır ve kesmeleri seçtiğiniz CCD'ye taşıma.</li>
 <li><b>Karma · tek tek</b>, her CCD'nin, aygıtın ya da sürücünün kendi değerini korumasını sağlıyor.</li>
-<li>Bir ön ayarın tek bir değeri reddedilirse ötekileri tutabiliyorsunuz: <b>Onlar olmadan onayla</b> ve <b>Yine de uygula</b>.</li>
 <li>Profil listeleri, bir profil yüklenene kadar her sayfada boş duruyor.</li>
 </ul>
 
