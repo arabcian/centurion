@@ -1420,7 +1420,10 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// When the last heat soak ended (consecutive hot runs only top it up).
                     last_hot: Option<Instant>,
                     /// Display state of the phase's first run, and how many runs differed from it.
-                    disp0: Option<String>, disp_off: usize,
+                    /// The display state the current segment runs under, the segment's number, the segments of
+                    /// the runs after the first one by the run's time (`Calibration::row_seg`), and whether
+                    /// the segment still waits for its reference run.
+                    disp0: Option<bench::DisplayState>, segment: u32, seg: BTreeMap<u64, u32>, need_ref: bool, disp_off: usize,
                     /// Seconds spent waiting for the die (or, in the IO phase, the drive) to cool.
                     gate_s: f64,
                     /// Runs measured while the firmware forced CPUs idle / while the drive was at its warning temperature.
@@ -1479,7 +1482,7 @@ const POWER_WAIT: Duration = Duration::from_secs(120);
 impl Runner<'_> {
     fn new<'a>(c: &'a Ctx, rate: u64, ram: u64) -> Runner<'a> {
         Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
-                 cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), why: BTreeMap::new(),
+                 cool: [None; 4], last_hot: None, disp0: None, segment: 0, seg: BTreeMap::new(), need_ref: false, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), why: BTreeMap::new(),
                  runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
                  budget_meter: if cfg!(test) { centurion_helpers::runtel::BudgetMeter::disabled() } else { centurion_helpers::runtel::BudgetMeter::new() },
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
@@ -1604,6 +1607,37 @@ impl Runner<'_> {
         self.tally(phase, r.is_some(), thrown_away)?;
         Ok(r)
     }
+    /// The display before a run: the run's weight for it, 1 but for another brightness on battery, where the
+    /// whole machine's power is read. A panel that went off or on starts a new segment instead: its runs are
+    /// good runs with another zero, which the model gives every segment of its own.
+    fn note_display(&mut self, now: &bench::DisplayState, reference: bool) -> f64 {
+        let change = self.disp0.as_ref().map_or(bench::DisplayChange::None, |d0| d0.change(now));
+        if self.disp0.is_none() { self.disp0 = Some(now.clone()); }
+        match change {
+            bench::DisplayChange::Power => {
+                self.disp0 = Some(now.clone());
+                self.segment += 1;
+                self.need_ref = !reference;
+                eprintln!("\nthe internal display went off or on: the runs from here on are compared with a reference run of their own");
+                1.0
+            }
+            bench::DisplayChange::Brightness if self.c.battery => {
+                self.disp_off += 1;
+                if self.disp_off <= 2 { eprintln!("\nthe brightness changed during a session on battery: such runs count 20 % - leave the brightness alone while calibrating on battery"); }
+                0.2
+            }
+            _ => 1.0,
+        }
+    }
+    /// The segments of `rows` go into the signature beside them.
+    fn keep_segments(&self, cal: &mut Calibration, rows: &[Row]) {
+        for r in rows { if let Some(n) = self.seg.get(&r.t) { cal.row_seg.insert((r.sess, r.t), *n); } }
+    }
+    /// Whether the next run should be a reference: the panel went off or on, and the segment that starts
+    /// with it has none yet.
+    fn segment_wants_reference(&self) -> bool {
+        self.need_ref || self.disp0.as_ref().is_some_and(|d0| d0.change(&bench::display_state()) == bench::DisplayChange::Power)
+    }
     /// Counts thrown-away runs in a row (`BARREN_MAX`); a measured run starts the count again.
     fn tally(&mut self, phase: Phase, measured: bool, thrown_away: bool) -> Result<(), String> {
         if measured { self.barren = 0; }
@@ -1698,6 +1732,8 @@ impl Runner<'_> {
             }
         }
         let disp = bench::display_state();
+        let disp_w = self.note_display(&disp, cfg.is_empty());
+        let segment = self.segment;
         let skip: Vec<u32> = self.ballast.as_ref().map(|b| b.pid).into_iter().collect();
         let (fg, t1) = (bench::Foreign::snapshot(&skip), Instant::now());
         let sys0 = bench::SysCounters::read();
@@ -1720,6 +1756,8 @@ impl Runner<'_> {
         tele["t"] = json!(measured_at);
         tele["run"] = json!(self.runs);
         tele["reference"] = json!(cfg.is_empty());
+        tele["display"] = disp.to_json();
+        tele["segment"] = json!(segment);
         tele["cfg_count"] = json!(cfg.len());
         tele["cfg_preview"] = json!(cfg.iter().take(8).collect::<Vec<_>>());
         if let Ok(s) = &r {
@@ -1812,16 +1850,7 @@ impl Runner<'_> {
             self.slc += 1;
             if self.slc <= 2 || self.slc % 10 == 0 { eprintln!("\nthe write speed fell by more than half mid-write (SLC cache exhausted): run counted at 30 % ({} such run(s))", self.slc); }
         }
-        // The display changed under the run (dimmed, blanked, brightness keys): its power is not comparable.
-        match &self.disp0 {
-            None => self.disp0 = Some(disp),
-            Some(d0) if *d0 != disp => {
-                w *= why.take("display", 0.2);
-                self.disp_off += 1;
-                if self.disp_off <= 2 { eprintln!("\nthe display changed during the session (brightness / blanking: {disp}): such runs count 20 % - turn off screen dimming and blanking for a calibration"); }
-            }
-            _ => {}
-        }
+        w *= why.take("display", disp_w);
         // Runs with severe external interference are not representative samples. The
         // regression already has reference drift correction, but down-weighting a run
         // cannot undo systematic bias from forced idle or competing workloads.
@@ -1836,6 +1865,7 @@ impl Runner<'_> {
         // An OOM counter that could not be read: no measurement can say it ran without a kill.
         if oom_seen == bench::Oom::Unknown { self.dropped += 1; return Ok(None); }
         if !why.0.is_empty() { self.why.insert(measured_at, why.0); }
+        if segment > 0 { self.seg.insert(measured_at, segment); }
         match r { Ok(s) => Ok(Some(Done { s, oom, w, t: measured_at, temp, budget })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
     }
     /// Thermal conditions before a run. Hot: heat soak (every CPU busy; a top-up when the previous run
@@ -2519,6 +2549,11 @@ impl Design<'_> {
         self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
     fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), String> {
+        if !cfg.is_empty() && !rn.refused(cfg) && rn.segment_wants_reference() {
+            // Asked for once: a reference that could not be measured does not hold the design up.
+            rn.need_ref = false;
+            self.exec(cal, rn, &Cfg::new(), false)?;
+        }
         let t = Instant::now();
         let refused = rn.refused(cfg);
         // Decision-driven probes always measure every objective in the established suite;
@@ -2622,6 +2657,7 @@ impl Design<'_> {
         let soak = (rn.soak_s - self.soak0).max(0.0);
         q["run_secs"] = json!(((self.spent - soak) / self.tries.max(1) as f64).max(0.0));
         for r in &rows { if let Some(why) = rn.why.get(&r.t) { cal.row_why.insert((r.sess, r.t), why.clone()); } }
+        rn.keep_segments(cal, &rows);
         cal.put_session(self.phase, self.sess, rows);
         // The environment this session ran in (BIOS, microcode, boot parameters): rows of another one count less.
         let (h, e) = calib::env_current();
@@ -2704,6 +2740,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                          clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default(),
                          dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default() };
     rn.disp0 = None;
+    (rn.segment, rn.need_ref) = (0, false);
     rn.barren = 0;
     // Quality metadata belongs to this phase rather than previous phases.
     rn.preflight_retries = 0;
@@ -2897,6 +2934,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 let scale = row_scale(&d.runs, phase, &d.meta);
                 let oom0 = rn.oom_uncertain.len();
                 d.exec(cal, rn, &none, false)?;
+                let segment = rn.segment;
                 for (r, ord) in confirm_order(uniq.len(), reps, seed).into_iter().enumerate() {
                     for i in ord { d.exec(cal, rn, &uniq[i].0, false)?; }
                     if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none, false)?; }
@@ -2906,7 +2944,8 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 // confirmation's runs on the frozen scale, against their own references.
                 let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
                 let held = rows_on(&scale, d.runs.get(first..).unwrap_or_default(), phase, sess, kernel, n_total, &d.meta);
-                let clean = rn.oom_uncertain.len() == oom0;
+                // Nor one the panel went off or on in: its references would stand for two zeros.
+                let clean = rn.oom_uncertain.len() == oom0 && rn.segment == segment;
                 let (mut checks, mut surprises) = (0u64, 0u64);
                 for (cfg, gs) in &uniq {
                     for (g, mu, sd) in gs {
@@ -2991,11 +3030,12 @@ fn phase_hyp(cal: &Calibration, phase: Phase) -> Vec<(String, Vec<u64>)> {
 }
 
 /// Fingerprint of what a phase's refit reads: every row of the phase (configuration, objectives,
-/// weight, time, session, source, context, version, field flag) and the power source its model uses.
+/// weight, time, session and segment, source, context, version, field flag) and the power source its model uses.
 fn retune_input(cal: &Calibration, phase: Phase) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for r in cal.rows.iter().filter(|r| r.phase == phase) {
+        cal.row_seg.get(&(r.sess, r.t)).hash(&mut h);
         (&r.cfg, r.sess, r.t, r.w.to_bits(), r.y.map(f64::to_bits), r.src.name(), &r.cx, r.bv, r.field, r.pos.to_bits()).hash(&mut h);
     }
     cal.pwr_source(phase).map(|s| s.name()).hash(&mut h);
@@ -4812,6 +4852,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         }
         // The runs join the design log when every change is a knob the model calibrates from the same reference.
         if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && skipped.is_empty() && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
+            rn.keep_segments(cal, rows);
             cal.put_session(ph, sess, rows.clone());
             stored = true;
         }
@@ -6342,6 +6383,32 @@ mod tests {
         assert_eq!(initial_design_count(40, 0.55, &fs, &cfg(0.02)), 22);
         assert!(initial_design_count(40, 0.55, &fs, &cfg(1.0)) < 22);
     }
+    /// The display costs a run on AC nothing; a panel that goes off or on starts a segment with a reference of its own.
+    #[test]
+    fn the_display_starts_a_segment_and_weakens_nothing_on_ac() {
+        let ctx = |battery| Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery, bat_period: None,
+                                  heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let disp = |b: &str, p: &str| bench::DisplayState { backlight: vec![("nvidia_0".into(), b.into())], power: vec![("card1-eDP-1".into(), p.into())] };
+        let (ac, bat) = (ctx(false), ctx(true));
+        let mut rn = Runner::new(&ac, 0, 0);
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.note_display(&disp("10", "On"), false), rn.segment, rn.need_ref), (1.0, 1.0, 0, false));
+        // Off before a candidate: a new segment that still wants its reference; off before a reference: it has it.
+        assert_eq!((rn.note_display(&disp("10", "Off"), false), rn.segment, rn.need_ref), (1.0, 1, true));
+        assert_eq!((rn.note_display(&disp("10", "Off"), false), rn.segment), (1.0, 1));
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.segment, rn.need_ref), (1.0, 2, false));
+        // On battery the whole machine is read: another brightness still counts less, a panel off is a segment as on AC.
+        let mut rn = Runner::new(&bat, 0, 0);
+        assert_eq!((rn.note_display(&disp("80", "On"), true), rn.note_display(&disp("10", "On"), false), rn.segment), (1.0, 0.2, 0));
+        assert_eq!((rn.note_display(&disp("10", "Off"), true), rn.note_display(&disp("10", "Off"), false), rn.segment), (1.0, 1.0, 1));
+
+        // The segment reaches the signature with its rows.
+        let mut rn = Runner::new(&ac, 0, 0);
+        rn.seg = [(103, 1), (104, 1)].into();
+        let mut cal = Calibration::default();
+        rn.keep_segments(&mut cal, &[Row { sess: 7, t: 102, ..Default::default() }, Row { sess: 7, t: 103, ..Default::default() }]);
+        assert_eq!(cal.row_seg, BTreeMap::from([((7, 103), 1)]));
+    }
+
     /// AT-11: the causes of a run's weight are kept apart and reach the row they belong to.
     #[test]
     fn a_weakened_run_keeps_its_causes() {

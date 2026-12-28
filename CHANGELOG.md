@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration
+- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
+  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
+  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
+  earlier versions weakened stay as they are.
+
 ## [2026.12.3] - 2026-12-28
 
 ### Screen effects

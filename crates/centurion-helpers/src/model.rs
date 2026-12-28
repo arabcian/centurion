@@ -422,8 +422,9 @@ impl Hyper {
 /// One training observation: configuration, session (index), position in the
 /// session (0..1), wall-clock time (s), weight, the measured value and the start-temperature
 /// deviation `tc` (°C from the session's typical start, same heat state; 0 = unknown).
+/// `sess` numbers the segments (`segment_id`), each with an offset of its own; `whole` the sessions they belong to.
 #[derive(Clone, Debug)]
-pub struct Obs { pub x: PCfg, pub sess: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64, pub budget: f64 }
+pub struct Obs { pub x: PCfg, pub sess: usize, pub whole: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64, pub budget: f64 }
 
 #[derive(Clone, Debug)]
 pub struct Fit {
@@ -1135,13 +1136,13 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
 /// with fewer than two sessions.
 fn loso(l: &[f64], n: usize, alpha: &[f64], obs: &[Obs], mean_y: f64) -> (f64, f64, f64) {
     let mut newest: HashMap<usize, f64> = HashMap::new();
-    for o in obs { let t = newest.entry(o.sess).or_insert(f64::MIN); *t = t.max(o.t); }
+    for o in obs { let t = newest.entry(o.whole).or_insert(f64::MIN); *t = t.max(o.t); }
     if newest.len() < 2 { return (f64::NAN, f64::NAN, 1.0); }
     let mut sess: Vec<(usize, f64)> = newest.into_iter().collect();
     sess.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let (mut sse, mut sst, mut cover, mut z2) = (0.0, 0.0, 0.0, Vec::new());
     for &(s, _) in sess.iter().take(LOSO_SESSIONS) {
-        let b: Vec<usize> = (0..n).filter(|i| obs[*i].sess == s).collect();
+        let b: Vec<usize> = (0..n).filter(|i| obs[*i].whole == s).collect();
         let m = b.len();
         let mut a = inv_block(l, n, &b);
         if !chol(&mut a, m) { continue; }
@@ -1307,6 +1308,13 @@ impl Fit {
 
 // ── phases, per-objective fits, joint prediction ─────────────────────────────
 
+/// Bits of a model session id that hold the session (its start in seconds); the segment stands above them.
+const SESSION_BITS: u32 = 40;
+/// The id of segment `seg` of session `sess`: the session's own for the first one.
+pub fn segment_id(sess: u64, seg: u32) -> u64 { sess | u64::from(seg) << SESSION_BITS }
+/// The session a segment belongs to.
+pub fn session_of(id: u64) -> u64 { id & ((1 << SESSION_BITS) - 1) }
+
 #[derive(Clone, Debug, Default)]
 pub struct Row { pub cfg: Cfg, pub y: [f64; 4], pub w: f64, pub sess: u64, pub pos: f64, pub t: f64, pub tc: f64, pub budget: f64 }
 
@@ -1381,13 +1389,15 @@ impl PhaseSet {
         let is_ref = |r: &Row| r.cfg.iter().all(|(k, v)| is_ctx(k) && !(k == "ctx.heat" && v == "hot"));
         let factor = session_noise_factors(self.rows.iter().filter(|r| is_ref(r)).map(|r| (r.sess, yv(r))));
         let session_index: HashMap<u64, usize> = sess.iter().copied().enumerate().map(|(i, s)| (s, i)).collect();
+        // Every segment of a session under one number, also when its first rows have left the log.
+        let whole_index: HashMap<u64, usize> = sess.iter().copied().enumerate().map(|(i, s)| (session_of(s), i)).collect();
         self.rows.iter().filter_map(|r| {
             let y = yv(r);
             if y.is_nan() { return None; }
             let tc = if r.tc.is_finite() { r.tc.clamp(-25.0, 25.0) } else { 0.0 };
             let budget = if r.budget.is_finite(){r.budget.clamp(-2.0,2.0)}else{0.0};
             let w = r.w * factor.get(&r.sess).copied().unwrap_or(1.0);
-            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, pos: r.pos, t: r.t, w, y, tc, budget })
+            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, whole: *whole_index.get(&session_of(r.sess))?, pos: r.pos, t: r.t, w, y, tc, budget })
         }).collect()
     }
     /// One objective on its own (rows that did not measure it are left out).
@@ -2584,7 +2594,7 @@ mod tests {
         // All values are artificial; never touches hardware or privileged helpers.
         let s = Arc::new(Space::new(vec![Factor { key: "test.k".into(), reference: "0".into(), values: vec!["1".into()] }], None, 1));
         let x = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
-        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0, budget: 0.0 }).collect::<Vec<_>>();
+        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, whole: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0, budget: 0.0 }).collect::<Vec<_>>();
         // The cache itself is opt-in and process-global (other tests may replace its entry), so the
         // test checks its key: what may hit it (a changed response) and what must miss (session, temperature).
         let key0 = kernel_shape(&v);
@@ -2608,7 +2618,7 @@ mod tests {
         let s = space();
         let x1 = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
         let x2 = s.parse(&[("test.k".into(), "2".into())], true).unwrap();
-        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0, budget: 0.0 }).collect();
+        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, whole: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0, budget: 0.0 }).collect();
         // Flag off: nothing is kept.
         assert!(!Arc::ptr_eq(&kernel_parts_in(&s, &v, None), &kernel_parts_in(&s, &v, None)));
         let cache = std::sync::Mutex::new(None);
@@ -2699,7 +2709,7 @@ mod tests {
         let a: Vec<f64> = (0..n * n).map(|_| rng.unit() - 0.5).collect();
         let kf: Vec<f64> = (0..n * n).map(|ij| { let (i, j) = (ij / n, ij % n); (0..n).map(|q| a[i * n + q] * a[j * n + q]).sum::<f64>() + if i == j { 1.0 } else { 0.0 } }).collect();
         let y: Vec<f64> = (0..n).map(|_| rng.unit() - 0.5).collect();
-        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0, budget: 0.0 }).collect();
+        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, whole: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0, budget: 0.0 }).collect();
         let mut l = kf.clone();
         assert!(chol(&mut l, n));
         let mut alpha = y.clone();
@@ -2731,7 +2741,7 @@ mod tests {
         z2.sort_by(|a, b| a.total_cmp(b));
         let raw = (z2[n / 2] / 0.4549).clamp(1.0, 4.0);
         assert!((scale - (1.0 + (raw - 1.0) * n as f64 / (n as f64 + 60.0))).abs() < 1e-9);
-        let one: Vec<Obs> = obs.iter().map(|o| Obs { sess: 0, ..o.clone() }).collect();
+        let one: Vec<Obs> = obs.iter().map(|o| Obs { sess: 0, whole: 0, ..o.clone() }).collect();
         let (r, c, sc) = loso(&l, n, &alpha, &one, mean_y);
         assert!(r.is_nan() && c.is_nan() && sc == 1.0, "one session: nothing to leave out");
     }
@@ -3211,6 +3221,19 @@ mod tests {
         assert_eq!(ps.fit_obj(0, Some(f.start), 0).unwrap().meta(), f.meta());
     }
 
+    /// Two segments of one session have two offsets and are left out together.
+    #[test]
+    fn segments_share_their_session_in_the_leave_out() {
+        let s = 1_798_341_510;
+        assert_eq!((segment_id(s, 0), session_of(segment_id(s, 3))), (s, s));
+        let rows: Vec<Row> = [segment_id(s, 1), segment_id(s, 2), s + 900, s + 900, s + 900, s + 900].into_iter().enumerate()
+            .map(|(i, sess)| Row { cfg: if i % 2 == 0 { vec![("vm.a".into(), "1".into())] } else { Vec::new() }, y: [0.1, f64::NAN, f64::NAN, f64::NAN], w: 1.0, sess, ..Default::default() }).collect();
+        let set = PhaseSet::build_screened(vec![Factor { key: "vm.a".into(), reference: "0".into(), values: vec!["1".into()] }], rows, None, [None; 4], [0; 4]).unwrap();
+        let obs = set.obs(Some(0));
+        assert!(obs[0].sess != obs[1].sess && obs[0].whole == obs[1].whole, "{obs:?}");
+        assert!(obs[2].sess == obs[3].sess && obs[2].whole != obs[0].whole);
+    }
+
     /// A session whose reference runs credibly scatter more counts less; a handful of references
     /// that differ by chance do not; a misspecified model widens its own intervals.
     /// The acquisition scores what a run would observe: a heat-soaked run of the same knobs is another
@@ -3384,7 +3407,7 @@ mod tests {
     fn coarse_search_sampling_keeps_sessions_and_references_deterministically() {
         let obs: Vec<Obs> = (0..600).map(|i| Obs {
             x: if i % 3 == 0 { PCfg::default() } else { PCfg(vec![(0, vec![(0, 1.0)])]) },
-            sess: i % 8, pos: i as f64 / 600.0, t: i as f64,
+            sess: i % 8, whole: i % 8, pos: i as f64 / 600.0, t: i as f64,
             w: 1.0 + (i % 7) as f64 / 10.0, y: 0.01 * i as f64, tc: 0.0, budget: 0.0,
         }).collect();
         let first = coarse_observations(&obs, 80);

@@ -304,9 +304,15 @@ and of the `ctx.limits` pseudo-knob; on the barrel adapter nothing is added, so 
 earlier sessions keep their ids. Autotune reads AC decisions in a barrel-adapter session's
 context first.
 
-**Display.** Backlight level and panel DPMS state are recorded per run; a run measured
-under another display state than its session's first run (dimmed, blanked) counts 20 %
-and the session says so once - turn screen dimming off for a calibration.
+**Display.** The requested brightness and the panel's DPMS state are read before every run and kept
+in its telemetry (`run_telemetry`: `display`, `segment`). On AC the brightness changes nothing: power is
+read from the CPU package, which moved by 0.05 W of 22 W between 80 % and 10 % on an idle Legion. A panel
+that goes off or on does (4.2 W, 19 %), so it weakens no run but starts a new **segment** of the session,
+beginning with a reference run; the model gives every segment an offset of its own, and every count
+of sessions (leave-one-session-out, parking) still sees one session. `row_seg` in the signature holds the
+segments after the first. On battery the whole machine is read: a run under another brightness than its
+segment's first run counts 20 % there, until the size of that effect has been measured. Rows weakened by the
+earlier rule (any change, 20 %, also on AC) stay as they are.
 
 **Power source interruptions.** A session watches its power source before and after every run. A
 charger pulled during an AC session (or plugged in during a battery session) moves the firmware
