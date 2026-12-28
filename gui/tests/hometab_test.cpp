@@ -3275,6 +3275,26 @@ static void optimizeLazyTest() {
         page->showReport(proposal("gaming", "0", "all"));
         settle();
         CHECK(taken() == all - 1);
+        // What the goal is for, what each change is for and what was left out for it. The report above has none of the fields.
+        CHECK(!label("What this goal is for") && !label("Left out for this goal"));
+        QJsonObject told = proposal("gaming", "0", "all");
+        told["workloads"] = QJsonArray{QJsonObject{{"key", "game"}, {"label", "Games"}, {"relation", "direct"}}, QJsonObject{{"key", "storage"}, {"label", "File transfers"}, {"relation", "indirect"}}};
+        told["decisions"] = QJsonArray{QJsonObject{{"key", "irq.affinity"}, {"source", "structural"}, {"relation", "direct"}, {"workloads", QJsonArray{"game", "storage"}}}};
+        told["skipped"] = QJsonArray{QJsonObject{{"key", "vm.max_map_count"}, {"why", "Nothing this goal is for notices this setting."}, {"code", "irrelevant"}, {"value", 9}, {"note", "Unlike the others."}},
+                                     QJsonObject{{"key", "vm.swappiness"}, {"why", "gone"}}};
+        page->showReport(told);
+        settle();
+        CHECK(label("What this goal is for") && label("On the side: File transfers") && label("Left out for this goal, and why · 1") && label("Not possible here, and why · 1"));
+        bool named = false;
+        for (auto *row : tab.findChildren<knobs::ChangeRow *>()) named = named || (row->isVisible() && row->face().key == QLatin1String("irq.affinity") && row->face().use == QLatin1String("Games"));
+        CHECK(named);
+        CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+        settle();
+        CHECK(label("Unlike the others."));
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(1);
+        settle();
+        page->showReport(proposal("gaming", "0", "all"));
+        settle();
         // A changed weight makes the proposal old, and the page says so.
         CHECK(!label("Changed since this proposal"));
         QSettings().setValue(QStringLiteral("autotune/weights/gaming"), QByteArray(R"({"latency":2.5})"));

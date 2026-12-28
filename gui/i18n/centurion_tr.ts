@@ -55412,6 +55412,12 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
 3. Apply writes them, the risky ones for 20 seconds at first. Without your answer those go back.</source><translation>1. Öneri hesaplanır. Bu yalnız okur.
 2. Değişikliklere bakar, istemediğini kapatırsın.
 3. Uygula onları yazar, riskli olanları önce 20 saniyeliğine. Yanıt vermezsen riskli olanlar geri döner.</translation></message>
+        <message><source>Left out for this goal, and why</source><translation>Bu hedef için dışarıda bırakılanlar ve nedeni</translation></message>
+        <message><source>What this goal is for</source><translation>Bu hedef ne için</translation></message>
+        <message><source>On the side: %1</source><translation>Dolaylı olarak: %1</translation></message>
+        <message><source>Autotune for “%1”</source><translation>“%1” için otomatik ayar</translation></message>
+        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Taslağa eklemek için bir değere bas.</translation></message>
+        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Taslağa eklemek için bir değere bas.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>
@@ -55453,6 +55459,7 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>s2idle (modern standby): resumes in about a second, the suspend path current laptops and their drivers are validated on; drains more overnight than S3.</source><translation>s2idle (modern bekleme): bir saniyede uyanır, güncel dizüstüler bununla sınanır. Gece boyunca S3'ten çok pil harcar.</translation></message>
         <message><source>teo (timer events oriented) picks the right C-state more often on CPUs with few states: fewer too-deep entries under light load, fewer too-shallow ones at idle.</source><translation>teo, az uyku düzeyi olan işlemcilerde doğru düzeyi daha sık seçer: ne gereksiz derin ne de fazla sığ uyku.</translation></message>
         <message><source>zram is the swap device: zswap in front of it would compress twice.</source><translation>Takas alanı zram: önüne zswap koymak iki kez sıkıştırır.</translation></message>
+        <message><source>An earlier Autotune plan set this. This goal has no use for that value, so it is taken back.</source><translation>Bunu daha önceki bir otomatik ayar planı yazmıştı. Bu hedefin o değere ihtiyacı yok, bu yüzden geri alınıyor.</translation></message>
     </context>
     <context>
         <name>CoTestPresetPage</name>
@@ -55801,6 +55808,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>This setting has no off position.</source><translation>Bu ayarın kapalı hâli yok.</translation></message>
         <message><source>When off: %1</source><translation>Kapalıyken: %1</translation></message>
         <message><source>Now: %1, the kernel's default is %2</source><translation>Şu an: %1, çekirdek varsayılanı: %2</translation></message>
+        <message><source>Whether this goal gains from it cannot be told here, so it is left to you.</source><translation>Bu hedefe yarayıp yaramadığı buradan anlaşılamaz, bu yüzden sana bırakılır.</translation></message>
+        <message><source>Nothing this goal is for notices it.</source><translation>Bu hedefin ilgilendiği hiçbir işte fark edilmez.</translation></message>
     </context>
     <context>
         <name>TuneRefusal</name>
@@ -55873,5 +55882,99 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Show the choices</source><translation>Seçenekleri göster</translation></message>
         <message><source>Open the setting</source><translation>Ayarı aç</translation></message>
         <message><source>not part of the approved copy, or its drive is another one</source><translation>onaylanmış kopyada yok ya da diski başka bir disk</translation></message>
+    </context>
+    <context>
+        <name>WorkloadNote</name>
+        <message><source>Games</source><translation>Oyunlar</translation></message>
+        <message><source>Everyday desktop use</source><translation>Günlük masaüstü kullanımı</translation></message>
+        <message><source>Builds and long computations</source><translation>Derleme ve uzun hesaplamalar</translation></message>
+        <message><source>File transfers</source><translation>Dosya aktarımları</translation></message>
+        <message><source>Network traffic</source><translation>Ağ trafiği</translation></message>
+        <message><source>Battery and idle time</source><translation>Pil ve boşta geçen süre</translation></message>
+        <message><source>Nothing this goal is for notices this setting.</source><translation>Bu hedefin ilgilendiği hiçbir işte bu ayar fark edilmez.</translation></message>
+        <message><source>This goal touches the setting only on the side, and the expected gain is too small for that.</source><translation>Bu ayar hedefi yalnızca dolaylı ilgilendirir ve beklenen kazanç bunun için çok küçük.</translation></message>
+        <message><source>Whether this goal gains from it cannot be told here, so it is left to you.</source><translation>Bu hedefe yarayıp yaramadığı buradan anlaşılamaz, bu yüzden sana bırakılır.</translation></message>
+        <message><source>Clocks and sleep states of the processor carry whatever runs, and idle time.</source><translation>İşlemcinin saatleri ve uyku düzeyleri çalışan her işi ve boşta geçen süreyi etkiler.</translation></message>
+        <message><source>It picks the cores that new threads start on.</source><translation>Yeni iş parçacıklarının hangi çekirdeklerde başlayacağını seçer.</translation></message>
+        <message><source>It matters when many threads run at once.</source><translation>Aynı anda çok sayıda iş parçacığı çalışınca önem kazanır.</translation></message>
+        <message><source>Every program and the kernel read the clock.</source><translation>Bütün programlar ve çekirdek saati okur.</translation></message>
+        <message><source>Only virtual machines notice it, and Autotune cannot see whether you use any.</source><translation>Yalnızca sanal makinelerde fark edilir ve otomatik ayar sanal makine kullanıp kullanmadığını göremez.</translation></message>
+        <message><source>Huge pages speed up programs with a lot of memory, and the kernel builds them in the background.</source><translation>Büyük sayfalar çok bellek kullanan programları hızlandırır, çekirdek de bunları arka planda hazırlar.</translation></message>
+        <message><source>It concerns memory that programs share.</source><translation>Programların paylaştığı bellekle ilgilidir.</translation></message>
+        <message><source>Memory management shows in programs that use a lot of memory.</source><translation>Bellek yönetimi çok bellek kullanan programlarda fark edilir.</translation></message>
+        <message><source>Only machines with memory of two speeds notice it.</source><translation>Yalnızca iki farklı hızda belleği olan bilgisayarlarda fark edilir.</translation></message>
+        <message><source>Only machines with several memory nodes notice it.</source><translation>Yalnızca birden çok bellek düğümü olan bilgisayarlarda fark edilir.</translation></message>
+        <message><source>Written data waits in memory: a long queue stalls programs, a short one keeps the drive awake.</source><translation>Yazılan veri bellekte bekler: uzun kuyruk programları takar, kısa kuyruk diski uyanık tutar.</translation></message>
+        <message><source>It sets how often the drive is woken to write.</source><translation>Diskin yazmak için ne sıklıkta uyandırılacağını belirler.</translation></message>
+        <message><source>Some Windows games need more memory mappings than the old limit.</source><translation>Bazı Windows oyunları eski sınırdan daha çok bellek eşlemesi ister.</translation></message>
+        <message><source>Cached file names speed up work with many files.</source><translation>Bellekte tutulan dosya adları çok dosyayla yapılan işleri hızlandırır.</translation></message>
+        <message><source>Only programs that ask for reserved huge pages notice it, such as databases and simulations.</source><translation>Yalnızca ayrılmış büyük sayfa isteyen programlarda fark edilir, örneğin veritabanları ve simülasyonlar.</translation></message>
+        <message><source>Memory is tidied in the background, also while nothing runs.</source><translation>Bellek, hiçbir şey çalışmazken bile arka planda düzenlenir.</translation></message>
+        <message><source>It is a regular wake-up of every processor core.</source><translation>Bütün işlemci çekirdeklerini düzenli olarak uyandırır.</translation></message>
+        <message><source>It concerns programs that pass data to each other.</source><translation>Birbirine veri aktaran programlarla ilgilidir.</translation></message>
+        <message><source>The scheduler shows when programs compete for the processor.</source><translation>Zamanlayıcı, programlar işlemci için yarışınca fark edilir.</translation></message>
+        <message><source>Only threads with real-time priority notice it, such as sound.</source><translation>Yalnızca gerçek zamanlı öncelikli iş parçacıklarında fark edilir, örneğin seste.</translation></message>
+        <message><source>It keeps background work from slowing the program in front.</source><translation>Arka plandaki işlerin öndeki programı yavaşlatmasını önler.</translation></message>
+        <message><source>It decides whether threads are spread or packed on few cores.</source><translation>İş parçacıklarının yayılacağına mı, az sayıda çekirdekte toplanacağına mı karar verir.</translation></message>
+        <message><source>Only programs with a processor quota notice it, such as containers.</source><translation>Yalnızca işlemci kotası olan programlarda fark edilir, örneğin kapsayıcılarda.</translation></message>
+        <message><source>Some Windows games and emulators are slowed down by this protection.</source><translation>Bu koruma bazı Windows oyunlarını ve emülatörleri yavaşlatır.</translation></message>
+        <message><source>The lockup detector is a regular wake-up of the processor.</source><translation>Kilitlenme algılayıcısı işlemciyi düzenli olarak uyandırır.</translation></message>
+        <message><source>It decides whether idle cores are woken for timers.</source><translation>Boştaki çekirdeklerin zamanlayıcılar için uyandırılıp uyandırılmayacağına karar verir.</translation></message>
+        <message><source>It decides how often the kernel interrupts the cores for its own upkeep.</source><translation>Çekirdeğin kendi bakım işleri için işlemci çekirdeklerini ne sıklıkta böleceğine karar verir.</translation></message>
+        <message><source>It is a regular wake-up of the processor.</source><translation>İşlemciyi düzenli olarak uyandırır.</translation></message>
+        <message><source>It places the kernel's own background work.</source><translation>Çekirdeğin kendi arka plan işlerinin nerede çalışacağını belirler.</translation></message>
+        <message><source>It concerns the kernel threads that write to the drives.</source><translation>Disklere yazan çekirdek iş parçacıklarıyla ilgilidir.</translation></message>
+        <message><source>It keeps device interrupts away from busy cores.</source><translation>Aygıt kesmelerini meşgul çekirdeklerden uzak tutar.</translation></message>
+        <message><source>It places the interrupts of the drives.</source><translation>Disk kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It places the interrupts of the network card.</source><translation>Ağ kartı kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It places the interrupts of the graphics card.</source><translation>Ekran kartı kesmelerinin hangi çekirdeklere gideceğini belirler.</translation></message>
+        <message><source>It is requested for the game's own threads.</source><translation>Oyunun kendi iş parçacıkları için istenir.</translation></message>
+        <message><source>It shows while a drive is busy.</source><translation>Disk meşgulken fark edilir.</translation></message>
+        <message><source>It decides which program a busy drive serves first.</source><translation>Meşgul bir diskin önce hangi programa hizmet edeceğine karar verir.</translation></message>
+        <message><source>Files that are read from start to end gain, such as game data.</source><translation>Baştan sona okunan dosyalara yarar, örneğin oyun verilerine.</translation></message>
+        <message><source>It keeps reads quick while something writes.</source><translation>Bir şey yazılırken okumaları hızlı tutar.</translation></message>
+        <message><source>How a drive sleeps shows while it is idle and on the first access after that.</source><translation>Diskin nasıl uyuduğu, disk boştayken ve ardından gelen ilk erişimde fark edilir.</translation></message>
+        <message><source>Only RAID volumes notice it.</source><translation>Yalnızca RAID birimlerinde fark edilir.</translation></message>
+        <message><source>Only encrypted volumes notice it.</source><translation>Yalnızca şifreli birimlerde fark edilir.</translation></message>
+        <message><source>It concerns how the file system writes and reads.</source><translation>Dosya sisteminin nasıl yazıp okuduğuyla ilgilidir.</translation></message>
+        <message><source>The file system writes and cleans up in the background.</source><translation>Dosya sistemi arka planda yazar ve temizlik yapar.</translation></message>
+        <message><source>Only file systems that run as a program notice it.</source><translation>Yalnızca program olarak çalışan dosya sistemlerinde fark edilir.</translation></message>
+        <message><source>Only network drives notice it.</source><translation>Yalnızca ağ sürücülerinde fark edilir.</translation></message>
+        <message><source>It concerns network connections.</source><translation>Ağ bağlantılarıyla ilgilidir.</translation></message>
+        <message><source>The sleep of the Wi-Fi adapter costs delay in online games and saves power while little is sent.</source><translation>Wi-Fi bağdaştırıcısının uykusu çevrimiçi oyunlarda gecikmeye yol açar, az veri gönderilirken güç tasarrufu sağlar.</translation></message>
+        <message><source>It decides how soon a weak Wi-Fi link is given up.</source><translation>Zayıf bir Wi-Fi bağlantısından ne kadar çabuk vazgeçileceğine karar verir.</translation></message>
+        <message><source>It concerns connections that send little at a time, such as online games.</source><translation>Her seferinde az veri gönderen bağlantılarla ilgilidir, örneğin çevrimiçi oyunlarla.</translation></message>
+        <message><source>The network cable's link sleeps between packets.</source><translation>Kablolu ağ bağlantısı paketler arasında uyur.</translation></message>
+        <message><source>It decides what the network card does while the computer sleeps.</source><translation>Bilgisayar uyurken ağ kartının ne yapacağına karar verir.</translation></message>
+        <message><source>Programs on this computer send each other messages this way.</source><translation>Bu bilgisayardaki programlar birbirine bu yolla ileti gönderir.</translation></message>
+        <message><source>A radio that is off saves power.</source><translation>Kapalı bir kablosuz verici güç tasarrufu sağlar.</translation></message>
+        <message><source>It concerns suspend, hibernation and devices at rest.</source><translation>Askıya alma, hazırda bekletme ve boştaki aygıtlarla ilgilidir.</translation></message>
+        <message><source>USB devices sleep when they are not used.</source><translation>USB aygıtları kullanılmayınca uyur.</translation></message>
+        <message><source>How a PCIe link sleeps shows while its device is idle and when it wakes.</source><translation>PCIe bağlantısının nasıl uyuduğu, aygıt boştayken ve uyanırken fark edilir.</translation></message>
+        <message><source>It limits the speed of a PCIe link.</source><translation>PCIe bağlantısının hızını sınırlar.</translation></message>
+        <message><source>Only old PCI devices notice it, and Autotune cannot see whether one of them matters to you.</source><translation>Yalnızca eski PCI aygıtlarında fark edilir ve otomatik ayar bunlardan birinin senin için önemli olup olmadığını göremez.</translation></message>
+        <message><source>It concerns mice, keyboards, controllers and other USB devices.</source><translation>Fare, klavye, oyun kolu ve diğer USB aygıtlarıyla ilgilidir.</translation></message>
+        <message><source>It is the wait after a USB drive is plugged in.</source><translation>USB disk takıldıktan sonraki bekleme süresidir.</translation></message>
+        <message><source>The sound chip sleeps between sounds.</source><translation>Ses çipi sesler arasında uyur.</translation></message>
+        <message><source>It concerns what the graphics chip draws.</source><translation>Grafik çipinin çizdikleriyle ilgilidir.</translation></message>
+        <message><source>The graphics chip shares its power with the processor.</source><translation>Grafik çipi gücünü işlemciyle paylaşır.</translation></message>
+        <message><source>It dims the screen and changes the colours to save power.</source><translation>Güç tasarrufu için ekranı karartır ve renkleri değiştirir.</translation></message>
+        <message><source>It sets the clock of the graphics chip.</source><translation>Grafik çipinin saat hızını belirler.</translation></message>
+        <message><source>It concerns a screen that shows a still picture.</source><translation>Durağan görüntü gösteren ekranla ilgilidir.</translation></message>
+        <message><source>It is a regular wake-up of the graphics chip.</source><translation>Grafik çipini düzenli olarak uyandırır.</translation></message>
+        <message><source>It decides when an idle graphics card is switched off.</source><translation>Boştaki ekran kartının ne zaman kapatılacağına karar verir.</translation></message>
+        <message><source>It sets the clock of the AI processor.</source><translation>Yapay zekâ işlemcisinin saat hızını belirler.</translation></message>
+        <message><source>It concerns how often the battery is read.</source><translation>Pilin ne sıklıkta okunduğuyla ilgilidir.</translation></message>
+        <message><source>It sets how often the power limits follow the load.</source><translation>Güç sınırlarının yükü ne sıklıkta izleyeceğini belirler.</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>Computing</source><translation>Hesaplama</translation></message>
+        <message><source>Files</source><translation>Dosyalar</translation></message>
+        <message><source>Network</source><translation>Ağ</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>%1 (on the side)</source><translation>%1 (dolaylı)</translation></message>
+        <message><source>Chosen for: %1.</source><translation>Şunun için seçildi: %1.</translation></message>
+        <message><source>Chosen for what this goal touches only on the side: %1.</source><translation>Bu hedefin yalnızca dolaylı ilgilendiği bir iş için seçildi: %1.</translation></message>
+        <message><source>This goal is not about it, but a measurement on this computer spoke for it.</source><translation>Bu hedefin konusu değil ama bu bilgisayardaki bir ölçüm bunu destekledi.</translation></message>
+        <message><source>Left out for this goal: %1</source><translation>Bu hedef için dışarıda bırakılanlar: %1</translation></message>
     </context>
 </TS>

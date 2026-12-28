@@ -19,6 +19,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
 ### Optimize and Autotune
+- **Autotune says what each setting is for.** The panel at the right names what the chosen goal is about, each proposed change what it was chosen
+  for and why, and "Left out for this goal, and why" what the goal has no use for. A setting's own panel shows the same. "Not possible here" now
+  lists only what this computer cannot take.
+- Closing the page while a number field had the focus could crash it; fixed.
 - **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
   was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
   setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.

@@ -54,6 +54,7 @@
 #include "autotunereport.h"
 #include "diagsources.h"
 #include "effectadvice.h"
+#include "workloadnote.h"
 #include "integerunits.h"
 
 #include <memory>
@@ -457,6 +458,8 @@ OptimizeTab::~OptimizeTab() {
     // row and status maps are gone. Stop UI callbacks before member destruction.
     for (auto *process : findChildren<QProcess *>(Qt::FindDirectChildrenOnly))
         process->disconnect(this);
+    // A number box that has the focus reports the end of editing while it goes, too.
+    for (auto *box : findChildren<Int64SpinBox *>()) box->disconnect(this);
 }
 
 void OptimizeTab::buildUi() {
@@ -5049,9 +5052,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(l);
     }
 
-    QStringList off;
+    QStringList off, forGoal;
+    const auto unneeded = autotunereport::leftOut(d, true);
     for (const auto &s : d.value("skipped").toArray()) {
         const QString key = s.toObject().value("key").toString(), reason = s.toObject().value("why").toString();
+        if (unneeded.contains(key)) { forGoal << key; continue; }
         const Row *r = row(key);
         off << (reason.isEmpty() || !r || !r->available ? key : QStringLiteral("%1 (%2)").arg(key, reason));
     }
@@ -5062,6 +5067,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
                                   : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
                            .arg(values.size() - notLoaded.size()).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
+    if (!forGoal.isEmpty()) foot->setText(foot->text() + QLatin1Char('\n') + workloadnote::tr(QT_TRANSLATE_NOOP("WorkloadNote", "Left out for this goal: %1")).arg(forGoal.join(QStringLiteral(", "))));
     v->addWidget(foot);
     v->addStretch();
     tabs->setCurrentWidget(recommendations);
