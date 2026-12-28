@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Optimize and Autotune
+- **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
+  those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
+  A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
   documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
   An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.

@@ -349,6 +349,8 @@ need a source for the estimate shown before the first run. Autotune weighs the e
 - **confidence**: 1 where someone published a measurement, 0.75 where the direction comes from documentation or source code.\n\n\
 A setting enters the plan when its score reaches the margin for estimates (0.016 unless you change it), the change costs no stability, the setting still has its\n\
 stock value and nothing below keeps it for you. Of several settings with the same effect only the best one is taken.\n\
+A setting that the workloads of the goal do not notice stays out whatever its score is, and one they touch only on the side needs twice the margin\n\
+(see \"What a goal is for\" in AUTOTUNE.md).\n\
 Nothing here was measured on your machine. The size of an effect is a judgement; the source backs its direction.\n");
     let mut group = "";
     for r in RESEARCH {

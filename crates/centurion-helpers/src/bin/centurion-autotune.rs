@@ -114,7 +114,10 @@ fn goal_cmd(args: &[String]) {
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
     } else {
         let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "Goal:     {}\nMachine:  {}\nWeights:  {}\n", goal.label(), out["profile_summary"].as_str().unwrap_or(""), out["weights"]);
+        let named = |relation: &str| out["workloads"].as_array().into_iter().flatten().filter(|w| w["relation"] == relation)
+            .filter_map(|w| w["label"].as_str()).collect::<Vec<_>>().join(", ");
+        let _ = writeln!(o, "Goal:     {}\nFor:      {} (on the side: {})\nMachine:  {}\nWeights:  {}\n", goal.label(), named("direct"), named("indirect"),
+                         out["profile_summary"].as_str().unwrap_or(""), out["weights"]);
         if let Some(e) = out["evidence_summary"].as_str().filter(|e| !e.is_empty()) { let _ = writeln!(o, "Observed: {e}\n"); }
         let values = out["preset"]["values"].as_object().cloned().unwrap_or_default();
         let why = out["rationale"].as_object().cloned().unwrap_or_default();
@@ -135,8 +138,11 @@ fn goal_cmd(args: &[String]) {
         for i in out["live_issues"].as_array().into_iter().flatten() {
             let _ = writeln!(o, "  live value: {} - {}", i["key"].as_str().unwrap_or(""), i["message"].as_str().unwrap_or(""));
         }
-        if let Some(sk) = out["skipped"].as_array().filter(|a| !a.is_empty()) {
-            let _ = writeln!(o, "\n  not offered here: {}", sk.iter().filter_map(|s| s["key"].as_str()).collect::<Vec<_>>().join(", "));
+        for (title, code) in [("not offered here", Value::Null), ("left out, nothing this goal is for notices it", json!("irrelevant")),
+                              ("left out, too small for what the goal touches only on the side", json!("indirect_small")),
+                              ("left to you, its use for this goal cannot be told", json!("uncertain"))] {
+            let keys: Vec<&str> = out["skipped"].as_array().into_iter().flatten().filter(|s| s["code"] == code).filter_map(|s| s["key"].as_str()).collect();
+            if !keys.is_empty() { let _ = writeln!(o, "\n  {title}: {}", keys.join(", ")); }
         }
         let pr = |v: &Value| -> String {
             v.as_object().map(|m| m.iter().map(|(k, x)| format!("{k} {:+.1} % ± {:.1}", x[0].as_f64().unwrap_or(0.0) * 100.0, x[1].as_f64().unwrap_or(0.0) * 100.0))
