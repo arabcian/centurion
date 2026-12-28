@@ -6449,6 +6449,10 @@ mod tests {
         let mut cal = Calibration::default();
         cal.kernel = "7.4.1-x".into();
         cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.2));
+        // These runs were CPU-bound by other processes. An unexplained 0.2 on AC means a legacy display penalty.
+        for r in &cal.rows {
+            cal.row_why.insert((r.sess, r.t), BTreeMap::from([("busy".into(), r.w)]));
+        }
         let p = progress(&cal, Phase::Idle, &fs);
         assert!(p.runs == 100 && p.stage() == Stage::Base, "{}", p.line());
         assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.2 * calib::OTHER_KERNEL).abs() < 1e-9);
