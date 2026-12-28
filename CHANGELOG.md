@@ -18,6 +18,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
   computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
   every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **One refused setting no longer takes the whole preset back.** Each setting stands for itself, only settings that belong together go back together.
+  Harmless ones stay at once; the 20 second trial is for risky settings only. The reply and the history name every setting that did not hold, with the
+  value, the reason and the limit.
+- **A value the computer froze on is remembered.** It is on disk before it is tried. After a crash it is not applied again by itself. Scenes, games
+  and startup write risky values only if they were kept once on this computer; those in presets already stored count as kept.
 - **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
   documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
   An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.

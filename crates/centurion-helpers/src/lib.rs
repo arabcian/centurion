@@ -93,6 +93,7 @@ pub mod tune;
 pub mod tunerefusal;
 pub mod tunerisk;
 pub mod tunehistory;
+pub mod tunesuspect;
 pub mod wakeup;
 pub mod wifi;
 pub mod wlog;
