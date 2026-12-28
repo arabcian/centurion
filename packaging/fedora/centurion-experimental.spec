@@ -106,6 +106,7 @@ fi
 %{_bindir}/nvcurve
 %{_bindir}/centurion-gamemode
 %{_bindir}/centurion-safe-mode
+%{_bindir}/centurion-collect
 %{_bindir}/centurion-intel-uv
 %{_bindir}/centurion-autotune
 %{_bindir}/centurion-calibrate
@@ -116,6 +117,7 @@ fi
 %{_bindir}/centurion-gpustress
 %{_bindir}/centurion-cpustress
 %dir %{_libexecdir}/centurion
+%{_libexecdir}/centurion/collect
 %{_libexecdir}/centurion/legion-profile-helper
 %{_libexecdir}/centurion/fwattr-helper
 %{_libexecdir}/centurion/ryzen-co-helper

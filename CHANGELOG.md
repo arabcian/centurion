@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Start, exit and hardware report
+- **A laptop that is not in the model list gets its tray icon at once.** The question whether to report the model held up the start: until it was
+  answered there was no tray icon, and a logout or `kill` in that time was lost, so Centurion had to be killed. It no longer waits for the answer.
+- **`centurion-collect`** makes the hardware report of `lpm-collect.sh` from an installed Centurion, without a copy of the repository.
+- System Information keeps "Related tools" beside its title at 1280 px, and Daily Traffic Charts has a Close key when there is no traffic record.
+
 ### NVIDIA page: editing the V/F curve
 - **A click on a selected point no longer moves it.** One pixel of trembling could shift it by up to 169 MHz. A dragged point now moves exactly as far
   as the mouse and stops at the offset limit; raised points can be dragged further up.

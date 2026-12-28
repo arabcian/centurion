@@ -248,7 +248,7 @@ private:
 static QString pageAbout(const QString &key) {
     static const QHash<QString, const char *> ABOUT = {
         {QStringLiteral("overview"), QT_TRANSLATE_NOOP("HealthTab", "One card per area with its level, and suggested next steps.")},
-        {QStringLiteral("sysinfo"), QT_TRANSLATE_NOOP("HealthTab", "What this computer is: model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery.")},
+        {QStringLiteral("sysinfo"), QT_TRANSLATE_NOOP("HealthTab", "Model, firmware, processor, memory, graphics, displays, drives, network and battery of this computer.")},
         {QStringLiteral("diagnostics"), QT_TRANSLATE_NOOP("HealthTab", "Check a symptom, scan this boot, take live measurements or review earlier boots.")},
         {QStringLiteral("evidence"), QT_TRANSLATE_NOOP("HealthTab", "This boot's faults per component: CPU, kernel, memory, PCIe, disks, file systems, GPUs, thermal, USB, audio, radios and firmware.")},
         {QStringLiteral("investigations"), QT_TRANSLATE_NOOP("HealthTab", "Read-only boot regression, NVMe, USB, sleep, CO, GPU and incident investigations.")},

@@ -274,24 +274,27 @@ static void warnUnknownModel() {
     if (st.value(QStringLiteral("unknown_model/dismissed")).toString() == model) return;
 
     const QString info = sysinfo::reportInfo();
-    QMessageBox box(QMessageBox::Warning, MainText::tr("Centurion — model not supported"),
+    // Shown, not waited for: a blocked start had no tray icon and lost the quit signals of a logout.
+    auto *box = new QMessageBox(QMessageBox::Warning, MainText::tr("Centurion — model not supported"),
                     MainText::tr("This model (%1) is not supported yet.\n\n"
                                  "Centurion has not been tested on it, and some firmware features may be "
                                  "missing or behave differently. Please send your system information on GitHub "
                                  "so support can be added.").arg(model));
-    box.setDetailedText(info);
-    auto *report = box.addButton(MainText::tr("Report on GitHub"), QMessageBox::AcceptRole);
-    auto *copy = box.addButton(MainText::tr("Copy system info"), QMessageBox::ActionRole);
-    auto *cont = box.addButton(MainText::tr("Continue"), QMessageBox::RejectRole);
-    box.setDefaultButton(report);
-    box.setEscapeButton(cont);
+    box->setObjectName(QStringLiteral("unknownModel"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setDetailedText(info);
+    auto *report = box->addButton(MainText::tr("Report on GitHub"), QMessageBox::AcceptRole);
+    auto *copy = box->addButton(MainText::tr("Copy system info"), QMessageBox::ActionRole);
+    auto *cont = box->addButton(MainText::tr("Continue"), QMessageBox::RejectRole);
+    box->setDefaultButton(report);
+    box->setEscapeButton(cont);
     auto *dontAsk = new QCheckBox(MainText::tr("Don't show again for this model"));
-    box.setCheckBox(dontAsk);
+    box->setCheckBox(dontAsk);
 
-    for (;;) {
-        box.exec();
-        if (box.clickedButton() == copy) { QApplication::clipboard()->setText(info); continue; }
-        if (box.clickedButton() == report) {
+    copy->disconnect();  // copying leaves the box open
+    QObject::connect(copy, &QPushButton::clicked, box, [info] { QApplication::clipboard()->setText(info); });
+    QObject::connect(box, &QDialog::finished, box, [box, report, dontAsk, info, model, file = st.fileName()] {
+        if (box->clickedButton() == report) {
             QApplication::clipboard()->setText(info);  // in case the browser drops a long query
             QUrl url(QStringLiteral(CENTURION_ISSUES_URL));
             QUrlQuery q;
@@ -301,9 +304,9 @@ static void warnUnknownModel() {
             url.setQuery(q);
             QDesktopServices::openUrl(url);
         }
-        break;
-    }
-    if (dontAsk->isChecked()) st.setValue(QStringLiteral("unknown_model/dismissed"), model);
+        if (dontAsk->isChecked()) QSettings(file, QSettings::IniFormat).setValue(QStringLiteral("unknown_model/dismissed"), model);
+    });
+    box->show();
 }
 
 /// Applies the application style sheet when the first window is polished, which showing or measuring it does before
@@ -476,7 +479,6 @@ int main(int argc, char **argv) {
     // After the build: see theme.h. A start in the tray waits until a window needs it.
     if (withWindow || raisePending) theme::applySheet(app);
     else app.installEventFilter(new SheetOnFirstWindow(&app));
-    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
 
     (new DbusApi(&win))->registerOnBus();
     // Wire alerts once, even on desktops without a system tray. Only
@@ -486,6 +488,7 @@ int main(int argc, char **argv) {
     perfprobe::mark("tray_ready");
     perfprobe::watchWindow(&win);
     if (withWindow || raisePending) win.show();
+    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
 
     if (auto *t = win.findChild<QTabWidget *>(); t && qEnvironmentVariableIsSet("CENTURION_TAB"))
         t->setCurrentIndex(qEnvironmentVariableIntValue("CENTURION_TAB"));
