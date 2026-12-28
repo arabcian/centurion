@@ -5,9 +5,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### Hardware report from an installed Centurion
-- **`centurion-collect`** makes the hardware report of `lpm-collect.sh` from an installed Centurion, without a copy of the repository.
-
 ### New page layout, drawn plainly
 - The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
   glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
