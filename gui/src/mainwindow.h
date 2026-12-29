@@ -63,7 +63,10 @@ public:
     bool canQuit();
     /// Closing the window stops the live measurements: asks first and names them. False: keep the window open.
     bool confirmStopMeasurements();
+    /// Fixed fans go back to Auto before a signal or the end of the session ends the process, within EXIT_FANS_MS.
+    static constexpr int EXIT_FANS_MS = 5000;
     bool prepareForSignalExit();
+    void returnFansAtSessionEnd();
     void setForceQuit(bool v) { forceQuit_ = v; }
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.
@@ -114,6 +117,7 @@ private:
     QStringList observedOperations_, operationHistory_;
     bool safeModeRunning_ = false;
     bool safeModePending_ = false;
+    bool exitFansAsked_ = false, exitFansLate_ = false;  // a quit signal asked for Auto fans; it has waited long enough
     bool coSearchNavigationLocked_ = false;
     QList<QWidget *> pageHistory_;
     int pageHistoryPos_ = -1;

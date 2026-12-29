@@ -18,9 +18,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Each row shows the value in use under **Now**; before, it only stood in the editor.
 
 ### Fixed
-- **NVIDIA: an unconfirmed trial no longer stays because one driver call failed.** The way back is tried again and ends at stock when the previous
-  settings cannot be put back. A reset to stock no longer writes the old offsets back when it cannot be verified.
-- The GPU curve guard also resets the VRAM offset, and ends a running trial together with the VRAM lock and power limit it had set.
 - **A device that went away no longer blocks scene and preset switches.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
