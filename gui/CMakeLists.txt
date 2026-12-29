@@ -94,7 +94,7 @@ set(CENTURION_GUI_SOURCES
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
     src/reactivelighting.cpp src/reactivelighting.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
-    src/soundsource.cpp src/soundsource.h src/soundring.h src/pipewiresound.h
+    src/soundsource.cpp src/soundsource.h src/soundring.h src/roomgate.h src/pipewiresound.h src/songwatch.cpp src/songwatch.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
@@ -458,12 +458,12 @@ if(CENTURION_BUILD_TESTS)
         $<FILTER:$<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS>,EXCLUDE,^CENTURION_HELPER_DIR=>
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp tests/homeguard_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import regression rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals stress gputrial)
+    foreach(scenario lock coverify hooks game amd policy history rule fullrule inherit tab import regression rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals stress gputrial)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
-    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window hiddenlimits draft chargelimit unknownturbo panel)
+    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window hiddenlimits draft chargelimit unknownturbo panel misc)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
         set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     endforeach()
@@ -753,6 +753,9 @@ if(CENTURION_BUILD_TESTS)
         src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-healthcenter-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-healthcenter-test PRIVATE QT_NO_KEYWORDS)
+    if(CENTURION_SANITIZE)  # a missing reading (NaN) made an integer; "undefined" leaves this check out
+        target_compile_options(centurion-healthcenter-test PRIVATE -fsanitize=float-cast-overflow)
+    endif()
     add_test(NAME healthcenter COMMAND centurion-healthcenter-test)
     add_executable(centurion-healthevidence-test tests/healthevidence_test.cpp src/healthevidence.cpp src/healthevidence.h
         src/diagreportview.h src/theme.cpp src/theme.h ${DIAG_TEST_SOURCES})
@@ -819,7 +822,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
-        src/soundsource.cpp src/soundsource.h src/soundring.h
+        src/soundsource.cpp src/soundsource.h src/soundring.h src/songwatch.cpp src/songwatch.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
         src/lighting.cpp src/lighting.h
@@ -829,6 +832,7 @@ if(CENTURION_BUILD_TESTS)
         src/unlock.cpp src/unlock.h src/operationevents.h
         src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
+    set_source_files_properties(tests/reactivelighting_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
     if(TARGET Qt6::Multimedia)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
@@ -1103,6 +1107,12 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
+        add_executable(centurion-songwatch-test tests/songwatch_test.cpp src/songwatch.cpp src/songwatch.h)
+        target_link_libraries(centurion-songwatch-test PRIVATE Qt6::DBus)
+        target_compile_definitions(centurion-songwatch-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME songwatch COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-songwatch-test>)
+        set_tests_properties(songwatch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
         # Audit additions: real-bus ownership changes, first activation and sensor clients.
         add_executable(centurion-notifyowner-test tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
         target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus Qt6::Gui)
