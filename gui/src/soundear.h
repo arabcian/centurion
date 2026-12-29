@@ -53,6 +53,8 @@ public:
     /// Beats a minute, and whether the next ones are known.
     double tempo() const { return 60 / (even_ ? repeat_ : tracker_.pace()); }
     bool locked() const { return quiet_ < 2 && (repeat_ > 0 || aksak() || tracker_.believed()); }
+    /// When the bass drum was last heard.
+    double kickAt() const { return drums_[0]; }
     /// Seconds until the next expected beat is to be drawn; Never when none is known.
     static constexpr double Never = 1000;
     double next() const {

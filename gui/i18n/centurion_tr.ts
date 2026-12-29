@@ -42421,8 +42421,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Renkleri döndür</translation>
     </message>
     <message>
-        <source>Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice.</source>
-        <translation>Ses efektleri 14 saniyede bir, vuruşla birlikte başka bir renk takımına geçer. Ekran efektleri 16 saniyede bütün renk çemberini dolaşır. Özgün renklerde kalmak için kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
+        <source>Sound effects change to another set of colors every eight bars, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice.</source>
+        <translation>Ses efektleri sekiz ölçüde bir, vuruşla birlikte başka bir renk takımına geçer. Ekran efektleri 16 saniyede bütün renk çemberini dolaşır. Özgün renklerde kalmak için kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
     </message>
     <message>
         <source>Breathe</source>
