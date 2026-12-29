@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Sound effects
+- **They wake the computer less.** Centurion reads the sound from PipeWire itself instead of through `parec`, which stays for PulseAudio. The window
+  wakes 31 instead of 111 times a second while music plays (measured in a virtual machine with a virtual output, not on a laptop).
+- **Silence is rest.** After 10 seconds without sound nothing is drawn until something plays, and the sound card can go to sleep. `parec` kept it awake.
+- **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
+  twice between two beats.
+- Only the four effects that show the spectrum still work it out.
+
 ### Optimize
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
   weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
@@ -40,6 +48,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
   all the same, only the run in progress is measured again.
+- **An interrupted calibration can go on.** After a stop, a pulled charger or a crash, the Calibration window shows the time that was left and offers
+  Resume, with the same choices, or Discard. Nothing starts by itself.
 - **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.

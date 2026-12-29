@@ -103,6 +103,10 @@ struct MotionHistory {
 };
 
 LampLayout streamLayout(const QJsonObject &status);
+/// Takes the newest sound into `state` without drawing: `pcm` as for audioFrame(), `changeColors` for "Rotate colors".
+void hearAudio(const LampLayout &layout, const QByteArray &pcm, AudioLevels &state, LiveMode mode, bool changeColors, bool *hasSignal = nullptr);
+/// "Save power on battery": whether a frame is due, `seconds` after the last one drawn. One on every beat, two between.
+bool thriftyFrame(const AudioLevels &state, unsigned drawnBeats, double seconds);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
                       std::optional<double> paletteTurns = {});

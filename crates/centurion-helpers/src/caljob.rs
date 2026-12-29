@@ -10,6 +10,8 @@ const CANCEL: &str = "/run/centurion/calibrate-now-stop.json";
 const PROGRESS: &str = "/run/centurion/calibrate-now-progress.json";
 const SCENE: &str = "/run/centurion/calibrate-now-scene.json";
 const VERIFY: &str = "/run/centurion/verify-now-preset.json";
+/// What an ended calibration left unmeasured (`note_rest`). On disk, so it outlives a crash and a power cut.
+const REST: &str = "/var/lib/centurion/calibrate-resume.json";
 const PRESET_MAX: u64 = 256 * 1024;
 const VERIFY_ROUNDS: u64 = 4;
 const COMMAND_LOCK: &str = "calibrate-now-command";
@@ -131,6 +133,35 @@ pub fn check(req: &Value) -> Result<(), String> {
     own_weights(req)?;
     option_args(&req["options"])?;
     Ok(())
+}
+/// Whole minutes a job still has to measure while `session` (from 1; 0 = none yet) has run for `secs`. A session that
+/// ended early, with nothing left to decide, counts as done.
+fn rest_minutes(sessions: u64, budget: u64, session: u64, secs: u64) -> u64 {
+    if session == 0 { return sessions * budget; }
+    sessions.saturating_sub(session) * budget + budget.saturating_sub(secs / 60)
+}
+/// Sessions and minutes per session for `left` minutes, about as long as the job's own and within what a request may ask.
+fn rest_plan(left: u64, budget: u64) -> Option<(u64, u64)> {
+    if left < 5 || budget == 0 { return None; }
+    let sessions = ((left + budget / 2) / budget).clamp(1, left / 5).max(left.div_ceil(60)).min(MAX_SESSIONS);
+    Some((sessions, (left / sessions).min(60)))
+}
+/// The record of an unfinished calibration: a request like the one that started it, for the time that is left.
+/// Nothing in it is trusted: the window shows it and sends it as an ordinary request, checked like any other.
+fn rest_record(id: &str, job: &Value, left: u64) -> Option<Value> {
+    let (sessions, budget) = rest_plan(left, job["budget"].as_f64()? as u64)?;
+    let mut request = json!({"sessions":sessions, "budget":budget});
+    for key in ["scene", "own", "options"] { if !job[key].is_null() { request[key] = job[key].clone(); } }
+    Some(json!({"version":1, "id":id, "minutes":left, "request":request, "t":now()}))
+}
+/// Keeps on disk what is left of the job `id`, or takes the record away when that is too little for a session.
+/// A failure costs only the offer to go on, never the calibration.
+pub fn note_rest(id: &str, job: &Value, left: u64) {
+    let done = match rest_record(id, job, left) {
+        Some(v) => crate::write_root_file(REST, v.to_string().as_bytes()),
+        None => { let _ = std::fs::remove_file(REST); Ok(()) }
+    };
+    if let Err(e) = done { eprintln!("unfinished calibration not noted: {e}"); }
 }
 /// Puts back what an interrupted calibration left changed (`centurion-calibrate --restore`), if anything.
 pub fn recover() -> Result<(), String> {
@@ -396,12 +427,14 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     }
     let mut stopping = false;
     s["state"] = json!("running");
+    let (mut measuring, mut since, mut left) = (0, Instant::now(), sessions * budget);
     let mut last = Instant::now() - Duration::from_secs(3);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 // Killed before it could put everything back: its guard does that now (`centurion-calibrate __guard`).
                 let t = Instant::now();
+                if !verify && status.code() == Some(0) { note_rest(id, &s, 0); }
                 while recovery_pending() && t.elapsed() < Duration::from_secs(30) { std::thread::sleep(Duration::from_millis(200)); }
                 let detail = tail.lock().ok().map(|t| String::from_utf8_lossy(&t).trim().chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect::<String>()).unwrap_or_default();
                 return Ok(finish(&mut s, status.code(), &detail));
@@ -427,8 +460,13 @@ pub fn supervise(id: &str) -> Result<i32, String> {
             if let Some(p) = read(PROGRESS).filter(|p| matches_id(p, id)) {
                 s["session"] = p["session"].clone();
                 s["phase"] = p["phase"].clone();
-            if p["write_limited"] == true { s["write_limited"] = json!(true); }
+                if p["write_limited"] == true { s["write_limited"] = json!(true); }
             }
+            let session = s["session"].as_u64().unwrap_or(0);
+            if session != measuring { (measuring, since) = (session, Instant::now()); }
+            // Once a minute: the time that is left, for a run that is stopped, loses its power source or crashes.
+            let rest = rest_minutes(sessions, budget, session, since.elapsed().as_secs());
+            if !verify && !stopping && rest < left { left = rest; note_rest(id, &s, left); }
             if write_status(&mut s).is_err() && !stopping {
                 // A calibration that cannot be observed must end gracefully.
                 unsafe { libc::kill(child.id() as i32, libc::SIGINT); }
@@ -526,6 +564,23 @@ mod tests {
                     json!({"fan_max":1}), json!({"io_budget":0}), json!({"io_budget":"5"}), json!({"dir":"/tmp"})] { assert!(args(bad.clone()).is_err(), "{bad}"); }
         assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["cpu"]}})).is_ok());
         assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["?"]}})).is_err());
+    }
+    #[test]
+    fn an_interrupted_job_leaves_a_request_for_the_rest() {
+        // Two sessions of 15 minutes, cut after 20: ten are left.
+        assert_eq!(rest_minutes(2, 15, 2, 5 * 60 + 20), 10);
+        assert_eq!((rest_minutes(2, 15, 0, 90), rest_minutes(2, 15, 1, 59), rest_minutes(2, 15, 2, 7200)), (30, 30, 0));
+        assert_eq!([4, 5, 10, 22, 23, 40, 89].map(|left| rest_plan(left, 15)), [None, Some((1, 5)), Some((1, 10)), Some((1, 22)), Some((2, 11)), Some((3, 13)), Some((6, 14))]);
+        let job = json!({"sessions":2, "budget":15, "scene":"Game", "options":{"groups":["cpu"]}, "own":null, "pid":7, "reapply":"x"});
+        let v = rest_record("a", &job, 10).unwrap();
+        assert_eq!(v["request"], json!({"sessions":1, "budget":10, "scene":"Game", "options":{"groups":["cpu"]}}));
+        assert_eq!(v["minutes"], 10);
+        assert!(rest_record("a", &job, 4).is_none());
+        // Whatever was left, the record is a request the helper takes, and never one for more time.
+        for budget in 5..=60 { for left in 5..=MAX_SESSIONS * budget {
+            let (s, b) = rest_plan(left, budget).unwrap();
+            assert!(params(&json!({"sessions":s, "budget":b})).is_ok() && s * b <= left && s * b + s > left, "{left} of {budget}: {s} x {b}");
+        } }
     }
     #[test]
     fn completion_never_claims_restore_from_signal_or_unresolved_journal() {

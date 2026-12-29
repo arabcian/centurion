@@ -1,6 +1,7 @@
 #include "../src/lightingframes.h"
 #include "lamplayout319.h"
 
+#include "../src/soundring.h"
 #include <QColor>
 #include <QJsonArray>
 #include <QSet>
@@ -11,7 +12,9 @@
 #include <cstdlib>
 #include <iostream>
 #include <numbers>
+#include <memory>
 #include <random>
+#include <thread>
 #include <utility>
 
 using namespace lighting;
@@ -414,6 +417,79 @@ static void soundTests(const LampLayout &board, const LampLayout &zones) {
     }
 }
 
+// "Save power on battery": every beat has its frame, and between two beats there are two at most.
+static void thriftTests() {
+    QVector<double> kicks;
+    for (int i = 0; i < 20; ++i) kicks << 0.5 + 0.5 * i;
+    const auto song = drums(11, kicks);
+    const LampLayout layout{{QPointF(0, 0), QPointF(1, 1)}};
+    int drawn = 0, all = 0;
+    unsigned shown = 0;
+    double since = 0;
+    play(layout, song, LiveMode::BassBloom, 0.033, [&](double at, const QByteArray &, const AudioLevels &levels) {
+        since += levels.seconds;
+        const unsigned beats = levels.beats[0].count;
+        const bool due = thriftyFrame(levels, shown, since);
+        check(due || beats == shown, "a beat never waits");
+        if (at > 4) all += 1, drawn += due;
+        if (due) shown = beats, since = 0;
+    });
+    check(drawn >= all / 7 && drawn <= all / 4, "about three frames to a beat");
+
+    // Only the effects that show the spectrum work it out; every one hears the beat.
+    const QByteArray block = song.sliced(AudioRate / 2 * AudioSampleBytes, AudioBlockBytes);
+    for (const LiveMode mode : soundModes) {
+        AudioLevels levels;
+        bool signal = false;
+        hearAudio(layout, block, levels, mode, false, &signal);
+        const bool spectrum = mode == LiveMode::Audio || mode == LiveMode::SoundLoom || mode == LiveMode::StereoWings || mode == LiveMode::ChordGarden;
+        check(signal && levels.loud[SoundEar::Bass] > 0, "every effect hears the sound");
+        check((levels.stereo[0] > 0) == spectrum, "the spectrum is worked out where it is shown");
+        for (int i = 0; i < 20; ++i) hearAudio(layout, QByteArray(AudioBlockBytes, '\0'), levels, mode, false, &signal);
+        check(!signal, "silence is no signal");
+    }
+}
+
+// The ring between PipeWire's thread and the window.
+static void ringTests() {
+    const auto number = [](const QByteArray &pcm, qsizetype i) { return qFromLittleEndian<quint32>(pcm.constData() + i * 4); };
+    const auto count = [](quint32 from, quint32 samples) {
+        QByteArray pcm(samples * 4, Qt::Uninitialized);
+        for (quint32 i = 0; i < samples; ++i) qToLittleEndian(from + i, pcm.data() + i * 4);
+        return pcm;
+    };
+    auto ring = std::make_unique<SoundRing>();
+    check(ring->take(100).isEmpty(), "an empty ring");
+    ring->write(count(0, 50), 50);
+    const auto first = ring->take(100);
+    check(first == count(0, 50) && ring->take(100).isEmpty(), "every sample comes once");
+    ring->write(count(50, 300), 300);
+    check(ring->take(100) == count(250, 100), "the newest are kept");
+    ring->write(count(350, 40000), 40000);
+    check(ring->take(100000) == count(40350 - SoundRing::Capacity, SoundRing::Capacity), "a full ring holds the newest");
+
+    ring = std::make_unique<SoundRing>();
+    constexpr quint32 all = 3'000'000;
+    std::thread writer([&] {
+        for (quint32 at = 0; at < all; at += 1000) ring->write(count(at, 1000), 1000);
+    });
+    qint64 last = -1;
+    while (last + 1 < all) {
+        const auto pcm = ring->take(12000);
+        for (qsizetype i = 0; i < pcm.size() / 4; ++i) {
+            const qint64 value = number(pcm, i);
+            check(i ? value == last + 1 : value > last, "what is read is whole and in order, however fast the writer is");
+            last = value;
+        }
+    }
+    writer.join();
+
+    check(!audible(QByteArray(400, '\0'), 400), "zeros are silence");
+    QByteArray click(400, '\0');
+    qToLittleEndian(qint16(-60), click.data() + 200);
+    check(audible(click, 400), "a quiet click is heard");
+}
+
 static void roleTests(const LampLayout &board) {
     const auto count = [&](LampRole role) { return std::count(board.roles.cbegin(), board.roles.cend(), role); };
     check(board.lamps.size() == 319 && count(LampRole::Rear) == 142 && count(LampRole::Front) == 56,
@@ -475,6 +551,8 @@ static void flashTests() {
 
 int main() {
     const auto board = streamLayout(lamps319());
+    thriftTests();
+    ringTests();
     roleTests(board);
     flashTests();
     earTests(board);

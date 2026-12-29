@@ -82,6 +82,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Choose at least one group.</source><translation>En az bir grup seçin.</translation></message>
         <message><source>Choose at least one situation.</source><translation>En az bir durum seçin.</translation></message>
         <message><source>All groups</source><translation>Bütün gruplar</translation></message>
+        <message><source>Unfinished calibration: %1 left</source><translation>Yarım kalan kalibrasyon: %1 kaldı</translation></message>
+        <message><source>Resume</source><translation>Sürdür</translation></message>
+        <message><source>Measures for the time that was left, with the same choices. What was measured before counts.</source><translation>Kalan süre kadar, aynı seçimlerle ölçer. Önceki ölçümler sayılır.</translation></message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Does not offer it again. The finished measurements stay.</source><translation>Bir daha önermez. Biten ölçümler kalır.</translation></message>
         <message numerus="yes"><source>%n group(s)</source><translation><numerusform>%n grup</numerusform></translation></message>
         <message><source>about %1</source><translation>yaklaşık %1</translation></message>
         <message><source>every value has been measured, new runs refine the result</source><translation>her değer ölçülmüş, yeni ölçümler sonucu iyileştirir</translation></message>
@@ -18336,6 +18341,7 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Calibration stopped — recovery journals clear.</source>
             <translation>Kalibrasyon durduruldu — kurtarma günlükleri temiz.</translation>
         </message>
+        <message><source>An unfinished calibration with %1 min left can be resumed.</source><translation>Yarım kalan kalibrasyon sürdürülebilir (%1 dk kaldı).</translation></message>
         <message>
             <source>Another calibration is scheduled for the next boot.</source>
             <translation>Bir sonraki açılış için başka bir kalibrasyon zamanlanmış.</translation>
@@ -42564,8 +42570,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Ses modu varsayılan oynatma monitörünü kullanır ve parec gerektirir. Ekran yakalama X11’de birincil ekranı, desteklenen Wayland derlemelerinde masaüstü ekran seçicisini kullanır.</translation>
     </message>
     <message>
-        <source>Audio reactive lighting requires parec and a playback monitor.</source>
-        <translation>Sese duyarlı aydınlatma için parec ve bir oynatma monitörü gerekir.</translation>
+        <source>Sound effects need PipeWire or parec.</source>
+        <translation>Ses efektleri için PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Screen color sync requires X11 or Wayland screen capture support.</source>
@@ -42660,8 +42666,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Tuş düzeni canlı efekt başladığında okunur.</translation>
     </message>
     <message>
-        <source>Needs parec and a playback monitor.</source>
-        <translation>parec ve bir oynatma izleyicisi gerekir.</translation>
+        <source>Needs PipeWire or parec.</source>
+        <translation>PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Needs X11 or Wayland screen capture support.</source>
@@ -42672,8 +42678,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Efekt seçmek için klavye aydınlatmasının kilidini açın.</translation>
     </message>
     <message>
-        <source>Sound effects · needs parec and a playback monitor</source>
-        <translation>Ses efektleri · parec ve bir oynatma izleyicisi gerekir</translation>
+        <source>Sound effects · needs PipeWire or parec</source>
+        <translation>Ses efektleri · PipeWire veya parec gerekir</translation>
     </message>
     <message>
         <source>Screen effects · needs X11 or Wayland screen capture</source>
@@ -42752,8 +42758,12 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
-            <source>Audio reactive lighting requires parec.</source>
-            <translation>Ses duyarlı aydınlatma için parec gerekir.</translation>
+            <source>Save power on battery</source>
+            <translation>Pilde güç tasarrufu</translation>
+        </message>
+        <message>
+            <source>On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth.</source>
+            <translation>Pilde ses efektleri klavyeyi sürekli değil, her vuruşta ve iki vuruş arasında iki kez yeniler. Hareket daha az akıcı olur.</translation>
         </message>
         <message>
             <source>Screen capture support is unavailable.</source>
@@ -52414,8 +52424,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <translation>logind olmadan ekran parlaklığı</translation>
     </message>
     <message>
-        <source>Lighting that follows sound</source>
-        <translation>Sesi izleyen aydınlatma</translation>
+        <source>Lighting that follows sound, where PipeWire cannot be read directly</source>
+        <translation>Sesi izleyen aydınlatma, PipeWire doğrudan okunamıyorsa</translation>
     </message>
     <message>
         <source>Lighting that follows the screen on Wayland</source>

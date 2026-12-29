@@ -590,6 +590,12 @@ freeze sets always stay; every drop is reported on stderr (the oldest set used t
   asks to return to the defaults first and offers to apply the active preset again at the end. Both happen in the
   one authorized request (`calibrate_now` with `restore`, `recover` and `reapply`; the preset is applied by name
   from the approved store only). A run that ends early says why in a window.
+- **Going on:** a calibration that was stopped, lost its power source or crashed leaves the time it still had, with
+  its choices, in `/var/lib/centurion/calibrate-resume.json` (renewed once a minute, taken away when a calibration
+  completes; less than five minutes are not kept). The window then shows *Unfinished calibration: 10 min left* with
+  *Resume* and *Discard*; nothing starts by itself. *Resume* sends an ordinary `calibrate_now` request: the same
+  checks and questions, and the scene is read anew. The new sessions count the runs that were saved. For a boot
+  calibration, only whole sessions are counted as done.
 
 ## Calibrating at the next boot
 
