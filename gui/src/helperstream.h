@@ -12,8 +12,9 @@ public:
     using QObject::QObject;
     ~HelperStream() override;
     /// `launcher` is pkexec, except in tests.
-    void start(const QString &launcher, const QString &helper, const QJsonObject &request);
-    void stop();
+    void start(const QString &launcher, const QString &helper, const QJsonObject &request, const QStringList &arguments = {});
+    /// `lastWords` is written before stdin closes, for a helper that tells a deliberate end from a lost caller.
+    void stop(const QByteArray &lastWords = {});
 
 Q_SIGNALS:
     void line(const QJsonObject &reply);

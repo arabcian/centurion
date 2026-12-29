@@ -12,6 +12,7 @@ namespace onscreen { class PollPause; }
 #include <optional>
 #include <utility>
 
+class HelperStream;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -325,6 +326,11 @@ private:
     QSet<QString> lowManualFans_;         // fan keys with 0 < target < max
     void noteFanTarget(const QString &key, int rpm);
     void checkFanGuard();
+    // The guard above ends with this process. A root helper holds the other end of a pipe meanwhile and returns
+    // the fans to Auto if the pipe closes without a release: a crash or SIGKILL.
+    HelperStream *fanWatch_ = nullptr;
+    bool fanWatchFailed_ = false;  // it ended by itself: not started again until the next fan write
+    void syncFanWatch(bool mayStart);
     void requestFanRecovery();
     bool fanRecovery_ = false;  // only cleared by verified all-Auto readback
     int fanRecoveryAttempts_ = 0;

@@ -15,6 +15,7 @@
 #include "deviceinfodialog.h"
 #include "i18n.h"
 #include "fancurvedialog.h"
+#include "helperstream.h"
 #include "lighting.h"
 #include "memorydialog.h"
 #include "sceneicons.h"
@@ -3297,6 +3298,7 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
         fanRecoveryAttempts_ = 0;
         fanGuardMisses_ = 0;
         if (fanGuard_ && lowManualFans_.isEmpty()) fanGuard_->stop();
+        syncFanWatch(false);
         const QString msg = fullSpeedKept ? tr("All fan targets verified as Auto; EC Full Speed stays on.")
             : fs ? tr("All fans back to Auto — verified by firmware read-back.")
             : tr("All fan targets verified as Auto; EC Full Speed flag is not available.");
@@ -3506,6 +3508,7 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             return;
         }
         fanTouched_ = true;
+        fanWatchFailed_ = false;
         const int rpm = value.toInt();
         // Arm conservatively for a low target request; disarm only on read-back.
         const auto row = std::find_if(fans_.cbegin(), fans_.cend(), [&](const FanRow &f) { return f.key == key; });
@@ -3551,6 +3554,8 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             else showStatus(QStringLiteral("%1 → %2").arg(key, eff));
         }
         else showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000);
+        // The write was just authorised, so starting the watch asks for nothing more.
+        if (r.ok() && key.startsWith(QLatin1String("fan"))) syncFanWatch(true);
         if (!deviceQueue_.isEmpty()) {
             const auto next = deviceQueue_.takeFirst();
             setDevice(next.first, next.second);
@@ -3579,7 +3584,30 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
     }
     if (lowManualFans_.isEmpty() && !fanRecovery_) { fanGuard_->stop(); fanGuardMisses_ = 0; }
     else if (!fanGuard_->isActive()) fanGuard_->start();
+    syncFanWatch(silentAccess());  // without it, starting would raise a password prompt nobody asked for
     guardGpuTemperature();
+}
+
+void HomeTab::syncFanWatch(bool mayStart) {
+    if (!hasGuardedFans()) {
+        if (!fanWatch_) return;
+        fanWatch_->stop("release\n");
+        std::exchange(fanWatch_, nullptr)->deleteLater();
+        return;
+    }
+    if (fanWatch_ || fanWatchFailed_ || !mayStart) return;
+    QString launcher = privileged::pkexecPath();
+#ifdef CENTURION_HOME_TEST
+    launcher = QCoreApplication::applicationFilePath();  // the test binary plays the helper
+#endif
+    fanWatch_ = new HelperStream(this);
+    connect(fanWatch_, &HelperStream::ended, this, [this, watch = fanWatch_](const QString &) {
+        if (fanWatch_ != watch) return;
+        std::exchange(fanWatch_, nullptr)->deleteLater();
+        fanWatchFailed_ = true;
+        showStatus(tr("The fan crash guard is not running: if Centurion crashes, a fixed fan speed stays."), 10000);
+    });
+    fanWatch_->start(launcher, QStringLiteral("legion-profile-helper"), {}, {QStringLiteral("--fan-guard")});
 }
 
 /// A fixed speed nobody can check against a temperature is not left standing.

@@ -26,6 +26,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
 - **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
   reported as failed but the capped value stayed.
+- **A fixed fan speed no longer outlives a crashed Centurion.** While Centurion guards a fixed speed below the maximum, a root helper waits at the
+  other end of a pipe and returns the fans to Auto if Centurion crashes or is killed.
 
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
