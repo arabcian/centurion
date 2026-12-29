@@ -75,7 +75,7 @@ RDEPEND="
 		sys-apps/ethtool
 	)
 	nvidia? ( x11-drivers/nvidia-drivers )
-	ryzen-smu? ( app-admin/ryzen_smu )
+	ryzen-smu? ( >=app-admin/ryzen_smu-0.4.2_p20261218 )
 	sensors? ( sys-apps/lm-sensors )
 	vulkan? ( media-libs/vulkan-loader )
 	X? (
