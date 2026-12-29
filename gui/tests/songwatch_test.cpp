@@ -27,6 +27,9 @@ int main(int argc, char **argv) {
     if (!QDBusConnection::sessionBus().isConnected()) return 77;
     auto player = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("player"));
     SongWatch watch;
+    // The match rule goes to the bus without waiting; a call on the same connection returns only after the bus has it.
+    QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+                                                                     QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetId")));
     int songs = 0, pauses = 0, plays = 0;
     QObject::connect(&watch, &SongWatch::songChanged, [&] { ++songs; });
     QObject::connect(&watch, &SongWatch::paused, [&](bool on) { ++(on ? pauses : plays); });
