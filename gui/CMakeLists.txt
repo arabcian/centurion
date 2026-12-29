@@ -93,7 +93,7 @@ set(CENTURION_GUI_SOURCES
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
+    src/reactivelighting.cpp src/reactivelighting.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
     src/soundsource.cpp src/soundsource.h src/soundring.h src/pipewiresound.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
@@ -818,7 +818,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-screeneffects-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
-        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
+        src/reactivelighting.cpp src/reactivelighting.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/soundsource.cpp src/soundsource.h src/soundring.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
