@@ -1143,8 +1143,8 @@ fn refused_last(cal: &Calibration, phase: Phase) -> Vec<(String, String)> {
 /// value is out of the pair count for the same reason.
 ///
 /// Runs count as they do in the model (`Calibration::row_say`): a disturbed run or one of another
-/// kernel is part of a measurement. Runs of other kernels bring a value at most half way, so the first
-/// full session on a new kernel measures every value there instead of polishing the old kernel's answer.
+/// kernel is part of a measurement. Runs of other kernels bring a value all but one run of the way: every
+/// value is still tried on a new kernel, and the old kernel's measurements are not paid for again.
 fn progress(cal: &Calibration, phase: Phase, factors: &[Factor]) -> Progress {
     progress_for(cal, phase, factors, calib::bench_version(phase))
 }
@@ -1183,7 +1183,7 @@ fn progress_for(cal: &Calibration, phase: Phase, factors: &[Factor], bv: u8) -> 
     let total = nf * nf.saturating_sub(1) / 2;
     let seen2 = (0..nf).flat_map(|a| (a + 1..nf).map(move |b| (a, b))).filter(|(a, b)| co[a * nf + b] >= 1.5).count();
     Progress {
-        runs, sessions: sess.len(), main_min: vc.iter().flatten().map(|(here, other)| here + other.min(BASE_RUNS / 2.0)).min_by(f64::total_cmp).unwrap_or(0.0),
+        runs, sessions: sess.len(), main_min: vc.iter().flatten().map(|(here, other)| here + other.min(BASE_RUNS - 1.0)).min_by(f64::total_cmp).unwrap_or(0.0),
         pairs2: if total == 0 { 1.0 } else { seen2 as f64 / total as f64 }, crowded: crowded.round() as usize,
         crowd_need: if nf < 10 { 0 } else { 24.max(nf) }, refined: refined.iter().filter(|x| **x).count(),
         numeric: factors.iter().filter(|f| is_numeric(f)).count(),
@@ -6544,8 +6544,8 @@ mod tests {
         // Full runs of the old kernel shorten the base stage, they do not replace it ...
         cal.put_session(Phase::Idle, 2, rows(2, 50, "7.3.9-x", 1.0));
         assert_eq!(progress(&cal, Phase::Idle, &fs).stage(), Stage::Base);
-        // ... one session on the new kernel ends it, and a patch release is the same kernel.
-        cal.put_session(Phase::Idle, 3, rows(3, 3, "7.4.0-x", 1.0));
+        // ... one run of each value on the new kernel ends it, and a patch release is the same kernel.
+        cal.put_session(Phase::Idle, 3, rows(3, 1, "7.4.0-x", 1.0));
         assert!(progress(&cal, Phase::Idle, &fs).stage() > Stage::Base);
         // The design: a dose needs one full run's worth on this kernel.
         let cfg = |v: f64| vec![(vec![kv("vm.a", "1"), kv("vm.b", "1")], v); 20];

@@ -8,7 +8,7 @@
 //! objectives (latency, throughput, power, memory). Records accumulate in
 //! /var/lib/centurion/signature.json, tied to a hardware
 //! fingerprint; an estimate is the recency- and kernel-weighted mean of the
-//! last records (half-life 180 days; other kernel versions count 0.8) and
+//! last records (half-life 180 days; other kernel versions count 0.9) and
 //! carries its evidence weight `n`, so autotune can trust it more the more
 //! often it was seen. Numeric knobs get a dose-response curve (see `curve`).
 //!
@@ -61,7 +61,7 @@ pub const HALF_LIFE_DAYS: f64 = 180.0;
 /// What a measurement from another kernel series (major.minor) counts. Flat: two series back count as much
 /// as one. A series lasts about ten weeks, so this and the half-life meet in every signature: with 0.5 and
 /// 90 days, hours of calibration were down to 29 % one series later; now they keep about 60 %.
-pub const OTHER_KERNEL: f64 = 0.8;
+pub const OTHER_KERNEL: f64 = 0.9;
 /// What a measurement from another BIOS or microcode counts (microcode comes with ordinary system updates).
 pub const OTHER_FIRMWARE: f64 = 0.85;
 /// Rows age in steps of this many seconds, counted from the phase's newest row (`age_ref`). A row's
