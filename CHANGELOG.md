@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Backported from experimental
 
+#### Documentation
+- The handbook now covers the Optimizations views, all Health pages, CO Search, Curve Shaper and PBO, SMU telemetry and the newer
+  commands. New: an index of `docs/`, CONTRIBUTING and SECURITY.
+
 #### Lenovo firmware
 - **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level, GPU power limits and PL1 tau.** Mapped from that BIOS's
   ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU (RTX 4070:
@@ -17,6 +21,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
 
 #### Optimize and Autotune
+- **A new kernel costs less of the old measurements.** A run from another kernel version counts 0.9 instead of 0.8, and old runs now cover up to 5 of
+  the 6 runs a value needs (before: 3), so a new kernel tries every value once and then goes on to pairs and doubts.
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
   weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
   chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
