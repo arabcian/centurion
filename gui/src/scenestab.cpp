@@ -2024,6 +2024,7 @@ static FwShown fwShown(const QString &key) {
         {"ppt_pl1_spl", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL1 · sustained")}, {"ppt_pl2_sppt", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL2 · short boost")}, {"ppt_pl3_fppt", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL3 · fast peak")},
         {"cpu_temp", QT_TRANSLATE_NOOP("ScenesTab", "CPU temperature target")}, {"gpu_nv_ctgp", QT_TRANSLATE_NOOP("ScenesTab", "GPU cTGP")}, {"gpu_nv_ppab", QT_TRANSLATE_NOOP("ScenesTab", "GPU Dynamic Boost ceiling")},
         {"gpu_nv_cpu_boost", QT_TRANSLATE_NOOP("ScenesTab", "GPU Dynamic Boost floor")}, {"gpu_temp", QT_TRANSLATE_NOOP("ScenesTab", "GPU temperature target")},
+        {"ppt_pl1_tau", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL1 time window")},
         {"ppt_cpu_cl", QT_TRANSLATE_NOOP("ScenesTab", "CPU cross-load limit")}, {"gpu_nv_ac_offset", QT_TRANSLATE_NOOP("ScenesTab", "GPU AC baseline offset")},
     };
     // The firmware's own display names (sysfs), read once: they do not change while the app runs.

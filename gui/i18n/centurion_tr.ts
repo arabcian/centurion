@@ -9013,6 +9013,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>GPU Dynamic Boost ceiling</source><translation>GPU Dynamic Boost üst sınırı</translation></message>
         <message><source>GPU Dynamic Boost floor</source><translation>GPU Dynamic Boost alt sınırı</translation></message>
         <message><source>GPU temperature target</source><translation>GPU sıcaklık hedefi</translation></message>
+        <message><source>CPU PL1 time window</source><translation>CPU PL1 zaman penceresi</translation></message>
         <message><source>CPU cross-load limit</source><translation>CPU çapraz yük sınırı</translation></message>
         <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
         <message><source>unchanged</source><translation>değiştirilmez</translation></message>

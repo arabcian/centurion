@@ -243,6 +243,10 @@ fn fake_firmware(expr: &str) -> String {
                else if expr.ends_with("0x3") { format!("{{0x{:02x}, 0x00}}", fw[5]) }
                else { "Error: AE_NOT_FOUND".into() };
     }
+    if let Some(i) = expr.split(".WQA4 ").nth(1) {   // the lighting table: white keyboard and logo fitted
+        return match i { "0x0" => "{0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01}", "0x2" => "{0x03, 0x01, 0x00, 0x02, 0x01, 0x00, 0x00}",
+                         _ => "{0xFF, 0x00, 0x00, 0x06, 0x00, 0x04, 0x03}" }.into();
+    }
     if args.is_empty() { return "Error: AE_NOT_FOUND".into(); }   // the other GameZone reads: not on this fake
     let slot = |a: &[u8]| match a[..4] { [0, 2, 0x1E, 0] => Some(1), [0, 3, 0x1E, 0] => Some(2), [0, 2, 8, 1] => Some(3), _ => None };
     if expr.contains(".WMAE 0x0 0x11 ") {

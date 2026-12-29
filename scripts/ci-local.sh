@@ -99,9 +99,9 @@ part_rust() {
   run cargo-test cargo test --workspace --locked --no-fail-fast
   if cargo clippy --version >/dev/null 2>&1; then run cargo-clippy cargo clippy --workspace --all-targets --locked -- -D warnings
   else report SKIPPED cargo-clippy "needs clippy"; fi
-  # CI repeats this one as root; here it runs in a private namespace of your own user, or says that it was skipped.
+  # CI repeats these as root; here they run in a private namespace of your own user, or say that they were skipped.
   if grep -q 'skipped, no private mount namespace' "$logs/cargo-test.log"; then
-    report SKIPPED tune_trial "no private mount namespace for your user"
+    report SKIPPED "tune_trial, kwcn54_writes" "no private mount namespace for your user"
   fi
 }
 part_gpustress() {

@@ -60,7 +60,12 @@ int firmwareHelper(char **argv) {
             QJsonObject o{{"min", key == QByteArray("ctgp") ? 5 : 1}, {"max", key == QByteArray("ctgp") ? 150 : 25}};
             if (ec.contains(key) && !has("deaf")) { o["value"] = ec.value(key); o["writable"] = !has("fixed"); }
             else { o["error"] = "no answer"; o["writable"] = false; }
+            if (has("list") && key == QByteArray("ctgp")) { o["min"] = 80; o["max"] = 150; o["allowed"] = QJsonArray{80, 85, 120, 130, 135, 150}; }
             values[key] = o;
+        }
+        if (ec.contains("pl1_tau")) {
+            values["pl1_tau"] = QJsonObject{{"min", 20}, {"max", 160}, {"value", ec.value("pl1_tau")}, {"writable", true}, {"allowed", QJsonArray{20, 24, 28, 32, 40, 48, 56, 160}}};
+            reply["pl1_tau_s"] = ec.value("pl1_tau");
         }
         reply["acpi"] = true;
         reply["values"] = values;
@@ -216,6 +221,39 @@ static void limits(FwattrTab &f) {
     idle(f);
     CHECK(f.status_->text().contains("140 requested, the firmware holds 135") && row(f, "gpu_nv_ctgp").info.current == 135);
     QFile::remove(root + "/clamp");
+
+    // Firmware that lists its values instead of a range: only those are sent, a value in between goes to the nearest one.
+    put(root + "/list", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").spin->minimum() == 80 && row(f, "gpu_nv_ctgp").spin->singleStep() == 5);
+    row(f, "gpu_nv_ctgp").spin->setValue(123);
+    CHECK(f.snapped(row(f, "gpu_nv_ctgp")) == 120);
+    row(f, "gpu_nv_ctgp").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
+    // PL1 tau: a row of its own on the 16IRX8's BIOS only, instead of the read-only one.
+    const auto hasTau = [&] { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [](const auto &r) { return r.info.name == QLatin1String("ppt_pl1_tau"); }); };
+    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN54WW"));
+    auto withTau = json("ec.json");
+    withTau["pl1_tau"] = 56;
+    put("ec.json", withTau);
+    CHECK(!hasTau() && f.tauSlider_);
+    f.rebuild();
+    idle(f);
+    CHECK(hasTau() && !f.tauSlider_ && row(f, "ppt_pl1_tau").spin->value() == 56);
+    row(f, "ppt_pl1_tau").spin->setValue(43);
+    row(f, "ppt_pl1_tau").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("pl1_tau") == 40 && row(f, "ppt_pl1_tau").info.current == 40 && f.status_->text().contains("ppt_pl1_tau = 40 (readback matches)"));
+    fwattrTestMachine = machine;
+    withTau = json("ec.json");
+    withTau.remove("pl1_tau");
+    put("ec.json", withTau);
+    QFile::remove(root + "/list");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").info.wmiAllowed.isEmpty() && row(f, "gpu_nv_ctgp").spin->singleStep() == 1);
 
     // The inspector's access column: the app lock and a row that may not be written (FW-10).
     const auto access = [&] {

@@ -503,19 +503,30 @@ pub fn known_at(dmi: &Path) -> bool {
 
 fn mapped_83ru() -> bool { mapped_83ru_at(Path::new("/sys/class/dmi/id")) }
 
-fn mapped_83ru_at(dmi: &Path) -> bool {
+fn mapped_83ru_at(dmi: &Path) -> bool { mapped_at(dmi, "83RU", "16AFR10H") }
+
+/// The exact machine type, and a gaming DMI name that carries the platform code.
+fn mapped_at(dmi: &Path, machine_type: &str, platform: &str) -> bool {
     let product = read(dmi,"product_name");
-    check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
+    check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with(machine_type)
         && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key| {
         // The DMI name itself, not a label type_label() derived from the type.
         let name = read(dmi,key);
-        names_family(&name) && name.split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H"))
+        names_family(&name) && name.split_whitespace().any(|word| word.eq_ignore_ascii_case(platform))
     })
         && known_at(dmi)
 }
 
 pub fn verified_firmware()->bool {
     mapped_83ru() && matches!(read(Path::new("/sys/class/dmi/id"),"bios_version").as_str(),"SMCN19WW"|"SMCN20WW")
+}
+
+/// Legion Pro 5 16IRX8 on the BIOS whose DSDT was read (KWCN54WW). It maps the firmware lights and the GPU
+/// power limits only: nothing else verified_firmware() stands for exists there in the same form.
+pub fn kwcn_firmware()->bool { kwcn_firmware_at(Path::new("/sys/class/dmi/id")) }
+
+fn kwcn_firmware_at(dmi: &Path) -> bool {
+    mapped_at(dmi, "82WK", "16IRX8") && read(dmi,"bios_version") == "KWCN54WW"
 }
 
 // Separate permission records: qualifying a memory layout never enables CPU OC.
@@ -1043,6 +1054,21 @@ mod llt_handoff_tests {
         }
         assert!(!mapped_83ru_at(&dmi("LENOVO", "83F2", full, full).0));
         assert!(!mapped_83ru_at(&dmi("ASUSTeK", "83RU", full, full).0));
+    }
+
+    #[test]
+    fn kwcn_map_needs_the_exact_model_and_bios() {
+        let full = "Legion Pro 5 16IRX8";
+        let at = |vendor, mt, name, bios: &str| {
+            let d = dmi(vendor, mt, name, name);
+            std::fs::write(d.0.join("bios_version"), format!("{bios}\n")).unwrap();
+            kwcn_firmware_at(&d.0)
+        };
+        assert!(at("LENOVO", "82WK", full, "KWCN54WW") && at("LENOVO", "82WKCTO1WW", full, "KWCN54WW"));
+        for bios in ["KWCN53WW", "KWCN55WW", "SMCN19WW", ""] { assert!(!at("LENOVO", "82WK", full, bios), "{bios}"); }
+        assert!(!at("LENOVO", "82WR", "Legion Pro 7 16IRX8", "KWCN54WW"), "same BIOS family, another machine");
+        assert!(!at("LENOVO", "82WK", "", "KWCN54WW") && !at("LENOVO", "82WK", "16IRX8", "KWCN54WW"));
+        assert!(!at("ASUSTeK", "82WK", full, "KWCN54WW"));
     }
 
     #[test]
