@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace lighting {
 
@@ -46,6 +47,8 @@ public:
         if (!planned_ && n_ >= last_ + period_ / 2) plan();
         if (planned_ && n_ >= next_) {
             planned_ = false;
+            const double gap = next_ - std::exchange(lastPlace_, next_);
+            pace_ = std::abs(gap / pace_ - 1) > 0.12 ? period_ : pace_ + (gap - pace_) * 0.08;
             last_ = next_;
             beat_ = (beat_ + 1) % Beats;
         }
@@ -74,6 +77,17 @@ public:
         return false;
     }
 
+    /// Seconds until the first beat or kick that sounds more than `from` seconds from now; 1000 = none is expected.
+    /// Before the next beat has been planned it is one period away.
+    double next(double from) const {
+        double in = 1000;
+        for (const auto &event : events_)
+            if (const double at = (event.in - n_) * Step; event.power > 0 && (event.beat || event.kick) && at > from) in = std::min(in, at);
+        if (in < 1000 || !believed()) return in;
+        const double at = ((planned_ ? next_ : last_) + period_ - n_) * Step;
+        return at > std::max(0.0, from) ? at : 1000;
+    }
+
     /// For UnevenBeat, in steps: the time, how strong the hit at step `i` was for the beat and in all bands together,
     /// whether the last step() looked for the tempo, and how much of the sound repeats after `lag` < longest() steps.
     static constexpr int Kept = 640;
@@ -89,8 +103,13 @@ public:
 
     /// Seconds from one beat to the next.
     double period() const { return period_ * Step; }
+    /// The same, evened out over the last beats.
+    double pace() const { return pace_ * Step; }
     /// How sure the next beat is, 0..1.
     double sure() const { return sure_; }
+    /// Below this people talking would light beats too.
+    static constexpr double Sure = 0.4;
+    bool believed() const { return sure_ >= Sure; }
 
 private:
     static constexpr int N = Kept, SearchEvery = 47, Beats = 4, Slots = 4 * Beats, Tempi = 101;
@@ -185,8 +204,7 @@ private:
 
     // Everything from the next beat to the one after it.
     void expect() {
-        // Below 0.4 people talking would light beats too.
-        const double shown = sure_ < 0.4 ? 0 : std::min(1.0, 0.5 + 2.5 * (sure_ - 0.4));
+        const double shown = believed() ? std::min(1.0, 0.5 + 2.5 * (sure_ - Sure)) : 0;
         for (auto &event : events_)
             if (event.in > next_ - period_ / 8) event.power = 0;
         size_t free = 0;
@@ -248,6 +266,7 @@ private:
     int lags_ = 0;
     std::array<float, Tempi> tempi_ = [] { std::array<float, Tempi> t; t.fill(1); return t; }();
     double period_ = 0.5 / Step, last_ = -1000, next_ = 0;
+    double pace_ = 0.5 / Step, lastPlace_ = -1000;
     bool planned_ = false;
     int elsewhere_ = 0;
     int beat_ = 0, turned_ = 0;

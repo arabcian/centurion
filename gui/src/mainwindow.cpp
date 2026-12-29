@@ -277,7 +277,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         });
     } else if (zone4) {
         // Older 4-zone RGB keyboard: its own, much smaller page under the same tab name.
-        auto *zone = new Zone4Tab(*lightingAccess_);
+        auto *zone = zone4_ = new Zone4Tab(*lightingAccess_);
         if (reactiveLighting_) {
             // The zones, live effects and Resource Reactive as sections under the access bar.
             auto *page = new QWidget;
@@ -963,7 +963,7 @@ QStringList MainWindow::activeGuiOperations() const {
     if (nvidia_ && nvidia_->busy()) out << tr("NVIDIA Curve");
     if (amdgpu_ && amdgpu_->operationActive()) out << tr("AMD GPU");
     if (fwattr_ && fwattr_->operationActive()) out << tr("Firmware");
-    if (lighting_ && lighting_->operationActive()) out << tr("Lighting");
+    if ((lighting_ && lighting_->operationActive()) || (zone4_ && zone4_->operationActive())) out << tr("Lighting");
     if (health_->backup() && health_->backup()->operationActive()) out << tr("Backup / restore");
     if (health_->cooling() && health_->cooling()->operationActive()) out << tr("Cooling test");
     for (auto *trial : findChildren<TrialBar *>()) if (trial->running()) out << tr("Curve trial");
@@ -1028,7 +1028,7 @@ bool MainWindow::canQuit() {
     }
     QStringList unsaved;
     for (const auto *page : findChildren<ScenesTab *>()) if (page->hasUnappliedChanges()) unsaved << tr("Scenes");
-    if (lighting_ && lighting_->hasUnappliedChanges()) unsaved << tr("Lighting");
+    if ((lighting_ && lighting_->hasUnappliedChanges()) || (zone4_ && zone4_->hasUnappliedChanges())) unsaved << tr("Lighting");
     if (unsaved.isEmpty()) return confirmStopMeasurements();
     const bool discard = QMessageBox::question(this, tr("Unsaved changes"),
         tr("Leaving Centurion will discard unsaved changes on these pages:") + QStringLiteral("\n\n") + unsaved.join(QLatin1Char('\n')),

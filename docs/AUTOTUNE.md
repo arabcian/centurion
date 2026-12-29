@@ -95,6 +95,11 @@ earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use
 value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
 back, unless this goal's own rule names another value.
 
+**Choosing values.** In the lists of the Experimental look a press on the proposed value takes it, a press on the running
+value leaves it alone. This also works for the values beside the plan ("You can try by hand", left out for the goal,
+weighed and left out); Apply and "Save as preset…" then include them, and a new proposal keeps them as long as it still
+names them.
+
 **Fewer changes.** Of two values that win by about the same (within one margin) the one in effect stays.
 
 In the report: `workloads` lists the goal's workloads with `relation` (`direct`, `indirect`). Each of `decisions` has
@@ -312,7 +317,10 @@ beginning with a reference run; the model gives every segment an offset of its o
 of sessions (leave-one-session-out, parking) still sees one session. `row_seg` in the signature holds the
 segments after the first. On battery the whole machine is read: a run under another brightness than its
 segment's first run counts 20 % there, until the size of that effect has been measured. Rows weakened by the
-earlier rule (any change, 20 %, also on AC) stay as they are.
+earlier rule (any change, 20 %, also on AC) count in full again when they are read, in a segment of their
+own, because they do not say whether the brightness changed or the panel went off. Rows from before the
+causes were kept are known by a weight of exactly 0.2, which no other rule gave. The file keeps the stored
+weight; rows measured on battery stay weakened.
 
 **Power source interruptions.** A session watches its power source before and after every run. A
 charger pulled during an AC session (or plugged in during a battery session) moves the firmware
@@ -320,6 +328,18 @@ limits and the power reading: the run in flight is thrown away and the session w
 minutes for the source to come back (then settles 5 s). If it does not, the session ends cleanly
 with exit status 75; the boot calibration takes that as "wait for AC and run the session again"
 instead of giving up.
+
+**Sleep.** While it measures, the calibration holds a sleep lock (`systemd-inhibit` or `elogind-inhibit`, whichever
+is there), so the desktop's automatic sleep does not split it. On AC the screen may still go off: that costs one
+reference run and saves energy. On battery it stays on, because the whole machine's power is read there. A sleep the
+user asks for is refused or asks for confirmation for that time, as the desktop does with any such lock; the lid keeps
+its own setting. Without either tool a note says so and the calibration goes on. A sleep that happens all the same is
+seen in the clocks (`CLOCK_BOOTTIME` runs on, `CLOCK_MONOTONIC` stands still): the run it interrupted is thrown away
+and the next one is a reference. The lock ends with the process, however that ends.
+
+**Saving.** Every phase writes its runs to the signature after at most six measured ones, also in the first scan and
+between single settings, where it used to wait for the end. A crash, a freeze or a power cut costs no more than those
+six. The models are not refitted for it.
 
 **Values the kernel refuses.** A value whose write fails (or whose files cannot be read back, so
 nothing would really change) is left out of the rest of the session: designs, doubt-driven picks,
@@ -331,8 +351,11 @@ whose files were all skipped measured the reference under the candidate's label 
 reference runs, the reference runs' scatter per objective, runs that counted less (busy machine,
 forced idle, display or drive state), refused values, runs thrown away, power-source waits.
 Why a run counts less is kept beside its row (`row_why`: busy CPU, IRQ/disk/network/GPU traffic, power
-or thermal limit, power budget, SLC cache, display) and shown per phase; rows from before this was
-recorded say "unknown cause".
+or thermal limit, SLC cache, display on battery) and shown per phase; rows from before this was
+recorded say "unknown cause". A run that started with a full power budget counts in full: the model has a
+term for the budget kept with the row. It used to count half as well; such rows are read without that
+factor (`recovered` in the report counts the rows that got weight back). A run is thrown away for forced
+idle or for more than about 3 CPUs of other programs, never because small causes came together.
 Eight runs thrown away in a row (a machine that stays busy, a drive that stays at its warning
 temperature, firmware power capping) end the phase with what it measured. The storage phase is not
 planned at all on a drive whose temperature cannot be read (NVMe hwmon, or the `drivetemp` module
@@ -567,6 +590,12 @@ freeze sets always stay; every drop is reported on stderr (the oldest set used t
   asks to return to the defaults first and offers to apply the active preset again at the end. Both happen in the
   one authorized request (`calibrate_now` with `restore`, `recover` and `reapply`; the preset is applied by name
   from the approved store only). A run that ends early says why in a window.
+- **Going on:** a calibration that was stopped, lost its power source or crashed leaves the time it still had, with
+  its choices, in `/var/lib/centurion/calibrate-resume.json` (renewed once a minute, taken away when a calibration
+  completes; less than five minutes are not kept). The window then shows *Unfinished calibration: 10 min left* with
+  *Resume* and *Discard*; nothing starts by itself. *Resume* sends an ordinary `calibrate_now` request: the same
+  checks and questions, and the scene is read anew. The new sessions count the runs that were saved. For a boot
+  calibration, only whole sessions are counted as done.
 
 ## Calibrating at the next boot
 
@@ -894,7 +923,7 @@ in the phase's newest session - is left out of these counts: it can never reach
 4. *Confirmation.* The best configuration the models predict per goal is
    measured (2–4×) and compared with the prediction: `as predicted` or
    `SURPRISE` (tolerance: twice the prediction's sd combined with the goal's run-to-run noise
-   as the model measured it - it was a fixed 2 %); either way it joins the data. The count is
+   as the model measured it, or as this session's own reference runs scatter when that is more); either way it joins the data. The count is
    kept in the session's quality record (`checks`, `surprises`), and every check (and every
    `--verify` with a prediction) is logged as (predicted mean, sd, observed) in the signature's
    `predcheck` (last 200). `--show` prints the share of the last 50 inside ±2 sd and a five-bin
@@ -1173,6 +1202,17 @@ process per objective (Bayesian regression in kernel form):
   the large effects and read some of them as nil. The common scale has a boundary-avoiding
   prior: with little data its most likely value was often zero, which reads as "certainly no
   effect";
+- **a score has a limit**: every metric's change is cut at ±0.5, and an objective read from one family
+  (memory, power under load) is cut there as a whole. On a real signature 22 % of the idle memory scores
+  and 52 % of the storage ones stood on exactly ±0.5. Two changes that each reach the limit still show
+  0.5 together, but the model added them up to 0.9 and called the difference an interaction. A run at
+  the limit is now fitted as "at least this much" (a censored observation, `model::cut_site`), and a
+  prediction bends at the limit (`model::cut`). Predicting the repeated configurations at the end of
+  each session from earlier runs only, the memory error (RMS) fell from 0.155 to 0.003 (idle, 55
+  configurations), 0.110 to 0.029 (load, 35) and 0.068 to 0.018 (storage, 27). On 24 virtual calibrations of machines
+  drawn from that signature's own model, which had no say in the design, the chosen settings gained 15 % more. The
+  rules that choose the next run (`BATCH_BY`) were compared there too and came out level, so today's stays.
+  Objectives of several families are untouched;
 - **sessions are not equally good**: a session's own noise is read from its reference runs
   (robust sd, shrunk towards the typical session's with the few degrees of freedom a handful of
   references carry); a session that credibly scattered more counts by the variance ratio (down to

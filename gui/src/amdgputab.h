@@ -1,11 +1,13 @@
 #pragma once
 namespace onscreen { class PollPause; }
+namespace privileged { struct Result; }
 // AMD GPU tab — overclock, undervolt and efficiency tuning for amdgpu cards
 // (discrete Radeon or the CPU's integrated graphics). The form is built from
 // what the driver reports for the selected card, so every generation gets
 // only the controls it really has:
 //   per-state table (Polaris/Vega10) · V/F curve (Vega20/Navi1x) ·
-//   min/max clocks + voltage offset (Navi2x/RDNA3/APUs) · clock offset (RDNA4)
+//   min/max clocks + voltage offset (Navi2x/RDNA3/APUs) · clock offset (RDNA4) ·
+//   voltage offset alone (some mobile RDNA2)
 // plus performance level, power profile, power limit and PMFW fan settings.
 // Writes go through amdgpu-helper; every Apply is a trial that reverts to
 // the previous settings unless confirmed before the helper deadline.
@@ -50,11 +52,16 @@ private:
     const amdgpu::Card *card() const;
     void selectCard(int i);
     void rebuildForm();
+    void showHardware();
+    void refreshHardware();
+    void restoreDraft();
+    void syncPerfLevel();
     QJsonObject settingsOf(const amdgpu::Snapshot &s) const;
     QJsonObject collect() const;
     void fill(const QJsonObject &s);
     void updateBanner();
     void pollLive();
+    void showReadings(const amdgpu::Live *l);
     void toggleRecording();
     void stopRecording();
     void recordSample(const amdgpu::Card &card, const amdgpu::Live *sample, qint64 bootTime);
@@ -69,6 +76,7 @@ private:
     void resetCard();
     void updateTrialCountdown();
     void endTrial(bool keep, bool nextStep = false, bool resume = false);
+    void enterRecovery(const privileged::Result &r);
     void undervoltStep();
     void applyPreset(int which);
 
@@ -82,6 +90,8 @@ private:
 
     QList<amdgpu::Card> cards_;
     amdgpu::Snapshot snap_;
+    QJsonObject shown_;  // the form as last filled from the driver: what differs from it is the user's draft
+    QJsonObject draft_;  // edits set aside while an undervolt step runs without them
     amdgpu::Live lastLive_;
     QString lastLiveTime_;
     qint64 lastLiveBootMs_ = -1;
@@ -94,6 +104,7 @@ private:
 
     QComboBox *cardCombo_, *presetCombo_, *profileCombo_;
     QLabel *kindLabel_, *banner_, *live_, *status_, *stableLabel_;
+    QList<QLabel *> readings_;  // in the order of READINGS
     QVBoxLayout *formHost_;
     QWidget *form_ = nullptr;
     QFrame *trialBar_;
@@ -101,7 +112,7 @@ private:
     QPushButton *recordButton_;
     QFile *recording_ = nullptr;
     bool recordingJson_ = false;
-    QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
+    QPushButton *applyBtn_, *resetBtn_, *uvBtn_, *keep_, *keepResume_, *loadBtn_, *saveBtn_, *deleteBtn_;
     QTimer *liveTimer_, *trialTimer_;
     QLabel *ppdLabel_;
     QPushButton *ppdButton_;

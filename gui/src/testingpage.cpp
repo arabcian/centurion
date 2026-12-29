@@ -627,7 +627,7 @@ void TestingPage::updateControls() {
     nvmePin_->setEnabled(!nvmeNow_.isEmpty() && nvmeReadAt_ != nvmeReferenceAt_);
     nvmeWatchButton_->setText(nvmeWatch_ ? tr("Stop watching") : tr("Watch temperatures"));
     nvmeWatchButton_->setEnabled(nvmeWatch_ || (!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0));
-    nvmeDrive_->setEnabled(!sampling);
+    nvmeDrive_->setEnabled(!sampling && !nvmeWatch_); // a load runs on the watched drive
     nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
     nvmeLoadStop_->setEnabled(mode_ == Capture::NvmeLoad);
     sleepCount_->setEnabled(!sleep_);
@@ -901,6 +901,7 @@ void TestingPage::cancelSampling() {
 void TestingPage::startWatch() {
     if (!unlock::Manager::instance().unlocked() || !isEnabled() || watch_) return;
     const int minutes = limitsLength_->currentData().toInt();
+    const auto run = ++watchRun_;
     limitSampler_ = std::make_shared<LimitSampler>();
     limitsLoad_->setCurrentIndex(0);
     watch_ = new LimitWatch([this, gpu = limitsGpu_->isChecked()](auto done) {
@@ -915,7 +916,7 @@ void TestingPage::startWatch() {
         showPower();
         if (std::exchange(watchChanges_, log.changes()) != log.changes()) showReport(Limits, log.report());
     });
-    connect(watch_, &LimitWatch::finished, this, [this, minutes, gpu = limitsGpu_->isChecked()] {
+    connect(watch_, &LimitWatch::finished, this, [this, run, minutes, gpu = limitsGpu_->isChecked()] {
         auto log = watch_->log();
         if (log.samples()) {
             const auto [profile, supply] = log.startConditions();
@@ -926,9 +927,9 @@ void TestingPage::startWatch() {
         if (log.samples()) showReport(Limits, log.report());
         // No closing comparison behind the PIN lock.
         if (log.samples() && unlock::Manager::instance().unlocked())
-            readLimitSources([this, log](healthtesting::LimitLog::Sources sources) mutable {
+            readLimitSources([this, run, log](healthtesting::LimitLog::Sources sources) mutable {
                 log.last = std::move(sources);
-                if (!watch_) showReport(Limits, log.report());
+                if (run == watchRun_) showReport(Limits, log.report()); // not over a later observation
             });
         panes_[Limits].status->setText(tr("%1 · %2 samples").arg(log.ended).arg(log.samples()));
         std::exchange(watch_, nullptr)->deleteLater();
@@ -1060,7 +1061,7 @@ void TestingPage::endSleep(const QString &error) {
 }
 
 void TestingPage::readDrives() {
-    if (load_) return;
+    if (load_ || nvmeWatch_) return;
     const auto selected = nvmeDrive_->currentData();
     nvmeDrive_->clear();
     const auto root = QStringLiteral("/sys/class/nvme/");
@@ -1253,7 +1254,7 @@ void TestingPage::sampleNvme() {
             showNvmeCharts(temperature, speed, tr("Reads and writes"), run.limits.value(QStringLiteral("Composite")));
             if (!nvmeBusy_)
                 panes_[Nvme].status->setText(run.samples.last().temps.isEmpty() ? tr("Watching %1 · no temperature could be read").arg(run.name)
-                    : tr("Watching %1 · %2 min · %3 °C").arg(run.name).arg(begin.secsTo(run.samples.last().at) / 60).arg(run.samples.last().temps.value(QStringLiteral("Composite")), 0, 'f', 0));
+                    : tr("Watching %1 · %2 min · %3").arg(run.name).arg(begin.secsTo(run.samples.last().at) / 60).arg(healthtesting::nvmeComposite(run.samples.last())));
         }
         if (begin.secsTo(run.samples.last().at) >= 3600 || (nvmeWatchBesideLoad_ && !load_ && healthtesting::nvmeCooled(run))) endNvmeWatch();
     });

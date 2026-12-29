@@ -129,17 +129,24 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
-QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode, std::optional<double> paletteTurns) {
+// Only these four draw the spectrum; the others need no more than the ear.
+static bool drawsSpectrum(LiveMode mode) {
+    return mode == LiveMode::Audio || mode == LiveMode::SoundLoom || mode == LiveMode::StereoWings || mode == LiveMode::ChordGarden;
+}
+
+void hearAudio(const LampLayout &layout, const QByteArray &pcm, AudioLevels &state, LiveMode mode, bool changeColors, bool *hasSignal) {
+    const bool whole = pcm.size() >= AudioBlockBytes && pcm.size() % AudioSampleBytes == 0;
+    hearSound(state, whole ? pcm : QByteArray(), changeColors);
+    if (!drawsSpectrum(mode)) {
+        if (hasSignal) *hasSignal = std::ranges::any_of(state.ear.level, [](double level) { return level > 0; });
+        return;
+    }
     // About half an octave per band, each at least one FFT bin wide.
     constexpr std::array edges{35, 80, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11300, 16000};
     std::array<double, AudioBands> bands{};
     static_assert(edges.size() - 1 == AudioBands);
     std::array<double, AudioChannels> channelPower{};
     std::array<double, 12> pitches{};
-    AudioLevels transient;
-    AudioLevels &state = levels ? *levels : transient;
-    const bool whole = pcm.size() >= AudioBlockBytes && pcm.size() % AudioSampleBytes == 0;
-    hearSound(state, whole ? pcm : QByteArray(), paletteTurns.has_value());
     if (whole) {
         const QByteArray block = pcm.last(AudioBlockBytes);
         // Combine the channel powers after the FFT so out-of-phase stereo
@@ -227,7 +234,26 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             for (int band = 0; band < AudioBands; ++band) state.rows[0][band] = std::max(state.rows[0][band], row[band]);
         }
     }
+}
+
+bool thriftyFrame(const AudioLevels &state, unsigned drawnBeats, double seconds) {
+    return state.beats[0].count != drawnBeats || seconds >= state.gap / 3;
+}
+
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode, std::optional<double> paletteTurns) {
+    AudioLevels transient;
+    AudioLevels &state = levels ? *levels : transient;
+    hearAudio(layout, pcm, state, mode, paletteTurns.has_value(), hasSignal);
     return drawSound(layout, mode, state);
+}
+
+QByteArray syncFrame(const LampLayout &layout, const AudioLevels &levels) {
+    const int light = int(std::lround(8 + 232 * levels.ear.pulse(levels.ear.beat, 0.07, 0.04)));
+    QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
+    char *to = out.data();
+    for (qsizetype i = 0; i < layout.lamps.size(); ++i) to = writeRgb(to, qRgb(light, light, light));
+    *to = '\n';
+    return out;
 }
 
 static QRgb mix(QRgb a, QRgb b, double weight) {

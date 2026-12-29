@@ -3,6 +3,8 @@
 //!   {"op": "status"}
 //!   {"op": "probe_uv_lock"}   1-tick write test of the Core offset, restored
 //!   {"op": "apply",     "profile": {...}}   validated whole before any write
+//!       "selected_only": true (the Apply button): planes the profile leaves out are not written. Without it the
+//!       profile is a whole one (scenes, tray): a profile that sets voltage puts the other planes back to stock
 //!   {"op": "reset"}                          every voltage plane of this CPU → 0 mV
 //!       apply / reset take "hold": true (scenes): the profile is recorded for centurion-intel-uv-daemon,
 //!       which then keeps it alive instead of its boot profile until the boot config is saved again
@@ -88,7 +90,8 @@ fn run() -> Value {
         // "hold" (scenes): tell centurion-intel-uv-daemon this profile now owns the CPU (see intel_uv_daemon).
         Some("apply") => match profile() {
             Ok((v, p)) => {
-                let mut out = intel_uv::apply_atomic(&p);
+                let selected = obj.get("selected_only").and_then(Value::as_bool).unwrap_or(false);
+                let mut out = if selected { intel_uv::apply_selected(&p) } else { intel_uv::apply_atomic(&p) };
                 if out["ok"] == true {
                     let name = v["name"].as_str().filter(|n| !n.is_empty() && n.len() <= 64).unwrap_or("custom");
                     // The offsets themselves, so two profiles saved under one name stay apart in the journal.

@@ -1825,6 +1825,26 @@ static QHash<QString, int> firmwareLimits() {
     return out;
 }
 
+// The live sweep reads the targets only while Home or its chart is on screen. A fixed fan speed needs them all the
+// time: read well before the guard would call them too old, so that no check falls into a gap.
+void HomeTab::refreshGuardLimits() {
+    if (sleeping_ || guardLimitsBusy_ || monoMs() - fwLimitsAt_ < 9000) return;
+    guardLimitsBusy_ = true;
+    const auto started = monoMs();
+    const auto gen = fwLimitsGen_;
+    QPointer<HomeTab> self(this);
+    QThreadPool::globalInstance()->start([self, started, gen] {
+        const auto fw = firmwareLimits();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, started, gen, fw] {
+            if (!self) return;
+            self->guardLimitsBusy_ = false;
+            if (gen != self->fwLimitsGen_ || started < self->fwLimitsAt_) return;
+            self->fwLimits_ = fw;
+            self->fwLimitsAt_ = started;
+        }, Qt::QueuedConnection);
+    });
+}
+
 QString HomeTab::limiterText() const {
     const auto age = sysinfo::presentationClock() - limiterAt_;
     return isVisible() && age >= telemetry::Tick::zero() && age < telemetry::Tick(2 * refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS))
@@ -2066,6 +2086,7 @@ void HomeTab::onCameraPrepareForSleep(bool sleeping) {
     sleeping_ = sleeping;
     if (sleeping) {
         ++deviceReadEpoch_;
+        ++panelGen_;
         deviceReadAgain_ = false;
         fanInfoAt_ = -1;
         ++fwLimitsGen_;
@@ -2087,6 +2108,7 @@ void HomeTab::onCameraPrepareForSleep(bool sleeping) {
         ecStartedAt_ = sysinfo::presentationClock().count();  // a kept stream gets its full time to answer again
         ecLastValidAt_ = 0;
         updateCameraDemand();
+        if (onscreen::visible(this)) readPanelExtras();
         if (onscreen::visible(this) || monitorVisible() || keepEcStream()) startEcStream();
     }
 }
@@ -2403,14 +2425,14 @@ QGroupBox *HomeTab::buildDeviceBox() {
         if (QFileInfo(b + "/charge_control_end_threshold").isFile()) {
             chargeLimitFile_ = b + "/charge_control_end_threshold";
             chargeLimit_ = new QSpinBox;
-            chargeLimit_->setRange(50, 100);
             chargeLimit_->setSuffix(QStringLiteral(" %"));
-            chargeLimit_->setValue(std::clamp(rdText(chargeLimitFile_).toInt(), 50, 100));
+            showChargeLimit(rdText(chargeLimitFile_));
             chargeLimit_->setToolTip(tr("Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in."));
             connect(chargeLimit_, &QSpinBox::valueChanged, this, [this] { chargeLimitEdited_ = true; });
             connect(chargeLimit_, &QSpinBox::editingFinished, this, [this] {
                 if (!chargeLimitEdited_) return;  // focus left without a change
                 chargeLimitEdited_ = false;
+                if (chargeLimit_->value() < 50) return;  // left on "Unknown"
                 setDevice("charge_end_threshold", QString::number(chargeLimit_->value()));
             });
             g->addWidget(label(tr("Charge limit")), row, 0);
@@ -2469,108 +2491,36 @@ QGroupBox *HomeTab::buildDeviceBox() {
 
         // Firmware extras: shown only when WMAA says the machine supports them.
         // Over Drive is refused by the firmware itself on panels without it (OLED).
-        auto *igLabel = label(tr("iGPU mode"));
-        auto *ig = new QComboBox;
+        igpuLabel_ = label(tr("iGPU mode"));
+        auto *ig = igpuMode_ = new QComboBox;
         ig->addItem(tr("Default"), 0);
         ig->addItem(tr("iGPU only (NVIDIA cut off)"), 1);
         ig->addItem(tr("Auto (iGPU only on battery)"), 2);
+        ig->setPlaceholderText(tr("Unknown"));
         ig->setToolTip("Hybrid-mode behaviour of the NVIDIA GPU (firmware setting, Lenovo \"iGPU mode\").\n"
                        "iGPU only disconnects the dGPU entirely: best battery life, but no NVIDIA until you switch back.\n"
                        "Has no effect in dGPU-only (MUX) mode.");
-        auto *od = new QCheckBox(tr("Panel Over Drive"));
+        auto *od = panelOd_ = new QCheckBox(tr("Panel Over Drive"));
         navigationtargets::mark(od, QStringLiteral("home.overdrive"), QStringLiteral("Panel Over Drive"), QStringLiteral("display response ekran tepki süresi"));
         od->setToolTip("Faster pixel response on LCD panels (less ghosting, possible overshoot).\n"
                        "Only offered when the firmware reports the panel supports it — never on OLED.");
-        auto *nvBack = new QPushButton(tr("Bring NVIDIA back"));
+        auto *nvBack = dgpuBack_ = new QPushButton(tr("Bring NVIDIA back"));
         nvBack->setToolTip("Rescans the PCI bus if the NVIDIA GPU is missing and loads its driver again.\n"
                            "Use it after switching iGPU mode back to Default or after plugging in AC.\n"
                            "iGPU only / Auto unload the NVIDIA driver first (the card is cut off by the firmware and a\n"
                            "still-bound driver can hang the kernel's PCI bus); this button is the way back.");
-        for (QWidget *w : {static_cast<QWidget *>(igLabel), static_cast<QWidget *>(ig), static_cast<QWidget *>(od), static_cast<QWidget *>(nvBack)}) w->hide();
-        g->addWidget(igLabel, row, 0);
+        for (QWidget *w : {static_cast<QWidget *>(igpuLabel_), static_cast<QWidget *>(ig), static_cast<QWidget *>(od), static_cast<QWidget *>(nvBack)}) w->hide();
+        g->addWidget(igpuLabel_, row, 0);
         g->addWidget(ig, row, 1, 1, 3);
         g->addWidget(nvBack, row++, 4);
         g->addWidget(od, row++, 1, 1, 4);
-        const QString gh = privileged::helperPath("legion-gpu-helper");
-        onFirstShow_.append([this, gh, igLabel, ig, od, nvBack] { privileged::run(gh, QJsonObject{{"op", "panel_extras"}}, this, [igLabel, ig, od, nvBack](const privileged::Result &r) {
-            if (!r.ok()) return;
-            HomeTab::notePanelOd(r.json.value("od_supported").toBool());
-            if (r.json.value("igpu_supported").toBool() && r.json.value("igpu_mode").isDouble()) {
-                ig->setCurrentIndex(ig->findData(r.json.value("igpu_mode").toInt()));
-                ig->setProperty("applied", ig->currentIndex());
-                igLabel->show(); ig->show(); nvBack->show();
-            }
-            if (r.json.value("od_supported").toBool()) {
-                od->setChecked(r.json.value("od").toBool());
-                od->show();
-            }
-        }); });
-        // The helper refuses "iGPU only" where it would black the screen
-        // (dGPU/MUX mode, no amdgpu); the user can still insist.
-        auto setIgpu = std::make_shared<std::function<void(int, bool)>>();
-        *setIgpu = [this, ig, gh, weak = std::weak_ptr<std::function<void(int, bool)>>(setIgpu)](int i, bool force) {
-            if (privileged::coSearchActive()) { ig->setCurrentIndex(ig->property("applied").toInt()); return; }
-            // The forced override is a firmware-helper call: it asks for the password, after a safety copy.
-            auto send = [this, ig, gh, i, force, weak] {
-                privileged::run(force ? privileged::helperPath(privileged::FIRMWARE_HELPER) : gh,
-                                QJsonObject{{"op", "set_igpu_mode"}, {"mode", ig->itemData(i).toInt()}, {"force", force}}, this,
-                                [this, ig, i, weak](const privileged::Result &r) {
-                    if (r.ok()) {
-                        ig->setProperty("applied", i);
-                        // Back to Default: the firmware returns the card; rescan + load the driver.
-                        if (ig->itemData(i).toInt() == 0)
-                            privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "dgpu_restore"}}, this,
-                                            [this](const privileged::Result &rr) { if (rr.ok()) Q_EMIT dgpuRestored(); }, 60000);
-                        return;
-                    }
-                    ig->setCurrentIndex(ig->property("applied").toInt());
-                    if (r.reached && r.json.value("needs_force").toBool()
-                        && QMessageBox::warning(this, tr("iGPU mode"), r.message() + tr("\n\nApply anyway? (asks for the administrator password)"),
-                                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
-                        if (auto f = weak.lock()) { ig->setCurrentIndex(i); (*f)(i, true); }
-                        return;
-                    }
-                    if (!r.reached || !r.json.value("needs_force").toBool()) QMessageBox::warning(this, tr("iGPU mode"), r.message());
-                }, force ? privileged::FIRMWARE_TIMEOUT_MS : 60000);
-            };
-            if (force) prewrite::backupThen(QStringLiteral("igpu"), this, send);
-            else send();
-        };
-        auto syncGpuLock = [ig, od, nvBack](bool unlocked) {
-            ig->setEnabled(unlocked && !privileged::coSearchActive());
-            nvBack->setEnabled(!privileged::coSearchActive() && !nvBack->property("writePending").toBool());
-            od->setEnabled(unlocked && !od->property("writePending").toBool());
-        };
-        connect(&unlock::Manager::instance(), &unlock::Manager::changed, ig, syncGpuLock);
-        connect(&operations::events(), &operations::Events::changed, ig, [syncGpuLock] {
-            syncGpuLock(unlock::Manager::instance().unlocked());
-        });
-        syncGpuLock(unlock::Manager::instance().unlocked());
-        connect(ig, &QComboBox::activated, this, [setIgpu](int i) { (*setIgpu)(i, false); });
-        connect(nvBack, &QPushButton::clicked, this, [this, nvBack, gh] {
-            if (privileged::coSearchActive()) return;
-            nvBack->setProperty("writePending", true);
-            nvBack->setEnabled(false);
-            privileged::run(gh, QJsonObject{{"op", "dgpu_restore"}}, this, [this, nvBack](const privileged::Result &r) {
-                nvBack->setProperty("writePending", false);
-                nvBack->setEnabled(!privileged::coSearchActive());
-                if (r.ok()) Q_EMIT dgpuRestored();
-                if (r.ok()) QMessageBox::information(this, QStringLiteral("NVIDIA"), r.json.value("note").toString().isEmpty()
-                                                     ? tr("NVIDIA driver loaded.") : tr("%1; driver loaded.").arg(r.json.value("note").toString()));
-                else QMessageBox::warning(this, QStringLiteral("NVIDIA"), r.message());
-            }, 90000);
-        });
-        connect(od, &QCheckBox::clicked, this, [this, od, gh, syncGpuLock](bool on) {
-            od->setProperty("writePending", true);
-            syncGpuLock(unlock::Manager::instance().unlocked());
-            privileged::run(gh, QJsonObject{{"op", "set_panel_od"}, {"on", on}}, this,
-                            [this, od, on, syncGpuLock](const privileged::Result &r) {
-                od->setProperty("writePending", false);
-                if (!r.ok()) od->setChecked(!on);
-                syncGpuLock(unlock::Manager::instance().unlocked());
-                if (!r.ok()) QMessageBox::warning(this, tr("Panel Over Drive"), r.message());
-            });
-        });
+        onFirstShow_.append([this] { readPanelExtras(true); });
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, ig, [this] { syncPanelLock(); });
+        connect(&operations::events(), &operations::Events::changed, ig, [this] { syncPanelLock(); });
+        syncPanelLock();
+        connect(ig, &QComboBox::activated, this, [this](int i) { setIgpuMode(i, false); });
+        connect(nvBack, &QPushButton::clicked, this, [this] { restoreDgpu(true); });
+        connect(od, &QCheckBox::clicked, this, &HomeTab::setPanelOd);
     }
 
     if (columns && powerGrid->count()) {
@@ -2643,13 +2593,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const int lo = rdText(d.filePath("fan" + n + "_min")).toInt(), hi = rdText(d.filePath("fan" + n + "_max")).toInt();
             const int top = std::max(0, hi);  // no invented hardware maximum
             auto *edit = new QLineEdit;
-            edit->setValidator(new QIntValidator(1, std::max(1, top), edit));
+            edit->setValidator(new QIntValidator(0, std::max(1, top), edit));
             edit->setPlaceholderText(tr("RPM"));
             edit->setMaximumWidth(80);
-            edit->setToolTip(tr("Type a target RPM (1–%1) and press Enter or Set.\n"
-                                            "Firmware-reported range is %2–%1; below %2 the EC may clamp it —\n"
-                                            "the RPM column shows what it really runs at.\n"
-                                            "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(lo));
+            edit->setToolTip(tr("Type a target RPM (%2–%1) and press Enter or Set.\n"
+                                "0 means Auto: this firmware has no value that stops a fan.\n"
+                                "The RPM column shows what it really runs at.\n"
+                                "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(std::max(1, lo)));
             auto *autoBox = new QCheckBox(tr("Auto"));
             autoBox->setToolTip(tr("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
                                 "every fan is on Auto; while another fan is manual this one keeps its last speed."));
@@ -2660,16 +2610,34 @@ QGroupBox *HomeTab::buildDeviceBox() {
             rpm->setWordWrap(false);
             rpm->setMinimumWidth(rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             const QString key = f;
-            auto apply = [this, key, edit] {
-                if (!edit->hasAcceptableInput()) { showStatus(tr("Enter an RPM value first"), 4000); return; }
-                setDevice(key, QString::number(edit->text().toInt()));
+            auto apply = [this, key, edit, autoBox, lo, top] {
+                const int rpm = edit->text().toInt();
+                if (edit->hasAcceptableInput() && rpm == 0) {
+                    // The firmware reads 0 as "Auto", so a fan cannot be stopped from here.
+                    edit->clear();
+                    edit->clearFocus();
+                    autoBox->setChecked(true);
+                    setFanDraft(key, false);
+                    setFanAuto(key);
+                    showStatus(tr("A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested."), 10000);
+                    return;
+                }
+                // The helper refuses a speed under the fan's own minimum; said here before it is asked.
+                if (!edit->hasAcceptableInput() || rpm < lo) {
+                    showStatus(tr("Enter a speed from %1 to %2 RPM, or 0 for Auto.").arg(std::max(1, lo)).arg(top), 8000);
+                    return;
+                }
+                setFanDraft(key, false);
+                setDevice(key, QString::number(rpm));
                 edit->clearFocus();
             };
             connect(set, &QPushButton::clicked, this, apply);
             connect(edit, &QLineEdit::returnPressed, this, apply);
+            connect(edit, &QLineEdit::textEdited, this, [this, key] { setFanDraft(key, true); });
             auto *maxBox = new QCheckBox(tr("Max"));
             maxBox->setToolTip(tr("Run this fan at its maximum, %1 RPM.").arg(top));
             connect(maxBox, &QCheckBox::clicked, this, [this, key, edit, set, autoBox, top](bool on) {
+                setFanDraft(key, false);
                 if (on) {
                     autoBox->setChecked(false);
                     edit->setEnabled(false);
@@ -2682,7 +2650,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 autoBox->setChecked(true);
                 setFanAuto(key);
             });
-            connect(autoBox, &QCheckBox::clicked, this, [this, key, edit, set, maxBox, lo](bool on) {
+            connect(autoBox, &QCheckBox::clicked, this, [this, key, edit, set, maxBox, lo, top](bool on) {
+                setFanDraft(key, !on);
                 maxBox->setChecked(false);
                 edit->setEnabled(!on);
                 set->setEnabled(!on);
@@ -2691,6 +2660,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 if (edit->text().isEmpty()) edit->setText(QString::number(lo > 0 ? lo : 2000));
                 edit->setFocus();
                 edit->selectAll();
+                // Nobody can know what the firmware makes of a 0, so it is said while the speed is chosen.
+                showStatus(tr("Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.").arg(std::max(1, lo)).arg(top), 15000);
             });
             dials::Rotor *rotor = nullptr;
             if (columns) {
@@ -3174,6 +3145,16 @@ void HomeTab::refreshDeviceAsync() {
     });
 }
 
+// 50–100 %; an unreadable limit is "Unknown", one step below the range.
+void HomeTab::showChargeLimit(const QString &raw) {
+    bool ok = false;
+    const int v = raw.toInt(&ok);
+    const QSignalBlocker blk(chargeLimit_);
+    chargeLimit_->setSpecialValueText(ok ? QString() : tr("Unknown"));
+    chargeLimit_->setRange(ok ? 50 : 49, 100);
+    chargeLimit_->setValue(ok ? std::clamp(v, 50, 100) : 49);
+}
+
 void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (devicePending_ > 0) return;  // a write started while the snapshot was taken: its callback refreshes
     if (snap.fans.size() != fans_.size() || snap.toggles.size() != toggles_.size()) return;  // rows rebuilt meanwhile
@@ -3194,7 +3175,11 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     fanInfoGen_ = deviceGen_;
     fanInfoAt_ = snap.capturedAt >= 0 ? snap.capturedAt : now;
     fanInfoSuspend_ = snap.capturedAt >= 0 ? snap.suspendOffset : offset;
-    for (int i = 0; i < fans_.size(); ++i) fans_[i].knownTarget = snap.fans[i].second;
+    for (int i = 0; i < fans_.size(); ++i) {
+        const int target = snap.fans[i].second;
+        fans_[i].backToAuto = fans_[i].knownTarget > 0 && target == 0;
+        fans_[i].knownTarget = target;
+    }
     if (charge_ && !charge_->view()->isVisible()) {
         const QString &raw = snap.charge;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
@@ -3204,11 +3189,7 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     }
     // The charge limit and behaviour follow the hardware too: a refused write or a change made elsewhere
     // used to leave the requested value on screen.
-    if (chargeLimit_ && !chargeLimitEdited_) {
-        bool ok = false;
-        const int v = snap.chargeLimit.toInt(&ok);
-        if (ok) { QSignalBlocker blk(chargeLimit_); chargeLimit_->setValue(std::clamp(v, 50, 100)); }
-    }
+    if (chargeLimit_ && !chargeLimitEdited_) showChargeLimit(snap.chargeLimit);
     if (chargeBehaviour_ && !chargeBehaviour_->view()->isVisible()) {
         const QString &raw = snap.chargeBehaviour;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
@@ -3249,9 +3230,9 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
         else if (!fullSpeedPwm_ && (raw == QLatin1String("0") || raw == QLatin1String("1")))
             fs = raw == QLatin1String("1");
     }
+    fullSpeedOn_ = fs;
     bool suspect = false;
     if (fs) {
-        fullSpeedOn_ = *fs;
         fullSpeedGuess_ = 0;
         // Cached WMAE state: re-read it when the fans disagree (Fn hotkey, Windows, another tool).
         if (fullSpeedWmae_ && silentAccess()) queryFullSpeed();
@@ -3314,12 +3295,16 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     }
 
     for (int i = 0; i < fans_.size(); ++i) {
-        const FanRow &f = fans_[i];
+        FanRow &f = fans_[i];
         const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QStringLiteral("—")) + QStringLiteral(" RPM");
         if (f.rotor) holdReading(f.rpm, QStringLiteral("00000 RPM"));  // each time: the font can change under a speed that does not
         if (f.rpm->text() != rpmText) f.rpm->setText(rpmText);
-        if (f.rotor && f.max > 0 && snap.fans[i].first >= 0) f.rotor->setShare(std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0));
+        if (f.rotor) f.rotor->setShare(f.max > 0 ? std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0) : 0.0);  // no reading (-1): empty
         const int target = targetOf(i);
+        // What the user began to enter stays until the hardware has another target than the one it was begun over.
+        // A fixed speed that ended ends it too, also with the cursor in the field.
+        if (f.backToAuto) f.target->clearFocus();
+        if (maxMode_ || f.backToAuto || (!f.target->hasFocus() && (f.target->text().isEmpty() || (target >= 0 && f.draftOver != target)))) f.draftOver.reset();
         if (target < 0 && !ecFs) {
             showKnown(f.autoBox, std::nullopt);
             f.maxBox->setChecked(false);
@@ -3328,34 +3313,28 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
             continue;
         }
         if (f.autoBox->checkState() == Qt::PartiallyChecked) showKnown(f.autoBox, false);
+        // Only a verified firmware flag can blame Full Speed for it.
+        f.maxBox->setToolTip(ecFs
+            ? tr("Held at maximum by the EC's Full Speed mode%1.")
+                .arg(fullSpeed_ ? QString() : QStringLiteral(" (detected from RPM; cannot be cleared from this kernel)"))
+            : tr("Run this fan at its maximum, %1 RPM.").arg(f.max));
+        // Full Speed too: target 0 would otherwise be shown as "Auto" while the EC holds the fans at max.
         if (maxMode_) { f.maxBox->setChecked(true); f.autoBox->setChecked(false); continue; }
-        // Only a verified firmware flag can force the Max display.
-        if (!f.target->hasFocus() && ecFs) {
-            // target 0 would otherwise be shown as "Auto" while the EC holds the fans at max.
-            f.maxBox->setChecked(true);
-            f.autoBox->setChecked(false);
-            f.target->setEnabled(false);
-            f.set->setEnabled(false);
-            f.maxBox->setToolTip(tr("Held at maximum by the EC's Full Speed mode%1.")
-                .arg(fullSpeed_ ? QString() : QStringLiteral(" (detected from RPM; cannot be cleared from this kernel)")));
-            continue;
-        }
-        f.maxBox->setToolTip(tr("Run this fan at its maximum, %1 RPM.").arg(f.max));
         if (!f.target->hasFocus()) {
-            // Auto only reflects the hardware while the user is not mid-edit
-            // (unticked Auto + empty box = about to type a value).
             f.maxBox->setChecked(f.max > 0 && target >= f.max);
-            if (target > 0) {
-                f.autoBox->setChecked(false);
-                f.target->setText(QString::number(target));
-            } else if (f.autoBox->isChecked() || f.target->text().isEmpty() || f.target->isEnabled() == false) {
-                f.autoBox->setChecked(true);
+            if (!f.draftOver) {
+                f.autoBox->setChecked(target == 0);
+                f.target->setText(target > 0 ? QString::number(target) : QString());
             }
             const bool locked = fanRecovery_ || f.max <= 0 || !unlock::Manager::instance().unlocked() || f.autoBox->isChecked() || f.maxBox->isChecked();
             f.target->setEnabled(!locked);
             f.set->setEnabled(!locked);
         }
     }
+}
+
+void HomeTab::setFanDraft(const QString &key, bool on) {
+    for (FanRow &f : fans_) if (f.key == key) f.draftOver = on ? std::optional<int>(f.knownTarget) : std::nullopt;
 }
 
 void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
@@ -3492,9 +3471,10 @@ void HomeTab::queryFullSpeed() {
 }
 
 void HomeTab::clearFullSpeed() {
-    if (!fullSpeedOn_) return;
+    if (fullSpeedOn_ == false) return;
+    // Unknown is not off: the target would have no effect under a Full Speed that is on.
     if (fullSpeed_ && (fullSpeedWmae_ || !fullSpeedFile_.isEmpty())) { setDevice("fan_fullspeed", "0"); return; }
-    showStatus(tr("The EC's Full Speed mode is on and this kernel cannot turn it off — see the note under the fans."), 10000);
+    if (fullSpeedOn_) showStatus(tr("The EC's Full Speed mode is on and this kernel cannot turn it off — see the note under the fans."), 10000);
 }
 
 void HomeTab::setDevice(const QString &key, const QString &value) {
@@ -3631,6 +3611,7 @@ void HomeTab::checkFanGuard() {
     }
     if (lowManualFans_.isEmpty()) { fanGuard_->stop(); return; }
     guardGpuTemperature();
+    refreshGuardLimits();
     const auto cpuTemp = sysinfo::cpuTempC();
     const double cpu = cpuTemp.value_or(0);
     probeDgpu();
@@ -3647,20 +3628,6 @@ void HomeTab::checkFanGuard() {
     const bool gpuFresh = runtimePath == dgpuRuntimeStatus_ && runtime && *runtime == QLatin1String("active") && ecGpuTemp_ > 0 && ecFresh();
     const int gpu = gpuFresh ? ecGpuTemp_ : 0;
     const bool blind = fanGuardBlind(cpuTemp.has_value() && (!gpuRequired || gpuFresh));
-    // The page refreshes the firmware targets only while it is shown; the guard runs hidden too.
-    if (monoMs() - fwLimitsAt_ >= 9000 && !fanFwReading_) {
-        fanFwReading_ = true;
-        QThreadPool::globalInstance()->start([self = QPointer<HomeTab>(this), started = monoMs(), gen = fwLimitsGen_] {
-            const auto fw = firmwareLimits();
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, started, gen, fw] {
-                if (!self) return;
-                self->fanFwReading_ = false;
-                if (gen != self->fwLimitsGen_ || started <= self->fwLimitsAt_) return;
-                self->fwLimits_ = fw;
-                self->fwLimitsAt_ = started;
-            });
-        });
-    }
     const auto limit = [&](const char *key) {
         const int value = fwLimits_.value(QString::fromLatin1(key));
         return value > 0 && monoMs() - fwLimitsAt_ < 15000 ? std::min(FAN_GUARD_C, double(value)) : FAN_GUARD_C;
@@ -3675,7 +3642,7 @@ void HomeTab::checkFanGuard() {
     fanRecoveryAlerted_ = true;
     Q_EMIT alert(tr("Fan recovery requested"), msg);
     // Full Speed drives the fans in the Custom profile only.
-    fanRecoveryKeepsFullSpeed_ = (fullSpeedWmae_ ? wmaeFullSpeed_.value_or(false) : fullSpeedOn_)
+    fanRecoveryKeepsFullSpeed_ = (fullSpeedWmae_ ? wmaeFullSpeed_.value_or(false) : fullSpeedOn_.value_or(false))
         && currentProfile() == QStringLiteral("custom");
     requestFanRecovery();
 }
@@ -3912,6 +3879,7 @@ void HomeTab::guardGpuTemperature() {
 }
 
 void HomeTab::startLive() {
+    readPanelExtras();
     refreshLive();
     live_->start();
 #ifndef CENTURION_HOME_TEST
@@ -4041,5 +4009,117 @@ void HomeTab::setGpuMode(const QString &mode, bool force) {
             showStatus(!note.isEmpty() ? note : r.json.value("reboot_pending").toBool() ? tr("GPU mode requested — reboot to switch.") : tr("GPU mode unchanged."), 10000);
             readGpuMode();
         }, privileged::FIRMWARE_TIMEOUT_MS);
+    });
+}
+
+// ── iGPU mode, Panel Over Drive ─────────────────────────────────────────────
+
+static void showIgpuMode(QComboBox *box, int index) {
+    box->setCurrentIndex(index);
+    box->setProperty("applied", index);
+}
+
+void HomeTab::syncPanelLock() {
+    const bool unlocked = unlock::Manager::instance().unlocked(), searching = privileged::coSearchActive();
+    // One at a time: iGPU only takes the card away that the other one brings back.
+    const bool busy = igpuMode_->property("writePending").toBool() || dgpuBack_->property("writePending").toBool();
+    igpuMode_->setEnabled(unlocked && !searching && !busy);
+    dgpuBack_->setEnabled(!searching && !busy);
+    panelOd_->setEnabled(unlocked && !panelOd_->property("writePending").toBool());
+}
+
+// Both can change elsewhere (scenes, Windows, Fn keys, sleep): read whenever Home comes on screen and after a resume.
+// Only the first read may ask for a password.
+void HomeTab::readPanelExtras(bool first) {
+    if (!igpuMode_ || panelReadPending_ || sleeping_ || (!first && !silentAccess())
+        || igpuMode_->property("writePending").toBool() || panelOd_->property("writePending").toBool()) return;
+    panelReadPending_ = true;
+    const auto gen = panelGen_;
+    privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "panel_extras"}}, this, [this, gen, first](const privileged::Result &r) {
+        panelReadPending_ = false;
+        if (gen != panelGen_) { readPanelExtras(); return; }  // a write or a suspend since: the answer is old
+        const auto mode = r.json.value("igpu_mode"), od = r.json.value("od");
+        const bool modeKnown = r.ok() && r.json.value("igpu_supported").toBool() && mode.isDouble();
+        const bool odKnown = r.ok() && od.isBool();
+        // The helper calls an unreadable Over Drive unsupported: a later miss does not take the Scenes row away.
+        if (r.ok() && (first || odKnown)) notePanelOd(odKnown);
+        // A row appears with its first reading; from then on a missing one is shown as unknown.
+        if (modeKnown) { igpuLabel_->show(); igpuMode_->show(); dgpuBack_->show(); }
+        if (odKnown) panelOd_->show();
+        if (!igpuMode_->view()->isVisible()) showIgpuMode(igpuMode_, modeKnown ? igpuMode_->findData(mode.toInt()) : -1);
+        panelOdOn_ = odKnown ? std::optional<bool>(od.toBool()) : std::nullopt;
+        showKnown(panelOd_, panelOdOn_);
+    });
+}
+
+void HomeTab::setIgpuMode(int i, bool force) {
+    const auto revert = [this] { igpuMode_->setCurrentIndex(igpuMode_->property("applied").toInt()); };
+    if (privileged::coSearchActive() || igpuMode_->property("writePending").toBool()) { revert(); return; }
+    const auto pending = [this](bool on) {
+        ++panelGen_;
+        igpuMode_->setProperty("writePending", on);
+        syncPanelLock();
+    };
+    pending(true);
+    // The helper refuses "iGPU only" where it would black the screen
+    // (dGPU/MUX mode, no amdgpu); the user can still insist.
+    // The forced override is a firmware-helper call: it asks for the password, after a safety copy.
+    auto send = [this, i, force, revert, pending] {
+        privileged::run(privileged::helperPath(force ? privileged::FIRMWARE_HELPER : "legion-gpu-helper"),
+                        QJsonObject{{"op", "set_igpu_mode"}, {"mode", igpuMode_->itemData(i).toInt()}, {"force", force}}, this,
+                        [this, i, revert, pending](const privileged::Result &r) {
+            pending(false);
+            if (r.ok()) {
+                showIgpuMode(igpuMode_, i);
+                // Back to Default: the firmware returns the card; rescan + load the driver.
+                if (igpuMode_->itemData(i).toInt() == 0) restoreDgpu(false);
+                return;
+            }
+            revert();
+            if (r.reached && r.json.value("needs_force").toBool()) {
+                if (QMessageBox::warning(this, tr("iGPU mode"), r.message() + tr("\n\nApply anyway? (asks for the administrator password)"),
+                                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
+                    igpuMode_->setCurrentIndex(i);
+                    setIgpuMode(i, true);
+                }
+                return;
+            }
+            QMessageBox::warning(this, tr("iGPU mode"), r.message());
+        }, force ? privileged::FIRMWARE_TIMEOUT_MS : 60000);
+    };
+    if (force) prewrite::backupThen(QStringLiteral("igpu"), this, send);
+    else send();
+}
+
+/// `announce`: the user pressed the button, so success is reported as well. A failure always is.
+void HomeTab::restoreDgpu(bool announce) {
+    if (privileged::coSearchActive() || dgpuBack_->property("writePending").toBool()) return;
+    dgpuBack_->setProperty("writePending", true);
+    syncPanelLock();
+    privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "dgpu_restore"}}, this, [this, announce](const privileged::Result &r) {
+        dgpuBack_->setProperty("writePending", false);
+        syncPanelLock();
+        if (!r.ok()) {
+            if (QMessageBox::warning(this, QStringLiteral("NVIDIA"), tr("The NVIDIA GPU was not brought back:\n\n%1").arg(r.message()),
+                                     QMessageBox::Retry | QMessageBox::Close, QMessageBox::Close) == QMessageBox::Retry) restoreDgpu(announce);
+            return;
+        }
+        Q_EMIT dgpuRestored();
+        const QString note = r.json.value("note").toString();
+        if (announce) QMessageBox::information(this, QStringLiteral("NVIDIA"), note.isEmpty() ? tr("NVIDIA driver loaded.") : tr("%1; driver loaded.").arg(note));
+    }, 90000);
+}
+
+void HomeTab::setPanelOd(bool on) {
+    ++panelGen_;
+    panelOd_->setProperty("writePending", true);
+    syncPanelLock();
+    privileged::run(privileged::helperPath("legion-gpu-helper"), QJsonObject{{"op", "set_panel_od"}, {"on", on}}, this, [this, on](const privileged::Result &r) {
+        ++panelGen_;
+        panelOd_->setProperty("writePending", false);
+        if (r.ok()) panelOdOn_ = on;
+        showKnown(panelOd_, panelOdOn_);
+        syncPanelLock();
+        if (!r.ok()) QMessageBox::warning(this, tr("Panel Over Drive"), r.message());
     });
 }

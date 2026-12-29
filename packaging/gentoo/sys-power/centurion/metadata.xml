@@ -16,7 +16,7 @@
 		<flag name="nvidia">Pull in <pkg>x11-drivers/nvidia-drivers</pkg> for the GPU Curve page (NvAPI / NVML)</flag>
 		<flag name="pgo">Enable profile-guided optimization for the GUI using Clang; requires USE=clang and builds the GUI twice, with a short training run between</flag>
 		<flag name="ryzen-smu">Pull in <pkg>app-admin/ryzen_smu</pkg> so the CPU Curve page reaches the SMU under Secure Boot / lockdown</flag>
-		<flag name="screencast">Read the screen on Wayland through <pkg>media-video/pipewire</pkg> for the Lighting page's screen effects</flag>
+		<flag name="screencast">Read the screen on Wayland through <pkg>media-video/pipewire</pkg> for the Lighting page's screen effects, and the sound for its sound effects</flag>
 		<flag name="sensors">Pull in <pkg>sys-apps/lm-sensors</pkg> for the sensor readout in System tools</flag>
 		<flag name="xkb">Draw the Lighting keyboard's key legends from the active XKB layout (<pkg>x11-libs/libxkbcommon</pkg>)</flag>
 	</use>

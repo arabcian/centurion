@@ -84,9 +84,27 @@ struct AudioLevels {
     double turn = 0, travel = 0, crawl = 0, rain = 0, shuttle = 0, heading = 1;
     /// "Rotate colors": the effect's colour set, the one before it and the crossfade between them.
     unsigned colorSet = 0, colorSetBefore = 0;
-    double colorBlend = 1, colorAge = 0;
+    double colorBlend = 1, colorAge = 0;  // the age in beats
+    /// How fast the pictures move: the tempo in 120 a minute, 1 while it is not known. `flow` is the time at that pace.
+    double pace = 1, flow = 0;
+    /// How far the light has gathered for the next beat (0..1); it opens on the beat.
+    double breath = 0;
+    /// The bass comes back after four silent beats: when it last did, for how long it has been away, how often the drum
+    /// was heard in this music, and the seconds since the tempo was known.
+    SoundEar::Hit drop;
+    double bassAway = 0, kickAt = -1000, unlocked = 1000;
+    unsigned kicks = 0;
+    /// Another song, or another source: nothing of the last one's rhythm is left, nor its silent bass.
+    void newSong() {
+        ear.forgetRhythm();
+        kickAt = ear.kickAt();
+        bassAway = 0;
+        kicks = 0;
+    }
     /// 1 when there has been no sound for a while, 0 while there is some.
     double idle = 1;
+    /// The player says that it is paused: the picture calms down with the first silence.
+    bool paused = false;
     /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised
     /// towards full brightness; the reference follows a louder level at once and sinks slowly.
     double reference = 1.0, noteReference = 0;
@@ -103,9 +121,15 @@ struct MotionHistory {
 };
 
 LampLayout streamLayout(const QJsonObject &status);
+/// Takes the newest sound into `state` without drawing: `pcm` as for audioFrame(), `changeColors` for "Rotate colors".
+void hearAudio(const LampLayout &layout, const QByteArray &pcm, AudioLevels &state, LiveMode mode, bool changeColors, bool *hasSignal = nullptr);
+/// "Save power on battery": whether a frame is due, `seconds` after the last one drawn. One on every beat, two between.
+bool thriftyFrame(const AudioLevels &state, unsigned drawnBeats, double seconds);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
                       std::optional<double> paletteTurns = {});
+/// For setting the light against the sound: every lamp flashes with the beat and is dark between.
+QByteArray syncFrame(const LampLayout &layout, const AudioLevels &levels);
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
                        MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
 /// Rear accent strip: lamps not on a key that sit behind (above, smaller y than) every key lamp.

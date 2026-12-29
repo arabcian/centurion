@@ -82,6 +82,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Choose at least one group.</source><translation>En az bir grup seçin.</translation></message>
         <message><source>Choose at least one situation.</source><translation>En az bir durum seçin.</translation></message>
         <message><source>All groups</source><translation>Bütün gruplar</translation></message>
+        <message><source>Unfinished calibration: %1 left</source><translation>Yarım kalan kalibrasyon: %1 kaldı</translation></message>
+        <message><source>Resume</source><translation>Sürdür</translation></message>
+        <message><source>Measures for the time that was left, with the same choices. What was measured before counts.</source><translation>Kalan süre kadar, aynı seçimlerle ölçer. Önceki ölçümler sayılır.</translation></message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Does not offer it again. The finished measurements stay.</source><translation>Bir daha önermez. Biten ölçümler kalır.</translation></message>
         <message numerus="yes"><source>%n group(s)</source><translation><numerusform>%n grup</numerusform></translation></message>
         <message><source>about %1</source><translation>yaklaşık %1</translation></message>
         <message><source>every value has been measured, new runs refine the result</source><translation>her değer ölçülmüş, yeni ölçümler sonucu iyileştirir</translation></message>
@@ -4071,6 +4076,14 @@ RGB klavyelerde parlaklığı Aydınlatma sayfası yönetir; bunun görünür bi
             <translation>Panel tepki süresi hızlandırma</translation>
         </message>
         <message>
+            <source>The NVIDIA GPU was not brought back:
+
+%1</source>
+            <translation>NVIDIA GPU geri getirilemedi:
+
+%1</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/hometab.cpp" line="724"/>
             <source>Bring NVIDIA back</source>
             <translation>NVIDIA'yı geri getir</translation>
@@ -4156,8 +4169,16 @@ Yine de uygulansın mı? (yönetici parolası istenir)</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="859"/>
-            <source>Enter an RPM value first</source>
-            <translation>Önce bir dev/dk değeri girin</translation>
+            <source>Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.</source>
+            <translation>Sabit hız: %1 ile %2 dev/dk arası. 0, Otomatik demektir; fan durdurulamaz.</translation>
+        </message>
+        <message>
+            <source>Enter a speed from %1 to %2 RPM, or 0 for Auto.</source>
+            <translation>%1 ile %2 dev/dk arasında bir hız girin. 0, Otomatik demektir.</translation>
+        </message>
+        <message>
+            <source>A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested.</source>
+            <translation>Fan buradan durdurulamaz: donanım yazılımı 0 değerini Otomatik sayar, bu yüzden Otomatik istendi.</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="865"/>
@@ -4879,12 +4900,12 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>okunabilen veri yok</translation>
         </message>
         <message>
-            <source>Type a target RPM (1–%1) and press Enter or Set.
-Firmware-reported range is %2–%1; below %2 the EC may clamp it —
-the RPM column shows what it really runs at.
+            <source>Type a target RPM (%2–%1) and press Enter or Set.
+0 means Auto: this firmware has no value that stops a fan.
+The RPM column shows what it really runs at.
 Fan targets are usually honoured only in the Custom profile.</source>
-            <translation>Hedef fan hızını (1–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
-Donanım yazılımının bildirdiği aralık %2–%1. EC, %2 altındaki değerleri sınırlandırabilir.
+            <translation>Hedef fan hızını (%2–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
+0, Otomatik demektir: bu donanım yazılımında fanı durduran bir değer yok.
 Gerçek hız devir sütununda gösterilir.
 Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         </message>
@@ -8941,7 +8962,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Auto (EC fan curve)</source><translation>Otomatik (EC fan eğrisi)</translation></message>
         <message><source>Turbo (EC full speed)</source><translation>Turbo (EC tam hız)</translation></message>
         <message><source>Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; applied only while the scene uses the Custom power profile.</source><translation>Özel moddaki EC fan eğrisi (10 sıcaklık basamağı, seviye 1-10). Yukarıdaki Mevcut durumu yakala düğmesiyle kaydedilir; yalnızca sahne Özel güç profilini kullanıyorsa uygulanır.</translation></message>
-        <message><source>EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden sonra uygulanır; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
+        <message><source>EC Full Speed flag (the Turbo fan switch). Applied before the power profile and checked again after it; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden önce uygulanır, sonrasında yeniden denetlenir; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
         <message><source>CPU curve (Ryzen)</source><translation>CPU eğrisi (Ryzen)</translation></message>
         <message><source>CPU undervolt (Intel)</source><translation>CPU gerilim düşürme (Intel)</translation></message>
         <message><source>A profile saved in the CPU tab. Reset sets every offset back to 0.</source><translation>CPU sekmesinde kaydedilmiş bir profil. Sıfırla, tüm ofsetleri 0'a döndürür.</translation></message>
@@ -8992,10 +9013,18 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>GPU Dynamic Boost ceiling</source><translation>GPU Dynamic Boost üst sınırı</translation></message>
         <message><source>GPU Dynamic Boost floor</source><translation>GPU Dynamic Boost alt sınırı</translation></message>
         <message><source>GPU temperature target</source><translation>GPU sıcaklık hedefi</translation></message>
+        <message><source>CPU PL1 time window</source><translation>CPU PL1 zaman penceresi</translation></message>
         <message><source>CPU cross-load limit</source><translation>CPU çapraz yük sınırı</translation></message>
         <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
         <message><source>unchanged</source><translation>değiştirilmez</translation></message>
         <message><source>This machine exposes no writable firmware attributes.</source><translation>Bu makinede yazılabilir donanım yazılımı özniteliği yok.</translation></message>
+        <message><source>Not readable now, saved value kept: %1.</source><translation>Şu anda okunamadı, kayıtlı değer korundu: %1.</translation></message>
+        <message><source>Not readable now, not captured: %1.</source><translation>Şu anda okunamadı, yakalanmadı: %1.</translation></message>
+        <message><source>Reload</source><translation>Yeniden yükle</translation></message>
+        <message><source>Scene changed on disk</source><translation>Sahne diskte değişti</translation></message>
+        <message><source>Scene '%1' changed on disk after it was opened here, so it would not be applied as shown. Reload it?</source><translation>'%1' sahnesi burada açıldıktan sonra diskte değişti; bu yüzden göründüğü gibi uygulanmaz. Yeniden yüklensin mi?</translation></message>
+        <message><source>Scene '%1' was reloaded. Review it, then apply it again.</source><translation>'%1' sahnesi yeniden yüklendi. Gözden geçirip yeniden uygulayın.</translation></message>
+        <message><source>The scenes that use '%1' changed meanwhile. Review them and try deleting again.</source><translation>Bu sırada '%1' sahnesini kullanan sahneler değişti. Gözden geçirip silmeyi yeniden deneyin.</translation></message>
         <message><source>Captured %1 firmware value(s).</source><translation>%1 donanım yazılımı değeri kaydedildi.</translation></message>
         <message><source>The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.</source><translation>GPU cTGP/boost değerleri henüz okunmadı. Bunları da eklemek için Donanım Yazılımı Öznitelikleri'ni bir kez açıp yeniden kaydedin.</translation></message>
         <message><source>Power profile set to Custom (required for these).</source><translation>Güç profili Özel yapıldı (bu değerler için gerekli).</translation></message>
@@ -10592,8 +10621,8 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="301"/>
-            <source>Resetting voltage offsets to 0 mV…</source>
-            <translation>Voltaj ofsetleri 0 mV'ye sıfırlanıyor…</translation>
+            <source>Putting voltage offsets and the other changed CPU settings back to stock…</source>
+            <translation>Voltaj ofsetleri ve değiştirilen diğer CPU ayarları stok değerlere döndürülüyor…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="307"/>
@@ -14006,7 +14035,37 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <translation>Evet</translation>
     </message>
         <message><source>Reset voltages</source><translation>Voltajları sıfırla</translation></message>
-        <message><source>Set every voltage offset back to 0 mV?</source><translation>Bütün voltaj ofsetleri 0 mV'a döndürülsün mü?</translation></message>
+        <message><source>Not available on this CPU now (locked or not supported), left out: %1</source><translation>Bu CPU'da şu anda kullanılamıyor (kilitli veya desteklenmiyor), dışarıda bırakıldı: %1</translation></message>
+        <message><source>Trial over: putting the stock values back.</source><translation>Deneme süresi bitti: stok değerler geri yükleniyor.</translation></message>
+        <message><source>Every voltage offset goes back to 0 mV (or to the positive offset the BIOS had set).
+
+Everything else on this page that Centurion has changed since boot goes back to the recorded value too: IccMax, power limits, TCC offset, turbo ratios, cTDP, BD PROCHOT, C1E, C-state limit, Speed Shift, EPP and uncore.</source><translation>Bütün voltaj ofsetleri 0 mV'a (veya BIOS'un ayarladığı pozitif ofsete) döner.
+
+Bu sayfada Centurion'ın açılıştan beri değiştirdiği diğer ayarlar da kaydedilen değerlerine döner: IccMax, güç limitleri, TCC ofseti, turbo oranları, cTDP, BD PROCHOT, C1E, C-state sınırı, Speed Shift, EPP ve uncore.</translation></message>
+        <message><source>Different from the recorded values at the last reading:</source><translation>Son okumada kaydedilen değerlerden farklı olanlar:</translation></message>
+        <message><source>PL1/PL2 are locked until reboot and stay as they are.</source><translation>PL1/PL2 yeniden başlatmaya kadar kilitli ve olduğu gibi kalır.</translation></message>
+        <message><source>Continue?</source><translation>Devam edilsin mi?</translation></message>
+        <message><source>The first hwphint rule has %1 power conditions; only the first is editable here (all are kept).</source><translation>İlk hwphint kuralında %1 güç koşulu var; burada yalnızca ilki düzenlenebilir (hepsi korunur).</translation></message>
+        <message><source>CPU not read yet</source><translation>CPU henüz okunmadı</translation></message>
+        <message><source>What this CPU supports is not known yet, so nothing was written. Press Read current, check the values, then try again.</source><translation>Bu CPU'nun neleri desteklediği henüz bilinmiyor, bu yüzden hiçbir şey yazılmadı. Mevcut değerleri okuyun, değerleri kontrol edin ve yeniden deneyin.</translation></message>
+        <message><source>Trial apply</source><translation>Deneme olarak uygula</translation></message>
+        <message><source>A locked PL1/PL2 cannot be taken back when the trial ends. Untick "Lock PL1/PL2 until reboot" or "Trial apply" first. Nothing was written.</source><translation>Kilitlenen PL1/PL2, deneme bittiğinde geri alınamaz. Önce PL1/PL2 kilidinin veya "Deneme olarak uygula" seçeneğinin işaretini kaldırın. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>EPP switching (hwphint) was not started by Apply: the daemon runs it, from the profile stored with "Apply at boot &amp; resume".</source><translation>EPP geçişi (hwphint) Uygula ile başlatılmadı: onu daemon, açılış ve uyanma için kaydedilen profilden çalıştırır.</translation></message>
+        <message><source>EPP switching needs the daemon</source><translation>EPP geçişi için daemon gerekir</translation></message>
+        <message><source>EPP switching (hwphint) is run by centurion-intel-uv-daemon, not by Apply. Store it with "Apply at boot &amp; resume" and keep the daemon enabled. Nothing was written.</source><translation>EPP geçişini (hwphint) Uygula düğmesi değil, centurion-intel-uv-daemon çalıştırır. Profili açılış ve uyanma için kaydedin ve daemon'ı etkin tutun. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>not a JSON object</source><translation>JSON nesnesi değil</translation></message>
+        <message><source>The stored boot profile cannot be read, so nothing was saved: the values of the other power source and the daemon settings in it would be lost.
+
+%1: %2
+
+Repair the file, or remove it with Clear boot.</source><translation>Kayıtlı açılış profili okunamadığı için hiçbir şey kaydedilmedi: içindeki diğer güç kaynağının değerleri ve daemon ayarları kaybolurdu.
+
+%1: %2
+
+Dosyayı onarın veya açılış profilini temizleyin.</translation></message>
+        <message><source>undo %1: %2</source><translation>geri alma %1: %2</translation></message>
+        <message><source>The CPU holds the values from before this attempt.</source><translation>CPU, bu denemeden önceki değerlerini koruyor.</translation></message>
+        <message><source>Hardware state unknown: a value could not be put back, so the CPU may hold a mix of old and new values. Use Reset voltages or restart the computer.</source><translation>Donanım durumu belirsiz: bir değer geri yüklenemedi, CPU'da eski ve yeni değerler karışık olabilir. Voltajları sıfırlayın veya bilgisayarı yeniden başlatın.</translation></message>
         <message><source> — WARNING: original offset not restored</source><translation> — UYARI: özgün ofset geri yüklenmedi</translation></message>
         <message><source>Cannot open %1</source><translation>%1 açılamıyor</translation></message>
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
@@ -14063,7 +14122,6 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>%1 failed</source><translation>%1 başarısız oldu</translation></message>
         <message><source>%1 failed: %2</source><translation>%1 başarısız oldu: %2</translation></message>
         <message><source>Values read from the CPU.</source><translation>Değerler CPU'dan okundu.</translation></message>
-        <message><source>Trial over: resetting the voltage offsets to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a sıfırlanıyor.</translation></message>
         <message><source>Trial revert failed: the tested offsets may still be active. Trying again unless you keep them.</source><translation>Deneme geri alınamadı: denenen ofsetler hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation></message>
         <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
         <message><source>Profile name:</source><translation>Profil adı:</translation></message>
@@ -14782,6 +14840,38 @@ ve son okumadaki değer yan yana.</translation>
 </context>
     <context>
         <name>NvidiaTab</name>
+        <message>
+            <source>The VRAM lock in effect is unknown. Lock or Unlock sets it; Apply Offsets leaves it as it is while Max is empty.</source>
+            <translation>Geçerli VRAM kilidi bilinmiyor. Kilitle veya Kilidi aç onu belirler; Max boşken Ofsetleri uygula kilide dokunmaz.</translation>
+        </message>
+        <message>
+            <source>VRAM lock: Min is set but Max is empty. Enter a Max or clear Min.</source>
+            <translation>VRAM kilidi: Min girilmiş ama Max boş. Max girin veya Min değerini silin.</translation>
+        </message>
+        <message>
+            <source>The GPU state or the draft changed while the profile was being named; nothing was saved.</source>
+            <translation>Profile ad verilirken GPU durumu veya taslak değişti; hiçbir şey kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Your unsaved edits were set aside. Restore Edits puts them back on this curve.</source>
+            <translation>Kaydedilmemiş düzenlemeleriniz ayrıldı. Düzenlemeleri geri yükle onları bu eğriye geri koyar.</translation>
+        </message>
+        <message>
+            <source>The GPU or its curve points changed; the unsaved edits do not fit any more.</source>
+            <translation>GPU veya eğri noktaları değişti; kaydedilmemiş düzenlemeler artık uymuyor.</translation>
+        </message>
+        <message>
+            <source>unsaved edits</source>
+            <translation>kaydedilmemiş düzenlemeler</translation>
+        </message>
+        <message>
+            <source>Restore Edits</source>
+            <translation>Düzenlemeleri geri yükle</translation>
+        </message>
+        <message>
+            <source>Puts the unsaved edits that the last Read Curve replaced back into the editor; never writes to the GPU.</source>
+            <translation>Son eğri okumasının sildiği kaydedilmemiş düzenlemeleri düzenleyiciye geri koyar; GPU'ya hiçbir zaman yazmaz.</translation>
+        </message>
         <message>
             <source>Zoom</source>
             <translation>Yakınlaştırma</translation>
@@ -18376,6 +18466,7 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Calibration stopped — recovery journals clear.</source>
             <translation>Kalibrasyon durduruldu — kurtarma günlükleri temiz.</translation>
         </message>
+        <message><source>An unfinished calibration with %1 min left can be resumed.</source><translation>Yarım kalan kalibrasyon sürdürülebilir (%1 dk kaldı).</translation></message>
         <message>
             <source>Another calibration is scheduled for the next boot.</source>
             <translation>Bir sonraki açılış için başka bir kalibrasyon zamanlanmış.</translation>
@@ -19165,6 +19256,7 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
 
 %1</translation></message>
         <message><source>No Input</source><translation>Girdi yok</translation></message>
+        <message><source>Nothing to save. Enter an offset or select an advanced target first.</source><translation>Kaydedilecek bir şey yok. Önce bir ofset girin veya gelişmiş bir hedef seçin.</translation></message>
         <message><source>No per-core values have been entered.</source><translation>Çekirdek başına değer girilmedi.</translation></message>
         <message><source>Skipping %1 slot(s) on the parked CCD (kept in the profile).</source><translation>Park edilmiş CCD'deki %1 yuva atlanıyor (profilde tutuluyor).</translation></message>
         <message><source>Previous operation still running, please wait.</source><translation>Önceki işlem hâlâ sürüyor, lütfen bekleyin.</translation></message>
@@ -35665,6 +35757,18 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>AmdGpuTab</name>
+        <message><source>GPU clock</source><translation>GPU frekansı</translation></message>
+        <message><source>Memory clock</source><translation>Bellek frekansı</translation></message>
+        <message><source>GPU load</source><translation>GPU yükü</translation></message>
+        <message><source>Edge temperature</source><translation>Kenar sıcaklığı</translation></message>
+        <message><source>Voltage</source><translation>Voltaj</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Fan</source><translation>Fan</translation></message>
+        <message><source>Hotspot temperature</source><translation>Sıcak nokta sıcaklığı</translation></message>
+        <message><source>voltage offset only</source><translation>yalnızca voltaj ofseti</translation></message>
+        <message><source>custom (read-only)</source><translation>özel (salt okunur)</translation></message>
+        <message><source>The GPU settings changed outside this page. The form shows them; your unapplied edits are kept.</source><translation>GPU ayarları bu sayfanın dışında değişti. Form yeni değerleri gösteriyor; uygulamadığınız düzenlemeler korundu.</translation></message>
+        <message><source>Preset loaded into the form — review it, then Apply. Its clocks and fan values are the first ones seen on this card, not confirmed factory values; &quot;Reset to stock&quot; confirms them.</source><translation>Ön ayar forma yüklendi. Gözden geçirip Uygula düğmesine basın. Frekans ve fan değerleri bu kartta ilk görülen değerlerdir, doğrulanmış fabrika değerleri değildir; &quot;Varsayılan ayarlara dön&quot; bunları doğrular.</translation></message>
         <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
         <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
         <message>
@@ -36241,11 +36345,11 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         </message>
         <message>
             <source>Fills the form (nothing is written until Apply):
-Stock — the values the driver started with.
+Stock — the factory values, read back after &quot;Reset to stock&quot;; before the first reset, the first values seen.
 Efficiency — power limit −15 %, max GPU clock −10 %, −30 mV where the card allows it.
 Performance — highest power limit and the 3D full-screen profile; clocks stay stock.</source>
             <translation>Formu doldurur. Uygula düğmesine basana kadar ayarlar yazılmaz.
-Varsayılan — sürücünün açılış değerleri.
+Varsayılan — &quot;Varsayılan ayarlara dön&quot; sonrasında okunan fabrika değerleri; ilk sıfırlamadan önce ilk görülen değerler.
 Verimlilik — güç sınırı yüzde 15, en yüksek GPU frekansı yüzde 10 azalır ve kart destekliyorsa −30 mV ofset uygulanır.
 Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. Frekanslar varsayılan değerlerinde kalır.</translation>
         </message>
@@ -36270,8 +36374,8 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
             <translation>Voltajı bir adım düşür: −%1 mV</translation>
         </message>
         <message>
-            <source>Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the game or stress test crashes, then keep the last step that held.</source>
-            <translation>Voltaj ofsetini %1 mV düşürür ve deneme olarak uygular. Oyun veya stres testi çökene kadar tekrarlayın ve kararlı çalışan son adımı koruyun.</translation>
+            <source>Lowers the voltage offset the card runs with by %1 mV and applies it as a trial; other changes in the form are left out. Repeat until the game or stress test crashes, then keep the last step that held.</source>
+            <translation>Kartın o an çalıştığı voltaj ofsetini %1 mV düşürür ve deneme olarak uygular; formdaki diğer değişiklikler dahil edilmez. Oyun veya stres testi çökene kadar tekrarlayın ve kararlı çalışan son adımı koruyun.</translation>
         </message>
         <message>
             <source>Reset to stock</source>
@@ -36595,8 +36699,8 @@ Bu, firmware kodundan okundu ve donanımda denenmedi. Dizüstü sonrasında aç�
             <translation>Bir parametre değişti veya okunamıyor. Uygulamadan önce yeniden tarayın ve taslağı inceleyin.</translation>
         </message>
         <message>
-            <source>WMI (last read, not a fresh verification)</source>
-            <translation>WMI (son okuma, güncel doğrulama değil)</translation>
+            <source>WMI (last read; checked again before writing)</source>
+            <translation>WMI (son okuma; yazmadan önce yeniden denetlenir)</translation>
         </message>
         <message>
             <source>sysfs (direct read)</source>
@@ -36898,7 +37002,79 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>sustained</source><translation>sürekli</translation></message>
         <message><source>slow / boost</source><translation>yavaş / artış</translation></message>
         <message><source>thermal</source><translation>termal</translation></message>
-</context>
+        <message>
+            <source>Centurion is locked</source>
+            <translation>Centurion kilitli</translation>
+        </message>
+        <message>
+            <source>Not writable</source>
+            <translation>Yazılamıyor</translation>
+        </message>
+        <message>
+            <source>Not read yet</source>
+            <translation>Henüz okunmadı</translation>
+        </message>
+        <message>
+            <source>Unavailable</source>
+            <translation>Kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>The firmware reports no usable default for this limit</source>
+            <translation>Firmware bu limit için kullanılabilir bir varsayılan bildirmiyor</translation>
+        </message>
+        <message>
+            <source>Nothing was written. The WMI limits cannot be applied now:
+%1</source>
+            <translation>Hiçbir şey yazılmadı. WMI limitleri şu an uygulanamıyor:
+%1</translation>
+        </message>
+        <message>
+            <source>The previous WMI limits could not be confirmed after the failure.</source>
+            <translation>Hatadan sonra önceki WMI limitleri doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>Only part of the changes was applied</source>
+            <translation>Değişikliklerin yalnızca bir kısmı uygulandı</translation>
+        </message>
+        <message>
+            <source>Partly applied: the sysfs limits are new, the WMI limits were not confirmed.</source>
+            <translation>Kısmen uygulandı: sysfs limitleri yeni, WMI limitleri doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>The previous sysfs limits are back.</source>
+            <translation>Önceki sysfs limitleri geri yüklendi.</translation>
+        </message>
+        <message>
+            <source>The previous sysfs limits could not be restored:
+%1</source>
+            <translation>Önceki sysfs limitleri geri yüklenemedi:
+%1</translation>
+        </message>
+        <message>
+            <source>The power profile is no longer Custom.</source>
+            <translation>Güç profili artık Özel değil.</translation>
+        </message>
+        <message>
+            <source>%1: %2 requested, but the value could not be read back</source>
+            <translation>%1: %2 istendi, ancak değer geri okunamadı</translation>
+        </message>
+        <message>
+            <source>%1: %2 requested, the firmware holds %3</source>
+            <translation>%1: %2 istendi, firmware'deki değer %3</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n sysfs limit(s) were written, but the WMI limits were not confirmed:
+%1
+
+Put the sysfs limits back to their previous values?</source>
+            <translation>
+                <numerusform>%n sysfs limiti yazıldı, ancak WMI limitleri doğrulanamadı:
+%1
+
+sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
+            </translation>
+        </message>
+    </context>
     <context>
         <name>FanCurveDialog</name>
         <message>
@@ -37885,6 +38061,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message>
             <source>The effect changed while the colour was being chosen; the colour was not used.</source>
             <translation>Renk seçilirken efekt değişti; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>The effects can no longer be edited; the colour was not used.</source>
+            <translation>Efektler artık düzenlenemiyor; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>The profile changed while the merge was waiting for confirmation; nothing was merged.</source>
+            <translation>Birleştirme onay beklerken profil değişti; hiçbir şey birleştirilmedi.</translation>
         </message>
         <message>
             <source>all lights</source>
@@ -42250,8 +42434,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Renkleri döndür</translation>
     </message>
     <message>
-        <source>Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice.</source>
-        <translation>Ses efektleri 14 saniyede bir, vuruşla birlikte başka bir renk takımına geçer. Ekran efektleri 16 saniyede bütün renk çemberini dolaşır. Özgün renklerde kalmak için kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
+        <source>Sound effects change to another set of colors every eight bars, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice.</source>
+        <translation>Ses efektleri sekiz ölçüde bir, vuruşla birlikte başka bir renk takımına geçer. Ekran efektleri 16 saniyede bütün renk çemberini dolaşır. Özgün renklerde kalmak için kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
     </message>
     <message>
         <source>Breathe</source>
@@ -42610,8 +42794,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Ses modu varsayılan oynatma monitörünü kullanır ve parec gerektirir. Ekran yakalama X11’de birincil ekranı, desteklenen Wayland derlemelerinde masaüstü ekran seçicisini kullanır.</translation>
     </message>
     <message>
-        <source>Audio reactive lighting requires parec and a playback monitor.</source>
-        <translation>Sese duyarlı aydınlatma için parec ve bir oynatma monitörü gerekir.</translation>
+        <source>Sound effects need PipeWire or parec.</source>
+        <translation>Ses efektleri için PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Screen color sync requires X11 or Wayland screen capture support.</source>
@@ -42706,8 +42890,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Tuş düzeni canlı efekt başladığında okunur.</translation>
     </message>
     <message>
-        <source>Needs parec and a playback monitor.</source>
-        <translation>parec ve bir oynatma izleyicisi gerekir.</translation>
+        <source>Needs PipeWire or parec.</source>
+        <translation>PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Needs X11 or Wayland screen capture support.</source>
@@ -42718,8 +42902,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Efekt seçmek için klavye aydınlatmasının kilidini açın.</translation>
     </message>
     <message>
-        <source>Sound effects · needs parec and a playback monitor</source>
-        <translation>Ses efektleri · parec ve bir oynatma izleyicisi gerekir</translation>
+        <source>Sound effects · needs PipeWire or parec</source>
+        <translation>Ses efektleri · PipeWire veya parec gerekir</translation>
     </message>
     <message>
         <source>Screen effects · needs X11 or Wayland screen capture</source>
@@ -42798,8 +42982,36 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
-            <source>Audio reactive lighting requires parec.</source>
-            <translation>Ses duyarlı aydınlatma için parec gerekir.</translation>
+            <source>Sound source</source>
+            <translation>Ses kaynağı</translation>
+        </message>
+        <message>
+            <source>Sound of the computer</source>
+            <translation>Bilgisayarın sesi</translation>
+        </message>
+        <message>
+            <source>Microphone or line input</source>
+            <translation>Mikrofon veya hat girişi</translation>
+        </message>
+        <message>
+            <source>What the sound effects follow. For music in the room choose the microphone or line input: the default input of your system settings. It is never recorded, and after a restart Centurion follows the sound of the computer again.</source>
+            <translation>Ses efektlerinin izlediği ses. Odadaki müzik için mikrofonu veya hat girişini seç: sistem ayarlarındaki varsayılan giriş kullanılır. Ses kaydedilmez ve Centurion yeniden açılınca yine bilgisayarın sesini izler.</translation>
+        </message>
+        <message>
+            <source>Following the microphone or line input.</source>
+            <translation>Mikrofon veya hat girişi izleniyor.</translation>
+        </message>
+        <message>
+            <source>Waiting for sound from the microphone or line input…</source>
+            <translation>Mikrofondan veya hat girişinden ses bekleniyor…</translation>
+        </message>
+        <message>
+            <source>Save power on battery</source>
+            <translation>Pilde güç tasarrufu</translation>
+        </message>
+        <message>
+            <source>On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth.</source>
+            <translation>Pilde ses efektleri klavyeyi sürekli değil, her vuruşta ve iki vuruş arasında iki kez yeniler. Hareket daha az akıcı olur.</translation>
         </message>
         <message>
             <source>Screen capture support is unavailable.</source>
@@ -42973,11 +43185,31 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <source>The keyboard as the running effect lights it</source>
         <translation>Çalışan efektin klavyedeki görüntüsü</translation>
     </message>
-        <message><source>The audio monitor disconnected. The effect follows the screen only.</source><translation>Ses izleyicisinin bağlantısı koptu. Efekt yalnız ekranı izliyor.</translation></message>
-        <message><source>Rotate screen colors</source><translation>Ekran renklerini döndür</translation></message>
-        <message><source>Rotate sound colors</source><translation>Ses renklerini döndür</translation></message>
-        <message><source>Brightness</source><translation>Parlaklık</translation></message>
-        <message><source>Adjust the running effect only. The stored keyboard profile stays unchanged.</source><translation>Yalnız çalışan efekti ayarlar. Klavyede kayıtlı profil değişmez.</translation></message>
+    <message><source>The audio monitor disconnected. The effect follows the screen only.</source><translation>Ses izleyicisinin bağlantısı koptu. Efekt yalnız ekranı izliyor.</translation></message>
+    <message><source>Rotate screen colors</source><translation>Ekran renklerini döndür</translation></message>
+    <message><source>Rotate sound colors</source><translation>Ses renklerini döndür</translation></message>
+    <message><source>Brightness</source><translation>Parlaklık</translation></message>
+    <message><source>Adjust the running effect only. The stored keyboard profile stays unchanged.</source><translation>Yalnız çalışan efekti ayarlar. Klavyede kayıtlı profil değişmez.</translation></message>
+    <message><source>The tempo the light follows. Locked: the next beats are known and drawn on time.</source><translation>Işığın izlediği tempo. Kilitli: sonraki vuruşlar biliniyor ve zamanında çiziliyor.</translation></message>
+    <message><source>%1 BPM · locked</source><translation>%1 BPM · kilitli</translation></message>
+    <message><source>Finding the rhythm…</source><translation>Ritim aranıyor…</translation></message>
+    <message><source>Sync…</source><translation>Eşitle…</translation></message>
+    <message><source>Set the light against the sound, for example for wireless headphones. Needs a running sound effect.</source><translation>Işığı sese göre ayarlayın, örneğin kablosuz kulaklık için. Çalışan bir ses efekti gerekir.</translation></message>
+</context>
+<context>
+    <name>SyncDialog</name>
+    <message><source>Sync Light and Sound</source><translation>Işığı ve Sesi Eşitle</translation></message>
+    <message><source>You hear a steady click, and the keyboard flashes with it. Move the slider until you hear and see both at the same moment. Pause other sound first.</source><translation>Düzenli bir tık sesi duyarsınız, klavye de onunla birlikte yanıp söner. İkisini aynı anda duyup görene kadar kaydırıcıyı oynatın. Önce başka sesleri durdurun.</translation></message>
+    <message><source>Light against sound</source><translation>Sese göre ışık</translation></message>
+    <message><source>Light earlier</source><translation>Işık daha erken</translation></message>
+    <message><source>Light later</source><translation>Işık daha geç</translation></message>
+    <message><source>Reset to 0</source><translation>0'a döndür</translation></message>
+    <message><source>%1 ms</source><translation>%1 ms</translation></message>
+    <message><source>The click could not be played. It needs pacat (PulseAudio tools).</source><translation>Tık sesi çalınamadı. pacat gerekir (PulseAudio araçları).</translation></message>
+    <message><source>The setting applies to every output.</source><translation>Ayar her ses çıkışı için geçerlidir.</translation></message>
+    <message><source>Output: %1. The setting is kept for this output alone.</source><translation>Çıkış: %1. Ayar yalnızca bu çıkış için saklanır.</translation></message>
+    <message><source>The light follows the click.</source><translation>Işık tık sesini izliyor.</translation></message>
+    <message><source>Waiting for the light to find the click…</source><translation>Işığın tık sesini bulması bekleniyor…</translation></message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -43375,7 +43607,7 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>Watching the temperatures…</source><translation>Sıcaklıklar izleniyor…</translation></message>
         <message><source>Reads and writes</source><translation>Okuma ve yazma</translation></message>
         <message><source>Watching %1 · no temperature could be read</source><translation>%1 izleniyor · sıcaklık okunamadı</translation></message>
-        <message><source>Watching %1 · %2 min · %3 °C</source><translation>%1 izleniyor · %2 dk · %3 °C</translation></message>
+        <message><source>Watching %1 · %2 min · %3</source><translation>%1 izleniyor · %2 dk · %3</translation></message>
         <message><source>Temperature watch ended · %1 readings</source><translation>Sıcaklık izleme bitti · %1 okuma</translation></message>
         <message><source>Reading the drive&apos;s counters…</source><translation>Diskin sayaçları okunuyor…</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir. Sıcaklığı izle düğmesi yük başlatmaz: kendi iş yükünüz için ve HCTM veya APST değerlerini birkaç koşuda karşılaştırmak için kullanın.</translation></message>
@@ -43533,6 +43765,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>N/A</source><translation>N/A</translation></message>
         <message><source>New battery readings: A %1 · B %2. Each capture needs %3.</source><translation>Yeni pil okuması: A %1 · B %2. Her ölçüm için %3 gerekli.</translation></message>
         <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
         <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
@@ -44365,6 +44598,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Live</source><translation>Canlı</translation></message>
         <message><source>No sample yet</source><translation>Henüz örnek yok</translation></message>
         <message><source>Sample at %1</source><translation>Örnek zamanı %1</translation></message>
+        <message><source>Failed read: PM table %1</source><translation>Başarısız okuma: PM tablosu %1</translation></message>
         <message><source>Stale sample from %1 (PM table %2)</source><translation>%1 zamanındaki eski örnek (PM tablosu %2)</translation></message>
         <message><source>The ryzen_smu driver was not found.</source><translation>ryzen_smu sürücüsü bulunamadı.</translation></message>
         <message><source>The driver does not expose %1.</source><translation>Sürücü %1 dosyasını sunmuyor.</translation></message>
@@ -48706,6 +48940,9 @@ Now: %2</source>
             <source>The gauge needs a full charge and discharge to recalibrate.</source>
             <translation>Göstergenin yeniden kalibre olması için tam bir şarj ve deşarj gerekir.</translation>
         </message>
+        <message><source>%1 stayed at one value for %2 samples, but package power is missing in %3 of them</source><translation>%1, %2 örnek boyunca tek bir değerde kaldı, ama bunların %3 tanesinde paket gücü eksik</translation></message>
+        <message><source>Without the power, a frozen sensor cannot be told from a steady load.</source><translation>Güç bilinmeden donmuş bir sensör sabit bir yükten ayırt edilemez.</translation></message>
+        <message><source>No temperature sensor could be read</source><translation>Hiçbir sıcaklık sensörü okunamadı</translation></message>
         <message>
             <source>All sensors read plausible, changing values</source>
             <translation>Tüm sensörler makul ve değişen değerler okuyor</translation>
@@ -48858,6 +49095,8 @@ Now: %2</source>
             <source>No sleep with battery readings on both sides</source>
             <translation>Her iki tarafında pil okuması olan uyku yok</translation>
         </message>
+        <message><source>Too few sleeps to compare</source><translation>Karşılaştırma için yeterli uyku yok</translation></message>
+        <message><source>%1 sleep(s) with battery readings. A comparison needs two groups of one kind, such as two sleep modes, with at least two sleeps each.</source><translation>Pil okuması olan uyku: %1. Karşılaştırma için aynı türden iki grup (örneğin iki uyku modu) ve her birinde en az iki uyku gerekir.</translation></message>
         <message>
             <source>No group drains clearly more than the others</source>
             <translation>Hiçbir grup diğerlerinden belirgin biçimde fazla boşalmıyor</translation>
@@ -50793,6 +51032,7 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>What the next calibration would measure and how long it takes.</source><translation>Sonraki kalibrasyonun neyi ölçeceği ve ne kadar süreceği.</translation></message>
         <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
         <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
+        <message><source>%1: %2 earlier run(s) count in full again: the brightness on AC and a full power budget no longer weaken a run.</source><translation>%1: önceki %2 koşu yeniden tam sayılıyor: prizdeki parlaklık ve dolu güç bütçesi artık bir koşuyu zayıflatmıyor.</translation></message>
         <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
         <message><source>Benchmark phases run: %1</source><translation>Çalıştırılan ölçüm fazları: %1</translation></message>
         <message><source>Changed settings that also act in a phase that was not run (no claim about that part): %1</source><translation>Değişen ve çalıştırılmayan bir fazda da etkili olan ayarlar (o kısım için sonuç bildirilmez): %1</translation></message>
@@ -52440,8 +52680,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <translation>logind olmadan ekran parlaklığı</translation>
     </message>
     <message>
-        <source>Lighting that follows sound</source>
-        <translation>Sesi izleyen aydınlatma</translation>
+        <source>Lighting that follows sound, where PipeWire cannot be read directly</source>
+        <translation>Sesi izleyen aydınlatma, PipeWire doğrudan okunamıyorsa</translation>
     </message>
     <message>
         <source>Lighting that follows the screen on Wayland</source>
@@ -54833,7 +55073,7 @@ Now: %2</source><translation>Stok: %1
         <message><source>No benchmark sees it. Expected from research: %1.</source><translation>Hiçbir test bunu görmez. Araştırmaya göre beklenen: %1.</translation></message>
         <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına, %3 tanesi araştırılmış tahminlere dayanıyor.</translation></message>
         <message><source>Estimate</source><translation>Tahmin</translation></message>
-        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to choose it.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Seçmek için bir değere bas.</translation></message>
         <message><source>Estimates weighed and left out</source><translation>Tartılıp dışarıda bırakılan tahminler</translation></message>
         <message numerus="yes"><source>For %n more, the stock value is the best one for these weights.</source><translation><numerusform>%n ayarda daha bu ağırlıklar için en iyi değer varsayılan değerdir.</numerusform></translation></message>
         <message><source>What it does to the weights</source><translation>Ağırlıklara etkisi</translation></message>
@@ -55464,8 +55704,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>What this goal is for</source><translation>Bu hedef ne için</translation></message>
         <message><source>On the side: %1</source><translation>Dolaylı olarak: %1</translation></message>
         <message><source>Autotune for “%1”</source><translation>“%1” için otomatik ayar</translation></message>
-        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Taslağa eklemek için bir değere bas.</translation></message>
-        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Taslağa eklemek için bir değere bas.</translation></message>
+        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to choose it.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Seçmek için bir değere bas.</translation></message>
+        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to choose it.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Seçmek için bir değere bas.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>

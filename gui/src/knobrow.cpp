@@ -306,13 +306,47 @@ ChangeRow::ChangeRow(const ChangeFace &face, bool tags, QWidget *parent) : QAbst
 QSize ChangeRow::sizeHint() const { return {400, rowHeight(this)}; }
 void ChangeRow::setChosen(bool on) { if (face_.chosen != on) { face_.chosen = on; update(); } }
 void ChangeRow::setTaken(bool on) { if (face_.take && *face_.take != on) { face_.take = on; update(); } }
-void ChangeRow::toggle() { if (face_.take) { setTaken(!*face_.take); Q_EMIT taken(*face_.take); } }
+void ChangeRow::choose(bool on) { if (face_.take && *face_.take != on) { setTaken(on); Q_EMIT taken(on); } }
+
+ChangeRow::Values ChangeRow::values(const Columns &c) const {
+    const QFontMetricsF sm(strongFont(this)), fm(font());
+    // The new value keeps its room, the old one is cut first. Values to choose from stand on a ground each.
+    const double x = PAD + c.take + c.title, wide = c.change - 12, arrow = fm.horizontalAdvance(QStringLiteral("  →  ")) + (face_.take ? 16 : 0);
+    Values v;
+    v.to = sm.elidedText(face_.to, Qt::ElideRight, wide * 0.55);
+    v.from = fm.elidedText(face_.from, Qt::ElideRight, std::max(24.0, wide - arrow - sm.horizontalAdvance(v.to)));
+    const double from = fm.horizontalAdvance(v.from), h = fm.height() + 7, y = (height() - h) / 2;
+    v.fromBox = QRectF(x - 8, y, from + 16, h);
+    v.toBox = QRectF(x + from + arrow - 8, y, sm.horizontalAdvance(v.to) + 16, h);
+    return v;
+}
+std::optional<bool> ChangeRow::valueAt(const QPointF &at) const {
+    if (!face_.take) return {};
+    const Values v = values(Columns::change_(width(), true, tags_));
+    for (const bool to : {false, true}) if (const QRectF &box = to ? v.toBox : v.fromBox; at.x() >= box.left() && at.x() <= box.right()) return to;
+    return {};
+}
+bool ChangeRow::event(QEvent *e) {
+    if (face_.take && (e->type() == QEvent::HoverMove || e->type() == QEvent::HoverEnter || e->type() == QEvent::HoverLeave)) {
+        const auto hot = e->type() == QEvent::HoverLeave ? std::nullopt : valueAt(static_cast<QHoverEvent *>(e)->position());
+        if (hot != hot_) {
+            hot_ = hot;
+            if (hot) setCursor(Qt::PointingHandCursor); else unsetCursor();
+            update();
+        }
+    }
+    return QAbstractButton::event(e);
+}
 void ChangeRow::mousePressEvent(QMouseEvent *e) {
-    if (e->button() == Qt::LeftButton && face_.take && e->position().x() < PAD + 40) { toggle(); return; }  // the switch is no click on the row, which opens the setting
+    // The switch and the values are no click on the row, which opens the setting.
+    if (e->button() == Qt::LeftButton && face_.take) {
+        if (!face_.aside && e->position().x() < PAD + 40) { choose(!*face_.take); return; }
+        if (const auto to = valueAt(e->position())) { choose(*to); return; }
+    }
     QAbstractButton::mousePressEvent(e);
 }
 void ChangeRow::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Space && face_.take) { toggle(); return; }
+    if (e->key() == Qt::Key_Space && face_.take) { choose(!*face_.take); return; }
     if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) { if (focusNextPrevChild(e->key() == Qt::Key_Down)) if (auto *next = qobject_cast<ChangeRow *>(window()->focusWidget())) next->click(); return; }
     QAbstractButton::keyPressEvent(e);
 }
@@ -333,11 +367,12 @@ void ChangeRow::paintEvent(QPaintEvent *) {
     paintGround(p, rect(), false, underMouse(), face_.chosen, hasFocus() && !face_.chosen);
     const Columns c = Columns::change_(width(), face_.take.has_value() || face_.aside, tags_);
     double x = PAD;
-    if (face_.take) paintSwitch(p, QRectF(x, height() / 2.0 - 8.5, 29, 17), *face_.take);
+    if (face_.take && !face_.aside) paintSwitch(p, QRectF(x, height() / 2.0 - 8.5, 29, 17), *face_.take);
     x += c.take;
-    if (face_.take && !*face_.take) p.setOpacity(0.45);
+    const double shade = face_.take && !*face_.take && !face_.aside ? 0.45 : 1;
+    p.setOpacity(shade);
     const QFont strong = strongFont(this), small = smallFont(this);
-    const QFontMetricsF sm(strong), fm(font());
+    const QFontMetricsF sm(strong);
     p.setFont(strong);
     p.setPen(dials::token(theme::FG));
     const QString title = sm.elidedText(face_.title, Qt::ElideRight, c.title - 12 - (face_.caution ? 22 : 0));
@@ -353,16 +388,30 @@ void ChangeRow::paintEvent(QPaintEvent *) {
         p.drawText(QRectF(x, line + 1, c.title - 12, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(under.join(QStringLiteral(" · ")), Qt::ElideRight, c.title - 12));
     }
     x += c.title;
-    // Old value, arrow, new value: the new one keeps its room, the old one is cut first.
-    const double wide = c.change - 12, arrow = fm.horizontalAdvance(QStringLiteral("  →  "));
-    const QString to = sm.elidedText(face_.to, Qt::ElideRight, wide * 0.55);
-    const QString from = fm.elidedText(face_.from, Qt::ElideRight, std::max(24.0, wide - arrow - sm.horizontalAdvance(to)));
+    // Old value, arrow, new value. The chosen one has a frame, the one under the pointer a ground.
+    const Values v = values(c);
+    if (face_.take) {
+        p.setOpacity(1);
+        for (const bool to : {false, true}) {
+            const bool chosen = *face_.take == to, hot = hot_ == to;
+            if (!chosen && !hot) continue;
+            const QColor ink = dials::token(to ? theme::ACCENT : theme::FG);
+            p.setPen(chosen ? QPen(dials::alpha(ink, to ? 0.65 : 0.35), 1) : QPen(Qt::NoPen));
+            p.setBrush(dials::alpha(ink, hot ? 0.18 : 0.10));
+            const QRectF &box = to ? v.toBox : v.fromBox;
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2);
+        }
+        p.setBrush(Qt::NoBrush);
+    }
     p.setFont(font());
+    p.setPen(dials::token(face_.take && !*face_.take ? theme::FG : theme::FG_DIM));
+    p.drawText(v.fromBox, Qt::AlignCenter, v.from);
     p.setPen(dials::token(theme::FG_DIM));
-    p.drawText(QRectF(x, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, from + QStringLiteral("  →"));
+    p.drawText(QRectF(v.fromBox.right(), 0, v.toBox.left() - v.fromBox.right(), height()), Qt::AlignCenter, QStringLiteral("→"));
     p.setFont(strong);
     p.setPen(dials::token(theme::ACCENT));
-    p.drawText(QRectF(x + fm.horizontalAdvance(from) + arrow, 0, wide, height()), Qt::AlignLeft | Qt::AlignVCenter, to);
+    p.drawText(v.toBox, Qt::AlignCenter, v.to);
+    p.setOpacity(shade);
     x += c.change;
     if (c.why) {
         p.setFont(small);

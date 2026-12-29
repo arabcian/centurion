@@ -468,6 +468,14 @@ int main(int argc, char **argv) {
     bool reason = false;
     for (auto *l : one.findChildren<QLabel *>()) reason |= l->isVisible() && l->text().contains("0xfd");
     CHECK(reason);
+    // A selected target the SMU does not offer can still be taken out, and the others can then be tested.
+    auto *shaperUse = one.findChild<QCheckBox *>("include_shaper");
+    auto *testOne = one.findChild<QPushButton *>("btnAccent");
+    CHECK(!shaperUse->isEnabled());
+    merged->load({{"ppt", 88}, {"shaper", matrix}}, false);
+    CHECK(shaperUse->isEnabled() && !all15->isEnabled() && !testOne->isEnabled());
+    shaperUse->click();
+    CHECK(merged->targets() == (QJsonObject{{"ppt", 88}}) && testOne->isEnabled() && !shaperUse->isEnabled());
     // Another CPU operation between two reads: nothing more is sent until it ends.
     one.findChild<QPushButton *>("readAdvancedLive")->click();
     other = true;

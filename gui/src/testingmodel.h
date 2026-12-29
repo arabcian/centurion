@@ -108,6 +108,8 @@ struct NvmeRun {
 };
 constexpr int NvmeWatchIntervalMs = 10000, MaxNvmeRuns = 10;
 NvmeSample nvmeSample(const QString &controller, const QString &root = {});
+/// The Composite temperature for display, "N/A" when the drive did not report it.
+QString nvmeComposite(const NvmeSample &sample);
 QMap<QString, double> nvmeLimits(const QString &controller, const QString &root = {});
 QString nvmeTolerance(const QString &controller, const QString &root = {});
 /// Every sensor read last is within 3 °C of where it started.

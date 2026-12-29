@@ -361,6 +361,7 @@ int main(int argc, char **argv) {
 
     {   // Channel View from the first Wi-Fi tab, before Nearby Networks was ever open: it reads the results itself.
         userhelper::wifi = true;
+        CHECK(QFile::exists(QStringLiteral("/sys/class/net/lo/ifindex")));  // without it the page rightly refuses the scan
         int wifiTab = -1;
         for (int i = 0; i < tabs->count(); ++i) if (tabs->tabText(i) == QStringLiteral("Wi-Fi")) wifiTab = i;
         QPushButton *open = nullptr;
@@ -377,7 +378,12 @@ int main(int argc, char **argv) {
             CHECK(view);
             if (!view) return;
             auto *table = view->findChild<QTreeWidget *>();
-            CHECK(waitFor([&] { return table->topLevelItemCount() == 2; }));
+            const bool filled = waitFor([&] { return table->topLevelItemCount() == 2; });
+            CHECK(filled);
+            if (!filled) {  // there are no rows to look at; close the window so that the test ends
+                view->reject();
+                return;
+            }
             CHECK(userhelper::scans == 1 && userhelper::rescans == 0);
             CHECK(table->topLevelItem(0)->text(0) == QStringLiteral("Home") && table->isVisible());
             // A scan that fails says why and keeps what is there.

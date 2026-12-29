@@ -117,7 +117,7 @@ public:
     void addIndicator(const QString &id);
     void removeIndicator(const QString &id);
     void select(int index);
-    /// Gives `key` to the selected indicator (taking it from any other one), or takes it away.
+    /// Gives `key` to the selected indicator (taking it from any other one), or takes it away from that one alone.
     void assign(int key, bool on);
     /// Adds the keys of a group to the selected indicator, or removes them all if it has every one.
     void toggleKeys(const QList<int> &keys);

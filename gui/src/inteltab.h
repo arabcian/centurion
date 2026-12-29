@@ -33,6 +33,7 @@ public:
 
     QStringList savedProfileNames() const;
     void applyReset();
+    QString resetScope() const;  // what Reset voltages puts back, in words
     bool trialActive() const;
     /// A quit signal: ends a running trial. True once nothing is left to undo.
     bool prepareForShutdown();
@@ -46,24 +47,33 @@ private:
     friend struct IntelTabTestAccess;  // gui/tests/inteltrial_test.cpp
     void showTransitions();
     void showStock();
-    struct Row { QString key; QCheckBox *on; QDoubleSpinBox *val; QLabel *cur; };
+    // Voltage planes only: `present` = offered on this CPU, `answered` = has been read since the start.
+    struct Row { QString key; QCheckBox *on; QDoubleSpinBox *val; QLabel *cur; bool present = true, answered = false; };
+    static void setPresent(Row &r, bool present);
     struct PlRow { QCheckBox *on; QDoubleSpinBox *w, *s; QLabel *cur; };
 
     QJsonObject currentProfile() const;
     void setProfile(const QJsonObject &p);
-    bool validate(const QJsonObject &p);
+    bool validate(const QJsonObject &p, bool boot = false);
+    bool hardwareRead();  // false (and says so) until the CPU has been read once
+    void applySelected();
     void readStatus();
     void showStatus(const QJsonObject &s);
+    void renderStatus();  // status_ on the controls: ranges, live values, and no tick for what this CPU refuses
     void domainOverview();
     QJsonObject voltageSnapshot_;
     QJsonObject status_;  // the last Read current, for showStock
     QString voltageSnapshotTime_;
     std::optional<bool> uvLock_;  // result of the last probe_uv_lock (session only)
+    bool hardwareUnknown_ = false;  // a rollback or a probe could not put a value back; until a reset works
+    static QString unknownText();
     void runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then = {});
     void setBusy(bool b);
     void setPositive(bool on);
     void importThrottleStop();
+    void importThrottleStopFile(const QString &path, int idx);
     void saveBoot();
+    static bool readBootConfig(const QString &path, QJsonObject &cfg, QString &error);
     void pollMonitor();          // legacy: one pkexec per sample (old helper without monitor_stream)
     void startMonitor();
     void stopMonitor();
@@ -73,7 +83,6 @@ private:
     void updateLimits(const QJsonObject &limits);
     void resetLimits();
     QJsonArray hwpRules() const;
-    QJsonArray hwpMoreRules_;  // a loaded profile's rules after the first, which has the widgets
     void log(const QString &msg, const QString &level = "info");
 
     void reloadProfiles();
@@ -104,6 +113,8 @@ private:
     QLabel *pl4Cur_ = nullptr, *pp0Cur_ = nullptr;
     QCheckBox *groupsOn_ = nullptr;
     QList<QSpinBox *> groups_;
+    int groupCount_ = 0, hwGroups_ = 0;  // groups in the table being edited / on this CPU (0 = not read)
+    void showGroups(int n);
     QLabel *groupsCur_ = nullptr;
     QCheckBox *perfOn_ = nullptr, *uncOn_ = nullptr, *cstOn_ = nullptr;
     QSpinBox *perfMin_ = nullptr, *perfMax_ = nullptr, *uncMin_ = nullptr, *uncMax_ = nullptr, *cst_ = nullptr;
@@ -112,6 +123,7 @@ private:
     // boot / daemon (throttled AC/BATTERY + Update_Rate_s, intel-undervolt daemon/hwphint)
     QComboBox *bootTarget_ = nullptr;
     QSpinBox *interval_ = nullptr;
+    QJsonArray hwpLoaded_;  // the loaded profile's rules: only the first one's first condition is editable
     QCheckBox *reapply_ = nullptr, *hwpOn_ = nullptr, *hwpMulti_ = nullptr;
     QComboBox *hwpMode_ = nullptr, *hwpAlgo_ = nullptr, *hwpLoadHint_ = nullptr, *hwpNormalHint_ = nullptr, *hwpDomain_ = nullptr, *hwpCmp_ = nullptr;
     QDoubleSpinBox *hwpThreshold_ = nullptr, *hwpWatts_ = nullptr;

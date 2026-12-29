@@ -95,6 +95,7 @@ static QIcon brandIcon(const QString &name) {
     const QString key = name + QLatin1String(theme::ACCENT) + QLatin1String(theme::BG0) + QLatin1String(theme::BG1)
                         + QLatin1String(theme::BG4) + QLatin1String(theme::BORDER);
     if (const auto it = rendered.constFind(key); it != rendered.cend()) return *it;
+    if (rendered.size() >= 6) rendered.clear();  // each tried theme or accent leaves half a megabyte per icon behind
     QFile f(QStringLiteral(":/%1.svg").arg(name));
     if (!f.open(QIODevice::ReadOnly)) return {};
     QByteArray svg = f.readAll();
@@ -963,7 +964,7 @@ void Tray::rebuild() {
             if (intel->operationActive()) { notify(tr("CPU undervolt"), tr("Still applying the previous change — try again in a moment.")); return; }
             if (!claimCooldown()) return;
             intel->applyReset();
-            notify(tr("CPU undervolt"), tr("Resetting voltage offsets to 0 mV…"));
+            notify(tr("CPU undervolt"), tr("Putting voltage offsets and the other changed CPU settings back to stock…"));
         });
     }
 

@@ -13,7 +13,7 @@ depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'w
 makedepends=('cargo' 'cmake' 'qt6-tools')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'ryzen_smu-dkms-git: Ryzen Curve Optimizer and live SMU readings (AUR)'
-            'libpulse: audio-reactive keyboard lighting via parec'
+            'libpulse: audio-reactive keyboard lighting via parec where PulseAudio is the sound server'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'

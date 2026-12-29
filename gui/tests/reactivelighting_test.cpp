@@ -6,12 +6,17 @@
 #include "../src/lightingaccess.h"
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
+#include "../src/operationevents.h"
 #include "../src/privileged.h"
+#include "../src/soundoutput.h"
+#include "../src/syncdialog.h"
 #include "../src/theme.h"
+#include "../src/unlock.h"
 #include "../src/zone4tab.h"
 #include "lamplayout319.h"
 
 #include <QGroupBox>
+#include <QInputDialog>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -25,6 +30,7 @@
 #include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
@@ -66,6 +72,12 @@ void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *co
 namespace sysinfo {
 QList<TemperatureSensor> temperatureSensors() { return {}; }
 BatteryState batteryState() { return {}; }
+}
+
+// Where the power comes from, for "Save power on battery".
+static bool pluggedIn = true;
+namespace scenes {
+std::optional<bool> onAc(bool, bool *) { return pluggedIn; }
 }
 
 static void check(bool ok, const char *message) {
@@ -228,10 +240,11 @@ static void editorTests() {
     LightingAccess access;
     access.grant();
     check(waitFor([&] { return access.granted(); }), "unlock the editor");
+    unlock::Manager::instance().unlocked_ = true;
     const auto open = [&](LightingTab &tab) { check(waitFor([&] { return tab.ready() && !tab.busy(); }), "the profile is loaded"); };
     const auto button = [](LightingTab &tab, const char *name) {
         for (auto *b : tab.findChildren<QAbstractButton *>())
-            if (b->text() == QLatin1String(name)) return b;
+            if (b->text() == QString::fromUtf8(name)) return b;
         check(false, name);
         return static_cast<QAbstractButton *>(nullptr);
     };
@@ -323,6 +336,114 @@ static void editorTests() {
         QFile writes(testDirectory + "/logo-writes");
         check(writes.open(QIODevice::ReadOnly) && writes.readAll() == "10" && !logo->isChecked() && !tab.logo(), "the last logo choice wins");
     }
+    const QByteArray red = R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["ff0000"],"keys":[66,67,68,69,70]}])";
+    {
+        // LT-02: the switch succeeds, the read after it does not: nothing of the old profile stays under the new number.
+        put(red);
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<KeyboardView *>()->setSelection({66});
+        Q_EMIT button(tab, "Paint selection")->clicked();
+        check(tab.hasUnappliedChanges(), "the old profile has an edited draft");
+        QFile unreadable(testDirectory + "/fail-state");
+        check(unreadable.open(QIODevice::WriteOnly), "the keyboard does not answer reads");
+        unreadable.close();
+        tab.activateProfile(2);
+        check(waitFor([&] { return !tab.ready() && !tab.busy(); }) && tab.activeProfile() == 2, "the profile is switched but not read");
+        check(!tab.hasUnappliedChanges() && tab.findChild<QListWidget *>()->count() == 0, "the old profile's draft is gone");
+        check(tab.findChild<QComboBox *>()->currentData().toInt() == 2, "the new profile is shown as chosen");
+        check(unreadable.remove(), "the keyboard answers again");
+        check(waitFor([&] { return tab.ready() && !tab.busy(); }) && tab.findChild<QListWidget *>()->count() == 1,
+              "the new profile is read again by itself");
+        tab.activateProfile(1);
+        check(waitFor([&] { return tab.activeProfile() == 1 && tab.ready() && !tab.busy(); }), "back to the first profile");
+    }
+    {
+        // LT-03: the lighting is locked while the colour dialog is open.
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<QListWidget *>()->setCurrentRow(0);
+        QToolButton *chip = nullptr;
+        for (auto *b : tab.findChildren<QToolButton *>())
+            if (b->toolTip().contains("click to change")) chip = b;
+        check(chip, "the effect has a colour chip");
+        QTimer::singleShot(50, &tab, [&] {
+            access.release();
+            auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            check(dialog, "the colour dialog is open");
+            dialog->setCurrentColor(Qt::white);
+            dialog->accept();
+        });
+        Q_EMIT chip->clicked();
+        check(!tab.hasUnappliedChanges(), "a colour picked after the lighting was locked changes nothing");
+        access.grant();
+        check(waitFor([&] { return access.granted(); }), "unlock the editor again");
+    }
+    {
+        // LT-04: the profile is read again while the merge waits for its confirmation.
+        QByteArray large = "[";
+        for (int i = 0; i < 60; ++i) {
+            if (i) large += ',';
+            large += QStringLiteral(R"({"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["%1"],"keys":[%2]})")
+                         .arg(QColor(i * 4, 255 - i * 4, 90).name().mid(1)).arg(110 + i).toUtf8();
+        }
+        put(large + ']');
+        LightingTab tab(access);
+        open(tab);
+        const auto answer = [&](bool replaced) {
+            QTimer::singleShot(50, &tab, [&, replaced] {
+                if (replaced) {
+                    put(red);
+                    tab.refreshIfClean();
+                    check(waitFor([&] { return !tab.busy(); }), "the profile is read again");
+                }
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                check(box, "the merge asks first");
+                box->button(QMessageBox::Apply)->click();
+            });
+            Q_EMIT button(tab, "Fit to 960 bytes…")->clicked();
+        };
+        answer(true);
+        check(!tab.hasUnappliedChanges() && tab.findChild<QListWidget *>()->count() == 1, "an outdated merge does not replace the new draft");
+        put(large + ']');
+        tab.reload();
+        open(tab);
+        answer(false);
+        check(tab.hasUnappliedChanges(), "a merge of the draft it was made for is applied");
+        put(red);
+    }
+    {
+        // LT-05: gui.ini cannot be written (a directory stands in its place).
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<KeyboardView *>()->setSelection({66});
+        const QString ini = testDirectory + "/centurion/gui.ini", aside = ini + ".aside";
+        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).sync();
+        const bool had = QFile::exists(ini);
+        check((!had || QFile::rename(ini, aside)) && QDir().mkpath(ini), "make the settings unwritable");
+        QTimer::singleShot(50, &tab, [&] {
+            QTimer::singleShot(50, &tab, [] {
+                auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                check(dialog, "the group asks for a name");
+                dialog->setTextValue(QStringLiteral("FPS"));
+                dialog->accept();
+            });
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            check(menu, "the groups menu is open");
+            menu->setActiveAction(menu->actions().first());
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(menu, &enter);
+        });
+        Q_EMIT button(tab, "Groups…")->clicked();
+        bool failed = false, saved = false;
+        for (auto *label : tab.findChildren<QLabel *>()) {
+            failed = failed || label->text().contains("Could not save the key groups");
+            saved = saved || label->text().contains("Key group \"FPS\" saved");
+        }
+        check(failed && !saved, "a group that could not be saved is not reported as saved");
+        check(QDir().rmdir(ini) && (!had || QFile::rename(aside, ini)), "make the settings writable again");
+    }
+    unlock::Manager::instance().unlocked_ = false;
     check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
 }
 
@@ -444,6 +565,96 @@ static void lampCanvasTests() {
 #endif
 }
 
+// The frame of a beat goes out on time for this keyboard and this output, and the sync dialog moves it.
+static void beatTests(LightingAccess &access, QSettings &settings) {
+    check(SoundOutput::defaultSink("Server Name: x\nDefault Sink: usb.one\nDefault Source: y\n") == "usb.one", "the default output is read");
+    const QString sinks = "Sink #1\n\tName: hdmi\n\tDescription: Monitor\nSink #2\n\tName: usb.one\n\tDescription: Desk speakers\n";
+    check(SoundOutput::titleOf("usb.one", sinks) == "Desk speakers" && SoundOutput::titleOf("other", sinks).isEmpty(), "with the name people know");
+    script("pactl", R"sh(#!/bin/sh
+case "$1" in
+info) echo "Default Sink: $(cat "$CENTURION_TEST_LIGHTING_DIR/sink")" ;;
+list) printf 'Sink #1\n\tName: desk\n\tDescription: Desk speakers\nSink #2\n\tName: ears\n\tDescription: Headphones\n' ;;
+subscribe) while [ ! -e "$CENTURION_TEST_LIGHTING_DIR/sink-changed" ]; do sleep 0.05; done; echo "Event 'change' on server #0"; exec sleep 60 ;;
+esac
+)sh");
+    script("pacat", "#!/bin/sh\nexec cat >/dev/null\n");
+    const auto put = [](const QString &name, const QByteArray &text) {
+        QFile file(testDirectory + '/' + name);
+        check(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "write a fixture file");
+    };
+    put("sink", "desk");
+    put("clicks", SyncDialog::clicks());
+    qputenv("CENTURION_TEST_CLICKS", "1");
+    ReactiveLighting controller(access);
+    QWidget page;
+    const Effects effects{controller.liveEffectsPage(&page)};
+    page.resize(1500, 900);
+    page.show();
+    auto *sync = effects.page->findChild<QPushButton *>(QStringLiteral("liveSync"));
+    auto *rhythm = effects.page->findChild<QLabel *>(QStringLiteral("rhythm"));
+    check(sync && rhythm && !sync->isEnabled() && rhythm->text().isEmpty(), "without a sound effect there is nothing to set");
+    effects.choose("Bass bloom");
+    // How early the beats go out, in seconds, and how many of them were announced; those of the last `span` seconds.
+    const auto beats = [](double span) {
+        QFile begin(testDirectory + "/clicks-begin"), lines(testDirectory + "/lines");
+        check(begin.open(QIODevice::ReadOnly) && lines.open(QIODevice::ReadOnly), "read what the helper was sent");
+        const double start = begin.readAll().toDouble();
+        QList<QPair<double, QByteArray>> all;
+        for (const auto &line : lines.readAll().split('\n'))
+            if (const auto space = line.indexOf(' '); space > 0) all.append({line.left(space).toDouble() - start, line.mid(space + 1)});
+        QList<double> early;
+        int announced = 0;
+        for (qsizetype i = 0; i < all.size(); ++i) {
+            const auto &[at, line] = all[i];
+            check(line.startsWith('n') ? line.size() < 5 : line.size() == (line.startsWith('!') ? 7 : 6), "the stream's lines are whole");
+            if (!line.startsWith('!') || at < all.last().first - span) continue;
+            early << std::round(at / 0.6) * 0.6 - at;
+            for (qsizetype k = i - 1; k >= 0 && all[k].first > at - 0.31; --k)
+                if (all[k].second.startsWith('n') && std::abs(all[k].first + all[k].second.mid(1).toInt() / 1000.0 - at) < 0.03) { ++announced; break; }
+        }
+        std::sort(early.begin(), early.end());
+        if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+            for (double e : early) std::cerr << "a beat " << e << " s early, " << announced << " announced\n";
+        return std::pair{early, announced};
+    };
+    check(waitFor([&] { return rhythm->text() == "100 BPM · locked"; }, 12000), "the page names the tempo of the click");
+    check(sync->isEnabled(), "the running effect can be set against the sound");
+    waitFor([] { return false; }, 2600);
+    auto [early, announced] = beats(2.5);
+    check(early.size() >= 4 && early.size() <= 5 && announced >= early.size() - 1, "every beat has a frame of its own, announced before");
+    // 56 ms for the capture and the 20 ms the helper named; a beat is heard up to a piece of 21 ms late.
+    check(early[early.size() / 2] > 0.035 && early[early.size() / 2] < 0.09, "it goes out as early as this keyboard needs it");
+
+    sync->click();
+    auto *dialog = page.findChild<SyncDialog *>();
+    check(dialog && dialog->findChild<QLabel *>(QStringLiteral("syncOutput"))->text().contains("Desk speakers"), "the dialog names the output");
+    auto *slider = dialog->findChild<QSlider *>(QStringLiteral("syncSlider"));
+    slider->setValue(200);
+    check(waitFor([&] { return dialog->findChild<QLabel *>(QStringLiteral("syncState"))->text() == "The light follows the click."; }, 8000),
+          "the light finds the click again");
+    waitFor([] { return false; }, 2600);
+    std::tie(early, announced) = beats(1.9);
+    check(early.size() >= 3 && early[early.size() / 2] < -0.105 && early[early.size() / 2] > -0.165, "the light comes 200 ms later than before");
+    dialog->accept();
+    settings.sync();
+    check(settings.value("lighting/sync/desk").toInt() == 200, "the setting is kept for this output");
+    put("sink", "ears");
+    put("sink-changed", {});
+    waitFor([] { return false; }, 400);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    sync->click();
+    dialog = page.findChild<SyncDialog *>();
+    check(dialog && waitFor([&] { return dialog->findChild<QLabel *>(QStringLiteral("syncOutput"))->text().contains("Headphones"); })
+              && dialog->findChild<QSlider *>(QStringLiteral("syncSlider"))->value() == 0, "another output has a setting of its own");
+    dialog->findChild<QSlider *>(QStringLiteral("syncSlider"))->setValue(50);
+    dialog->reject();
+    settings.sync();
+    check(!settings.contains("lighting/sync/ears"), "Cancel keeps nothing");
+    effects.choose("Off");
+    check(waitFor([&] { return effects.enabled(); }), "the effect stops");
+    qunsetenv("CENTURION_TEST_CLICKS");
+}
+
 // Screen effects on a real X11 server (Xvfb, the reactivelighting-x11 test): the picture reaches the keyboard and
 // follows the screen, and an effect can be stopped or destroyed while a picture is being taken.
 static void x11CaptureTests() {
@@ -557,7 +768,9 @@ int main(int argc, char **argv) {
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
 import os, pathlib, sys, time
-assert "--device=@DEFAULT_MONITOR@" in sys.argv
+device = sys.argv[1]
+assert device in ("--device=@DEFAULT_MONITOR@", "--device=@DEFAULT_SOURCE@")
+(pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-device").write_text(device)
 assert "--channels=2" in sys.argv
 failures = int(os.environ.get("CENTURION_TEST_PAREC_FAILURES", "0"))
 if failures:
@@ -567,11 +780,24 @@ if failures:
     if runs < failures:
         sys.exit(1)  # no sound server yet
 crash = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-crash"
+if os.environ.get("CENTURION_TEST_CLICKS"):
+    # A steady click in real time, in pieces of 1024 samples as a sound server hands them out.
+    directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
+    sound = (directory / "clicks").read_bytes()
+    begin, sent = time.monotonic(), 0
+    (directory / "clicks-begin").write_text(str(begin))
+    while True:
+        piece = bytes(sound[(sent + i) % len(sound)] for i in range(4096))
+        sent += 4096
+        time.sleep(max(0, begin + sent / 192000 - time.monotonic()))
+        sys.stdout.buffer.write(piece)
+        sys.stdout.buffer.flush()
 while True:
     if crash.exists():
         crash.unlink()
         sys.exit(1)  # the sound server restarted
-    sys.stdout.buffer.write(bytes(2048))
+    loud = (crash.parent / "parec-loud").exists()
+    sys.stdout.buffer.write(b"\x00\x40\x00\xc0" * 512 if loud else bytes(2048))
     sys.stdout.buffer.flush()
     time.sleep(0.02)
 )");
@@ -624,6 +850,9 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
         fail.write_text(str(left - 1))
         print('{"ok":false,"error":"no answer"}', flush=True)
         sys.exit(1)
+    if request["op"] == "state" and (directory / "fail-state").exists():
+        print('{"ok":false,"error":"no answer"}', flush=True)
+        sys.exit(1)
     if request["op"] == "state":
         state.update(active_profile=state["profile"], keymap_product=1, effects=[],
                      keymap={"rows": 1, "cols": 1, "grid": [66]})
@@ -672,6 +901,16 @@ if os.environ.get("CENTURION_TEST_DELAY_STATUS"):
 status = {"ok": True, "streaming": True, "lamps": 1, "layout": [[0, 10, 20]], "min_update_us": 32000}
 if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
     status["user_stream"] = True
+if os.environ.get("CENTURION_TEST_CLICKS"):
+    # A helper that knows frames on a beat: what came, and when.
+    status["beats"] = True
+    print(json.dumps(status), flush=True)
+    print('{"ok":true,"beat_us":20000}', flush=True)
+    with (directory / "lines").open("w", buffering=1) as lines:
+        for line in iter(sys.stdin.readline, ""):
+            lines.write(f"{time.monotonic()} {line}")
+    print('{"ok":true,"frames":1}', flush=True)
+    sys.exit(0)
 print(json.dumps(status), flush=True)
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
@@ -861,6 +1100,29 @@ print('{"ok":true,"frames":1}', flush=True)
     zoneApply->click();
     check(waitFor([&] { return QFile::exists(writePath) && zoneApply->isEnabled(); }) && QFile::remove(writePath),
           "4-zone RGB Apply reaches the controller after approval");
+    {
+        // LT-09: changes that were not applied are known, and a write under way counts as an operation.
+        auto *zoneEffect = zone4.findChild<QComboBox *>();
+        check(!zone4.hasUnappliedChanges() && !zone4.operationActive(), "the applied 4-zone settings are clean");
+        zoneEffect->setCurrentIndex(1);
+        check(zone4.hasUnappliedChanges(), "a changed 4-zone effect is not applied yet");
+        zoneEffect->setCurrentIndex(0);
+        check(!zone4.hasUnappliedChanges(), "changed back, nothing is left to apply");
+        zoneEffect->setCurrentIndex(1);
+        qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+        zoneApply->click();
+        check(zone4.operationActive() && waitFor([&] { return !zone4.operationActive(); }) && zone4.hasUnappliedChanges(),
+              "a refused 4-zone write leaves the changes unapplied");
+        qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+        int told = 0;
+        const auto watch = QObject::connect(&operations::events(), &operations::Events::changed, [&] { ++told; });
+        zoneApply->click();
+        check(zone4.operationActive() && told == 1, "the start of a 4-zone write is announced");
+        check(waitFor([&] { return !zone4.operationActive(); }) && told == 2 && !zone4.hasUnappliedChanges(), "and its end, with the changes applied");
+        QObject::disconnect(watch);
+        check(!Zone4Tab(access).hasUnappliedChanges(), "the saved settings are clean at the next start");
+        check(QFile::remove(writePath), "reset the write marker");
+    }
     brightness->setValue(6);
     access.release();
     check(brightness->value() == 5 && !brightness->isEnabled(), "lock cancels the queued brightness change and restores its UI");
@@ -887,6 +1149,14 @@ print('{"ok":true,"frames":1}', flush=True)
     }
 
     {
+        // LT-01: the slider moved, then lights off from the tray before the slider's own write went out.
+        brightness->setValue(3);
+        spectrum.setLightsOn(false);
+        check(waitFor([&] { return spectrum.brightness() == 0 && !spectrum.operationActive(); }), "lights off is written");
+        waitFor([] { return false; }, 500);
+        check(spectrum.brightness() == 0 && brightness->value() == 0, "the slider's older choice does not turn the lights on again");
+        brightness->setValue(8);
+        check(waitFor([&] { return spectrum.brightness() == 8 && !spectrum.operationActive(); }), "the slider still writes");
         // Off and on again, as the tray does it. The choice shows at once, and an error is told and not left standing.
         spectrum.setLightsOn(false);
         check(spectrum.brightnessTarget() == 0 && spectrum.brightness() != 0, "the choice is known before the keyboard answers");
@@ -1010,6 +1280,11 @@ print('{"ok":true,"frames":1}', flush=True)
     };
     check(waitFor([&] { return frameColor() == "000000"; }) && saved() == "audio" && settings.value("lighting/live_brightness", -1).toInt() == 0,
           "zero dims the actual stream and saves without stopping");
+    // LT-06: another effect keeps the brightness the user chose.
+    select->choose("Bass bloom");
+    check(select->current() == "Bass bloom" && liveLevel->value() == 0 && settings.value("lighting/live_brightness", -1).toInt() == 0,
+          "switching effects keeps the stream brightness and the saved one");
+    select->choose("Audio reactive");
     liveLevel->setValue(lighting::MAX_BRIGHTNESS);
     check(waitFor([&] { return frameColor().toInt(nullptr, 16) > 0; }) && saved() == "audio" && !settings.contains("lighting/live_brightness")
               && !QFile::exists(writePath), "full brightness restores output without writing the profile");
@@ -1121,6 +1396,8 @@ print('{"ok":true,"frames":1}', flush=True)
     check(!settings.value(QStringLiteral("lighting/lamp_layout")).toByteArray().isEmpty(),
           "the lamp layout is kept for the next launch");
     // Another input: the sound effect stops and Resource Reactive starts on a new stream, in one click.
+    // Resource Reactive has no brightness control of its own: it starts at full brightness.
+    liveLevel->setValue(5);
     check(QFile::remove(framePath) && QFile::remove(streamStart), "reset markers before switching inputs");
     startResource->click();
     check(waitFor([&] {
@@ -1243,6 +1520,8 @@ print('{"ok":true,"frames":1}', flush=True)
     }
     qunsetenv("CENTURION_TEST_PAREC_FAILURES");
 
+    beatTests(access, settings);
+
     // Lost sources, a wake from sleep, and Off while a switch or the capture check is under way.
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the recovery cases");
     {
@@ -1257,6 +1536,45 @@ print('{"ok":true,"frames":1}', flush=True)
         QObject::connect(&controller, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
         effects.choose("Audio reactive");
         check(waitFor([&] { return QFile::exists(framePath); }), "the effect runs");
+
+        // In silence the calm picture stands and nothing more is drawn; sound and a choice bring the effect back.
+        const auto drawn = [&] {
+            QFile frame(framePath);
+            return frame.open(QIODevice::ReadOnly) ? frame.readAll() : QByteArray();
+        };
+        waitFor([] { return false; }, 300);
+        const auto calm = drawn();
+        check(QFile::remove(framePath), "reset the frame marker in silence");
+        waitFor([] { return false; }, 300);
+        check(!QFile::exists(framePath) && effects.current() == "Audio reactive", "a silent effect rests");
+        effects.choose("Volcano");
+        check(waitFor([&] { return QFile::exists(framePath); }), "a choice wakes a resting effect");
+        effects.choose("Audio reactive");
+        check(waitFor([&] { return drawn() == calm; }), "and it rests again");
+        QFile loud(testDirectory + "/parec-loud");
+        check(loud.open(QIODevice::WriteOnly), "something plays");
+        loud.close();
+        check(waitFor([&] { return !drawn().isEmpty() && drawn() != calm; }), "sound wakes a resting effect");
+        check(loud.remove(), "the sound ends");
+
+        // The microphone only when it is chosen, on the running stream and without ending it.
+        auto *input = effects.page->findChild<QComboBox *>(QStringLiteral("soundInput"));
+        const auto listensTo = [&](const QByteArray &device) {
+            QFile file(testDirectory + "/parec-device");
+            return file.open(QIODevice::ReadOnly) && file.readAll() == "--device=@" + device + "@";
+        };
+        check(input && input->currentIndex() == 0 && listensTo("DEFAULT_MONITOR"), "the sound of the computer is the default");
+        input->setCurrentIndex(1);
+        Q_EMIT input->activated(1);
+        check(waitFor([&] { return listensTo("DEFAULT_SOURCE"); }) && waitFor([&] { return status().contains("microphone"); }),
+              "the microphone is heard, and the page says so");
+        auto *sync = effects.page->findChild<QPushButton *>(QStringLiteral("liveSync"));
+        check(sync && !sync->isEnabled(), "the setting of the output has no say over the microphone");
+        input->setCurrentIndex(0);
+        Q_EMIT input->activated(0);
+        check(waitFor([&] { return listensTo("DEFAULT_MONITOR"); }) && waitFor([&] { return !status().contains("microphone"); }), "and it is closed again");
+        check(sync->isEnabled(), "the output can be set again");
+        check(!QFile::exists(eofPath) && effects.current() == "Audio reactive" && notice.isEmpty(), "the stream went on all the time");
 
         QFile crash(testDirectory + "/parec-crash");
         check(crash.open(QIODevice::WriteOnly), "end the audio monitor");

@@ -3,17 +3,23 @@
 #include "lightingframes.h"
 #include "lightingsources.h"
 #include "resourcereactive.h"
+#include "songwatch.h"
+#include "soundsource.h"
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QThreadPool>
 #include <QTimer>
 #include <memory>
+#include <optional>
 
 class LightingAccess;
 class QMenu;
 class QWidget;
 class ScreenPortal;
+class SoundOutput;
+class SyncDialog;
 
 class ReactiveLighting : public QObject {
     Q_OBJECT
@@ -57,26 +63,38 @@ private:
     void recover(const QString &reason);
     void startHelper();
     void readHelper();
-    void readAudio();
-    void startMonitor(const QString &parec);
+    void chooseInput(SoundSource::Input input);
+    void rest();
+    void wake();
+    bool onBattery();
     void syncMonitor();
     void listen(double seconds);
-    bool frameDue() const;
+    QByteArray freshSound(qsizetype atLeast);
+    /// How early the light has to be for this keyboard and this output; before every use of the ear.
+    void setLead();
+    /// Has the next expected beat drawn when it is due, and has the keyboard kept free for it.
+    void awaitBeat();
+    int syncOffset() const;
+    void openSync(QWidget *parent);
+    /// "128 BPM · locked" and the key of the sync dialog.
+    QWidget *rhythmLine(QWidget *parent);
+    bool hearing() const;
+    bool frameDue(bool beat = false) const;
     double frameSeconds();
     /// The effect the page is about: the one starting, or else the running one.
     Mode shownMode() const { return pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_; }
     bool rotates(Mode mode) const;
     std::optional<double> paletteTurns() const;
-    void renderAudio();
-    bool submitFrame(const QByteArray &frame);
+    void renderAudio(bool beat = false);
+    /// `beat`: the frame has a new beat, its keys go first.
+    bool submitFrame(const QByteArray &frame, bool beat = false);
     void captureScreen();
     void startPortal();
     void screenImage(const QImage &image);
-    void renderScreen();
+    void renderScreen(bool beat = false);
     void finishShutdown();
     /// logind's signal: after a wake the running effect starts anew, the keyboard may have gone back to its own mode.
     Q_SLOT void prepareForSleep(bool sleeping);
-    QString audioTool() const;
     bool screenAvailable() const;
     bool awaitPortalCheck(Mode mode, bool choice, bool fromScene = false);
     bool modeAvailable(Mode mode) const;
@@ -86,7 +104,7 @@ private:
     QList<QPair<Mode, QString>> modes() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
-            (helper_->state() != QProcess::NotRunning || audio_.state() != QProcess::NotRunning);
+            (helper_->state() != QProcess::NotRunning || sound_->running());
     }
 
     /// A frame reached the keyboard, or the stream stopped (previousFrame_ is empty).
@@ -96,22 +114,42 @@ private:
     LightingSources *const sources_;
     ResourceReactive *const resource_;
     QProcess *const helper_ = new QProcess;
-    QProcess audio_;
+    SoundSource *const sound_;
+    SongWatch *const songs_;
     QTimer startup_;
     QTimer tick_;
     QTimer stopTimer_;
     QTimer restore_;
+    QTimer beat_;  // goes off when the next beat is to be drawn
     QElapsedTimer lastAudio_;
     QElapsedTimer lastSignal_;
     QElapsedTimer lastRender_;
     QElapsedTimer screenRate_;
     QElapsedTimer paletteClock_;
     bool rotateColors_, rotateScreen_;
+    /// "Save power on battery": sound effects then draw on the beat and twice between two beats.
+    bool saveOnBattery_;
+    bool battery_ = false;  // running on it, as of batteryRead_
+    QElapsedTimer batteryRead_;
+    QElapsedTimer pausedAt_;
+    unsigned drawnBeats_ = 0;
+    double undrawn_ = 0;  // seconds heard since the last frame that was drawn
+    /// Nothing has played for a while and the calm picture is on the keyboard: no frames until sound or a choice comes.
+    bool resting_ = false;
     /// Screen effects on the rear strip only; letter keys and W A S D get these fixed colours.
     bool rearOnly_ = false;
     QRgb lettersColor_ = qRgb(0xff, 0xff, 0xff), wasdColor_ = qRgb(0xff, 0x30, 0x30);
     bool screenDirty_ = false;
     lighting::AudioLevels levels_;
+    /// The helper knows frames on a beat, and how long it says sending one takes (seconds, 0 = not known yet).
+    bool beatFrames_ = false;
+    double beatSeconds_ = 0;
+    /// Sound is held back by this much before it is heard, where it reaches the ear later than any light could.
+    double held_ = 0;
+    SoundOutput *const output_;
+    /// The light against the sound in ms, for the output in use; the open dialog tries out another one.
+    std::optional<int> offset_;
+    QPointer<SyncDialog> sync_;
     lighting::MotionHistory motion_;
     lighting::FlashHistory flashes_;
     std::unique_ptr<ScreenCapture> screen_;
@@ -119,7 +157,8 @@ private:
     lighting::LampLayout layout_;
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
-    QByteArray reply_, pcm_, previousFrame_;
+    QByteArray reply_, previousFrame_;
+    QByteArray pcm_;  // the newest samples: those held back, and before them as many as a spectrum needs
     qsizetype unheard_ = 0;  // bytes at the end of pcm_ that no frame has heard yet
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;

@@ -15,12 +15,14 @@
 #include "../src/presetapprovals.h"
 #include "../src/privileged.h"
 #include "../src/reactivelighting.h"
+#include "../src/ryzenadvanced.h"
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
 #include "../src/scenes.h"
 #include "../src/sceneoptionsdialog.h"
 #include "../src/scenerulesdialog.h"
 #include "../src/scenestab.h"
+#include "../src/smutelemetrytab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
 #include "../src/trayicons.h"
@@ -37,7 +39,8 @@
 
 namespace sysinfo { extern QString testPower; }
 namespace pp { extern QString testClassDir; }
-extern QString fwattrTestWmiDevices;
+extern QString fwattrTestWmiDevices, fwattrTestMachine;
+extern QString ryzenTestDriver;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
 
 static QString root;
@@ -146,6 +149,7 @@ int sceneTestHelper(int, char **argv) {
         ::usleep(300000);
         reply["levels"] = QJsonArray{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
     }
+    if (request.value("fan_fullspeed").toString() == "get") ::usleep(300000);
     if (helper == "legion-profile-helper" && request.contains("profile")) {
         put(profileFile(), request.value("profile").toString().toUtf8());
         reply["effective"] = request.value("profile");
@@ -161,6 +165,11 @@ int sceneTestHelper(int, char **argv) {
         if (request.value("approve").toBool()) put(approved, "1");
         else if (!QFile::exists(approved)) reply = {{"ok", false}, {"error", "not approved"}, {"scene_approval_required", true}};
     }
+    // The simulated SMU: curve.json is what it runs with; curve-slow holds a write back until the test removes it.
+    if (request.value("op").toString() == "read_curve")
+        reply = {{"ok", true}, {"live_readback", true}, {"offsets", QJsonDocument::fromJson(get(dir + "/curve.json")).object()}};
+    if (request.value("op").toString().startsWith("set_co"))
+        for (int i = 0; i < 500 && QFile::exists(dir + "/curve-slow"); ++i) ::usleep(20000);
     // As unlock.rs: an approval covers the exact request without its routing flags.
     const auto record = [&](QJsonObject payload) {
         for (const char *flag : {"scene", "approve", "hold"}) payload.remove(QLatin1String(flag));
@@ -227,8 +236,9 @@ int sceneEngineTest(int argc, char **argv) {
                                           {"scalar_increment", "1"}, {"display_name", "dGPU"}})
             put(attributes + "/lenovo-wmi-other-0/attributes/dgpu_enable/" + file, value);
         fwattrTestWmiDevices = root + "/wmi";
+        fwattrTestMachine = "scene|test";
         QDir().mkpath(fwattrTestWmiDevices + "/DC2A8805-3A8C-41BA-A6F7-092E0089CD3B");
-        put(root + "/cache/centurion/fwattr-ranges.json", R"({"ppt_pl1_spl":{"wmae_verified":true,"min":15,"max":120,"default":55}})");
+        put(root + "/cache/centurion/fwattr-ranges.json", R"({"_machine":"scene|test","ppt_pl1_spl":{"wmae_verified":true,"min":15,"max":120,"default":55}})");
     }
     MarkTranslator mark;
     if (test == "translate") QCoreApplication::installTranslator(&mark);
@@ -478,6 +488,46 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(profile() == "balanced" && state().value("scene_generation").toString() != "again");
         CHECK(state().value("partial").toBool() && state().value("partial_window_only") == state().value("scene_generation"));
         CHECK(e.policyTimer_->isActive() && e.policyAllowed());
+    } else if (test == "history") {  // review of 63aefef: SC-01, SC-05
+        scene("DAILY", R"({"platform_profile":"balanced"})");
+        scene("TEMP", R"({"platform_profile":"low-power"})");
+        scene("RENDER", R"({"platform_profile":"performance"})");
+        const auto automatic = [&](const char *name, const char *trigger) {
+            e.nextAuto_ = true;
+            e.applyScene(name, trigger, e.activeGeneration_);
+            idle(e);
+            CHECK(e.active() == name);
+        };
+        // Push and Return while a workload scene is active: the way back to DAILY is still there.
+        e.apply("DAILY", "manual");
+        idle(e);
+        automatic("RENDER", "workload enter");
+        CHECK(e.workloadBase_ == "DAILY");
+        e.pushScene("TEMP");
+        idle(e);
+        CHECK(e.active() == "TEMP" && e.workloadBase_.isEmpty());
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "RENDER" && e.stack_.isEmpty() && e.workloadBase_ == "DAILY" && e.policyTimer_->isActive());
+        e.acceptMetrics(e.activeGeneration_, -1, -1, 80, 0, false);  // a GPU that fell asleep counts as 0 % (scenepolicy::gpuLoad)
+        CHECK(e.dwellKey_ == "workload restoreDAILY");
+        automatic("DAILY", "workload restore");
+        CHECK(e.workloadBase_.isEmpty());
+        // A failed automatic return with a manual history: Return goes where the message says, then on to the manual one.
+        e.pushScene("TEMP");
+        idle(e);
+        automatic("RENDER", "workload enter");
+        scene("TEMP", R"({"platform_profile":"low-power","kbd_backlight":2})");  // the fake helper has no such light
+        automatic("TEMP", "workload restore");
+        CHECK(messages.last().contains("Automatic return to 'TEMP' did not complete; Return tries again"));
+        CHECK(e.stack_.size() == 1 && e.workloadBase_ == "TEMP");
+        scene("TEMP", R"({"platform_profile":"low-power"})");
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "TEMP" && e.lastTrigger() == "workload restore" && e.workloadBase_.isEmpty() && e.stack_.size() == 1);
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "DAILY" && e.stack_.isEmpty());
     } else if (test == "rule") {  // SC-10
         e.apply("A", "manual");
         idle(e);
@@ -685,7 +735,7 @@ int sceneEngineTest(int argc, char **argv) {
         tab.rates_ = {60.0, 165.0};  // K-04
         put(scenes::dir() + "/C.json", R"({"display":{"refresh":59.94}})");
         tab.setEditor(*scenes::load("C"));
-        CHECK(tab.refresh_->currentText().startsWith("60 Hz"));  // within half a hertz: that panel mode
+        CHECK(tab.refresh_->count() == 3 && tab.refresh_->currentText() == "59.94 Hz");  // within half a hertz: that panel mode, named by the stored rate
         tab.rates_ = {165.0};
         tab.setEditor(*scenes::load("C"));
         CHECK(tab.refresh_->currentText().startsWith("59.94 Hz  (not offered"));
@@ -698,6 +748,31 @@ int sceneEngineTest(int argc, char **argv) {
         tab.setEditor(*scenes::load("C"));
         status(tab.status_, "Capture again");
         CHECK(tab.fanTable_.isEmpty() && tab.status_->text().contains("Capture again"));
+        // An edit of the field while it is read, or a newer capture, wins over the reading.
+        tab.fanTable_ = {5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
+        tab.updateDirty();
+        tab.setStatus({});
+        tab.captureFanTable({});
+        tab.fanClear_->click();
+        wait(1500);
+        CHECK(tab.fanTable_.isEmpty() && !tab.status_->text().contains("captured"));
+        put(root + "/bin/centurion-display", "#!/bin/sh\nsleep 0.3\necho '{\"ok\":true,\"percent\":40,\"device\":\"test\"}'\n");
+        tab.captureScreenBrightness();
+        tab.screenBright_->setValue(70);
+        wait(1500);
+        CHECK(tab.screenBright_->value() == 70);
+        tab.captureScreenBrightness();
+        status(tab.status_, "40 % captured");
+        CHECK(tab.screenBright_->value() == 40);
+        put(root + "/bin/centurion-display", "#!/bin/sh\nexit 1\n");
+        // A CPU profile survives a computer without a CPU page.
+        scene("C", R"({"cpu_curve":{"profile":"UV"}})");
+        auto *cpu = std::exchange(tab.cpu_, nullptr);
+        tab.setEditor(*scenes::load("C"));
+        tab.command_->setText("/bin/true cpu");
+        CHECK(tab.saveCurrent() && scenes::load("C")->cpu == scenes::Choice({scenes::Choice::Profile, "UV"}));
+        tab.cpu_ = cpu;
+        tab.setEditor(*scenes::load("C"));
         // SC-28: Push with edits that cannot be saved says why, and applies nothing.
         tab.command_->setText("/bin/true pushed");
         unlock::Manager::instance().unlocked_ = false;
@@ -729,7 +804,28 @@ int sceneEngineTest(int argc, char **argv) {
         tab.show();
         CHECK(tab.fromEditor().command == "/bin/true draft" && tab.hasUnappliedChanges());
         CHECK(!tab.saveCurrent() && scenes::load("C")->command == "/bin/true newer");
-
+        // Changed on disk while the clean editor is open: Apply and Push do not run what the editor does not show.
+        tab.setEditor(*scenes::load("C"));
+        scene("C", R"({"platform_profile":"performance"})");
+        const auto generation = state().value("scene_generation");
+        const auto answer = [&](const char *button, const std::function<void()> &act) {
+            int asked = 0;
+            withDialog(act, [&](QWidget *w) {
+                auto *box = qobject_cast<QMessageBox *>(w);
+                CHECK(box && box->text().contains("changed on disk"));
+                ++asked;
+                for (auto *b : box->buttons()) if (b->text().remove('&') == button) { b->click(); return; }
+                CHECK(false);
+            });
+            CHECK(asked == 1 && !e.busy_ && state().value("scene_generation") == generation);
+        };
+        answer("Cancel", [&] { child<QPushButton>(&tab, "Push")->click(); });
+        CHECK(tab.fromEditor().command == "/bin/true newer");
+        answer("Reload", [&] { tab.applyCurrent(); });
+        CHECK(tab.fromEditor().platformProfile == "performance" && !tab.hasUnappliedChanges());
+        tab.applyCurrent();
+        idle(e);
+        CHECK(e.active() == "C" && profile() == "performance");
     } else if (test == "import") {  // SC-15, SC-16
         scene("Game (1)", R"({"platform_profile":"balanced"})");
         put(automation, R"({"auto":false,"rules_on":true,"on_ac":"A"})");  // rules alone act on their own, too
@@ -821,6 +917,16 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(tab.onAc_->currentData() == a.onAc && tab.onBattery_->currentData() == a.onBattery);
         CHECK(tab.status_->text().contains("Could not delete"));
         QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/Copy A");
+        // A scene built on it while the question is open keeps it.
+        withDialog([&] { tab.deleteScene(); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            scene("Late child", R"({"studio":{"parent":"Copy A"}})");
+            box->button(QMessageBox::Yes)->click();
+        });
+        CHECK(scenes::load("Copy A") && scenes::resolve(*scenes::load("Late child")) && e.autoConfig() == a);
+        CHECK(tab.status_->text().contains("changed meanwhile"));
+        CHECK(QFile::remove(scenes::dir() + "/Late child.json"));
 
         {
             QObject owner;
@@ -1097,6 +1203,26 @@ int sceneEngineTest(int argc, char **argv) {
             }
             CHECK(found);
         }
+        // Capture keeps what the scene has where nothing can be read now, and says so; 0 is no value.
+        const QString boost = qEnvironmentVariable("CENTURION_FWATTR_BASE") + "/lenovo-wmi-other-0/attributes/ppt_pl2_sppt";
+        for (const auto &[file, value] : {std::pair{"current_value", "70"}, {"default_value", "50"}, {"min_value", "1"}, {"max_value", "100"},
+                                          {"scalar_increment", "1"}, {"display_name", "PL2"}})
+            put(boost + '/' + file, value);
+        {
+            scene("S", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"ppt_pl2_sppt":60,"gpu_nv_ctgp":80,"ppt_zero_test":50}})");
+            ScenesTab tab(&window, new SceneTabState(&e));
+            tab.setEditor(*scenes::load("S"));
+            tab.captureFirmware();
+            CHECK((tab.firmware_ == QMap<QString, int>{{"ppt_pl1_spl", 55}, {"ppt_pl2_sppt", 70}, {"gpu_nv_ctgp", 80}, {"ppt_zero_test", 50}}));
+            const QString said = tab.status_->text();
+            CHECK(said.contains("Captured 1 ") && said.contains("saved value kept: ") && said.contains("GPU cTGP") && said.contains("not captured: GPU Dynamic Boost"));
+            // The fan boost is still being read: the user's choice stands.
+            tab.fan_->setCurrentIndex(tab.fan_->findData(1));
+            wait(1500);
+            CHECK(tab.fromEditor().fanFullSpeed == 1);
+            CHECK(QFile::remove(scenes::dir() + "/S.json"));
+        }
+        CHECK(QDir(boost).removeRecursively());
         CHECK(QDir(zero).removeRecursively());
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"gpu_nv_ctgp":80},"studio":{"recover":true}})");
         e.apply("B", "manual");
@@ -1152,6 +1278,161 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(asked == 2 && step(e, "CPU curve") == "returned_ok");
         const auto sent = requests("ryzen-co-helper").last().value("params").toObject();
         CHECK(sent.value("value").toInt() == -40 && sent.value("allow_extreme").toBool());
+    } else if (test.startsWith("curve")) {  // RYZ-01 .. RYZ-05: the Curve Optimizer page on a simulated SMU with two CCDs
+        ryzenTestDriver = root + "/codename";
+        put(ryzenTestDriver, "23");
+        // What the SMU runs with: `value` on every core, `own` on CCD0/S0. CCD1/S7 has no physical core.
+        const auto curve = [](int value, int own) {
+            QJsonArray cores;
+            for (int i = 0; i < 15; ++i) cores << QJsonObject{{"ccd", i / 8}, {"slot", i % 8}, {"coper", i ? value : own}};
+            const QJsonObject offsets{{"coall", value == own ? QJsonValue(value) : QJsonValue()}, {"cores", cores}};
+            put(root + "/curve.json", QJsonDocument(offsets).toJson());
+        };
+        const auto until = [](auto done) {
+            QElapsedTimer t;
+            t.start();
+            while (!done() && t.elapsed() < 15000) wait(20);
+            CHECK(done());
+        };
+        curve(-10, -20);
+        qputenv("CENTURION_RYZEN_CCDS", "2");
+        RyzenTab tab;
+        tab.resize(1400, 900);
+        tab.show();
+        const auto refresh = [&] {
+            tab.liveReadToken_.clear();
+            tab.requestLiveOffsets();
+            until([&] { return !tab.liveReadToken_.isEmpty(); });
+        };
+        const auto slot = [&](int ccd, int s) -> const RyzenTab::Slot & { return tab.slots_[ccd * 8 + s]; };
+        const auto writes = [] {
+            QList<QJsonObject> out;
+            for (const auto &r : requests("ryzen-co-helper")) if (r.value("op").toString().startsWith("set_co")) out << r;
+            return out;
+        };
+        // Saves as `name`; the answer to "all-core or per-core?" is `choice`. Returns the questions and messages on the way.
+        const auto save = [&](const char *name, const char *choice) {
+            QStringList asked;
+            withDialog([&] { tab.saveProfile(); }, [&](QWidget *w) {
+                if (auto *input = qobject_cast<QInputDialog *>(w)) { input->setTextValue(name); input->accept(); }
+                else if (auto *box = qobject_cast<QMessageBox *>(w)) {
+                    asked << box->text();
+                    if (auto *b = child<QPushButton>(box, choice)) b->click();
+                    else box->button(QMessageBox::Ok)->click();
+                }
+            });
+            return asked;
+        };
+        const auto saved = [](const char *name) { return QJsonDocument::fromJson(get(ryzen::profilesDir() + '/' + name + ".json")).object(); };
+        refresh();
+        CHECK(slot(0, 0).entry->text() == "-20" && slot(1, 6).entry->text() == "-10" && slot(1, 7).entry->text().isEmpty());
+        if (test == "curvemode") {  // RYZ-01
+            slot(1, 2).entry->setText("-15");
+            slot(1, 3).disable->setChecked(true);
+            tab.setCoreMode(false);
+            CHECK(tab.currentState().value("cores").toArray().size() == 8);  // hidden: not part of an apply or a profile
+            tab.setCoreMode(true);
+            CHECK(slot(1, 2).entry->text() == "-15" && slot(1, 3).disable->isChecked() && slot(1, 4).entry->text() == "-10");
+            CHECK(tab.applyPerCore());
+            until([&] { return !tab.busy_; });
+            QMap<int, int> sent;
+            for (const auto &v : writes().last().value("params").toObject().value("entries").toArray())
+                sent.insert(v.toObject().value("ccd").toInt() * 8 + v.toObject().value("core").toInt(), v.toObject().value("coper").toInt());
+            CHECK(sent.size() == 14 && sent.value(10) == -15 && !sent.contains(11));
+            // CCD0 Only puts CCD1 back to 0: the values kept for it are not what the processor runs with.
+            until([&] { return !tab.liveReadPending_ && !tab.liveReadInFlight_; });
+            refresh();
+            CHECK(save("Mine", "Per-core").isEmpty());
+            CHECK(tab.applyPerCore());
+            until([&] { return !tab.busy_; });
+            CHECK(tab.liveNote_->isHidden());
+            tab.setCoreMode(false);
+            CHECK(tab.applyPerCore());
+            until([&] { return !tab.busy_; });
+            tab.setCoreMode(true);
+            CHECK(slot(1, 2).entry->text() == "-10" && !tab.liveNote_->isHidden());
+        } else if (test == "curvedisable") {  // RYZ-02
+            slot(0, 0).disable->setChecked(true);
+            slot(1, 7).disable->setChecked(true);
+            CHECK(slot(0, 0).entry->text().isEmpty());
+            refresh();
+            CHECK(slot(0, 0).entry->text() == "-20" && !slot(0, 0).disable->isChecked() && slot(0, 0).entry->isEnabled());
+            CHECK(slot(1, 7).disable->isChecked() && slot(1, 7).entry->text().isEmpty());  // no such core: nothing to show
+            CHECK(!tab.slotsEdited_);
+            CHECK(tab.applyPerCore());
+            until([&] { return !tab.busy_; });
+            const auto first = writes().last().value("params").toObject().value("entries").toArray().first().toObject();
+            CHECK(first.value("ccd").toInt() == 0 && first.value("core").toInt() == 0 && first.value("coper").toInt() == -20);
+        } else if (test == "curvesave") {  // RYZ-03, RYZ-05
+            curve(-10, -10);
+            refresh();
+            slot(1, 7).disable->setChecked(true);  // no physical core: both ways to write give the same curve
+            CHECK(save("Same", "All-core").isEmpty() && saved("Same").value("coall").toInt() == -10);
+            slot(0, 3).disable->setChecked(true);  // per-core leaves this core at 0, all-core does not
+            auto asked = save("Differs", "All-core");
+            CHECK(asked.size() == 1 && asked[0].contains("differs from the per-core offsets"));
+            CHECK(saved("Differs").value("coall").toInt() == -10 && saved("Differs").value("cores").toArray().isEmpty());
+            CHECK(save("Differs2", "Per-core").size() == 1);
+            CHECK(saved("Differs2").value("coall").isNull() && saved("Differs2").value("cores").toArray().size() == 16);
+            // Nothing to apply: not saved. Advanced targets alone are something.
+            tab.clearCores();
+            tab.coall_->clear();
+            asked = save("Empty", "OK");
+            CHECK(asked.size() == 1 && saved("Empty").isEmpty() && !tab.savedProfileNames().contains("Empty"));
+            slot(0, 3).disable->setChecked(true);
+            CHECK(save("Empty", "OK").size() == 1 && saved("Empty").isEmpty());
+            for (const bool offsets : {true, false}) {
+                tab.advanced_->load({{"igpu", -5}}, offsets);
+                const char *name = offsets ? "Targets" : "TargetsOnly";
+                CHECK(save(name, "OK").isEmpty() && saved(name).value("advanced").toObject().value("igpu").toInt() == -5);
+            }
+        } else if (test == "curverace") {  // RYZ-04
+            put(root + "/curve-slow", "1");
+            const auto finish = [&] {
+                QFile::remove(root + "/curve-slow");
+                until([&] { return !tab.busy_; });
+            };
+            slot(0, 1).entry->setText("-12");
+            CHECK(tab.applyPerCore());
+            slot(0, 1).entry->setText("-14");
+            CHECK(tab.liveNote_->isHidden());
+            finish();
+            CHECK(slot(0, 1).entry->text() == "-14" && tab.slotsEdited_ && !tab.liveNote_->isHidden());
+            // Applied again without an edit on the way: the fields are the curve.
+            CHECK(tab.applyPerCore());
+            until([&] { return !tab.busy_; });
+            until([&] { return !tab.liveReadPending_ && !tab.liveReadInFlight_; });
+            CHECK(tab.liveNote_->isHidden());
+            // A profile applied from the tray.
+            put(ryzen::profilesDir() + "/Tray.json", R"({"coall":-8,"cores":[]})");
+            auto *page = std::exchange(window.ryzen_, &tab);
+            tab.setParent(&window);
+            for (const bool edit : {true, false}) {
+                put(root + "/curve-slow", "1");
+                CHECK(tab.applyNamedProfile("Tray"));
+                if (edit) tab.coall_->setText("-9");
+                finish();
+                CHECK(tab.liveNote_->isHidden() == !edit);
+            }
+            tab.setParent(nullptr);
+            window.ryzen_ = page;
+        } else {
+            CHECK(false);
+        }
+    } else if (test == "pmversion") {  // RYZ-07
+        SmuTelemetryTab tab;
+        tab.build();
+        QJsonArray cores;
+        for (int i = 0; i < 16; ++i) cores << QJsonObject{};
+        tab.showSample({{"version", "0x00621202"}, {"sample_ms", 1767000000000LL}, {"cores", cores}});
+        CHECK(tab.rawInfo_->text().contains("0x00621202") && tab.version_->text().contains("0x00621202") && tab.status_->text().isEmpty());
+        // The values on both pages stay those of the last sample, so they keep its version; the failed read names its own.
+        tab.showSample({{"version", "0x00621299"}, {"error", "unsupported_version"}});
+        for (auto *label : {tab.rawInfo_, tab.version_}) CHECK(label->text().contains("0x00621202") && !label->text().contains("0x00621299"));
+        for (auto *label : {tab.rawStatus_, tab.status_}) CHECK(label->text().contains("0x00621299") && label->text().contains("(PM table 0x00621202)"));
+        // Same version, another failure: nothing to tell apart.
+        tab.showSample({{"version", "0x00621202"}, {"error", "stale_read"}});
+        CHECK(tab.status_->text().count("0x00621202") == 1);
     } else if (test == "approvals") {
         if (!window.ryzen_) window.ryzen_ = new RyzenTab;
         const auto collect = [&] {

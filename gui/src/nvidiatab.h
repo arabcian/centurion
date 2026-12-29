@@ -82,7 +82,7 @@ private:
     struct CurveDraft {
         QHash<int, int> offsets;
         QHash<int, qint64> exact;
-        int core, flatFrom, flatMhz, cap;
+        int core, flatFrom, flatMhz, cap, comp, capBeforeFlat;
         bool modified;
         bool operator==(const CurveDraft &) const = default;
     };
@@ -94,8 +94,8 @@ private:
     QList<CurveDraft> undoCurve_, redoCurve_;
     CurveDraft dragFrom_{};  // the draft when the drag of the whole curve began
     bool restoringCurve_ = false;
-    int previousCap_ = 209;
-    QPushButton *undoCurveBtn_ = nullptr, *redoCurveBtn_ = nullptr;
+    int previousCap_ = 209, previousComp_ = 0;
+    QPushButton *undoCurveBtn_ = nullptr, *redoCurveBtn_ = nullptr, *restoreEditsBtn_ = nullptr;
     void recompute();
     // Never below -base: the graph clamps there too, so what Apply sends is what the graph shows.
     /// First point the core offset applies to — LACT's curve shift: its editor works on the
@@ -114,6 +114,10 @@ private:
     bool loadCurveFile(const QString &file, const QString &requestId, QJsonArray *out, const QJsonObject &expectedDevice = {}, QJsonObject *result = nullptr);
     void showCurveTransactions();
     void applyMemOffset(const QJsonObject &result);
+    void syncMemLock(const QJsonValue &record);
+    void showLockKnown(bool known);
+    void keepDraft(const QJsonObject &draft);
+    void restoreKeptDraft();
     void takeGpuPoints(const QJsonArray &pts, bool keepOffsets);
     void adoptOffsets(const QHash<int, int> &offs);
     void mirrorProfileLimits(const QString &name);
@@ -132,6 +136,7 @@ private:
     void saveProfileAs();
     QJsonObject nvcurveConfig() const;
     bool offsetsWithinLimit();
+    bool lockComplete();
     void showProfileCap(const QJsonObject &profile);
     void refreshProfiles();
     void onProfileSelected();
@@ -216,11 +221,13 @@ private:
     QString readGpuName_;
     QJsonObject readGpuDevice_;
     QJsonObject lastReadDraft_;
+    QJsonObject keptDraft_;  // unsaved edits the last Read Curve replaced
     QString pciDevicesDir_ = QStringLiteral("/sys/bus/pci/devices");
     bool curveReadbackValid_ = false;
     bool sceneWrote_ = false;  // a scene changed the curve while another operation ran
     // Root-owned: configuration, profiles and the VRAM lock last set (hal/limits.rs).
     QString configFile_ = QStringLiteral("/etc/nvcurve/config.json"), profilesDir_ = QStringLiteral("/etc/nvcurve/profiles");
+    QString runDir_ = QStringLiteral("/run/nvcurve-gui");  // the root helper's result files
     QString memLockFile_ = QStringLiteral("/run/nvcurve-gui/mem_lock_0.json");
     int maxOffset_ = 500;  // MHz per point the helper accepts (max_delta_khz)
     QString coreCapFile_ = QStringLiteral("/run/nvcurve-gui/core_cap_0.json");  // hal/limits.rs: last cap written
@@ -239,7 +246,11 @@ private:
     // Pending flatten (LACT "Flatten right"): sent with Apply / saved with the profile, so the helper
     // resolves it against the live base curve at write time. -1 = none; any edit at/above it drops it.
     int flatFrom_ = -1, flatMhz_ = 0;
-    void touchFlatten(int i) { if (flatFrom_ >= 0 && i >= flatFrom_) flatFrom_ = -1; }
+    int capBeforeFlat_ = 0;  // the Core cap box before the flatten filled it in
+    void showCap(int mhz);
+    void startFlatten(int from, int mhz);
+    void dropFlatten();
+    void touchFlatten(int i) { if (i >= flatFrom_) dropFlatten(); }
     bool flattenPending() const { return flatFrom_ >= 0 && flatFrom_ < base_.size(); }
     TrialBar *trial_ = nullptr;  // "Trial apply": auto-revert unless kept
     void startTrial(const QString &requestId = {});

@@ -170,7 +170,7 @@ QList<Dependency> scan() {
     add(Optional, g("display"), QStringLiteral("kscreen-doctor / wlr-randr / xrandr"), program({g("kscreen-doctor"), g("wlr-randr"), g("xrandr")}),
         say(QT_TRANSLATE_NOOP("RuntimeDeps", "Refresh rate in Scenes")));
     add(Optional, g("display"), QStringLiteral("brightnessctl"), program({g("brightnessctl")}), say(QT_TRANSLATE_NOOP("RuntimeDeps", "Screen brightness without logind")));
-    add(Optional, g("audio"), QStringLiteral("parec"), program({g("parec")}), say(QT_TRANSLATE_NOOP("RuntimeDeps", "Lighting that follows sound")));
+    add(Optional, g("audio"), QStringLiteral("parec"), program({g("parec")}), say(QT_TRANSLATE_NOOP("RuntimeDeps", "Lighting that follows sound, where PipeWire cannot be read directly")));
     add(Optional, g("display"), QStringLiteral("GStreamer (gst-launch-1.0)"), program({g("gst-launch-1.0")}), say(QT_TRANSLATE_NOOP("RuntimeDeps", "Lighting that follows the screen on Wayland")));
     add(Optional, g("globe"), QStringLiteral("mosquitto_pub"), program({g("mosquitto_pub")}), say(QT_TRANSLATE_NOOP("RuntimeDeps", "MQTT export")));
     add(Optional, g("sliders"), QStringLiteral("sched_ext"), existing(QStringLiteral("/sys/kernel/sched_ext")), say(QT_TRANSLATE_NOOP("RuntimeDeps", "CPU schedulers loaded at run time")));
