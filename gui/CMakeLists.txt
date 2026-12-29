@@ -463,7 +463,7 @@ if(CENTURION_BUILD_TESTS)
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
-    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window misc)
+    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window hiddenlimits draft chargelimit unknownturbo panel misc)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
         set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     endforeach()
