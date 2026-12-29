@@ -37850,6 +37850,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Renk seçilirken efekt değişti; renk kullanılmadı.</translation>
         </message>
         <message>
+            <source>The effects can no longer be edited; the colour was not used.</source>
+            <translation>Efektler artık düzenlenemiyor; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>The profile changed while the merge was waiting for confirmation; nothing was merged.</source>
+            <translation>Birleştirme onay beklerken profil değişti; hiçbir şey birleştirilmedi.</translation>
+        </message>
+        <message>
             <source>all lights</source>
             <translation>tüm ışıklar</translation>
         </message>

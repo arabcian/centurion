@@ -97,7 +97,7 @@ def rgb02_brightness_scaling_without_reencoding():
 def rgb03_brightness_saved_with_the_effect():
     remember = live.split('void ReactiveLighting::remember', 1)[1].split('void ReactiveLighting::start', 1)[0]
     assert 'SavedBrightnessKey' in remember
-    assert 'restoreStart_ ? savedBrightness_ : -1' in live
+    assert 'restoreStart_ ? savedBrightness_' in live
 
 
 def hc01_pressure_freshness_by_valid_rows():

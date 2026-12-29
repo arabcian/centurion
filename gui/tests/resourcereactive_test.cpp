@@ -593,6 +593,24 @@ int main(int argc, char **argv) {
         Q_EMIT canvas->keyPressed(Q);
         Q_EMIT canvas->keyDragged(W);
         check(rr->config().indicators[1].keys.isEmpty(), "a drag that began on a chosen key takes keys away");
+        // LT-07: taking keys away leaves the other indicators' keys alone.
+        const QList<int> others = rr->config().indicators[0].keys;
+        check(!others.isEmpty(), "fixture: the other indicator has keys");
+        Q_EMIT canvas->keyPressed(Q);
+        Q_EMIT canvas->keyPressed(Q);
+        for (int key : others) Q_EMIT canvas->keyDragged(key);
+        check(rr->config().indicators[0].keys == others && rr->config().indicators[1].keys.isEmpty(),
+              "a drag that takes keys away passes over the keys of other indicators");
+        // LT-08: the chosen indicator stays chosen when one before it is removed.
+        rr->addIndicator("cpu/usage");
+        rr->addIndicator("gpu/usage");
+        rr->select(2);
+        const QString chosen = rr->config().indicators[2].id;
+        rr->removeIndicator("memory/usage");
+        check(rr->config().indicators[rr->selected()].id == chosen, "removing an indicator keeps the chosen one");
+        rr->removeIndicator("cpu/usage");
+        rr->removeIndicator("gpu/usage");
+        rr->addIndicator("memory/usage");
         page->findChild<QToolButton *>(QStringLiteral("remove:memory/usage"))->click();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         check(rr->config().indicators.size() == 1 && page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 1,

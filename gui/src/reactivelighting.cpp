@@ -1095,13 +1095,16 @@ void ReactiveLighting::remember(Mode mode) {
 void ReactiveLighting::start(Mode mode, bool fromScene) {
     if (mode == Mode::Off) {
         probeFor_ = Mode::Off;
+        streamBrightness_ = -1;  // Off ends the choice: the next effect starts at full brightness
         if (mode_ != Mode::Off) stop({});
         return;
     }
     // Launch restore and scene selection can use stream-only authorization.
     if ((!access_.granted() && !restoreStart_ && !fromScene) || simulationguard::active.load()
         || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
-    const int brightness = fromScene ? requestedBrightness_ : restoreStart_ ? savedBrightness_ : -1;
+    // Another effect chosen by hand keeps the brightness. Resource Reactive has no control to raise it again: full.
+    const int brightness = fromScene ? requestedBrightness_ : restoreStart_ ? savedBrightness_
+        : mode == Mode::ResourceReactive ? -1 : streamBrightness_;
     if (mode_ != Mode::Off || stopping()) {
         if (!stopping() && streamBrightness_ != brightness) {
             streamBrightness_ = brightness;
