@@ -4145,6 +4145,8 @@ fn with_column(raw: &str, col: usize, value: &str) -> Option<String> {
     Some(v.join(" "))
 }
 
+fn has_discard(file: &Path) -> bool { read(&file.with_file_name("discard_max_hw_bytes")).map_or(true, |v| v != "0") }
+
 /// A discard size the block layer takes as is: it rejects a size off the granularity and clamps one above the hardware's.
 fn check_discard(file: &Path, bytes: i64) -> Result<(), String> {
     let attr = |a: &str| read(&file.with_file_name(a)).and_then(|s| s.parse::<i64>().ok());
@@ -4649,7 +4651,10 @@ fn find_files(t: &Tunable) -> Vec<PathBuf> {
             .map(|(_, s)| s.join("disable"))
             .filter(|p| p.is_file())
             .collect(),
-        Target::PerBlock(f) => block_devs().into_iter().map(|d| d.join("queue").join(f)).filter(|p| p.is_file()).filter_map(|p| canonical_in_sysfs(&p)).collect(),
+        // A drive without TRIM (discard_max_hw_bytes 0) takes no discard size: it is not part of the row.
+        Target::PerBlock(f) => block_devs().into_iter().map(|d| d.join("queue").join(f)).filter(|p| p.is_file())
+            .filter(|p| f != "discard_max_bytes" || has_discard(p))
+            .filter_map(|p| canonical_in_sysfs(&p)).collect(),
         Target::Mce => numbered(Path::new("/sys/devices/system/machinecheck"), "machinecheck").into_iter()
             .map(|(_, p)| p.join("check_interval")).filter(|p| p.is_file()).collect(),
         Target::AmdgpuDpm => amdgpu_dpm_files(),

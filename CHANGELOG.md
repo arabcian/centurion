@@ -59,6 +59,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### Audit fixes: Optimize, calibration, safe mode
+- Safe mode also puts AMD GPU settings and the Health → Misc changes back.
+- Restarting for a theme, language or density change now takes the unlock grant back.
+- The sysctl editor refuses a denied key written another way (`kernel//modprobe`).
+- Huge page reservations over half of RAM, strict overcommit with a low ratio and a near-zero file name cache pressure are refused.
+- The largest discard size can be set on a machine that also has a drive without TRIM.
+- Taking back one of two settings that wrote the same file leaves the other one's value.
+- A calibration in the background runs all its sessions when a phase fails in one of them.
+- A setting left out of calibration is measured again on another power source or with another reference value.
+- A damaged disk write record turns the storage phase off for the day.
+- The preset loaded at boot cannot be overwritten without turning its boot loading off.
+- Removing a package says so when the settings could not be put back.
+
 ### Interface: reports, Fan Curve and Events
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.

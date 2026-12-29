@@ -646,3 +646,29 @@ fn interrupts_go_to_the_chosen_ccd_whole_or_drive_by_drive() {
         assert_eq!(irqs(), ["0-3"; 7]);
     });
 }
+
+/// Two settings write one file (irq.nvidia and irq.affinity do): taking one of them back leaves the other's value.
+#[test]
+fn a_shared_file_keeps_the_value_of_the_setting_that_stays() {
+    isolated("a_shared_file_keeps_the_value_of_the_setting_that_stays", || {
+        std::fs::create_dir_all("/run/centurion/tune").unwrap();
+        let state = |writes: Value| std::fs::write("/run/centurion/tune/state.json", json!({"version": 2,
+            "baseline": [["vm.page_cluster", SWAPPINESS, "60"]], "writes": {SWAPPINESS: writes}}).to_string()).unwrap();
+        let restore = |key: &str| assert_eq!(helper(json!({"op": "restore_keys", "keys": [key]}))["ok"], true);
+        let both = json!([["vm.page_cluster", "30"], ["vm.swappiness", "40"]]);
+        // The later writer goes: the first one's value comes back, not the original.
+        state(both.clone());
+        std::fs::write(SWAPPINESS, "40").unwrap();
+        restore("vm.swappiness");
+        assert_eq!(value(SWAPPINESS), "30");
+        restore("vm.page_cluster");
+        assert_eq!(value(SWAPPINESS), "60");
+        // The first writer goes: the later one's value stays, and the original with it.
+        state(both);
+        std::fs::write(SWAPPINESS, "40").unwrap();
+        restore("vm.page_cluster");
+        assert_eq!(value(SWAPPINESS), "40");
+        restore("vm.swappiness");
+        assert_eq!(value(SWAPPINESS), "60");
+    });
+}

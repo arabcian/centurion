@@ -1,6 +1,7 @@
 #!/bin/bash
 # centurion-safe-mode: put the tuning back to safe defaults while the system runs (Boot Guard does this at boot).
 #   CPU curve / undervolt → 0, NVIDIA V/F curve + clock/power limits → stock, optimizations → saved originals,
+#   AMD GPU → driver defaults, Health → Misc settings → originals,
 #   EC fan boost → auto, platform profile → balanced (firmware fan table and limits).
 # Every step runs even if an earlier one failed; exit code 1 if any failed. Nothing is reloaded or unbound:
 # a locked-up NVIDIA driver is reported, never "fixed" by reloading the module.
@@ -58,6 +59,14 @@ elif ! run "NVIDIA" nvcurve-root-helper '{"op":"reset_all"}' 30; then
     say "" "the NVIDIA driver may be locked up: no module reload was attempted; a reboot resets the GPU to stock"
 fi
 
+amd=
+for d in /sys/bus/pci/devices/*; do
+    [[ $(cat "$d/vendor" 2>/dev/null) == 0x1002 && $(cat "$d/class" 2>/dev/null) == 0x03* ]] || continue
+    drv=$(readlink "$d/driver" 2>/dev/null)
+    [[ ${drv##*/} == amdgpu ]] && amd=1
+done
+[[ -n $amd ]] && run "AMD GPU" amdgpu-helper '{"op":"stock_all"}' 30
+
 # A fixed fan speed first: 0 hands the fan back to the EC. The window's own safe mode does the same.
 for f in /sys/class/hwmon/hwmon*/fan*_target; do
     [[ -e $f && $(cat "${f%/*}/name" 2>/dev/null) == lenovo_wmi_other ]] || continue
@@ -66,6 +75,11 @@ for f in /sys/class/hwmon/hwmon*/fan*_target; do
 done
 
 run "Optimizations" tune-helper '{"op":"restore"}'
+# Health → Misc settings (ASPM, runtime PM, NVMe, firmware) have a record of their own.
+run "Misc settings" tune-helper '{"op":"testing_restore","all":true}'
+if grep -qs '"boot": *"' /etc/centurion/testing-presets.json; then
+    say "" "a Misc preset is set to load at boot and will be written again after a restart"
+fi
 
 if [[ -e /sys/firmware/acpi/platform_profile ]]; then
     run "Fan boost" legion-profile-helper '{"device":"fan_fullspeed","value":"0"}'

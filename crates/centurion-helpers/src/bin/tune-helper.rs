@@ -257,6 +257,9 @@ fn lock() -> Result<Lock, String> {
 struct State {
     /// (key, path, original) in first-write order.
     baseline: Vec<(String, PathBuf, String)>,
+    /// file -> (key, value) of the settings that wrote it, the last one last (game mode's layer is in `game`).
+    /// `baseline` names only the first: this is what one of them going back leaves to the others.
+    writes: std::collections::BTreeMap<PathBuf, Vec<(String, String)>>,
     /// Root-captured, boot-local identity for hotplug-sensitive storage targets.
     storage_stamps: std::collections::BTreeMap<PathBuf, Value>,
     /// Running game sessions: (owner pid, owner start time). The owner is the
@@ -359,8 +362,14 @@ impl State {
                 m.iter().map(|(p, stamp)| (PathBuf::from(p), stamp.clone())).collect()
             }
         };
+        let writes = v["writes"].as_object().map(|m| m.iter().map(|(p, w)| (PathBuf::from(p), w.as_array().into_iter().flatten().filter_map(|e| {
+            let key = e[0].as_str()?;
+            tune::find(key)?;
+            Some((key.to_owned(), e[1].as_str()?.to_owned()))
+        }).collect())).take(MAX_BASELINE).collect()).unwrap_or_default();
         let mut st = State {
             baseline,
+            writes,
             storage_stamps,
             sessions,
             preset: v["preset"].as_str().map(str::to_owned),
@@ -410,7 +419,10 @@ impl State {
         let storage_stamps: Map<String, Value> = self.storage_stamps.iter()
             .filter(|(p, _)| paths.contains(p.as_path())).map(|(p, v)| Ok((p.to_str().ok_or("invalid storage path encoding")?.to_owned(), v.clone())))
             .collect::<Result<_, &str>>()?;
+        let writes: Map<String, Value> = self.writes.iter().filter(|(p, _)| paths.contains(p.as_path()))
+            .filter_map(|(p, w)| Some((p.to_str()?.to_owned(), json!(w)))).collect();
         Ok(json!({
+            "writes": writes,
             "version": 2, "origins": origins, "game": game, "storage_stamps": storage_stamps,
             "baseline": self.baseline.iter().map(|(k, p, v)| json!([k, p, v])).collect::<Vec<_>>(),
                       "refcount": self.refcount(), "preset": self.preset, "partial": self.partial, "source": self.source,
@@ -429,6 +441,13 @@ impl State {
     fn has(&self, p: &Path) -> bool { self.baseline.iter().any(|(_, q, _)| q == p) }
 
     fn refcount(&self) -> u32 { self.sessions.len() as u32 }
+
+    /// `key` holds `file` at `value` now.
+    fn wrote(&mut self, file: &Path, key: &str, value: &str) {
+        let w = self.writes.entry(file.to_owned()).or_default();
+        w.retain(|(k, _)| k != key);
+        w.push((key.to_owned(), value.to_owned()));
+    }
 
     /// Drops sessions whose owner has exited (launcher killed, crash, POST
     /// hook never ran). Returns how many were dropped.
@@ -752,6 +771,7 @@ fn rollback_replace(st: &mut State, before: State, saved: &ReplaceSnapshot, mut 
                 st.baseline.push((key, path, original));
             }
         }
+        for (path, w) in before.writes { st.writes.entry(path).or_insert(w); }
         st.preset = None;
         st.source = Some("manual".into());
         out["rollback_errors"] = Value::Array(report.errors);
@@ -988,7 +1008,10 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             if tune::scoped_storage(t) && tune::storage_stamp(t, &f).as_ref() != row_stamps.get(&f) {
                 errs.push("storage identity changed during original read".into()); continue;
             }
-            if tune::same_value(t, &orig, &data) { checks.push((f, data)); continue; }
+            if tune::same_value(t, &orig, &data) {
+                if !game && recorded.contains(&f) { st.wrote(&f, t.key, &data); }
+                checks.push((f, data)); continue;
+            }
             // The live value decided whether to write; the record holds what to go back to.
             let orig = if tune::scoped_storage(t) { orig } else { tune::original_value(t, &f).unwrap_or(orig) };
             if start.is_some() { tried.push((t.key.to_owned(), f.clone(), orig.clone())); }
@@ -1072,6 +1095,7 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
                     written += 1;
                     if fresh && !game && t.key == "pci.latency_timer" { fresh_latency.insert(f.clone()); }
                     checks.push((f.clone(), data.clone()));
+                    if !game { st.wrote(&f, t.key, &data); }
                     if !game { if let Some(g) = st.game.as_mut() { g.fresh.remove(&f); g.prev.retain(|(_, q, _)| *q != f); } }
                 }
                 Err(e) => {
@@ -1267,6 +1291,7 @@ fn take_back(st: &mut State, start: &State, tried: &[(String, PathBuf, String)],
             g.prev.retain(|(_, q, _)| q != p);
             g.prev.extend(was.prev.iter().filter(|(_, q, _)| q == p).cloned());
         }
+        match start.writes.get(p) { Some(w) => { st.writes.insert(p.clone(), w.clone()); } None => { st.writes.remove(p); } }
     }
     if files.iter().any(|(k, _, _)| k.starts_with("irq.")) && !st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) { let _ = tune::irqbalance_resume(); }
     for row in results.iter_mut() {
@@ -1479,6 +1504,8 @@ impl State {
         }
         let mut flags = remove.into_iter();
         self.baseline.retain(|_| !flags.next().unwrap_or(false));
+        let left: std::collections::HashSet<&Path> = self.baseline.iter().map(|(_, p, _)| p.as_path()).collect();
+        self.writes.retain(|p, _| left.contains(p.as_path()));
     }
 
     fn restore_batch(&mut self, items: &[(String, PathBuf, String)], indices: &[usize], teardown: bool) -> RestoreReport {
@@ -1507,18 +1534,37 @@ impl State {
     }
 }
 
-/// Writes saved originals back (all of them, or only the knobs in `only`).
+/// Writes saved originals back (all of them, or only the knobs in `only`). A file that a setting outside `only`
+/// wrote as well gets that setting's value and keeps its original.
 fn restore_entries(st: &mut State, only: Option<&[String]>) -> Value {
-    let selected = |k: &str| only.map_or(true, |o| o.iter().any(|x| x == k));
-    let idx: Vec<usize> = (0..st.baseline.len()).filter(|&i| {
-        let key=&st.baseline[i].0;
-        selected(key) || (key=="sched.ext" && selected("sched.ext_mode"))
-    }).collect();
-    let items: Vec<(String, PathBuf, String)> = idx.iter().map(|&i| st.baseline[i].clone()).collect();
+    let selected = |k: &str| only.map_or(true, |o| o.iter().any(|x| x == k) || (k == "sched.ext" && o.iter().any(|x| x == "sched.ext_mode")));
+    let (mut idx, mut items, mut held) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, (key, path, original)) in st.baseline.iter().enumerate() {
+        let writers = st.writes.get(path).map_or(&[][..], Vec::as_slice);
+        if !selected(key) && !writers.iter().any(|(k, _)| selected(k)) { continue; }
+        let left: Vec<(String, String)> = writers.iter().filter(|(k, _)| only.is_some() && !selected(k)).cloned().collect();
+        if left.is_empty() {
+            idx.push(i);
+            items.push((key.clone(), path.clone(), original.clone()));
+        } else {
+            held.push((path.clone(), left));
+        }
+    }
+    // Behind the originals, like a game's earlier layer: never removed from the baseline (forget_restored).
+    let first_held = items.len();
+    items.extend(held.iter().filter_map(|(path, left)| left.last().map(|(k, v)| (k.clone(), path.clone(), v.clone()))));
     // Entries whose original could not be written back stay in the baseline:
     // dropping them would lose the only record of the original value while the
     // knob is still changed. A later restore (GUI, POST, service stop) retries.
     let report = st.restore_batch(&items, &idx, only.is_none());
+    for (n, (path, left)) in held.into_iter().enumerate() {
+        if !report.evidence.get(first_held + n).is_some_and(|e| e.settled()) { continue; }
+        // The record is now the remaining setting's.
+        if let Some(row) = st.baseline.iter_mut().find(|(k, p, _)| *p == path && selected(k)) {
+            if let Some((k, _)) = left.last() { row.0 = k.clone(); }
+        }
+        st.writes.insert(path, left);
+    }
     // A full restore ends game mode even if some originals could not be
     // written back (those stay recorded for the next restore attempt).
     if only.is_none() { st.sessions.clear(); st.game = None; }
@@ -3101,7 +3147,9 @@ fn run() -> Value {
     // Preset deletion and the Testing controls always need the live window grant; they are not replayable scene steps.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
         let authorization = if op == "preset_delete" || op.starts_with("testing_") { &Value::Null } else { &req };
-        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
+        // Back to the recorded originals only, like "restore": centurion-safe-mode runs without the PIN.
+        let restore_all = op == "testing_restore" && req["all"] == true;
+        if let Some(r) = (!restore_all).then(|| centurion_helpers::unlock::refuse(authorization)).flatten() { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

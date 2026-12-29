@@ -316,7 +316,8 @@ pkg_prerm() {
 	# still there (same as uninstall.sh and the Arch/Fedora packages).
 	if [[ -z ${REPLACED_BY_VERSION} && -z ${ROOT} ]]; then
 		printf '%s' '{"op":"restore"}' \
-			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1
+			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
+			|| ewarn "tune restore failed; some knobs may stay changed until reboot"
 	fi
 }
 

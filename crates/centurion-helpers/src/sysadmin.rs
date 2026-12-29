@@ -224,6 +224,9 @@ const MODPROBE_NOOP: &[&str] = &["/bin/true", "/bin/false", "/usr/bin/true", "/u
 
 fn sysctl_key_denied(key: &str, value: &str) -> bool {
     let k = key.trim().trim_start_matches('-').replace('/', ".");
+    // sysctl opens the key as a path under /proc/sys: "a//b", ".a" and "net/../kernel/x" name files the list
+    // below would not recognise. No real key has an empty part.
+    if k.split('.').any(str::is_empty) { return true; }
     if k == "kernel.core_pattern" { return value.trim_start().starts_with('|'); }
     let hit = |d: &str| if d.ends_with('.') || d.ends_with('_') { k.starts_with(d) } else { k == d };
     if let Some(prefix) = k.split('*').next().filter(|_| k.contains('*')) {
@@ -645,6 +648,15 @@ pub fn handle(req: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_denied_sysctl_key_in_another_spelling_is_denied() {
+        for line in ["kernel//modprobe=/x", "kernel..modprobe=/x", "/kernel/modprobe=/x", ".kernel.modprobe=/x",
+                     "net/../kernel/modprobe=/x", "net/ipv4/../../kernel/core_pattern=|/x"] {
+            assert!(new_lines_allowed(Kind::Sysctl, "", line).is_err(), "{line}");
+        }
+        assert!(new_lines_allowed(Kind::Sysctl, "", "net/ipv4/ip_forward=1\nvm.swappiness=10").is_ok());
+    }
 
     #[test]
     fn uncap_reads_back_and_restarts_a_stuck_amd_pstate() {
