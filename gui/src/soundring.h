@@ -55,16 +55,18 @@ private:
     quint64 read_ = 0;
 };
 
-/// Whether any of these 16 bit samples is louder than the gate below which SoundEar hears silence.
-inline bool audible(const char *pcm, qsizetype bytes) {
-    constexpr int Gate = 39;  // 0.0012 of full scale
+/// Below this SoundEar hears silence: 0.0012 of full scale.
+inline constexpr int SilenceGate = 39;
+
+/// Whether any of these 16 bit samples is louder than `gate`.
+inline bool audible(const char *pcm, qsizetype bytes, int gate = SilenceGate) {
     int loudest = 0;
     for (qsizetype i = 0; i + 1 < bytes; i += 2) {
         qint16 sample;
         std::memcpy(&sample, pcm + i, sizeof sample);
         loudest = std::max(loudest, sample < 0 ? -int(sample) : int(sample));
     }
-    return loudest > Gate;
+    return loudest > gate;
 }
 
 } // namespace lighting

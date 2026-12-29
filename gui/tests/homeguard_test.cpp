@@ -10,6 +10,9 @@
 #include "../src/privileged.h"
 #include "../src/shell.h"
 #include "../src/sysinfo.h"
+#include "../src/testingpage.h"
+#include "../src/diagreportview.h"
+#include "../src/limitwatch.h"
 #include "../src/theme.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
@@ -49,11 +52,12 @@ int homeGuardHelper(char **) {
     QFile in;
     if (!in.open(stdin, QIODevice::ReadOnly)) return 1;
     const auto request = QJsonDocument::fromJson(in.readLine()).object();
+    const int ms = get("delay").toInt(); // before the log: a test that sees the request may change it
     {
         QFile log(root + "/requests.jsonl");
         if (log.open(QIODevice::Append)) log.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
     }
-    if (const int ms = get("delay").toInt()) ::usleep(useconds_t(ms) * 1000);
+    if (ms) ::usleep(useconds_t(ms) * 1000);
     QJsonObject reply{{"ok", true}};
     const QString op = request.value("op").toString();
     if (const QString key = request.value("device").toString(); !key.isEmpty()) {
@@ -301,6 +305,36 @@ static void fans() {
     put("fans/pwm1_enable", "9");
     h.refreshDevice();
     CHECK(h.fullSpeed_->checkState() == Qt::PartiallyChecked);
+    // Fixed speeds that go back to Auto together: the boxes follow, also with the old number and the cursor in the field.
+    put("fans/pwm1_enable", "2");
+    targets("1500", "2000");
+    h.refreshDevice();
+    CHECK(!f.autoBox->isChecked() && f.target->isEnabled() && f.target->text() == "1500" && !h.fans_[1].autoBox->isChecked());
+    h.show();
+    h.activateWindow();
+    f.target->setFocus();
+    h.setAllFansAuto();
+    CHECK(idle(h) && !h.fanRecovery_);
+    for (const auto &fan : h.fans_) CHECK(fan.autoBox->isChecked() && !fan.maxBox->isChecked() && !fan.target->isEnabled() && !fan.set->isEnabled());
+    // An unticked Auto beside a typed number is still somebody about to press Set.
+    f.autoBox->click();
+    CHECK(h.status_->text().contains("1000 to 5000") && h.status_->text().contains("0 means Auto"));
+    f.target->setText("2500");
+    f.target->clearFocus();
+    h.refreshDevice();
+    CHECK(!f.autoBox->isChecked() && f.target->text() == "2500" && f.target->isEnabled());
+    // 0 is Auto for the firmware, and what it refuses is said before it is asked.
+    writes();
+    for (const char *bad : {"", "500", "6000"}) {
+        f.target->setText(bad);
+        f.set->click();
+        CHECK(h.status_->text().contains("1000 to 5000") && idle(h) && writes().isEmpty());
+    }
+    f.target->setText("0");
+    f.set->click();
+    CHECK(h.status_->text().contains("cannot be stopped"));
+    CHECK(idle(h) && writes().contains("fan1_target=0") && f.autoBox->isChecked() && !f.target->isEnabled());
+    h.hide();
     // No maximum: no fixed speed of any kind, and Auto still works.
     put("fans/fan3_target", "0");  // and with a gap in the numbers
     QFile::rename(root + "/fans/fan3_target", root + "/fans/fan4_target");
@@ -624,6 +658,48 @@ static void streams() {
     CHECK(h.ecGaveUp_);
 }
 
+/// Misc: the drive under watch stays chosen, and a late reading of an observation does not replace a later one's report.
+static void misc() {
+    TestingPage page;
+    unlockGui();
+    page.show();
+    auto *drives = page.nvmeDrive_;
+    drives->clear();
+    for (const char *name : {"nvme98", "nvme99"}) drives->addItem(name, name);
+    drives->setCurrentIndex(1);
+    page.updateControls();
+    CHECK(drives->isEnabled());
+    page.startNvmeWatch(false);
+    CHECK(page.nvmeWatch_ && page.nvmeWatch_->name == "nvme99" && !drives->isEnabled());
+    page.hide();
+    page.show(); // reads the drives again
+    CHECK(drives->currentData() == "nvme99" && !drives->isEnabled());
+    page.endNvmeWatch();
+    CHECK(until([&] { return !page.nvmeBusy_; }) && drives->isEnabled());
+
+    const auto asked = [] { return get("requests.jsonl").count("limit_sources"); };
+    const auto observe = [&] {
+        page.startWatch();
+        CHECK(page.watch_ && until([&] { return page.watch_->log().samples() > 0; }));
+    };
+    observe();
+    CHECK(until([&] { return asked() == 1; }));
+    put("delay", "2500");
+    page.watch_->stop(); // its closing reading comes late
+    CHECK(until([&] { return asked() == 2; }));
+    put("delay", "0");
+    observe();
+    unlock::Manager::instance().unlocked_ = false; // no closing reading of its own
+    page.watch_->stop();
+    diag::Report later;
+    later.code = "later";
+    page.showReport(TestingPage::Limits, later);
+    QElapsedTimer t;
+    t.start();
+    until([&] { return t.elapsed() > 4000; });
+    CHECK(page.panes_[TestingPage::Limits].view->report().code == "later");
+}
+
 int homeGuardTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -663,7 +739,7 @@ int homeGuardTest(int argc, char **argv) {
     theme::apply(app);
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
-        {"profile", profile}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}};
+        {"profile", profile}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"misc", misc}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;

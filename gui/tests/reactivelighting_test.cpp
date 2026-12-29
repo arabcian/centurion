@@ -646,7 +646,9 @@ int main(int argc, char **argv) {
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
 import os, pathlib, sys, time
-assert "--device=@DEFAULT_MONITOR@" in sys.argv
+device = sys.argv[1]
+assert device in ("--device=@DEFAULT_MONITOR@", "--device=@DEFAULT_SOURCE@")
+(pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-device").write_text(device)
 assert "--channels=2" in sys.argv
 failures = int(os.environ.get("CENTURION_TEST_PAREC_FAILURES", "0"))
 if failures:
@@ -1391,6 +1393,25 @@ print('{"ok":true,"frames":1}', flush=True)
         loud.close();
         check(waitFor([&] { return !drawn().isEmpty() && drawn() != calm; }), "sound wakes a resting effect");
         check(loud.remove(), "the sound ends");
+
+        // The microphone only when it is chosen, on the running stream and without ending it.
+        auto *input = effects.page->findChild<QComboBox *>(QStringLiteral("soundInput"));
+        const auto listensTo = [&](const QByteArray &device) {
+            QFile file(testDirectory + "/parec-device");
+            return file.open(QIODevice::ReadOnly) && file.readAll() == "--device=@" + device + "@";
+        };
+        check(input && input->currentIndex() == 0 && listensTo("DEFAULT_MONITOR"), "the sound of the computer is the default");
+        input->setCurrentIndex(1);
+        Q_EMIT input->activated(1);
+        check(waitFor([&] { return listensTo("DEFAULT_SOURCE"); }) && waitFor([&] { return status().contains("microphone"); }),
+              "the microphone is heard, and the page says so");
+        auto *sync = effects.page->findChild<QPushButton *>(QStringLiteral("liveSync"));
+        check(sync && !sync->isEnabled(), "the setting of the output has no say over the microphone");
+        input->setCurrentIndex(0);
+        Q_EMIT input->activated(0);
+        check(waitFor([&] { return listensTo("DEFAULT_MONITOR"); }) && waitFor([&] { return !status().contains("microphone"); }), "and it is closed again");
+        check(sync->isEnabled(), "the output can be set again");
+        check(!QFile::exists(eofPath) && effects.current() == "Audio reactive" && notice.isEmpty(), "the stream went on all the time");
 
         QFile crash(testDirectory + "/parec-crash");
         check(crash.open(QIODevice::WriteOnly), "end the audio monitor");

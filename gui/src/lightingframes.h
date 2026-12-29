@@ -94,8 +94,17 @@ struct AudioLevels {
     SoundEar::Hit drop;
     double bassAway = 0, kickAt = -1000, unlocked = 1000;
     unsigned kicks = 0;
+    /// Another song, or another source: nothing of the last one's rhythm is left, nor its silent bass.
+    void newSong() {
+        ear.forgetRhythm();
+        kickAt = ear.kickAt();
+        bassAway = 0;
+        kicks = 0;
+    }
     /// 1 when there has been no sound for a while, 0 while there is some.
     double idle = 1;
+    /// The player says that it is paused: the picture calms down with the first silence.
+    bool paused = false;
     /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised
     /// towards full brightness; the reference follows a louder level at once and sinks slowly.
     double reference = 1.0, noteReference = 0;

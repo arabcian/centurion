@@ -4161,8 +4161,16 @@ Yine de uygulansın mı? (yönetici parolası istenir)</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="859"/>
-            <source>Enter an RPM value first</source>
-            <translation>Önce bir dev/dk değeri girin</translation>
+            <source>Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.</source>
+            <translation>Sabit hız: %1 ile %2 dev/dk arası. 0, Otomatik demektir; fan durdurulamaz.</translation>
+        </message>
+        <message>
+            <source>Enter a speed from %1 to %2 RPM, or 0 for Auto.</source>
+            <translation>%1 ile %2 dev/dk arasında bir hız girin. 0, Otomatik demektir.</translation>
+        </message>
+        <message>
+            <source>A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested.</source>
+            <translation>Fan buradan durdurulamaz: donanım yazılımı 0 değerini Otomatik sayar, bu yüzden Otomatik istendi.</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="865"/>
@@ -4884,12 +4892,12 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>okunabilen veri yok</translation>
         </message>
         <message>
-            <source>Type a target RPM (1–%1) and press Enter or Set.
-Firmware-reported range is %2–%1; below %2 the EC may clamp it —
-the RPM column shows what it really runs at.
+            <source>Type a target RPM (%2–%1) and press Enter or Set.
+0 means Auto: this firmware has no value that stops a fan.
+The RPM column shows what it really runs at.
 Fan targets are usually honoured only in the Custom profile.</source>
-            <translation>Hedef fan hızını (1–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
-Donanım yazılımının bildirdiği aralık %2–%1. EC, %2 altındaki değerleri sınırlandırabilir.
+            <translation>Hedef fan hızını (%2–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
+0, Otomatik demektir: bu donanım yazılımında fanı durduran bir değer yok.
 Gerçek hız devir sütununda gösterilir.
 Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         </message>
@@ -42758,6 +42766,30 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
+            <source>Sound source</source>
+            <translation>Ses kaynağı</translation>
+        </message>
+        <message>
+            <source>Sound of the computer</source>
+            <translation>Bilgisayarın sesi</translation>
+        </message>
+        <message>
+            <source>Microphone or line input</source>
+            <translation>Mikrofon veya hat girişi</translation>
+        </message>
+        <message>
+            <source>What the sound effects follow. For music in the room choose the microphone or line input: the default input of your system settings. It is never recorded, and after a restart Centurion follows the sound of the computer again.</source>
+            <translation>Ses efektlerinin izlediği ses. Odadaki müzik için mikrofonu veya hat girişini seç: sistem ayarlarındaki varsayılan giriş kullanılır. Ses kaydedilmez ve Centurion yeniden açılınca yine bilgisayarın sesini izler.</translation>
+        </message>
+        <message>
+            <source>Following the microphone or line input.</source>
+            <translation>Mikrofon veya hat girişi izleniyor.</translation>
+        </message>
+        <message>
+            <source>Waiting for sound from the microphone or line input…</source>
+            <translation>Mikrofondan veya hat girişinden ses bekleniyor…</translation>
+        </message>
+        <message>
             <source>Save power on battery</source>
             <translation>Pilde güç tasarrufu</translation>
         </message>
@@ -43358,7 +43390,7 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>Watching the temperatures…</source><translation>Sıcaklıklar izleniyor…</translation></message>
         <message><source>Reads and writes</source><translation>Okuma ve yazma</translation></message>
         <message><source>Watching %1 · no temperature could be read</source><translation>%1 izleniyor · sıcaklık okunamadı</translation></message>
-        <message><source>Watching %1 · %2 min · %3 °C</source><translation>%1 izleniyor · %2 dk · %3 °C</translation></message>
+        <message><source>Watching %1 · %2 min · %3</source><translation>%1 izleniyor · %2 dk · %3</translation></message>
         <message><source>Temperature watch ended · %1 readings</source><translation>Sıcaklık izleme bitti · %1 okuma</translation></message>
         <message><source>Reading the drive&apos;s counters…</source><translation>Diskin sayaçları okunuyor…</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir. Sıcaklığı izle düğmesi yük başlatmaz: kendi iş yükünüz için ve HCTM veya APST değerlerini birkaç koşuda karşılaştırmak için kullanın.</translation></message>
@@ -43516,6 +43548,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>N/A</source><translation>N/A</translation></message>
         <message><source>New battery readings: A %1 · B %2. Each capture needs %3.</source><translation>Yeni pil okuması: A %1 · B %2. Her ölçüm için %3 gerekli.</translation></message>
         <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
         <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
@@ -48689,6 +48722,9 @@ Now: %2</source>
             <source>The gauge needs a full charge and discharge to recalibrate.</source>
             <translation>Göstergenin yeniden kalibre olması için tam bir şarj ve deşarj gerekir.</translation>
         </message>
+        <message><source>%1 stayed at one value for %2 samples, but package power is missing in %3 of them</source><translation>%1, %2 örnek boyunca tek bir değerde kaldı, ama bunların %3 tanesinde paket gücü eksik</translation></message>
+        <message><source>Without the power, a frozen sensor cannot be told from a steady load.</source><translation>Güç bilinmeden donmuş bir sensör sabit bir yükten ayırt edilemez.</translation></message>
+        <message><source>No temperature sensor could be read</source><translation>Hiçbir sıcaklık sensörü okunamadı</translation></message>
         <message>
             <source>All sensors read plausible, changing values</source>
             <translation>Tüm sensörler makul ve değişen değerler okuyor</translation>
@@ -48841,6 +48877,8 @@ Now: %2</source>
             <source>No sleep with battery readings on both sides</source>
             <translation>Her iki tarafında pil okuması olan uyku yok</translation>
         </message>
+        <message><source>Too few sleeps to compare</source><translation>Karşılaştırma için yeterli uyku yok</translation></message>
+        <message><source>%1 sleep(s) with battery readings. A comparison needs two groups of one kind, such as two sleep modes, with at least two sleeps each.</source><translation>Pil okuması olan uyku: %1. Karşılaştırma için aynı türden iki grup (örneğin iki uyku modu) ve her birinde en az iki uyku gerekir.</translation></message>
         <message>
             <source>No group drains clearly more than the others</source>
             <translation>Hiçbir grup diğerlerinden belirgin biçimde fazla boşalmıyor</translation>

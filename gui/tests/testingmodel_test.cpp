@@ -337,6 +337,10 @@ int main(int argc, char **argv) {
     for (int i = 4; i < 6; ++i) lost.samples[i].suspendNs = 60000000000;
     CHECK(back2(lost) == "Unknown, readings are missing" && nvmeGap(lost, 4) && !nvmeGap(lost, 5));
 
+    // Other sensors without Composite are not 0 °C.
+    CHECK(nvmeComposite({{}, {{"Composite", 41.6}}, {}, {}}) == QString::fromUtf8("42 °C"));
+    CHECK(nvmeComposite({{}, {{"Sensor 1", 40}}, {}, {}}) == "N/A");
+
     // HCTM and APST over the watched runs.
     const auto settled = [&](int t1, const QString &apst, double gb, int events = 0) {
         auto run = watched({40, 70});

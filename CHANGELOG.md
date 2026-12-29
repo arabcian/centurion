@@ -12,6 +12,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
   twice between two beats.
 - Only the four effects that show the spectrum still work it out.
+- **They can follow music in the room.** "Sound source" on the Live effects page offers the microphone or line input. It is off by default and again after
+  every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
+- **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
+
+### Health Center
+- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
+  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
+- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
+  a power reading no longer counts as 0 W.
+- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
+  failed transition was counted too.
+
+### Misc
+- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
+- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
 
 ### Optimize
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
@@ -43,11 +58,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
+  Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
+  fan's range and what 0 means; a speed outside the range is answered with it.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
+- **Autotune no longer adds effects up beyond what a score can show.** Memory, storage and power scores end at a limit; two settings that
+  both reach it were predicted at almost twice the limit. Predictions of memory use are far closer to the measurements, and Autotune may propose
+  other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
+- A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
   all the same, only the run in progress is measured again.

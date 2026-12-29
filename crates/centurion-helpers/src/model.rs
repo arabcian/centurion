@@ -81,6 +81,15 @@ const BUDGET_SD: f64 = 0.10; // log-objective prior per unit of centered power b
 /// Degrees of freedom of the Student-t noise of a run: the usual robust choice (Lange et al. 1989). A
 /// benchmark run is mostly quiet and now and then hit by something else on the machine.
 const NOISE_NU: f64 = 4.0;
+/// Where a metric's score is cut (`Scale` in centurion-calibrate clamps every log ratio to ±0.5). An
+/// objective read from one family of metrics is cut there as a whole: its runs pile up on exactly ±0.5,
+/// and two changes that each reach it together still show 0.5. Such a run is fitted as "at least
+/// this much" (`cut_site`) and a prediction shows no more than the limit (`cut`).
+const CUT: f64 = 0.5;
+/// How close to the limit a prediction starts to bend towards it.
+const CUT_SOFT: f64 = 0.03;
+/// Weight share kept by a run whose effect is far beyond the limit.
+const CUT_IDLE: f64 = 1e-6;
 /// Degrees of freedom of the Student-t prior of the main coefficients (a Cauchy prior, the usual weakly
 /// informative one): most knobs do next to nothing and a few do a lot, which one common scale cannot say.
 const MAIN_NU: f64 = 1.0;
@@ -103,7 +112,8 @@ const EM_TOL: f64 = 0.05;
 /// 8 = outlier weights that hold, and the noise searched again under them.
 /// 9 = Student-t noise, a heavy-tailed prior of the main coefficients (`Fit::wide`) and a main scale
 ///     that cannot collapse to zero.
-pub const MODEL_VERSION: u32 = 9;
+/// 10 = runs whose score was cut at its limit are fitted as "at least this much" (`CUT`).
+pub const MODEL_VERSION: u32 = 10;
 /// Sessions the leave-one-session-out check leaves out in turn (the newest; bounds its cost).
 const LOSO_SESSIONS: usize = 8;
 
@@ -424,7 +434,9 @@ impl Hyper {
 /// deviation `tc` (°C from the session's typical start, same heat state; 0 = unknown).
 /// `sess` numbers the segments (`segment_id`), each with an offset of its own; `whole` the sessions they belong to.
 #[derive(Clone, Debug)]
-pub struct Obs { pub x: PCfg, pub sess: usize, pub whole: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64, pub budget: f64 }
+pub struct Obs { pub x: PCfg, pub sess: usize, pub whole: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64, pub budget: f64,
+                 /// The limit (±) the value was cut at: the effect is at least that large. 0 = as measured.
+                 pub lim: f64 }
 
 #[derive(Clone, Debug)]
 pub struct Fit {
@@ -448,6 +460,8 @@ pub struct Fit {
     /// misspecified model (an interaction it has no term for, a drift it cannot see) does not
     /// make decisions with confidence it has not earned.
     pub var_scale: f64,
+    /// Largest effect this objective's scores can show (`CUT`; infinite: no run stands on a limit).
+    bound: f64,
     /// Prior variance of each measured main step in units of the common one (`main_steps` order, >= 1).
     wide: Vec<f64>,
     /// The hyperparameters to keep for the next fit: it starts its weights and scales from them, and from
@@ -461,6 +475,8 @@ pub struct Fit {
     /// Final observation weights (after the outlier reweighting): with `hyper` and `wide` they fix the
     /// factorisation, so a kept fit is rebuilt by one evaluation (`FitMeta`, `refit`).
     w: Vec<f64>,
+    /// The fitted values (`cut_site`); empty when no run stands on a limit.
+    y: Vec<f64>,
     /// Posterior-mean coefficients of every term the data touched.
     main: Vec<Vec<f64>>,
     pair: FxMap<f64>,
@@ -751,12 +767,12 @@ fn inv_block(l: &[f64], n: usize, b: &[usize]) -> Vec<f64> {
 /// step is deterministic).
 #[derive(Clone, Debug)]
 pub struct FitMeta { pub hyper: Hyper, pub w: Vec<f64>, pub wide: Vec<f64>, pub loo_rmse: f64, pub loo_r2: f64, pub cover90: f64, pub var_scale: f64,
-                     pub loso_r2: f64, pub loso_cover: f64 }
+                     pub loso_r2: f64, pub loso_cover: f64, pub y: Vec<f64> }
 
 /// Field by field; the leave-one-session-out values by bits (NaN = not measured, equal to itself).
 impl PartialEq for FitMeta {
     fn eq(&self, o: &Self) -> bool {
-        self.hyper == o.hyper && self.w == o.w && self.wide == o.wide && self.loo_rmse == o.loo_rmse && self.loo_r2 == o.loo_r2 && self.cover90 == o.cover90
+        self.hyper == o.hyper && self.w == o.w && self.y == o.y && self.wide == o.wide && self.loo_rmse == o.loo_rmse && self.loo_r2 == o.loo_r2 && self.cover90 == o.cover90
             && self.var_scale == o.var_scale && self.loso_r2.to_bits() == o.loso_r2.to_bits() && self.loso_cover.to_bits() == o.loso_cover.to_bits()
     }
 }
@@ -764,7 +780,7 @@ impl PartialEq for FitMeta {
 impl Fit {
     pub fn meta(&self) -> FitMeta {
         FitMeta { hyper: self.hyper, w: self.w.clone(), wide: self.wide.clone(), loo_rmse: self.loo_rmse, loo_r2: self.loo_r2, cover90: self.cover90, var_scale: self.var_scale,
-                  loso_r2: self.loso_r2, loso_cover: self.loso_cover }
+                  loso_r2: self.loso_r2, loso_cover: self.loso_cover, y: self.y.clone() }
     }
 }
 
@@ -783,6 +799,43 @@ pub fn fit(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize) -
         }
     }
     fit_core(space, obs, init, passes, None)
+}
+
+/// The value the scores show for an effect `x` when they are cut at ±`b`, smoothed over `CUT_SOFT`
+/// (infinite `b`: as it is).
+fn cut(x: f64, b: f64) -> f64 {
+    if !b.is_finite() || x == 0.0 { return x; }
+    let (p, q) = ((b - x) / CUT_SOFT, (-b - x) / CUT_SOFT);
+    let (cp, cq) = (norm_cdf(p), norm_cdf(q));
+    b * (1.0 - cp - cq) + x * (cp - cq) + CUT_SOFT * (phi(q) - phi(p))
+}
+/// Its slope: the share of a small change of the effect that the scores still show.
+fn cut_slope(x: f64, b: f64) -> f64 {
+    if !b.is_finite() { return 1.0; }
+    (norm_cdf((b - x) / CUT_SOFT) - norm_cdf((-b - x) / CUT_SOFT)).max(0.0)
+}
+fn phi(x: f64) -> f64 { (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt() }
+
+/// What a run at the limit `lim` says when the fit puts its effect at `f` (`sd`: the run's noise): the
+/// weight, as a share of the run's own, and the value to fit. Laplace approximation of the probability
+/// that the effect lies beyond the limit: below it the run counts in full and asks for the limit, far
+/// beyond it the run has nothing left to say.
+fn cut_site(f: f64, lim: f64, sd: f64) -> (f64, f64) {
+    let side = lim.signum();
+    let t = (side * f - lim.abs()) / sd;
+    if t < -6.0 { return (1.0, lim); }
+    if t > 6.0 { return (CUT_IDLE, f); }
+    let r = phi(t) / norm_cdf(t).max(1e-12);
+    let w = (r * (r + t)).clamp(CUT_IDLE, 1.0);
+    (w, f + side * sd * r / w)
+}
+/// The error of a prediction that missed the fitted value `target` by `r`, as the scores show it, and
+/// whether it may be held against the predicted spread: a run at the limit is no error when the
+/// prediction lies beyond the limit, nor proof of a good one.
+fn shown_error(o: &Obs, target: f64, r: f64) -> (f64, bool) {
+    if o.lim == 0.0 { return (r, true); }
+    let p = target - r;
+    if p * o.lim.signum() >= o.lim.abs() { (0.0, false) } else { (o.lim - p, true) }
 }
 
 fn feature_flag(name: &str) -> bool {
@@ -907,7 +960,7 @@ fn kernel_parts_in(space: &Arc<Space>, obs: &[Obs], cache: Option<&std::sync::Mu
 }
 
 /// A fit's noise weights and main prior scales with the hyperparameters and evaluation they belong to.
-struct Mixture { h: Hyper, w: Vec<f64>, wide: Vec<f64>, res: (f64, Vec<f64>, Vec<f64>) }
+struct Mixture { h: Hyper, w: Vec<f64>, y: Vec<f64>, wide: Vec<f64>, res: (f64, Vec<f64>, Vec<f64>) }
 
 /// One main coefficient (a step of a knob): its prior length and the rows that contain it.
 struct Step { f: usize, st: usize, len: f64, rows: Vec<(usize, f64)> }
@@ -955,6 +1008,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     let ko = &parts.ko;
     let kt = &parts.kt;
     let y: Vec<f64> = obs.iter().map(|o| o.y).collect();
+    let cut_rows = obs.iter().any(|o| o.lim != 0.0);
     let w0: Vec<f64> = obs.iter().map(|o| o.w.max(1e-3)).collect();
     let steps = main_steps(&space, obs);
     let ones = vec![1.0; steps.len()];
@@ -962,7 +1016,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     // written, and every entry of it before the factorisation, so a buffer of an earlier evaluation
     // gives the same factor; nothing reads the upper triangle. A failed factorisation hands it back.
     // `wide`: prior variance of each main step in units of the common one (`steps`).
-    let eval = |h: &Hyper, w: &[f64], wide: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
+    let eval = |h: &Hyper, y: &[f64], w: &[f64], wide: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
         let s = h.scales();
         let d2 = DRIFT_SD * DRIFT_SD;
         let o2 = h.ou * h.ou;
@@ -986,7 +1040,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             for (q, (i, a)) in st.rows.iter().enumerate() { for (j, b) in &st.rows[..=q] { k[i * n + j] += c * a * b; } }
         }
         if !chol(&mut k, n) { return Err(k); }
-        let mut a = y.clone();
+        let mut a = y.to_vec();
         fwd(&k, n, &mut a); bwd(&k, n, &mut a);
         let quad: f64 = y.iter().zip(&a).map(|(p, q)| p * q).sum();
         let logdet: f64 = (0..n).map(|i| k[i * n + i].ln()).sum();
@@ -1003,20 +1057,21 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         (refs.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (refs.len() - 1) as f64).sqrt()
     } else { 0.6 * sd_y };
     if let Some(m) = known {
-        if m.wide.len() != steps.len() { return None; }
-        let res = eval(&m.hyper, &m.w, &m.wide, Vec::new()).ok()?;
+        if m.wide.len() != steps.len() || (cut_rows && m.y.len() != n) { return None; }
+        let res = eval(&m.hyper, if m.y.len() == n { &m.y } else { &y }, &m.w, &m.wide, Vec::new()).ok()?;
         let mut f = finish(widened(&space, &steps, &m.wide), obs, m.hyper, m.w.clone(), res, m.loo_rmse, m.loo_r2, m.cover90, m.var_scale);
         (f.loso_r2, f.loso_cover) = (m.loso_r2, m.loso_cover);
         (f.wide, f.start) = (m.wide.clone(), m.hyper);
+        f.y = m.y.clone();
         return Some(f);
     }
     let mut h = init.unwrap_or(Hyper { sigma: sigma0.max(0.005), ..Hyper::START }).clamp();
-    let mut res = eval(&h, &w0, &ones, Vec::new());
-    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0, &ones, k); }
+    let mut res = eval(&h, &y, &w0, &ones, Vec::new());
+    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &y, &w0, &ones, k); }
     let mut res = res.ok()?;
     // Coordinate search of the hyperparameters under given weights and prior scales. The search holds two
     // n x n matrices at a time (the best and the trial) without allocating one per trial.
-    let search = |h: &mut Hyper, res: &mut (f64, Vec<f64>, Vec<f64>), w: &[f64], wide: &[f64]| {
+    let search = |h: &mut Hyper, res: &mut (f64, Vec<f64>, Vec<f64>), y: &[f64], w: &[f64], wide: &[f64]| {
         let mut spare: Vec<f64> = Vec::new();
         for which in 0..6 {
             match which { 2 | 3 if order < 2 => continue, 4 if order < 3 => continue, _ => {} }
@@ -1025,7 +1080,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
                 let mut c = base;
                 match which { 0 => c.sigma *= m, 1 => c.main *= m, 2 => c.pin *= m, 3 => c.px *= m, 4 => c.tri *= m, _ => c.ou *= m }
                 let c = c.clamp();
-                match eval(&c, w, wide, std::mem::take(&mut spare)) {
+                match eval(&c, y, w, wide, std::mem::take(&mut spare)) {
                     Ok(r) if r.0 > res.0 => { *h = c; spare = std::mem::replace(res, r).1; }
                     Ok(r) => spare = r.1,
                     Err(k) => spare = k,
@@ -1038,13 +1093,22 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     // squared coefficient (EM; each round is one factorisation), and the noise follows the weights. It
     // starts from the hyperparameters alone, so a kept start gives the same fit again, bit for bit.
     let mix = |start: Hyper, k: Vec<f64>, rounds: usize| -> Option<Mixture> {
-        let (mut h, mut w, mut wide) = (start, w0.clone(), ones.clone());
-        let mut res = eval(&h, &w, &wide, k).ok()?;
+        let (mut h, mut ys, mut w, mut wide) = (start, y.clone(), w0.clone(), ones.clone());
+        let mut res = eval(&h, &ys, &w, &wide, k).ok()?;
         for round in 0..rounds {
             let mut moved = 0.0f64;
             let d = inv_diag(&res.1, n);
-            let (s2, mut sum) = (h.sigma * h.sigma, 0.0);
+            let (s2, mut sum, mut free) = (h.sigma * h.sigma, 0.0, 0usize);
             for i in 0..n {
+                if obs[i].lim != 0.0 {
+                    // Its noise is not seen: the scale comes from the other runs.
+                    let (u, target) = cut_site(ys[i] - s2 / w[i] * res.2[i], obs[i].lim, (s2 / w0[i]).sqrt());
+                    let u = w0[i] * u;
+                    if u.max(w[i]) > 1e-3 * w0[i] { moved = moved.max((u / w[i]).ln().abs().min(1.0)); }
+                    (w[i], ys[i]) = (u, target);
+                    continue;
+                }
+                free += 1;
                 let v = s2 / w[i];
                 let e2 = (v * res.2[i]).powi(2) + (v - v * v * d[i]).max(0.0);
                 let u = w0[i] * (NOISE_NU + 1.0) / (NOISE_NU + e2 * w0[i] / s2);
@@ -1052,7 +1116,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
                 w[i] = u;
                 sum += u * e2;
             }
-            h.sigma = (sum / n as f64).sqrt();
+            h.sigma = (sum / free.max(1) as f64).sqrt();
             h = h.clamp();
             let main = h.main * h.main;
             let post = crate::par::map(steps.len(), |i| steps[i].posterior(main * steps[i].len * wide[i], &res.1, &res.2, n));
@@ -1066,16 +1130,16 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
                 moved = moved.max((u / *l).ln().abs());
                 *l = u;
             }
-            res = eval(&h, &w, &wide, std::mem::take(&mut res.1)).ok()?;
+            res = eval(&h, &ys, &w, &wide, std::mem::take(&mut res.1)).ok()?;
             if moved < EM_TOL { break; }
         }
-        Some(Mixture { h, w, wide, res })
+        Some(Mixture { h, w, y: ys, wide, res })
     };
     // Without kept hyperparameters the search first runs at plain weights; `start.sigma` is the scale of
     // the t, under plain weights it was a standard deviation.
     let mut start = h;
     if init.is_none() {
-        for _ in 0..passes { search(&mut h, &mut res, &w0, &ones); }
+        for _ in 0..passes { search(&mut h, &mut res, &y, &w0, &ones); }
         start = Hyper { sigma: h.sigma * ((NOISE_NU - 2.0) / NOISE_NU).sqrt(), ..h }.clamp();
     }
     // The screening fit (mains only) just ranks the knobs: a fresh one is searched once.
@@ -1088,27 +1152,27 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     // start as it was: the next one from it then settles at once.
     for _ in 0..again {
         let before = m.h;
-        search(&mut m.h, &mut m.res, &m.w, &m.wide);
+        search(&mut m.h, &mut m.res, &m.y, &m.w, &m.wide);
         let moved = m.h != before;
         if moved { start = m.h; }
         m = mix(start, m.res.1, rounds)?;
         if !moved { break; }
     }
-    let Mixture { mut h, w, wide, mut res } = m;
+    let Mixture { mut h, w, y: ys, wide, mut res } = m;
     // The weights carry the full precision of the runs they trust; a location under t noise is known with
     // the Fisher information (nu + 1) / (nu + 3) of it.
     h.sigma *= ((NOISE_NU + 3.0) / (NOISE_NU + 1.0)).sqrt();
-    res = eval(&h.clamp(), &w, &wide, std::mem::take(&mut res.1)).ok()?;
+    res = eval(&h.clamp(), &ys, &w, &wide, std::mem::take(&mut res.1)).ok()?;
     h = h.clamp();
     let d = inv_diag(&res.1, n);
     let (mut sse, mut cover) = (0.0, 0.0);
     let mut z2: Vec<f64> = Vec::with_capacity(n);
     for (i, diag) in d.iter().enumerate().take(n) {
-        let r = res.2[i] / *diag;
+        let (r, held) = shown_error(&obs[i], ys[i], res.2[i] / *diag);
         sse += r * r;
-        let z = res.2[i] / diag.sqrt();
+        let z = r * diag.sqrt();
         if z.abs() < 1.645 { cover += 1.0; }
-        if z.is_finite() { z2.push(z * z); }
+        if held && z.is_finite() { z2.push(z * z); }
     }
     // Median of chi-square(1) = 0.4549. Robust to the outliers the reweighting already handled;
     // shrunk towards 1 with few rows (a median of 20 squares is itself noisy). Never below 1:
@@ -1120,12 +1184,13 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         1.0 + (raw - 1.0) * n as f64 / (n as f64 + 60.0)
     };
     // A new session is what the model is used for: its calibration must hold there too.
-    let (loso_r2, loso_cover, loso_scale) = loso(&res.1, n, &res.2, obs, mean_y);
+    let (loso_r2, loso_cover, loso_scale) = loso(&res.1, n, &res.2, obs, &ys, mean_y);
     let var_scale = var_scale.max(loso_scale);
     let sst: f64 = y.iter().map(|v| (v - mean_y).powi(2)).sum::<f64>().max(1e-12);
     let mut f = finish(widened(&space, &steps, &wide), obs, h, w, res, (sse / n as f64).sqrt(), 1.0 - sse / sst, cover / n as f64, var_scale);
     (f.loso_r2, f.loso_cover) = (loso_r2, loso_cover);
     (f.wide, f.start) = (wide, start);
+    if cut_rows { f.y = ys; }
     Some(f)
 }
 
@@ -1134,7 +1199,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
 /// covariance [(K⁻¹)_BB]⁻¹; `l` = Cholesky factor of K, `alpha` = K⁻¹ y). Returns R², 90 % coverage
 /// and the variance scale its z² ask for (median against χ²(1), as `var_scale`); (NaN, NaN, 1)
 /// with fewer than two sessions.
-fn loso(l: &[f64], n: usize, alpha: &[f64], obs: &[Obs], mean_y: f64) -> (f64, f64, f64) {
+fn loso(l: &[f64], n: usize, alpha: &[f64], obs: &[Obs], ys: &[f64], mean_y: f64) -> (f64, f64, f64) {
     let mut newest: HashMap<usize, f64> = HashMap::new();
     for o in obs { let t = newest.entry(o.whole).or_insert(f64::MIN); *t = t.max(o.t); }
     if newest.len() < 2 { return (f64::NAN, f64::NAN, 1.0); }
@@ -1150,11 +1215,12 @@ fn loso(l: &[f64], n: usize, alpha: &[f64], obs: &[Obs], mean_y: f64) -> (f64, f
         fwd(&a, m, &mut r); bwd(&a, m, &mut r);
         let d = inv_diag(&a, m);
         for (q, &i) in b.iter().enumerate() {
-            sse += r[q] * r[q];
+            let (e, held) = shown_error(&obs[i], ys[i], r[q]);
+            sse += e * e;
             sst += (obs[i].y - mean_y).powi(2);
-            let z = r[q] / d[q].max(1e-300).sqrt();
+            let z = e / d[q].max(1e-300).sqrt();
             if z.abs() < 1.645 { cover += 1.0; }
-            if z.is_finite() { z2.push(z * z); }
+            if held && z.is_finite() { z2.push(z * z); }
         }
     }
     if z2.is_empty() { return (f64::NAN, f64::NAN, 1.0); }
@@ -1209,7 +1275,7 @@ fn finish(space: Arc<Space>, obs: &[Obs], h: Hyper, w: Vec<f64>, res: (f64, Vec<
     let mut tri_ix: FxMap<Vec<(u64, f64)>> = FxMap::default();
     for (k, b) in &tri { tri_ix.entry(k >> 19).or_default().push((k & 0x7FFFF, *b)); }
     Fit { space, nobs: n, x: obs.iter().map(|o| o.x.clone()).collect(), l, alpha, scales: s, hyper: h, loglik,
-          loo_rmse, loo_r2, cover90, var_scale, loso_r2: f64::NAN, loso_cover: f64::NAN, w, wide: Vec::new(), start: h, main, pair, tri, tri_ix, memo: Arc::new(Memo::default()), tproj: Arc::new(TermProj::default()) }
+          loo_rmse, loo_r2, cover90, var_scale, bound: obs.iter().map(|o| o.lim.abs()).find(|l| *l > 0.0).unwrap_or(f64::INFINITY), y: Vec::new(), loso_r2: f64::NAN, loso_cover: f64::NAN, w, wide: Vec::new(), start: h, main, pair, tri, tri_ix, memo: Arc::new(Memo::default()), tproj: Arc::new(TermProj::default()) }
 }
 
 impl Fit {
@@ -1241,11 +1307,18 @@ impl Fit {
         }
         s
     }
-    pub fn mean(&self, f: &Func) -> f64 { self.memo.get_or(f, 0, || f.0.iter().map(|(p, c)| c * self.mean_pc(p)).sum()) }
+    pub fn mean(&self, f: &Func) -> f64 { self.memo.get_or(f, 0, || f.0.iter().map(|(p, c)| c * cut(self.mean_pc(p), self.bound)).sum()) }
+    /// How much of a small change at this configuration the scores still show (`cut_slope`): variances and
+    /// projections are taken on the functional linearised there.
+    fn slope_at(&self, p: &PCfg) -> f64 { if self.bound.is_finite() { cut_slope(self.mean_pc(p), self.bound) } else { 1.0 } }
     /// Prior covariance of two functionals.
     pub fn prior(&self, a: &Func, b: &Func) -> f64 {
         let mut s = 0.0;
-        for (p, c) in &a.0 { for (q, d) in &b.0 { if *c != 0.0 && *d != 0.0 { s += c * d * self.k(p, q); } } }
+        let bs: Vec<f64> = b.0.iter().map(|(q, d)| d * self.slope_at(q)).collect();
+        for (p, c) in &a.0 {
+            let c = c * self.slope_at(p);
+            for ((q, _), d) in b.0.iter().zip(&bs) { if c != 0.0 && *d != 0.0 { s += c * d * self.k(p, q); } }
+        }
         s
     }
     /// L^-1 k(X, f): what the data already explain of this functional.
@@ -1255,6 +1328,7 @@ impl Fit {
         for (p, c) in &f.0 {
             if *c == 0.0 { continue; }
             let v = self.term_proj(p);
+            let c = c * self.slope_at(p);
             for (a, b) in u.iter_mut().zip(v.iter()) { *a += c * b; }
         }
         u
@@ -1365,6 +1439,12 @@ impl PhaseSet {
     }
     /// One objective rebuilt from a kept fit of the same rows.
     pub fn refit_obj(&self, o: usize, meta: &FitMeta) -> Option<Arc<Fit>> { refit(self.space.clone(), &self.obs(Some(o)), meta).map(Arc::new) }
+    /// The limit objective `o`'s scores are cut at: `CUT` when several runs stand on it and none beyond
+    /// (an objective of several families can exceed it and is cut nowhere in particular).
+    fn bound(&self, o: usize) -> f64 {
+        let at = self.rows.iter().filter(|r| (r.y[o].abs() - CUT).abs() < 1e-9).count();
+        if at >= 3 && !self.rows.iter().any(|r| r.y[o].abs() > CUT + 1e-9) { CUT } else { f64::INFINITY }
+    }
     pub fn nrows(&self) -> usize { self.rows.len() }
     pub fn rows(&self) -> &[Row] { &self.rows }
     /// Observations of one objective (None = the sum of the objectives a row measured).
@@ -1390,6 +1470,7 @@ impl PhaseSet {
         let factor = session_noise_factors(self.rows.iter().filter(|r| is_ref(r)).map(|r| (r.sess, yv(r))));
         let session_index: HashMap<u64, usize> = sess.iter().copied().enumerate().map(|(i, s)| (s, i)).collect();
         // Every segment of a session under one number, also when its first rows have left the log.
+        let bound = o.map_or(f64::INFINITY, |o| self.bound(o));
         let whole_index: HashMap<u64, usize> = sess.iter().copied().enumerate().map(|(i, s)| (session_of(s), i)).collect();
         self.rows.iter().filter_map(|r| {
             let y = yv(r);
@@ -1397,7 +1478,8 @@ impl PhaseSet {
             let tc = if r.tc.is_finite() { r.tc.clamp(-25.0, 25.0) } else { 0.0 };
             let budget = if r.budget.is_finite(){r.budget.clamp(-2.0,2.0)}else{0.0};
             let w = r.w * factor.get(&r.sess).copied().unwrap_or(1.0);
-            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, whole: *whole_index.get(&session_of(r.sess))?, pos: r.pos, t: r.t, w, y, tc, budget })
+            let lim = if (y.abs() - bound).abs() < 1e-9 { y } else { 0.0 };
+            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, whole: *whole_index.get(&session_of(r.sess))?, pos: r.pos, t: r.t, w, y, tc, budget, lim })
         }).collect()
     }
     /// One objective on its own (rows that did not measure it are left out).
@@ -1478,7 +1560,7 @@ pub fn input_hash(factors: &[Factor], rows: &[Row], inits: &[Option<Hyper>]) -> 
 /// What a fit depends on besides its input: the model code's version and its fixed constants.
 fn model_stamp() -> Vec<u8> {
     let mut v: Vec<u8> = MODEL_VERSION.to_le_bytes().to_vec();
-    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z, NOISE_NU, MAIN_NU, EM_ROUNDS as f64, EM_ROUNDS_FIRST as f64, EM_ROUNDS_SCREEN as f64, EM_TOL] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
+    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z, NOISE_NU, MAIN_NU, EM_ROUNDS as f64, EM_ROUNDS_FIRST as f64, EM_ROUNDS_SCREEN as f64, EM_TOL, CUT, CUT_SOFT, CUT_IDLE] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
     v.extend_from_slice(&(fit_row_cap() as u32).to_le_bytes());
     v.push(feature_flag("CENTURION_GP_COARSE") as u8);
     // A rollback must not silently reuse a fit built in the alternate path.
@@ -2594,7 +2676,7 @@ mod tests {
         // All values are artificial; never touches hardware or privileged helpers.
         let s = Arc::new(Space::new(vec![Factor { key: "test.k".into(), reference: "0".into(), values: vec!["1".into()] }], None, 1));
         let x = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
-        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, whole: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0, budget: 0.0 }).collect::<Vec<_>>();
+        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, whole: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0, budget: 0.0, lim: 0.0 }).collect::<Vec<_>>();
         // The cache itself is opt-in and process-global (other tests may replace its entry), so the
         // test checks its key: what may hit it (a changed response) and what must miss (session, temperature).
         let key0 = kernel_shape(&v);
@@ -2618,7 +2700,7 @@ mod tests {
         let s = space();
         let x1 = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
         let x2 = s.parse(&[("test.k".into(), "2".into())], true).unwrap();
-        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, whole: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0, budget: 0.0 }).collect();
+        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, whole: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0, budget: 0.0, lim: 0.0 }).collect();
         // Flag off: nothing is kept.
         assert!(!Arc::ptr_eq(&kernel_parts_in(&s, &v, None), &kernel_parts_in(&s, &v, None)));
         let cache = std::sync::Mutex::new(None);
@@ -2709,13 +2791,13 @@ mod tests {
         let a: Vec<f64> = (0..n * n).map(|_| rng.unit() - 0.5).collect();
         let kf: Vec<f64> = (0..n * n).map(|ij| { let (i, j) = (ij / n, ij % n); (0..n).map(|q| a[i * n + q] * a[j * n + q]).sum::<f64>() + if i == j { 1.0 } else { 0.0 } }).collect();
         let y: Vec<f64> = (0..n).map(|_| rng.unit() - 0.5).collect();
-        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, whole: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0, budget: 0.0 }).collect();
+        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, whole: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0, budget: 0.0, lim: 0.0 }).collect();
         let mut l = kf.clone();
         assert!(chol(&mut l, n));
         let mut alpha = y.clone();
         fwd(&l, n, &mut alpha); bwd(&l, n, &mut alpha);
         let mean_y = y.iter().sum::<f64>() / n as f64;
-        let (r2, cover, scale) = loso(&l, n, &alpha, &obs, mean_y);
+        let (r2, cover, scale) = loso(&l, n, &alpha, &obs, &obs.iter().map(|o| o.y).collect::<Vec<_>>(), mean_y);
         // Direct: for each session B, mu_B = K_BR K_RR⁻¹ y_R, var_B = diag(K_BB - K_BR K_RR⁻¹ K_RB).
         let (mut sse, mut sst, mut cov, mut z2) = (0.0, 0.0, 0.0, Vec::new());
         for s in 0..3 {
@@ -2742,7 +2824,7 @@ mod tests {
         let raw = (z2[n / 2] / 0.4549).clamp(1.0, 4.0);
         assert!((scale - (1.0 + (raw - 1.0) * n as f64 / (n as f64 + 60.0))).abs() < 1e-9);
         let one: Vec<Obs> = obs.iter().map(|o| Obs { sess: 0, whole: 0, ..o.clone() }).collect();
-        let (r, c, sc) = loso(&l, n, &alpha, &one, mean_y);
+        let (r, c, sc) = loso(&l, n, &alpha, &one, &one.iter().map(|o| o.y).collect::<Vec<_>>(), mean_y);
         assert!(r.is_nan() && c.is_nan() && sc == 1.0, "one session: nothing to leave out");
     }
 
@@ -3194,6 +3276,63 @@ mod tests {
         assert!(count(&d3, &factors[0].key) < count(&d3, &factors[1].key), "gaps of earlier runs are filled first");
     }
 
+    #[test]
+    fn a_cut_score_bends_at_its_limit_only() {
+        assert_eq!(cut(3.0, f64::INFINITY), 3.0);
+        assert_eq!(cut_slope(3.0, f64::INFINITY), 1.0);
+        for x in [0.0, 0.1, -0.3] { assert!((cut(x, CUT) - x).abs() < 1e-6 && (cut_slope(x, CUT) - 1.0).abs() < 1e-6, "{x}"); }
+        for x in [0.7, 5.0] { assert!((cut(x, CUT) - CUT).abs() < 1e-6 && (cut(-x, CUT) + CUT).abs() < 1e-6 && cut_slope(x, CUT) < 1e-6, "{x}"); }
+        for x in [0.44, 0.5, 0.53, -0.48] {
+            let d = (cut(x + 1e-3, CUT) - cut(x - 1e-3, CUT)) / 2e-3;
+            assert!((d - cut_slope(x, CUT)).abs() < 1e-3, "{x}: {d} {}", cut_slope(x, CUT));
+        }
+        // Short of the limit a run asks for it in full; far beyond it has nothing left to say.
+        assert_eq!(cut_site(0.2, -0.5, 0.01), (1.0, -0.5));
+        assert_eq!(cut_site(-0.9, -0.5, 0.01), (CUT_IDLE, -0.9));
+        let (w, y) = cut_site(0.5, 0.5, 0.01);
+        assert!(w > 0.3 && w < 1.0 && y > 0.5, "{w} {y}");
+    }
+
+    /// Three knobs that each reach the limit of the score or nearly do, and a small one: what they do
+    /// together is the limit, not the sum, also in combinations that were never measured, and the
+    /// small one keeps its size where the score can show it.
+    #[test]
+    fn effects_that_reach_the_limit_of_the_score_do_not_add_up_beyond_it() {
+        let fs: Vec<Factor> = (0..14).map(|i| fac(&format!("vm.k{i:02}"), "0", &["1"])).collect();
+        let truth = |c: &Cfg| -> f64 {
+            c.iter().map(|(k, _)| match k.as_str() { "vm.k00" => -0.9, "vm.k01" => -0.6, "vm.k02" => -0.4, "vm.k03" => 0.1, _ => 0.0 }).sum::<f64>().clamp(-CUT, CUT)
+        };
+        let mut rng = Rng::new(11);
+        let mut d = design(&fs, 90, &mut rng, &Mix::lean(), &[]);
+        d.retain(|c| c.iter().filter(|(k, _)| k.as_str() < "vm.k03").count() < 3);
+        for _ in 0..16 { d.push(Vec::new()); }
+        rng.shuffle(&mut d);
+        let rows: Vec<Row> = d.iter().enumerate().map(|(i, c)| {
+            let y = (truth(c) + (rng.unit() + rng.unit() - 1.0) * 0.02).clamp(-CUT, CUT);
+            let y = if truth(c) <= -CUT { -CUT } else { y };
+            Row { cfg: c.clone(), y: [f64::NAN, f64::NAN, f64::NAN, y], w: 1.0, sess: 1 + i as u64 % 2, pos: i as f64 / d.len() as f64, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }
+        }).collect();
+        let ps = PhaseSet::build(fs.clone(), rows).unwrap();
+        let f = ps.fit_obj(3, None, 1).unwrap();
+        assert_eq!(f.bound, CUT);
+        let func = |ks: &[usize]| ps.space.func(&ks.iter().map(|i| c(&fs[*i].key, "1")).collect::<Vec<_>>(), true).unwrap();
+        for ks in [&[0][..], &[1], &[0, 1], &[0, 1, 2], &[0, 1, 2, 5, 6], &[2], &[3], &[2, 3], &[4], &[0, 3]] {
+            let want = truth(&ks.iter().map(|i| c(&fs[*i].key, "1")).collect());
+            assert!((f.mean(&func(ks)) - want).abs() < 0.03, "{ks:?}: {} instead of {want}", f.mean(&func(ks)));
+        }
+        // Between two configurations far beyond the limit there is nothing to see, and no doubt about it.
+        let far = sub(&func(&[0, 1, 2]), &func(&[0, 1]));
+        assert!(f.mean(&far).abs() < 1e-3 && f.var(&far).sqrt() < 0.01, "{} {}", f.mean(&far), f.var(&far).sqrt());
+        // A kept fit is rebuilt bit for bit, and not without its fitted values.
+        let meta = f.meta();
+        let g = ps.refit_obj(3, &meta).unwrap();
+        for ks in [&[1][..], &[0, 2, 3], &[3, 7]] {
+            assert_eq!(f.mean(&func(ks)).to_bits(), g.mean(&func(ks)).to_bits());
+            assert_eq!(f.var(&func(ks)).to_bits(), g.var(&func(ks)).to_bits());
+        }
+        assert!(ps.refit_obj(3, &FitMeta { y: Vec::new(), ..meta }).is_none());
+    }
+
     /// Forty knobs, two of which do something, a few runs hit by something else: the large effect is read
     /// at nearly its size, the nil ones stay near nil, and a fit from the kept start is the same fit.
     #[test]
@@ -3408,8 +3547,7 @@ mod tests {
         let obs: Vec<Obs> = (0..600).map(|i| Obs {
             x: if i % 3 == 0 { PCfg::default() } else { PCfg(vec![(0, vec![(0, 1.0)])]) },
             sess: i % 8, whole: i % 8, pos: i as f64 / 600.0, t: i as f64,
-            w: 1.0 + (i % 7) as f64 / 10.0, y: 0.01 * i as f64, tc: 0.0, budget: 0.0,
-        }).collect();
+            w: 1.0 + (i % 7) as f64 / 10.0, y: 0.01 * i as f64, tc: 0.0, budget: 0.0, lim: 0.0 }).collect();
         let first = coarse_observations(&obs, 80);
         let second = coarse_observations(&obs, 80);
         assert_eq!(first.len(), 80);
@@ -3474,7 +3612,7 @@ mod tests {
             let mut k = vec![0.0; obs.len() * obs.len()];
             for i in 0..obs.len() { for j in 0..=i { k[i * obs.len() + j] = full.l[lower_offset(i) + j]; } }
             let alpha: Vec<f64> = obs.iter().map(|o| o.y).collect();
-            let t_loso = best(&|| { loso(&k, obs.len(), &alpha, &obs, 0.0); });
+            let t_loso = best(&|| { loso(&k, obs.len(), &alpha, &obs, &obs.iter().map(|o| o.y).collect::<Vec<_>>(), 0.0); });
             // A positive definite matrix of the same size, factorised from scratch.
             let spd: Vec<f64> = (0..k.len()).map(|q| { let (i, j) = (q / obs.len(), q % obs.len()); if i == j { 2.0 } else { 1.0 / (1.0 + i.abs_diff(j) as f64) } }).collect();
             let t_chol = best(&|| { assert!(chol(&mut spd.clone(), obs.len())); });
