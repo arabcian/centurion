@@ -484,3 +484,39 @@ fn an_unknown_cap_does_not_block_the_next_profile() {
     assert_eq!(held(), after(&from, Manual));
     assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
 }
+
+#[test]
+fn a_power_limit_moved_elsewhere_stays_and_the_rest_goes_back() {
+    let before = armed(Stable, Game);
+    run(Game).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    let moved = held().power_w + 10;
+    sim::card(|c| c.power_w = moved);
+    run_out();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (Held { power_w: moved, ..before }, "restored"));
+}
+
+#[test]
+fn the_first_trial_after_a_boot_needs_no_reset_all() {
+    sim::install(card(RTX5080));
+    let ask = serde_json::json!({"trial": true, "request_id": TRIAL_ID});
+    crate::trial::arm(ask.as_object().unwrap(), &profile(Manual)).unwrap();
+}
+
+
+#[test]
+fn a_card_without_clock_locks_can_still_be_tried() {
+    let mut c = card(RTX5080);
+    c.no_cap = true;
+    sim::install(c);
+    run(ResetAll).unwrap();
+    let before = held();
+    let ask = serde_json::json!({"trial": true, "request_id": TRIAL_ID});
+    crate::trial::arm(ask.as_object().unwrap(), &profile(Uniform)).unwrap();
+    run(Uniform).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    run_out();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (before, "restored"));
+}

@@ -18,6 +18,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Each row shows the value in use under **Now**; before, it only stood in the editor.
 
 ### Fixed
+- **NVIDIA: an unconfirmed trial no longer stays because one driver call failed.** The way back is tried again and ends at stock when the previous
+  settings cannot be put back. A reset to stock no longer writes the old offsets back when it cannot be verified.
+- **GPU trial:** a power limit changed elsewhere no longer keeps the whole trial in place, the first trial after a restart no longer asks for
+  Reset All, and cards without clock locks can be tried.
+- Curve test results are no longer lost when the power limit cannot be read or the base curve moved with temperature. A test of another GPU is
+  no longer labelled with the NVIDIA curve.
+- The GPU curve guard also resets the VRAM offset, and ends a running trial together with the VRAM lock and power limit it had set.
+- **Fixed fan speeds return to Auto when a signal or the end of the session closes Centurion.** The temperature guard ends with the program, so a
+  low fixed speed used to stay without it. The exit waits up to 5 seconds for the fans.
+- **A sleeping NVIDIA GPU no longer switches off thermal control.** While a scene's GPU curve waited for the GPU to wake up, and after it was skipped,
+  thermal control and the application rules stood still. `centurion-gamemode` no longer wakes the GPU for the curve either.
+- **The way back from a game scene is kept until the return worked.** If the previous scene could not be applied when the game closed, the game's
+  limits stayed; now Centurion tries again.
 - **A device that went away no longer blocks scene and preset switches.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
