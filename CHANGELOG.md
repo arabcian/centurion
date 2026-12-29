@@ -87,6 +87,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Curve Optimizer no longer sends other offsets than the fields show or were typed.** "CCD0 Only" and back to "All CCDs" keeps what was entered for
+  the other CCD. "Refresh live CO" unticks Disable on a core whose offset it shows; the next apply used to send 0 there.
+- **Saving a Ryzen profile asks when a disabled core makes all-core and per-core different**, and no longer saves a profile that has nothing to apply.
+- Offsets edited while an apply is still running are marked as not being the active curve.
+- Curve Shaper can be taken out of the selection while the SMU does not offer it, so the PBO targets can still be tested.
+- SMU telemetry shows old values with the PM table version they were read with, and names the version of the failed read separately.
 - **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
   Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
   fan's range and what 0 means; a speed outside the range is answered with it.
