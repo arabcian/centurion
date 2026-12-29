@@ -307,7 +307,7 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1;
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1; bool backToAuto = false;
                     std::optional<int> draftOver = {}; };  // the user is entering a speed; the target the hardware had when they began
     QList<FanRow> fans_;
     void setFanDraft(const QString &key, bool on);

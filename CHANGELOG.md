@@ -26,6 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### Keyboard lighting
+- **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
+  frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
+- **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
+- Live effects shows the tempo that the light follows, and whether the next beats are known.
+- Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
+
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
@@ -33,16 +40,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
+  Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
+  fan's range and what 0 means; a speed outside the range is answered with it.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **The fan guard keeps the firmware's lower temperature targets while Home is hidden.** 15 seconds after Home was left it only stepped in at 90 °C.
-- Home shows what the hardware holds: a fan returned to Auto elsewhere no longer keeps its old speed and an active Set, and a charge limit or an EC
-  Full Speed that cannot be read is unknown instead of 50 % or the last state. The fan drawing empties when the speed cannot be read.
+- A charge limit or an EC Full Speed that cannot be read is unknown on Home instead of 50 % or the last state, and the fan drawing empties when the
+  speed cannot be read. A fan speed changed elsewhere replaces one that was typed but not sent.
 - iGPU mode and Panel Over Drive are read again when Home is shown and after sleep. The iGPU mode is locked while it changes, and an NVIDIA GPU
   that does not come back after Default is reported, with Retry.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
+- **Autotune no longer adds effects up beyond what a score can show.** Memory, storage and power scores end at a limit; two settings that
+  both reach it were predicted at almost twice the limit. Predictions of memory use are far closer to the measurements, and Autotune may propose
+  other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
+- A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
   all the same, only the run in progress is measured again.

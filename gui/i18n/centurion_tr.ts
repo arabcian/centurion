@@ -4169,8 +4169,16 @@ Yine de uygulansın mı? (yönetici parolası istenir)</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="859"/>
-            <source>Enter an RPM value first</source>
-            <translation>Önce bir dev/dk değeri girin</translation>
+            <source>Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.</source>
+            <translation>Sabit hız: %1 ile %2 dev/dk arası. 0, Otomatik demektir; fan durdurulamaz.</translation>
+        </message>
+        <message>
+            <source>Enter a speed from %1 to %2 RPM, or 0 for Auto.</source>
+            <translation>%1 ile %2 dev/dk arasında bir hız girin. 0, Otomatik demektir.</translation>
+        </message>
+        <message>
+            <source>A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested.</source>
+            <translation>Fan buradan durdurulamaz: donanım yazılımı 0 değerini Otomatik sayar, bu yüzden Otomatik istendi.</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="865"/>
@@ -4892,12 +4900,12 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>okunabilen veri yok</translation>
         </message>
         <message>
-            <source>Type a target RPM (1–%1) and press Enter or Set.
-Firmware-reported range is %2–%1; below %2 the EC may clamp it —
-the RPM column shows what it really runs at.
+            <source>Type a target RPM (%2–%1) and press Enter or Set.
+0 means Auto: this firmware has no value that stops a fan.
+The RPM column shows what it really runs at.
 Fan targets are usually honoured only in the Custom profile.</source>
-            <translation>Hedef fan hızını (1–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
-Donanım yazılımının bildirdiği aralık %2–%1. EC, %2 altındaki değerleri sınırlandırabilir.
+            <translation>Hedef fan hızını (%2–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
+0, Otomatik demektir: bu donanım yazılımında fanı durduran bir değer yok.
 Gerçek hız devir sütununda gösterilir.
 Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         </message>
@@ -42945,6 +42953,30 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <source>The keyboard as the running effect lights it</source>
         <translation>Çalışan efektin klavyedeki görüntüsü</translation>
     </message>
+    <message><source>The tempo the light follows. Locked: the next beats are known and drawn on time.</source><translation>Işığın izlediği tempo. Kilitli: sonraki vuruşlar biliniyor ve zamanında çiziliyor.</translation></message>
+    <message><source>%1 BPM · locked</source><translation>%1 BPM · kilitli</translation></message>
+    <message><source>Finding the rhythm…</source><translation>Ritim aranıyor…</translation></message>
+    <message><source>Sync…</source><translation>Eşitle…</translation></message>
+    <message><source>Set the light against the sound, for example for wireless headphones. Needs a running sound effect.</source><translation>Işığı sese göre ayarlayın, örneğin kablosuz kulaklık için. Çalışan bir ses efekti gerekir.</translation></message>
+    <message><source>Brightness</source><translation>Parlaklık</translation></message>
+    <message><source>Rotate sound colors</source><translation>Ses renklerini döndür</translation></message>
+    <message><source>Rotate screen colors</source><translation>Ekran renklerini döndür</translation></message>
+    <message><source>Adjust the running effect only. The stored keyboard profile stays unchanged.</source><translation>Yalnızca çalışan efekti ayarlar. Kayıtlı klavye profili değişmez.</translation></message>
+</context>
+<context>
+    <name>SyncDialog</name>
+    <message><source>Sync Light and Sound</source><translation>Işığı ve Sesi Eşitle</translation></message>
+    <message><source>You hear a steady click, and the keyboard flashes with it. Move the slider until you hear and see both at the same moment. Pause other sound first.</source><translation>Düzenli bir tık sesi duyarsınız, klavye de onunla birlikte yanıp söner. İkisini aynı anda duyup görene kadar kaydırıcıyı oynatın. Önce başka sesleri durdurun.</translation></message>
+    <message><source>Light against sound</source><translation>Sese göre ışık</translation></message>
+    <message><source>Light earlier</source><translation>Işık daha erken</translation></message>
+    <message><source>Light later</source><translation>Işık daha geç</translation></message>
+    <message><source>Reset to 0</source><translation>0'a döndür</translation></message>
+    <message><source>%1 ms</source><translation>%1 ms</translation></message>
+    <message><source>The click could not be played. It needs pacat (PulseAudio tools).</source><translation>Tık sesi çalınamadı. pacat gerekir (PulseAudio araçları).</translation></message>
+    <message><source>The setting applies to every output.</source><translation>Ayar her ses çıkışı için geçerlidir.</translation></message>
+    <message><source>Output: %1. The setting is kept for this output alone.</source><translation>Çıkış: %1. Ayar yalnızca bu çıkış için saklanır.</translation></message>
+    <message><source>The light follows the click.</source><translation>Işık tık sesini izliyor.</translation></message>
+    <message><source>Waiting for the light to find the click…</source><translation>Işığın tık sesini bulması bekleniyor…</translation></message>
 </context>
 <context>
     <name>ScreenPortal</name>
