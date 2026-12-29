@@ -132,6 +132,19 @@ private:
     void readGpuMode();
     void setGpuMode(const QString &mode, bool force);
     QComboBox *gpuMode_ = nullptr;
+    // iGPU mode, Panel Over Drive and "Bring NVIDIA back": all four exist or none.
+    void readPanelExtras(bool first = false);
+    void setIgpuMode(int index, bool force);
+    void setPanelOd(bool on);
+    void restoreDgpu(bool announce);
+    void syncPanelLock();
+    QLabel *igpuLabel_ = nullptr;
+    QComboBox *igpuMode_ = nullptr;
+    QCheckBox *panelOd_ = nullptr;
+    std::optional<bool> panelOdOn_;  // as last read or written; unset = unknown
+    QPushButton *dgpuBack_ = nullptr;
+    bool panelReadPending_ = false;
+    quint64 panelGen_ = 0;     // bumped by a write and a suspend: a read started before is old
     QTimer *live_ = nullptr;  // runs only while the tab is on screen
     bool gpuModeRead_ = false;
     quint64 gpuModeReadGen_ = 0;
@@ -218,6 +231,8 @@ private:
     quint64 fwLimitsGen_ = 0;
     bool fanFwReading_ = false;  // the fan guard's own read of the targets is under way
     qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+    bool guardLimitsBusy_ = false;
+    void refreshGuardLimits();
     void updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW);
     QLabel *gpuHwKey_ = nullptr, *gpuHwValue_ = nullptr;
     enum class LivePhase { Idle, WaitingForTelemetry, ReadingDevices };
@@ -270,6 +285,7 @@ private:
     // fires on every focus loss: without this a click into the box and away wrote the limit (50 % when it
     // was unreadable or below the box's range).
     bool chargeLimitEdited_ = false;
+    void showChargeLimit(const QString &raw);
     QLabel *cameraSwitch_ = nullptr;
     QCheckBox *cameraNotify_ = nullptr;
     QProcess *cameraStream_ = nullptr;
@@ -290,8 +306,10 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1; bool backToAuto = false; };
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1; bool backToAuto = false;
+                    std::optional<int> draftOver = {}; };  // the user is entering a speed; the target the hardware had when they began
     QList<FanRow> fans_;
+    void setFanDraft(const QString &key, bool on);
     quint64 fanInfoGen_ = 0;
     qint64 fanInfoAt_ = -1, fanInfoSuspend_ = -1;
     // EC "Full Speed" flag: separate from fanN_target and persistent across
@@ -301,7 +319,7 @@ private:
     bool fullSpeedPwm_ = false;          // pwm1_enable (0 = full) vs legion fan_fullspeed (1 = full)
     QCheckBox *fullSpeed_ = nullptr;
     QLabel *fanWarn_ = nullptr;
-    bool fullSpeedOn_ = false;           // last verified flag
+    std::optional<bool> fullSpeedOn_;    // the flag as last read; unset = unreadable
     int fullSpeedGuess_ = 0;             // consecutive polls that look like Full Speed
     // The RPM heuristic only means "firmware Full Speed" before this session has
     // written any fan target: after our own Max → Auto the EC resets the

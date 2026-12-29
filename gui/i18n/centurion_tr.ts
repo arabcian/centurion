@@ -4076,6 +4076,14 @@ RGB klavyelerde parlaklığı Aydınlatma sayfası yönetir; bunun görünür bi
             <translation>Panel tepki süresi hızlandırma</translation>
         </message>
         <message>
+            <source>The NVIDIA GPU was not brought back:
+
+%1</source>
+            <translation>NVIDIA GPU geri getirilemedi:
+
+%1</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/hometab.cpp" line="724"/>
             <source>Bring NVIDIA back</source>
             <translation>NVIDIA'yı geri getir</translation>

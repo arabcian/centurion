@@ -2,6 +2,7 @@
 // fake clock, one scenario per process (centurion-hometab-test --guard NAME). Nothing here reaches real hardware.
 // Built with -fno-access-control. The test binary is its own pkexec: started with a helper path it plays the helper.
 #include "../src/hometab.h"
+#include "../src/dials.h"
 #include "../src/experimentalui.h"
 #include "../src/onscreen.h"
 #include "../src/mainwindow.h"
@@ -92,6 +93,8 @@ int homeGuardHelper(char **argv) {
         reply = json("mux.json");
     } else if (op == "set_gpu_mode") {
         reply = json("setmux.json");
+    } else if (op == "panel_extras" || op == "set_igpu_mode" || op == "set_panel_od" || op == "dgpu_restore") {
+        reply = json(op + ".json");
     } else if (request.contains("profile")) {
         const QByteArray settle = get("settle");
         put("platform-profile/platform-profile-0/profile", settle.isEmpty() ? request.value("profile").toString().toLatin1() : settle == "?" ? QByteArray() : settle);
@@ -690,6 +693,227 @@ static void quitting() {
     CHECK(stuck.home_->fanBusy() && stuck.canQuit());
 }
 
+// ── the firmware targets stay fresh for the guard while nobody looks at Home ──
+static void hiddenlimits() {
+    static std::atomic<int> reads{}, target{80};
+    testFirmware = [] { ++reads; return QHash<QString, int>{{"cpu_temp", target}}; };
+    HomeTab h;  // never shown
+    unlockGui();
+    const auto settled = [&] { return until([&] { return !h.guardLimitsBusy_; }); };
+    armLow(h);
+    cpuTemp(60);
+    // One minute of checks: at each of them the targets are young enough to count.
+    for (int i = 0; i < 20; ++i) {
+        h.checkFanGuard();
+        CHECK(settled() && !h.fanRecovery_);
+        CHECK(sysinfo::testClock.count() - h.fwLimitsAt_ < 12000);
+        sysinfo::testClock += telemetry::Tick(3000);
+    }
+    CHECK(reads >= 4 && reads <= 8);
+    cpuTemp(85);
+    h.checkFanGuard();
+    CHECK(h.fanRecovery_ && idle(h) && !h.fanRecovery_);
+    // A profile change drops what was being read for the old profile.
+    reset(h);
+    armLow(h);
+    cpuTemp(60);
+    sysinfo::testClock += telemetry::Tick(20000);
+    h.checkFanGuard();
+    Q_EMIT pp::Watcher::instance().changed("balanced");
+    CHECK(settled() && h.fwLimits_.isEmpty());
+    // No fixed speed: nothing is read.
+    reset(h);
+    const int before = reads;
+    sysinfo::testClock += telemetry::Tick(60000);
+    h.checkFanGuard();
+    CHECK(settled() && reads == before);
+}
+
+// ── what the user types and what the fans do are two things ─────────────────
+static void draft() {
+    HomeTab h;
+    unlockGui();
+    h.refreshDevice();
+    auto &f = h.fans_[0];
+    const auto isAuto = [&] { return f.autoBox->isChecked() && !f.target->isEnabled() && !f.set->isEnabled() && f.target->text().isEmpty(); };
+    const auto manual = [&](const char *rpm) { return !f.autoBox->isChecked() && f.target->isEnabled() && f.set->isEnabled() && f.target->text() == rpm; };
+    const auto now = [&](const char *target) { targets(target, "0"); h.refreshDevice(); };
+    CHECK(isAuto());
+    // Changed elsewhere, both ways.
+    now("2300"); CHECK(manual("2300"));
+    now("0"); CHECK(isAuto());
+    // Auto unticked, nothing sent yet: the next readings leave it alone.
+    f.autoBox->click();
+    CHECK(manual("1000"));
+    f.target->clearFocus();
+    now("0"); CHECK(manual("1000"));
+    // The hardware goes elsewhere meanwhile: that is what counts.
+    now("2300"); CHECK(manual("2300"));
+    now("0"); CHECK(isAuto());
+    // Typed over a fixed speed; an unreadable target does not throw it away, Max does.
+    now("2300");
+    f.target->setFocus();
+    f.target->selectAll();
+    for (const char c : {'2', '6', '0', '0'}) {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_0 + c - '0', Qt::NoModifier, QString(QLatin1Char(c)));
+        QApplication::sendEvent(f.target, &key);
+    }
+    f.target->clearFocus();
+    now("2300"); CHECK(manual("2600"));
+    now(""); CHECK(f.autoBox->checkState() == Qt::PartiallyChecked && !f.set->isEnabled());
+    now("2300"); CHECK(manual("2600"));
+    targets("5000", "5000"); h.refreshDevice(); CHECK(h.fansMaxMode());
+    now("2300"); CHECK(manual("2300"));
+    // Sent and refused: the speed the fan really has comes back.
+    put("ignore", "fan1_target");
+    f.target->setText("2600");
+    f.set->click();
+    CHECK(idle(h) && manual("2300"));
+    // The drawing stands for the reading beside it.
+    if (f.rotor) {
+        CHECK(f.rotor->share_ > 0.3);
+        put("fans/fan1_input", "");
+        h.refreshDevice();
+        CHECK(f.rpm->text() == "— RPM" && f.rotor->share_ == 0);
+    }
+}
+
+// ── a charge limit that cannot be read is not 50 % ──────────────────────────
+static void chargelimit() {
+    HomeTab h;
+    auto *box = h.chargeLimit_ = new QSpinBox(&h);
+    box->setSuffix(" %");
+    h.chargeLimitFile_ = root + "/limit";
+    const auto shown = [&](const char *raw) { put("limit", raw); h.refreshDevice(); return box->text(); };
+    CHECK(shown("") == "Unknown");
+    CHECK(shown("80") == "80 %" && box->minimum() == 50);
+    CHECK(shown("") == "Unknown");
+    CHECK(shown("50") == "50 %");
+    h.chargeLimitEdited_ = true;  // typing: the readings wait
+    box->setValue(70);
+    CHECK(shown("") == "70 %");
+}
+
+// ── an unreadable Full Speed is neither on nor off ──────────────────────────
+static void unknownturbo() {
+    put("platform-profile/platform-profile-0/profile", "custom");
+    HomeTab h;
+    unlockGui();
+    put("fans/pwm1_enable", "0");
+    h.refreshDevice();
+    CHECK(h.fansMaxMode() && h.fullSpeedOn_ == true && h.fans_[0].maxBox->toolTip().contains("Full Speed"));
+    put("fans/pwm1_enable", "7");
+    h.refreshDevice();
+    CHECK(!h.fansMaxMode() && !h.fullSpeedOn_ && !h.fans_[0].maxBox->toolTip().contains("Full Speed"));
+    // A fixed speed clears what may be on, and leaves alone what is off.
+    writes();
+    h.setFanTarget("fan1_target", 3000);
+    CHECK(idle(h) && writes() == QStringList({"fan_fullspeed=0", "fan1_target=3000"}) && h.fullSpeedOn_ == false);
+    h.setFanTarget("fan1_target", 3100);
+    CHECK(idle(h) && writes() == QStringList{"fan1_target=3100"});
+}
+
+// ── iGPU mode, Over Drive, Bring NVIDIA back ────────────────────────────────
+static void panel() {
+    HomeTab h;
+    unlockGui();
+    h.igpuLabel_ = new QLabel(&h);
+    auto *ig = h.igpuMode_ = new QComboBox(&h);
+    for (int i = 0; i < 3; ++i) ig->addItem(QString::number(i), i);
+    auto *od = h.panelOd_ = new QCheckBox(&h);
+    auto *back = h.dgpuBack_ = new QPushButton(&h);
+    for (QWidget *w : {static_cast<QWidget *>(h.igpuLabel_), static_cast<QWidget *>(ig), static_cast<QWidget *>(od), static_cast<QWidget *>(back)}) w->hide();
+    h.syncPanelLock();
+    const auto asked = [](const char *op) { return get("requests.jsonl").count(QByteArray("\"op\":\"") + op + '"'); };
+    const auto quiet = [&] { return until([&] { return !h.panelReadPending_ && privileged::activeOperations().isEmpty()
+        && !ig->property("writePending").toBool() && !back->property("writePending").toBool() && !od->property("writePending").toBool(); }); };
+    const auto state = [&](const char *json) { put("panel_extras.json", json); };
+    // Presses the button on every message box that comes, and counts them.
+    QTimer answer;
+    int boxes = 0;
+    auto press = QMessageBox::Close;
+    QObject::connect(&answer, &QTimer::timeout, [&] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box) return;
+        ++boxes;
+        auto *b = box->button(press) ? box->button(press) : box->button(QMessageBox::Ok);
+        CHECK(b);
+        if (press == QMessageBox::Retry) { put("dgpu_restore.json", R"({"ok":true})"); press = QMessageBox::Close; }
+        b->click();
+    });
+    answer.start(20);
+
+    // The first read fails: nothing is offered. The next time Home is shown it is tried again.
+    state(R"({"ok":false,"error":"busy"})");
+    h.readPanelExtras(true);
+    CHECK(quiet() && ig->isHidden() && od->isHidden());
+    state(R"({"ok":true,"od_supported":true,"od":false,"igpu_supported":true,"igpu_mode":0})");
+    h.show();
+    h.live_->stop();
+    CHECK(quiet() && !ig->isHidden() && ig->currentIndex() == 0 && !od->isHidden() && !od->isChecked() && HomeTab::panelOdSupported() == true);
+    // Changed elsewhere while Home was hidden, or while the machine slept.
+    state(R"({"ok":true,"od_supported":true,"od":true,"igpu_supported":true,"igpu_mode":2})");
+    h.hide(); h.show(); h.live_->stop();
+    CHECK(quiet() && ig->currentIndex() == 2 && od->isChecked());
+    CHECK(until([&] { return onscreen::visible(&h); }));
+    h.onCameraPrepareForSleep(true);
+    state(R"({"ok":true,"od_supported":true,"od":false,"igpu_supported":true,"igpu_mode":0})");
+    h.onCameraPrepareForSleep(false);
+    CHECK(quiet() && ig->currentIndex() == 0 && !od->isChecked());
+    // Unreadable later: unknown, and the Scenes tab keeps its row.
+    state(R"({"ok":true,"od_supported":false,"od":null,"igpu_supported":true,"igpu_mode":null})");
+    h.readPanelExtras();
+    CHECK(quiet() && ig->currentIndex() == -1 && od->checkState() == Qt::PartiallyChecked && HomeTab::panelOdSupported() == true);
+    // Never a password for a read nobody asked for.
+    testSilentAccess = false;
+    h.readPanelExtras();
+    CHECK(!h.panelReadPending_);
+    testSilentAccess = true;
+    state(R"({"ok":true,"od_supported":true,"od":false,"igpu_supported":true,"igpu_mode":0})");
+    h.readPanelExtras();
+    CHECK(quiet() && ig->currentIndex() == 0);
+
+    // One write at a time, and a read that began before it does not undo it.
+    put("delay", "150");
+    put("set_igpu_mode.json", R"({"ok":true})");
+    writes();
+    h.readPanelExtras();
+    state(R"({"ok":true,"od_supported":true,"od":false,"igpu_supported":true,"igpu_mode":2})");
+    ig->setCurrentIndex(2);
+    h.setIgpuMode(2, false);
+    CHECK(!ig->isEnabled() && !back->isEnabled());
+    ig->setCurrentIndex(1);
+    h.setIgpuMode(1, false);
+    CHECK(ig->currentIndex() == 0);
+    h.syncPanelLock();
+    CHECK(!ig->isEnabled());
+    CHECK(quiet() && asked("set_igpu_mode") == 1 && ig->currentIndex() == 2 && ig->isEnabled() && back->isEnabled());
+    // Refused: the mode that is in force stays.
+    put("set_igpu_mode.json", R"({"ok":false,"error":"no"})");
+    ig->setCurrentIndex(1);
+    h.setIgpuMode(1, false);
+    CHECK(quiet() && boxes == 1 && ig->currentIndex() == 2 && ig->isEnabled());
+
+    // Back to Default, but the card does not come back: said, and tried again on request.
+    int restored = 0;
+    QObject::connect(&h, &HomeTab::dgpuRestored, [&] { ++restored; });
+    put("set_igpu_mode.json", R"({"ok":true})");
+    put("dgpu_restore.json", R"({"ok":false,"error":"PCI rescan was refused"})");
+    boxes = 0;
+    writes();
+    ig->setCurrentIndex(0);
+    h.setIgpuMode(0, false);
+    CHECK(until([&] { return boxes == 1; }) && quiet() && restored == 0 && asked("dgpu_restore") == 1 && ig->currentIndex() == 0);
+    press = QMessageBox::Retry;
+    h.restoreDgpu(false);
+    CHECK(until([&] { return restored == 1; }) && quiet() && boxes == 2 && asked("dgpu_restore") == 3 && back->isEnabled());
+    // A refused Over Drive goes back to what it was.
+    put("set_panel_od.json", R"({"ok":false,"error":"no"})");
+    od->setChecked(true);
+    h.setPanelOd(true);
+    CHECK(!od->isEnabled() && until([&] { return boxes == 3; }) && quiet() && !od->isChecked() && od->isEnabled());
+}
+
 /// Misc: the drive under watch stays chosen, and a late reading of an observation does not replace a later one's report.
 static void misc() {
     TestingPage page;
@@ -771,7 +995,7 @@ int homeGuardTest(int argc, char **argv) {
     theme::apply(app);
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
-        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"exit", quitting}, {"misc", misc}};
+        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"exit", quitting}, {"misc", misc}, {"hiddenlimits", hiddenlimits}, {"draft", draft}, {"chargelimit", chargelimit}, {"unknownturbo", unknownturbo}, {"panel", panel}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;
