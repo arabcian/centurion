@@ -194,6 +194,7 @@ struct Moment {
     Palette colors;
     double aspect;
     double now;
+    double pace;  // times below are seconds at 120 beats a minute, so fades and ways last as many beats at any tempo
     /// Light of the last beat, clap and hi-hat: full for a frame, then fading.
     double kick, clap, hat;
     double power, beatAge, gap;  // the last beat's strength and age, seconds to the next one
@@ -201,7 +202,7 @@ struct Moment {
     double bass, mid, treble;  // loudness
     double drive;              // how hard the music pushes: the beat or the loudest of the rest
 
-    double age(const SoundEar::Hit &hit) const { return now - hit.at; }
+    double age(const SoundEar::Hit &hit) const { return (now - hit.at) * pace; }
     /// Distance on the desk, where the keyboard is much wider than deep: 1 is half its width.
     double distance(const Spot &p, double x, double y) const { return std::hypot(p.x - x, (p.y - y) / aspect); }
 };
@@ -219,8 +220,8 @@ Moment momentOf(const AudioLevels &state, LiveMode mode, double aspect) {
     const SoundEar::Hit &beat = state.beats[0];
     const double kick = ear.pulse(beat, 0.07, std::clamp(0.22 * state.gap, 0.06, 0.14));
     const double bass = state.loud[SoundEar::Bass], mid = state.loud[SoundEar::Mid], treble = state.loud[SoundEar::Treble];
-    return {state, colors, aspect, ear.now(), kick, ear.pulse(ear.snare, 0.07, 0.10), ear.pulse(ear.hat, 0.06, 0.07),
-            beat.power, ear.age(beat), state.gap, beat.count, bass, mid, treble, std::max({kick, 0.7 * bass, 0.55 * mid})};
+    return {state, colors, aspect, ear.now(), state.pace, kick, ear.pulse(ear.snare, 0.07, 0.10 / state.pace), ear.pulse(ear.hat, 0.06, 0.07 / state.pace),
+            beat.power, ear.age(beat) * state.pace, state.gap * state.pace, beat.count, bass, mid, treble, std::max({kick, 0.7 * bass, 0.55 * mid})};
 }
 
 // ── The effects ──
@@ -318,7 +319,7 @@ Light crossing(const Spot &p, const Moment &m) {
 // back, the label in the middle beats with the bass.
 Light record(const Spot &p, const Moment &m) {
     const double y = 0.75 * p.y, radius = std::hypot(p.x, y), angle = std::atan2(y, p.x) / (2 * Pi);
-    const double head = 0.45 * m.now + 0.2 * (m.beats + dash(m.beatAge, 0.07)) - 0.16 * m.clap * (m.beats % 2 ? 1 : 0.6);
+    const double head = 0.45 * m.state.flow + 0.2 * (m.beats + dash(m.beatAge, 0.07)) - 0.16 * m.clap * (m.beats % 2 ? 1 : 0.6);
     const double behind = wrap(head - angle), shine = std::exp(-3.0 * behind);
     const double groove = 0.8 + 0.2 * std::cos(22 * radius);
     const Light disc = m.colors.ramp(0.75 * shine) * (groove * (0.22 + 0.78 * shine) * (0.5 + 0.6 * m.drive));
@@ -421,7 +422,7 @@ Light storm(const Spot &p, const Moment &m) {
 
 // Volcano: flames lick up from the front, as high as the bass. Every beat is an eruption in the middle.
 Light volcano(const Spot &p, const Moment &m) {
-    const double lick = noise(4.5 * p.x + 40, 1.3 * p.y + 2.6 * m.now), small = noise(10 * p.x + 90, 2.2 * p.y + 5 * m.now);
+    const double lick = noise(4.5 * p.x + 40, 1.3 * p.y + 2.6 * m.state.flow), small = noise(10 * p.x + 90, 2.2 * p.y + 5 * m.state.flow);
     const double cone = bump(p.x, 0.62), height = 0.16 + 0.4 * m.drive * (0.4 + 0.6 * cone) + 0.75 * m.kick * cone;
     double heat = unit((height * (0.45 + 0.85 * lick) + 0.12 * small + 0.06 - p.rise()) / 0.55);
     for (const auto &beat : m.state.beats) {
@@ -438,7 +439,7 @@ Light volcano(const Spot &p, const Moment &m) {
 // Northern lights: three slow curtains hang over the keyboard. The bass makes them flare up, the mids move their folds.
 Light aurora(const Spot &p, const Moment &m) {
     Light sum;
-    const double t = 0.35 * m.now + 0.5 * m.state.turn, flare = 0.4 + 0.6 * m.drive;
+    const double t = 0.35 * m.state.flow + 0.5 * m.state.turn, flare = 0.4 + 0.6 * m.drive;
     for (int curtain = 0; curtain < 3; ++curtain) {
         const double hem = 0.75 - 0.55 * curtain + 0.45 * std::sin(2.1 * p.x + (curtain % 2 ? -1 : 1) * t + 2.1 * curtain) + 0.2 * std::sin(5.3 * p.x - 1.7 * t + curtain);
         const double above = hem - p.y, folds = 0.45 + 0.55 * noise(5 * p.x + 3 * curtain + 1.4 * t + 50, 20 + curtain);
@@ -452,7 +453,7 @@ Light aurora(const Spot &p, const Moment &m) {
 Light lava(const Spot &p, const Moment &m) {
     double field = 0, warm = 0;
     for (unsigned blob = 0; blob < 6; ++blob) {
-        const double t = m.now * (0.5 + 0.35 * chance(blob, 1)) + 0.5 * m.state.turn + 9 * chance(blob, 2);
+        const double t = m.state.flow * (0.5 + 0.35 * chance(blob, 1)) + 0.5 * m.state.turn + 9 * chance(blob, 2);
         const double x = -0.9 + 0.36 * blob + 0.16 * std::sin(0.7 * t + blob), y = 1.05 * std::sin(t);
         const double size = (0.09 + 0.06 * chance(blob, 3)) * (1 + 0.6 * m.kick + 0.35 * m.bass), d = m.distance(p, x, y);
         const double pull = size * size / (d * d + 1e-3);
@@ -494,7 +495,7 @@ Light lasers(const Spot &p, const Moment &m) {
     const double blaze = std::max(m.kick, 0.6 * m.treble), turn = dash(m.beatAge, 0.035);
     for (int beam = 0; beam < 5; ++beam) {
         const Beam a = formation(m.beats - 1, beam), b = formation(m.beats, beam);
-        const double from = std::lerp(a.from, b.from, turn), slope = std::lerp(a.slope, b.slope, turn) + 0.12 * std::sin(1.9 * m.now + 1.3 * beam);
+        const double from = std::lerp(a.from, b.from, turn), slope = std::lerp(a.slope, b.slope, turn) + 0.12 * std::sin(1.9 * m.state.flow + 1.3 * beam);
         const double off = std::abs(p.x - from - slope * (p.y + 1) / 2);
         const double ray = p.strip ? bump(off, 0.22) : unit((0.075 + 0.04 * m.kick - off) / 0.035);
         sum = lighten(sum, m.colors[unsigned(beam)] * (ray * (0.5 + 0.5 * blaze) + 0.22 * m.kick * bump(off, 0.22)));
@@ -557,7 +558,7 @@ Light kit(const Spot &p, const Moment &m) {
 
 // Ocean: the music is the tide. Every beat drops into the water and its wave runs to both shores under an evening sky.
 Light ocean(const Spot &p, const Moment &m) {
-    double level = 0.24 + 0.26 * m.drive + 0.07 * std::sin(4.2 * p.x + 1.7 * m.now) + 0.06 * std::sin(7.7 * p.x - 2.3 * m.now);
+    double level = 0.24 + 0.26 * m.drive + 0.07 * std::sin(4.2 * p.x + 1.7 * m.state.flow) + 0.06 * std::sin(7.7 * p.x - 2.3 * m.state.flow);
     for (const auto &beat : m.state.beats) {
         const double age = m.age(beat);
         if (age > 1.2) break;
@@ -589,7 +590,7 @@ Light snakes(const Spot &p, const Moment &m) {
 
 // Light tunnel: frames of light rush past from the middle outwards. The bass is the speed.
 Light tunnel(const Spot &p, const Moment &m) {
-    const double wall = std::max(p.side(), p.strip ? 0.85 : 0.78 * std::abs(p.y)), depth = 2.9 * std::log(wall + 0.15) - 2.4 * m.state.travel;
+    const double wall = std::max(p.side(), p.strip ? 0.85 : 0.78 * std::abs(p.y)), depth = 2.9 * std::log(wall + 0.15) - 2.1 * m.state.travel;
     const double frame = std::floor(depth), within = wrap(depth);
     const double light = within > 0.72 ? 0.05 : 0.45 + 0.55 * within / 0.72;
     return m.colors[unsigned(int(frame) + 100000)] * (light * (0.22 + 0.33 * wall + 0.55 * m.kick));
@@ -610,7 +611,7 @@ Light helix(const Spot &p, const Moment &m) {
 // Glitch: a test card. The beat tears its rows apart and swaps blocks, claps drop out whole rows.
 Light glitch(const Spot &p, const Moment &m) {
     const int row = p.strip ? (p.y < 0 ? 0 : 5) : std::clamp(int((p.y + 1) / 2 * 5.99), 0, 5);
-    const double tear = m.power * fade(m.beatAge - 0.08, 0.13), jitter = 0.05 * m.mid * std::floor(3 * chance(unsigned(row), unsigned(12 * m.now)));
+    const double tear = m.power * fade(m.beatAge - 0.08, 0.13), jitter = 0.05 * m.mid * std::floor(3 * chance(unsigned(row), unsigned(12 * m.state.flow)));
     const double x = p.x + 1.3 * tear * (chance(unsigned(row), m.beats) - 0.5) + jitter;
     const unsigned bar = unsigned(std::clamp(int((x + 3) / 2 * 7), 0, 40));
     const int block = int((p.x + 1) * 5);
@@ -654,6 +655,15 @@ Light picture(LiveMode mode, const Spot &p, const Moment &m) {
     }
 }
 
+// The bass is back: one wave sets out from the middle of the front edge, runs round both sides and meets at the rear.
+Light surge(const Spot &p, const Moment &m) {
+    const double front = 0.95 * m.age(m.state.drop);
+    if (front > 1.6) return {};
+    const double around = std::atan2(p.side(), p.y) / Pi, behind = front - around;
+    const double light = (behind < 0 ? bump(behind, 0.07) : std::exp(-behind / 0.13)) * (0.25 + 0.75 * unit(std::max(p.side(), std::abs(p.y))));
+    return mix(m.colors[4], White, 0.6 * bump(behind, 0.08)) * (1.3 * light * unit((1.6 - front) / 0.3));
+}
+
 // Writes a light as the LEDs need it. An LED at half its drive looks far brighter than half, so the curve bends down:
 // dark stays dark, colours stay pure and a beat stands out.
 char *writeLight(char *to, Light light) {
@@ -674,6 +684,18 @@ char *writeLight(char *to, Light light) {
         *to++ = curve[i + 1];
     }
     return to;
+}
+
+// Finds the moment the bass returns after at least four beats without it, in music that had it before.
+void returned(AudioLevels &state, double seconds, double beat) {
+    const SoundEar &ear = state.ear;
+    state.unlocked = ear.locked() ? 0 : state.unlocked + seconds;
+    if (ear.quiet() > 2) state.kicks = 0, state.bassAway = 0;
+    if (const double at = ear.kickAt(); at != state.kickAt) {
+        state.kickAt = at;
+        if (++state.kicks > 8 && state.bassAway > 3.9 * beat && state.unlocked < 8) state.drop = {ear.now(), 1, state.drop.count + 1};
+    }
+    state.bassAway = ear.level[SoundEar::Bass] > 0.3 ? 0 : state.bassAway + seconds;
 }
 
 }  // namespace
@@ -704,18 +726,30 @@ void hearSound(AudioLevels &state, const QByteArray &pcm, bool changeColors) {
     state.beatsHeard = ear.beat.count;
     const double kick = ear.pulse(state.beats[0], 0.07, 0.12);
     const double drive = std::max({kick, 0.7 * state.loud[SoundEar::Bass], 0.55 * state.loud[SoundEar::Mid]});
-    state.turn += seconds * (0.08 + 0.6 * state.loud[SoundEar::Mid] + 0.6 * state.loud[SoundEar::Bass]);
-    state.travel += seconds * (0.12 + 1.5 * drive);
-    state.crawl += seconds * (0.25 + 2.4 * drive) + (beat ? 0.18 : 0);
-    state.rain += seconds * (0.8 + 2.6 * std::max(state.loud[SoundEar::Treble], 0.7 * state.loud[SoundEar::Mid]));
+    // The pictures move with the music: twice the tempo, twice as fast. Above 150 beats a minute moving light would come
+    // near the limit of three flashes a second and cost beats.
+    const bool locked = ear.locked();
+    const double tempo = ear.tempo();
+    state.pace += ((locked ? std::clamp(tempo / 120, 0.65, 1.25) : 1) - state.pace) * (1 - std::exp(-seconds / 1.5));
+    const double moved = seconds * state.pace;
+    state.flow += moved;
+    // Just before a known beat the light gathers, and it opens on the beat.
+    const double before = std::clamp(0.3 * state.gap, 0.08, 0.2);
+    const double gather = locked ? smooth(1 - ear.next() / before) * (1 - unit(kick)) : 0;
+    state.breath = beat ? 0 : state.breath + (gather - state.breath) * (1 - std::exp(-seconds / 0.03));
+    returned(state, seconds, locked ? 60 / tempo : 60 / 120.0);
+    state.turn += moved * (0.08 + 0.6 * state.loud[SoundEar::Mid] + 0.6 * state.loud[SoundEar::Bass]);
+    state.travel += moved * (0.12 + 1.5 * drive);
+    state.crawl += moved * (0.25 + 2.4 * drive) + (beat ? 0.18 : 0);
+    state.rain += moved * (0.8 + 2.6 * std::max(state.loud[SoundEar::Treble], 0.7 * state.loud[SoundEar::Mid]));
     if (beat) state.heading = -state.heading;
-    state.shuttle += state.heading * seconds * (0.15 + 2.2 * drive);
+    state.shuttle += state.heading * moved * (0.15 + 2.2 * drive);
 
-    // "Rotate colors": a new set every 14 seconds, on the first beat after it.
-    state.colorAge += seconds;
+    // "Rotate colors": a new set after eight bars of four beats, on a beat. Without a tempo that is 14 seconds.
+    state.colorAge += seconds * (locked ? tempo / 60 : 32 / 14.0);
     state.colorBlend = std::min(1.0, state.colorBlend + seconds / 0.6);
     if (!changeColors && state.colorSet % 3) state.colorSetBefore = std::exchange(state.colorSet, 0), state.colorBlend = 0;
-    if (changeColors && state.colorAge > 14 && beat) state.colorSetBefore = state.colorSet++, state.colorBlend = 0, state.colorAge = 0;
+    if (changeColors && state.colorAge > 31.5 && beat) state.colorSetBefore = state.colorSet++, state.colorBlend = 0, state.colorAge = 0;
 
     // Without sound the picture gives way to a calm one that keeps the keys readable.
     state.idle = ear.quiet() < 0.6 ? 0 : std::min(1.0, state.idle + seconds / 1.5);
@@ -725,7 +759,17 @@ QByteArray drawSound(const LampLayout &layout, LiveMode mode, const AudioLevels 
     const bool zoned = layout.lamps.size() == 4;
     const Moment moment = momentOf(state, mode, std::max(1.0, layout.placeAspect()));
     const Palette &colors = moment.colors;
+    const bool surging = moment.age(state.drop) < 1.7;
     const double music = 1 - smooth(state.idle);
+    // Before a beat the picture draws together and dims a little. Fast beats are near the limit of three flashes a second:
+    // there it only draws together.
+    const double dim = 0.15 * state.breath * unit((state.gap - 0.36) / 0.08);
+    const auto shown = [&](Spot p) {
+        const double wide = 1 + 0.09 * state.breath;
+        p.x = std::clamp(wide * p.x, -1.0, 1.0), p.y = std::clamp(wide * p.y, -1.0, 1.0);
+        const Light light = picture(mode, p, moment) * (1 - dim);
+        return surging ? cover(surge(p, moment), light) : light;
+    };
     // The keys an effect leaves dark keep a trace of its ground colour, or in silence a dim wash of all its colours.
     const auto finish = [&](const Light &light, double x) {
         Light calm = colors.wheel(0.22 * (x + 1));
@@ -739,7 +783,7 @@ QByteArray drawSound(const LampLayout &layout, LiveMode mode, const AudioLevels 
     // move with the keys instead of three frames behind them.
     const auto block = [&](double left, double width, double y, int id) {
         Light sum;
-        for (const double part : {1 / 6.0, 0.5, 5 / 6.0}) sum += picture(mode, {2 * (left + width * part) - 1, y, id, true}, moment);
+        for (const double part : {1 / 6.0, 0.5, 5 / 6.0}) sum += shown({2 * (left + width * part) - 1, y, id, true});
         return finish(sum * (1 / 3.0), 2 * left + width - 1);
     };
     std::array<std::array<std::optional<Light>, 4>, 2> strips;
@@ -757,7 +801,7 @@ QByteArray drawSound(const LampLayout &layout, LiveMode mode, const AudioLevels 
             // Four zones: each shows the mean of its quarter, so that small shapes still count.
             Light sum;
             for (const double dx : {-0.2, -0.07, 0.07, 0.2})
-                for (const double y : {-0.8, -0.25, 0.3, 0.85}) sum += picture(mode, {0.75 * x + dx, y, lamp, false}, moment);
+                for (const double y : {-0.8, -0.25, 0.3, 0.85}) sum += shown({0.75 * x + dx, y, lamp, false});
             const double peak = std::max(sum.peak() / 16, 1e-6);
             to = writeLight(to, finish(sum * (std::pow(peak, 0.75) / peak / 16), x));
             continue;
@@ -772,7 +816,7 @@ QByteArray drawSound(const LampLayout &layout, LiveMode mode, const AudioLevels 
             to = writeLight(to, *light);
             continue;
         }
-        to = writeLight(to, finish(picture(mode, {x, 2 * point.y() - 1, lamp, false}, moment), x));
+        to = writeLight(to, finish(shown({x, 2 * point.y() - 1, lamp, false}), x));
     }
     *to = '\n';
     return out;

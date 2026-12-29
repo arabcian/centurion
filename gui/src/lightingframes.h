@@ -84,7 +84,16 @@ struct AudioLevels {
     double turn = 0, travel = 0, crawl = 0, rain = 0, shuttle = 0, heading = 1;
     /// "Rotate colors": the effect's colour set, the one before it and the crossfade between them.
     unsigned colorSet = 0, colorSetBefore = 0;
-    double colorBlend = 1, colorAge = 0;
+    double colorBlend = 1, colorAge = 0;  // the age in beats
+    /// How fast the pictures move: the tempo in 120 a minute, 1 while it is not known. `flow` is the time at that pace.
+    double pace = 1, flow = 0;
+    /// How far the light has gathered for the next beat (0..1); it opens on the beat.
+    double breath = 0;
+    /// The bass comes back after four silent beats: when it last did, for how long it has been away, how often the drum
+    /// was heard in this music, and the seconds since the tempo was known.
+    SoundEar::Hit drop;
+    double bassAway = 0, kickAt = -1000, unlocked = 1000;
+    unsigned kicks = 0;
     /// 1 when there has been no sound for a while, 0 while there is some.
     double idle = 1;
     /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised

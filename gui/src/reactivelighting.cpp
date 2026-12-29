@@ -635,7 +635,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     }
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
-    rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
+    rotate->setToolTip(tr("Sound effects change to another set of colors every eight bars, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
     auto *thrifty = new QCheckBox(tr("Save power on battery"), head);
     thrifty->setObjectName(QStringLiteral("saveOnBattery"));
     thrifty->setToolTip(tr("On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth."));
