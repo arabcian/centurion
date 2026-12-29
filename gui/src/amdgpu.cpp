@@ -62,8 +62,11 @@ QList<Card> cards() {
             if (text(dev + "/hwmon/" + h + "/name") == QLatin1String("amdgpu")) { c.hwmon = dev + "/hwmon/" + h; break; }
         c.pciId = text(dev + "/vendor").mid(2) + ':' + text(dev + "/device").mid(2);
         if (c.pciId.endsWith(':')) c.pciId.chop(1);
+        // The driver gives only APUs a northbridge voltage sensor (amdgpu_pm.c: "only APUs … have vddnb"). The size of the
+        // memory says little: firmware can set aside many GiB for an APU, and there are 2 GiB cards without a power limit.
         const qint64 vram = integer(dev + "/mem_info_vram_total").value_or(0);
-        c.integrated = vram > 0 && vram <= (qint64(2) << 30) && !QFile::exists(c.hwmon + "/power1_cap");
+        c.integrated = c.hwmon.isEmpty() ? vram > 0 && vram <= (qint64(2) << 30)
+                                         : text(c.hwmon + "/in1_label") == QLatin1String("vddnb");
         QString product = text(dev + "/product_name");
         if (product.isEmpty()) product = c.integrated ? QStringLiteral("Integrated Radeon") : QStringLiteral("Radeon");
         c.label = QStringLiteral("%1  ·  %2  ·  %3").arg(product, c.pciId, n);
@@ -117,15 +120,28 @@ Od parseOd(const QByteArray &raw) {
     }
     const bool perState = std::any_of(t.sclk.cbegin(), t.sclk.cend(), [](const State &s) { return s.mv >= 0; });
     t.kind = t.sclkOffset ? Od::Offset : !t.curve.isEmpty() ? Od::Curve : perState ? Od::PerState
-           : !t.sclk.isEmpty() ? Od::MinMax : Od::None;
+           : !t.sclk.isEmpty() ? Od::MinMax : t.voltageOffset ? Od::VoltageOnly : Od::None;
     return t;
 }
 
 QList<Profile> parseProfiles(const QByteArray &raw) {
     // "  1 3D_FULL_SCREEN *:" (Polaris) / " 0 BOOTUP_DEFAULT*:" (Navi+)
     static const QRegularExpression re(QStringLiteral("^\\s*(\\d+)\\s+([A-Z0-9_]+)\\s*(\\*?)\\s*:"));
+    // Some SMU 13 parts (RX 7700S) print one header row of "<index> <NAME>[*]" pairs above a per-parameter table, with
+    // no ':' anywhere in it. Same rules as parse_profiles() in crates/centurion-helpers/src/amdgpu.rs.
+    static const QRegularExpression header(QStringLiteral("^\\s*\\d+\\s+[A-Z0-9_]+\\*?(\\s+\\d+\\s+[A-Z0-9_]+\\*?)+\\s*$"));
+    static const QRegularExpression pair(QStringLiteral("(\\d+)\\s+([A-Z0-9_]+)(\\*?)"));
     QList<Profile> out;
-    for (const QString &l : QString::fromUtf8(raw).split('\n'))
+    const QStringList lines = QString::fromUtf8(raw).split('\n');
+    for (const QString &l : lines) {
+        if (l.count('*') > 1 || !header.match(l).hasMatch()) continue;
+        for (auto it = pair.globalMatch(l); it.hasNext();) {
+            const auto m = it.next();
+            out << Profile{m.captured(1).toInt(), m.captured(2), !m.captured(3).isEmpty()};
+        }
+        return out;
+    }
+    for (const QString &l : lines)
         if (const auto m = re.match(l); m.hasMatch()) out << Profile{m.captured(1).toInt(), m.captured(2), !m.captured(3).isEmpty()};
     return out;
 }
