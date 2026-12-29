@@ -90,6 +90,13 @@ static constexpr int MONITOR_MS = 1000;
 static constexpr double LIMIT_PCT = 95.0;  // a limit counts as holding the CPU at this share of it
 static constexpr int COLS = 7;  // Slot, Offset, Disable, CPPC, MHz, V, W
 
+#ifdef CENTURION_HOME_TEST
+QString ryzenTestDriver = QStringLiteral("/sys/kernel/ryzen_smu_drv/codename");
+static const QString &SMU_DRIVER = ryzenTestDriver;
+#else
+static const QString SMU_DRIVER = QStringLiteral("/sys/kernel/ryzen_smu_drv/codename");
+#endif
+
 static QString helperPath() { return privileged::helperPath(QStringLiteral("ryzen-co-helper")); }
 
 // Whether a core's list position is its SMU slot on this CCD. An offline CPU cannot shift a CCD that still
@@ -1255,11 +1262,7 @@ void RyzenTab::setCoreMode(bool all) {
         it.value()->setVisible(vis);
     }
     placeCores();
-    for (Slot &s : slots_) if (!activeCcds_.contains(s.ccd) && !liveCoFields_.contains(s.entry)) {
-        s.disable->setChecked(false);
-        s.entry->clear();
-    }
-    updateCoreNote();
+    updateCoreNote();  // a hidden CCD keeps its fields; activeSlots() leaves them out of an apply and a profile
     log(all ? tr("Core mode: All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD)
             : tr("Core mode: CCD0 Only (%1 slots)").arg(SLOTS_PER_CCD));
 }
@@ -1441,13 +1444,17 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
     }
     if (!preview) ++coFieldRevision_;
     const quint64 revision = coFieldRevision_;
+    // A hidden CCD goes to 0 but keeps its fields: shown again, they would not be the active curve.
+    const bool hiddenDiffer = std::any_of(slots_.cbegin(), slots_.cend(), [this](const Slot &s) {
+        return !activeCcds_.contains(s.ccd) && parse(s).second != 0;
+    });
     log(tr("Sending '%1' via pkexec... (you may be prompted for a password)").arg(op), "cmd");
     setBusy(true);
     // A separate trial operation makes older helpers refuse it before any offset write.
     QJsonObject request{{"op", preview ? QStringLiteral("preview") : timed ? QStringLiteral("trial_apply") : op}, {"params", writeParams}};
     if (preview || timed) request["action"] = op;
     privileged::runUntilExit(helperPath(), request, this,
-        [this, then, op, preview, timed, writeParams, revision](const privileged::Result &r) {
+        [this, then, op, preview, timed, writeParams, revision, hiddenDiffer](const privileged::Result &r) {
             setBusy(false);
             if (preview) {
                 if (!r.ok()) {
@@ -1521,7 +1528,8 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     if (perCore || op == QLatin1String("reset")) slotsEdited_ = false;
                 }
                 if (op == QLatin1String("reset")) profileCombo_->setCurrentIndex(-1);
-                curveChanged(perCore || writeParams.contains("profile"));
+                // Edited while the helper ran: the fields show values that were not sent.
+                curveChanged(revision == coFieldRevision_ && (perCore ? !hiddenDiffer : writeParams.contains("profile")));
             } else if (r.json.value("state").toString() == QLatin1String("unknown")) {
                 curveChanged(false);  // the fields no longer say what the CPU runs with
             }
@@ -1633,14 +1641,18 @@ void RyzenTab::saveProfile() {
             filled |= st == Parse::Ok;
             differs |= !all.isEmpty() && st == Parse::Ok && v != all.toInt();
         }
-        // A per-core profile puts every core it leaves out back to 0, the all-core offset does not.
+        // A per-core profile puts every core it leaves out or disables back to 0, the all-core offset does not.
         for (Slot &s : slots_)
-            differs |= filled && all.toInt() != 0 && !s.disable->isChecked() && !parkedNow_.contains(s.ccd)
+            differs |= filled && all.toInt() != 0 && !parkedNow_.contains(s.ccd)
                 && (layout_.smuSlots.isEmpty() || layout_.smuSlots.value(s.ccd).contains(s.slot))
-                && (!activeCcds_.contains(s.ccd) || parse(s).first == Parse::Empty);
+                && (!activeCcds_.contains(s.ccd) || parse(s).first != Parse::Ok);
         problems.removeAll(QString());
         if (!problems.isEmpty()) {
             QMessageBox::warning(this, tr("Invalid Values"), tr("Nothing was saved. Fix these first:\n\n%1").arg(problems.join('\n')));
+            return;
+        }
+        if (!filled && all.isEmpty() && advanced_->targets().isEmpty()) {
+            QMessageBox::information(this, tr("No Input"), tr("Nothing to save. Enter an offset or select an advanced target first."));
             return;
         }
         if (differs) {
@@ -1798,12 +1810,12 @@ bool RyzenTab::applyNamedProfile(const QString &name) {
     if (!main || !main->scenes() || trialActive()) return false;
     setBusy(true);
     const QPointer<RyzenTab> self(this);
-    main->scenes()->applyCpuProfile(name, false, [self](bool ok, const QString &message) {
+    main->scenes()->applyCpuProfile(name, false, [self, revision = coFieldRevision_](bool ok, const QString &message) {
         if (!self) return;
         self->setBusy(false);
         self->advanced_->profileApplied(message);
         self->log(message, ok ? "ok" : "err");
-        self->curveChanged(ok);
+        self->curveChanged(ok && revision == self->coFieldRevision_);
         if (!ok) QMessageBox::warning(self, tr("Apply profile"), message);
     });
     return true;
@@ -2024,7 +2036,7 @@ void RyzenTab::refreshLiveOffsets() {
         liveCoRefresh_->setToolTip(message);
         log(message, "err");
     };
-    if (!QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv/codename"))) {
+    if (!QFileInfo::exists(SMU_DRIVER)) {
         unavailable(tr("Load a supported ryzen_smu driver to read active offsets."));
         return;
     }
@@ -2090,6 +2102,7 @@ void RyzenTab::refreshLiveOffsets() {
             setValue(coall_, uniform ? QString::number(common) : QString());
             for (const Slot &slot : std::as_const(slots_)) {
                 const auto it = perCore.constFind(qMakePair(slot.ccd, slot.slot));
+                if (it != perCore.cend()) slot.disable->setChecked(false);  // a core that answers is applied as shown
                 setValue(slot.entry, it == perCore.cend() ? QString() : QString::number(it.value()));
             }
             fillingFields_ = false;

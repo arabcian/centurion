@@ -33,6 +33,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Curve Optimizer no longer sends other offsets than the fields show or were typed.** "CCD0 Only" and back to "All CCDs" keeps what was entered for
+  the other CCD. "Refresh live CO" unticks Disable on a core whose offset it shows; the next apply used to send 0 there.
+- **Saving a Ryzen profile asks when a disabled core makes all-core and per-core different**, and no longer saves a profile that has nothing to apply.
+- Offsets edited while an apply is still running are marked as not being the active curve.
+- Curve Shaper can be taken out of the selection while the SMU does not offer it, so the PBO targets can still be tested.
+- SMU telemetry shows old values with the PM table version they were read with, and names the version of the failed read separately.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
