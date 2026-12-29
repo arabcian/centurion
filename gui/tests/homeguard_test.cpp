@@ -621,6 +621,34 @@ static void streams() {
     CHECK(h.ecGaveUp_);
 }
 
+// ── exit: a quit signal and the end of the session return fixed fans to Auto ─
+static void quitting() {
+    unlockGui();
+    MainWindow w;
+    HomeTab &h = *w.home_;
+    CHECK(idle(h));
+    reset(h);
+    CHECK(w.prepareForSignalExit() && writes().isEmpty());  // nothing to return
+    armLow(h);
+    w.returnFansAtSessionEnd();
+    CHECK(!h.fanBusy() && !h.hasGuardedFans() && writes() == RECOVERY);
+    armLow(h);
+    CHECK(!w.prepareForSignalExit() && !w.prepareForSignalExit());
+    CHECK(until([&] { return w.prepareForSignalExit(); }) && !h.hasGuardedFans() && writes() == RECOVERY);
+    CHECK(!w.exitFansLate_);
+    // A helper that does not answer holds the exit back for a bounded time, and nothing is asked afterwards.
+    MainWindow stuck;
+    CHECK(idle(*stuck.home_));
+    reset(*stuck.home_);
+    armLow(*stuck.home_);
+    put("delay", "9000");
+    QElapsedTimer t;
+    t.start();
+    CHECK(!stuck.prepareForSignalExit());
+    CHECK(until([&] { return stuck.prepareForSignalExit(); }) && t.elapsed() >= MainWindow::EXIT_FANS_MS * 9 / 10 && t.elapsed() < 8000);
+    CHECK(stuck.home_->fanBusy() && stuck.canQuit());
+}
+
 int homeGuardTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -660,7 +688,7 @@ int homeGuardTest(int argc, char **argv) {
     theme::apply(app);
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
-        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}};
+        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"exit", quitting}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;

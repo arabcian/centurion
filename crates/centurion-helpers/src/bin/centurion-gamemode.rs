@@ -896,26 +896,21 @@ fn game_scene_generation(st: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && st["scene_generation"].as_str() == Some(*id))
 }
 
+fn forget_game_scene(st: &mut Value) {
+    for key in ["game_scene", "game_scene_generation", "before_game"] { st[key] = Value::Null; }
+}
+
 fn leave_game_scene(reason: &str) {
     let paused = scenes_paused();
-    // Claim the switch back under the lock: the GUI's orphan clean-up does the same, so only one of the
-    // two leaves the scene.
-    let mut before = None;
-    let mut generation = None;
-    let mut scene = String::new();
-    if !edit_scene_state(|st| {
-        let Some(name) = st["game_scene"].as_str() else { return false; };
-        scene = name.to_owned();
-        before = st["before_game"].as_str().map(str::to_owned);
-        generation = game_scene_generation(st).map(str::to_owned);
-        st["game_scene"] = Value::Null;
-        st["game_scene_generation"] = Value::Null;
-        st["before_game"] = Value::Null;
-        true
-    }) { return; }
+    // Every caller holds gamemode-start.lock, so only one of POST and the GUI's orphan clean-up is in here.
+    let st = read_scene_state();
+    let Some(scene) = st["game_scene"].as_str() else { return };
+    let before = st["before_game"].as_str().map(str::to_owned);
+    let generation = game_scene_generation(&st);
     let keep = |why: &str| {
+        edit_scene_state(|st| { forget_game_scene(st); true });
         log!("centurion-gamemode: {reason} — {why}");
-        game_event(&scene, if reason == "pre_failed" { "PRE" } else { "POST" }, true, json!({"detail": format!("{reason} · {why}")}));
+        game_event(scene, if reason == "pre_failed" { "PRE" } else { "POST" }, true, json!({"detail": format!("{reason} · {why}")}));
     };
     let Some(generation) = generation else { return keep("a newer scene owns the settings") };
     if paused { return keep("scenes paused, no scene change"); }
@@ -928,9 +923,19 @@ fn leave_game_scene(reason: &str) {
     };
     match target {
         Some(t) => {
+            // Trying again cannot help a scene that is gone, and its record would hold back automatic switching.
+            if let Err(e) = resolve_scene(&t, &mut Vec::new()) { return keep(&format!("return scene \"{t}\": {e}")); }
             log!("centurion-gamemode: {reason} ({rule}) — back to scene \"{t}\"");
-            apply_game_transition(&t, SceneParts { cpu: true, gpu: true, tuning: true }, Some(&generation),
-                                  &format!("{reason}/{rule}"));
+            // The record goes when the return scene is published. Until then the next recovery can try again.
+            if !apply_game_transition(&t, SceneParts { cpu: true, gpu: true, tuning: true }, Some(generation),
+                                      &format!("{reason}/{rule}")) {
+                edit_scene_state(|st| {
+                    // Another scene took over during the return: nothing is left to go back from.
+                    let stale = !st["game_scene"].is_null() && game_scene_generation(st).is_none();
+                    if stale { forget_game_scene(st); }
+                    stale
+                });
+            }
         }
         None => keep("no return scene configured"),
     }
@@ -976,6 +981,14 @@ fn nvidia_usable() -> bool {
             && rd(&p, "power/runtime_status") != "error"
     });
     on_bus && std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut d| d.next().is_some())
+}
+/// Port of the GUI's nvidiaRuntimeSleeping() (scenes.cpp): the dGPU is runtime suspended. Reading this does not wake it.
+fn nvidia_asleep() -> bool {
+    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
+    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
+        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03")
+            && matches!(rd(&p, "power/runtime_status").as_str(), "suspended" | "suspending" | "resuming")
+    })
 }
 const GPU_OFF: &str = "skipped (NVIDIA dGPU is off)";
 
@@ -1135,19 +1148,21 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     };
     let owns_state = edit_scene_state(|st| {
         if let Some(expected) = restore_generation {
-            if st["scene_generation"].as_str().unwrap_or("") != expected || !st["game_scene"].is_null() {
-                return false;
+            if st["scene_generation"].as_str().unwrap_or("") != expected { return false; }
+            if !st["game_scene"].is_null() {
+                if game_scene_generation(st) != Some(expected) { return false; }
+                st["game_scene_generation"] = json!(id);  // an interrupted return can still be recovered
             }
         }
+        // A return that failed leaves its record: the way back stays unless another scene was chosen since.
+        let returning = !st["game_scene"].is_null() && game_scene_generation(st).is_some();
         st["scene_generation"] = json!(id);
         st["external_pending"] = json!(id);
         st["external_result"] = Value::Null;
         st["gpu_pending"] = Value::Null;
         st["gpu_running"] = Value::Null;
         if entering_game {
-            if st["game_scene"].is_null() {
-                st["before_game"] = st["active"].clone();
-            }
+            if !returning { st["before_game"] = st["active"].clone(); }
             st["game_scene"] = json!(name);
             st["game_scene_generation"] = json!(id);
             // Publish the game scene before its first step so an interrupted PRE can be recovered.
@@ -1530,6 +1545,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": complete,
                                       "detail": detail.chars().take(2048).collect::<String>()});
         st["gpu_pending"] = if deferred_gpu.is_some() { json!(id) } else { Value::Null };
+        if restore_generation.is_some() { forget_game_scene(st); }
         true
     });
     if !published {
@@ -1574,6 +1590,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
 /// SceneEngine::GPU_DEFER_MS: keep them equal).
 const GPU_DEFER: std::time::Duration = std::time::Duration::from_secs(20);
 const GPU_DEFERRED: &str = "GPU-DEFERRED";
+/// A sleeping GPU is not woken for its curve: looked at every 5 s for 5 minutes, as in the GUI's gpuDeferredFire().
+const GPU_SLEEP_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+const GPU_SLEEP_POLLS: u32 = 60;
 
 /// Hands the profile to a detached copy of this tool that applies it GPU_DEFER from now, so the
 /// game is not held back. scene.json `gpu_pending` names the one deferred apply still wanted: every
@@ -1605,6 +1624,11 @@ fn claim_gpu_curve(token: &str) -> bool {
 /// The detached half of defer_gpu_curve. One line per run in $XDG_STATE_HOME/centurion/gpu-deferred.log
 /// (to line up with the kernel log), since nobody reads its stderr.
 fn gpu_deferred(name: &str, token: &str) -> i32 {
+    gpu_deferred_with(name, token, GPU_DEFER, GPU_SLEEP_POLL, nvidia_asleep)
+}
+
+fn gpu_deferred_with(name: &str, token: &str, delay: std::time::Duration, poll: std::time::Duration,
+                     asleep: impl Fn() -> bool) -> i32 {
     let note = |m: &str| {
         let _ = std::fs::create_dir_all(state_dir());
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(state_dir().join("gpu-deferred.log")) {
@@ -1612,13 +1636,28 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
         }
     };
     if !valid_name(name) { note("invalid profile name"); return 2; }
-    std::thread::sleep(GPU_DEFER);
+    let Some(tuning_guard) = tuning_allowed() else { return 1 };
+    std::thread::sleep(delay);
+    // Waiting for the GPU must not keep CO Search from starting.
+    drop(tuning_guard);
+    for _ in 0..GPU_SLEEP_POLLS {
+        if !asleep() || read_scene_state()["gpu_pending"].as_str() != Some(token) { break; }
+        std::thread::sleep(poll);
+    }
     // Claim it under the state lock: a scene applied meanwhile replaced or cleared the token.
     let Some(_write_lock) = user_lock("scene-write.lock") else { return 1 };
     if !claim_gpu_curve(token) { note("dropped, the scene changed meanwhile"); return 0; }
-    let (code, partial) = if !nvidia_usable() {
+    let tuning_guard = tuning_allowed();
+    let slept = asleep();
+    let (code, partial) = if slept {
+        note("skipped (GPU remained asleep; no wake requested)");
+        (0, true)
+    } else if !nvidia_usable() {
         note(GPU_OFF);
         (0, true)
+    } else if tuning_guard.is_none() {
+        note("failed: CO Search owns the session");
+        (1, true)
     } else {
         match apply_nvidia_named_wait(name, true) {
             Ok(()) => { note("applied"); (0, false) }
@@ -1631,8 +1670,10 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
         }
         st["gpu_running"] = Value::Null;
         if partial {
+            // A GPU left asleep is no fault: the window's thermal control and rules go on (partialBlocksPolicy in the GUI).
+            let blocked = st["partial"] == true && st["partial_window_only"].as_str() != Some(token);
             st["partial"] = json!(true);
-            st["partial_window_only"] = Value::Null;
+            st["partial_window_only"] = if slept && !blocked { json!(token) } else { Value::Null };
             st["external_result"] = json!({"generation": token, "receipt": format!("{token}:gpu"),
                                           "ok": false, "detail": "Deferred GPU curve was not applied; see GPU deferred log"});
         } else if st["partial"] != true {
@@ -2415,7 +2456,12 @@ fn auto_loop() -> i32 {
         let ac = source.poll();
         if ac == seen { continue; }
         seen = ac;
-        let snapshot = read_scene_state();
+        let mut snapshot = read_scene_state();
+        // A return from a game that could not be applied: without the window nobody else tries it again.
+        if snapshot["game_scene"].is_string() && gui_running() == Some(false)
+            && recover_scene(snapshot["scene_generation"].as_str().unwrap_or(""), true) {
+            snapshot = read_scene_state();
+        }
         let inputs = auto_inputs(ac, &snapshot);
         let generation = snapshot["scene_generation"].as_str().unwrap_or("");
         match auto_decide(&inputs) {
@@ -2486,7 +2532,7 @@ fn main() {
     let mode = args.first().map(|s| s.to_ascii_uppercase());
     let _tuning_guard = match mode.as_deref() {
         Some("PRE" | "POST" | "APPLY" | "APPROVE" | "RESTORE" | "UNDERVOLT" | "SCENE"
-             | "RECOVER-GAME-SCENE" | "RETRY-SCENE-TUNING" | GPU_DEFERRED) => {
+             | "RECOVER-GAME-SCENE" | "RETRY-SCENE-TUNING") => {
             let Some(guard) = tuning_allowed() else { std::process::exit(1) };
             Some(guard)
         }
@@ -3003,6 +3049,78 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         assert!(result.success());
         false
+    }
+
+    /// What a running CO Search holds: no scene can be applied while the file lives.
+    fn co_search_lock() -> std::fs::File {
+        use std::os::unix::io::AsRawFd;
+        let f = std::fs::File::create(runtime_dir().join("co-search.lock")).unwrap();
+        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        f
+    }
+
+    #[test]
+    fn failed_return_keeps_the_way_back() {
+        if !isolated("tests::failed_return_keeps_the_way_back") { return; }
+        for name in ["Daily", "Game", "Manual"] { write_scene(name, json!({})); }
+        let parts = || SceneParts { cpu: true, gpu: true, tuning: true };
+        let way_back = || { let st = read_scene_state(); (st["active"].clone(), st["game_scene"].clone(), st["before_game"].clone()) };
+        let blocked_return = || { let _search = co_search_lock(); leave_game_scene("post"); };
+        assert!(apply_scene("Daily", parts(), false, None));
+        enter_game_scene("Game", true, true);
+        blocked_return();
+        assert_eq!(way_back(), (json!("Game"), json!("Game"), json!("Daily")));
+        // The next game must not take the game scene for the one to go back to.
+        enter_game_scene("Game", true, true);
+        assert_eq!(way_back(), (json!("Game"), json!("Game"), json!("Daily")));
+        leave_game_scene("orphan");
+        assert_eq!(way_back(), (json!("Daily"), Value::Null, Value::Null));
+        // An interrupted return (claimed, never published) can be tried again.
+        enter_game_scene("Game", true, true);
+        update_scene_state(|st| { st["scene_generation"] = json!("claimed"); st["game_scene_generation"] = json!("claimed"); });
+        leave_game_scene("orphan");
+        assert_eq!(way_back(), (json!("Daily"), Value::Null, Value::Null));
+        // A scene chosen after the failure is the one the next game goes back to.
+        enter_game_scene("Game", true, true);
+        blocked_return();
+        assert!(apply_scene("Manual", parts(), false, None));
+        enter_game_scene("Game", true, true);
+        assert_eq!(way_back(), (json!("Game"), json!("Game"), json!("Manual")));
+        // A return scene that is gone cannot be tried again, and must not hold back automatic switching.
+        std::fs::remove_file(scenes_dir().join("Manual.json")).unwrap();
+        leave_game_scene("post");
+        assert_eq!(way_back(), (json!("Game"), Value::Null, Value::Null));
+    }
+
+    #[test]
+    fn deferred_gpu_curve_does_not_wake_the_gpu() {
+        if !isolated("tests::deferred_gpu_curve_does_not_wake_the_gpu") { return; }
+        NVIDIA_USABLE.set(Some(false));
+        let tick = std::time::Duration::from_millis(1);
+        let run = |partial: Value, mark: Value, asleep: &dyn Fn() -> bool| {
+            assert!(write_scene_state(&json!({"scene_generation": "g", "gpu_pending": "g", "partial": partial, "partial_window_only": mark})));
+            let code = gpu_deferred_with("UV", "g", tick, tick, asleep);
+            (code, read_scene_state())
+        };
+        // Asleep to the end: skipped, without holding back the window's thermal control ...
+        let polls = std::cell::Cell::new(0);
+        let (code, st) = run(json!(false), Value::Null, &|| {
+            polls.set(polls.get() + 1);
+            if polls.get() <= GPU_SLEEP_POLLS { drop(co_search_lock()); }  // CO Search can start during the wait
+            true
+        });
+        assert_eq!((code, polls.get()), (0, GPU_SLEEP_POLLS + 1));
+        assert!(st["partial"] == true && st["partial_window_only"] == "g" && st["gpu_running"].is_null());
+        // ... unless another part of the scene already did.
+        assert!(run(json!(true), Value::Null, &|| true).1["partial_window_only"].is_null());
+        assert_eq!(run(json!(true), json!("g"), &|| true).1["partial_window_only"], "g");
+        // Awake again: the usual checks, and their usual result.
+        let looks = std::cell::Cell::new(0);
+        let (_, st) = run(json!(false), Value::Null, &|| { looks.set(looks.get() + 1); looks.get() < 3 });
+        assert!(looks.get() == 4 && st["partial"] == true && st["partial_window_only"].is_null());
+        // A newer scene ends the wait.
+        let (code, st) = run(json!(false), Value::Null, &|| { update_scene_state(|st| st["gpu_pending"] = Value::Null); true });
+        assert!(code == 0 && st["partial"] == false);
     }
 
     #[test]

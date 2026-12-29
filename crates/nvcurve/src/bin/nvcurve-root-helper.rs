@@ -241,7 +241,12 @@ fn op_reset_gpu_curve(p: &Obj) -> OpResult {
     let result = match p.get("origin").and_then(Value::as_str) {
         Some("trial") => trial::decide(p,false),
         Some("scene") => report_result(ops::reset_scene_verified(0)),
-        _ => ops::reset_core_curve_verified(0),
+        // The guard after a driver fault: the VRAM offset may be the cause as well, and so may a running trial.
+        _ => {
+            let trial = trial::stop();
+            let reset = report_result(ops::reset_scene_verified(0));
+            trial.and(reset)
+        }
     };
     refresh_result(RESET_RESULT, p);
     result
@@ -483,18 +488,17 @@ fn run() -> Value {
             return json!({"ok": false, "calibrating": true, "error": format!("calibration (pid {pid}) started while waiting for GPU lock")});
         }
     }
-    // Refuse new writes while a verified trial owns the GPU. An explicit emergency
-    // reset supersedes it once it succeeded; Keep/Revert are ID-bound decisions.
+    // Refuse new writes while a verified trial owns the GPU. Reset All supersedes it once it
+    // succeeded, the guard's reset ends it itself; Keep/Revert are ID-bound decisions.
     let origin = obj.get("origin").and_then(Value::as_str);
-    let trial_end = op == "keep_gpu_trial" || (op == "reset_gpu_curve" && origin == Some("trial"));
-    let supersedes = op == "reset_all" || (op == "reset_gpu_curve" && !matches!(origin, Some("trial" | "scene")));
-    if CURVE_WRITES.contains(&op) && !trial_end && !supersedes {
+    let ends_trial = matches!(op, "keep_gpu_trial" | "reset_all") || (op == "reset_gpu_curve" && origin != Some("scene"));
+    if CURVE_WRITES.contains(&op) && !ends_trial {
         if let Err(error) = trial::before_write() { return json!({"ok": false, "error": error}); }
     }
     COMPONENTS.with(|c| *c.borrow_mut() = None);
     let mut result = handler(obj);
-    if supersedes && result.is_ok() {
-        if let Err(e) = trial::superseded() { result = result.map(|m| format!("{m}\nThe trial journal could not be closed: {e}")); }
+    if op == "reset_all" {
+        if let Err(e) = trial::reset_all_ended(result.is_ok()) { result = result.map(|m| format!("{m}\nThe trial journal could not be closed: {e}")); }
     }
     let components = COMPONENTS.with(|c| c.borrow_mut().take());
     let mut reply = match result {

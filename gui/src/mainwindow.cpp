@@ -459,6 +459,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
     restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
+    connect(qApp, &QGuiApplication::commitDataRequest, this, &MainWindow::returnFansAtSessionEnd);
     connect(&operations::events(), &operations::Events::helperChanged, this, &MainWindow::operationHistoryChanged);
     sampleOperations();
     theme::setRestartGuard([window = QPointer<MainWindow>(this)] {
@@ -979,17 +980,35 @@ bool MainWindow::prepareForSignalExit() {
     for (auto *dialog : findChildren<CoSearchDialog *>()) {
         if (!dialog->prepareForShutdown()) ready = false;
     }
+    // Nobody can answer the question of canQuit() here, and the fan guard ends with this process.
+    if (home_->hasGuardedFans() && !exitFansAsked_) {
+        exitFansAsked_ = true;
+        home_->setAllFansAuto();
+        QTimer::singleShot(EXIT_FANS_MS, this, [this] { exitFansLate_ = true; operations::notifyChanged(); });
+    }
+    if (exitFansAsked_ && !exitFansLate_ && home_->fanBusy()) ready = false;
     return ready;
 }
 
+void MainWindow::returnFansAtSessionEnd() {
+    if (!home_->hasGuardedFans()) return;
+    // The session waits for this handler, not for the process: the fan writes have to end in here.
+    QEventLoop loop;
+    connect(&operations::events(), &operations::Events::changed, &loop, [this, &loop] { if (!home_->fanBusy()) loop.quit(); }, Qt::QueuedConnection);
+    QTimer::singleShot(EXIT_FANS_MS, &loop, &QEventLoop::quit);
+    home_->setAllFansAuto();
+    if (home_->fanBusy()) loop.exec(QEventLoop::ExcludeUserInputEvents);
+}
+
 bool MainWindow::canQuit() {
+    if (exitFansLate_) return true;  // a quit signal has waited long enough for the fans
     const auto active = activeOperations();
     if (!active.isEmpty()) {
         QMessageBox::information(this, tr("Exit deferred"), tr("Finish the active operations before exiting Centurion.") + QStringLiteral("\n\n") + active.join(QLatin1Char('\n')));
         return false;
     }
     // At the end of the session nobody is there to answer, and refusing would cancel the logout.
-    if (home_->hasGuardedFans() && !qApp->isSavingSession()) {
+    if (home_->hasGuardedFans() && !qApp->isSavingSession() && !exitFansAsked_) {
         QMessageBox box(QMessageBox::Question, tr("Fan recovery before exiting"),
             tr("A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?"),
             QMessageBox::Yes | QMessageBox::Cancel, this);
