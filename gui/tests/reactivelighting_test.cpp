@@ -7,6 +7,8 @@
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
+#include "../src/soundoutput.h"
+#include "../src/syncdialog.h"
 #include "../src/theme.h"
 #include "../src/zone4tab.h"
 #include "lamplayout319.h"
@@ -450,6 +452,96 @@ static void lampCanvasTests() {
 #endif
 }
 
+// The frame of a beat goes out on time for this keyboard and this output, and the sync dialog moves it.
+static void beatTests(LightingAccess &access, QSettings &settings) {
+    check(SoundOutput::defaultSink("Server Name: x\nDefault Sink: usb.one\nDefault Source: y\n") == "usb.one", "the default output is read");
+    const QString sinks = "Sink #1\n\tName: hdmi\n\tDescription: Monitor\nSink #2\n\tName: usb.one\n\tDescription: Desk speakers\n";
+    check(SoundOutput::titleOf("usb.one", sinks) == "Desk speakers" && SoundOutput::titleOf("other", sinks).isEmpty(), "with the name people know");
+    script("pactl", R"sh(#!/bin/sh
+case "$1" in
+info) echo "Default Sink: $(cat "$CENTURION_TEST_LIGHTING_DIR/sink")" ;;
+list) printf 'Sink #1\n\tName: desk\n\tDescription: Desk speakers\nSink #2\n\tName: ears\n\tDescription: Headphones\n' ;;
+subscribe) while [ ! -e "$CENTURION_TEST_LIGHTING_DIR/sink-changed" ]; do sleep 0.05; done; echo "Event 'change' on server #0"; exec sleep 60 ;;
+esac
+)sh");
+    script("pacat", "#!/bin/sh\nexec cat >/dev/null\n");
+    const auto put = [](const QString &name, const QByteArray &text) {
+        QFile file(testDirectory + '/' + name);
+        check(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "write a fixture file");
+    };
+    put("sink", "desk");
+    put("clicks", SyncDialog::clicks());
+    qputenv("CENTURION_TEST_CLICKS", "1");
+    ReactiveLighting controller(access);
+    QWidget page;
+    const Effects effects{controller.liveEffectsPage(&page)};
+    page.resize(1500, 900);
+    page.show();
+    auto *sync = effects.page->findChild<QPushButton *>(QStringLiteral("liveSync"));
+    auto *rhythm = effects.page->findChild<QLabel *>(QStringLiteral("rhythm"));
+    check(sync && rhythm && !sync->isEnabled() && rhythm->text().isEmpty(), "without a sound effect there is nothing to set");
+    effects.choose("Bass bloom");
+    // How early the beats go out, in seconds, and how many of them were announced; those of the last `span` seconds.
+    const auto beats = [](double span) {
+        QFile begin(testDirectory + "/clicks-begin"), lines(testDirectory + "/lines");
+        check(begin.open(QIODevice::ReadOnly) && lines.open(QIODevice::ReadOnly), "read what the helper was sent");
+        const double start = begin.readAll().toDouble();
+        QList<QPair<double, QByteArray>> all;
+        for (const auto &line : lines.readAll().split('\n'))
+            if (const auto space = line.indexOf(' '); space > 0) all.append({line.left(space).toDouble() - start, line.mid(space + 1)});
+        QList<double> early;
+        int announced = 0;
+        for (qsizetype i = 0; i < all.size(); ++i) {
+            const auto &[at, line] = all[i];
+            check(line.startsWith('n') ? line.size() < 5 : line.size() == (line.startsWith('!') ? 7 : 6), "the stream's lines are whole");
+            if (!line.startsWith('!') || at < all.last().first - span) continue;
+            early << std::round(at / 0.6) * 0.6 - at;
+            for (qsizetype k = i - 1; k >= 0 && all[k].first > at - 0.31; --k)
+                if (all[k].second.startsWith('n') && std::abs(all[k].first + all[k].second.mid(1).toInt() / 1000.0 - at) < 0.03) { ++announced; break; }
+        }
+        std::sort(early.begin(), early.end());
+        if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+            for (double e : early) std::cerr << "a beat " << e << " s early, " << announced << " announced\n";
+        return std::pair{early, announced};
+    };
+    check(waitFor([&] { return rhythm->text() == "100 BPM · locked"; }, 12000), "the page names the tempo of the click");
+    check(sync->isEnabled(), "the running effect can be set against the sound");
+    waitFor([] { return false; }, 2600);
+    auto [early, announced] = beats(2.5);
+    check(early.size() >= 4 && early.size() <= 5 && announced >= early.size() - 1, "every beat has a frame of its own, announced before");
+    // 56 ms for the capture and the 20 ms the helper named; a beat is heard up to a piece of 21 ms late.
+    check(early[early.size() / 2] > 0.035 && early[early.size() / 2] < 0.09, "it goes out as early as this keyboard needs it");
+
+    sync->click();
+    auto *dialog = page.findChild<SyncDialog *>();
+    check(dialog && dialog->findChild<QLabel *>(QStringLiteral("syncOutput"))->text().contains("Desk speakers"), "the dialog names the output");
+    auto *slider = dialog->findChild<QSlider *>(QStringLiteral("syncSlider"));
+    slider->setValue(200);
+    check(waitFor([&] { return dialog->findChild<QLabel *>(QStringLiteral("syncState"))->text() == "The light follows the click."; }, 8000),
+          "the light finds the click again");
+    waitFor([] { return false; }, 2600);
+    std::tie(early, announced) = beats(1.9);
+    check(early.size() >= 3 && early[early.size() / 2] < -0.105 && early[early.size() / 2] > -0.165, "the light comes 200 ms later than before");
+    dialog->accept();
+    settings.sync();
+    check(settings.value("lighting/sync/desk").toInt() == 200, "the setting is kept for this output");
+    put("sink", "ears");
+    put("sink-changed", {});
+    waitFor([] { return false; }, 400);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    sync->click();
+    dialog = page.findChild<SyncDialog *>();
+    check(dialog && waitFor([&] { return dialog->findChild<QLabel *>(QStringLiteral("syncOutput"))->text().contains("Headphones"); })
+              && dialog->findChild<QSlider *>(QStringLiteral("syncSlider"))->value() == 0, "another output has a setting of its own");
+    dialog->findChild<QSlider *>(QStringLiteral("syncSlider"))->setValue(50);
+    dialog->reject();
+    settings.sync();
+    check(!settings.contains("lighting/sync/ears"), "Cancel keeps nothing");
+    effects.choose("Off");
+    check(waitFor([&] { return effects.enabled(); }), "the effect stops");
+    qunsetenv("CENTURION_TEST_CLICKS");
+}
+
 // Screen effects on a real X11 server (Xvfb, the reactivelighting-x11 test): the picture reaches the keyboard and
 // follows the screen, and an effect can be stopped or destroyed while a picture is being taken.
 static void x11CaptureTests() {
@@ -573,6 +665,18 @@ if failures:
     if runs < failures:
         sys.exit(1)  # no sound server yet
 crash = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-crash"
+if os.environ.get("CENTURION_TEST_CLICKS"):
+    # A steady click in real time, in pieces of 1024 samples as a sound server hands them out.
+    directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
+    sound = (directory / "clicks").read_bytes()
+    begin, sent = time.monotonic(), 0
+    (directory / "clicks-begin").write_text(str(begin))
+    while True:
+        piece = bytes(sound[(sent + i) % len(sound)] for i in range(4096))
+        sent += 4096
+        time.sleep(max(0, begin + sent / 192000 - time.monotonic()))
+        sys.stdout.buffer.write(piece)
+        sys.stdout.buffer.flush()
 while True:
     if crash.exists():
         crash.unlink()
@@ -679,6 +783,16 @@ if os.environ.get("CENTURION_TEST_DELAY_STATUS"):
 status = {"ok": True, "streaming": True, "lamps": 1, "layout": [[0, 10, 20]], "min_update_us": 32000}
 if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
     status["user_stream"] = True
+if os.environ.get("CENTURION_TEST_CLICKS"):
+    # A helper that knows frames on a beat: what came, and when.
+    status["beats"] = True
+    print(json.dumps(status), flush=True)
+    print('{"ok":true,"beat_us":20000}', flush=True)
+    with (directory / "lines").open("w", buffering=1) as lines:
+        for line in iter(sys.stdin.readline, ""):
+            lines.write(f"{time.monotonic()} {line}")
+    print('{"ok":true,"frames":1}', flush=True)
+    sys.exit(0)
 print(json.dumps(status), flush=True)
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
@@ -1249,6 +1363,8 @@ print('{"ok":true,"frames":1}', flush=True)
         check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "the retried stream stops on Off");
     }
     qunsetenv("CENTURION_TEST_PAREC_FAILURES");
+
+    beatTests(access, settings);
 
     // Lost sources, a wake from sleep, and Off while a switch or the capture check is under way.
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the recovery cases");
