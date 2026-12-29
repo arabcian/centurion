@@ -45,6 +45,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
+- **Autotune no longer adds effects up beyond what a score can show.** Memory, storage and power scores end at a limit; two settings that
+  both reach it were predicted at almost twice the limit. Predictions of memory use are far closer to the measurements, and Autotune may propose
+  other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
+- A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
 - A calibration run is no longer thrown away because several small disturbances came together.
 - **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
   all the same, only the run in progress is measured again.
