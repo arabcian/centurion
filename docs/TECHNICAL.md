@@ -758,6 +758,10 @@ Differences:
   (the Python tab could send off-grid values; the helper only checks range).
 - Writes are async; the tab is disabled while pkexec is pending, so a second
   Apply can't race the first.
+- WMI limits go to `legion-gpu-helper` as `{"op": "apply", "values": …, "expected": …}`: `expected` holds the values the user saw, compared
+  with the EC under the power-limit lock before the first write. `op: check` runs the same checks and writes nothing. *Apply All* sends it before the
+  sysfs batch, because the two parts go through two helpers; if the WMI part still fails, the page offers to write the previous sysfs values back.
+- `~/.cache/centurion/fwattr-ranges.json` carries `_machine` (`product_name|bios_version`); a file of another machine or BIOS is ignored.
 - Home tab's profile switch unlocks/locks the tab immediately (signal).
 - "Default" button no longer clipped (was fixed 60 px).
 - `CENTURION_FWATTR_BASE=/path` renders against a fake tree (dev only; the helper

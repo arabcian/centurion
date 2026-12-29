@@ -39,7 +39,7 @@
 
 namespace sysinfo { extern QString testPower; }
 namespace pp { extern QString testClassDir; }
-extern QString fwattrTestWmiDevices;
+extern QString fwattrTestWmiDevices, fwattrTestMachine;
 extern QString ryzenTestDriver;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
 
@@ -235,8 +235,9 @@ int sceneEngineTest(int argc, char **argv) {
                                           {"scalar_increment", "1"}, {"display_name", "dGPU"}})
             put(attributes + "/lenovo-wmi-other-0/attributes/dgpu_enable/" + file, value);
         fwattrTestWmiDevices = root + "/wmi";
+        fwattrTestMachine = "scene|test";
         QDir().mkpath(fwattrTestWmiDevices + "/DC2A8805-3A8C-41BA-A6F7-092E0089CD3B");
-        put(root + "/cache/centurion/fwattr-ranges.json", R"({"ppt_pl1_spl":{"wmae_verified":true,"min":15,"max":120,"default":55}})");
+        put(root + "/cache/centurion/fwattr-ranges.json", R"({"_machine":"scene|test","ppt_pl1_spl":{"wmae_verified":true,"min":15,"max":120,"default":55}})");
     }
     MarkTranslator mark;
     if (test == "translate") QCoreApplication::installTranslator(&mark);

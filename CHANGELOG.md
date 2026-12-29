@@ -87,6 +87,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Firmware: a WMI limit that changed meanwhile is no longer overwritten.** The request names the value it was chosen against, and the helper writes
+  nothing if the firmware holds another one.
+- **Firmware: Apply All no longer stops halfway without saying so.** The WMI limits are checked in full before the kernel limits are written. If
+  their write still fails, the page says what was applied and offers to put the kernel limits back.
+- Firmware, CPU overclocking: the values that were sent count as saved, not what the boxes hold when the write ends. The strip is locked while it is
+  written, counts as a running operation, and is read again by Rescan and whenever the page opens.
+- Firmware: Default is only offered where the firmware reports a default (on the graphics limits it could set 5 W); a WMI limit that could not be
+  read shows "Unavailable" instead of an old number; a read-only 0 is shown as 0; after a WMI write the value read back is compared with the one asked for.
+- Firmware: remembered ranges are dropped after a BIOS update; the inspector says when a limit is not writable or Centurion is locked; the power
+  budget shows the rounded value that is sent; nothing of a device that is gone stays on the page.
 - **Curve Optimizer no longer sends other offsets than the fields show or were typed.** "CCD0 Only" and back to "All CCDs" keeps what was entered for
   the other CCD. "Refresh live CO" unticks Disable on a core whose offset it shows; the next apply used to send 0 there.
 - **Saving a Ryzen profile asks when a disabled core makes all-core and per-core different**, and no longer saves a profile that has nothing to apply.
