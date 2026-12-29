@@ -68,6 +68,12 @@ QList<TemperatureSensor> temperatureSensors() { return {}; }
 BatteryState batteryState() { return {}; }
 }
 
+// Where the power comes from, for "Save power on battery".
+static bool pluggedIn = true;
+namespace scenes {
+std::optional<bool> onAc(bool, bool *) { return pluggedIn; }
+}
+
 static void check(bool ok, const char *message) {
     if (ok) return;
     std::cerr << message << '\n';
@@ -562,7 +568,8 @@ while True:
     if crash.exists():
         crash.unlink()
         sys.exit(1)  # the sound server restarted
-    sys.stdout.buffer.write(bytes(2048))
+    loud = (crash.parent / "parec-loud").exists()
+    sys.stdout.buffer.write(b"\x00\x40\x00\xc0" * 512 if loud else bytes(2048))
     sys.stdout.buffer.flush()
     time.sleep(0.02)
 )");
@@ -1248,6 +1255,26 @@ print('{"ok":true,"frames":1}', flush=True)
         QObject::connect(&controller, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
         effects.choose("Audio reactive");
         check(waitFor([&] { return QFile::exists(framePath); }), "the effect runs");
+
+        // In silence the calm picture stands and nothing more is drawn; sound and a choice bring the effect back.
+        const auto drawn = [&] {
+            QFile frame(framePath);
+            return frame.open(QIODevice::ReadOnly) ? frame.readAll() : QByteArray();
+        };
+        waitFor([] { return false; }, 300);
+        const auto calm = drawn();
+        check(QFile::remove(framePath), "reset the frame marker in silence");
+        waitFor([] { return false; }, 300);
+        check(!QFile::exists(framePath) && effects.current() == "Audio reactive", "a silent effect rests");
+        effects.choose("Volcano");
+        check(waitFor([&] { return QFile::exists(framePath); }), "a choice wakes a resting effect");
+        effects.choose("Audio reactive");
+        check(waitFor([&] { return drawn() == calm; }), "and it rests again");
+        QFile loud(testDirectory + "/parec-loud");
+        check(loud.open(QIODevice::WriteOnly), "something plays");
+        loud.close();
+        check(waitFor([&] { return !drawn().isEmpty() && drawn() != calm; }), "sound wakes a resting effect");
+        check(loud.remove(), "the sound ends");
 
         QFile crash(testDirectory + "/parec-crash");
         check(crash.open(QIODevice::WriteOnly), "end the audio monitor");

@@ -42570,8 +42570,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Ses modu varsayılan oynatma monitörünü kullanır ve parec gerektirir. Ekran yakalama X11’de birincil ekranı, desteklenen Wayland derlemelerinde masaüstü ekran seçicisini kullanır.</translation>
     </message>
     <message>
-        <source>Audio reactive lighting requires parec and a playback monitor.</source>
-        <translation>Sese duyarlı aydınlatma için parec ve bir oynatma monitörü gerekir.</translation>
+        <source>Sound effects need PipeWire or parec.</source>
+        <translation>Ses efektleri için PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Screen color sync requires X11 or Wayland screen capture support.</source>
@@ -42666,8 +42666,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Tuş düzeni canlı efekt başladığında okunur.</translation>
     </message>
     <message>
-        <source>Needs parec and a playback monitor.</source>
-        <translation>parec ve bir oynatma izleyicisi gerekir.</translation>
+        <source>Needs PipeWire or parec.</source>
+        <translation>PipeWire veya parec gerekir.</translation>
     </message>
     <message>
         <source>Needs X11 or Wayland screen capture support.</source>
@@ -42678,8 +42678,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Efekt seçmek için klavye aydınlatmasının kilidini açın.</translation>
     </message>
     <message>
-        <source>Sound effects · needs parec and a playback monitor</source>
-        <translation>Ses efektleri · parec ve bir oynatma izleyicisi gerekir</translation>
+        <source>Sound effects · needs PipeWire or parec</source>
+        <translation>Ses efektleri · PipeWire veya parec gerekir</translation>
     </message>
     <message>
         <source>Screen effects · needs X11 or Wayland screen capture</source>
@@ -42758,8 +42758,12 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
-            <source>Audio reactive lighting requires parec.</source>
-            <translation>Ses duyarlı aydınlatma için parec gerekir.</translation>
+            <source>Save power on battery</source>
+            <translation>Pilde güç tasarrufu</translation>
+        </message>
+        <message>
+            <source>On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth.</source>
+            <translation>Pilde ses efektleri klavyeyi sürekli değil, her vuruşta ve iki vuruş arasında iki kez yeniler. Hareket daha az akıcı olur.</translation>
         </message>
         <message>
             <source>Screen capture support is unavailable.</source>
@@ -52396,8 +52400,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <translation>logind olmadan ekran parlaklığı</translation>
     </message>
     <message>
-        <source>Lighting that follows sound</source>
-        <translation>Sesi izleyen aydınlatma</translation>
+        <source>Lighting that follows sound, where PipeWire cannot be read directly</source>
+        <translation>Sesi izleyen aydınlatma, PipeWire doğrudan okunamıyorsa</translation>
     </message>
     <message>
         <source>Lighting that follows the screen on Wayland</source>
