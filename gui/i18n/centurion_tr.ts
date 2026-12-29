@@ -13922,6 +13922,10 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <translation>GPU'ları Bul</translation>
     </message>
         <message>
+            <source>The machine went down during the GPU test.</source>
+            <translation>Makine GPU testi sırasında çöktü.</translation>
+        </message>
+        <message>
             <source>The machine went down during the GPU test (GPU curve: %1). Use a higher voltage before trusting it.</source>
             <translation>Makine GPU testi sırasında çöktü (GPU eğrisi: %1). Bu eğriye güvenmeden önce daha yüksek bir voltaj kullanın.</translation>
         </message>

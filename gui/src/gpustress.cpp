@@ -160,7 +160,7 @@ std::optional<QString> powerWinner(const QJsonArray &history, const QString &pci
             timing.value("timing_invalid").toInteger(-1)!=0 || checked.value("passes").toInteger()<=0 ||
             experiment.value("profile").toString()!=name || !summary.value("window_power_valid").toBool() ||
             summary.value("window_intervals").toInt()<30 || r.value("active_s").toDouble()<35 ||
-            !std::isfinite(w) || w<=0 || (r.value("curve_fp").toString().isEmpty() && r.value("curve").toString()!="stock") ||
+            !std::isfinite(w) || w<=0 || (r.value("curve_fp").toString().isEmpty() && !r.value("curve").toString().isEmpty() && r.value("curve").toString()!="stock") ||
             r.value("driver").toString().isEmpty() || r.value("boot").toString().isEmpty()) {
             if (measurements.value(name).size()<2) return std::nullopt;
             continue;

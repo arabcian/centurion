@@ -64,6 +64,8 @@ pub struct Card {
     pub mem: [i32; 16],
     pub cap: Option<(u32, u32)>,
     pub lock: Option<(u32, u32)>,
+    /// A card or driver without core clock locks.
+    pub no_cap: bool,
     pub power_w: u32,
     pub mizer: u32,
     /// Cards NVML counts (NvAPI always shows one).
@@ -94,7 +96,7 @@ thread_local! { static CARD: RefCell<Option<Card>> = const { RefCell::new(None) 
 
 impl Card {
     pub fn new(quirks: Quirks) -> Card {
-        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, nvml_gpus: 1, records: Default::default(), unknown_records: Default::default(), trial: None, slept_ms: 0, waking: 0, calls: 0,
+        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, no_cap: false, power_w: DEFAULT_POWER_W, mizer: 2, nvml_gpus: 1, records: Default::default(), unknown_records: Default::default(), trial: None, slept_ms: 0, waking: 0, calls: 0,
             fault: None, hit: None, writes: Vec::new(), rules: Vec::new(), mem_ceiling: MAX_MEM_RAW, violations: Vec::new() }
     }
     pub fn core(&self) -> &[i32] { &self.ct[..CORE_POINTS] }
@@ -301,8 +303,8 @@ unsafe extern "C" fn power(_: usize, v: *mut u32) -> i32 { call("GetPowerManagem
 unsafe extern "C" fn power_default(_: usize, v: *mut u32) -> i32 { *v = DEFAULT_POWER_W * 1000; 0 }
 unsafe extern "C" fn power_range(_: usize, lo: *mut u32, hi: *mut u32) -> i32 { *lo = 5_000; *hi = 175_000; 0 }
 unsafe extern "C" fn set_power(_: usize, mw: u32) -> i32 { call("SetPowerManagementLimit", true, UNKNOWN, |c| { c.power_w = mw / 1000; 0 }) }
-unsafe extern "C" fn set_cap(_: usize, lo: u32, hi: u32) -> i32 { call("SetGpuLockedClocks", true, UNKNOWN, |c| { c.cap = Some((lo, hi)); 0 }) }
-unsafe extern "C" fn reset_cap(_: usize) -> i32 { call("ResetGpuLockedClocks", true, UNKNOWN, |c| { c.cap = None; 0 }) }
+unsafe extern "C" fn set_cap(_: usize, lo: u32, hi: u32) -> i32 { call("SetGpuLockedClocks", true, UNKNOWN, |c| { if c.no_cap { return 3; } c.cap = Some((lo, hi)); 0 }) }
+unsafe extern "C" fn reset_cap(_: usize) -> i32 { call("ResetGpuLockedClocks", true, UNKNOWN, |c| { if c.no_cap { return 3; } c.cap = None; 0 }) }
 unsafe extern "C" fn set_lock(_: usize, lo: u32, hi: u32) -> i32 { call("SetMemoryLockedClocks", true, UNKNOWN, |c| { c.lock = Some((lo, hi)); 0 }) }
 unsafe extern "C" fn reset_lock(_: usize) -> i32 { call("ResetMemoryLockedClocks", true, UNKNOWN, |c| { c.lock = None; 0 }) }
 unsafe extern "C" fn get_mizer(_: usize, b: *mut c_void) -> i32 { card(|c| { put(b, 0, c.mizer); put(b, 8, 0b111); }); 0 }

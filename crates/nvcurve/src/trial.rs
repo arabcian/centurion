@@ -78,8 +78,8 @@ fn capture(power:bool, mem_lock:bool) -> Result<Value,String> {
     let mask = vfcurve::get_boost_mask(g)?;
     let memory = limits::get_clock_offsets(0).mem_offset_mhz.ok_or("VRAM offset unavailable")?;
     if !limits::foreign_memory_offsets(0)?.is_empty() { return Err("Foreign memory P-state offsets; trial refused".into()); }
-    let core = limits::recorded_lock("core_cap",0).ok_or("Prior core lock unknown; use Reset All before Trial")?;
-    let lock = if mem_lock { limits::recorded_lock("mem_lock",0).ok_or("Prior memory lock unknown; unlock VRAM before Trial")? } else { None };
+    let core = limits::lock_state("core_cap",0).ok_or("Prior core lock unknown; use Reset All before Trial")?;
+    let lock = if mem_lock { limits::lock_state("mem_lock",0).ok_or("Prior memory lock unknown; unlock VRAM before Trial")? } else { None };
     let pw = if power { Some(power_mw()?) } else { None };
     if gpu::curve_device_identity(0,g,&name)? != device || vfcurve::read_clock_offsets(g)? != ct {
         return Err("GPU changed during trial capture".into());
@@ -184,7 +184,11 @@ fn restore(v:&Value) -> Result<(),String> {
     // Never raise/release a cap over the trial curve. Clear only GPU-domain CT,
     // restore its old cap, then memory and the exact prior CT entries.
     ops::reset_vf_offsets_verified(0,Some(crate::types::Domain::Gpu))?;
-    match core { Some((lo,hi))=>limits::set_gpu_locked_clocks(lo,hi,0)?, None=>limits::reset_gpu_locked_clocks(0)? }
+    match core {
+        Some((lo,hi))=>limits::set_gpu_locked_clocks(lo,hi,0)?,
+        // A driver without clock locks has none to release.
+        None=>if let Err(e)=limits::reset_gpu_locked_clocks(0) { if !crate::nvml::unsupported(&e) { return Err(e); } }
+    }
     if v["touch_mem_lock"]==true {
         match lock { Some((lo,hi))=>limits::set_mem_locked_clocks(lo,hi,0)?,None=>limits::reset_mem_locked_clocks(0)? }
     }
