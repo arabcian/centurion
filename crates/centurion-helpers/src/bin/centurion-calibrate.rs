@@ -3046,7 +3046,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                         let modelled = cfg.iter().all(|(k, _)| model.space.has(k));
                         let Some((m, cand, refs)) = confirmation_contrast(&held, cfg, weights).filter(|(_, c, _)| clean && modelled && confirmation_complete(&held, cfg, reps, c.n)) else { continue };
                         let n = cand.n;
-                        let sampling_var = model.noise().powi(2) * (1.0 / cand.worth + 1.0 / refs.worth);
+                        // A noisy session's runs scatter more than the model's typical ones.
+                        let scatter = robust_sd(&rows.iter().filter(|r| r.cfg.is_empty()).map(|r| utility(r, weights)).collect::<Vec<_>>());
+                        let sampling_var = model.noise().max(scatter.unwrap_or(0.0)).powi(2) * (1.0 / cand.worth + 1.0 / refs.worth);
                         let tol = 2.0 * (sd * sd + sampling_var).sqrt();
                         checks += 1;
                         if (m - mu).abs() > tol { surprises += 1; }
@@ -3181,6 +3183,9 @@ fn confirmation_complete(held: &[Row], cfg: &Cfg, reps: usize, measured: usize) 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Side { mean: f64, n: usize, worth: f64 }
 
+/// A run's score under objective weights (NaN when an objective that counts was not measured).
+fn utility(row: &Row, weights: [f64; 4]) -> f64 { weights.iter().zip(row.y).filter(|(w, _)| **w != 0.0).map(|(w, y)| w * y).sum() }
+
 /// Compare only held-out measurements of the candidate and its contemporary reference. Each side is
 /// the mean weighted by the runs' quality (`Row::w`: a disturbed run counts less); it was the plain
 /// mean, so a run kept at 20 % moved the check as much as a clean one. A side's `worth` is what its
@@ -3191,7 +3196,7 @@ fn confirmation_contrast(rows: &[Row], cfg: &Cfg, weights: [f64; 4]) -> Option<(
     let mut acc = [(0.0f64, 0.0f64, 0.0f64, 0usize); 2];
     for row in rows {
         let side = if row.cfg.is_empty() { 0 } else if &row.cfg == cfg { 1 } else { continue };
-        let utility: f64 = weights.iter().zip(row.y).filter(|(w, _)| **w != 0.0).map(|(w, y)| w * y).sum();
+        let utility = utility(row, weights);
         let w = if row.w.is_finite() { row.w.max(0.0) } else { 0.0 };
         if utility.is_finite() && w > 0.0 {
             let a = &mut acc[side];

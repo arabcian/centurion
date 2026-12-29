@@ -1045,7 +1045,7 @@ impl std::fmt::Debug for FitStore { fn fmt(&self, f: &mut std::fmt::Formatter<'_
 fn store_entry(key: &str, phase: Phase, pf: &PhaseFit) -> Value {
     let fits: Vec<Value> = pf.fits.iter().map(|f| f.as_ref().map_or(Value::Null, |f| {
         let m = f.meta();
-        json!({"h": bits(&m.hyper.to_vec()), "w": bits(&m.w), "p": bits(&m.wide), "s": bits(&[m.loo_rmse, m.loo_r2, m.cover90, m.var_scale, m.loso_r2, m.loso_cover])})
+        json!({"h": bits(&m.hyper.to_vec()), "w": bits(&m.w), "p": bits(&m.wide), "s": bits(&[m.loo_rmse, m.loo_r2, m.cover90, m.var_scale, m.loso_r2, m.loso_cover]), "y": bits(&m.y)})
     })).collect();
     json!({"key": key, "phase": phase.name(), "order": pf.set.space.order, "heredity": bits(&pf.set.space.heredity),
            "screen": pf.set.screen.iter().map(|h| h.map_or(Value::Null, |h| bits(&h.to_vec()))).collect::<Vec<_>>(), "fits": fits})
@@ -1631,7 +1631,7 @@ impl Calibration {
                 let s = unbits(&f["s"]).filter(|s| s.len() == 6)?;
                 let h = unbits(&f["h"]).filter(|h| h.len() == 6)?;
                 let meta = model::FitMeta { hyper: Hyper { sigma: h[0], main: h[1], pin: h[2], px: h[3], tri: h[4], ou: h[5] }, w: unbits(&f["w"])?, wide: unbits(&f["p"])?,
-                                            loo_rmse: s[0], loo_r2: s[1], cover90: s[2], var_scale: s[3], loso_r2: s[4], loso_cover: s[5] };
+                                            loo_rmse: s[0], loo_r2: s[1], cover90: s[2], var_scale: s[3], loso_r2: s[4], loso_cover: s[5], y: unbits(&f["y"]).unwrap_or_default() };
                 out[o] = Some(set.refit_obj(o, &meta)?);
             }
             Some(PhaseFit { set, fits: out })
