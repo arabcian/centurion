@@ -974,7 +974,8 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     for (key, group) in keys {
         if only.as_ref().is_some_and(|o| !o.iter().any(|x| selects(x, &key, group))) { continue; }
         // Named on its own by --only, it is measured all the same.
-        if cal.is_parked_at(&key, margin) && !only.as_ref().is_some_and(|o| o.contains(&key)) {
+        if cal.parked_here(&key, margin, battery, live_label(&key, disk.as_ref().ok().map(String::as_str)).as_deref())
+            && !only.as_ref().is_some_and(|o| o.contains(&key)) {
             skipped.push((key, "left out of calibration (centurion-calibrate --parked; --unpark KEY measures it again)".into())); continue;
         }
         if calib::io_key(&key) { if let Err(e) = disk { skipped.push((key, format!("no storage suite: {e} (--dir PATH on a local disk)"))); continue; } }
@@ -1484,14 +1485,25 @@ const POWER_WAIT: Duration = Duration::from_secs(120);
 
 impl Runner<'_> {
     fn new<'a>(c: &'a Ctx, rate: u64, ram: u64) -> Runner<'a> {
-        Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
+        let mut runner = Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
                  cool: [None; 4], last_hot: None, disp0: None, segment: 0, seg: BTreeMap::new(), need_ref: false, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), why: BTreeMap::new(),
                  runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
                  budget_meter: if cfg!(test) { centurion_helpers::runtel::BudgetMeter::disabled() } else { centurion_helpers::runtel::BudgetMeter::new() },
-                 io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
+                 io_legacy: BTreeMap::new(), io: calib::IoLedger::default(),
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0, io_seen: (0, 0), io_limited: false,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
-                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0 }
+                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0 };
+        if !cfg!(test) {
+            match calib::IoLedger::load(calib::IO_LEDGER) {
+                Ok(ledger) => runner.io = ledger,
+                // How much was written today is unknown: count the whole budget as used.
+                Err(e) => {
+                    eprintln!("storage phase off for today: {e}");
+                    runner.io.days.insert(today(), c.io_budget);
+                }
+            }
+        }
+        runner
     }
     /// Bytes the storage suite wrote today, every session counted.
     fn io_written_today(&self) -> u64 {
@@ -3335,7 +3347,8 @@ fn phase_factors(its: &[&Item]) -> Vec<Factor> { its.iter().map(|i| Factor { key
 
 /// One design session over every phase. Returns false when the session's power source went away
 /// and did not come back (the caller ends; the boot calibration waits for it and resumes).
-fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram: u64, kernel: &str, budget: f64, dp: &Depth, progressive: bool, seed: u64, explicit_seed: bool, confirm: bool) -> Result<bool, String> {
+fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram: u64, kernel: &str, budget: f64, dp: &Depth, progressive: bool, seed: u64, explicit_seed: bool, confirm: bool,
+               incomplete: &mut Vec<String>) -> Result<bool, String> {
     let refs: BTreeMap<String, String> = items.iter().map(|i| (i.key.clone(), i.reference.clone())).collect();
     for (k, r) in &refs {
         // References are kept per measurement context: a knob whose live value follows the power
@@ -3450,8 +3463,8 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     println!("signature: {} design run(s) stored. `centurion-calibrate --show` for effects and interactions; run again to add evidence.", cal.rows.len());
     println!("autotune decides all calibrated knobs jointly from it on its next run (GUI Autotune or centurion-autotune <goal>).");
     if rn.power_lost { println!("the session ended early: its power source went away (the measured runs are kept)"); }
-    if centurion_helpers::caljob::managed_child() && !rn.power_lost && !STOP.load(Ordering::SeqCst) && !phase_errors.is_empty() {
-        return Err(format!("calibration phase incomplete: {}", phase_errors.join("; ")));
+    if centurion_helpers::caljob::managed_child() && !rn.power_lost && !STOP.load(Ordering::SeqCst) {
+        incomplete.extend(phase_errors);
     }
     Ok(!rn.power_lost)
 }
@@ -3956,11 +3969,12 @@ fn main() {
         // --sessions N: N sessions back to back (walk away; progressive ones build on each other).
         let n = sessions.unwrap_or(1).clamp(1, 48);
         let mut power_ok = true;
+        let mut incomplete = Vec::new();
         for i in 0..n {
             if STOP.load(Ordering::SeqCst) { break; }
             centurion_helpers::caljob::session(i + 1);
             if n > 1 { eprintln!("\n══ session {} of {n} ══", i + 1); }
-            power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm")) {
+            power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm"), &mut incomplete) {
                 Ok(ok) => ok,
                 Err(e) => { drop(td); die(&e); }
             };
@@ -3984,6 +3998,8 @@ fn main() {
         }
         if !power_ok { std::process::exit(EXIT_POWER); }
         if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
+        // Told at the end, after every session had its turn.
+        if !incomplete.is_empty() { die(&format!("calibration phase incomplete: {}", incomplete.join("; "))); }
         return;
     }
     // Budget: least-measured first until the time is used.

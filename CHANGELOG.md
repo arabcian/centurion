@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Audit fixes: Optimize, calibration, safe mode
+- Safe mode also puts AMD GPU settings and the Health → Misc changes back.
+- Restarting for a theme, language or density change now takes the unlock grant back.
+- The sysctl editor refuses a denied key written another way (`kernel//modprobe`).
+- Huge page reservations over half of RAM, strict overcommit with a low ratio and a near-zero file name cache pressure are refused.
+- The largest discard size can be set on a machine that also has a drive without TRIM.
+- Taking back one of two settings that wrote the same file leaves the other one's value.
+- A calibration in the background runs all its sessions when a phase fails in one of them.
+- A setting left out of calibration is measured again on another power source or with another reference value.
+- A damaged disk write record turns the storage phase off for the day.
+- The preset loaded at boot cannot be overwritten without turning its boot loading off.
+- Removing a package says so when the settings could not be put back.
+
 ### New page layout, drawn plainly
 - The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
   glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.

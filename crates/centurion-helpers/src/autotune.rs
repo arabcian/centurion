@@ -3214,7 +3214,24 @@ pub fn audit(values: &Map<String, Value>, ctx: &AuditCtx) -> Vec<Issue> {
         if v > 5000 { add("mm.lru_gen_min_ttl", false, format!("{v} ms of protected working set: pressure ends in OOM kills"), Some(json!(0))); }
         else if v > 0 && ctx.ram_kb > 0 && ctx.ram_kb < 12 << 20 { add("mm.lru_gen_min_ttl", false, "working-set protection on < 12 GB RAM trades stutter for OOM kills".into(), Some(json!(0))); }
     }
-    if let Some(v) = n("vm.vfs_cache_pressure") {
+    // Reserved huge pages are taken from everything else, at every boot when the value is in the boot preset.
+    let huge_b = |k: &str, size: u64| n(k).map_or(0, |v| (v.max(0) as u64).saturating_mul(size));
+    let (huge_2m, huge_1g) = (huge_b("vm.nr_hugepages", 2 * MIB), huge_b("vm.nr_hugepages_1g", 1024 * MIB));
+    let huge = huge_2m.saturating_add(huge_1g);
+    if ram_b > 0 && huge > ram_b / 10 {
+        let reject = huge > ram_b / 2;
+        for (k, size) in [("vm.nr_hugepages", huge_2m), ("vm.nr_hugepages_1g", huge_1g)] {
+            if size > 0 { add(k, reject, format!("reserved huge pages take {} MiB of RAM", huge >> 20), None); }
+        }
+    }
+    if n("vm.overcommit_memory") == Some(2) && n("vm.overcommit_ratio").is_some_and(|v| v < 50) {
+        add("vm.overcommit_memory", true, "strict overcommit with overcommit_ratio below 50: programs fail to get memory that is free".into(), Some(json!(0)));
+    }
+    // The pressure is vfs_cache_pressure / vfs_cache_pressure_denom (stock 100 / 100).
+    let denom = n("vm.vfs_cache_pressure_denom").filter(|v| *v > 0);
+    if let (Some(v), Some(d)) = (n("vm.vfs_cache_pressure").or(denom.map(|_| 100)), denom) {
+        if v.saturating_mul(10) < d { add("vm.vfs_cache_pressure_denom", true, format!("{v}/{d}: dentry/inode caches practically never reclaimed (kernel doc: OOM risk)"), Some(json!(100))); }
+    } else if let Some(v) = n("vm.vfs_cache_pressure") {
         if v < 10 { add("vm.vfs_cache_pressure", true, format!("{v}: dentry/inode caches practically never reclaimed (kernel doc: OOM risk)"), Some(json!(100))); }
     }
     if let Some(v) = n("vm.percpu_pagelist_high_fraction").filter(|v| (1..8).contains(v)) {
@@ -4293,6 +4310,19 @@ mod tests {
         let mut q = legion();
         q.cmdline = "root=/dev/nvme0n1p2".into();
         assert_eq!(get(&decide(Goal::Desktop, &q), "pci.aspm"), Some(&json!("powersave")));
+    }
+
+    #[test]
+    fn audit_refuses_allocations_that_starve_the_machine() {
+        let c = AuditCtx { ram_kb: 16 << 20, cmdline: String::new(), numa_nodes: 1 };
+        let rejected = |v: Value| audit(v.as_object().unwrap(), &c).iter().any(|i| i.reject);
+        assert!(rejected(json!({"vm.nr_hugepages": 65_536})));
+        assert!(rejected(json!({"vm.nr_hugepages": 3000, "vm.nr_hugepages_1g": 4})));
+        assert!(!rejected(json!({"vm.nr_hugepages": 512})));
+        assert!(rejected(json!({"vm.overcommit_memory": "2", "vm.overcommit_ratio": 10})));
+        assert!(!rejected(json!({"vm.overcommit_memory": "2", "vm.overcommit_ratio": 80})));
+        assert!(rejected(json!({"vm.vfs_cache_pressure": 10, "vm.vfs_cache_pressure_denom": 100_000})));
+        assert!(!rejected(json!({"vm.vfs_cache_pressure": 100, "vm.vfs_cache_pressure_denom": 100})));
     }
 
     #[test]

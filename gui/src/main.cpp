@@ -67,6 +67,7 @@
 #include <QSocketNotifier>
 #include <csignal>
 #include <cstdio>
+#include <optional>
 #include <vector>
 #include <fcntl.h>
 #include <cstdio>
@@ -385,7 +386,7 @@ int main(int argc, char **argv) {
     // later when it is not. Later is after registerEarly() below, and the portal refuses a second registration.
     QGuiApplication::setDesktopFileName("centurion");
     QApplication app(argc, argv);
-    const HelperDrain helperDrain(app);  // destroyed after the window, before `app`
+    std::optional<HelperDrain> helperDrain(std::in_place, app);  // destroyed after the window, before `app`
     perfprobe::mark("qapp");
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);
@@ -480,6 +481,8 @@ int main(int argc, char **argv) {
     if (withWindow || raisePending) theme::applySheet(app);
     else app.installEventFilter(new SheetOnFirstWindow(&app));
 
+    // A restart keeps the process id the unlock grant is bound to: drop a grant the old window may have left.
+    if (args.contains(QStringLiteral("--theme-restart"))) unlock::Manager::instance().revokeLeftover();
     (new DbusApi(&win))->registerOnBus();
     // Wire alerts once, even on desktops without a system tray. Only
     // showing the icon and enabling hide-on-close depend on the panel.
@@ -522,6 +525,8 @@ int main(int argc, char **argv) {
     char themeRestart[] = "--theme-restart";
     if (!args.contains(QStringLiteral("--theme-restart"))) av.push_back(themeRestart);
     av.push_back(nullptr);
+    // execv runs no destructors: the lock request the closing window started has to reach its helper now.
+    helperDrain.reset();
     ::execv("/proc/self/exe", av.data());
     std::perror("centurion: restart failed");
     return rc;
