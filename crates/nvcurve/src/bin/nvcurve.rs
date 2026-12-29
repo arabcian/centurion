@@ -610,8 +610,8 @@ fn cmd_reset_all(a: &Args) {
         if v != "verified" && v != "unchanged" { eprintln!("· {k}: {}", v.as_str().unwrap_or("?")); }
     }
     for e in &r.errs { eprintln!("✗ {e}"); }
+    if let Err(e) = nvcurve::trial::reset_all_ended(r.ok()) { eprintln!("· trial journal: {e}"); }
     if !r.ok() { exit(1); }
-    if let Err(e) = nvcurve::trial::superseded() { eprintln!("· trial journal: {e}"); }
 }
 
 /// Mirror the root helper's plausible field bounds without replacing its
