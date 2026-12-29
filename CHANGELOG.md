@@ -18,6 +18,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
   the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
 
+### Documentation
+- The handbook now covers the new interface's Optimizations views, all Health pages, CO Search, Curve Shaper and PBO, SMU telemetry and the newer
+  commands. New: an index of `docs/`, CONTRIBUTING and SECURITY.
+
 ## [2026.12.3] - 2026-12-29
 
 ### Optimize and Autotune

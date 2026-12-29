@@ -73,12 +73,22 @@ preset from the GUI — enabling the service early is harmless.
     /usr/bin/nvcurve                                 nvcurve CLI
     /usr/bin/centurion-gamemode                            Lutris/Steam game-mode hook (user, no setuid)
     /usr/bin/centurion-intel-uv                            standalone Intel undervolt CLI (root)
+    /usr/bin/centurion-autotune                            proposals, audit and reports
+    /usr/bin/centurion-calibrate                           measurements and preset verification (root to measure)
+    /usr/bin/centurion-netguard                            network guard daemon and lookups
+    /usr/bin/centurion-display                             display mode, brightness and audio (user)
+    /usr/bin/centurion-export                              sensor values for Prometheus or MQTT (user)
+    /usr/bin/centurion-cooltest                            cooling test (user)
+    /usr/bin/centurion-cpustress  centurion-gpustress      CPU and GPU stability tests (user)
+    /usr/bin/centurion-safe-mode                           everything back to safe values
+    /usr/bin/centurion-collect                             hardware report; runs collect/lpm-collect.sh below
     /usr/libexec/centurion/
         legion-profile-helper  fwattr-helper  ryzen-co-helper
         tune-helper  intel-uv-helper  legion-gpu-helper
         legion-firmware-helper  lighting-helper  amdgpu-helper  legion-ec-sensors  health-reader
         netguard-helper  backup-helper  sysadmin-helper  sysadmin-config-helper
         tune-profile-helper  tune-admin-helper
+        nvcurve-sensors  collect/{lpm-collect.sh,centurion-monitor.py}
         centurion-boot-guard                                          (root:root 0755)
         nvcurve-root-helper                                     (root:root 0700)
     /usr/share/polkit-1/actions/com.centurion.policy
@@ -184,7 +194,11 @@ helper in `centurion_helpers::init()` (`crates/centurion-helpers/src/machine.rs`
 `centurion-gamemode` and `centurion-intel-uv`: `/sys/class/dmi/id/sys_vendor` must be
 `LENOVO` and `product_version` or `product_family` must contain the word
 *Legion*, *LOQ* or *IdeaPad Gaming* (whole words, case-insensitive — e.g.
-"Legion Pro 7 16AFR10H", "LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6").
+"Legion Pro 7 16AFR10H", "LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6"), or the machine
+type or name must be in a table: the gaming types in `machine.rs`, or the ThinkBook,
+Yoga, Slim and IdeaPad models in `additional_lenovo_models.inc`. A machine whose type
+and name contradict each other gets the inventory only. Being recognised is not a
+promise that a control works there.
 Elsewhere helpers answer `{"ok": false, "unsupported": true, ...}` and exit 1;
 `centurion-gamemode RUN` / `WRAP` still start the game, just without tuning, so a
 stale Lutris hook never blocks a launch. The standalone `nvcurve` CLI is not
@@ -1222,7 +1236,7 @@ The opt-in core experiments `power-1/2/4`, `power-mem64/256` and `droop-fma-cont
 
 **CO cycle and CO Search** (`crates/centurion-cpustress/src/co.rs`, `cowork.rs`; `gui/src/costrategy.cpp` + `tests/costrategy_test.cpp`, `gui/src/cosearchdialog.cpp`): Normal `--load co` cycles are 60 s: 40 s steady FFT/NTT, then ten 2 s load-transition patterns (5/5 ms, 1 ms gaps, partial cores, kernel swaps, deep idle, random bursts and so on). `--seconds 24` selects quick probes: 12 s steady and those SAME ten load-transition patterns at 1.2 s each, rather than skipping idle/boost coverage; only `24` and `60` are accepted. A phase line reports sampled clocks; `--kernel` selects the starting algorithm and subsequent cycles rotate. All-core CO Search descends from its start (default -5) by 5, then by 1 after a failure, and tests the best-ranked CPPC cores alone before all cores; its confirmation backs off by 1 (2 after a crash). Per-core CO Search tests one physical core at a time with every OTHER core at stock, CCDs alternating, from that core's own Start (typed, or from a saved profile; default -15) in steps of the chosen size (default 1). The first failure after a pass ends the core at its last pass; a failed Start climbs back towards stock. The whole set then gets the 30-minute verification (single-core co cycles alternating with all-core `power` loads at the package power limit, and `percore --load hop`: one thread jumping between the undervolted cores over every ordered pair, see `docs/CO_STRESS_RESEARCH_2026-11-27.md`); a failure backs the named core off by 1, or every undervolted core when none can be named (2 after a crash). Rules: `docs/CO_SEARCH_PERCORE_RULES_2026-11-20.md`. Passing is not long-term stability. CO Search has no temperature cutoff of its own: firmware thermal control is unaffected, throttle warnings are logged, and **critical** thermal platform emergencies abort. It runs on AC power only (not started on battery; unplugging stops it with a stock reset). The optional scene cannot apply a separate CPU curve. The journal (version 3) at `$XDG_STATE_HOME/centurion/co-search-session.json` must be durably saved **before** every SMU write. On the next start: a machine restart during a trial records its value in the persistent crash guard (never tried on that core again; an all-core trial's value goes to `co-search-allcore-guard.json`, and all-core searches never go to it or below); the application dying while the machine kept running fails the value in that search only; an application quit after a confirmed stock reset runs the trial again. Discarding a journal of the current boot resets the curve to stock first. The final result is saved as a Ryzen Curve profile without automatic application, and a stock reset is attempted after every search.
 
-**PL1 tau** (`legion_wmi::status`, Firmware tab): WMAE get `0x01070000` returns the EC's F5E4 decoded to seconds (20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160; default 56). The SMCN19WW DSDT stores a set only in the EC and passes it nowhere else, and the encoding is Intel's time-window format, so on AMD the effect of a write is unknown; the value is reported as `pl1_tau_s` (when > 0) and shown read-only.
+**PL1 tau** (`legion_wmi::status`, Firmware tab): WMAE get `0x01070000` returns the EC's F5E4 decoded to seconds (20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160; default 56). The SMCN19WW DSDT stores a set only in the EC and passes it nowhere else, and the encoding is Intel's time-window format, so on AMD the effect of a write is unknown; the value is reported as `pl1_tau_s` (when > 0) and shown read-only. The exception is the 16IRX8 (82WK) with BIOS KWCN54WW, whose tables list the values: there `legion_wmi::allowed_values` lets those 13 steps be written (not tried on a laptop yet).
 
 **NTSYNC** (`centurion-gamemode`, Optimizations → System at game start): tune.json `"ntsync": true` makes WRAP / RUN set `PROTON_USE_NTSYNC=1` before exec when `/dev/ntsync` is readable and writable for the user (`access(R_OK|W_OK)`) and the variable is not set already; otherwise a log line. The GUI shows whether the device exists and is usable.
 

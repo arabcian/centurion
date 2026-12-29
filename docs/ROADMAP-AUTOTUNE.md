@@ -35,7 +35,7 @@ Sondaki **"Modele verirken"** bölümünde hazır prompt şablonu var.
 | E9 | ✅ | Tespit (`kernel.yield_type` varlığı), profil özeti "scheduler: Project C (BMQ/PDS)", scheduler kurallarının atlanması ve rapor notu zaten vardı; tespit `project_c_under(root)`'a ayrıldı, sahte /proc ağacı testi eklendi. |
 | E7 | ✅ | `PLACE_LAG`, `PLACE_DEADLINE_INITIAL`, `PLACE_REL_DEADLINE` tam satır (Scheduler grubu → kalibrasyona otomatik girer). Tabloda olmayan `sched_burst_*` ve sched feature'lar `describe.discovered` ile GUI'de salt-okunur listelenir (elle yazma desteği yok). |
 
-**Kalan:** A1, A2, A4 (--strict), A7, A8, A9, A10 (SLC), B6, C2, C3, C4, C5, C6, E1 (E3–E6, E9–E13 zaten koddaydı; eski liste yanlışlıkla sayıyordu). Ayrıntılı devir tablosu: `docs/ROADMAP-AUTOTUNE-KALAN.md`.
+**Kalan (2026-12-29):** yalnız A8 kod/ölçüm işi; A1, A2, C2–C6, E1 kodda, kabul bekliyor. A4 (--strict), A9, A10 (SLC), B6 kapandı; A7 ölçüldü, sabit aralık tutuldu (E3–E6, E9–E13 zaten koddaydı; eski liste yanlışlıkla sayıyordu). Ayrıntılı devir tablosu: `docs/ROADMAP-AUTOTUNE-KALAN.md`.
 
 ## 0. Mevcut durum (yeniden yapılmasın)
 
