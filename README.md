@@ -315,7 +315,7 @@ ctest --test-dir gui/build --output-on-failure
 All CI checks on your own computer, without root: `scripts/ci-local.sh`. To test several pull requests in one round,
 merged into `experimental` in a worktree of their own: `scripts/ci-local.sh --prs 71 72`. `--base main` uses the 0.9.1 line instead.
 
-CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model.
+CI includes Rust and GUI checks. Passing software tests does not qualify a hardware write on a new model. How to help: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 
 ## How it works
 
@@ -327,7 +327,7 @@ CI includes Rust and GUI checks. Passing software tests does not qualify a hardw
 | `crates/centurion-spectrum/` | Keyboard protocol |
 | `crates/centurion-cpustress/`, `crates/centurion-gpustress/` | Stability tools |
 | `packaging/` | Installation, polkit, services and distribution recipes |
-| `docs/` | [Handbook](docs/HANDBOOK.md), [technical reference](docs/TECHNICAL.md), [Ryzen trials](docs/RYZEN_TRIALS.md), [Autotune](docs/AUTOTUNE.md) and further documentation |
+| [`docs/`](docs/) | [Handbook](docs/HANDBOOK.md), [technical reference](docs/TECHNICAL.md), [Ryzen trials](docs/RYZEN_TRIALS.md), [Autotune](docs/AUTOTUNE.md) and further documentation |
 
 User profiles and settings are stored locally, mainly in `~/.config/centurion/`, `~/.config/ryzen-curve-optimizer/` and the XDG data/state directories. System presets, calibration and logs use `/etc/centurion/`, `/etc/nvcurve/`, `/var/lib/centurion/` and `/var/log/centurion/`.
 
