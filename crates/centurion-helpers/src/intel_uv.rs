@@ -1660,15 +1660,26 @@ enum Undo { Volt(u64, u64), Icc(u64, u64), Msr(u64, u64), Mchbar(u64), MsrCpu(us
 /// Applies a pre-validated profile: voltage, IccMax, TCC offset, then power.
 /// Fields are independent here (the daemon re-applies every tick, so one locked field must not
 /// undo the rest); the GUI/CLI path uses `apply_atomic`.
-pub fn apply(p: &Profile) -> Value { apply_ex(p, false) }
+pub fn apply(p: &Profile) -> Value { apply_ex(p, false, true) }
 
 /// Like `apply`, but when any field fails the fields already written are put back (reverse order)
 /// from the values read just before each write. Reported as "rollback" results plus "state":
 /// "original" (everything undone / nothing written) or "unknown" (an undo failed or is impossible,
 /// e.g. a power limit already locked by `lock_power` stays until reset/reboot).
-pub fn apply_atomic(p: &Profile) -> Value { apply_ex(p, true) }
+pub fn apply_atomic(p: &Profile) -> Value { apply_ex(p, true, true) }
 
-fn apply_ex(p: &Profile, rollback: bool) -> Value {
+/// `apply_atomic` for the values ticked by hand: a plane the profile does not name is not written.
+pub fn apply_selected(p: &Profile) -> Value { apply_ex(p, true, false) }
+
+/// `p` with every plane of this CPU it does not name added at 0 mV (= stock, see `stock_uv`).
+fn with_every_plane(p: &Profile) -> Profile {
+    let mut q = p.clone();
+    for &(k, i, _) in cpu_planes() { if !q.voltage.iter().any(|v| v.1 == i) { q.voltage.push((k, i, 0.0)); } }
+    q
+}
+
+/// `whole`: the profile is the complete state of the voltage planes, not only what it names.
+fn apply_ex(p: &Profile, rollback: bool, whole: bool) -> Value {
     if cpu_id_ref().map(|c| c.vendor.as_str()) != Some("GenuineIntel") {
         return json!({"ok": false, "error": "not an Intel CPU"});
     }
@@ -1690,17 +1701,14 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         Ok(s) => s,
         Err(e) => return json!({"ok":false,"state":"original","error":format!("Stock capture failed: {e}")}),
     };
-    // A profile that sets voltage starts from stock: planes it does not name go back to 0 mV (see
+    // A whole profile that sets voltage starts from stock: planes it does not name go back to 0 mV (see
     // stock_uv), so consecutive profiles do not stack on the previous one's offsets.
     let full;
     let mut uv_stock = Value::Null;
     let p = if p.voltage.is_empty() { p } else {
         if let Err(e) = capture_uv_stock(&msr) { eprintln!("intel_uv: firmware voltage offsets not recorded: {e}"); }
         uv_stock = stock_load();
-        let mut q = p.clone();
-        for &(k, i, _) in cpu_planes() { if !q.voltage.iter().any(|v| v.1 == i) { q.voltage.push((k, i, 0.0)); } }
-        full = q;
-        &full
+        if whole { full = with_every_plane(p); &full } else { p }
     };
 
     // First, so that a field of this profile that covers only part of a group is written over the firmware's values.
@@ -2458,6 +2466,15 @@ mod tests {
             assert_eq!(offset_ticks(encode_offset(ticks)), ticks);
         }
         assert!(mv_to_ticks(1.0).is_err() && mv_to_ticks(-200.5).is_err() && mv_to_ticks(-300.0).is_err());
+    }
+
+    #[test]
+    fn a_whole_profile_names_every_plane() {
+        let p = parse_profile(&json!({"voltage": {"core": -50}})).unwrap();
+        assert_eq!(p.voltage, [("core", 0, -50.0)]);  // what apply_selected writes
+        let all = with_every_plane(&p).voltage;
+        assert_eq!(all.len(), cpu_planes().count());
+        assert!(all.contains(&("core", 0, -50.0)) && all.iter().all(|v| v.0 == "core" || v.2 == 0.0));
     }
 
     #[test]

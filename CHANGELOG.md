@@ -26,6 +26,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### Intel Undervolt page
+- **Apply writes only what is ticked.** Ticking one voltage plane used to put the planes left unticked back to stock. Scenes and the tray still
+  apply a saved profile as a whole.
+- **A failed write says what became of it.** Each value put back is in the log, and "Hardware state unknown" stays on the page until a reset
+  works, when one could not be. A failed UV lock test is no longer green.
+- **A loaded profile brings nothing along from the one before it**: turbo groups, Speed Shift and uncore limits and power windows it does not name
+  are "untouched". All its EPP switching rules survive saving. Limits this CPU has locked or does not have are left out, and the log names them.
+- ThrottleStop import keeps different Core and Cache offsets, and one failed reading of a voltage plane no longer drops the values being edited.
+- PL1/PL2 cannot be locked during a trial, and nothing is applied before the CPU has been read once.
+- A boot profile that cannot be read is no longer replaced, which lost the other power source's values.
+- The question before Reset voltages names everything that goes back, and Apply says that EPP switching needs the daemon.
+
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
