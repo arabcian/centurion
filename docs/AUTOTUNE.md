@@ -923,7 +923,7 @@ in the phase's newest session - is left out of these counts: it can never reach
 4. *Confirmation.* The best configuration the models predict per goal is
    measured (2–4×) and compared with the prediction: `as predicted` or
    `SURPRISE` (tolerance: twice the prediction's sd combined with the goal's run-to-run noise
-   as the model measured it - it was a fixed 2 %); either way it joins the data. The count is
+   as the model measured it, or as this session's own reference runs scatter when that is more); either way it joins the data. The count is
    kept in the session's quality record (`checks`, `surprises`), and every check (and every
    `--verify` with a prediction) is logged as (predicted mean, sd, observed) in the signature's
    `predcheck` (last 200). `--show` prints the share of the last 50 inside ±2 sd and a five-bin
@@ -1202,6 +1202,17 @@ process per objective (Bayesian regression in kernel form):
   the large effects and read some of them as nil. The common scale has a boundary-avoiding
   prior: with little data its most likely value was often zero, which reads as "certainly no
   effect";
+- **a score has a limit**: every metric's change is cut at ±0.5, and an objective read from one family
+  (memory, power under load) is cut there as a whole. On a real signature 22 % of the idle memory scores
+  and 52 % of the storage ones stood on exactly ±0.5. Two changes that each reach the limit still show
+  0.5 together, but the model added them up to 0.9 and called the difference an interaction. A run at
+  the limit is now fitted as "at least this much" (a censored observation, `model::cut_site`), and a
+  prediction bends at the limit (`model::cut`). Predicting the repeated configurations at the end of
+  each session from earlier runs only, the memory error (RMS) fell from 0.155 to 0.003 (idle, 55
+  configurations), 0.110 to 0.029 (load, 35) and 0.068 to 0.018 (storage, 27). On 24 virtual calibrations of machines
+  drawn from that signature's own model, which had no say in the design, the chosen settings gained 15 % more. The
+  rules that choose the next run (`BATCH_BY`) were compared there too and came out level, so today's stays.
+  Objectives of several families are untouched;
 - **sessions are not equally good**: a session's own noise is read from its reference runs
   (robust sd, shrunk towards the typical session's with the few degrees of freedom a handful of
   references carry); a session that credibly scattered more counts by the variance ratio (down to
