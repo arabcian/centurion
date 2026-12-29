@@ -95,6 +95,11 @@ earlier Autotune plan in `autotune-history.jsonl`, and that this goal has no use
 value no plan ever held is yours and is left alone. Without a boot value (no boot-guard snapshot) nothing can be taken
 back, unless this goal's own rule names another value.
 
+**Choosing values.** In the lists of the Experimental look a press on the proposed value takes it, a press on the running
+value leaves it alone. This also works for the values beside the plan ("You can try by hand", left out for the goal,
+weighed and left out); Apply and "Save as preset…" then include them, and a new proposal keeps them as long as it still
+names them.
+
 **Fewer changes.** Of two values that win by about the same (within one margin) the one in effect stays.
 
 In the report: `workloads` lists the goal's workloads with `relation` (`direct`, `indirect`). Each of `decisions` has

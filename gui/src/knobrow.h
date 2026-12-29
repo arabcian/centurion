@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QList>
 #include <QPointer>
+#include <QRectF>
 #include <QScrollArea>
 #include <QWidget>
 #include <array>
@@ -93,13 +94,14 @@ private:
     Face face_;
 };
 
-/// One difference between now and a plan. `take`: with a switch in front of it.
+/// One difference between now and a plan. `take`: the user decides. A press on the old or the new value chooses that one,
+/// and a switch in front of the row does the same.
 struct ChangeFace {
     QString key, title, from, to, why, tag;
     QString use;  ///< what it was chosen for, in a word; stands under the title
     bool measured = false, estimated = false, caution = false, chosen = false;  ///< what the change rests on; neither: a rule
     std::optional<bool> take;
-    bool aside = false;  ///< no part of the plan: without a switch, but in line with the rows that have one
+    bool aside = false;  ///< not proposed: without the switch, but in line with the rows that have one
     Known known;
 };
 class ChangeRow final : public QAbstractButton {
@@ -113,13 +115,18 @@ public:
 Q_SIGNALS:
     void taken(bool on);
 protected:
+    bool event(QEvent *e) override;
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
 private:
-    void toggle();
+    struct Values { QString from, to; QRectF fromBox, toBox; };
+    Values values(const Columns &c) const;             ///< both values as they fit, and the ground each stands on
+    std::optional<bool> valueAt(const QPointF &at) const;  ///< false: the old value, true: the new one
+    void choose(bool on);
     ChangeFace face_;
     bool tags_;
+    std::optional<bool> hot_;                          ///< the value under the pointer
 };
 
 /// One entry of the history.

@@ -3317,8 +3317,80 @@ static void optimizeLazyTest() {
         bool named = false;
         for (auto *row : tab.findChildren<knobs::ChangeRow *>()) named = named || (row->isVisible() && row->face().key == QLatin1String("irq.affinity") && row->face().use == QLatin1String("Games"));
         CHECK(named);
-        CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+        // A press on a value chooses it, in the proposal and beside it; a press on the name opens the setting.
+        const auto changeRow = [&](const char *key) {
+            knobs::ChangeRow *found = nullptr;
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) if (row->isVisible() && row->face().key == QLatin1String(key)) found = row;
+            CHECK(found);
+            return found;
+        };
+        const auto press = [&](knobs::ChangeRow *row, double x) {
+            const QPointF at(x, row->height() / 2.0);
+            for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                QMouseEvent e(type, at, row->mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(row, &e);
+            }
+            settle();
+        };
+        const auto pressValue = [&](const char *key, bool proposed) {
+            knobs::ChangeRow *row = changeRow(key);
+            // The new value starts behind the old one and the arrow.
+            const auto c = knobs::Columns::change_(row->width(), true, true);
+            const double from = knobs::PAD + c.take + c.title;
+            press(row, proposed ? from + QFontMetricsF(row->font()).horizontalAdvance(row->face().from + QStringLiteral("  →  ")) + 18 : from + 3);
+        };
+        const auto applies = [&] {
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QLatin1String("Apply "))) return b->text().section(QLatin1Char(' '), 1, 1).toInt();
+            return 0;
+        };
+        const int before = applies(), on = taken();
+        const bool was = changeRow("irq.affinity")->face().take.value();
+        pressValue("irq.affinity", !was);
+        CHECK(taken() == on + (was ? -1 : 1) && changeRow("irq.affinity")->face().take == !was);
+        pressValue("irq.affinity", !was);  // it is chosen already
+        CHECK(changeRow("irq.affinity")->face().take == !was);
+        pressValue("irq.affinity", was);
+        CHECK(taken() == on && applies() == before);
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
         settle();
+        CHECK(changeRow("vm.max_map_count")->face().take == false);
+        pressValue("vm.max_map_count", true);
+        CHECK(changeRow("vm.max_map_count")->face().take == true && applies() == before + 1);
+        page->showReport(told);  // still offered, so still chosen
+        settle();
+        CHECK(applies() == before + 1);
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        pressValue("vm.max_map_count", false);
+        CHECK(changeRow("vm.max_map_count")->face().take == false && applies() == before);
+        // The researched values left to the user, and the weighed ones that were left out.
+        for (const auto &[list, title] : {std::pair("hand", "You can try by hand · 1"), std::pair("weighed", "Estimates weighed and left out · 1")}) {
+            QJsonObject more = told;
+            const QJsonArray rows{QJsonObject{{"key", "cpu.boost"}, {"to", "1"}, {"u", 0.1}, {"verdict", "small"}, {"effects", QJsonObject{{"latency", 1}}}}};
+            if (qstrcmp(list, "hand") == 0) more["advice"] = rows; else more["estimates"] = QJsonObject{{"rows", rows}};
+            page->showReport(more);
+            settle();
+            Q_EMIT label(title)->linkActivated(QString::fromLatin1(list));
+            settle();
+            CHECK(changeRow("cpu.boost")->face().take == false && changeRow("cpu.boost")->face().estimated);
+            pressValue("cpu.boost", true);
+            CHECK(changeRow("cpu.boost")->face().take == true);
+            pressValue("cpu.boost", false);
+            CHECK(changeRow("cpu.boost")->face().take == false && applies() == before);
+        }
+        page->showReport(told);
+        settle();
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        pressValue("vm.max_map_count", true);
+        page->showReport(proposal("gaming", "0", "all"));  // no longer offered
+        settle();
+        CHECK(applies() == before);
+        page->showReport(told);
+        settle();
+        Q_EMIT label("Left out for this goal, and why · 1")->linkActivated(QStringLiteral("unneeded"));
+        settle();
+        press(changeRow("vm.max_map_count"), knobs::PAD + 50);  // opens the setting
         CHECK(label("Unlike the others."));
         for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(1);
         settle();

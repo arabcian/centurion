@@ -54834,7 +54834,7 @@ Now: %2</source><translation>Stok: %1
         <message><source>No benchmark sees it. Expected from research: %1.</source><translation>Hiçbir test bunu görmez. Araştırmaya göre beklenen: %1.</translation></message>
         <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına, %3 tanesi araştırılmış tahminlere dayanıyor.</translation></message>
         <message><source>Estimate</source><translation>Tahmin</translation></message>
-        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to put it in the draft.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>These are researched estimates, not measurements, and Autotune leaves them to you. Press a value to choose it.</source><translation>Bunlar araştırılmış tahminlerdir, ölçüm değildir ve otomatik ayar bunları sana bırakır. Seçmek için bir değere bas.</translation></message>
         <message><source>Estimates weighed and left out</source><translation>Tartılıp dışarıda bırakılan tahminler</translation></message>
         <message numerus="yes"><source>For %n more, the stock value is the best one for these weights.</source><translation><numerusform>%n ayarda daha bu ağırlıklar için en iyi değer varsayılan değerdir.</numerusform></translation></message>
         <message><source>What it does to the weights</source><translation>Ağırlıklara etkisi</translation></message>
@@ -55465,8 +55465,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>What this goal is for</source><translation>Bu hedef ne için</translation></message>
         <message><source>On the side: %1</source><translation>Dolaylı olarak: %1</translation></message>
         <message><source>Autotune for “%1”</source><translation>“%1” için otomatik ayar</translation></message>
-        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to put it in the draft.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Taslağa eklemek için bir değere bas.</translation></message>
-        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to put it in the draft.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Taslağa eklemek için bir değere bas.</translation></message>
+        <message><source>Autotune cannot tell whether this goal gains from these, so it leaves them to you. Press a value to choose it.</source><translation>Otomatik ayar bunların bu hedefe yarayıp yaramadığını bilemez, bu yüzden sana bırakır. Seçmek için bir değere bas.</translation></message>
+        <message><source>Autotune leaves these to you: some are researched estimates, not measurements, and of others it cannot tell whether this goal gains. Press a value to choose it.</source><translation>Otomatik ayar bunları sana bırakır: bir kısmı ölçüm değil, araştırılmış tahmindir, bir kısmının da bu hedefe yarayıp yaramadığını bilemez. Seçmek için bir değere bas.</translation></message>
 </context>
     <context>
         <name>TuneReasons</name>
