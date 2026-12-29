@@ -1049,11 +1049,18 @@ void Page::setTrial(const QJsonObject &trial) {
             results_.clear();
             resultNote_.clear();
             resultTitle_ = tr("Trial expired");
-            for (const Change &c : changes) results_ << QJsonObject{{"key", c.key}, {"code", "trial_expired"}, {"tried", c.to}, {"now", c.from}};
-            say((changes.isEmpty() ? tr("Trial expired. Check the current values.")
+            bool stuck = false;  // the helper gave up on writing the old value back
+            for (const Change &c : changes) {
+                const Row *r = tab_->row(c.key);
+                const bool stays = r && tuneplan::same(typed(*r, r->current), c.to);
+                stuck |= stays;
+                results_ << QJsonObject{{"key", c.key}, {"code", stays ? "restore_failed" : "trial_expired"}, {"tried", c.to}, {"now", stays ? c.to : c.from}};
+            }
+            say((stuck ? tr("Taking it back failed: %1").arg(tr("Check the current values."))
+                 : changes.isEmpty() ? tr("Trial expired. Check the current values.")
                  : tr("Nobody answered, so %n risky setting(s) went back to the old value.", nullptr, int(changes.size()))
                        + (trialStays_ > 0 ? QLatin1Char(' ') + tr("The other %n stay.", nullptr, trialStays_) : QString())).toHtmlEscaped()
-                + (changes.isEmpty() ? QString() : QStringLiteral(" · ") + linked(QStringLiteral("issues"), tr("Show"))), theme::WARN, 0);
+                + (changes.isEmpty() ? QString() : QStringLiteral(" · ") + linked(QStringLiteral("issues"), tr("Show"))), stuck ? theme::DANGER : theme::WARN, 0);
             takenBack_ = plan;
         }
     } else {

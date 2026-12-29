@@ -194,6 +194,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **A trial in Optimize that could not be taken back is tried again** for about a minute. One failed write used to leave the risky value in place for
+  good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
+- **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
+  reported as failed but the capped value stayed.
+- **NVIDIA: an unconfirmed trial no longer stays because one driver call failed.** The way back is tried again and ends at stock when the previous
+  settings cannot be put back. A reset to stock no longer writes the old offsets back when it cannot be verified.
+- The GPU curve guard also resets the VRAM offset, and ends a running trial together with the VRAM lock and power limit it had set.
+- **Scenes: a sleeping NVIDIA GPU no longer holds back thermal control and rules**, and starting a game does not wake it for its curve.
+- **Scenes: the way back after a game is kept** until the earlier scene is really in place. A failed return used to lose it.
 - **Firmware: a WMI limit that changed meanwhile is no longer overwritten.** The request names the value it was chosen against, and the helper writes
   nothing if the firmware holds another one.
 - **Firmware: Apply All no longer stops halfway without saying so.** The WMI limits are checked in full before the kernel limits are written. If

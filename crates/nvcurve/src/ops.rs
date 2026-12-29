@@ -142,12 +142,30 @@ pub fn sensors_json(gpu_index: usize) -> Value {
     })
 }
 
-/// One prepared zero-table write, exact read-back and one rollback attempt;
-/// no separate stock-curve interlude or stale read-back acceptance.
-/// Reset only the requested V/F domain (None = both GPU and memory).
-/// Same prepared-write/read-back model as profile apply, without modifying
+/// How often a step on the way back (to stock, or from a trial) is tried: the driver may refuse a single call.
+const TRIES: usize = 3;
+pub(crate) fn retry<T>(mut step: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let mut last = step();
+    for _ in 1..TRIES {
+        if last.is_ok() { break; }
+        std::thread::sleep(Duration::from_millis(if cfg!(test) { 0 } else { 300 }));
+        last = step();
+    }
+    last
+}
+
+/// Zero-table write with exact read-back, tried again when a call fails. The old offsets are never written
+/// back: whoever resets wants to be rid of them. Reset only the requested V/F domain (None = both GPU and
+/// memory). Same prepared-write/read-back model as profile apply, without modifying
 /// NVML locks. The caller holds gpu_write_lock.
 pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::Domain>) -> Result<String, String> {
+    let done = retry(|| zero_vf_offsets(gpu_index, domain))?;
+    // Here, not in the callers: a rollback to stock and a reset whose later steps fail end the curve too.
+    if domain != Some(crate::types::Domain::Memory) { crate::ocjournal::record("reset"); }
+    Ok(done)
+}
+
+fn zero_vf_offsets(gpu_index: usize, domain: Option<crate::types::Domain>) -> Result<String, String> {
     use crate::types::Domain;
     let (g, _) = gpu::get_gpu(gpu_index).map_err(|e| e.to_string())?;
     let (state, raw) = vfcurve::read_curve_with_raw_ct(g, "")?;
@@ -172,24 +190,17 @@ pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::
         }
     }
     if state.points.is_empty() || zero.is_empty() { return Err("no programmable GPU points in requested domain".into()); }
-    let before: vfcurve::PointDeltas = zero.keys().map(|&i| (i, old[i as usize].0 as i64)).collect();
     let latest = vfcurve::read_clock_offsets(g)?;
     if latest != old.iter().map(|&(d, _)| d).collect::<Vec<_>>() {
         return Err("ClockBoostTable changed during reset preflight".into());
     }
     let (rc, why) = vfcurve::write_prepared_offsets(g, &zero, raw.bytes());
-    if rc != 0 {
-        let rollback = vfcurve::restore_offsets_verified(g, &before);
-        return Err(format!("Reset CT write failed {rc}: {why}; rollback attempt: {rollback:?}"));
-    }
+    if rc != 0 { return Err(format!("Reset CT write failed {rc}: {why}")); }
     let mismatch = vfcurve::read_clock_offsets(g).map(|now| vfcurve::verify_readback(&zero, &now));
     if !matches!(&mismatch, Ok(v) if v.is_empty()) {
         let err = mismatch.map(|v| v.join("; ")).unwrap_or_else(|e| e);
-        let rollback = vfcurve::restore_offsets_verified(g, &before);
-        return Err(format!("Reset read-back failed: {err}; rollback attempt: {rollback:?}"));
+        return Err(format!("Reset read-back failed: {err}"));
     }
-    // Here, not in the callers: a rollback to stock and a reset whose later steps fail end the curve too.
-    if domain != Some(Domain::Memory) { crate::ocjournal::record("reset"); }
     Ok(format!("{} V/F offsets reset and verified", match domain {
         None => "all", Some(Domain::Gpu) => "GPU", Some(Domain::Memory) => "memory" }))
 }
@@ -314,6 +325,9 @@ fn reset_curve(hw: &dyn ResetHw, r: &mut ResetReport) {
     }
 }
 
+/// The curve reset journaled "reset", but the GPU is not at stock: the guard must not take it for that.
+const OFFSET_LEFT: &str = "unverified (VRAM offset not reset)";
+
 fn reset_mem_offset(hw: &dyn ResetHw, r: &mut ResetReport) {
     match hw.mem_offset() {
         Some(0) => r.set("mem_offset", "unchanged"),
@@ -326,6 +340,7 @@ fn reset_mem_offset(hw: &dyn ResetHw, r: &mut ResetReport) {
         },
         None => { r.errs.push("memory offset could not be read; not reset".into()); r.set("mem_offset", "unreadable"); }
     }
+    if matches!(r.components["mem_offset"].as_str(), Some("failed" | "unreadable")) { crate::ocjournal::record(OFFSET_LEFT); }
 }
 
 /// What a profile changes besides the curve and the core cap, put back: the NVML memory offset, the VRAM
@@ -372,6 +387,7 @@ pub fn reset_trial_verified(gpu_index: usize) -> ResetReport { reset_trial_with(
 
 /// GUI trial recovery must not overwrite limits omitted by the applied profile.
 /// The caller verifies trial ownership and the live curve under the GPU lock.
+/// Every step is attempted; the core cap stays while the curve it belongs to could not be reset.
 pub fn reset_trial_scoped(gpu_index: usize, reset_mem_offset_requested: bool, reset_mem_lock_requested: bool,
                           previous_power: Option<u32>) -> ResetReport {
     let hw = Nv(gpu_index);
@@ -384,7 +400,6 @@ pub fn reset_trial_scoped(gpu_index: usize, reset_mem_offset_requested: bool, re
         Ok(m) => { r.done.push(m); r.set("curve", "verified"); }
         Err(e) => { r.errs.push(e); r.set("curve", "failed"); }
     }
-    if !r.ok() { return r; }
     if reset_mem_offset_requested { reset_mem_offset(&hw, &mut r); }
     else { r.set("mem_offset", "unchanged"); }
     if reset_mem_lock_requested { reset_mem_lock(&hw, &mut r); }
@@ -426,7 +441,7 @@ pub fn reset_everything_with(hw: &dyn ResetHw) -> ResetReport {
         Ok(v) if v.is_empty() => { r.done.push("NVML clock offsets already 0 in every P-state".into()); r.set("clock_offsets", "unchanged"); }
         Ok(v) => { r.done.extend(v); r.set("clock_offsets", "verified"); }
         Err(e) if e == "NVML clock offsets Not Supported" => r.set("clock_offsets", "unsupported"),
-        Err(e) => { r.errs.push(format!("clock offsets: {e}")); r.set("clock_offsets", "failed"); }
+        Err(e) => { r.errs.push(format!("clock offsets: {e}")); r.set("clock_offsets", "failed"); crate::ocjournal::record(OFFSET_LEFT); }
     }
     reset_mem_lock(hw, &mut r);
     reset_power_limit(hw, &mut r);
