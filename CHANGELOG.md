@@ -35,6 +35,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
+- **The fan guard keeps the firmware's lower temperature targets while Home is hidden.** 15 seconds after Home was left it only stepped in at 90 °C.
+- Home shows what the hardware holds: a fan returned to Auto elsewhere no longer keeps its old speed and an active Set, and a charge limit or an EC
+  Full Speed that cannot be read is unknown instead of 50 % or the last state. The fan drawing empties when the speed cannot be read.
+- iGPU mode and Panel Over Drive are read again when Home is shown and after sleep. The iGPU mode is locked while it changes, and an NVIDIA GPU
+  that does not come back after Default is reported, with Retry.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
