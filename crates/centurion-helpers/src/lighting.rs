@@ -370,14 +370,91 @@ fn parse_frame(line: &str, lamps: usize) -> Result<Vec<Rgb>, String> {
     (0..lamps).map(|i| Rgb::parse_hex(&s[6 * i..6 * i + 6]).ok_or_else(|| format!("lamp {i}: not a hex colour"))).collect()
 }
 
-fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Option<Result<Vec<Rgb>, String>> {
+/// A line of the stream's input.
+#[derive(Debug, PartialEq)]
+enum Line {
+    /// The newest frame; `beat`: it belongs to a beat and must show at once.
+    Frame { colors: Vec<Rgb>, beat: bool },
+    /// A frame on a beat is about to come, in this many milliseconds.
+    Next(u16),
+}
+
+/// "rrggbb" per lamp is a frame, the same after "!" one on a beat, "n120" announces one in 120 ms.
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Option<Result<Line, String>> {
     line.clear();
-    // Six digits per lamp plus room for CRLF. A longer unterminated line is rejected.
-    match reader.take((lamps * 6 + 2) as u64).read_until(b'\n', line) {
+    // Six digits per lamp plus room for the mark and CRLF. A longer unterminated line is rejected.
+    match reader.take((lamps * 6 + 3) as u64).read_until(b'\n', line) {
         Ok(0) => None,
-        Ok(_) if line.len() == lamps * 6 + 2 && !line.ends_with(b"\n") => Some(Err("lighting frame exceeds size limit".into())),
-        Ok(_) => Some(std::str::from_utf8(line).map_err(|e| format!("stdin: {e}")).and_then(|s| parse_frame(s, lamps))),
+        Ok(_) if line.len() == lamps * 6 + 3 && !line.ends_with(b"\n") => Some(Err("lighting frame exceeds size limit".into())),
+        Ok(_) => Some(std::str::from_utf8(line).map_err(|e| format!("stdin: {e}")).and_then(|s| {
+            if let Some(ms) = s.strip_prefix('n') {
+                return ms.trim_end().parse().map(Line::Next).map_err(|e| format!("next beat: {e}"));
+            }
+            let (s, beat) = s.strip_prefix('!').map_or((s, false), |s| (s, true));
+            parse_frame(s, lamps).map(|colors| Line::Frame { colors, beat })
+        })),
         Err(e) => Some(Err(format!("stdin: {e}"))),
+    }
+}
+
+/// An announced frame that is this late is not waited for any longer.
+const BEAT_GRACE: Duration = Duration::from_millis(25);
+
+/// A frame begun now would keep the keyboard busy for `busy`. If a beat is due before that, wait for it: until when.
+fn hold(now: Instant, busy: Duration, beat: Option<Instant>) -> Option<Instant> {
+    beat.filter(|&due| now < due + BEAT_GRACE && now + busy > due).map(|due| due + BEAT_GRACE)
+}
+
+/// How long the keyboard takes for a frame, measured while streaming.
+struct Pace {
+    /// One report.
+    report: Duration,
+    /// All reports of a frame on a beat, and what was last told of it.
+    beat: Duration,
+    told: Duration,
+}
+
+impl Pace {
+    /// `keys`: lamps under keys. Until a beat has been sent it is worked out from the reports.
+    fn new(keys: usize) -> Self {
+        let report = Duration::from_millis(3);
+        Pace { report, beat: report * keys.div_ceil(8).max(1) as u32, told: Duration::ZERO }
+    }
+
+    fn sent(&mut self, reports: usize, took: Duration, beat: bool) {
+        self.report = (self.report * 7 + took / reports.max(1) as u32) / 8;
+        if beat { self.beat = (self.beat * 7 + took) / 8; }
+    }
+
+    /// The time of a frame on a beat, when it is news.
+    fn news(&mut self) -> Option<Duration> {
+        let apart = if self.beat > self.told { self.beat - self.told } else { self.told - self.beat };
+        if apart < Duration::from_millis(3) { return None; }
+        self.told = self.beat;
+        Some(self.beat)
+    }
+}
+
+/// What the reading thread hands over.
+#[derive(Default)]
+struct Inbox {
+    /// The newest frame. It stays one of a beat when a later frame replaces it unseen.
+    frame: Option<Result<Vec<Rgb>, String>>,
+    beat: bool,
+    next_beat: Option<Instant>,
+    eof: bool,
+}
+
+impl Inbox {
+    fn put(&mut self, line: Result<Line, String>, now: Instant) {
+        match line {
+            Ok(Line::Next(ms)) => self.next_beat = Some(now + Duration::from_millis(ms.into())),
+            Ok(Line::Frame { colors, beat }) => {
+                self.frame = Some(Ok(colors));
+                if beat { (self.beat, self.next_beat) = (true, None); }
+            }
+            Err(e) => self.frame = Some(Err(e)),
+        }
     }
 }
 
@@ -402,11 +479,13 @@ impl Drop for Restore<'_> {
 }
 
 /// `lighting-helper stream`: host-driven lighting on the LampArray interface. Writes one status
-/// line ({"ok", "streaming", "lamps", "min_update_us"}, with `--layout` also "layout": [[id, x_um, y_um,
+/// line ({"ok", "streaming", "lamps", "min_update_us", "beats"}, with `--layout` also "layout": [[id, x_um, y_um,
 /// key_usage], ..]), then reads frames from stdin, one per line
-/// (see `parse_frame`), and shows the newest one at the pace the controller can follow
+/// (see `read_line`), and shows the newest one at the pace the controller can follow
 /// (`lamparray::FRAME_PERIOD`, and its minimum update interval of silence after every frame). Frames
-/// arriving faster are dropped, so the colours never lag behind. Nothing is written
+/// arriving faster are dropped, so the colours never lag behind. A frame on a beat sends the keys before the
+/// strips, and the keyboard is kept free for one that is announced. {"ok", "beat_us"} tells how long sending such
+/// a frame really takes, at the start and whenever it changes. Nothing is written
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
@@ -421,7 +500,7 @@ pub fn stream(include_layout: bool) -> Value {
     }
     let lamps = a.count() as usize;
     let interval = Duration::from_micros(a.min_update_us().into());
-    let mut status = json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()});
+    let mut status = json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us(), "beats": true});
     if lamps > 1024 { return json!({"ok": false, "error": "unsupported LampArray size"}); }
     let positions = match a.lamps() {
         Ok(positions) => positions,
@@ -451,55 +530,64 @@ pub fn stream(include_layout: bool) -> Value {
     crate::emit(&status);
 
     // Keep one latest frame even when the writer is faster than the controller.
-    let latest = Arc::new((Mutex::new((None, false)), Condvar::new()));
+    let latest = Arc::new((Mutex::new(Inbox::default()), Condvar::new()));
     let reader = Arc::clone(&latest);
     std::thread::spawn(move || {
         let (state, changed) = &*reader;
         let mut stdin = std::io::stdin().lock();
         let mut line = Vec::new();
-        while let Some(frame) = read_frame(&mut stdin, &mut line, lamps) {
-            let bad = frame.is_err();
-            state.lock().unwrap().0 = Some(frame);
+        while let Some(input) = read_line(&mut stdin, &mut line, lamps) {
+            let bad = input.is_err();
+            state.lock().unwrap().put(input, Instant::now());
             changed.notify_one();
             if bad { break; }
         }
-        let mut slot = state.lock().unwrap();
-        if slot.0.as_ref().is_some_and(Result::is_ok) { slot.0 = None; }
-        slot.1 = true;
+        let mut inbox = state.lock().unwrap();
+        if inbox.frame.as_ref().is_some_and(Result::is_ok) { inbox.frame = None; }
+        inbox.eof = true;
         changed.notify_one();
     });
     let (state, changed) = &*latest;
+    let mut pace = Pace::new(positions.iter().filter(|lamp| lamp.key != 0).count());
     let mut painter = sp::lamparray::Painter::new(positions);
     let mut shown = 0u64;
     loop {
-        // Until something is to be sent: a frame, the strip lamps left over from the last one, or the renewal.
-        let slot = state.lock().unwrap();
-        let slot = if painter.pending() { slot } else {
-            changed.wait_timeout_while(slot, renew.saturating_duration_since(Instant::now()),
-                                       |(frame, eof)| frame.is_none() && !*eof).unwrap().0
+        if let Some(beat) = pace.news() { crate::emit(&json!({"ok": true, "beat_us": beat.as_micros() as u64})); }
+        // Until something is to be sent (a frame, the strip lamps left over from the last one, or the renewal), the
+        // controller is ready for it, and no beat is about to come. The reader keeps replacing the frame meanwhile.
+        let mut inbox = state.lock().unwrap();
+        let beat = loop {
+            if let Some(Err(m)) = &inbox.frame { return json!({"ok": false, "error": m, "frames": shown}); }
+            if inbox.eof { break None; }
+            let now = Instant::now();
+            let until = if inbox.frame.is_none() && !painter.pending() && now < renew { renew }
+                else if now < ready { ready }
+                else {
+                    if let Some(Ok(colors)) = inbox.frame.take() {
+                        if let Err(e) = painter.set(&colors) { return merge(la_err(e), json!({"frames": shown})); }
+                        shown += 1;
+                    }
+                    let beat = std::mem::take(&mut inbox.beat);
+                    let busy = (pace.report * painter.cost() as u32 + interval).max(sp::lamparray::FRAME_PERIOD);
+                    match hold(now, busy, inbox.next_beat).filter(|_| !beat && painter.pending()) {
+                        Some(until) => until,
+                        None => break Some(beat),
+                    }
+                };
+            inbox = changed.wait_timeout(inbox, until.saturating_duration_since(now)).unwrap().0;
         };
-        // Then until the controller is ready. The reader keeps replacing the frame meanwhile.
-        let (mut slot, _) = changed.wait_timeout_while(slot, ready.saturating_duration_since(Instant::now()),
-            |(frame, eof)| !*eof && !frame.as_ref().is_some_and(Result::is_err)).unwrap();
-        let (frame, eof) = (slot.0.take(), slot.1);
-        drop(slot);
-        match frame {
-            Some(Err(m)) => return json!({"ok": false, "error": m, "frames": shown}),
-            _ if eof => break,
-            Some(Ok(colors)) => {
-                if let Err(e) = painter.set(&colors) { return merge(la_err(e), json!({"frames": shown})); }
-                shown += 1;
-            }
-            None => {}
-        }
+        drop(inbox);
+        let Some(beat) = beat else { break };
         let began = Instant::now();
         if began >= renew {
             if let Err(e) = a.set_autonomous(false) { return merge(la_err(e), json!({"frames": shown})); }
             renew = began + KEEP_CONTROL;
         }
-        let reports = painter.reports();
+        let reports = painter.reports(beat);
         if reports.is_empty() { continue; }
+        let sending = Instant::now();
         if let Err(e) = a.send(&reports) { return merge(la_err(e), json!({"frames": shown})); }
+        pace.sent(reports.len(), sending.elapsed(), beat);
         ready = (began + sp::lamparray::FRAME_PERIOD).max(Instant::now() + interval);
     }
     if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
@@ -609,12 +697,44 @@ mod tests {
         assert!(parse_frame("ff0000ffééé", 2).is_err(), "non-ASCII must not split a char");
         let mut line = Vec::new();
         let mut good = &b"001122\r\n112233"[..];
-        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(0, 17, 34)])));
-        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(17, 34, 51)])));
-        assert_eq!(read_frame(&mut good, &mut line, 1), None);
+        let frame = |r, g, b, beat| Some(Ok(Line::Frame { colors: vec![Rgb(r, g, b)], beat }));
+        assert_eq!(read_line(&mut good, &mut line, 1), frame(0, 17, 34, false));
+        assert_eq!(read_line(&mut good, &mut line, 1), frame(17, 34, 51, false));
+        assert_eq!(read_line(&mut good, &mut line, 1), None);
+        let mut marked = &b"n120\n!001122\r\nb01122\r\nn9x\nn70000\n"[..];
+        assert_eq!(read_line(&mut marked, &mut line, 1), Some(Ok(Line::Next(120))));
+        assert_eq!(read_line(&mut marked, &mut line, 1), frame(0, 17, 34, true));
+        assert_eq!(read_line(&mut marked, &mut line, 1), frame(0xb0, 17, 34, false), "a colour may begin with any digit");
+        for _ in 0..2 { assert!(read_line(&mut marked, &mut line, 1).unwrap().is_err()); }
         let mut oversized = &b"001122       \n"[..];
-        assert!(read_frame(&mut oversized, &mut line, 1).unwrap().is_err());
-        assert_eq!(line.len(), 8);
+        assert!(read_line(&mut oversized, &mut line, 1).unwrap().is_err());
+        assert_eq!(line.len(), 9);
+    }
+
+    #[test]
+    fn keyboard_is_kept_free_for_a_beat() {
+        let (now, ms) = (Instant::now(), Duration::from_millis);
+        assert_eq!(hold(now, ms(98), None), None);
+        assert_eq!(hold(now, ms(98), Some(now + ms(120))), None, "there is time for a frame before the beat");
+        assert_eq!(hold(now, ms(98), Some(now + ms(60))), Some(now + ms(60) + BEAT_GRACE));
+        assert_eq!(hold(now + ms(200), ms(98), Some(now + ms(60))), None, "a beat that did not come is forgotten");
+        let mut inbox = Inbox::default();
+        inbox.put(Ok(Line::Next(60)), now);
+        assert_eq!(inbox.next_beat, Some(now + ms(60)));
+        inbox.put(Ok(Line::Frame { colors: vec![Rgb(1, 1, 1)], beat: true }), now);
+        inbox.put(Ok(Line::Frame { colors: vec![Rgb(2, 2, 2)], beat: false }), now);
+        assert_eq!((inbox.frame, inbox.beat, inbox.next_beat), (Some(Ok(vec![Rgb(2, 2, 2)])), true, None));
+    }
+
+    #[test]
+    fn frame_time_is_measured() {
+        let mut pace = Pace::new(102);
+        assert_eq!(pace.news(), Some(Duration::from_millis(39)));
+        assert_eq!(pace.news(), None);
+        for _ in 0..40 { pace.sent(13, Duration::from_millis(26), true); }
+        assert!(pace.news().unwrap() < Duration::from_millis(27) && pace.report < Duration::from_micros(2100));
+        pace.sent(22, Duration::from_millis(400), false);
+        assert_eq!(pace.news(), None, "an ordinary frame says nothing about one on a beat");
     }
 
     #[test]
