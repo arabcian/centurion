@@ -1,8 +1,8 @@
 #pragma once
 // What the sound effects hear. Every new sample passes four filters (bass, mids, highs, treble), so a hit between two
 // frames is never missed. Each band has its own automatic gain: a hi-hat fills its layer as well as a kick drum does.
-// The bass drum sets the beat. The keyboard shows a frame about 0.2 s after the sound, so what is known to come is
-// drawn Lead seconds early: the next beats of a drum that repeats exactly, else those BeatTracker expects,
+// The bass drum sets the beat. The keyboard shows a frame some time after the sound, so what is known to come is
+// drawn `lead` seconds early: the next beats of a drum that repeats exactly, else those BeatTracker expects,
 // or UnevenBeat in aksak rhythms.
 #include "unevenbeat.h"
 #include <QByteArrayView>
@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace lighting {
 
@@ -20,8 +21,9 @@ public:
     static constexpr int Rate = 48000;
     static constexpr int Hop = 128;
     static constexpr double HopSeconds = double(Hop) / Rate;
-    /// How early an expected beat is drawn.
+    /// How early an expected beat is drawn, unless the keyboard's own delay is known.
     static constexpr double Lead = 0.17;
+    double lead = Lead;
 
     /// A drum hit: when it came, how strong it was (0..1), and how many there have been.
     struct Hit {
@@ -48,6 +50,24 @@ public:
     double gap() const { return gap_; }
     /// Seconds without any sound.
     double quiet() const { return quiet_; }
+    /// Beats a minute, and whether the next ones are known.
+    double tempo() const { return 60 / (even_ ? repeat_ : tracker_.pace()); }
+    bool locked() const { return quiet_ < 2 && (repeat_ > 0 || aksak() || tracker_.believed()); }
+    /// Seconds until the next expected beat is to be drawn; Never when none is known.
+    static constexpr double Never = 1000;
+    double next() const {
+        const double late = behind(), from = expected_[0] + Loose - now_ + late;  // later than the last one drawn
+        double in = Never;
+        if (aksak()) {
+            if (quiet_ <= uneven_.gap()) in = uneven_.next(from) - late;
+        } else if (repeat_ <= 0) {
+            if (quiet_ <= tracker_.period()) in = tracker_.next(from) - late;
+        } else if (quiet_ <= rest()) {
+            for (const double t : drums_)
+                if (const double due = t + repeat_; due > expected_[0] + Slack && due > drums_[0] + Slack && due > now_) in = std::min(in, due - now_);
+        }
+        return in >= Never - 1 ? Never : std::max(0.0, in - lead);
+    }
 
     /// Another song: its beat has nothing to do with the last one's.
     void forgetRhythm() {
@@ -64,19 +84,21 @@ public:
         const int samples = int(pcm.size() / frame);
         const double end = now_ + seconds;
         level.fill(0);
+        deliver(samples, seconds);
+        const double heard = end - late_;
         for (int i = 0; i < samples;) {
             const int count = std::min(Hop - filled_, samples - i);
             filter(pcm.data() + i * frame, count);
             i += count;
             if ((filled_ += count) < Hop) continue;
             filled_ = 0;
-            now_ = end - double(samples - i) / Rate;
+            now_ = heard - double(samples - i) / Rate;
             hop();
         }
         now_ = end;
-        if (samples == 0) {
-            quiet_ += seconds;
-            for (missed_ += std::min(seconds, Rest); missed_ >= BeatTracker::Step; missed_ -= BeatTracker::Step) track({});
+        if (const double silent = std::min(seconds, empty_ - Patience); silent > 0) {
+            quiet_ += silent;
+            for (missed_ += std::min(silent, Rest); missed_ >= BeatTracker::Step; missed_ -= BeatTracker::Step) track({});
         }
         foresee();
         // Treble without hits (strings, a held cymbal) glitters on its own.
@@ -139,6 +161,23 @@ private:
             peak_ = peak;
         }
     }
+
+    // Sound comes in pieces, and a frame for a beat is drawn between two of them. `late_`: how much of what has sounded
+    // was not delivered yet, against the best delivery of the last seconds.
+    void deliver(int samples, double seconds) {
+        owed_ += seconds - double(samples) / Rate;
+        if (samples > 0 && empty_ > Patience) owed_ = least_ = leastBefore_ = 0;  // the first sound, or the first after a pause
+        empty_ = samples > 0 ? 0 : empty_ + seconds;
+        least_ = std::min(least_, owed_);
+        if ((sinceLeast_ += seconds) > 2) sinceLeast_ = 0, leastBefore_ = std::exchange(least_, owed_);
+        late_ = std::clamp(owed_ - std::min(least_, leastBefore_), 0.0, Patience);
+    }
+    // A drum machine that only counts the beats leaves no doubt.
+    bool aksak() const { return uneven_.sure() && !even_; }
+    // How long a drum that repeats may be silent. One that beats time alone is silent between any two beats.
+    double rest() const { return even_ ? repeat_ : 0.1; }
+    // How long ago the tracker's last step was.
+    double behind() const { return late_ + double(hops_ * Hop + filled_) / Rate; }
 
     static void strike(Hit &hit, double power, double at) { hit = {at, std::clamp(power, 0.0, 1.0), hit.count + 1}; }
 
@@ -214,7 +253,7 @@ private:
     // The peak of a hit already struck.
     void grow(int band, double rise) {
         Hit *const hit = band == Bass ? &beat : band == High ? &snare : band == Treble ? &hat : nullptr;
-        if (hit && now_ - hit->at < Lead + 0.05) hit->power = std::max(hit->power, std::min(1.0, strength(rise)));
+        if (hit && now_ - hit->at < lead + 0.05) hit->power = std::max(hit->power, std::min(1.0, strength(rise)));
     }
 
     void drum(double rise) {
@@ -222,7 +261,7 @@ private:
         drums_[0] = now_;
         tracker_.heard(BeatTracker::Kick, hops_ * HopSeconds);
         const double power = strength(rise);
-        if (age(beat) < Slack || foreseenNear(repeat_ > 0 && !uneven_.sure() ? Slack : Loose)) {
+        if (age(beat) < Slack || foreseenNear(repeat_ > 0 && !aksak() ? Slack : Loose)) {
             // It was drawn already, foreseen or by the click of this same hit.
             beat.power = std::max(beat.power, std::min(1.0, power));
         } else {
@@ -244,6 +283,7 @@ private:
     // The shortest time after which the last hits of the drum repeat, 0 = none.
     void findPattern() {
         repeat_ = 0;
+        even_ = false;
         for (size_t i = 1; i < drums_.size(); ++i) {
             const double length = now_ - drums_[i];
             if (length < 0.28) continue;
@@ -255,6 +295,7 @@ private:
                 same = drumAt(drums_[k] - length);
             if (!same || hits < 4) continue;
             repeat_ = length;
+            even_ = i == 1 && length < 0.75;
             // Averaged over two more repeats where the drum was there too.
             for (const double t : drums_)
                 if (std::abs(now_ - t - 3 * length) < Slack) repeat_ = (now_ - t) / 3;
@@ -265,39 +306,43 @@ private:
     void foresee() {
         BeatTracker::Due due;
         // In an aksak bar its groups are the beat; the even one is taken and dropped.
-        const bool aksak = uneven_.sure();
-        while (tracker_.take(Lead, due))
-            if (!aksak) follow(due, tracker_.period());
-        while (uneven_.take(Lead, due)) follow(due, uneven_.gap());
-        if (aksak || repeat_ <= 0 || quiet_ > 0.1) return;
+        const bool uneven = aksak();
+        const double late = behind();
+        while (tracker_.take(lead + late, due))
+            if (!uneven) follow(due, tracker_.period(), late);
+        while (uneven && uneven_.take(lead + late, due)) follow(due, uneven_.gap(), late);
+        if (uneven || repeat_ <= 0 || quiet_ > rest()) return;
         double next = 1e9;
         for (const double t : drums_) {
             const double due = t + repeat_;
-            if (due > now_ + Lead) next = std::min(next, due);
+            if (due > now_ + lead) next = std::min(next, due);
             else if (due > expected_[0] + Slack && due > now_ - Slack && due > drums_[0] + Slack) {
                 std::move_backward(expected_.begin(), expected_.end() - 1, expected_.end());
                 expected_[0] = due;
                 // Drawn as if the sound were already as far as the light will be.
-                strike(beat, usual_, due - Lead);
+                strike(beat, usual_, due - lead);
                 ++foreseen;
             }
         }
-        if (next < 1e9) gap_ = std::clamp(next - Lead - beat.at, 0.2, 1.5);
+        if (next < 1e9) gap_ = std::clamp(next - lead - beat.at, 0.2, 1.5);
     }
 
     // What the tracker expects, drawn as if the sound were already as far as the light will be.
-    void follow(const BeatTracker::Due &due, double gap) {
+    void follow(const BeatTracker::Due &due, double gap, double late) {
         if (quiet_ > gap) return;  // the music has stopped
-        const double at = now_ + due.in;
-        if (due.snare && std::abs(at - expectedSnare_) > Loose && at - Lead - snare.at > Loose) {
-            strike(snare, usual_ * due.power, at - Lead);
+        const double at = now_ + due.in - late;
+        if (due.snare && std::abs(at - expectedSnare_) > Loose && at - lead - snare.at > Loose) {
+            strike(snare, usual_ * due.power, at - lead);
             expectedSnare_ = at;
         }
-        if ((repeat_ > 0 && !uneven_.sure()) || !(due.beat || due.kick) || std::abs(at - expected_[0]) < Loose) return;
+        if ((repeat_ > 0 && !aksak()) || !(due.beat || due.kick) || std::abs(at - expected_[0]) < Loose) return;
+        if (std::abs(at - drums_[0]) < Loose) return;  // it came early and was drawn when it was heard
         std::move_backward(expected_.begin(), expected_.end() - 1, expected_.end());
         expected_[0] = at;
-        strike(beat, usual_ * due.power, at - Lead);
         gap_ = std::clamp(gap, 0.2, 1.5);
+        // A stray hit was drawn a moment ago: one light for both.
+        if (at - lead - beat.at < 0.08) beat.at = at - lead, beat.power = std::max(beat.power, usual_ * due.power);
+        else strike(beat, usual_ * due.power, at - lead);
         ++foreseen;
     }
 
@@ -306,6 +351,8 @@ private:
     static constexpr double Loose = 0.09;
     /// After this many seconds of silence the tracker remembers nothing and is left alone.
     static constexpr double Rest = 8;
+    /// Sound that has not come for this long is not late, there is none.
+    static constexpr double Patience = 0.1;
     static constexpr int TrackerHops = 4;
     static_assert(TrackerHops * Hop / double(Rate) == BeatTracker::Step && Bands == BeatTracker::Voices);
     std::array<std::array<Memory, 2>, 2> memory_{};
@@ -319,10 +366,12 @@ private:
     std::array<double, Bands> loud_{}, reference_{}, valley_{}, power_{}, top_{};
     std::array<double, Bands> struck_{-1000, -1000, -1000, -1000};
     int filled_ = 0;
+    double late_ = 0, owed_ = 0, least_ = 0, leastBefore_ = 0, sinceLeast_ = 0, empty_ = 1000;
     double now_ = 0, quiet_ = 1000;
     /// When the bass drum was heard, newest first; the length of its pattern; the last beats drawn ahead of it.
     std::array<double, 32> drums_ = [] { std::array<double, 32> t; t.fill(-1000); return t; }();
     std::array<double, 4> expected_{-1000, -1000, -1000, -1000};
+    bool even_ = false;
     double repeat_ = 0, usual_ = 0.8, gap_ = 0.5;
 };
 
