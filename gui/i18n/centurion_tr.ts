@@ -5151,6 +5151,9 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         </message>
         <message><source>off / unavailable</source><translation>kapalı / erişilemiyor</translation></message>
         <message><source>Power rail: %1 (not total system power)</source><translation>Güç hattı: %1 (sistemin toplam gücü değil)</translation></message>
+        <message><source>Resume automatic scenes</source><translation>Otomatik sahneleri sürdür</translation></message>
+        <message><source>Automatic scenes paused</source><translation>Otomatik sahneler duraklatıldı</translation></message>
+        <message><source>&lt;b&gt;Automatic scenes paused&lt;/b&gt; — %1.</source><translation>&lt;b&gt;Otomatik sahneler duraklatıldı&lt;/b&gt; — %1.</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -15619,6 +15622,39 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
             <source>To check this undervolt, run the GPU core test (Health → Curve Stability). The planner remembers the result.</source>
             <translation>Bu undervolt&apos;u denetlemek için GPU çekirdek testini çalıştırın (Sağlık → Eğri Kararlılığı). Planlayıcı sonucu hatırlar.</translation>
         </message>
+        <message><source>Core clock cap including compensation must be 210–4000 MHz.</source><translation>Telafi dahil çekirdek saati üst sınırı 210–4000 MHz olmalı.</translation></message>
+        <message><source>GPU driver query timed out</source><translation>GPU sürücü sorgusu zaman aşımına uğradı</translation></message>
+        <message><source>GPU driver did not respond; waiting for the existing worker, not starting a duplicate session.</source><translation>GPU sürücüsü yanıt vermedi; ikinci bir oturum başlatılmıyor, mevcut işlem bekleniyor.</translation></message>
+        <message><source>GPU asleep / unavailable</source><translation>GPU uykuda / kullanılamıyor</translation></message>
+        <message><source>Another operation is still running — please wait.</source><translation>Başka bir işlem hâlâ sürüyor — lütfen bekleyin.</translation></message>
+        <message><source>GPU state is not verified after the failed operation. Read Curve before editing again.</source><translation>Başarısız işlemden sonra GPU durumu doğrulanamadı. Yeniden düzenlemeden önce eğriyi okuyun.</translation></message>
+        <message><source>Apply result is unknown. The curve may have changed; check the live state.</source><translation>Uygulama sonucu bilinmiyor. Eğri değişmiş olabilir; canlı durumu denetleyin.</translation></message>
+        <message><source>Unknown VRAM offset: read it successfully before applying an edited curve.</source><translation>VRAM ofseti bilinmiyor: düzenlenmiş bir eğriyi uygulamadan önce ofseti başarıyla okuyun.</translation></message>
+        <message><source>VRAM offset is unavailable or outside the editor range; edited Apply is blocked.</source><translation>VRAM ofseti okunamıyor veya düzenleyici aralığının dışında; düzenlenmiş eğri uygulanamaz.</translation></message>
+        <message><source>VRAM offset reported by NVML in effective MHz.</source><translation>NVML'nin etkin MHz olarak bildirdiği VRAM ofseti.</translation></message>
+        <message><source>Previous graph retained as stale; Read Curve must succeed before applying.</source><translation>Önceki grafik eski olarak tutuluyor; uygulamadan önce Eğriyi Oku başarılı olmalı.</translation></message>
+        <message><source>Core cap record unavailable; the current lock cannot be verified.</source><translation>Çekirdek üst sınırı kaydı yok; mevcut kilit doğrulanamıyor.</translation></message>
+        <message><source>Previously recorded core cap became unknown; read/reset the GPU before applying.</source><translation>Daha önce kaydedilen çekirdek üst sınırı artık bilinmiyor; uygulamadan önce GPU'yu okuyun veya sıfırlayın.</translation></message>
+        <message><source>Read a valid curve and memory offset before applying edits.</source><translation>Değişiklikleri uygulamadan önce geçerli bir eğri ve bellek ofseti okuyun.</translation></message>
+        <message><source>Core cap plus compensation exceeds 4000 MHz.</source><translation>Çekirdek üst sınırı telafiyle birlikte 4000 MHz'i aşıyor.</translation></message>
+        <message><source>Managed trial receipt missing. Check live GPU state; automatic rollback cannot be guaranteed.</source><translation>Yönetilen denemenin kaydı yok. Canlı GPU durumunu denetleyin; otomatik geri alma garanti edilemez.</translation></message>
+        <message><source>GPU busy; the root watchdog retains rollback ownership.</source><translation>GPU meşgul; geri alma sorumluluğu root gözetim sürecinde kalıyor.</translation></message>
+        <message><source>Trial decision failed</source><translation>Deneme kararı başarısız oldu</translation></message>
+        <message><source>Trial superseded or receipt unavailable</source><translation>Deneme yerini yenisine bıraktı veya kaydı okunamıyor</translation></message>
+        <message><source>Recovery still pending; check the root trial journal</source><translation>Geri alma hâlâ bekliyor; root deneme günlüğünü denetleyin</translation></message>
+        <message><source>Trial: %1</source><translation>Deneme: %1</translation></message>
+        <message><source>Trial result: %1. %2</source><translation>Deneme sonucu: %1. %2</translation></message>
+        <message><source>Reset is unavailable while another operation or fixture is active.</source><translation>Başka bir işlem veya test verisi etkinken sıfırlama yapılamaz.</translation></message>
+        <message><source>pass evidence</source><translation>başarı kanıtı</translation></message>
+        <message><source>Inferred from compatible recorded core test evidence, not proof this exact profile was tested.</source><translation>Uyumlu çekirdek testi kayıtlarından çıkarıldı; tam olarak bu profilin test edildiğini kanıtlamaz.</translation></message>
+        <message><source>failure evidence</source><translation>başarısızlık kanıtı</translation></message>
+        <message><source>Compatible recorded failure evidence; review the Health test before using this curve.</source><translation>Uyumlu bir başarısızlık kaydı var; bu eğriyi kullanmadan önce Sağlık testini inceleyin.</translation></message>
+        <message><source>Profile contains invalid or unsupported clock values; not loaded.</source><translation>Profil geçersiz veya desteklenmeyen saat değerleri içeriyor; yüklenmedi.</translation></message>
+        <message><source>Profile GPU UUID or voltage layout has changed; not loaded.</source><translation>Profilin GPU UUID'si veya voltaj düzeni değişmiş; yüklenmedi.</translation></message>
+        <message><source>Legacy profile has no GPU UUID/layout binding; re-save after verifying GPU.</source><translation>Eski profilde GPU UUID'si/düzeni bilgisi yok; GPU'yu doğruladıktan sonra yeniden kaydedin.</translation></message>
+        <message><source>Profile includes an unknown or noncanonical curve point.</source><translation>Profil bilinmeyen veya kurala uymayan bir eğri noktası içeriyor.</translation></message>
+        <message><source>Read a valid curve, device identity and memory offset before saving edits.</source><translation>Değişiklikleri kaydetmeden önce geçerli bir eğri, aygıt kimliği ve bellek ofseti okuyun.</translation></message>
+        <message><source>Invalid or reserved profile name.</source><translation>Geçersiz veya ayrılmış profil adı.</translation></message>
     </context>
     <context>
         <name>UndervoltDialog</name>
@@ -35148,6 +35184,9 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
             <source>All symptoms</source>
             <translation>Tüm belirtiler</translation>
         </message>
+        <message><source>Only the retained incident summary is available; the original event is outside the saved log scan.</source><translation>Yalnız saklanan olay özeti var; asıl olay, taranan kayıtlı günlüğün dışında.</translation></message>
+        <message><source>Incident selection changed; run the report again.</source><translation>Olay seçimi değişti; raporu yeniden çalıştırın.</translation></message>
+        <message><source>The incident is outside the saved log scan and has no retained summary.</source><translation>Olay, taranan kayıtlı günlüğün dışında ve saklanan bir özeti yok.</translation></message>
     </context>
     <context>
         <name>KernelParamsPage</name>
@@ -38768,6 +38807,9 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>a trial apply is still running: keep or revert it first</source>
             <translation>bir deneme uygulaması hâlâ sürüyor: önce onu koruyun ya da geri alın</translation>
         </message>
+        <message><source>No NVIDIA GPU detected on the PCI bus</source><translation>PCI veri yolunda NVIDIA GPU bulunamadı</translation></message>
+        <message><source>GPU is runtime suspended; no wake requested</source><translation>GPU çalışma zamanında askıda; uyandırma istenmedi</translation></message>
+        <message><source>skipped (GPU remained asleep or deferred ownership ended; no wake requested)</source><translation>atlandı (GPU uykuda kaldı veya ertelenen sahiplik sona erdi; uyandırma istenmedi)</translation></message>
     </context>
 <context>
     <name>FirewallDiff</name>
@@ -42931,6 +42973,11 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <source>The keyboard as the running effect lights it</source>
         <translation>Çalışan efektin klavyedeki görüntüsü</translation>
     </message>
+        <message><source>The audio monitor disconnected. The effect follows the screen only.</source><translation>Ses izleyicisinin bağlantısı koptu. Efekt yalnız ekranı izliyor.</translation></message>
+        <message><source>Rotate screen colors</source><translation>Ekran renklerini döndür</translation></message>
+        <message><source>Rotate sound colors</source><translation>Ses renklerini döndür</translation></message>
+        <message><source>Brightness</source><translation>Parlaklık</translation></message>
+        <message><source>Adjust the running effect only. The stored keyboard profile stays unchanged.</source><translation>Yalnız çalışan efekti ayarlar. Klavyede kayıtlı profil değişmez.</translation></message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -52599,10 +52646,6 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <translation>Tümünü kopyala</translation>
         </message>
         <message>
-            <source>Copies every section as text, for a support request. Network addresses are left out.</source>
-            <translation>Destek isteğinde kullanmak için bütün bölümleri metin olarak kopyalar. Ağ adresleri eklenmez.</translation>
-        </message>
-        <message>
             <source>Firmware Report…</source>
             <translation>Donanım yazılımı raporu…</translation>
         </message>
@@ -52666,6 +52709,7 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <source>Copied</source>
             <translation>Kopyalandı</translation>
         </message>
+        <message><source>Copies every section as text, for a support request. Network addresses and personal mount paths are left out.</source><translation>Destek isteği için tüm bölümleri metin olarak kopyalar. Ağ adresleri ve kişisel bağlama yolları dahil edilmez.</translation></message>
     </context>
     <context>
         <name>systeminfo</name>

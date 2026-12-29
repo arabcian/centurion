@@ -319,7 +319,14 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     });
     connect(&audio_, &QProcess::finished, this, [this] {
         if (usesAudio(mode_)) recover(tr("The audio monitor disconnected."));
-        else Q_EMIT changed();
+        else {
+            // A screen effect that hears sound keeps its picture; the monitor is started again, a few times.
+            if (usesScreen(mode_) && lighting::hearsSound(mode_)) {
+                if (monitorRetries_ > 0) { --monitorRetries_; QTimer::singleShot(MonitorRetryMs, this, &ReactiveLighting::syncMonitor); }
+                else status_ = tr("The audio monitor disconnected. The effect follows the screen only.");
+            }
+            Q_EMIT changed();
+        }
         startPending();
     });
     connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -1258,6 +1265,11 @@ void ReactiveLighting::readHelper() {
 void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if ((!usesAudio(mode_) && !lighting::hearsSound(mode_)) || bytes.isEmpty()) return;
+    if (monitorRetries_ == 0 && usesScreen(mode_)) {  // heard again: the warning is over
+        status_.clear();
+        Q_EMIT changed();
+    }
+    monitorRetries_ = MonitorRetries;
     pcm_.append(bytes);
     // Every sample since the last frame is kept (a quarter of a second at most): a drum hit between two frames counts.
     constexpr qsizetype most = lighting::AudioRate / 4 * lighting::AudioSampleBytes;

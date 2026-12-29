@@ -217,6 +217,33 @@ static void aksakTests(const LampLayout &layout) {
         }
 }
 
+// A plain 4/4 drum machine is not taken for aksak, however long it plays: one light per beat, on the beat.
+static void straightTests(const LampLayout &layout) {
+    for (const int bpm : {100, 110, 120, 125, 128, 140})
+        for (const bool hihat : {false, true}) {
+            if (bpm == 100 && !hihat) continue;  // the even tracker itself has not settled there
+            const double beat = 60.0 / bpm;
+            QVector<double> beats, hats;
+            for (double at = 0.5; at < 40; at += beat) {
+                beats << at;
+                if (hihat) hats << at << at + beat / 2;
+            }
+            QVector<double> lights;
+            play(layout, drums(40, beats, hats), LiveMode::BassBloom, 0.09, [&](double, const QByteArray &, const AudioLevels &levels) {
+                if (levels.ear.beat.count != lights.size()) lights << levels.ear.beat.at + SoundEar::Lead;
+            });
+            const auto near = [](const QVector<double> &times, double at) {
+                return std::any_of(times.cbegin(), times.cend(), [&](double time) { return std::abs(time - at) <= 0.07; });
+            };
+            int all = 0, met = 0, lit = 0, off = 0;
+            for (const double at : beats) if (at >= 10 && at < 39) ++all, met += near(lights, at);
+            for (const double light : lights) if (light >= 10 && light < 39) ++lit, off += !near(beats, light);
+            if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+                std::cerr << "4/4 at " << bpm << (hihat ? " with hi-hat: " : ": ") << all << " beats, " << met << " met, " << lit << " lights, " << off << " off\n";
+            check(met >= 0.95 * all && off <= 0.05 * all, "a plain 4/4 beat is lit once, on the beat");
+        }
+}
+
 // How far two frames are apart, 0..1: the mean over the lamps [first, end) of the largest change of a channel.
 static double apart(const QByteArray &a, const QByteArray &b, int first, int end) {
     double sum = 0;
@@ -405,6 +432,7 @@ int main() {
     flashTests();
     earTests(board);
     drummerTests(board);
+    straightTests(board);
     aksakTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};

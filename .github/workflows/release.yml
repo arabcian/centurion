@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
+          persist-credentials: false
       - name: The tag, the version and the release notes belong together
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -28,6 +29,12 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$v"
           test -f "docs/releases/$GITHUB_REF_NAME.md"
       - run: bash make-dist.sh
+      - name: No repository data in the archive
+        run: |
+          for f in dist/*.tar.xz; do
+            list=$(tar -tf "$f")
+            if grep -E '(^|/)\.git/' <<<"$list"; then exit 1; fi
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: source

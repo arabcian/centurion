@@ -1434,6 +1434,20 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(e.active() == "B" && e.setPaused(false));
         idle(e);
         CHECK(e.active() == "A");
+        // A CPU curve trial holds the change back too; it follows once the trial is over.
+        if (!window.ryzen_) window.ryzen_ = new RyzenTab;
+        auto *trial = window.ryzen()->findChild<TrialBar *>();
+        CHECK(trial);
+        trial->arm([] {});
+        online("0"); hold(4500);
+        CHECK(e.ac_ == false && e.sourcePending_ && e.active() == "A");
+        trial->timer_->stop();  // the trial is over (there is no helper here to answer Keep or Revert)
+        CHECK(!window.ryzen()->trialActive());
+        hold(4500);
+        CHECK(!e.sourcePending_ && e.active() == "B");
+        online("1"); hold(2400);
+        CHECK(e.active() == "A");
+        e.flips_.clear();
         // The flap breaker still counts a change made during a search: battery scene until it is quiet.
         e.flips_ = {e.clock_.elapsed(), e.clock_.elapsed(), e.clock_.elapsed()};
         lease = privileged::acquireCoSearchLease(search.get());

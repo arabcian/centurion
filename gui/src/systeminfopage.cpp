@@ -101,7 +101,7 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     root->addWidget(scroll_, 1);
 
     copy_ = primary(new QPushButton(tr("Copy All")));
-    copy_->setToolTip(tr("Copies every section as text, for a support request. Network addresses are left out."));
+    copy_->setToolTip(tr("Copies every section as text, for a support request. Network addresses and personal mount paths are left out."));
     copy_->setEnabled(false);
     connect(copy_, &QPushButton::clicked, this, &SystemInfoPage::copy);
     copied_ = new QTimer(this);

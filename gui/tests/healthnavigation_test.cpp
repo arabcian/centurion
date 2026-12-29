@@ -190,6 +190,9 @@ static void collectTest() {
     put("/sys/block/nvme0n1/device/model", "Fixture  SSD   \n");
     put("/sys/block/loop0/size", "2048\n");
     put("/sys/block/sdz/size", "0\n");  // an empty card reader
+    const QString stick = dir.path() + "/run/media/ayse/BACKUP";
+    put("/run/media/ayse/BACKUP/file", "x");
+    put("/proc/self/mountinfo", ("30 22 8:2 / " + stick + " rw - ext4 /dev/sdb1 rw\n").toUtf8());
     const auto sections = collect(dir.path());
     const auto value = [&](const QString &section, const QString &label) {
         for (const auto &s : sections)
@@ -202,6 +205,10 @@ static void collectTest() {
     CHECK(value("graphics", "Discrete").endsWith("asleep") && value("graphics", "Integrated").endsWith("awake"));
     CHECK(value("graphics", "NVIDIA driver") == "595.71");
     CHECK(value("drives", "nvme0n1").startsWith("Fixture SSD") && value("drives", "loop0").isEmpty() && value("drives", "sdz").isEmpty());
+    // The page names the mount; the copied text does not carry the user's name or the disk's label.
+    CHECK(!value("drives", stick).isEmpty());
+    const QString copied = toText(sections);
+    CHECK(copied.contains("/…: ") && !copied.contains("ayse") && !copied.contains("BACKUP"));
 }
 
 void systemInfoTest() {

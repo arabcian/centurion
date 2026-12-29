@@ -285,6 +285,7 @@ private:
     void finish();
     void pollPower(bool timerTick = false);
     void commitPowerChange(bool onAc);
+    bool cpuTrialActive() const;
     void catchUpSource();
     void runQueued();
     void retunePoll();
@@ -407,7 +408,7 @@ private:
     QTimer *debounce_ = nullptr, *uevTimer_ = nullptr, *flapRelease_ = nullptr;
     QVector<qint64> flips_;   // clock_ times of recent committed power-source changes
     bool flapHold_ = false;   // source keeps flipping: automatic switching is held until it settles
-    bool sourcePending_ = false;  // a source change was blocked (CO search, game recovery): apply it afterwards
+    bool sourcePending_ = false;  // a source change was blocked (CO search, CPU trial, game recovery): apply it afterwards
     QElapsedTimer lockWait_;      // how long the current request has waited for the scene write lock
 #ifdef CENTURION_HOME_TEST
     static constexpr int LOCK_WAIT_MAX_MS = 1000;

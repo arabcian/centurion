@@ -152,6 +152,15 @@ Section graphics(const QString &root) {
     return b.section;
 }
 
+// The usual system mount points are named as they are; any other path keeps only where it hangs.
+QString copiedMountPoint(const QString &point) {
+    static const QStringList usual{"/", "/boot", "/boot/efi", "/efi", "/home", "/nix", "/nix/store", "/opt", "/srv", "/tmp", "/usr", "/var", "/var/cache", "/var/log"};
+    if (usual.contains(point)) return point;
+    for (const auto *base : {"/run/media/", "/media/", "/mnt/", "/home/"})
+        if (point.startsWith(QLatin1String(base))) return QLatin1String(base) + QStringLiteral("…");
+    return QStringLiteral("/…");
+}
+
 Section drives(const QString &root) {
     Builder b{{QStringLiteral("drives"), tr("Drives"), {}}};
     const QDir blocks(root + QStringLiteral("/sys/block"));
@@ -178,6 +187,7 @@ Section drives(const QString &root) {
         if (!room) continue;
         const int percent = qRound(100.0 * double(used) / double(room));
         b.add(m.point, tr("%1 of %2 used (%3%) · %4").arg(size(used), size(room)).arg(percent).arg(m.type), false, percent >= 90);
+        b.section.rows.last().copyLabel = copiedMountPoint(m.point);
     }
     return b.section;
 }
@@ -271,7 +281,7 @@ QString toText(const QList<Section> &sections) {
     QStringList out;
     for (const Section &s : sections) {
         QStringList lines{s.title};
-        for (const Row &row : s.rows) if (!row.local) lines << QStringLiteral("  %1: %2").arg(row.label, row.value);
+        for (const Row &row : s.rows) if (!row.local) lines << QStringLiteral("  %1: %2").arg(row.copyLabel.isEmpty() ? row.label : row.copyLabel, row.value);
         if (lines.size() > 1) out << lines.join(QLatin1Char('\n'));
     }
     return out.join(QStringLiteral("\n\n")) + QLatin1Char('\n');
