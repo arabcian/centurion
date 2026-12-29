@@ -16,9 +16,11 @@
 //! controller only shows a frame when it gets idle time after it. All 319 lamps (40 reports) plus
 //! 32 ms of idle give 6.6 frames/s, the 102 keys plus 9 reports for the strips 10.3, the keys alone
 //! 12.6. Sending without a pause, or keys more than about 15 times a second, shows *fewer* frames
-//! (1.5 and 3 per second). Hence [`Painter`] and [`FRAME_PERIOD`].
+//! (1.5 and 3 per second). Hence [`Painter`] and [`FRAME_PERIOD`]. A frame on a beat carries the keys alone,
+//! 13 reports instead of 22, so that it shows 27 ms earlier; the strips follow with the next frame.
 
 use super::{feature_len, hid_ids, hidraw_dirs, is_spectrum_candidate, is_spectrum_product, Error, Result, Rgb, REPORT_ID, REPORT_LEN};
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -218,12 +220,14 @@ pub struct Painter {
     sent: Vec<Option<[u8; 4]>>,
     /// Strip lamp to begin with: the first one that did not fit last time.
     turn: usize,
+    /// The last frame left the strips out.
+    strips_wait: bool,
 }
 
 impl Painter {
     pub fn new(lamps: Vec<Lamp>) -> Self {
         let n = lamps.len();
-        Painter { lamps, target: vec![[0; 4]; n], sent: vec![None; n], turn: 0 }
+        Painter { lamps, target: vec![[0; 4]; n], sent: vec![None; n], turn: 0, strips_wait: false }
     }
 
     /// The newest frame: a colour per lamp, in lamp-id order.
@@ -237,26 +241,43 @@ impl Painter {
     pub fn pending(&self) -> bool { self.sent.iter().zip(&self.target).any(|(s, t)| *s != Some(*t)) }
 
     /// The next reports, which the caller must send. Empty = the keyboard shows the newest frame.
-    pub fn reports(&mut self) -> Vec<Vec<u8>> {
+    /// `beat`: the keys alone, as fast as they go, unless the strips have waited since the last frame.
+    pub fn reports(&mut self, beat: bool) -> Vec<Vec<u8>> {
+        let (out, first_left, waiting) = self.plan(beat);
+        for (_, ids) in &out {
+            for &i in ids { self.sent[i] = Some(self.target[i]); }
+        }
+        if let Some(next) = first_left { self.turn = next; }
+        self.strips_wait = waiting;
+        let mut out: Vec<Vec<u8>> = out.into_iter().map(|(report, _)| report).collect();
+        complete(&mut out);
+        out
+    }
+
+    /// How many reports the next frame takes.
+    pub fn cost(&self) -> usize { self.plan(false).0.len() }
+
+    /// The next reports with their lamps, the first strip lamp that found no room, and whether the strips were left out.
+    fn plan(&self, beat: bool) -> (Vec<Packed>, Option<usize>, bool) {
         let n = self.lamps.len();
         let changed = |i: &usize| self.sent[*i] != Some(self.target[*i]);
         let keys: Vec<usize> = (0..n).filter(|&i| self.lamps[i].key != 0).filter(changed).collect();
         let strips: Vec<usize> = (0..n).map(|k| (self.turn + k) % n).filter(|&i| self.lamps[i].key == 0).filter(changed).collect();
         let mut out = pack(&keys, &self.target);
+        if beat && !out.is_empty() && !strips.is_empty() && !self.strips_wait { return (out, None, true); }
         let room = FRAME_REPORTS.saturating_sub(out.len()).max(1);
-        out.extend(pack(&strips, &self.target).into_iter().take(room));
-        for (_, ids) in &out {
-            for &i in ids { self.sent[i] = Some(self.target[i]); }
-        }
-        if let Some(&next) = strips.iter().find(|&&i| self.sent[i] != Some(self.target[i])) { self.turn = next; }
-        let mut out: Vec<Vec<u8>> = out.into_iter().map(|(report, _)| report).collect();
-        complete(&mut out);
-        out
+        let packed = pack(&strips, &self.target);
+        let left = packed.iter().skip(room).flat_map(|(_, ids)| ids).copied().collect::<HashSet<_>>();
+        out.extend(packed.into_iter().take(room));
+        (out, strips.into_iter().find(|i| left.contains(i)), false)
     }
 }
 
+/// A report and the lamps it carries.
+type Packed = (Vec<u8>, Vec<usize>);
+
 /// Reports for `ids` with the lamps each one carries. Runs of 8+ neighbours in one colour go as a range.
-fn pack(ids: &[usize], colors: &[[u8; 4]]) -> Vec<(Vec<u8>, Vec<usize>)> {
+fn pack(ids: &[usize], colors: &[[u8; 4]]) -> Vec<Packed> {
     let mut out = Vec::new();
     let mut single = Vec::new();
     let mut rest = ids;
@@ -453,7 +474,7 @@ mod tests {
         for frame in 0..4u8 {
             let colors: Vec<_> = (0..319).map(|i| Rgb(i as u8, 100 + frame, 1)).collect();
             p.set(&colors).unwrap();
-            let reports = p.reports();
+            let reports = p.reports(false);
             assert_eq!(reports.len(), FRAME_REPORTS);
             assert!(reports[..21].iter().all(|r| r[2] == 0));
             assert_eq!(reports[21][2], UPDATE_COMPLETE);
@@ -463,9 +484,9 @@ mod tests {
         }
         assert_eq!(strips.len(), 217);  // 28 reports, 9 a frame: nobody waits longer than four frames
         // Without a new frame the rest follows, then nothing is sent any more.
-        while p.pending() { let r = p.reports(); assert!(!r.is_empty()); apply(&mut held, &r); }
+        while p.pending() { let r = p.reports(false); assert!(!r.is_empty()); apply(&mut held, &r); }
         assert_eq!(held, p.target);
-        assert!(p.reports().is_empty());
+        assert!(p.reports(false).is_empty());
     }
 
     #[test]
@@ -473,14 +494,43 @@ mod tests {
         let mut p = Painter::new(keyboard());
         let mut colors = vec![Rgb(0, 0, 0); 319];
         p.set(&colors).unwrap();
-        assert_eq!(p.reports().len(), 2);  // black is written too: what the lamps showed before is unknown
+        assert_eq!(p.reports(false).len(), 2);  // black is written too: what the lamps showed before is unknown
         assert!(!p.pending());
         colors[5] = Rgb(1, 2, 3);
         colors[200] = Rgb(4, 5, 6);
         p.set(&colors).unwrap();
         let mut held = vec![[0; 4]; 319];
-        assert_eq!(apply(&mut held, &p.reports()), [5, 200]);
+        assert_eq!(apply(&mut held, &p.reports(false)), [5, 200]);
         assert!(p.set(&colors[1..]).is_err());
+    }
+
+    #[test]
+    fn painter_sends_the_keys_alone_on_a_beat() {
+        let mut p = Painter::new(keyboard());
+        let frame = |n: u8| (0..319).map(|i| Rgb(i as u8, n, 1)).collect::<Vec<_>>();
+        let mut held = vec![[9; 4]; 319];
+        p.set(&frame(0)).unwrap();
+        while p.pending() { let r = p.reports(false); apply(&mut held, &r); }
+        p.set(&frame(1)).unwrap();
+        assert_eq!(p.cost(), FRAME_REPORTS);
+        let reports = p.reports(true);
+        assert_eq!((reports.len(), reports[12][2]), (13, UPDATE_COMPLETE));
+        assert_eq!(apply(&mut held, &reports), (0..102).collect::<Vec<_>>());
+        // A second beat right after it must not keep the strips waiting for ever.
+        p.set(&frame(2)).unwrap();
+        assert_eq!(p.reports(true).len(), FRAME_REPORTS);
+        p.set(&frame(3)).unwrap();
+        assert_eq!(p.reports(true).len(), 13);
+        // Without another frame the strips follow by themselves.
+        assert!(p.pending() && !p.reports(false).is_empty());
+        // A beat that changes the strips alone shows them.
+        let mut p = Painter::new(keyboard());
+        p.set(&frame(0)).unwrap();
+        while p.pending() { p.reports(false); }
+        let mut colors = frame(0);
+        colors[200] = Rgb(1, 2, 3);
+        p.set(&colors).unwrap();
+        assert_eq!(p.reports(true).len(), 1);
     }
 
     #[test]
