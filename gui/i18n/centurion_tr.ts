@@ -4161,8 +4161,16 @@ Yine de uygulansın mı? (yönetici parolası istenir)</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="859"/>
-            <source>Enter an RPM value first</source>
-            <translation>Önce bir dev/dk değeri girin</translation>
+            <source>Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.</source>
+            <translation>Sabit hız: %1 ile %2 dev/dk arası. 0, Otomatik demektir; fan durdurulamaz.</translation>
+        </message>
+        <message>
+            <source>Enter a speed from %1 to %2 RPM, or 0 for Auto.</source>
+            <translation>%1 ile %2 dev/dk arasında bir hız girin. 0, Otomatik demektir.</translation>
+        </message>
+        <message>
+            <source>A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested.</source>
+            <translation>Fan buradan durdurulamaz: donanım yazılımı 0 değerini Otomatik sayar, bu yüzden Otomatik istendi.</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="865"/>
@@ -4884,12 +4892,12 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>okunabilen veri yok</translation>
         </message>
         <message>
-            <source>Type a target RPM (1–%1) and press Enter or Set.
-Firmware-reported range is %2–%1; below %2 the EC may clamp it —
-the RPM column shows what it really runs at.
+            <source>Type a target RPM (%2–%1) and press Enter or Set.
+0 means Auto: this firmware has no value that stops a fan.
+The RPM column shows what it really runs at.
 Fan targets are usually honoured only in the Custom profile.</source>
-            <translation>Hedef fan hızını (1–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
-Donanım yazılımının bildirdiği aralık %2–%1. EC, %2 altındaki değerleri sınırlandırabilir.
+            <translation>Hedef fan hızını (%2–%1 dev/dk) girin ve Enter’a veya Ayarla’ya basın.
+0, Otomatik demektir: bu donanım yazılımında fanı durduran bir değer yok.
 Gerçek hız devir sütununda gösterilir.
 Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         </message>
