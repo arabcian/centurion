@@ -35,6 +35,8 @@ public:
     void applyReset();
     QString resetScope() const;  // what Reset voltages puts back, in words
     bool trialActive() const;
+    /// A quit signal: ends a running trial. True once nothing is left to undo.
+    bool prepareForShutdown();
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -161,6 +163,7 @@ private:
     bool monStreamGotSample_ = false;
     int streamMs_ = 2000;  // the interval the running stream was started with
     TrialBar *trial_ = nullptr;
+    bool exitRevertAsked_ = false;
     void revertTrial(quint64 id);  // "Trial apply": auto-revert unless kept
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     bool trialRevert_ = false;  // the next runOp is a trial's revert

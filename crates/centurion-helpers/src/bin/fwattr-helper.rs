@@ -188,7 +188,14 @@ fn write_one(path_v: Option<&Value>, value_v: Option<&Value>, expected: Option<&
             }
             match write_verified(&[&t]).pop().flatten() {
                 None => json!({"path": path_json, "ok": true}),
-                Some(m) => json!({"path": path_json, "ok": false, "error": m}),
+                Some(m) => {
+                    // As the batch path: put the previous value back (a zero one cannot be written).
+                    let Some(value) = original.filter(|&v| v > 0) else { return json!({"path": path_json, "ok": false, "error": m}) };
+                    let undo = Target { real: t.real.clone(), attr: t.attr.clone(), value };
+                    let rollback = write_verified(&[&undo]).pop().flatten();
+                    json!({"path": path_json, "ok": false, "error": m,
+                           "rolled_back": rollback.is_none(), "rollback_error": rollback})
+                }
             }
         },
     }

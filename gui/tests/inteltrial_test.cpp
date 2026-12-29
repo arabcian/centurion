@@ -81,6 +81,7 @@ struct IntelTabTestAccess {
     void tick() { t.tjOn_->setChecked(true); t.pl1_.on->setChecked(true); }
     void load(const QJsonObject &p) { t.setProfile(p); }
     QJsonObject profile() { return t.currentProfile(); }
+    bool shutdown() { return t.prepareForShutdown(); }
     void revertNow() { t.trial_->findChildren<QPushButton *>().last()->click(); }
 };
 
@@ -334,6 +335,17 @@ int main(int argc, char **argv) {
     reply(ok);
     CHECK(!tab.trialActive());
     if (pendingReply) reply(ok);
+
+    // A quit signal ends a running trial and waits for the reset.
+    a.apply();
+    reply(ok);
+    CHECK(tab.trialActive());
+    pendingOp.clear();
+    CHECK(!a.shutdown() && pendingOp == QStringLiteral("reset") && !pendingHold);
+    reply(ok);
+    if (pendingReply) reply(ok);  // status read
+    CHECK(a.shutdown());
+
     a.trial()->findChild<QCheckBox *>()->setChecked(false);
     return profiles();
 }

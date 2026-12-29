@@ -747,7 +747,7 @@ pub fn aod_get() -> Value {
 /// running timings are still the earlier ones until the next boot).
 pub fn aod_snapshot() -> Value {
     match aod_supported().and_then(|_| aod_load()) {
-        Ok(b) => aod_snapshot_of(&b, Path::new(PENDING).exists()),
+        Ok(b) => aod_snapshot_of(&b, boot_image().is_some_and(|img| img != b)),
         Err(e) => json!({"available": false, "error": e}),
     }
 }
@@ -985,7 +985,11 @@ pub fn aod_restore() -> Value {
         // Kept out of the restore chain (.prerestore): a second Restore steps
         // further back instead of undoing the first one.
         let backup = save_backup(&cur, ".prerestore")?;
+        // Back at the image the firmware booted with: nothing is waiting for a reboot any more.
+        let back_at_boot = boot_image().is_some_and(|img| img == data);
         if let Err(r) = aod_write(&data, &cur, &backup) { return Ok(r); }
+        // Dropped before the rename below takes the file it points to away.
+        if back_at_boot { let _ = fs::remove_file(PENDING); }
         // The restored image is now current: retire it so a second restore
         // steps back further instead of re-applying the same file.
         let _ = fs::rename(&src, src.with_extension("bin.restored"));

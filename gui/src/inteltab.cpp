@@ -1815,6 +1815,13 @@ void IntelTab::renderStatus() {
 
 bool IntelTab::trialActive() const { return trial_ && trial_->running(); }
 
+bool IntelTab::prepareForShutdown() {
+    if (busy_) return false;  // an apply in flight offers its trial when it returns
+    // A revert that fails keeps the trial counting down, and the program stays until one works.
+    if (trialActive() && !exitRevertAsked_) { exitRevertAsked_ = true; revertTrial(trialId_); }
+    return !busy_ && !trialActive();
+}
+
 void IntelTab::revertTrial(quint64 id) {
     if (id != trialId_) { log(tr("Trial revert dropped: a newer write replaced that trial."), "cmd"); return; }
     if (busy_) { QTimer::singleShot(1500, this, [this, id] { revertTrial(id); }); return; }
