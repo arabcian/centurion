@@ -78,8 +78,8 @@ fn capture(power:bool, mem_lock:bool) -> Result<Value,String> {
     let mask = vfcurve::get_boost_mask(g)?;
     let memory = limits::get_clock_offsets(0).mem_offset_mhz.ok_or("VRAM offset unavailable")?;
     if !limits::foreign_memory_offsets(0)?.is_empty() { return Err("Foreign memory P-state offsets; trial refused".into()); }
-    let core = limits::recorded_lock("core_cap",0).ok_or("Prior core lock unknown; use Reset All before Trial")?;
-    let lock = if mem_lock { limits::recorded_lock("mem_lock",0).ok_or("Prior memory lock unknown; unlock VRAM before Trial")? } else { None };
+    let core = limits::lock_state("core_cap",0).ok_or("Prior core lock unknown; use Reset All before Trial")?;
+    let lock = if mem_lock { limits::lock_state("mem_lock",0).ok_or("Prior memory lock unknown; unlock VRAM before Trial")? } else { None };
     let pw = if power { Some(power_mw()?) } else { None };
     if gpu::curve_device_identity(0,g,&name)? != device || vfcurve::read_clock_offsets(g)? != ct {
         return Err("GPU changed during trial capture".into());
@@ -184,7 +184,11 @@ fn restore(v:&Value) -> Result<(),String> {
     // Never raise/release a cap over the trial curve. Clear only GPU-domain CT,
     // restore its old cap, then memory and the exact prior CT entries.
     ops::reset_vf_offsets_verified(0,Some(crate::types::Domain::Gpu))?;
-    match core { Some((lo,hi))=>limits::set_gpu_locked_clocks(lo,hi,0)?, None=>limits::reset_gpu_locked_clocks(0)? }
+    match core {
+        Some((lo,hi))=>limits::set_gpu_locked_clocks(lo,hi,0)?,
+        // A driver without clock locks has none to release.
+        None=>if let Err(e)=limits::reset_gpu_locked_clocks(0) { if !crate::nvml::unsupported(&e) { return Err(e); } }
+    }
     if v["touch_mem_lock"]==true {
         match lock { Some((lo,hi))=>limits::set_mem_locked_clocks(lo,hi,0)?,None=>limits::reset_mem_locked_clocks(0)? }
     }
@@ -210,6 +214,17 @@ fn restore(v:&Value) -> Result<(),String> {
 fn rollback(mut v:Value) -> Result<String,String> {
     if v["state"]!="active" { return Err("Trial not active; see journal".into()); }
     let live=ops::retry(||settled(&v));
+    // A power limit that somebody else moved (nvidia-powerd, firmware) stays as it is; the rest still goes back.
+    let mut moved=None;
+    if let Ok(l)=&live {
+        if v["touch_power"]==true && l["power_mw"]!=v["target"]["power_mw"] {
+            moved=l["power_mw"].as_u64();
+            v["touch_power"]=json!(false);
+            v["baseline"]["power_mw"]=Value::Null;
+            v["target"]["power_mw"]=Value::Null;
+        }
+    }
+    let live=live.map(|mut l| { if moved.is_some() { l["power_mw"]=Value::Null; } l });
     // Only what somebody else wrote is left alone. A driver that does not answer proves no such thing.
     let foreign=match &live {
         Ok(live) if *live==v["baseline"] || *live==v["target"] => None,
@@ -228,10 +243,12 @@ fn rollback(mut v:Value) -> Result<String,String> {
     save(&v)?;
     let r=live.and_then(|live| if live==v["baseline"] { Ok(()) } else { ops::retry(||restore(&v)) });
     if let Err(e)=r { return recover(v,&format!("The previous settings could not be put back ({e})")); }
+    let note=moved.map(|mw|format!("The power limit was changed elsewhere and stays at {} W.",mw/1000));
     v["state"]=json!("restored");
-    v["detail"]=Value::Null;
+    v["detail"]=json!(note);
     save(&v)?;
-    Ok("Previous GPU settings restored and verified (lock ranges based on nvcurve records).".into())
+    let done="Previous GPU settings restored and verified (lock ranges based on nvcurve records).";
+    Ok(match note { Some(n)=>format!("{done} {n}"), None=>done.into() })
 }
 /// Ends a trial that has no verified target: its apply or its rollback died, or was never recorded. Nobody else
 /// writes the GPU meanwhile, so what differs from the baseline is the trial's. The previous curve cannot be put

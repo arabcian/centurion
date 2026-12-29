@@ -20,6 +20,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed
 - **NVIDIA: an unconfirmed trial no longer stays because one driver call failed.** The way back is tried again and ends at stock when the previous
   settings cannot be put back. A reset to stock no longer writes the old offsets back when it cannot be verified.
+- **GPU trial:** a power limit changed elsewhere no longer keeps the whole trial in place, the first trial after a restart no longer asks for
+  Reset All, and cards without clock locks can be tried.
+- Curve test results are no longer lost when the power limit cannot be read or the base curve moved with temperature. A test of another GPU is
+  no longer labelled with the NVIDIA curve.
 - The GPU curve guard also resets the VRAM offset, and ends a running trial together with the VRAM lock and power limit it had set.
 - **A device that went away no longer blocks scene and preset switches.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.

@@ -230,8 +230,9 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     const QJsonArray crashed = gpustress::settle(curvehistory::bootId());
     if (!crashed.isEmpty()) {
         const QJsonObject c = crashed.last().toObject();
-        const QString msg = tr("The machine went down during the GPU test (GPU curve: %1). Use a higher voltage before trusting it.")
-            .arg(curvevalues::label(c.value(QStringLiteral("curve")).toString(), c.value(QStringLiteral("curve_fp")).toString()));
+        const QString curve = curvevalues::label(c.value(QStringLiteral("curve")).toString(), c.value(QStringLiteral("curve_fp")).toString());
+        const QString msg = curve.isEmpty() ? tr("The machine went down during the GPU test.")
+            : tr("The machine went down during the GPU test (GPU curve: %1). Use a higher voltage before trusting it.").arg(curve);
         note(msg, theme::DANGER);
         crashNote_ = true;
         QTimer::singleShot(0, this, [this, msg] { Q_EMIT alert(tr("GPU test: the machine went down"), msg); });
@@ -357,9 +358,12 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     for (const gpustress::Device &d : std::as_const(devices_))
         if (d.pci == pci_) vendorId_ = d.vendorId;
     deviceName_ = device_->currentText();
-    curve_ = CurvePage::currentState(QStringLiteral("gpu"));  // what the result is about: the curve in effect at the start
+    // What the result is about: the curve in effect at the start. The journal's GPU curve is the NVIDIA card's;
+    // a test of another GPU names none.
+    const bool curveCard = vendorId_ == gpustress::NVIDIA;
+    curve_ = curveCard ? CurvePage::currentState(QStringLiteral("gpu")) : QString();
     curveJournal_ = curvehistory::gpuJournalToken({}, &curveJournalVerified_);
-    curveRecord_ = CurvePage::currentCurve(QStringLiteral("gpu"));
+    curveRecord_ = curveCard ? CurvePage::currentCurve(QStringLiteral("gpu")) : QJsonObject();
     bool complete = false;
     curveChanged_ = !curveJournal_ || curveJournal_ != curvehistory::gpuJournalToken({}, &complete);
     curveJournalVerified_ = curveJournalVerified_ && complete;
@@ -478,7 +482,7 @@ QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     // Such a run remains visible in history but does not establish a curve verdict.
     bool firstComplete=false, lastComplete=false;
     result[QStringLiteral("curve_unchanged")] = !curveChanged_ && curveJournal_ && curveJournal_ == curvehistory::gpuJournalToken({}, &firstComplete)
-        && CurvePage::currentCurve(QStringLiteral("gpu")) == curveRecord_
+        && (curve_.isEmpty() || CurvePage::currentCurve(QStringLiteral("gpu")) == curveRecord_)
         && curveJournal_ == curvehistory::gpuJournalToken({}, &lastComplete);
     result["curve_journal_verified"] = curveJournalVerified_ && firstComplete && lastComplete;
 

@@ -85,7 +85,7 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
                     v["gpc_offset_mhz"] = json!(offs.gpc_offset_mhz);
                     v["power_limit_mw"] = json!(limits::current_power_limit_mw(gpu_index as u32).ok());
                     v["core_cap_record"] = json!(limits::recorded_lock("core_cap",gpu_index as u32).map(|range|json!({"range":range})));
-                    v["mem_lock_record"] = json!(limits::mem_lock_state(gpu_index as u32).map(|range|json!({"range":range})));
+                    v["mem_lock_record"] = json!(limits::lock_state("mem_lock",gpu_index as u32).map(|range|json!({"range":range})));
                 }
                 let device_after = gpu::curve_device_identity(gpu_index,g,&name).ok();
                 if device_before.is_none() || device_before != device_after {
