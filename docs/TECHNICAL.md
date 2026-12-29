@@ -330,8 +330,13 @@ limits, 5-point curve).
   others; afterwards any other P-state that holds something else goes to 0.
 - **VRAM offset unit**: Centurion counts MHz of memory clock, NVML the transfer
   rate (twice that). +1500 in Centurion is +3000 in NVML and in `nvidia-settings`.
-- **`reset_gpu_curve` origins** (root helper): none / `manual` = curve and core cap;
-  `scene` = also the VRAM offset; `trial` = also the VRAM lock and power limit.
+- **`reset_gpu_curve` origins** (root helper): none (the guard after a driver fault) = curve, core cap
+  and VRAM offset, after a running trial was ended at stock with every limit it had set; `scene` = the same,
+  refused during a trial; `trial` = ends the trial with that ID and puts the previous settings back.
+- **End of a GPU trial** (`trial.rs`): a failed driver call is tried again. If the previous settings still
+  cannot be put back, the GPU goes to stock; if that fails too the journal stays `restoring`, other GPU writes
+  are refused, and the worker and the next write try again. `unknown` means that something else changed the GPU,
+  or that the apply itself failed.
 - **Simulated card** (`crates/nvcurve/src/sim.rs`, tests only): NvAPI and NVML entry
   points of a fake GPU behind the real apply / reset / rollback code. `sim_tests.rs`
   fails every single driver call of every switch, on drivers that behave differently.
