@@ -26,7 +26,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Fixed
 - **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
-  Auto and says why: the firmware has no value that stops a fan. A speed outside the fan's range is answered with that range.
+  Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
+  fan's range and what 0 means; a speed outside the range is answered with it.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget

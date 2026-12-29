@@ -2720,7 +2720,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 autoBox->setChecked(true);
                 setFanAuto(key);
             });
-            connect(autoBox, &QCheckBox::clicked, this, [this, key, edit, set, maxBox, lo](bool on) {
+            connect(autoBox, &QCheckBox::clicked, this, [this, key, edit, set, maxBox, lo, top](bool on) {
                 maxBox->setChecked(false);
                 edit->setEnabled(!on);
                 set->setEnabled(!on);
@@ -2729,6 +2729,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 if (edit->text().isEmpty()) edit->setText(QString::number(lo > 0 ? lo : 2000));
                 edit->setFocus();
                 edit->selectAll();
+                // Nobody can know what the firmware makes of a 0, so it is said while the speed is chosen.
+                showStatus(tr("Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.").arg(std::max(1, lo)).arg(top), 15000);
             });
             dials::Rotor *rotor = nullptr;
             if (columns) {

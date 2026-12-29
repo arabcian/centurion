@@ -314,6 +314,7 @@ static void fans() {
     for (const auto &fan : h.fans_) CHECK(fan.autoBox->isChecked() && !fan.maxBox->isChecked() && !fan.target->isEnabled() && !fan.set->isEnabled());
     // An unticked Auto beside a typed number is still somebody about to press Set.
     f.autoBox->click();
+    CHECK(h.status_->text().contains("1000 to 5000") && h.status_->text().contains("0 means Auto"));
     f.target->setText("2500");
     f.target->clearFocus();
     h.refreshDevice();

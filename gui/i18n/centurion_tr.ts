@@ -4156,6 +4156,10 @@ Yine de uygulansın mı? (yönetici parolası istenir)</translation>
         </message>
         <message>
             <location filename="work/gui/src/hometab.cpp" line="859"/>
+            <source>Fixed speed: %1 to %2 RPM. 0 means Auto; a fan cannot be stopped.</source>
+            <translation>Sabit hız: %1 ile %2 dev/dk arası. 0, Otomatik demektir; fan durdurulamaz.</translation>
+        </message>
+        <message>
             <source>Enter a speed from %1 to %2 RPM, or 0 for Auto.</source>
             <translation>%1 ile %2 dev/dk arasında bir hız girin. 0, Otomatik demektir.</translation>
         </message>
