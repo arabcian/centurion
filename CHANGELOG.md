@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### New page layout, drawn plainly
+- The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
+  glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
+
 ### Scenes, lighting, System Info and packaging
 - A failed lighting, keyboard light or brightness step no longer drops the game scene's GPU curve.
 - After a game, a power source with no scene of its own goes back to the scene from before the game.
@@ -15,10 +19,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A plain 4/4 beat is no longer taken for an aksak rhythm.
 - `make-dist.sh` no longer packs `.git` into the source archive at random.
 - Missing Turkish texts, among them the GPU curve safety warnings, are translated.
-
-### New page layout, drawn plainly
-- The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
-  glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
 
 ### "Back to stock" no longer writes a low clock back as a limit
 - With boost off the kernel reports the nominal clock as the highest one. Centurion recorded that as your setting and wrote it back once boost was on
