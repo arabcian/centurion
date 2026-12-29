@@ -82,6 +82,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Choose at least one group.</source><translation>En az bir grup seçin.</translation></message>
         <message><source>Choose at least one situation.</source><translation>En az bir durum seçin.</translation></message>
         <message><source>All groups</source><translation>Bütün gruplar</translation></message>
+        <message><source>Unfinished calibration: %1 left</source><translation>Yarım kalan kalibrasyon: %1 kaldı</translation></message>
+        <message><source>Resume</source><translation>Sürdür</translation></message>
+        <message><source>Measures for the time that was left, with the same choices. What was measured before counts.</source><translation>Kalan süre kadar, aynı seçimlerle ölçer. Önceki ölçümler sayılır.</translation></message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Does not offer it again. The finished measurements stay.</source><translation>Bir daha önermez. Biten ölçümler kalır.</translation></message>
         <message numerus="yes"><source>%n group(s)</source><translation><numerusform>%n grup</numerusform></translation></message>
         <message><source>about %1</source><translation>yaklaşık %1</translation></message>
         <message><source>every value has been measured, new runs refine the result</source><translation>her değer ölçülmüş, yeni ölçümler sonucu iyileştirir</translation></message>
@@ -18376,6 +18381,7 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Calibration stopped — recovery journals clear.</source>
             <translation>Kalibrasyon durduruldu — kurtarma günlükleri temiz.</translation>
         </message>
+        <message><source>An unfinished calibration with %1 min left can be resumed.</source><translation>Yarım kalan kalibrasyon sürdürülebilir (%1 dk kaldı).</translation></message>
         <message>
             <source>Another calibration is scheduled for the next boot.</source>
             <translation>Bir sonraki açılış için başka bir kalibrasyon zamanlanmış.</translation>
