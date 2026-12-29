@@ -1633,11 +1633,17 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
     }
     // A trial nobody kept in time goes back first, whatever became of its timer. So does a running one when something
     // else is about to be written: a value nobody confirmed must not become the ground others build on.
-    if let Some(t) = trial::load().filter(|t| t.left_ms() <= 0 || OP.get().is_some_and(|i| trial::ENDED_BY.contains(&i.op.as_str()))) {
+    let ends_trial = OP.get().is_some_and(|i| trial::ENDED_BY.contains(&i.op.as_str()));
+    if let Some(t) = trial::load().filter(|t| t.due_in_ms() <= 0 || ends_trial) {
         let preset = st.preset.clone();
         let reverted = t.revert(&mut st);
         if let Err(e) = st.save() { return json!({"ok": false, "error": e, "state": summary(&st)}); }
         record_history("trial", preset, &reverted, &reverted, None);
+        // The originals take the place of what the trial would still bring back.
+        if full_recovery { trial::clear(); }
+        else if ends_trial && trial::load().is_some() {
+            return json!({"ok": false, "applied": false, "error": "a trial could not be taken back yet; it is tried again shortly, nothing else was changed", "state": summary(&st)});
+        }
     }
     let info = OP.get();
     let preset_before = st.preset.clone();
