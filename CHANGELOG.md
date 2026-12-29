@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Lenovo firmware
+- **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level and GPU power limits.** Mapped from that BIOS's
+  ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU. The
+  Dynamic Boost floor stays off: this BIOS sets it back to 0.
+- **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
+  the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
+
 ### Sound effects
 - **They wake the computer less.** Centurion reads the sound from PipeWire itself instead of through `parec`, which stays for PulseAudio. The window
   wakes 31 instead of 111 times a second while music plays (measured in a virtual machine with a virtual output, not on a laptop).

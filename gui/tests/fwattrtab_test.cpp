@@ -60,6 +60,7 @@ int firmwareHelper(char **argv) {
             QJsonObject o{{"min", key == QByteArray("ctgp") ? 5 : 1}, {"max", key == QByteArray("ctgp") ? 150 : 25}};
             if (ec.contains(key) && !has("deaf")) { o["value"] = ec.value(key); o["writable"] = !has("fixed"); }
             else { o["error"] = "no answer"; o["writable"] = false; }
+            if (has("list") && key == QByteArray("ctgp")) { o["min"] = 80; o["max"] = 150; o["allowed"] = QJsonArray{80, 85, 120, 130, 135, 150}; }
             values[key] = o;
         }
         reply["acpi"] = true;
@@ -216,6 +217,21 @@ static void limits(FwattrTab &f) {
     idle(f);
     CHECK(f.status_->text().contains("140 requested, the firmware holds 135") && row(f, "gpu_nv_ctgp").info.current == 135);
     QFile::remove(root + "/clamp");
+
+    // Firmware that lists its values instead of a range: only those are sent, a value in between goes to the nearest one.
+    put(root + "/list", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").spin->minimum() == 80 && row(f, "gpu_nv_ctgp").spin->singleStep() == 5);
+    row(f, "gpu_nv_ctgp").spin->setValue(123);
+    CHECK(f.snapped(row(f, "gpu_nv_ctgp")) == 120);
+    row(f, "gpu_nv_ctgp").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
+    QFile::remove(root + "/list");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").info.wmiAllowed.isEmpty() && row(f, "gpu_nv_ctgp").spin->singleStep() == 1);
 
     // The inspector's access column: the app lock and a row that may not be written (FW-10).
     const auto access = [&] {

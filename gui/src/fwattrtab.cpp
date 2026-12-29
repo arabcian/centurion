@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <QFontMetrics>
 #include <memory>
+#include <numeric>
 #include "fwattrtab.h"
 #include "hometab.h"
 #include "nextbootcheck.h"
@@ -1066,6 +1067,9 @@ bool FwattrTab::touched(const Row &r) {
 /// in firmware-specific ways, so it's never sent).
 int FwattrTab::snapped(const Row &r) const {
     const int v = r.spin->value();
+    if (r.info.viaWmi() && !r.info.wmiAllowed.isEmpty())  // the firmware's own list; a value in between goes to the nearest one
+        return *std::min_element(r.info.wmiAllowed.cbegin(), r.info.wmiAllowed.cend(),
+                                 [v](int a, int b) { return std::abs(a - v) < std::abs(b - v); });
     if (r.info.viaWmi() || !r.info.ranged || r.info.step <= 1) return v;
     const int first = std::max(0, (1 - r.info.min + r.info.step - 1) / r.info.step);
     const int last = (r.info.max - r.info.min) / r.info.step;
@@ -1251,7 +1255,7 @@ void FwattrTab::applySysfs(const QList<int> &changed, const QJsonArray &items, c
 QJsonObject FwattrTab::wmiRequest(const QString &op, const QList<int> &indices) const {
     QJsonObject values, expected;
     for (int i : indices) {
-        values[rows_[i].info.wmiKey] = rows_[i].spin->value();
+        values[rows_[i].info.wmiKey] = snapped(rows_[i]);
         expected[rows_[i].info.wmiKey] = rows_[i].info.current;
     }
     return {{"op", op}, {"values", values}, {"expected", expected}};
@@ -1302,7 +1306,7 @@ void FwattrTab::applyWmi(const QList<int> &indices, const QJsonArray &undo) {
         QStringList changes;
         for (int index : indices) {
             const Row &row = rows_[index];
-            changes << tr("%1: %2 → %3").arg(row.info.wmiKey).arg(row.info.current).arg(row.spin->value());
+            changes << tr("%1: %2 → %3").arg(row.info.wmiKey).arg(row.info.current).arg(snapped(row));
         }
         comparison_->appendPlainText(tr("Before apply → requested (WMAE): %1").arg(changes.join(", ")));
     }
@@ -1404,6 +1408,12 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                     row.spin->setRange(lo, hi);
                     if (row.slider) row.slider->setRange(lo, hi);
                 }
+                row.info.wmiAllowed.clear();
+                const auto allowed = o.value("allowed").toArray();
+                for (const auto &a : allowed) row.info.wmiAllowed << a.toInt();
+                int step = 0;  // the largest one that reaches every listed value
+                for (const int a : std::as_const(row.info.wmiAllowed)) step = std::gcd(step, a - row.info.wmiAllowed.first());
+                row.spin->setSingleStep(std::max(1, step));
                 row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
             }
             row.spin->setEnabled(row.wmiWritable);
