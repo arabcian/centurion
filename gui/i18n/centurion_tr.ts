@@ -42812,6 +42812,30 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
+            <source>Sound source</source>
+            <translation>Ses kaynağı</translation>
+        </message>
+        <message>
+            <source>Sound of the computer</source>
+            <translation>Bilgisayarın sesi</translation>
+        </message>
+        <message>
+            <source>Microphone or line input</source>
+            <translation>Mikrofon veya hat girişi</translation>
+        </message>
+        <message>
+            <source>What the sound effects follow. For music in the room choose the microphone or line input: the default input of your system settings. It is never recorded, and after a restart Centurion follows the sound of the computer again.</source>
+            <translation>Ses efektlerinin izlediği ses. Odadaki müzik için mikrofonu veya hat girişini seç: sistem ayarlarındaki varsayılan giriş kullanılır. Ses kaydedilmez ve Centurion yeniden açılınca yine bilgisayarın sesini izler.</translation>
+        </message>
+        <message>
+            <source>Following the microphone or line input.</source>
+            <translation>Mikrofon veya hat girişi izleniyor.</translation>
+        </message>
+        <message>
+            <source>Waiting for sound from the microphone or line input…</source>
+            <translation>Mikrofondan veya hat girişinden ses bekleniyor…</translation>
+        </message>
+        <message>
             <source>Save power on battery</source>
             <translation>Pilde güç tasarrufu</translation>
         </message>

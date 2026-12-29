@@ -3,6 +3,7 @@
 #include "lightingframes.h"
 #include "lightingsources.h"
 #include "resourcereactive.h"
+#include "songwatch.h"
 #include "soundsource.h"
 #include <QElapsedTimer>
 #include <QObject>
@@ -62,6 +63,7 @@ private:
     void recover(const QString &reason);
     void startHelper();
     void readHelper();
+    void chooseInput(SoundSource::Input input);
     void rest();
     void wake();
     bool onBattery();
@@ -113,6 +115,7 @@ private:
     ResourceReactive *const resource_;
     QProcess *const helper_ = new QProcess;
     SoundSource *const sound_;
+    SongWatch *const songs_;
     QTimer startup_;
     QTimer tick_;
     QTimer stopTimer_;
@@ -128,6 +131,7 @@ private:
     bool saveOnBattery_;
     bool battery_ = false;  // running on it, as of batteryRead_
     QElapsedTimer batteryRead_;
+    QElapsedTimer pausedAt_;
     unsigned drawnBeats_ = 0;
     double undrawn_ = 0;  // seconds heard since the last frame that was drawn
     /// Nothing has played for a while and the calm picture is on the keyboard: no frames until sound or a choice comes.

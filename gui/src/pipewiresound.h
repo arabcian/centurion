@@ -1,6 +1,7 @@
 #pragma once
-// What the computer plays, read straight from PipeWire. The samples wait in a ring until the window draws its next frame,
+// What the computer plays, or the microphone, read straight from PipeWire. The samples wait in a ring until the window draws its next frame,
 // so listening does not wake it. The link to the output is passive: it does not keep the sound card awake.
+// One to the microphone cannot be: nothing else would start it.
 #include "lightingframes.h"
 #include "soundring.h"
 #include <QObject>
@@ -33,7 +34,7 @@ public:
         if (wake_ >= 0) close(wake_);
     }
 
-    bool start() {
+    bool start(bool microphone) {
         static const bool initialized = [] { pw_init(nullptr, nullptr); return true; }();
         (void)initialized;
         wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -55,8 +56,8 @@ public:
         // parec does, would wake the sound card and every player more often.
         stream_ = pw_stream_new(core_, "Centurion keyboard", pw_properties_new(
             PW_KEY_APP_NAME, "Centurion", PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
-            PW_KEY_MEDIA_ROLE, "Music", PW_KEY_STREAM_CAPTURE_SINK, "true", PW_KEY_NODE_PASSIVE, "true",
-            PW_KEY_NODE_LATENCY, "1024/48000", nullptr));
+            PW_KEY_MEDIA_ROLE, "Music", PW_KEY_STREAM_CAPTURE_SINK, microphone ? "false" : "true",
+            PW_KEY_NODE_PASSIVE, microphone ? "false" : "true", PW_KEY_NODE_LATENCY, "1024/48000", nullptr));
         if (!stream_) return false;
         events_.version = PW_VERSION_STREAM_EVENTS;
         events_.state_changed = [](void *data, pw_stream_state, pw_stream_state state, const char *) {
@@ -93,8 +94,8 @@ public:
     }
 
     QByteArray take() { return ring_.take(lighting::AudioRate / 4); }
-    /// Calls heard() once, at the next sound.
-    void listenFor(bool sound) { listening_.store(sound, std::memory_order_relaxed); }
+    /// Calls heard() once, at the next sample louder than `gate`; 0 = no longer.
+    void listenFor(int gate) { gate_.store(gate, std::memory_order_relaxed); }
 
 private:
     // Runs on PipeWire's real-time thread: no lock, no memory, no Qt.
@@ -107,8 +108,8 @@ private:
                 const auto bytes = std::min(data.chunk->size, data.maxsize - data.chunk->offset);
                 const char *pcm = static_cast<const char *>(data.data) + data.chunk->offset;
                 ring_.write(pcm, bytes / lighting::SoundRing::SampleBytes);
-                if (listening_.load(std::memory_order_relaxed) && lighting::audible(pcm, bytes)
-                    && listening_.exchange(false, std::memory_order_relaxed)) {
+                if (const int gate = gate_.load(std::memory_order_relaxed);
+                    gate && lighting::audible(pcm, bytes, gate) && gate_.exchange(0, std::memory_order_relaxed)) {
                     const uint64_t one = 1;
                     [[maybe_unused]] const auto written = write(wake_, &one, sizeof one);
                 }
@@ -119,7 +120,7 @@ private:
 
     static_assert(lighting::AudioSampleBytes == lighting::SoundRing::SampleBytes && std::endian::native == std::endian::little);
     lighting::SoundRing ring_;
-    std::atomic<bool> listening_{false};
+    std::atomic<int> gate_{0};
     int wake_ = -1;
     QSocketNotifier *notifier_ = nullptr;
     pw_thread_loop *loop_ = nullptr;
