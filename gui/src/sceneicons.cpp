@@ -257,7 +257,7 @@ QByteArray badgeSvg(int badges) {
 }
 
 QImage render(const QByteArray &picture, const QByteArray &face, const QByteArray &edge, bool round, int px, int badges) {
-    static QHash<QByteArray, QImage> cache;  // a few dozen small pictures
+    static QHash<QByteArray, QImage> cache;
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
                                        "<rect x='4' y='5' width='56' height='56' rx='@r' fill='@e'/>"
                                        "<rect x='4' y='2' width='56' height='55' rx='@r' fill='@f'/>"
@@ -267,6 +267,7 @@ QImage render(const QByteArray &picture, const QByteArray &face, const QByteArra
        .replace("@d", "#282828").replace("@c", "#fbf1c7");
     const QByteArray key = QByteArray::number(px) + svg;
     if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
+    if (cache.size() > 300) cache.clear();  // every own colour a scene tries is drawn with all the pictures
     QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter p(&image);
