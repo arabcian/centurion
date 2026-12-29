@@ -41,6 +41,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### Scenes
+- **The way back survives Push and Return.** After a temporary scene, the scene that a high GPU load had started still returns by itself. When an
+  automatic return fails, Return goes to the scene that the message names, also with temporary scenes open.
+- **A GPU that falls asleep ends the high load scene.** Its load could not be read then, and the scene stayed for good.
+- **Capture current loses nothing.** Limits that cannot be read at the moment keep their saved value and are named, and a value changed by hand while
+  the computer is still being read stays.
+- Saving a scene on a computer without CPU tuning keeps its CPU profile.
+- Apply and Push ask first when the scene's file was changed outside, instead of applying something else than the page shows. Deleting stops when
+  another scene was built on it while the question was open.
+- The refresh rate shows the stored value (59.94 instead of 60 Hz), and the hint of Fan boost gives the real order.
+
 ### Keyboard lighting
 - **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
   frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.

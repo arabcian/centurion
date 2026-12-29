@@ -298,7 +298,8 @@ void SceneEngine::commitStudio(const QString &previous, bool success) {
     stackGeneration_ = transactionId_;
     if (!success) adaptiveProfile_.clear();
     // A workload switch that did not complete keeps its way back (commitHistory): say how to take it.
-    if (!success && !workloadBase_.isEmpty() && trigger_.startsWith(QLatin1String("workload ")))
+    workloadRetry_ = !success && !workloadBase_.isEmpty() && trigger_.startsWith(QLatin1String("workload "));
+    if (workloadRetry_)
         log_ << (trigger_ == QLatin1String("workload enter")
                      ? tr("✗ Workload scene applied only partly; Return applies '%1' again").arg(workloadBase_)
                      : tr("✗ Automatic return to '%1' did not complete; Return tries again").arg(workloadBase_));
@@ -313,7 +314,7 @@ void SceneEngine::pushScene(const QString &name) {
         || !validName(state.value("active").toString()) || active() == name || stack_.size() >= 16) {
         Q_EMIT finished({},false,{tr("Temporary scene needs an idle, different active scene (maximum depth 16)")}); return;
     }
-    if (gen != stackGeneration_) stack_.clear();
+    if (gen != stackGeneration_) { stack_.clear(); workloadBase_.clear(); }
     applyScene(name,"stack push",gen);
 }
 
@@ -323,18 +324,19 @@ void SceneEngine::popScene() {
         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
         Q_EMIT finished({},false,{tr("No owned temporary scene to restore")}); return;
     }
-    while (!stack_.isEmpty() && !scenes::load(stack_.last())) {
-        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(stack_.last())});
-        stack_.removeLast();
+    while (!stack_.isEmpty() || !workloadBase_.isEmpty()) {
+        // The manual stack first; the automatic workload return point with none, or right after a workload switch
+        // that did not complete: its message names that scene.
+        const bool workload = !workloadBase_.isEmpty() && (workloadRetry_ || stack_.isEmpty());
+        const QString target = workload ? workloadBase_ : stack_.last().scene;
+        if (scenes::load(target)) {
+            applyScene(target, workload ? "workload restore" : "stack restore", stackGeneration_);
+            return;
+        }
+        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(target)});
+        if (workload) workloadBase_.clear();
+        else stack_.removeLast();
     }
-    if (stack_.isEmpty() && !workloadBase_.isEmpty() && !scenes::load(workloadBase_)) {
-        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(workloadBase_)});
-        workloadBase_.clear();
-    }
-    if (stack_.isEmpty() && workloadBase_.isEmpty()) return;
-    // The manual stack first; with none, the automatic workload return point (kept after a switch that did not complete).
-    if (stack_.isEmpty()) applyScene(workloadBase_, "workload restore", stackGeneration_);
-    else applyScene(stack_.last(),"stack restore",stackGeneration_);
 }
 
 bool SceneEngine::policyAllowed() const {
@@ -356,17 +358,21 @@ bool scenes::gpuLoadReadable() {
 
 // Never start nvidia-smi or query a suspended adapter for workload rules.
 static int activeGpuLoad() {
-    int result = -1;
+    QList<scenepolicy::GpuCard> cards;
     const QDir drm("/sys/class/drm");
     for (const auto &card : drm.entryList({"card[0-9]*"}, QDir::Dirs)) {
         if (card.contains('-')) continue;
         const QString path = drm.filePath(card + "/device/");
-        if (pp::readText(path+"power/runtime_status").value_or(QString()) != "active") continue;
-        bool ok = false;
-        int pct = pp::readText(path+"gpu_busy_percent").value_or(QString()).toInt(&ok);
-        if (ok && pct >= 0 && pct <= 100) result = std::max(result,pct);
+        if (!QFileInfo::exists(path+"gpu_busy_percent")) continue;
+        scenepolicy::GpuCard gpu{pp::readText(path+"power/runtime_status").value_or(QString())};
+        if (gpu.runtime == "active") {
+            bool ok = false;
+            const int pct = pp::readText(path+"gpu_busy_percent").value_or(QString()).toInt(&ok);
+            if (ok && pct >= 0 && pct <= 100) gpu.busy = pct;
+        }
+        cards << gpu;
     }
-    return result;
+    return scenepolicy::gpuLoad(cards);
 }
 
 // sysfs only, so the dGPU is not woken: suspended or not on the bus = idle. No NVIDIA device counts as idle.
