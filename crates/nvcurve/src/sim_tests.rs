@@ -357,9 +357,85 @@ fn a_failed_reset_leaves_the_trial_to_its_timer() {
     run(Manual).unwrap();
     crate::trial::finish(Some(TRIAL_ID)).unwrap();
     run(ResetAll).unwrap();
-    crate::trial::superseded().unwrap();
+    crate::trial::reset_all_ended(true).unwrap();
     crate::trial::before_write().unwrap();
     assert_eq!(trial_state(), "superseded");
+}
+
+/// The stock a trial of `b` over `before` ends at: only the limits its profile named are the trial's to undo.
+fn trial_stock(before: &Held, b: Step) -> Held {
+    let lock = if profile(b).mem_locked_max_mhz.is_some() { None } else { before.lock };
+    Held { core: vec![0; CORE_POINTS], mem_mhz: 0, cap: None, lock, power_w: before.power_w }
+}
+const TRIALS: [(Step, Step); 5] = [(Empty, Manual), (Manual, Stable), (Stable, Manual), (Manual, Game), (Game, Uniform)];
+
+/// D02-01, D02-02: one driver call fails while a trial ends, by its timer or after its apply died. Nothing of the
+/// trial may stay.
+#[test]
+fn one_failed_call_does_not_keep_a_trial() {
+    for (a, b) in TRIALS { for finished in [true, false] { for fault in [Fault::Refused, Fault::Late, Fault::Ignored] { for at in 1.. {
+        let before = armed(a, b);
+        run(b).unwrap();
+        if finished { crate::trial::finish(Some(TRIAL_ID)).unwrap(); run_out(); }
+        sim::card(|c| { c.calls = 0; c.fault = Some((at, fault, false)); });
+        let result = crate::trial::before_write();
+        if sim::card(|c| c.calls) < at { break; }
+        let Some(hit) = sim::card(|c| c.hit) else { continue };
+        // NVML reports neither lock, so a setter that lies about them cannot be noticed.
+        if fault == Fault::Ignored && hit.ends_with("LockedClocks") { continue; }
+        let tag = format!("{a:?} → {b:?}, finished {finished}, {fault:?} at call {at} ({hit}): {result:?}");
+        assert!(result.is_ok(), "{tag}");
+        let want = if trial_state() == "restored" { before } else { trial_stock(&before, b) };
+        assert_eq!(held(), want, "{} {tag}", trial_state());
+        assert!(["restored", "stock"].contains(&trial_state().as_str()), "{} {tag}", trial_state());
+        assert!(sim::card(|c| c.violations.is_empty()), "{:?} {tag}", sim::card(|c| c.violations.clone()));
+    } } } }
+}
+
+/// While the driver refuses everything the trial stays open and no other write gets through; once it answers, it ends.
+#[test]
+fn a_trial_that_cannot_end_yet_is_not_given_up() {
+    for (a, b) in TRIALS { for at in 1.. {
+        let before = armed(a, b);
+        run(b).unwrap();
+        crate::trial::finish(Some(TRIAL_ID)).unwrap();
+        run_out();
+        sim::card(|c| { c.calls = 0; c.fault = Some((at, Fault::Refused, true)); });
+        let result = crate::trial::before_write();
+        if sim::card(|c| c.hit.is_none()) { break; }
+        if result.is_err() { assert_eq!(trial_state(), "restoring", "{a:?} → {b:?} from call {at}: {result:?}"); }
+        sim::card(|c| c.fault = None);
+        crate::trial::before_write().unwrap();
+        let want = if trial_state() == "restored" { before } else { trial_stock(&before, b) };
+        assert_eq!(held(), want, "{a:?} → {b:?} from call {at}: {result:?}");
+    } }
+}
+
+/// D02-03: the reset after a driver fault (origin-less reset_gpu_curve) takes back all a running trial set.
+#[test]
+fn a_fault_during_a_trial_leaves_nothing_of_it() {
+    for (a, b) in TRIALS {
+        let before = armed(a, b);
+        run(b).unwrap();
+        crate::trial::finish(Some(TRIAL_ID)).unwrap();
+        crate::trial::stop().unwrap();
+        assert!(ops::reset_scene_verified(0).ok());
+        assert_eq!((held(), trial_state().as_str()), (trial_stock(&before, b), "stock"), "{a:?} → {b:?}");
+        crate::trial::before_write().unwrap();
+    }
+}
+
+/// A Reset All that stopped half way is no foreign change: the trial still ends at stock.
+#[test]
+fn a_half_done_reset_all_does_not_strand_the_trial() {
+    let before = armed(Empty, Manual);
+    run(Manual).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    sim::card(|c| { c.fault = None; c.quirks.drops_core = false; });
+    ops::reset_core_curve_verified(0).unwrap();  // as far as it got
+    crate::trial::reset_all_ended(false).unwrap();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (trial_stock(&before, Manual), "stock"));
 }
 
 /// Acceptance step 2.5: right after a resume the card did not read back as the trial had left it.
@@ -407,4 +483,16 @@ fn an_unknown_cap_does_not_block_the_next_profile() {
     run(Manual).unwrap();
     assert_eq!(held(), after(&from, Manual));
     assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+}
+
+#[test]
+fn a_power_limit_moved_elsewhere_stays_and_the_rest_goes_back() {
+    let before = armed(Stable, Game);
+    run(Game).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    let moved = held().power_w + 10;
+    sim::card(|c| c.power_w = moved);
+    run_out();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (Held { power_w: moved, ..before }, "restored"));
 }

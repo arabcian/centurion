@@ -1587,11 +1587,17 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
     }
     // A trial nobody kept in time goes back first, whatever became of its timer. So does a running one when something
     // else is about to be written: a value nobody confirmed must not become the ground others build on.
-    if let Some(t) = trial::load().filter(|t| t.left_ms() <= 0 || OP.get().is_some_and(|i| trial::ENDED_BY.contains(&i.op.as_str()))) {
+    let ends_trial = OP.get().is_some_and(|i| trial::ENDED_BY.contains(&i.op.as_str()));
+    if let Some(t) = trial::load().filter(|t| t.due_in_ms() <= 0 || ends_trial) {
         let preset = st.preset.clone();
         let reverted = t.revert(&mut st);
         if let Err(e) = st.save() { return json!({"ok": false, "error": e, "state": summary(&st)}); }
         record_history("trial", preset, &reverted, &reverted, None);
+        // The originals take the place of what the trial would still bring back.
+        if full_recovery { trial::clear(); }
+        else if ends_trial && trial::load().is_some() {
+            return json!({"ok": false, "applied": false, "error": "a trial could not be taken back yet; it is tried again shortly, nothing else was changed", "state": summary(&st)});
+        }
     }
     let info = OP.get();
     let preset_before = st.preset.clone();
@@ -3095,7 +3101,9 @@ fn run() -> Value {
     // Preset deletion and the Testing controls always need the live window grant; they are not replayable scene steps.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
         let authorization = if op == "preset_delete" || op.starts_with("testing_") { &Value::Null } else { &req };
-        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
+        // Back to the recorded originals only, like "restore": centurion-safe-mode runs without the PIN.
+        let restore_all = op == "testing_restore" && req["all"] == true;
+        if let Some(r) = (!restore_all).then(|| centurion_helpers::unlock::refuse(authorization)).flatten() { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

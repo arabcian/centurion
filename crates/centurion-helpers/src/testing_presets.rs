@@ -54,6 +54,14 @@ impl Store {
         Ok(())
     }
 
+    /// The boot preset was chosen with the administrator password, saving needs only the PIN: its content stays.
+    fn check_replace(&self, name: &str, settings: &[Setting]) -> Result<(), String> {
+        if self.boot.as_deref() == Some(name) && !self.find(name).is_ok_and(|p| p.settings == settings) {
+            return Err("This preset is loaded at boot. Turn its boot loading off first, or save under another name".into());
+        }
+        Ok(())
+    }
+
     fn remove(&mut self, name: &str) {
         self.presets.retain(|p| p.name != name);
         if self.boot.as_deref() == Some(name) { self.boot = None; }
@@ -166,6 +174,7 @@ pub fn control(req: &Value) -> Value {
                 let (settings, skipped) = capture(&journal, &knobs::Sysfs, &knobs::candidates());
                 if settings.is_empty() { return Err("No changed setting is in effect, so there is nothing to save".into()); }
                 let saved = settings.len();
+                store.check_replace(name, &settings)?;
                 store.put(Preset { name: name.into(), settings })?;
                 store.save()?;
                 Ok(json!({"ok": true, "saved": saved, "skipped": skipped}))
@@ -241,6 +250,16 @@ mod tests {
         Setting { kind: "pcie-aspm".into(), id: id.into(), label: id.into(), device: device.into(), value: json!([value]) }
     }
     const SAVED: &dyn Fn(&Journal) -> Result<(), String> = &|_| Ok(());
+
+    #[test]
+    fn the_boot_preset_cannot_be_replaced_with_other_values() {
+        let one = |value: i64| vec![Setting { kind: "k".into(), id: "i".into(), label: "l".into(), device: "d".into(), value: json!(value) }];
+        let mut store = Store { boot: Some("P".into()), presets: vec![Preset { name: "P".into(), settings: one(0) }] };
+        assert!(store.check_replace("P", &one(1)).is_err());
+        assert!(store.check_replace("P", &one(0)).is_ok() && store.check_replace("Q", &one(1)).is_ok());
+        store.boot = None;
+        assert!(store.check_replace("P", &one(1)).is_ok());
+    }
 
     #[test]
     fn a_setting_follows_its_hardware_and_never_lands_on_another() {

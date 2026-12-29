@@ -149,7 +149,7 @@ class Invariants(unittest.TestCase):
         curve_err=reset_all.split('Err(e) => {',1)[1].split('}\n    }',1)[0]
         self.assertIn('format!("V/F reset: {e}',curve_err); self.assertIn('return r;',curve_err)
         self.assertLess(reset_all.index('hw.curve()'),reset_all.index('hw.all_clock_offsets()'))
-        self.assertIn('ops::reset_core_curve_verified(0)',root)
+        self.assertIn('trial::stop()',root)
 
     def test_gui_profile_offset_parsing(self):
         s=src('gui/src/nvidiatab.cpp')

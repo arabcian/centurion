@@ -194,6 +194,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **NVIDIA: a trial is taken back even when something else changed the power limit meanwhile.** The limit stays as it is; the curve and VRAM go back.
+  Until now nothing was taken back in that case.
+- **Safe mode also resets AMD GPUs and the Misc settings.** It says so when a Misc preset is set to load at boot. For this, restoring all Misc
+  settings to their originals no longer needs the unlock PIN; it still asks for administrator rights.
+- **The safety check refuses more values that starve the machine:** huge pages over half of the RAM, strict overcommit with a ratio below 50, and a
+  file name cache pressure below 0.1 through its divisor.
+- **Kernel settings:** a denied sysctl key is also denied in another spelling, such as `kernel//modprobe`.
+- **Misc presets:** the preset that loads at boot can no longer be overwritten with other values.
+- **A trial in Optimize that could not be taken back is tried again** for about a minute. One failed write used to leave the risky value in place for
+  good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
+- **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
+  reported as failed but the capped value stayed.
+- **NVIDIA: an unconfirmed trial no longer stays because one driver call failed.** The way back is tried again and ends at stock when the previous
+  settings cannot be put back. A reset to stock no longer writes the old offsets back when it cannot be verified.
+- The GPU curve guard also resets the VRAM offset, and ends a running trial together with the VRAM lock and power limit it had set.
+- **Scenes: a sleeping NVIDIA GPU no longer holds back thermal control and rules**, and starting a game does not wake it for its curve.
+- **Scenes: the way back after a game is kept** until the earlier scene is really in place. A failed return used to lose it.
 - **Firmware: a WMI limit that changed meanwhile is no longer overwritten.** The request names the value it was chosen against, and the helper writes
   nothing if the firmware holds another one.
 - **Firmware: Apply All no longer stops halfway without saying so.** The WMI limits are checked in full before the kernel limits are written. If
@@ -249,6 +266,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
 ### Packages
+- The source archive never contains the `.git` folder. It got in at random.
 - **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
 - **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
 - Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.

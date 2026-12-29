@@ -776,7 +776,32 @@ fn retry_locked<L>(
 /// Lock attempts of the rollback worker: about 30 s each plus a 5..40 s back-off, roughly ten minutes in all.
 const WORKER_LOCK_ATTEMPTS: u32 = 8;
 
+/// Every amdgpu card back to stock, for safe mode: it knows no card identity, and nothing in the request
+/// chooses a value. A trial still waiting is reverted first.
+fn stock_all() -> Result<Value, String> {
+    let (mut cards, mut errors) = (0, Vec::new());
+    for entry in std::fs::read_dir("/sys/class/drm").map_err(|e| e.to_string())?.flatten() {
+        let Ok(card) = entry.file_name().into_string().map_err(|_| ()).and_then(|n| resolve(&n).map_err(|_| ())) else { continue };
+        let Some(slot_name) = slot(&card.dev) else { continue };
+        cards += 1;
+        let run = || -> Result<(), String> {
+            let _lock = crate::helper_lock(&format!("amdgpu-{slot_name}"))?;
+            card.recheck()?;
+            let path = state_path(slot_name);
+            let existing = read_state(&path)?;
+            if let Some(mut trial) = read_state(&path)?.filter(|t| !settled(t)) { rollback(&path, &mut trial)?; }
+            remove_state(&approval_path(slot_name))?;
+            reset(&card)?;
+            if existing.is_some() { remove_state(&path)?; }
+            Ok(())
+        };
+        if let Err(e) = run() { errors.push(format!("{slot_name}: {e}")); }
+    }
+    Ok(json!({"ok": errors.is_empty(), "cards": cards, "error": (!errors.is_empty()).then(|| errors.join("; "))}))
+}
+
 pub(super) fn handle(req: &Value) -> Result<Value, String> {
+    if req["op"] == "stock_all" { return stock_all(); }
     let card = resolve(req["card"].as_str().ok_or("missing card")?)?;
     let slot_name = slot(&card.dev).ok_or("AMD GPU does not have a PCI slot identity")?;
     if req["device_path"].as_str().map(Path::new) != Some(card.dev.as_path())

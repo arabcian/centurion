@@ -37,7 +37,7 @@ fn main() {
             let locked = matches!(op, Some("apply" | "keep")).then(|| unlock::refuse(&req)).flatten();
             let calibration = || {
                 // Restoring an already armed trial must remain possible.
-                if matches!(op, Some("apply" | "reset")) { refuse_during_calibration() } else { None }
+                if matches!(op, Some("apply" | "reset" | "stock_all")) { refuse_during_calibration() } else { None }
             };
             locked.or_else(calibration).unwrap_or_else(|| amdgpu::handle(&req))
         }

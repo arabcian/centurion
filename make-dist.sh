@@ -7,8 +7,9 @@ V=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml)
 P=centurion-experimental-$V
 rm -rf "dist/$P" && mkdir -p "dist/$P"
 list() {
-    if git ls-files 2>/dev/null | grep -q .; then git ls-files -z
-    else find . -path ./dist -prune -o -path ./target -prune -o -path ./gui/build -prune -o -type f -printf '%P\0'; fi
+    # No pipe here: under pipefail `grep -q` closing early made git "fail" and the find below ran at random.
+    if [[ -n $(git ls-files 2>/dev/null) ]]; then git ls-files -z
+    else find . -path ./.git -prune -o -path ./dist -prune -o -path ./target -prune -o -path ./gui/build -prune -o -path ./gui/build-pgo -prune -o -type f -printf '%P\0'; fi
 }
 # Work-in-progress leftovers never ship, tracked or not (stale *.patch files in the
 # tree root used to end up in the release tarball).
