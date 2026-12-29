@@ -30,7 +30,7 @@ inline constexpr quint64 OVERDRIVE_BIT = 0x4000;
 
 struct State { int index; int mhz; int mv = -1; };  // mv -1: none
 struct Od {
-    enum Kind { None, PerState, Curve, MinMax, Offset } kind = None;
+    enum Kind { None, PerState, Curve, MinMax, Offset, VoltageOnly } kind = None;
     QList<State> sclk, mclk, curve;
     std::optional<int> sclkOffset, voltageOffset;
     QMap<QString, QPair<int, int>> ranges;  // "SCLK", "MCLK", "VDDC", "VDDGFX_OFFSET", "SCLK_OFFSET", "VDDC_CURVE_SCLK[0]"…

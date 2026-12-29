@@ -675,6 +675,12 @@ fn spawn_worker(slot: &str, trial: &Trial) -> Result<(), String> {
 /// The trial is over and every field it changed is back (see restore_settled).
 fn settled(trial: &Trial) -> bool { trial.restored.as_deref().is_some_and(restore_settled) }
 
+/// The answer to a request that ended in a rollback. While fields are missing, the id lets its owner revert again.
+fn rolled_back(trial: &Trial, error: &str, pending: bool) -> Value {
+    json!({"ok": false, "error": error, "restored": trial.restored, "recovery_pending": pending,
+           "trial": pending.then_some(&trial.id)})
+}
+
 fn rollback(path: &str, trial: &mut Trial) -> Result<(), String> {
     rollback_with(path, trial, |trial| {
         // A different device (or incarnation) at the slot is never written.
@@ -795,8 +801,10 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                 return Err("another AMD GPU trial is awaiting confirmation".into());
             }
             // Its backup is the only record of the values before that trial: never overwrite it.
-            if existing.as_ref().is_some_and(|trial| !settled(trial)) {
-                return Err("the previous AMD GPU trial could not be fully reverted; revert it again or reset the card to stock".into());
+            if let Some(trial) = existing.as_ref().filter(|trial| !settled(trial)) {
+                let error = "the previous AMD GPU trial could not be fully reverted; revert it again or reset the card to stock";
+                if trial.owner != caller()? { return Err(error.into()); }
+                return Ok(rolled_back(trial, error, true));
             }
             let settings = req["settings"].as_object().ok_or("missing GPU settings")?;
             let owner = caller()?;
@@ -829,8 +837,11 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                     Ok(json!({"ok": true, "applied": done, "trial": trial.id, "deadline_ms": trial.deadline_ms}))
                 },
                 (Err(error), Some(mut trial)) => {
-                    rollback(&path, &mut trial).map_err(|undo| format!("{error}; rollback: {undo}"))?;
-                    Ok(json!({"ok": false, "error": error, "restored": trial.restored}))
+                    // A record that could not be saved still says "armed": the values may be back, the trial is not over.
+                    Ok(match rollback(&path, &mut trial) {
+                        Ok(()) => rolled_back(&trial, &error, !settled(&trial)),
+                        Err(undo) => rolled_back(&trial, &format!("{error}; rollback: {undo}"), true),
+                    })
                 }
                 (Err(error), None) => Err(error),
                 (Ok(done), None) => Ok(json!({"ok": true, "no_changes": true, "applied": done})),
@@ -846,8 +857,7 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
             if req["op"] == "keep" {
                 if trial.restored.is_some() || boot_ms()? >= trial.deadline_ms {
                     rollback(&path, &mut trial)?;
-                    return Ok(json!({"ok": false, "error": "the AMD GPU trial expired", "restored": trial.restored,
-                                     "recovery_pending": !settled(&trial)}));
+                    return Ok(rolled_back(&trial, "the AMD GPU trial expired", !settled(&trial)));
                 }
                 let mut resume_approved = false;
                 if req["resume"] == true {
@@ -995,6 +1005,17 @@ mod tests {
         assert_eq!((kept, gone.backup.cap_uw.is_some(), gone.backup.level.is_some()), (2, true, true));
         assert!(trial_with(Some(vec![row("performance level", "managed")])).restored.as_deref().is_some_and(restore_settled));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_incomplete_rollback_is_answered_with_what_a_second_revert_needs() {
+        let failed = trial_with(Some(vec![row("power limit", "failed")]));
+        let reply = rolled_back(&failed, "write failed", !settled(&failed));
+        assert_eq!((&reply["ok"], &reply["recovery_pending"], &reply["trial"]), (&json!(false), &json!(true), &json!("t1")));
+        assert_eq!(reply["restored"][0]["field"], "power limit");
+        let clean = trial_with(Some(vec![row("power limit", "previous")]));
+        let reply = rolled_back(&clean, "write failed", !settled(&clean));
+        assert_eq!((&reply["recovery_pending"], &reply["trial"]), (&json!(false), &Value::Null));
     }
 
     #[test]
