@@ -1190,8 +1190,11 @@ process per objective (Bayesian regression in kernel form):
   0.5 together, but the model added them up to 0.9 and called the difference an interaction. A run at
   the limit is now fitted as "at least this much" (a censored observation, `model::cut_site`), and a
   prediction bends at the limit (`model::cut`). Predicting the repeated configurations at the end of
-  each session from earlier runs only, the memory error fell from 0.155 to 0.004 (idle, 55
-  configurations) and from 0.068 to 0.018 (storage, 27). Objectives of several families are untouched;
+  each session from earlier runs only, the memory error (RMS) fell from 0.155 to 0.003 (idle, 55
+  configurations), 0.110 to 0.029 (load, 35) and 0.068 to 0.018 (storage, 27). On 24 virtual calibrations of machines
+  drawn from that signature's own model, which had no say in the design, the chosen settings gained 15 % more. The
+  rules that choose the next run (`BATCH_BY`) were compared there too and came out level, so today's stays.
+  Objectives of several families are untouched;
 - **sessions are not equally good**: a session's own noise is read from its reference runs
   (robust sd, shrunk towards the typical session's with the few degrees of freedom a handful of
   references carry); a session that credibly scattered more counts by the variance ratio (down to
