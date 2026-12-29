@@ -215,6 +215,12 @@ struct NvidiaTabTestAccess {
     int undoSteps() { return int(t.undoCurve_.size()); }
     bool unsaved() { return t.draftProfileData() != t.lastReadDraft_; }
     void lock() { t.vramLock(); }
+    void results(const QString &path) { t.runDir_ = path; }
+    void readCurve() { t.readCurve(); }
+    void validate() { t.validateDraft(); }
+    bool busy() const { return t.busy_; }
+    void unread() { t.curveReadbackValid_ = false; }
+    QPushButton *restoreEdits() { return t.restoreEditsBtn_; }
     void driverHangs() { t.statsPending_ = true; t.statusTimedOut_ = false; t.sampleAge_.start(); }
 };
 
@@ -709,8 +715,12 @@ static int applying(NvidiaTabTestAccess &a) {
                          QSettings::IniFormat).value("core_cap_comp_mhz").toInt();
     };
     CHECK(storedComp() == 90);
-    a.loadProfile({{"gpu_clock_cap_mhz", 2400}, {"gpu_clock_comp_mhz", QJsonValue()}});
-    CHECK(a.comp()->value() == 0 && storedComp() == 90);
+    // A cap without a compensation, named as null or not at all, is applied as it stands.
+    for (const auto &profile : {QJsonObject{{"gpu_clock_cap_mhz", 2400}, {"gpu_clock_comp_mhz", QJsonValue()}}, QJsonObject{{"gpu_clock_cap_mhz", 2400}}}) {
+        a.comp()->setValue(90);
+        a.loadProfile(profile);
+        CHECK(a.cap()->value() == 2400 && a.comp()->value() == 0 && storedComp() == 90);
+    }
     a.comp()->setValue(90);
     // Save As asks before it replaces a profile and keeps its power limit.
     write("old.json", R"({"name":"old","power_limit_w":120})");
@@ -733,6 +743,37 @@ static int applying(NvidiaTabTestAccess &a) {
     CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").toInt() == 120 && saved().value("gpu_name") == "RTX A");
     reply({{"ok", false}});
     a.readAgain();
+    // The GPU changed while the name was typed: what was checked before is not saved.
+    QTimer::singleShot(0, [&] { a.unread(); });
+    saveAs("new", QMessageBox::No);
+    CHECK(helperCalls.isEmpty());
+    a.readAgain();
+    // A Min without a Max is neither saved nor applied without a word.
+    a.lockMin()->setValue(5000);
+    CHECK(a.lockMax()->value() == 0);
+    a.saveAs();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.log().count("Min is set but Max is empty") == 2);
+    a.lockMin()->setValue(0);
+    // The recorded cap is what is sent again, also below 210 MHz plus the compensation.
+    capRecord(250);
+    a.syncCap();
+    CHECK(a.cap()->value() + a.comp()->value() == 250 && storedComp() == 90);
+    // Taking away the cap alone is something to apply.
+    a.load(readback(), QString::fromLatin1(UUID));
+    a.mem()->setValue(0);
+    a.cap()->setValue(0);
+    CHECK(a.draft().value("curve_deltas").toObject().isEmpty());
+    a.apply();
+    CHECK(helperCalls.size() == 1 && helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").isNull());
+    reply({{"ok", false}});
+    a.readAgain();
+    write("core-cap", R"({"max_mhz":null})");
+    a.syncCap();
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.log().endsWith("No offsets to apply."));
+    a.setOffset(95, 30);
     saveAs("new", QMessageBox::No);
     CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").isNull() && !helperCalls.first().value("replace_existing").toBool(true));
     reply({{"ok", false}});
@@ -1621,6 +1662,128 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             CHECK(curve->selection() == QSet<int>{0});
             typeKey(curve, Qt::Key_Right);
             CHECK(curve->selection() == QSet<int>({0, 1}));
+            return EXIT_SUCCESS;
+        }},
+        {"another point of the selection shows its own values", [&] {
+            fresh();
+            a.setOffset(61, -40);
+            w.select(60, 62);
+            hand.click(w.pixel(61));
+            CHECK(curve->selection().size() == 3 && a.facts()[1]->text() == QStringLiteral("Voltage: 755 mV") && a.point()->value() == -40);
+            return EXIT_SUCCESS;
+        }},
+        {"the cap of a flatten goes with it, a cap set by hand stays", [&] {
+            const auto flatten = [&] {
+                a.flat()->setValue(60);
+                typeKey(a.flat()->findChild<QLineEdit *>(), Qt::Key_Return);
+                CHECK(a.flatFrom() == 60 && a.cap()->value() == 1815);
+                return EXIT_SUCCESS;
+            };
+            const auto edit = [&] { hand.click(w.pixel(70)); a.point()->setValue(-10); };
+            fresh();
+            CHECK(flatten() == EXIT_SUCCESS);
+            edit();
+            CHECK(a.flatFrom() < 0 && a.cap()->value() < 210);
+            a.undo();
+            CHECK(a.flatFrom() == 60 && a.cap()->value() == 1815);
+            // A drag that comes back to where it began keeps both.
+            curve->selectAll();
+            hand.press(empty);
+            hand.move(0, 40);
+            CHECK(a.flatFrom() < 0 && a.cap()->value() < 210);
+            hand.move(0, -40);
+            hand.release();
+            CHECK(a.flatFrom() == 60 && a.cap()->value() == 1815);
+            // Before the flatten: a cap of one's own comes back. After it: it stays.
+            fresh();
+            a.cap()->setValue(2400);
+            CHECK(flatten() == EXIT_SUCCESS);
+            edit();
+            CHECK(a.flatFrom() < 0 && a.cap()->value() == 2400);
+            fresh();
+            CHECK(flatten() == EXIT_SUCCESS);
+            a.cap()->setValue(1700);
+            edit();
+            CHECK(a.flatFrom() < 0 && a.cap()->value() == 1700);
+            return EXIT_SUCCESS;
+        }},
+        {"Undo and Redo bring the compensation back", [&] {
+            fresh();
+            a.comp()->setValue(90);
+            a.cap()->setValue(2400);
+            a.comp()->setValue(100);
+            a.undo();
+            CHECK(a.cap()->value() == 2400 && a.comp()->value() == 90);
+            a.redo();
+            CHECK(a.cap()->value() == 2400 && a.comp()->value() == 100);
+            return EXIT_SUCCESS;
+        }},
+        {"a scene during a validation makes its result void", [&] {
+            fresh();
+            const auto before = a.log().count("Validation discarded");
+            const auto readsBefore = reads();
+            a.validate();
+            CHECK(a.busy());
+            tab.curveWrittenByScene();
+            CHECK(waitFor([&] { return a.log().count("Validation discarded") > before; }, 5000));
+            CHECK(reads() == readsBefore + 1);
+            return EXIT_SUCCESS;
+        }},
+        {"Read Curve shows the VRAM lock in effect and keeps unsaved edits aside", [&] {
+            fresh();
+            a.results(dir);
+            const QJsonObject device{{"schema", 1}, {"mapping", "single_visible_physical_gpu"}, {"uuid", UUID},
+                                     {"pci", "00000000:01:00.0"}, {"driver", "610.1"}, {"vbios", "1.2"}};
+            const auto readCurve = [&](const QJsonValue &lock, const QJsonArray &points = readback()) {
+                a.readCurve();
+                write("nvcurve_read.json", QJsonDocument(QJsonObject{{"request_id", helperCalls.last().value("request_id")}, {"gpu", "RTX"},
+                    {"device_identity", device}, {"vf_curve", points}, {"mem_offset_mhz", 0}, {"mem_lock_record", lock}}).toJson());
+                reply({{"ok", true}});
+            };
+            const QJsonObject unlocked{{"range", QJsonValue()}};
+            readCurve(QJsonObject{{"range", QJsonArray{5000, 14001}}});
+            CHECK(a.lockMin()->value() == 5000 && a.lockMax()->value() == 14001 && !a.unsaved());
+            // An older draft's lock does not outlive the read.
+            a.lockMax()->setValue(9000);
+            readCurve(unlocked);
+            CHECK(a.lockMin()->value() == 0 && a.lockMax()->value() == 0 && a.lockMax()->text() == QStringLiteral("–"));
+            a.lockMax()->setValue(9000);
+            readCurve(QJsonValue());
+            CHECK(a.lockMax()->value() == 0 && a.lockMax()->text() == QStringLiteral("?") && a.log().contains("VRAM lock in effect is unknown"));
+            readCurve(unlocked);
+            CHECK(a.lockMax()->text() == QStringLiteral("–"));
+            // A failed Apply asks for a read; the draft can be put back on the same curve.
+            a.setOffset(60, -40);
+            a.mem()->setValue(500);
+            a.lockMax()->setValue(9000);
+            const auto draft = a.draft();
+            a.apply();
+            CHECK(pendingOp == QStringLiteral("apply_gpu_offsets"));
+            reply({{"ok", false}});
+            readCurve(unlocked);
+            CHECK(offsets() == none && !a.unsaved() && !a.restoreEdits()->isHidden() && a.restoreEdits()->isEnabled());
+            readCurve(unlocked);  // nothing to lose this time: the edits are still there
+            a.restoreEdits()->click();
+            CHECK(a.draft() == draft && a.restoreEdits()->isHidden());
+            // Not on a curve with other points.
+            auto other = readback();
+            other.removeLast();
+            readCurve(unlocked, other);
+            CHECK(a.restoreEdits()->isHidden() && a.log().contains("do not fit any more"));
+            return EXIT_SUCCESS;
+        }},
+        {"a point above 127 can be flattened", [&] {
+            fresh();
+            auto points = readback();
+            for (int i = 127; i < 140; ++i)
+                points.append(QJsonObject{{"domain", "gpu"}, {"index", i}, {"volt_uV", 450000 + 5000 * i}, {"freq_kHz", 2790000},
+                                          {"freq_offset_kHz", 0}, {"base_kHz", 2790000}});
+            a.load(points, QString::fromLatin1(UUID));
+            w.select(135, 135);
+            CHECK(a.flat()->value() == 135);
+            typeKey(a.flat()->findChild<QLineEdit *>(), Qt::Key_Return);
+            CHECK(a.flatFrom() == 135);
+            a.undo();
             return EXIT_SUCCESS;
         }},
         {"a flatten beyond the curve says so", [&] {

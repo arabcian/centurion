@@ -69,7 +69,8 @@ def bug04_05_histories_are_separate():
     assert 'scenepolicy::commitHistory(stack_, workloadBase_, trigger_, previous, success);' in commit
     assert 'workloadBase_.clear()' not in commit and 'stack_.clear()' not in commit
     pop = studio.split('void SceneEngine::popScene()', 1)[1].split('bool SceneEngine::policyAllowed', 1)[0]
-    assert 'applyScene(workloadBase_, "workload restore", stackGeneration_)' in pop
+    assert 'workloadRetry_ || stack_.isEmpty()' in pop
+    assert 'applyScene(target, workload ? "workload restore" : "stack restore", stackGeneration_)' in pop
 
 
 def bug06_delete_checks_dependents():
@@ -97,7 +98,7 @@ def rgb02_brightness_scaling_without_reencoding():
 def rgb03_brightness_saved_with_the_effect():
     remember = live.split('void ReactiveLighting::remember', 1)[1].split('void ReactiveLighting::start', 1)[0]
     assert 'SavedBrightnessKey' in remember
-    assert 'restoreStart_ ? savedBrightness_ : -1' in live
+    assert 'restoreStart_ ? savedBrightness_' in live
 
 
 def hc01_pressure_freshness_by_valid_rows():

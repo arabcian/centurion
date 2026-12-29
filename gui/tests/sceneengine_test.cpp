@@ -149,6 +149,7 @@ int sceneTestHelper(int, char **argv) {
         ::usleep(300000);
         reply["levels"] = QJsonArray{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
     }
+    if (request.value("fan_fullspeed").toString() == "get") ::usleep(300000);
     if (helper == "legion-profile-helper" && request.contains("profile")) {
         put(profileFile(), request.value("profile").toString().toUtf8());
         reply["effective"] = request.value("profile");
@@ -454,6 +455,46 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(profile() == "balanced" && state().value("scene_generation").toString() != "again");
         CHECK(state().value("partial").toBool() && state().value("partial_window_only") == state().value("scene_generation"));
         CHECK(e.policyTimer_->isActive() && e.policyAllowed());
+    } else if (test == "history") {  // review of 63aefef: SC-01, SC-05
+        scene("DAILY", R"({"platform_profile":"balanced"})");
+        scene("TEMP", R"({"platform_profile":"low-power"})");
+        scene("RENDER", R"({"platform_profile":"performance"})");
+        const auto automatic = [&](const char *name, const char *trigger) {
+            e.nextAuto_ = true;
+            e.applyScene(name, trigger, e.activeGeneration_);
+            idle(e);
+            CHECK(e.active() == name);
+        };
+        // Push and Return while a workload scene is active: the way back to DAILY is still there.
+        e.apply("DAILY", "manual");
+        idle(e);
+        automatic("RENDER", "workload enter");
+        CHECK(e.workloadBase_ == "DAILY");
+        e.pushScene("TEMP");
+        idle(e);
+        CHECK(e.active() == "TEMP" && e.workloadBase_.isEmpty());
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "RENDER" && e.stack_.isEmpty() && e.workloadBase_ == "DAILY" && e.policyTimer_->isActive());
+        e.acceptMetrics(e.activeGeneration_, -1, -1, 80, 0, false);  // a GPU that fell asleep counts as 0 % (scenepolicy::gpuLoad)
+        CHECK(e.dwellKey_ == "workload restoreDAILY");
+        automatic("DAILY", "workload restore");
+        CHECK(e.workloadBase_.isEmpty());
+        // A failed automatic return with a manual history: Return goes where the message says, then on to the manual one.
+        e.pushScene("TEMP");
+        idle(e);
+        automatic("RENDER", "workload enter");
+        scene("TEMP", R"({"platform_profile":"low-power","kbd_backlight":2})");  // the fake helper has no such light
+        automatic("TEMP", "workload restore");
+        CHECK(messages.last().contains("Automatic return to 'TEMP' did not complete; Return tries again"));
+        CHECK(e.stack_.size() == 1 && e.workloadBase_ == "TEMP");
+        scene("TEMP", R"({"platform_profile":"low-power"})");
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "TEMP" && e.lastTrigger() == "workload restore" && e.workloadBase_.isEmpty() && e.stack_.size() == 1);
+        e.popScene();
+        idle(e);
+        CHECK(e.active() == "DAILY" && e.stack_.isEmpty());
     } else if (test == "rule") {  // SC-10
         e.apply("A", "manual");
         idle(e);
@@ -661,7 +702,7 @@ int sceneEngineTest(int argc, char **argv) {
         tab.rates_ = {60.0, 165.0};  // K-04
         put(scenes::dir() + "/C.json", R"({"display":{"refresh":59.94}})");
         tab.setEditor(*scenes::load("C"));
-        CHECK(tab.refresh_->currentText().startsWith("60 Hz"));  // within half a hertz: that panel mode
+        CHECK(tab.refresh_->count() == 3 && tab.refresh_->currentText() == "59.94 Hz");  // within half a hertz: that panel mode, named by the stored rate
         tab.rates_ = {165.0};
         tab.setEditor(*scenes::load("C"));
         CHECK(tab.refresh_->currentText().startsWith("59.94 Hz  (not offered"));
@@ -674,6 +715,31 @@ int sceneEngineTest(int argc, char **argv) {
         tab.setEditor(*scenes::load("C"));
         status(tab.status_, "Capture again");
         CHECK(tab.fanTable_.isEmpty() && tab.status_->text().contains("Capture again"));
+        // An edit of the field while it is read, or a newer capture, wins over the reading.
+        tab.fanTable_ = {5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
+        tab.updateDirty();
+        tab.setStatus({});
+        tab.captureFanTable({});
+        tab.fanClear_->click();
+        wait(1500);
+        CHECK(tab.fanTable_.isEmpty() && !tab.status_->text().contains("captured"));
+        put(root + "/bin/centurion-display", "#!/bin/sh\nsleep 0.3\necho '{\"ok\":true,\"percent\":40,\"device\":\"test\"}'\n");
+        tab.captureScreenBrightness();
+        tab.screenBright_->setValue(70);
+        wait(1500);
+        CHECK(tab.screenBright_->value() == 70);
+        tab.captureScreenBrightness();
+        status(tab.status_, "40 % captured");
+        CHECK(tab.screenBright_->value() == 40);
+        put(root + "/bin/centurion-display", "#!/bin/sh\nexit 1\n");
+        // A CPU profile survives a computer without a CPU page.
+        scene("C", R"({"cpu_curve":{"profile":"UV"}})");
+        auto *cpu = std::exchange(tab.cpu_, nullptr);
+        tab.setEditor(*scenes::load("C"));
+        tab.command_->setText("/bin/true cpu");
+        CHECK(tab.saveCurrent() && scenes::load("C")->cpu == scenes::Choice({scenes::Choice::Profile, "UV"}));
+        tab.cpu_ = cpu;
+        tab.setEditor(*scenes::load("C"));
         // SC-28: Push with edits that cannot be saved says why, and applies nothing.
         tab.command_->setText("/bin/true pushed");
         unlock::Manager::instance().unlocked_ = false;
@@ -705,7 +771,28 @@ int sceneEngineTest(int argc, char **argv) {
         tab.show();
         CHECK(tab.fromEditor().command == "/bin/true draft" && tab.hasUnappliedChanges());
         CHECK(!tab.saveCurrent() && scenes::load("C")->command == "/bin/true newer");
-
+        // Changed on disk while the clean editor is open: Apply and Push do not run what the editor does not show.
+        tab.setEditor(*scenes::load("C"));
+        scene("C", R"({"platform_profile":"performance"})");
+        const auto generation = state().value("scene_generation");
+        const auto answer = [&](const char *button, const std::function<void()> &act) {
+            int asked = 0;
+            withDialog(act, [&](QWidget *w) {
+                auto *box = qobject_cast<QMessageBox *>(w);
+                CHECK(box && box->text().contains("changed on disk"));
+                ++asked;
+                for (auto *b : box->buttons()) if (b->text().remove('&') == button) { b->click(); return; }
+                CHECK(false);
+            });
+            CHECK(asked == 1 && !e.busy_ && state().value("scene_generation") == generation);
+        };
+        answer("Cancel", [&] { child<QPushButton>(&tab, "Push")->click(); });
+        CHECK(tab.fromEditor().command == "/bin/true newer");
+        answer("Reload", [&] { tab.applyCurrent(); });
+        CHECK(tab.fromEditor().platformProfile == "performance" && !tab.hasUnappliedChanges());
+        tab.applyCurrent();
+        idle(e);
+        CHECK(e.active() == "C" && profile() == "performance");
     } else if (test == "import") {  // SC-15, SC-16
         scene("Game (1)", R"({"platform_profile":"balanced"})");
         put(automation, R"({"auto":false,"rules_on":true,"on_ac":"A"})");  // rules alone act on their own, too
@@ -797,6 +884,16 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(tab.onAc_->currentData() == a.onAc && tab.onBattery_->currentData() == a.onBattery);
         CHECK(tab.status_->text().contains("Could not delete"));
         QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/Copy A");
+        // A scene built on it while the question is open keeps it.
+        withDialog([&] { tab.deleteScene(); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            scene("Late child", R"({"studio":{"parent":"Copy A"}})");
+            box->button(QMessageBox::Yes)->click();
+        });
+        CHECK(scenes::load("Copy A") && scenes::resolve(*scenes::load("Late child")) && e.autoConfig() == a);
+        CHECK(tab.status_->text().contains("changed meanwhile"));
+        CHECK(QFile::remove(scenes::dir() + "/Late child.json"));
 
         {
             QObject owner;
@@ -1073,6 +1170,26 @@ int sceneEngineTest(int argc, char **argv) {
             }
             CHECK(found);
         }
+        // Capture keeps what the scene has where nothing can be read now, and says so; 0 is no value.
+        const QString boost = qEnvironmentVariable("CENTURION_FWATTR_BASE") + "/lenovo-wmi-other-0/attributes/ppt_pl2_sppt";
+        for (const auto &[file, value] : {std::pair{"current_value", "70"}, {"default_value", "50"}, {"min_value", "1"}, {"max_value", "100"},
+                                          {"scalar_increment", "1"}, {"display_name", "PL2"}})
+            put(boost + '/' + file, value);
+        {
+            scene("S", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"ppt_pl2_sppt":60,"gpu_nv_ctgp":80,"ppt_zero_test":50}})");
+            ScenesTab tab(&window, new SceneTabState(&e));
+            tab.setEditor(*scenes::load("S"));
+            tab.captureFirmware();
+            CHECK((tab.firmware_ == QMap<QString, int>{{"ppt_pl1_spl", 55}, {"ppt_pl2_sppt", 70}, {"gpu_nv_ctgp", 80}, {"ppt_zero_test", 50}}));
+            const QString said = tab.status_->text();
+            CHECK(said.contains("Captured 1 ") && said.contains("saved value kept: ") && said.contains("GPU cTGP") && said.contains("not captured: GPU Dynamic Boost"));
+            // The fan boost is still being read: the user's choice stands.
+            tab.fan_->setCurrentIndex(tab.fan_->findData(1));
+            wait(1500);
+            CHECK(tab.fromEditor().fanFullSpeed == 1);
+            CHECK(QFile::remove(scenes::dir() + "/S.json"));
+        }
+        CHECK(QDir(boost).removeRecursively());
         CHECK(QDir(zero).removeRecursively());
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"gpu_nv_ctgp":80},"studio":{"recover":true}})");
         e.apply("B", "manual");

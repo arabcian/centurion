@@ -18,6 +18,7 @@ class SceneEngine;
 class GlobalShortcuts;
 class IntelTab;
 class LightingTab;
+class Zone4Tab;
 class ReactiveLighting;
 class LightingAccess;
 class NvidiaTab;
@@ -144,6 +145,7 @@ private:
     OptimizeTab *optimize_;
     FwattrTab *fwattr_ = nullptr;
     LightingTab *lighting_ = nullptr;
+    Zone4Tab *zone4_ = nullptr;
     ReactiveLighting *reactiveLighting_ = nullptr;
     LightingAccess *lightingAccess_ = nullptr;
     SceneEngine *scenes_ = nullptr;

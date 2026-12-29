@@ -6,14 +6,17 @@
 #include "../src/lightingaccess.h"
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
+#include "../src/operationevents.h"
 #include "../src/privileged.h"
 #include "../src/soundoutput.h"
 #include "../src/syncdialog.h"
 #include "../src/theme.h"
+#include "../src/unlock.h"
 #include "../src/zone4tab.h"
 #include "lamplayout319.h"
 
 #include <QGroupBox>
+#include <QInputDialog>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -27,6 +30,7 @@
 #include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
@@ -236,10 +240,11 @@ static void editorTests() {
     LightingAccess access;
     access.grant();
     check(waitFor([&] { return access.granted(); }), "unlock the editor");
+    unlock::Manager::instance().unlocked_ = true;
     const auto open = [&](LightingTab &tab) { check(waitFor([&] { return tab.ready() && !tab.busy(); }), "the profile is loaded"); };
     const auto button = [](LightingTab &tab, const char *name) {
         for (auto *b : tab.findChildren<QAbstractButton *>())
-            if (b->text() == QLatin1String(name)) return b;
+            if (b->text() == QString::fromUtf8(name)) return b;
         check(false, name);
         return static_cast<QAbstractButton *>(nullptr);
     };
@@ -331,6 +336,114 @@ static void editorTests() {
         QFile writes(testDirectory + "/logo-writes");
         check(writes.open(QIODevice::ReadOnly) && writes.readAll() == "10" && !logo->isChecked() && !tab.logo(), "the last logo choice wins");
     }
+    const QByteArray red = R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["ff0000"],"keys":[66,67,68,69,70]}])";
+    {
+        // LT-02: the switch succeeds, the read after it does not: nothing of the old profile stays under the new number.
+        put(red);
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<KeyboardView *>()->setSelection({66});
+        Q_EMIT button(tab, "Paint selection")->clicked();
+        check(tab.hasUnappliedChanges(), "the old profile has an edited draft");
+        QFile unreadable(testDirectory + "/fail-state");
+        check(unreadable.open(QIODevice::WriteOnly), "the keyboard does not answer reads");
+        unreadable.close();
+        tab.activateProfile(2);
+        check(waitFor([&] { return !tab.ready() && !tab.busy(); }) && tab.activeProfile() == 2, "the profile is switched but not read");
+        check(!tab.hasUnappliedChanges() && tab.findChild<QListWidget *>()->count() == 0, "the old profile's draft is gone");
+        check(tab.findChild<QComboBox *>()->currentData().toInt() == 2, "the new profile is shown as chosen");
+        check(unreadable.remove(), "the keyboard answers again");
+        check(waitFor([&] { return tab.ready() && !tab.busy(); }) && tab.findChild<QListWidget *>()->count() == 1,
+              "the new profile is read again by itself");
+        tab.activateProfile(1);
+        check(waitFor([&] { return tab.activeProfile() == 1 && tab.ready() && !tab.busy(); }), "back to the first profile");
+    }
+    {
+        // LT-03: the lighting is locked while the colour dialog is open.
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<QListWidget *>()->setCurrentRow(0);
+        QToolButton *chip = nullptr;
+        for (auto *b : tab.findChildren<QToolButton *>())
+            if (b->toolTip().contains("click to change")) chip = b;
+        check(chip, "the effect has a colour chip");
+        QTimer::singleShot(50, &tab, [&] {
+            access.release();
+            auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            check(dialog, "the colour dialog is open");
+            dialog->setCurrentColor(Qt::white);
+            dialog->accept();
+        });
+        Q_EMIT chip->clicked();
+        check(!tab.hasUnappliedChanges(), "a colour picked after the lighting was locked changes nothing");
+        access.grant();
+        check(waitFor([&] { return access.granted(); }), "unlock the editor again");
+    }
+    {
+        // LT-04: the profile is read again while the merge waits for its confirmation.
+        QByteArray large = "[";
+        for (int i = 0; i < 60; ++i) {
+            if (i) large += ',';
+            large += QStringLiteral(R"({"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["%1"],"keys":[%2]})")
+                         .arg(QColor(i * 4, 255 - i * 4, 90).name().mid(1)).arg(110 + i).toUtf8();
+        }
+        put(large + ']');
+        LightingTab tab(access);
+        open(tab);
+        const auto answer = [&](bool replaced) {
+            QTimer::singleShot(50, &tab, [&, replaced] {
+                if (replaced) {
+                    put(red);
+                    tab.refreshIfClean();
+                    check(waitFor([&] { return !tab.busy(); }), "the profile is read again");
+                }
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                check(box, "the merge asks first");
+                box->button(QMessageBox::Apply)->click();
+            });
+            Q_EMIT button(tab, "Fit to 960 bytes…")->clicked();
+        };
+        answer(true);
+        check(!tab.hasUnappliedChanges() && tab.findChild<QListWidget *>()->count() == 1, "an outdated merge does not replace the new draft");
+        put(large + ']');
+        tab.reload();
+        open(tab);
+        answer(false);
+        check(tab.hasUnappliedChanges(), "a merge of the draft it was made for is applied");
+        put(red);
+    }
+    {
+        // LT-05: gui.ini cannot be written (a directory stands in its place).
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<KeyboardView *>()->setSelection({66});
+        const QString ini = testDirectory + "/centurion/gui.ini", aside = ini + ".aside";
+        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).sync();
+        const bool had = QFile::exists(ini);
+        check((!had || QFile::rename(ini, aside)) && QDir().mkpath(ini), "make the settings unwritable");
+        QTimer::singleShot(50, &tab, [&] {
+            QTimer::singleShot(50, &tab, [] {
+                auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+                check(dialog, "the group asks for a name");
+                dialog->setTextValue(QStringLiteral("FPS"));
+                dialog->accept();
+            });
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            check(menu, "the groups menu is open");
+            menu->setActiveAction(menu->actions().first());
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(menu, &enter);
+        });
+        Q_EMIT button(tab, "Groups…")->clicked();
+        bool failed = false, saved = false;
+        for (auto *label : tab.findChildren<QLabel *>()) {
+            failed = failed || label->text().contains("Could not save the key groups");
+            saved = saved || label->text().contains("Key group \"FPS\" saved");
+        }
+        check(failed && !saved, "a group that could not be saved is not reported as saved");
+        check(QDir().rmdir(ini) && (!had || QFile::rename(aside, ini)), "make the settings writable again");
+    }
+    unlock::Manager::instance().unlocked_ = false;
     check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
 }
 
@@ -646,7 +759,9 @@ int main(int argc, char **argv) {
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
 import os, pathlib, sys, time
-assert "--device=@DEFAULT_MONITOR@" in sys.argv
+device = sys.argv[1]
+assert device in ("--device=@DEFAULT_MONITOR@", "--device=@DEFAULT_SOURCE@")
+(pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-device").write_text(device)
 assert "--channels=2" in sys.argv
 failures = int(os.environ.get("CENTURION_TEST_PAREC_FAILURES", "0"))
 if failures:
@@ -724,6 +839,9 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
     left = int(fail.read_text()) if fail.exists() and fail.read_text() else 0
     if left and request["op"] in ("state", "set"):
         fail.write_text(str(left - 1))
+        print('{"ok":false,"error":"no answer"}', flush=True)
+        sys.exit(1)
+    if request["op"] == "state" and (directory / "fail-state").exists():
         print('{"ok":false,"error":"no answer"}', flush=True)
         sys.exit(1)
     if request["op"] == "state":
@@ -973,6 +1091,29 @@ print('{"ok":true,"frames":1}', flush=True)
     zoneApply->click();
     check(waitFor([&] { return QFile::exists(writePath) && zoneApply->isEnabled(); }) && QFile::remove(writePath),
           "4-zone RGB Apply reaches the controller after approval");
+    {
+        // LT-09: changes that were not applied are known, and a write under way counts as an operation.
+        auto *zoneEffect = zone4.findChild<QComboBox *>();
+        check(!zone4.hasUnappliedChanges() && !zone4.operationActive(), "the applied 4-zone settings are clean");
+        zoneEffect->setCurrentIndex(1);
+        check(zone4.hasUnappliedChanges(), "a changed 4-zone effect is not applied yet");
+        zoneEffect->setCurrentIndex(0);
+        check(!zone4.hasUnappliedChanges(), "changed back, nothing is left to apply");
+        zoneEffect->setCurrentIndex(1);
+        qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+        zoneApply->click();
+        check(zone4.operationActive() && waitFor([&] { return !zone4.operationActive(); }) && zone4.hasUnappliedChanges(),
+              "a refused 4-zone write leaves the changes unapplied");
+        qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+        int told = 0;
+        const auto watch = QObject::connect(&operations::events(), &operations::Events::changed, [&] { ++told; });
+        zoneApply->click();
+        check(zone4.operationActive() && told == 1, "the start of a 4-zone write is announced");
+        check(waitFor([&] { return !zone4.operationActive(); }) && told == 2 && !zone4.hasUnappliedChanges(), "and its end, with the changes applied");
+        QObject::disconnect(watch);
+        check(!Zone4Tab(access).hasUnappliedChanges(), "the saved settings are clean at the next start");
+        check(QFile::remove(writePath), "reset the write marker");
+    }
     brightness->setValue(6);
     access.release();
     check(brightness->value() == 5 && !brightness->isEnabled(), "lock cancels the queued brightness change and restores its UI");
@@ -999,6 +1140,14 @@ print('{"ok":true,"frames":1}', flush=True)
     }
 
     {
+        // LT-01: the slider moved, then lights off from the tray before the slider's own write went out.
+        brightness->setValue(3);
+        spectrum.setLightsOn(false);
+        check(waitFor([&] { return spectrum.brightness() == 0 && !spectrum.operationActive(); }), "lights off is written");
+        waitFor([] { return false; }, 500);
+        check(spectrum.brightness() == 0 && brightness->value() == 0, "the slider's older choice does not turn the lights on again");
+        brightness->setValue(8);
+        check(waitFor([&] { return spectrum.brightness() == 8 && !spectrum.operationActive(); }), "the slider still writes");
         // Off and on again, as the tray does it. The choice shows at once, and an error is told and not left standing.
         spectrum.setLightsOn(false);
         check(spectrum.brightnessTarget() == 0 && spectrum.brightness() != 0, "the choice is known before the keyboard answers");
@@ -1122,6 +1271,11 @@ print('{"ok":true,"frames":1}', flush=True)
     };
     check(waitFor([&] { return frameColor() == "000000"; }) && saved() == "audio" && settings.value("lighting/live_brightness", -1).toInt() == 0,
           "zero dims the actual stream and saves without stopping");
+    // LT-06: another effect keeps the brightness the user chose.
+    select->choose("Bass bloom");
+    check(select->current() == "Bass bloom" && liveLevel->value() == 0 && settings.value("lighting/live_brightness", -1).toInt() == 0,
+          "switching effects keeps the stream brightness and the saved one");
+    select->choose("Audio reactive");
     liveLevel->setValue(lighting::MAX_BRIGHTNESS);
     check(waitFor([&] { return frameColor().toInt(nullptr, 16) > 0; }) && saved() == "audio" && !settings.contains("lighting/live_brightness")
               && !QFile::exists(writePath), "full brightness restores output without writing the profile");
@@ -1233,6 +1387,8 @@ print('{"ok":true,"frames":1}', flush=True)
     check(!settings.value(QStringLiteral("lighting/lamp_layout")).toByteArray().isEmpty(),
           "the lamp layout is kept for the next launch");
     // Another input: the sound effect stops and Resource Reactive starts on a new stream, in one click.
+    // Resource Reactive has no brightness control of its own: it starts at full brightness.
+    liveLevel->setValue(5);
     check(QFile::remove(framePath) && QFile::remove(streamStart), "reset markers before switching inputs");
     startResource->click();
     check(waitFor([&] {
@@ -1391,6 +1547,25 @@ print('{"ok":true,"frames":1}', flush=True)
         loud.close();
         check(waitFor([&] { return !drawn().isEmpty() && drawn() != calm; }), "sound wakes a resting effect");
         check(loud.remove(), "the sound ends");
+
+        // The microphone only when it is chosen, on the running stream and without ending it.
+        auto *input = effects.page->findChild<QComboBox *>(QStringLiteral("soundInput"));
+        const auto listensTo = [&](const QByteArray &device) {
+            QFile file(testDirectory + "/parec-device");
+            return file.open(QIODevice::ReadOnly) && file.readAll() == "--device=@" + device + "@";
+        };
+        check(input && input->currentIndex() == 0 && listensTo("DEFAULT_MONITOR"), "the sound of the computer is the default");
+        input->setCurrentIndex(1);
+        Q_EMIT input->activated(1);
+        check(waitFor([&] { return listensTo("DEFAULT_SOURCE"); }) && waitFor([&] { return status().contains("microphone"); }),
+              "the microphone is heard, and the page says so");
+        auto *sync = effects.page->findChild<QPushButton *>(QStringLiteral("liveSync"));
+        check(sync && !sync->isEnabled(), "the setting of the output has no say over the microphone");
+        input->setCurrentIndex(0);
+        Q_EMIT input->activated(0);
+        check(waitFor([&] { return listensTo("DEFAULT_MONITOR"); }) && waitFor([&] { return !status().contains("microphone"); }), "and it is closed again");
+        check(sync->isEnabled(), "the output can be set again");
+        check(!QFile::exists(eofPath) && effects.current() == "Audio reactive" && notice.isEmpty(), "the stream went on all the time");
 
         QFile crash(testDirectory + "/parec-crash");
         check(crash.open(QIODevice::WriteOnly), "end the audio monitor");

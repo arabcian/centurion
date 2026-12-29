@@ -12,6 +12,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
   twice between two beats.
 - Only the four effects that show the spectrum still work it out.
+- **They can follow music in the room.** "Sound source" on the Live effects page offers the microphone or line input. It is off by default and again after
+  every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
+- **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
+
+### Health Center
+- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
+  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
+- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
+  a power reading no longer counts as 0 W.
+- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
+  failed transition was counted too.
+
+### Misc
+- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
+- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
 
 ### Optimize
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
@@ -25,6 +40,38 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   throws the draft away, now needs the unlock.
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
+- **The core cap sent is the one shown.** A profile with a cap but no compensation no longer takes over the compensation of the one before, a
+  recorded cap just above 210 MHz is no longer raised, and turning only the cap off is applied instead of answered with "No offsets to apply".
+- **A flatten takes its core cap along.** Editing a flattened point drops the flatten and the cap it filled in; a cap set by hand stays. Undo and
+  Redo also cover the compensation.
+- **Read Curve shows the VRAM lock in effect**, or "?" when it is unknown, so an older lock is not written again with the next Apply. A Min without
+  a Max is reported instead of left out.
+- **Unsaved edits survive Read Curve.** Restore Edits puts them back on the same curve, for example after a failed Apply.
+- A scene that changes the curve while a draft is validated or a profile is named makes the old check void. A pressed point of a selection shows its
+  own values, and points above 127 can be flattened.
+
+### Scenes
+- **The way back survives Push and Return.** After a temporary scene, the scene that a high GPU load had started still returns by itself. When an
+  automatic return fails, Return goes to the scene that the message names, also with temporary scenes open.
+- **A GPU that falls asleep ends the high load scene.** Its load could not be read then, and the scene stayed for good.
+- **Capture current loses nothing.** Limits that cannot be read at the moment keep their saved value and are named, and a value changed by hand while
+  the computer is still being read stays.
+- Saving a scene on a computer without CPU tuning keeps its CPU profile.
+- Apply and Push ask first when the scene's file was changed outside, instead of applying something else than the page shows. Deleting stops when
+  another scene was built on it while the question was open.
+- The refresh rate shows the stored value (59.94 instead of 60 Hz), and the hint of Fan boost gives the real order.
+
+### Intel Undervolt page
+- **Apply writes only what is ticked.** Ticking one voltage plane used to put the planes left unticked back to stock. Scenes and the tray still
+  apply a saved profile as a whole.
+- **A failed write says what became of it.** Each value put back is in the log, and "Hardware state unknown" stays on the page until a reset
+  works, when one could not be. A failed UV lock test is no longer green.
+- **A loaded profile brings nothing along from the one before it**: turbo groups, Speed Shift and uncore limits and power windows it does not name
+  are "untouched". All its EPP switching rules survive saving. Limits this CPU has locked or does not have are left out, and the log names them.
+- ThrottleStop import keeps different Core and Cache offsets, and one failed reading of a voltage plane no longer drops the values being edited.
+- PL1/PL2 cannot be locked during a trial, and nothing is applied before the CPU has been read once.
+- A boot profile that cannot be read is no longer replaced, which lost the other power source's values.
+- The question before Reset voltages names everything that goes back, and Apply says that EPP switching needs the daemon.
 
 ### Keyboard lighting
 - **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
@@ -66,6 +113,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
+- **Lighting: taking keys away from one gauge leaves the others alone.** On Resource Reactive, a drag that removed keys also removed those of every
+  other gauge it passed, and saved it. Removing a gauge also no longer moves the selection to another one.
+- **Lighting: the last brightness choice counts.** Lights off from the tray right after a move of the slider was undone by the slider.
+- **Lighting: another live effect keeps the brightness.** It went back to full and the saved level was lost. Off, and Resource Reactive, which has no
+  brightness slider, still start at full.
+- Lighting: after a switch of the profile whose effects could not be read, the old profile's effects no longer stand under the new number, and the
+  read is tried again.
+- Lighting: a colour chosen while editing was locked, and a merge confirmed after the profile had changed, are no longer used. A key group that could
+  not be saved is no longer reported as saved.
+- 4-zone keyboards: Quit asks before it discards changes that were not applied, and waits for a write under way.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
