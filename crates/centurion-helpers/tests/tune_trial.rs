@@ -315,10 +315,10 @@ fn a_power_limit_the_firmware_caps_goes_back() {
         std::fs::write("/var/lib/centurion/wmae-verified.json", json!({"key": "83RU|", "ids": ids}).to_string()).unwrap();
         legion_wmi::set_acpi_fake(Some(capping_ec));
 
-        let reply = legion_wmi::apply(json!({"spl": 95, "sppt": 150}).as_object().unwrap());
+        let reply = legion_wmi::apply_with_expected(json!({"spl": 95, "sppt": 150}).as_object().unwrap(), &serde_json::Map::new());
         assert!(reply["results"].as_array().unwrap().iter().any(|r| r["message"] == "readback 120 ≠ 150"), "{reply}");
         assert_eq!((&reply["ok"], &reply["rollback_verified"], *EC.lock().unwrap()), (&json!(false), &json!(true), [90, 100]), "{reply}");
-        let reply = legion_wmi::apply(json!({"spl": 95, "sppt": 110}).as_object().unwrap());
+        let reply = legion_wmi::apply_with_expected(json!({"spl": 95, "sppt": 110}).as_object().unwrap(), &serde_json::Map::new());
         assert_eq!((&reply["ok"], *EC.lock().unwrap()), (&json!(true), [95, 110]), "{reply}");
     });
 }
