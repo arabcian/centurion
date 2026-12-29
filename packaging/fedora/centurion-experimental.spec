@@ -181,7 +181,7 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
-* Mon Dec 28 2026 Cihan <arabcian@users.noreply.github.com> - 2026.12.3-1
+* Tue Dec 29 2026 Cihan <arabcian@users.noreply.github.com> - 2026.12.3-1
 - 2026.12.3, see CHANGELOG.md
 
 * Mon Dec 28 2026 Cihan <arabcian@users.noreply.github.com> - 2026.12.2-1

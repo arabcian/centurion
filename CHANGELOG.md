@@ -12,6 +12,78 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
   the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
 
+## [2026.12.3] - 2026-12-29
+
+### Optimize and Autotune
+- **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
+  weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
+  chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
+- **Autotune says what each setting is for.** The panel at the right names what the chosen goal is about, each proposed change what it was chosen
+  for and why, and "Left out for this goal, and why" what the goal has no use for. A setting's own panel shows the same. "Not possible here" now
+  lists only what this computer cannot take.
+- Closing the page while a number field had the focus could crash it; fixed.
+- **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
+  was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
+  setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.
+- **Risky settings are asked for before they are tried**, each with what can happen. One that can cost data or make a device disappear needs its own
+  tick. The rest is written at once and stays, also when the trial of the risky ones is not confirmed.
+- **The page says before Apply what will become of a value**: rounded, outside the limit, or waiting for another setting. Fields know the limits of the
+  running kernel, where they come from, and the unit.
+- **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
+  computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
+- "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
+- **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
+  `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
+  memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
+  stop at what the device takes.
+- **Rounding by the kernel is no failure any more.** A largest pipe of 100000 becomes 131072 and counts as applied; before, a preset could go back
+  over it. The same holds for disk timeouts, deadlines, fault-around, RCU checks, the Intel uncore clock and three limits held by another setting.
+- **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
+- Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
+  SATA link power also offers `min_power_with_partial`.
+- **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
+  computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
+  every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
+- **One refused setting no longer takes the whole preset back.** Each setting stands for itself, only settings that belong together go back together.
+  Harmless ones stay at once; the 20 second trial is for risky settings only. The reply and the history name every setting that did not hold, with the
+  value, the reason and the limit.
+- **A value the computer froze on is remembered.** It is on disk before it is tried. After a crash it is not applied again by itself. Scenes, games
+  and startup write risky values only if they were kept once on this computer; those in presets already stored count as kept.
+- **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
+  those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
+  A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
+- **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
+  kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
+  keep the label that names their device.
+- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
+  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
+  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
+- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
+  "Estimates weighed and left out" says for each setting why it is not in.
+- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
+- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
+- **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
+  change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
+  about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.
+- **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
+  refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
+- **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD
+  they do not hold back themselves. Gaming on an X3D laptop still caps the frequency CCD at 70 %.
+- **A clock cap above what the CPU can do becomes its highest clock**, in the field and in a preset, instead of being refused or reported as not in effect.
+- **The allowed range names its unit** ("1 ms – 10 s" instead of "1000 – 10000000"), and the panel says what a number without a unit counts as.
+- **The panel beside the settings no longer flickers or jumps when a value changes.** It is filled in one step and stays where it was scrolled to.
+- **The lists stay where they are.** Going back to stock, "Show all", taking a proposed change out or folding a part of the proposal open no longer
+  scrolls the list elsewhere or selects another setting.
+- **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
+  read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
+- **Optimize asks the system for less.** The look at all settings every four seconds while the page is open makes about half as many system calls, with
+  the same answer. Checking stored presets and values got cheaper in the same way.
+
+### Calibration
+- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
+  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
+  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less.
+
 ### Sound effects
 - **They wake the computer less.** Centurion reads the sound from PipeWire itself instead of through `parec`, which stays for PulseAudio. The window
   wakes 31 instead of 111 times a second while music plays (measured in a virtual machine with a virtual output, not on a laptop).
@@ -23,22 +95,28 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
 - **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
 
-### Health Center
-- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
-  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
-- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
-  a power reading no longer counts as 0 W.
-- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
-  failed transition was counted too.
+### Screen effects
+- **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
+  mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
+  one in a wild game.
+- **No two are alike.** Heat camera no longer looks like Shadow theatre, nor Rain glass like Screen color sync: Heat camera tells warm colours from
+  cold ones and leaves warm trails, the lantern of Shadow theatre swings, and the fog of Rain glass is dim. **Panoramic compass** finds pans in real
+  pictures, where it stood still before. Stained glass, Color river, Paint splash, Flip mosaic, Prism, Screen shockwave, Rising bubbles, Color vortex
+  and Falling blocks now answer to what happens on the screen and where. Names and saved choices stay as they are.
+- **Less work:** the effects take about 40 % of the processor time they took (0.17 instead of 0.43 ms a frame on average, Motion comet 0.14 instead
+  of 3.8 ms) and next to no memory traffic. Screen color sync draws nothing while the screen stands still. On Wayland the desktop is asked for at
+  most 40 pictures a second instead of one for every frame of a 240 Hz screen, and the last picture of a change can no longer be missed. On X11
+  shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
 
-### Misc
-- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
-- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
-
-### Optimize
-- **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
-  weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
-  chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
+### Keyboard lighting
+- **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
+  frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
+- **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
+- Live effects shows the tempo that the light follows, and whether the next beats are known.
+- **Sound effects move with the music.** Rings, turns and fades follow the tempo, the light gathers just before a beat and opens on it, and one wave
+  runs around the keyboard when the bass returns after four silent beats. With "Rotate colors" the colours change every eight bars instead of
+  every 14 seconds.
+- Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
 
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
@@ -57,29 +135,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A scene that changes the curve while a draft is validated or a profile is named makes the old check void. A pressed point of a selection shows its
   own values, and points above 127 can be flattened.
 
-### Scenes
-- **The way back survives Push and Return.** After a temporary scene, the scene that a high GPU load had started still returns by itself. When an
-  automatic return fails, Return goes to the scene that the message names, also with temporary scenes open.
-- **A GPU that falls asleep ends the high load scene.** Its load could not be read then, and the scene stayed for good.
-- **Capture current loses nothing.** Limits that cannot be read at the moment keep their saved value and are named, and a value changed by hand while
-  the computer is still being read stays.
-- Saving a scene on a computer without CPU tuning keeps its CPU profile.
-- Apply and Push ask first when the scene's file was changed outside, instead of applying something else than the page shows. Deleting stops when
-  another scene was built on it while the question was open.
-- The refresh rate shows the stored value (59.94 instead of 60 Hz), and the hint of Fan boost gives the real order.
-
-### Intel Undervolt page
-- **Apply writes only what is ticked.** Ticking one voltage plane used to put the planes left unticked back to stock. Scenes and the tray still
-  apply a saved profile as a whole.
-- **A failed write says what became of it.** Each value put back is in the log, and "Hardware state unknown" stays on the page until a reset
-  works, when one could not be. A failed UV lock test is no longer green.
-- **A loaded profile brings nothing along from the one before it**: turbo groups, Speed Shift and uncore limits and power windows it does not name
-  are "untouched". All its EPP switching rules survive saving. Limits this CPU has locked or does not have are left out, and the log names them.
-- ThrottleStop import keeps different Core and Cache offsets, and one failed reading of a voltage plane no longer drops the values being edited.
-- PL1/PL2 cannot be locked during a trial, and nothing is applied before the CPU has been read once.
-- A boot profile that cannot be read is no longer replaced, which lost the other power source's values.
-- The question before Reset voltages names everything that goes back, and Apply says that EPP switching needs the daemon.
-
 ### AMD GPU page
 - **Load, the presets and the undervolt step change only what they say.** A profile without a voltage kept the one of the profile loaded before it, and a
   step also applied every other change waiting in the form. Both now start from what the card runs with; a step tests its 10 mV alone, and the
@@ -95,15 +150,49 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Two equal columns, or one.** Cards of a row have the same width; below that they stand under each other. Tables with many points take the whole row
   and fold into 4 + 4 before anything scrolls sideways. The readings have fixed places in two rows, and profiles and card actions are two groups.
 
-### Keyboard lighting
-- **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
-  frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
-- **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
-- Live effects shows the tempo that the light follows, and whether the next beats are known.
-- **Sound effects move with the music.** Rings, turns and fades follow the tempo, the light gathers just before a beat and opens on it, and one wave
-  runs around the keyboard when the bass returns after four silent beats. With "Rotate colors" the colours change every eight bars instead of
-  every 14 seconds.
-- Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
+### Intel Undervolt page
+- **Apply writes only what is ticked.** Ticking one voltage plane used to put the planes left unticked back to stock. Scenes and the tray still
+  apply a saved profile as a whole.
+- **A failed write says what became of it.** Each value put back is in the log, and "Hardware state unknown" stays on the page until a reset
+  works, when one could not be. A failed UV lock test is no longer green.
+- **A loaded profile brings nothing along from the one before it**: turbo groups, Speed Shift and uncore limits and power windows it does not name
+  are "untouched". All its EPP switching rules survive saving. Limits this CPU has locked or does not have are left out, and the log names them.
+- ThrottleStop import keeps different Core and Cache offsets, and one failed reading of a voltage plane no longer drops the values being edited.
+- PL1/PL2 cannot be locked during a trial, and nothing is applied before the CPU has been read once.
+- A boot profile that cannot be read is no longer replaced, which lost the other power source's values.
+- The question before Reset voltages names everything that goes back, and Apply says that EPP switching needs the daemon.
+
+### Scenes
+- **The way back survives Push and Return.** After a temporary scene, the scene that a high GPU load had started still returns by itself. When an
+  automatic return fails, Return goes to the scene that the message names, also with temporary scenes open.
+- **A GPU that falls asleep ends the high load scene.** Its load could not be read then, and the scene stayed for good.
+- **Capture current loses nothing.** Limits that cannot be read at the moment keep their saved value and are named, and a value changed by hand while
+  the computer is still being read stays.
+- Saving a scene on a computer without CPU tuning keeps its CPU profile.
+- Apply and Push ask first when the scene's file was changed outside, instead of applying something else than the page shows. Deleting stops when
+  another scene was built on it while the question was open.
+- The refresh rate shows the stored value (59.94 instead of 60 Hz), and the hint of Fan boost gives the real order.
+
+### Health Center
+- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
+  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
+- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
+  a power reading no longer counts as 0 W.
+- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
+  failed transition was counted too.
+
+### Misc
+- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
+- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
+
+### Network
+- **Wi-Fi Channel View has the new look.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
+  channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
+  into it, and a sentence says how many share your channels and where the fewest are. A click finds a network in the chart and in the table.
+  Frequency, center, range source and freshness are behind "Technical details". Counts come from what networks advertise, not from measured traffic.
+- **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
+  results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
+  The classic interface is unchanged.
 
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
@@ -166,14 +255,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
-### Network
-- **Wi-Fi Channel View has the new look.** The three bands stand side by side over the whole width, or one alone. Each network is as wide as the
-  channels it takes and as high as it is strong, with its name on it; yours has the accent colour. Under each channel stands how many networks reach
-  into it, and a sentence says how many share your channels and where the fewest are. A click finds a network in the chart and in the table.
-  Frequency, center, range source and freshness are behind "Technical details". Counts come from what networks advertise, not from measured traffic.
-- **It no longer opens empty.** Opened before Nearby Networks had been looked at, the window had nothing to show and did not say why. It now reads the
-  results the system already has, can refresh and rescan by itself, and says what is missing: no adapter, no `iw`, no results yet, or an error.
-  The classic interface is unchanged.
+### Packages
+- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
+- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
+- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
+- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
 
 ### Development
 - Gentoo: `USE=ryzen-smu` needs the driver from [arabcian/ryzen_smu](https://github.com/arabcian/ryzen_smu) now (0.4.2_p20261218 or newer). The 0.1.5
@@ -181,95 +267,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
 - CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
   six are built every week, for a version tag and on request.
-
-### Calibration
-- **A changed screen brightness no longer weakens a calibration on AC.** One change, or a screen that dimmed itself, made every later run of the
-  phase count a fifth. Measured on a Legion, the brightness does not move the processor's power. A screen that goes off or on does: the runs after it
-  are kept at full weight and compared with a reference run of their own. On battery a changed brightness still counts less. Runs that
-  earlier versions weakened stay as they are.
-
-## [2026.12.3] - 2026-12-28
-
-### Screen effects
-- **They follow the screen more closely.** Black bars of films are left out, dark scenes are lifted without turning grey, opposite colours no longer
-  mix to mud, a cut is there with the first frame, and film noise no longer flickers. A small movement in a calm picture counts as much as a large
-  one in a wild game.
-- **No two are alike.** Heat camera no longer looks like Shadow theatre, nor Rain glass like Screen color sync: Heat camera tells warm colours from
-  cold ones and leaves warm trails, the lantern of Shadow theatre swings, and the fog of Rain glass is dim. **Panoramic compass** finds pans in real
-  pictures, where it stood still before. Stained glass, Color river, Paint splash, Flip mosaic, Prism, Screen shockwave, Rising bubbles, Color vortex
-  and Falling blocks now answer to what happens on the screen and where. Names and saved choices stay as they are.
-- **Less work:** the effects take about 40 % of the processor time they took (0.17 instead of 0.43 ms a frame on average, Motion comet 0.14 instead
-  of 3.8 ms) and next to no memory traffic. Screen color sync draws nothing while the screen stands still. On Wayland the desktop is asked for at
-  most 40 pictures a second instead of one for every frame of a 240 Hz screen, and the last picture of a change can no longer be missed. On X11
-  shrinking the screen takes 0.1 instead of 2.4 ms. Measured with sample pictures, not on a keyboard.
-
-### Optimize and Autotune
-- **Autotune says what each setting is for.** The panel at the right names what the chosen goal is about, each proposed change what it was chosen
-  for and why, and "Left out for this goal, and why" what the goal has no use for. A setting's own panel shows the same. "Not possible here" now
-  lists only what this computer cannot take.
-- Closing the page while a number field had the focus could crash it; fixed.
-- **A setting that could not be applied says why, in English and Turkish, and is one click away.** "Show why" in the bar lists every setting with what
-  was asked for, what stands now, the reason, and what helps: the nearest valid value, the setting it waits for, or another try. The names open the
-  setting, also those that live in System tools. The list stands in the panel at the right, so nothing moves and no window comes up.
-- **Risky settings are asked for before they are tried**, each with what can happen. One that can cost data or make a device disappear needs its own
-  tick. The rest is written at once and stays, also when the trial of the risky ones is not confirmed.
-- **The page says before Apply what will become of a value**: rounded, outside the limit, or waiting for another setting. Fields know the limits of the
-  running kernel, where they come from, and the unit.
-- **Desktop notifications** when a scene, a game or the start of the computer left a setting out, when a trial or the guard took values back, and when the
-  computer stopped during a trial. "Show the setting" opens it. Nothing is shown while the window is open, except after such a stop.
-- "Apply anyway…" is gone: the usual Apply already leaves out what this computer does not take, and says so.
-- **Settings no longer offer values the kernel refuses.** `sched.preempt` lists what the running kernel takes; the two "Compile throughput" presets use
-  `lazy` instead of `voluntary`, which recent kernels refuse on x86. The smallest value is now right for the socket send buffer, the per-CPU network
-  memory, the receive time budget (it depends on the timer rate) and the per-CPU free lists. Request size, SATA queue depth and NVMe queue counts
-  stop at what the device takes.
-- **Rounding by the kernel is no failure any more.** A largest pipe of 100000 becomes 131072 and counts as applied; before, a preset could go back
-  over it. The same holds for disk timeouts, deadlines, fault-around, RCU checks, the Intel uncore clock and three limits held by another setting.
-- **A disk that is busy for a moment** is asked again, up to three times, when its scheduler or queue depth is changed.
-- Nine on/off settings are switches instead of number fields; saved 0 and 1 stay valid. `vm.laptop_mode` says that Linux 7.0 and later ignore it.
-  SATA link power also offers `min_power_with_partial`.
-- **Every setting has a risk level**, from low to critical, in one table. More settings now ask for a 20 second trial because they can freeze the
-  computer or lose a disk, among them the clock source, the reserve of free memory, PCIe power saving and the sleep mode. The helper also says for
-  every setting its unit, the range this computer takes, which setting it has to agree with and which one it needs first.
-- **One refused setting no longer takes the whole preset back.** Each setting stands for itself, only settings that belong together go back together.
-  Harmless ones stay at once; the 20 second trial is for risky settings only. The reply and the history name every setting that did not hold, with the
-  value, the reason and the limit.
-- **A value the computer froze on is remembered.** It is on disk before it is tried. After a crash it is not applied again by itself. Scenes, games
-  and startup write risky values only if they were kept once on this computer; those in presets already stored count as kept.
-- **Autotune proposes only what the chosen goal is for.** Every goal stands for a few workloads, such as games, builds or idle time, and each setting names
-  those that notice it. A setting the goal has no use for stays out however well it scores, and one it touches only on the side has to win by twice the margin.
-  A reliable measurement on your computer outranks this. What was left out is listed with the reason, and values that the last goal had set are taken back.
-- **Every setting of the Experimental Optimize page has a plain name and a one-line description**, in English and Turkish. 213 of the 592 showed the
-  kernel's own name until now, such as `TTWU_QUEUE (debugfs)`. The search still finds them by the kernel's name. PCIe link caps and disk power levels
-  keep the label that names their device.
-- **Autotune now weighs every setting of the Optimize page.** Settings that no benchmark can show were left out. Each now has an estimate from
-  documentation, kernel source or published tests. It counts less the more seldom the effect shows, and is chosen only when it passes the win threshold.
-  An estimate never costs stability, and risky settings and those you changed stay yours. `docs/AUTOTUNE_ESTIMATES.md` lists all of them with their source.
-- **The proposal shows its effect on the weights**: marks in every row (filled is measured, dashed is an estimate) and one graph for the whole proposal.
-  "Estimates weighed and left out" says for each setting why it is not in.
-- *Also choose settings on researched estimates* in "Weights and thresholds…" switches this off, `--no-estimates` on the command line.
-- **Nine estimates were wrong and are corrected**, among them larger dm-crypt requests, which slow a disk down instead of speeding it up.
-- **A calibration keeps its say much longer.** Measurements now lose half their weight in 180 days instead of 90, count 80 % instead of 50 % after a
-  change of kernel version, and 85 % instead of 70 % after a BIOS or microcode update. Ten weeks and one kernel version later a calibration keeps
-  about 60 % of its weight; it was 29 %. Existing calibrations gain at once, without measuring again. New measurements still count more.
-- **The zram RAM limit can be set again, 0 (no limit) included.** The kernel lets its file only be written, so Centurion could not read the value and
-  refused every change. It now takes the limit in force from the device's statistics, and the "Now" column shows it.
-- **Autotune lifts the clock limits another profile left behind.** Gaming, Throughput and Desktop name the full clock and the boost of each AMD CCD
-  they do not hold back themselves. Gaming on an X3D laptop still caps the frequency CCD at 70 %.
-- **A clock cap above what the CPU can do becomes its highest clock**, in the field and in a preset, instead of being refused or reported as not in effect.
-- **The allowed range names its unit** ("1 ms – 10 s" instead of "1000 – 10000000"), and the panel says what a number without a unit counts as.
-- **The panel beside the settings no longer flickers or jumps when a value changes.** It is filled in one step and stays where it was scrolled to.
-- **The lists stay where they are.** Going back to stock, "Show all", taking a proposed change out or folding a part of the proposal open no longer
-  scrolls the list elsewhere or selects another setting.
-- **The panel keeps up with the real values.** A value that is slow to read was shown from before a scene or another program had changed it, a request to
-  read again was dropped while a reading was under way, and a saved preset or a new range did not reach the open panel.
-- **Optimize asks the system for less.** The look at all settings every four seconds while the page is open makes about half as many system calls, with
-  the same answer. Checking stored presets and values got cheaper in the same way.
-
-### Packages
-- **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
-- **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
-- Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.
-- The services' "Documentation" link opened a file no package installs. It leads to the README on GitHub.
 
 ## [2026.12.2] - 2026-12-28
 
