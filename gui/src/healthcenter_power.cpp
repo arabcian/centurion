@@ -255,6 +255,7 @@ static Report gpuResidency(const Sources &src) {
     diag::Table t;
     t.title = tr("GPUs (since boot)");
     t.headers = {tr("Device"), tr("Driver"), tr("Now"), tr("Active"), tr("Suspended"), tr("Suspended share"), tr("D3cold allowed")};
+    QStringList gpus;
     for (const QString &d : dirs(root, QStringLiteral("/sys/bus/pci/devices"))) {
         const QString base = QStringLiteral("/sys/bus/pci/devices/") + d;
         if (!rd(root, base + QStringLiteral("/class"), 20).startsWith(QStringLiteral("0x03"))) continue;
@@ -263,8 +264,9 @@ static Report gpuResidency(const Sources &src) {
         const QString status = rd(root, base + QStringLiteral("/power/runtime_status"), 20);
         const QString driver = QFileInfo(root + base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1);
         const double share = std::isfinite(a) && std::isfinite(s) && a + s > 0 ? 100 * s / (a + s) : std::nan("");
-        t.add({d, driver, state.isEmpty() ? status : QStringLiteral("%1 (%2)").arg(state, status), diagsrc::duration(qint64(a / 1000)),
-               diagsrc::duration(qint64(s / 1000)), std::isfinite(share) ? fmt(share, 0) + QStringLiteral(" %") : QStringLiteral("—"),
+        const auto time = [](double ms) { return std::isfinite(ms) ? diagsrc::duration(qint64(ms / 1000)) : QStringLiteral("—"); };
+        gpus << d;
+        t.add({d, driver, state.isEmpty() ? status : QStringLiteral("%1 (%2)").arg(state, status), time(a), time(s), std::isfinite(share) ? fmt(share, 0) + QStringLiteral(" %") : QStringLiteral("—"),
                rd(root, base + QStringLiteral("/d3cold_allowed"), 4) == QStringLiteral("1") ? tr("yes") : tr("no")});
     }
     r.tables << t;
@@ -282,11 +284,19 @@ static Report gpuResidency(const Sources &src) {
                diagsrc::duration(qint64(ac.value(QStringLiteral("awake_ms")).toDouble() / 1000))});
     }
     r.tables << h;
-    int failed = 0;
-    for (const diagsrc::LogLine &l : src.events) if (l.kind == QStringLiteral("d3cold")) ++failed;
+    // Any PCIe device can fail a transition. A GPU's line names an address of the table above or starts with its driver
+    // (a GPU that fell off the bus is no longer in the table).
+    static const QRegularExpression driverLine(QStringLiteral(R"(^(NVRM|nvidia|nouveau|amdgpu|i915|xe)\b)"));
+    const auto ofGpu = [&gpus](const QString &text) {
+        return driverLine.match(text).hasMatch() || std::any_of(gpus.cbegin(), gpus.cend(), [&text](const QString &d) { return text.contains(d, Qt::CaseInsensitive); });
+    };
+    // An event and the kernel line it was made from have the same boot and kernel sequence number: one failure.
+    QSet<QString> failed;
+    const auto count = [&failed](const diagsrc::LogLine &l) { failed.insert(l.boot.left(8) + QLatin1Char('/') + QString::number(l.seq)); };
+    for (const diagsrc::LogLine &l : src.events) if (l.kind == QStringLiteral("d3cold") && ofGpu(l.text)) count(l);
     static const QRegularExpression fail(QStringLiteral(R"(Unable to change power state|not ready \d+ms after|fallen off the bus|D3cold.*fail)"), QRegularExpression::CaseInsensitiveOption);
-    for (const diagsrc::LogLine &l : src.kernel) if (fail.match(l.text).hasMatch()) ++failed;
-    if (failed) r.add(Level::Review, tr("%1 failed or slow power transition(s) in the saved logs").arg(failed), tr("See the GPU recovery timeline (HC12) for what followed."));
+    for (const diagsrc::LogLine &l : src.kernel) if (fail.match(l.text).hasMatch() && ofGpu(l.text)) count(l);
+    if (!failed.isEmpty()) r.add(Level::Review, tr("%1 failed or slow power transition(s) in the saved logs").arg(failed.size()), tr("See the GPU recovery timeline (HC12) for what followed."));
     else r.add(t.rows.isEmpty() ? Level::Unknown : Level::Ok, t.rows.isEmpty() ? tr("No GPU found") : tr("No failed power transition in the saved logs"));
     r.limits << tr("The kernel counts D3hot and D3cold together as suspended; power_state shows only the state now.");
     return r;
@@ -724,24 +734,31 @@ static Report sensorReliability(const Sources &src) {
     if (bad) r.add(Level::Review, tr("%1 temperature sensor(s) cannot be read or read impossible values").arg(bad),
                    tr("A check that uses them is shown as not covered, never as normal."));
     // Frozen readings in the flight recorder: the same value for 60 samples while power moves by 10 W or more.
+    // Every stretch counts on its own; a sample without a power reading says nothing about the power.
     const QJsonArray s = src.flight.value(QStringLiteral("samples")).toArray();
+    bool recorded = false;
     for (const char *key : {"cpu_c", "gpu_c"}) {
-        int run = 1, longest = 0;
-        double lo = 1e9, hi = -1e9, bestSpread = 0;
-        for (int i = 1; i < s.size(); ++i) {
-            const QJsonObject a = s.at(i - 1).toObject(), b = s.at(i).toObject();
-            if (!a.contains(QLatin1String(key)) || !b.contains(QLatin1String(key))) { run = 1; continue; }
-            if (a.value(QLatin1String(key)).toDouble() == b.value(QLatin1String(key)).toDouble()) {
-                if (run == 1) { lo = hi = a.value(QStringLiteral("pkg_w")).toDouble(); }
-                ++run;
-                lo = std::min(lo, b.value(QStringLiteral("pkg_w")).toDouble());
-                hi = std::max(hi, b.value(QStringLiteral("pkg_w")).toDouble());
-                if (run > longest) { longest = run; bestSpread = hi - lo; }
-            } else run = 1;
+        struct Stretch { int n = 0, noPower = 0; double lo = 1e9, hi = -1e9; } run, frozen, unsure;
+        double held = 0;
+        for (const QJsonValue &v : s) {
+            const QJsonValue temp = v.toObject().value(QLatin1String(key)), power = v.toObject().value(QStringLiteral("pkg_w"));
+            if (!temp.isDouble()) { run = {}; continue; }
+            recorded = true;
+            if (temp.toDouble() != held) run = {};
+            held = temp.toDouble();
+            ++run.n;
+            if (power.isDouble()) { run.lo = std::min(run.lo, power.toDouble()); run.hi = std::max(run.hi, power.toDouble()); }
+            else ++run.noPower;
+            if (run.n < 60) continue;
+            if (run.hi - run.lo >= 10) { if (run.n > frozen.n) frozen = run; }
+            else if (run.noPower && run.n > unsure.n) unsure = run;
         }
-        if (longest >= 60 && bestSpread >= 10)
-            r.add(Level::Review, tr("%1 stayed at one value for %2 samples while package power moved by %3 W").arg(QLatin1String(key)).arg(longest).arg(fmt(bestSpread, 0)),
+        if (frozen.n)
+            r.add(Level::Review, tr("%1 stayed at one value for %2 samples while package power moved by %3 W").arg(QLatin1String(key)).arg(frozen.n).arg(fmt(frozen.hi - frozen.lo, 0)),
                   tr("A frozen sensor makes temperature-based decisions (fans, alerts) wrong."));
+        else if (unsure.n)
+            r.add(Level::Unknown, tr("%1 stayed at one value for %2 samples, but package power is missing in %3 of them").arg(QLatin1String(key)).arg(unsure.n).arg(unsure.noPower),
+                  tr("Without the power, a frozen sensor cannot be told from a steady load."));
     }
     // The battery: charge above full or a full capacity above design by more than 10 %.
     for (const QString &b : dirs(src.root, QStringLiteral("/sys/class/power_supply"), QStringLiteral("BAT*"))) {
@@ -753,7 +770,9 @@ static Report sensorReliability(const Sources &src) {
         if (std::isfinite(full) && std::isfinite(design) && design > 0 && full > design * 1.1)
             r.add(Level::Info, tr("%1 reports a full capacity %2 % above its design").arg(b, fmt(100 * full / design - 100, 0)), tr("The gauge needs a full charge and discharge to recalibrate."));
     }
-    if (r.findings.isEmpty()) r.add(Level::Ok, tr("All sensors read plausible, changing values"));
+    if (t.rows.isEmpty() && !recorded) r.add(Level::Unknown, tr("No temperature sensor could be read"));
+    else if (r.findings.isEmpty()) r.add(Level::Ok, tr("All sensors read plausible, changing values"));
+    if (s.isEmpty()) r.limits << tr("The flight recorder has no samples of this boot.");
     r.limits << tr("The NVIDIA sensor is skipped: reading it would wake a sleeping dGPU.");
     return r;
 }
@@ -831,7 +850,7 @@ static Report sleepDrain(const Sources &src) {
         const QJsonObject b = v.toObject();
         kernelOf.insert(b.value(QStringLiteral("boot")).toString().left(8), b.value(QStringLiteral("versions")).toObject().value(QStringLiteral("kernel")).toString());
     }
-    struct G { double pct = 0, hours = 0; int n = 0; };
+    struct G { double pct = 0, hours = 0; int n = 0; qsizetype kind = 0; };  // kind: index in `keys`
     QMap<QString, G> groups;
     int used = 0, withDevices = 0;
     for (const QJsonObject &s : src.sleeps) {
@@ -868,16 +887,18 @@ static Report sleepDrain(const Sources &src) {
                 ++withDevices;
             }
         }
-        for (const QString &k : keys) {
-            G &g = groups[k];
-            g.pct += pct; g.hours += h; ++g.n;
+        for (qsizetype i = 0; i < keys.size(); ++i) {
+            G &g = groups[keys.at(i)];
+            g.pct += pct; g.hours += h; ++g.n; g.kind = i;
         }
     }
     diag::Table t;
     t.title = tr("Groups");
     t.headers = {tr("Group"), tr("Sleeps"), tr("Hours"), tr("% per hour")};
     double best = 1e9;
-    for (const G &g : groups) if (g.n >= 2 && g.hours > 0) best = std::min(best, g.pct / g.hours);
+    QMap<qsizetype, int> perKind;
+    for (const G &g : groups) if (g.n >= 2 && g.hours > 0) { best = std::min(best, g.pct / g.hours); ++perKind[g.kind]; }
+    const bool comparable = std::any_of(perKind.cbegin(), perKind.cend(), [](int n) { return n >= 2; });
     for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
         const double rate = it.value().hours > 0 ? it.value().pct / it.value().hours : 0;
         const bool high = it.value().n >= 2 && best < 1e9 && rate > std::max(1.0, best * 2);
@@ -887,6 +908,9 @@ static Report sleepDrain(const Sources &src) {
     }
     r.tables << t;
     if (!used) r.add(Level::Unknown, tr("No sleep with battery readings on both sides"));
+    else if (r.findings.isEmpty() && !comparable)
+        r.add(Level::Unknown, tr("Too few sleeps to compare"),
+              tr("%1 sleep(s) with battery readings. A comparison needs two groups of one kind, such as two sleep modes, with at least two sleeps each.").arg(used));
     else if (r.findings.isEmpty()) r.add(Level::Ok, tr("No group drains clearly more than the others"), tr("%1 sleep(s) compared.").arg(used));
     if (withDevices < used)
         r.limits << tr("A USB and Thunderbolt inventory was recorded for %1 of %2 compared sleeps. The other sleeps are omitted from device groups.").arg(withDevices).arg(used);

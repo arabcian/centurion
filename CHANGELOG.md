@@ -16,6 +16,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
 - **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
 
+### Health Center
+- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
+  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
+- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
+  a power reading no longer counts as 0 W.
+- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
+  failed transition was counted too.
+
+### Misc
+- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
+- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
+
 ### Optimize
 - **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
   weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
