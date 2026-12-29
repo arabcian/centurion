@@ -360,7 +360,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     });
     // The players speak of what the computer plays, not of what the microphone hears.
     connect(songs_, &SongWatch::songChanged, this, [this] {
-        if (sound_->input() == SoundSource::Input::Playback) levels_.ear.forgetRhythm();
+        if (sound_->input() == SoundSource::Input::Playback) levels_.newSong();
     });
     connect(songs_, &SongWatch::paused, this, [this](bool on) {
         levels_.paused = on && sound_->input() == SoundSource::Input::Playback;
@@ -645,7 +645,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     }
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
-    rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
+    rotate->setToolTip(tr("Sound effects change to another set of colors every eight bars, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
     auto *thrifty = new QCheckBox(tr("Save power on battery"), head);
     thrifty->setObjectName(QStringLiteral("saveOnBattery"));
     thrifty->setToolTip(tr("On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth."));
@@ -1489,7 +1489,7 @@ void ReactiveLighting::renderAudio(bool beat) {
 void ReactiveLighting::chooseInput(SoundSource::Input input) {
     if (input == sound_->input()) return;
     sound_->setInput(input);
-    levels_.ear.forgetRhythm();
+    levels_.newSong();
     levels_.paused = false;
     pcm_.clear();
     unheard_ = 0;

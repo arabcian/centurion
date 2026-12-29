@@ -1,4 +1,5 @@
 #include "../src/lightingframes.h"
+#include "../src/soundeffects.h"
 #include "lamplayout319.h"
 
 #include "../src/roomgate.h"
@@ -418,6 +419,90 @@ static void soundTests(const LampLayout &board, const LampLayout &zones) {
     }
 }
 
+// The pictures move at the music's tempo, gather before a beat, change their colours after eight bars, and the bass that
+// returns after a pause sends one wave around the keyboard.
+static void tempoTests(const LampLayout &board) {
+    const bool verbose = qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE");
+    double turned[3]{};
+    for (const int bpm : {90, 140, 174}) {
+        QVector<double> kicks, hats;
+        for (double at = 0.5; at < 12; at += 60.0 / bpm) kicks << at, hats << at + 30.0 / bpm;
+        const auto song = drums(12, kicks, hats);
+        double from = -1;
+        play(board, song, LiveMode::BassBloom, 0.03, [&](double t, const QByteArray &, const AudioLevels &levels) {
+            if (t > 9 && from < 0) from = levels.flow;
+            turned[bpm < 100 ? 0 : bpm < 150 ? 1 : 2] = (levels.flow - from) / (t - 9);
+        });
+        // Three flashes a second are allowed, and none of these beats is a fourth one.
+        for (const LiveMode mode : soundModes) {
+            FlashHistory flashes;
+            int swallowed = 0, beats = 0, gathered = 0;
+            unsigned seen = 0;
+            double breath = 0, full = 0, shown = 0;
+            const auto light = [](const QByteArray &frame) {
+                double sum = 0;
+                for (const QRgb color : frameColors(frame)) sum += std::max({qRed(color), qGreen(color), qBlue(color)});
+                return sum;
+            };
+            play(board, song.first(9 * AudioRate * AudioSampleBytes), mode, 0.03, [&](double t, const QByteArray &frame, const AudioLevels &levels) {
+                auto limited = frame;
+                limitFlashes(limited, flashes, 0.03);
+                if (levels.ear.beat.count != seen) {
+                    // The brightest moment of a beat reaches the keyboard.
+                    if (t > 5) ++beats, swallowed += shown < 0.9 * full, gathered += breath > 0.5 && levels.breath == 0;
+                    seen = levels.ear.beat.count, full = shown = 0;
+                }
+                full = std::max(full, light(frame)), shown = std::max(shown, light(limited));
+                breath = levels.breath;
+            });
+            if (verbose) std::cerr << bpm << " a minute, " << int(mode) << ": swallowed " << swallowed << ", gathered before " << gathered << " of " << beats << " beats\n";
+            check(swallowed == 0, "no regular beat is swallowed at any tempo");
+            check(beats >= 5 && gathered >= 0.8 * beats, "the light gathers before a beat and opens on it");
+        }
+    }
+    if (verbose) std::cerr << "pace " << turned[0] << " and " << turned[2] << '\n';
+    check(std::abs(turned[0] - 90 / 120.0) < 0.05 && std::abs(turned[2] - 1.25) < 0.03, "the pictures move at the music's tempo");
+
+    for (const int silent : {0, 2, 6}) {
+        QVector<double> kicks, hats;
+        for (int i = 0; i < 40; ++i) {
+            hats << 0.5 + 0.5 * i << 0.75 + 0.5 * i;
+            if (i < 20 || i >= 20 + silent) kicks << 0.5 + 0.5 * i;
+        }
+        unsigned waves = 0;
+        double at = 0, reached = 0;
+        QByteArray last;
+        play(board, drums(20, kicks, hats), LiveMode::NorthernLights, 0.03, [&](double t, const QByteArray &, const AudioLevels &levels) {
+            if (levels.drop.count != waves) waves = levels.drop.count, at = t;
+            if (!waves) return;
+            // The same moment without the wave.
+            AudioLevels plain = levels;
+            plain.drop = {};
+            reached = std::max(reached, apart(drawSound(board, LiveMode::NorthernLights, levels), drawSound(board, LiveMode::NorthernLights, plain), 0, 102));
+        });
+        if (verbose) std::cerr << silent << " silent beats: " << waves << " waves, at " << at << ", up to " << reached << '\n';
+        check(waves == (silent >= 4), "one wave when the bass returns after four beats, none after a short gap");
+        check(!waves || (std::abs(at - (0.5 + 0.5 * (20 + silent))) < 0.1 && reached > 0.05), "it sets out with the bass");
+    }
+    // The next song starts without a drum: when that comes, it does not return.
+    QVector<double> kicks, hats;
+    for (int i = 0; i < 40; ++i) {
+        hats << 0.5 + 0.5 * i << 0.75 + 0.5 * i;
+        if (i < 20 || i >= 26) kicks << 0.5 + 0.5 * i;
+    }
+    const auto song = drums(20, kicks, hats);
+    AudioLevels levels;
+    levels.seconds = 0.03;
+    levels.fresh = int(std::lround(0.03 * AudioRate));
+    const qsizetype block = levels.fresh * AudioSampleBytes;
+    bool changed = false;
+    for (qsizetype at = 0; at + block <= song.size(); at += block) {
+        if (at > 12 * AudioRate * AudioSampleBytes && !std::exchange(changed, true)) levels.newSong();
+        hearSound(levels, song.sliced(at, block), false);
+    }
+    check(changed && levels.drop.count == 0, "a new song does not start with the wave");
+}
+
 // "Save power on battery": every beat has its frame, and between two beats there are two at most.
 static void thriftTests() {
     QVector<double> kicks;
@@ -638,6 +723,7 @@ int main() {
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
     soundTests(board, lamps);
+    tempoTests(board);
     check(lamps.lamps == QVector<QPointF>{{0, 0.5}, {1.0 / 3, 0.5}, {2.0 / 3, 0.5}, {1, 0.5}},
           "firmware order must be remapped to lamp IDs and the full physical span");
     check(lamps.intervalMs == 62, "firmware minimum must round up");

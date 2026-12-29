@@ -78,6 +78,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
 - **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
 - Live effects shows the tempo that the light follows, and whether the next beats are known.
+- **Sound effects move with the music.** Rings, turns and fades follow the tempo, the light gathers just before a beat and opens on it, and one wave
+  runs around the keyboard when the bass returns after four silent beats. With "Rotate colors" the colours change every eight bars instead of
+  every 14 seconds.
 - Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
 
 ### Interface
