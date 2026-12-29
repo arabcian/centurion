@@ -29,16 +29,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Each row shows the value in use under **Now**; before, it only stood in the editor.
 
 ### Fixed
-- **Fixed fan speeds return to Auto when a signal or the end of the session closes Centurion.** The temperature guard ends with the program, so a
-  low fixed speed used to stay without it. The exit waits up to 5 seconds for the fans.
-- **A sleeping NVIDIA GPU no longer switches off thermal control.** While a scene's GPU curve waited for the GPU to wake up, and after it was skipped,
-  thermal control and the application rules stood still. `centurion-gamemode` no longer wakes the GPU for the curve either.
-- **The way back from a game scene is kept until the return worked.** If the previous scene could not be applied when the game closed, the game's
-  limits stayed; now Centurion tries again.
 - **A device that went away no longer blocks scene and preset switches.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+- **A trial in Optimize that could not be taken back is tried again** for about a minute. One failed write used to leave the risky value in place for
+  good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
+- **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
+  reported as failed but the capped value stayed.
 
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same
