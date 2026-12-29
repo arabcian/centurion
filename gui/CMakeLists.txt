@@ -833,6 +833,7 @@ if(CENTURION_BUILD_TESTS)
         src/unlock.cpp src/unlock.h src/operationevents.h
         src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
+    set_source_files_properties(tests/reactivelighting_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
     if(TARGET Qt6::Multimedia)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)

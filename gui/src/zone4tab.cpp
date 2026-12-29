@@ -3,6 +3,7 @@
 #include "zone4canvas.h"
 #include "lighting.h"
 #include "lightingaccess.h"
+#include "operationevents.h"
 #include "theme.h"
 #include <QColorDialog>
 #include <QComboBox>
@@ -127,6 +128,7 @@ Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), a
     connect(&access_, &LightingAccess::changed, this, &Zone4Tab::syncEnabled);
 
     load();
+    applied_ = draft();
     for (int i = 0; i < 4; ++i) paintZone(i);
     syncEnabled();
     reflowZones();
@@ -204,26 +206,32 @@ bool Zone4Tab::save() const {
     return st.status() == QSettings::NoError;
 }
 
+QJsonObject Zone4Tab::draft() const {
+    QJsonArray cols;
+    for (const QColor &c : colors_) cols.append(c.name(QColor::HexRgb).mid(1));
+    return {{"effect", effect_->currentData().toString()},
+            {"brightness", brightness_->currentData().toInt()},
+            {"speed", speed_->currentData().toInt()},
+            {"right_to_left", direction_->currentData().toBool()},
+            {"colors", cols}};
+}
+
+void Zone4Tab::setBusy(bool busy) {
+    busy_ = busy;
+    syncEnabled();
+    operations::notifyChanged();
+}
+
 void Zone4Tab::apply(bool off) {
     if (busy_ || !access_.granted()) return;
-    QJsonObject req{{"op", "z4_set"}};
-    if (off) {
-        req["effect"] = "off";
-    } else {
-        QJsonArray cols;
-        for (const QColor &c : colors_) cols.append(c.name(QColor::HexRgb).mid(1));
-        req["effect"] = effect_->currentData().toString();
-        req["brightness"] = brightness_->currentData().toInt();
-        req["speed"] = speed_->currentData().toInt();
-        req["right_to_left"] = direction_->currentData().toBool();
-        req["colors"] = cols;
-    }
-    busy_ = true;
-    syncEnabled();
+    const QJsonObject sent = draft();
+    QJsonObject req = off ? QJsonObject{{"effect", "off"}} : sent;
+    req["op"] = "z4_set";
+    setBusy(true);
     status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED, tr("Applying…")));
-    lighting::run(req, this, [this, off](const privileged::Result &r) {
-        busy_ = false;
-        syncEnabled();
+    lighting::run(req, this, [this, off, sent](const privileged::Result &r) {
+        if (r.ok() && !off) applied_ = sent;
+        setBusy(false);
         if (!r.ok()) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
             return;
