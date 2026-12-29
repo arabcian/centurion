@@ -357,6 +357,8 @@ fn snapshot(fw: &Map<String, Value>) -> Value {
     for a in fw.keys() {
         if let Some((_, key)) = GPU_KEYS.iter().find(|(x, _)| x == a) {
             if crate::dgpu_usable() { if let Ok(v) = crate::legion_wmi::read_feature(key) { lim.insert(a.clone(), json!(v)); } }
+        } else if let Some(key) = crate::legion_wmi::gpu_wmae_key(a) {  // PL1 tau: the kernel attribute may be missing
+            if let Ok(v) = crate::legion_wmi::read_feature(key) { lim.insert(a.clone(), json!(v)); }
         } else if let Some(v) = fw_read(a) { lim.insert(a.clone(), json!(v)); }
     }
     json!({"profile": current_profile(), "firmware": lim, "fan": crate::legion_wmi::fan_fullspeed_get().ok()})
@@ -375,14 +377,19 @@ fn write_power(profile: Option<&str>, fw: &Map<String, Value>, fan: Option<bool>
         if current_profile().as_deref() != Some("custom") {
             errs.push("firmware limits need the Custom power profile".into());
         } else {
-            let (mut batch, mut wmi) = (Vec::new(), Map::new());
+            let (mut batch, mut wmi, mut cpu_wmi) = (Vec::new(), Map::new(), Map::new());
             for (attr, val) in fw {
                 let Some(v) = val.as_i64() else { errs.push(format!("{attr}: invalid firmware value")); continue };
                 if let Some((_, key)) = GPU_KEYS.iter().find(|(a, _)| a == attr) { wmi.insert((*key).into(), json!(v)); continue; }
+                // fwattr-helper refuses a batch that mixes this one with kernel attributes.
+                if let Some(key) = crate::legion_wmi::gpu_wmae_key(attr) { cpu_wmi.insert(key.into(), json!(v)); continue; }
                 if let Some(d) = fw_dir(attr) { batch.push(json!({"path": d.join("current_value"), "value": v})); }
                 else { errs.push(format!("{attr}: firmware target unavailable")); }
             }
             if !batch.is_empty() { if let Err(e) = run_helper("fwattr-helper", &Value::Array(batch)).and_then(|v| ok(&v)) { errs.push(format!("firmware limits: {e}")); } }
+            if !cpu_wmi.is_empty() {
+                if let Err(e) = run_helper("legion-gpu-helper", &json!({"op": "apply", "values": cpu_wmi})).and_then(|v| ok(&v)) { errs.push(format!("CPU limits: {e}")); }
+            }
             if !wmi.is_empty() {
                 if crate::dgpu_usable() {
                     if let Err(e) = run_helper("legion-gpu-helper", &json!({"op": "apply", "values": wmi})).and_then(|v| ok(&v)) { errs.push(format!("GPU limits: {e}")); }

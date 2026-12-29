@@ -25,12 +25,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # The tests of the GPU stress tool run in the gpustress job. No cache here: the dependencies compile in seconds.
       - run: cargo test --workspace --exclude centurion-gpustress --locked
-      # As root in a private mount namespace: the real helper, its rollback timer and its state files.
-      - name: Optimize trial goes back on its own
+      # As root in a private mount namespace: the real helper, its rollback timer and its state files; and a made-up 16IRX8.
+      - name: Optimize trial goes back on its own, firmware writes of the 16IRX8
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
           CENTURION_REQUIRE_NAMESPACE: 1
-        run: cargo test --locked -p centurion-helpers --test tune_trial
+        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 tests/nvcurve_safety_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py

@@ -136,7 +136,12 @@ fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
 /// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1 tau on KWCN54WW.
 /// A missing kernel range must never make an arbitrary attribute writable.
 pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
-    FEATURES.iter().find(|f| f.via_acpi && f.attr == attr && (is_gpu(f) || crate::machine::kwcn_firmware())).map(|f| f.key)
+    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| f.via_acpi).map(|f| f.key)
+}
+
+/// The knob behind a kernel attribute. PL1 tau is one only on KWCN54WW: elsewhere the kernel's range is the whole rule.
+fn power_feat(attr: &str, kwcn: bool) -> Option<&'static Feat> {
+    FEATURES.iter().find(|f| f.attr == attr && (kwcn || !f.via_acpi || is_gpu(f)))
 }
 
 pub fn zero_firmware_range(min: i64, max: i64) -> bool { min == 0 && max == 0 }
@@ -591,8 +596,9 @@ fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
 }
 
 pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
-    let Some(f) = FEATURES.iter().find(|f| f.attr == attr) else { return Ok(()) };
+    let Some(f) = power_feat(attr, crate::machine::kwcn_firmware()) else { return Ok(()) };
     if !(f.lo..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
+    refuse_unlisted(f, value, allowed_values(f).as_deref())?;
     if f.key == "ctgp" {
         if !crate::dgpu_usable() { return Err("NVIDIA dGPU is unavailable".into()); }
         let cap = write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?;
@@ -694,13 +700,13 @@ fn power_baseline_refusal(keys: &[(&str, Option<i64>, i64)]) -> Option<Value> {
 }
 
 fn testing_gpu_feature(key: &str) -> Option<&'static Feat> {
-    feat(key).filter(|f| f.via_acpi)
+    feat(key).filter(|f| f.via_acpi && is_gpu(f))
 }
 
 pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
     if !acpi_available() || !crate::dgpu_usable() { return Vec::new(); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
-    FEATURES.iter().filter(|f| f.via_acpi && (
+    FEATURES.iter().filter(|f| f.via_acpi && is_gpu(f) && (
         if caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             power_capability(caps.as_deref(), f.id, false)
         } else { kernel_gpu_power_confirmed(f) }
@@ -714,7 +720,7 @@ pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
 /// The firmware method's value of one unranged GPU limit, for comparison with sysfs. Read-only: loads
 /// no module, and asks the firmware only after support was confirmed.
 pub(crate) fn testing_gpu_read(attr: &str) -> Result<i64, &'static str> {
-    let f = FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).ok_or("not_applicable")?;
+    let f = FEATURES.iter().find(|f| f.via_acpi && is_gpu(f) && f.attr == attr).ok_or("not_applicable")?;
     if !acpi_available() { return Err("acpi_call_missing"); }
     if !crate::dgpu_usable() { return Err("gpu_unavailable"); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
@@ -759,7 +765,7 @@ fn power_capability(caps: Option<&[Cap]>, id: u32, kernel_confirmed: bool) -> bo
 }
 
 fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
-    if !f.via_acpi || !is_gpu(f) || !crate::machine::verified_firmware() { return false; }
+    if !f.via_acpi || !crate::machine::verified_firmware() { return false; }
     let Some(dir) = attr_dir(f.attr) else { return false };
     // The kernel creates these tunable attributes after CAPDATA01 support
     // and a successful GetFeatureValue probe. The verified SMCN DSDT has
@@ -819,11 +825,15 @@ fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     allowed_in(discrete_values()?, f.id)
 }
 
+/// A value the firmware does not list is never sent, whatever range the kernel reports.
+fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), String> {
+    match list {
+        Some(list) if !list.contains(&value) => Err(format!("{}: the firmware accepts only {list:?} {}", f.key, f.unit)),
+        _ => Ok(()),
+    }
+}
+
 fn power_wmae_access(f: &Feat) -> bool {
-    // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
-    // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries.
-    if allowed_values(f).is_some() { return (!is_gpu(f) || crate::dgpu_usable()) && wmi().other == "\\_SB.GZFD.WMAE"; }
-    if f.via_acpi && !is_gpu(f) { return false; }
     let caps = capabilities();
     if f.via_acpi {
         // Do not touch WMI merely to check a capability explicitly listed in
@@ -832,7 +842,14 @@ fn power_wmae_access(f: &Feat) -> bool {
         if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             return power_capability(caps, f.id, false);
         }
-        return crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
+        // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
+        // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries. An implausible live value
+        // is no baseline to roll back to.
+        if allowed_values(f).is_some() {
+            return (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+                && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+        }
+        return is_gpu(f) && crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
     }
     testing_gpu_access(caps, f.id)
         && (crate::machine::verified_firmware() || cap_usable(f.id, CAP_GET | CAP_SET))
@@ -977,13 +994,13 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                     return Err(format!("{key}: firmware write capability unavailable"));
                 }
                 if f.via_acpi {
+                    let list = allowed_values(f);
+                    refuse_unlisted(f, v, list.as_deref())?;
                     if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
                         if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
                             return Err(format!("{key}: outside firmware range or step"));
                         }
-                    } else if let Some(list) = allowed_values(f) {
-                        if !list.contains(&v) { return Err(format!("{key}: the firmware accepts only {list:?} {}", f.unit)); }
-                    } else if !crate::machine::verified_firmware() {
+                    } else if list.is_none() && !crate::machine::verified_firmware() {
                         return Err(format!("{key}: model-specific power range unavailable"));
                     }
                 }
@@ -2335,6 +2352,26 @@ mod tests {
         let tau = [160, 20, 24, 0, 28].map(|s| (0x0107_FF00, s));
         assert_eq!(allowed_in(&tau, feat("pl1_tau").unwrap().id), Some(vec![20, 24, 28, 160]));
         assert!(!is_gpu(feat("pl1_tau").unwrap()) && ["ctgp", "boost_up", "boost_down"].iter().all(|k| is_gpu(feat(k).unwrap())));
+    }
+
+    #[test]
+    fn pl1_tau_changes_nothing_on_other_models() {
+        // The kernel publishes ppt_pl1_tau elsewhere too, with ranges of its own (1-28 s and the like).
+        assert_eq!(check_power_attribute("ppt_pl1_tau", 8), Ok(()));
+        assert!(power_feat("ppt_pl1_tau", false).is_none() && power_feat("ppt_pl1_tau", true).is_some());
+        assert!(power_feat("gpu_nv_ctgp", false).is_some() && power_feat("ppt_pl1_spl", false).is_some());
+        // Its values are a list, so the Testing page, which samples ranges, never gets it.
+        assert!(testing_gpu_feature("pl1_tau").is_none() && testing_gpu_feature("ctgp").is_some());
+        assert_eq!(testing_gpu_read("ppt_pl1_tau"), Err("not_applicable"));
+    }
+
+    #[test]
+    fn a_listed_limit_takes_no_other_value() {
+        let (tau, ctgp) = (feat("pl1_tau").unwrap(), feat("ctgp").unwrap());
+        for v in [i64::MIN, -1, 0, 43, 161, 1 << 32 | 56, i64::MAX] { assert!(refuse_unlisted(tau, v, Some(&[20, 56, 160])).is_err(), "{v}"); }
+        assert_eq!(refuse_unlisted(tau, 56, Some(&[20, 56, 160])), Ok(()));
+        assert!(refuse_unlisted(ctgp, 83, Some(&[80, 85])).is_err() && refuse_unlisted(ctgp, 80, Some(&[])).is_err());
+        assert_eq!(refuse_unlisted(ctgp, 83, None), Ok(()), "no list: the range checks decide");
     }
 
     #[test]
