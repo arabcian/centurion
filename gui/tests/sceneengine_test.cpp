@@ -399,6 +399,37 @@ int sceneEngineTest(int argc, char **argv) {
             CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
             CHECK(messages.last().contains("you kept the GPU settings") == keep);
         }
+    } else if (test == "gpusleep") {  // D06-01: a GPU that sleeps does not hold back thermal control and rules
+        put(root + "/gpu/power/runtime_status", "suspended\n");
+        testNvidiaPci = root + "/gpu";
+        scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"},"studio":{"adaptive":true}})");
+        const auto pending = [&] { return state().value("gpu_pending").toString(); };
+        const auto look = [&](int n) { for (int i = 0; i < n; ++i) { e.gpuDefer_->stop(); e.gpuDeferredFire(); } };  // as its timer does
+        e.apply("B", "manual");
+        idle(e);
+        CHECK(e.operationActive() && !e.policyAllowed());  // the 20 s before the first look
+        look(1);
+        CHECK(e.gpuDefer_->isActive() && !pending().isEmpty() && !e.operationActive() && e.policyAllowed());
+        // A thermal step changes the power profile only: the curve still waits, now for the new apply.
+        scenes::Scene delta;
+        delta.name = "B";
+        delta.platformProfile = "balanced";
+        const QString before = e.transactionId_;
+        e.nextAuto_ = true;
+        e.nextTrigger_ = "thermal adjustment";
+        e.start(delta, before);
+        idle(e);
+        CHECK(profile() == "balanced" && e.transactionId_ != before && pending() == e.transactionId_ && e.gpuDefer_->isActive());
+        CHECK(step(e, "GPU curve") == "deferred_pending" && e.gpuDeferProfile_ == "UV" && e.policyAllowed());
+        look(60);
+        CHECK(!e.gpuDefer_->isActive() && pending().isEmpty() && step(e, "GPU curve") == "deferred_skipped");
+        CHECK(state().value("partial").toBool() && e.policyAllowed());
+        // A step that failed or was skipped still holds them back.
+        scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"},"studio":{"adaptive":true,"amd":"X"}})");
+        e.apply("B", "manual");
+        idle(e);
+        look(61);
+        CHECK(step(e, "GPU curve") == "deferred_skipped" && !e.operationActive() && !e.policyAllowed());
     } else if (test == "policy") {  // SC-05
         scene("B", R"({"platform_profile":"performance","studio":{"adaptive":true}})");
         e.apply("B", "manual");
