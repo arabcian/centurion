@@ -718,7 +718,7 @@ void hearSound(AudioLevels &state, const QByteArray &pcm, bool changeColors) {
     if (changeColors && state.colorAge > 14 && beat) state.colorSetBefore = state.colorSet++, state.colorBlend = 0, state.colorAge = 0;
 
     // Without sound the picture gives way to a calm one that keeps the keys readable.
-    state.idle = ear.quiet() < 0.6 ? 0 : std::min(1.0, state.idle + seconds / 1.5);
+    state.idle = ear.quiet() < (state.paused ? 0.1 : 0.6) ? 0 : std::min(1.0, state.idle + seconds / 1.5);
 }
 
 QByteArray drawSound(const LampLayout &layout, LiveMode mode, const AudioLevels &state) {

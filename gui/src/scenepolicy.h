@@ -13,6 +13,7 @@
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <algorithm>
 #include <utility>
 
 namespace scenepolicy {
@@ -65,7 +66,7 @@ struct Metrics {
     double cpu = -1;    // °C, -1 = not read
     int gpu = -1;       // °C, -1 = not read
     int battery = -1;   // %, -1 = not read
-    int load = -1;      // active GPU busy %, -1 = not read (a suspended adapter is never woken)
+    int load = -1;      // GPU busy % (gpuLoad), -1 = not read
     bool gpuAsleep = false;  // the NVIDIA dGPU is runtime-suspended or off the bus: idle, so not the hot part
 };
 
@@ -83,6 +84,24 @@ struct Decision {
     int seconds = 15;           // dwell before acting
     bool thermalHold = false;   // a workload return waits for the machine to cool down
 };
+
+/// A GPU whose driver reports a load: its runtime power state and busy %, -1 = not read (never read unless active).
+struct GpuCard {
+    QString runtime;
+    int busy = -1;
+};
+
+/// The highest load of the active GPUs. Asleep or gone is idle (0), so a workload scene can return; an active GPU
+/// that cannot be read, or an unknown power state, is not (-1).
+inline int gpuLoad(const QList<GpuCard> &cards) {
+    int load = -1;
+    bool idle = true;
+    for (const auto &card : cards) {
+        load = std::max(load, card.busy);
+        idle = idle && card.runtime == QLatin1String("suspended");
+    }
+    return load < 0 && idle ? 0 : load;
+}
 
 inline bool thermalHot(const Policy &p, const Metrics &m) { return m.cpu >= p.cpuLimit || m.gpu >= p.gpuLimit; }
 inline bool thermalCooled(const Policy &p, const Metrics &m) {
@@ -110,14 +129,23 @@ inline Decision decide(const Policy &p, const Metrics &m) {
     return d;
 }
 
+/// A step of the manual Scene Stack: the scene that Push left, and the automatic return point it had.
+struct StackEntry {
+    QString scene, workloadBase;
+    bool operator==(const StackEntry &) const = default;
+};
+
 /// The manual Scene Stack (Push / Return) and the automatic workload return point after an apply that was published.
 /// Each changes only through its own kind of transition: a workload switch keeps the manual stack, and a failed
 /// workload switch (or thermal step) keeps the return point so that Return can try it again. An app rule comes and
-/// goes by itself, so it keeps the manual stack too.
-inline void commitHistory(QStringList &stack, QString &workloadBase, const QString &trigger, const QString &previous, bool success) {
+/// goes by itself, so it keeps the manual stack too. Push puts the return point away with the scene; Return brings both back.
+inline void commitHistory(QList<StackEntry> &stack, QString &workloadBase, const QString &trigger, const QString &previous, bool success) {
     if (trigger == QLatin1String("thermal adjustment")) return;
-    if (trigger == QLatin1String("stack push") && !previous.isEmpty()) stack << previous;
-    else if (trigger == QLatin1String("stack restore") && success && !stack.isEmpty()) stack.removeLast();
+    if (trigger == QLatin1String("stack restore") && success && !stack.isEmpty()) {
+        workloadBase = stack.takeLast().workloadBase;
+        return;
+    }
+    if (trigger == QLatin1String("stack push") && !previous.isEmpty()) stack.append({previous, workloadBase});
     else if (trigger != QLatin1String("stack restore") && !trigger.startsWith(QLatin1String("workload ")) && !ruleTrigger(trigger)) stack.clear();
     if (trigger == QLatin1String("workload enter")) workloadBase = previous;
     else if (trigger != QLatin1String("workload restore") || success) workloadBase.clear();
@@ -134,6 +162,7 @@ struct Reference {
 };
 struct Dependents {
     QList<Reference> blocking, detachable;
+    bool operator==(const Dependents &) const = default;
 };
 
 /// `studios`: every other saved scene's raw (unresolved) studio object by name. `rules`: (process or "GameMode", scene).

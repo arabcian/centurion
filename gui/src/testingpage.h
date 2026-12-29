@@ -148,6 +148,7 @@ private:
     LimitWatch *watch_ = nullptr;
     std::shared_ptr<LimitSampler> limitSampler_; // exists while an observation runs
     int watchChanges_ = 0;
+    quint64 watchRun_ = 0; // the last observation started
     QComboBox *sleepCount_;
     QPushButton *sleepStart_, *sleepStop_;
     HelperStream *sleep_ = nullptr;

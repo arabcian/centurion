@@ -8951,7 +8951,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Auto (EC fan curve)</source><translation>Otomatik (EC fan eğrisi)</translation></message>
         <message><source>Turbo (EC full speed)</source><translation>Turbo (EC tam hız)</translation></message>
         <message><source>Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; applied only while the scene uses the Custom power profile.</source><translation>Özel moddaki EC fan eğrisi (10 sıcaklık basamağı, seviye 1-10). Yukarıdaki Mevcut durumu yakala düğmesiyle kaydedilir; yalnızca sahne Özel güç profilini kullanıyorsa uygulanır.</translation></message>
-        <message><source>EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden sonra uygulanır; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
+        <message><source>EC Full Speed flag (the Turbo fan switch). Applied before the power profile and checked again after it; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden önce uygulanır, sonrasında yeniden denetlenir; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
         <message><source>CPU curve (Ryzen)</source><translation>CPU eğrisi (Ryzen)</translation></message>
         <message><source>CPU undervolt (Intel)</source><translation>CPU gerilim düşürme (Intel)</translation></message>
         <message><source>A profile saved in the CPU tab. Reset sets every offset back to 0.</source><translation>CPU sekmesinde kaydedilmiş bir profil. Sıfırla, tüm ofsetleri 0'a döndürür.</translation></message>
@@ -9006,6 +9006,13 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
         <message><source>unchanged</source><translation>değiştirilmez</translation></message>
         <message><source>This machine exposes no writable firmware attributes.</source><translation>Bu makinede yazılabilir donanım yazılımı özniteliği yok.</translation></message>
+        <message><source>Not readable now, saved value kept: %1.</source><translation>Şu anda okunamadı, kayıtlı değer korundu: %1.</translation></message>
+        <message><source>Not readable now, not captured: %1.</source><translation>Şu anda okunamadı, yakalanmadı: %1.</translation></message>
+        <message><source>Reload</source><translation>Yeniden yükle</translation></message>
+        <message><source>Scene changed on disk</source><translation>Sahne diskte değişti</translation></message>
+        <message><source>Scene '%1' changed on disk after it was opened here, so it would not be applied as shown. Reload it?</source><translation>'%1' sahnesi burada açıldıktan sonra diskte değişti; bu yüzden göründüğü gibi uygulanmaz. Yeniden yüklensin mi?</translation></message>
+        <message><source>Scene '%1' was reloaded. Review it, then apply it again.</source><translation>'%1' sahnesi yeniden yüklendi. Gözden geçirip yeniden uygulayın.</translation></message>
+        <message><source>The scenes that use '%1' changed meanwhile. Review them and try deleting again.</source><translation>Bu sırada '%1' sahnesini kullanan sahneler değişti. Gözden geçirip silmeyi yeniden deneyin.</translation></message>
         <message><source>Captured %1 firmware value(s).</source><translation>%1 donanım yazılımı değeri kaydedildi.</translation></message>
         <message><source>The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.</source><translation>GPU cTGP/boost değerleri henüz okunmadı. Bunları da eklemek için Donanım Yazılımı Öznitelikleri'ni bir kez açıp yeniden kaydedin.</translation></message>
         <message><source>Power profile set to Custom (required for these).</source><translation>Güç profili Özel yapıldı (bu değerler için gerekli).</translation></message>
@@ -10602,8 +10609,8 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="301"/>
-            <source>Resetting voltage offsets to 0 mV…</source>
-            <translation>Voltaj ofsetleri 0 mV'ye sıfırlanıyor…</translation>
+            <source>Putting voltage offsets and the other changed CPU settings back to stock…</source>
+            <translation>Voltaj ofsetleri ve değiştirilen diğer CPU ayarları stok değerlere döndürülüyor…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="307"/>
@@ -14012,7 +14019,37 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <translation>Evet</translation>
     </message>
         <message><source>Reset voltages</source><translation>Voltajları sıfırla</translation></message>
-        <message><source>Set every voltage offset back to 0 mV?</source><translation>Bütün voltaj ofsetleri 0 mV'a döndürülsün mü?</translation></message>
+        <message><source>Not available on this CPU now (locked or not supported), left out: %1</source><translation>Bu CPU'da şu anda kullanılamıyor (kilitli veya desteklenmiyor), dışarıda bırakıldı: %1</translation></message>
+        <message><source>Trial over: putting the stock values back.</source><translation>Deneme süresi bitti: stok değerler geri yükleniyor.</translation></message>
+        <message><source>Every voltage offset goes back to 0 mV (or to the positive offset the BIOS had set).
+
+Everything else on this page that Centurion has changed since boot goes back to the recorded value too: IccMax, power limits, TCC offset, turbo ratios, cTDP, BD PROCHOT, C1E, C-state limit, Speed Shift, EPP and uncore.</source><translation>Bütün voltaj ofsetleri 0 mV'a (veya BIOS'un ayarladığı pozitif ofsete) döner.
+
+Bu sayfada Centurion'ın açılıştan beri değiştirdiği diğer ayarlar da kaydedilen değerlerine döner: IccMax, güç limitleri, TCC ofseti, turbo oranları, cTDP, BD PROCHOT, C1E, C-state sınırı, Speed Shift, EPP ve uncore.</translation></message>
+        <message><source>Different from the recorded values at the last reading:</source><translation>Son okumada kaydedilen değerlerden farklı olanlar:</translation></message>
+        <message><source>PL1/PL2 are locked until reboot and stay as they are.</source><translation>PL1/PL2 yeniden başlatmaya kadar kilitli ve olduğu gibi kalır.</translation></message>
+        <message><source>Continue?</source><translation>Devam edilsin mi?</translation></message>
+        <message><source>The first hwphint rule has %1 power conditions; only the first is editable here (all are kept).</source><translation>İlk hwphint kuralında %1 güç koşulu var; burada yalnızca ilki düzenlenebilir (hepsi korunur).</translation></message>
+        <message><source>CPU not read yet</source><translation>CPU henüz okunmadı</translation></message>
+        <message><source>What this CPU supports is not known yet, so nothing was written. Press Read current, check the values, then try again.</source><translation>Bu CPU'nun neleri desteklediği henüz bilinmiyor, bu yüzden hiçbir şey yazılmadı. Mevcut değerleri okuyun, değerleri kontrol edin ve yeniden deneyin.</translation></message>
+        <message><source>Trial apply</source><translation>Deneme olarak uygula</translation></message>
+        <message><source>A locked PL1/PL2 cannot be taken back when the trial ends. Untick "Lock PL1/PL2 until reboot" or "Trial apply" first. Nothing was written.</source><translation>Kilitlenen PL1/PL2, deneme bittiğinde geri alınamaz. Önce PL1/PL2 kilidinin veya "Deneme olarak uygula" seçeneğinin işaretini kaldırın. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>EPP switching (hwphint) was not started by Apply: the daemon runs it, from the profile stored with "Apply at boot &amp; resume".</source><translation>EPP geçişi (hwphint) Uygula ile başlatılmadı: onu daemon, açılış ve uyanma için kaydedilen profilden çalıştırır.</translation></message>
+        <message><source>EPP switching needs the daemon</source><translation>EPP geçişi için daemon gerekir</translation></message>
+        <message><source>EPP switching (hwphint) is run by centurion-intel-uv-daemon, not by Apply. Store it with "Apply at boot &amp; resume" and keep the daemon enabled. Nothing was written.</source><translation>EPP geçişini (hwphint) Uygula düğmesi değil, centurion-intel-uv-daemon çalıştırır. Profili açılış ve uyanma için kaydedin ve daemon'ı etkin tutun. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>not a JSON object</source><translation>JSON nesnesi değil</translation></message>
+        <message><source>The stored boot profile cannot be read, so nothing was saved: the values of the other power source and the daemon settings in it would be lost.
+
+%1: %2
+
+Repair the file, or remove it with Clear boot.</source><translation>Kayıtlı açılış profili okunamadığı için hiçbir şey kaydedilmedi: içindeki diğer güç kaynağının değerleri ve daemon ayarları kaybolurdu.
+
+%1: %2
+
+Dosyayı onarın veya açılış profilini temizleyin.</translation></message>
+        <message><source>undo %1: %2</source><translation>geri alma %1: %2</translation></message>
+        <message><source>The CPU holds the values from before this attempt.</source><translation>CPU, bu denemeden önceki değerlerini koruyor.</translation></message>
+        <message><source>Hardware state unknown: a value could not be put back, so the CPU may hold a mix of old and new values. Use Reset voltages or restart the computer.</source><translation>Donanım durumu belirsiz: bir değer geri yüklenemedi, CPU'da eski ve yeni değerler karışık olabilir. Voltajları sıfırlayın veya bilgisayarı yeniden başlatın.</translation></message>
         <message><source> — WARNING: original offset not restored</source><translation> — UYARI: özgün ofset geri yüklenmedi</translation></message>
         <message><source>Cannot open %1</source><translation>%1 açılamıyor</translation></message>
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
@@ -14069,7 +14106,6 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>%1 failed</source><translation>%1 başarısız oldu</translation></message>
         <message><source>%1 failed: %2</source><translation>%1 başarısız oldu: %2</translation></message>
         <message><source>Values read from the CPU.</source><translation>Değerler CPU'dan okundu.</translation></message>
-        <message><source>Trial over: resetting the voltage offsets to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a sıfırlanıyor.</translation></message>
         <message><source>Trial revert failed: the tested offsets may still be active. Trying again unless you keep them.</source><translation>Deneme geri alınamadı: denenen ofsetler hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation></message>
         <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
         <message><source>Profile name:</source><translation>Profil adı:</translation></message>
@@ -14788,6 +14824,38 @@ ve son okumadaki değer yan yana.</translation>
 </context>
     <context>
         <name>NvidiaTab</name>
+        <message>
+            <source>The VRAM lock in effect is unknown. Lock or Unlock sets it; Apply Offsets leaves it as it is while Max is empty.</source>
+            <translation>Geçerli VRAM kilidi bilinmiyor. Kilitle veya Kilidi aç onu belirler; Max boşken Ofsetleri uygula kilide dokunmaz.</translation>
+        </message>
+        <message>
+            <source>VRAM lock: Min is set but Max is empty. Enter a Max or clear Min.</source>
+            <translation>VRAM kilidi: Min girilmiş ama Max boş. Max girin veya Min değerini silin.</translation>
+        </message>
+        <message>
+            <source>The GPU state or the draft changed while the profile was being named; nothing was saved.</source>
+            <translation>Profile ad verilirken GPU durumu veya taslak değişti; hiçbir şey kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Your unsaved edits were set aside. Restore Edits puts them back on this curve.</source>
+            <translation>Kaydedilmemiş düzenlemeleriniz ayrıldı. Düzenlemeleri geri yükle onları bu eğriye geri koyar.</translation>
+        </message>
+        <message>
+            <source>The GPU or its curve points changed; the unsaved edits do not fit any more.</source>
+            <translation>GPU veya eğri noktaları değişti; kaydedilmemiş düzenlemeler artık uymuyor.</translation>
+        </message>
+        <message>
+            <source>unsaved edits</source>
+            <translation>kaydedilmemiş düzenlemeler</translation>
+        </message>
+        <message>
+            <source>Restore Edits</source>
+            <translation>Düzenlemeleri geri yükle</translation>
+        </message>
+        <message>
+            <source>Puts the unsaved edits that the last Read Curve replaced back into the editor; never writes to the GPU.</source>
+            <translation>Son eğri okumasının sildiği kaydedilmemiş düzenlemeleri düzenleyiciye geri koyar; GPU'ya hiçbir zaman yazmaz.</translation>
+        </message>
         <message>
             <source>Zoom</source>
             <translation>Yakınlaştırma</translation>
@@ -37930,6 +37998,14 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
             <translation>Renk seçilirken efekt değişti; renk kullanılmadı.</translation>
         </message>
         <message>
+            <source>The effects can no longer be edited; the colour was not used.</source>
+            <translation>Efektler artık düzenlenemiyor; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>The profile changed while the merge was waiting for confirmation; nothing was merged.</source>
+            <translation>Birleştirme onay beklerken profil değişti; hiçbir şey birleştirilmedi.</translation>
+        </message>
+        <message>
             <source>all lights</source>
             <translation>tüm ışıklar</translation>
         </message>
@@ -42838,6 +42914,30 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
         </message>
         <message>
+            <source>Sound source</source>
+            <translation>Ses kaynağı</translation>
+        </message>
+        <message>
+            <source>Sound of the computer</source>
+            <translation>Bilgisayarın sesi</translation>
+        </message>
+        <message>
+            <source>Microphone or line input</source>
+            <translation>Mikrofon veya hat girişi</translation>
+        </message>
+        <message>
+            <source>What the sound effects follow. For music in the room choose the microphone or line input: the default input of your system settings. It is never recorded, and after a restart Centurion follows the sound of the computer again.</source>
+            <translation>Ses efektlerinin izlediği ses. Odadaki müzik için mikrofonu veya hat girişini seç: sistem ayarlarındaki varsayılan giriş kullanılır. Ses kaydedilmez ve Centurion yeniden açılınca yine bilgisayarın sesini izler.</translation>
+        </message>
+        <message>
+            <source>Following the microphone or line input.</source>
+            <translation>Mikrofon veya hat girişi izleniyor.</translation>
+        </message>
+        <message>
+            <source>Waiting for sound from the microphone or line input…</source>
+            <translation>Mikrofondan veya hat girişinden ses bekleniyor…</translation>
+        </message>
+        <message>
             <source>Save power on battery</source>
             <translation>Pilde güç tasarrufu</translation>
         </message>
@@ -43438,7 +43538,7 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>Watching the temperatures…</source><translation>Sıcaklıklar izleniyor…</translation></message>
         <message><source>Reads and writes</source><translation>Okuma ve yazma</translation></message>
         <message><source>Watching %1 · no temperature could be read</source><translation>%1 izleniyor · sıcaklık okunamadı</translation></message>
-        <message><source>Watching %1 · %2 min · %3 °C</source><translation>%1 izleniyor · %2 dk · %3 °C</translation></message>
+        <message><source>Watching %1 · %2 min · %3</source><translation>%1 izleniyor · %2 dk · %3</translation></message>
         <message><source>Temperature watch ended · %1 readings</source><translation>Sıcaklık izleme bitti · %1 okuma</translation></message>
         <message><source>Reading the drive&apos;s counters…</source><translation>Diskin sayaçları okunuyor…</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir. Sıcaklığı izle düğmesi yük başlatmaz: kendi iş yükünüz için ve HCTM veya APST değerlerini birkaç koşuda karşılaştırmak için kullanın.</translation></message>
@@ -43596,6 +43696,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>N/A</source><translation>N/A</translation></message>
         <message><source>New battery readings: A %1 · B %2. Each capture needs %3.</source><translation>Yeni pil okuması: A %1 · B %2. Her ölçüm için %3 gerekli.</translation></message>
         <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
         <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
@@ -48769,6 +48870,9 @@ Now: %2</source>
             <source>The gauge needs a full charge and discharge to recalibrate.</source>
             <translation>Göstergenin yeniden kalibre olması için tam bir şarj ve deşarj gerekir.</translation>
         </message>
+        <message><source>%1 stayed at one value for %2 samples, but package power is missing in %3 of them</source><translation>%1, %2 örnek boyunca tek bir değerde kaldı, ama bunların %3 tanesinde paket gücü eksik</translation></message>
+        <message><source>Without the power, a frozen sensor cannot be told from a steady load.</source><translation>Güç bilinmeden donmuş bir sensör sabit bir yükten ayırt edilemez.</translation></message>
+        <message><source>No temperature sensor could be read</source><translation>Hiçbir sıcaklık sensörü okunamadı</translation></message>
         <message>
             <source>All sensors read plausible, changing values</source>
             <translation>Tüm sensörler makul ve değişen değerler okuyor</translation>
@@ -48921,6 +49025,8 @@ Now: %2</source>
             <source>No sleep with battery readings on both sides</source>
             <translation>Her iki tarafında pil okuması olan uyku yok</translation>
         </message>
+        <message><source>Too few sleeps to compare</source><translation>Karşılaştırma için yeterli uyku yok</translation></message>
+        <message><source>%1 sleep(s) with battery readings. A comparison needs two groups of one kind, such as two sleep modes, with at least two sleeps each.</source><translation>Pil okuması olan uyku: %1. Karşılaştırma için aynı türden iki grup (örneğin iki uyku modu) ve her birinde en az iki uyku gerekir.</translation></message>
         <message>
             <source>No group drains clearly more than the others</source>
             <translation>Hiçbir grup diğerlerinden belirgin biçimde fazla boşalmıyor</translation>
