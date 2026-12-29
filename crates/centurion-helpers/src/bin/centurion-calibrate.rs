@@ -1405,6 +1405,9 @@ fn baseline(runs: &[Run], phase: Phase, sess: u64, meta: &Meta) -> Value {
 #[derive(Default)]
 struct Causes(BTreeMap<String, f64>);
 impl Causes {
+    /// Whether the run is no measurement at all: forced idle, or more than about 3 CPUs of other programs. Smaller
+    /// causes that come together leave a weak row the robust fit can judge; their product used to decide.
+    fn invalid(&self) -> bool { self.0.contains_key("forced-idle") || self.0.get("busy").is_some_and(|w| *w < 0.2) }
     /// Notes `w` under `cause` when it takes anything, and hands it back.
     fn take(&mut self, cause: &str, w: f64) -> f64 {
         if w < 1.0 { self.0.insert(cause.to_owned(), round3(w)); }
@@ -1848,9 +1851,9 @@ impl Runner<'_> {
             if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run discarded ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
         }
         // Package/thermal limits can confound the CPU results; keep missing data neutral.
-        // Avoid double-penalizing the same power limitation as the A1 telemetry.
-        let spent = if budget.is_some_and(|v|v>=centurion_helpers::runtel::BUDGET_GATE) && !is_hot(cfg) && matches!(phase,Phase::Idle|Phase::Load) {0.5} else {1.0};
-        w *= if telemetry_weight <= spent { why.take("power-or-thermal-limit", telemetry_weight) } else { why.take("power-budget", spent) };
+        // A budget that was already spent before the run costs no weight: the model has a term for the budget
+        // kept with the row, and under load a full one is the normal state.
+        w *= why.take("power-or-thermal-limit", telemetry_weight);
         // The drive reached its warning temperature: it may have throttled mid-suite.
         if let Some((t, lim)) = disk_hot {
             self.disk_hot += 1;
@@ -1869,10 +1872,7 @@ impl Runner<'_> {
         // Runs with severe external interference are not representative samples. The
         // regression already has reference drift correction, but down-weighting a run
         // cannot undo systematic bias from forced idle or competing workloads.
-        // Keep moderate disturbances for the robust fit and drop only severe ones. Judged on the final
-        // weight, after the SLC and display factors too: it was checked before them, so a run at 0.2 x 0.3
-        // was kept while one at 0.125 was dropped.
-        if forced > 0 || w < 0.20 {
+        if why.invalid() {
             self.dropped += 1;
             eprintln!("\ncalibration sample discarded: forced idle or severe external interference (weight {w:.2}: {})", why.line());
             return Ok(None);
@@ -3051,7 +3051,7 @@ fn retune_input(cal: &Calibration, phase: Phase) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for r in cal.rows.iter().filter(|r| r.phase == phase) {
         cal.row_seg.get(&(r.sess, r.t)).hash(&mut h);
-        (&r.cfg, r.sess, r.t, r.w.to_bits(), r.y.map(f64::to_bits), r.src.name(), &r.cx, r.bv, r.field, r.pos.to_bits()).hash(&mut h);
+        (&r.cfg, r.sess, r.t, cal.run_weight(r).to_bits(), r.y.map(f64::to_bits), r.src.name(), &r.cx, r.bv, r.field, r.pos.to_bits()).hash(&mut h);
     }
     cal.pwr_source(phase).map(|s| s.name()).hash(&mut h);
     h.finish()
@@ -6465,6 +6465,10 @@ mod tests {
         let mut cal = Calibration::default();
         cal.kernel = "7.4.1-x".into();
         cal.put_session(Phase::Idle, 1, rows(1, 100, "7.3.9-x", 0.2));
+        // These runs were CPU-bound by other processes. An unexplained 0.2 on AC means a legacy display penalty.
+        for r in &cal.rows {
+            cal.row_why.insert((r.sess, r.t), BTreeMap::from([("busy".into(), r.w)]));
+        }
         let p = progress(&cal, Phase::Idle, &fs);
         assert!(p.runs == 100 && p.stage() == Stage::Base, "{}", p.line());
         assert!((cal.coverage("vm.a", Phase::Idle) - 100.0 * 0.2 * calib::OTHER_KERNEL).abs() < 1e-9);
@@ -6514,6 +6518,10 @@ mod tests {
         let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
                         heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
         let mut rn = Runner::new(&ctx, 0, 0);
+        // Three small causes together are a weak run, not a lost one.
+        let causes = |v: &[(&str, f64)]| { let mut c = Causes::default(); for (k, w) in v { c.take(k, *w); } c.invalid() };
+        assert_eq!([causes(&[("irq", 0.5), ("disk", 0.5), ("network", 0.5)]), causes(&[("busy", 0.21), ("slc-cache", 0.3)]), causes(&[("busy", 0.19)]), causes(&[("forced-idle", 0.1)])],
+                   [false, false, true, true]);
         rn.why.insert(103, why.0);
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
@@ -6522,6 +6530,7 @@ mod tests {
         for i in 0..6 { d.runs.push(Run { order: i, t: 100 + i as u64, w: if i >= 3 { 0.2 } else { 1.0 }, ..run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]) }); }
         let mut cal = Calibration::default();
         d.commit(&mut cal, &rn);
+        for r in &mut cal.rows { r.src = calib::PowerSrc::Battery; } // on AC the display weakens no run
         let back = Calibration::from_json(&serde_json::from_str(&cal.to_json().to_string()).unwrap());
         assert_eq!(back.row_why, cal.row_why);
         // Rows without a kept cause say so.

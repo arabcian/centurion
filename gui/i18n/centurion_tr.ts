@@ -50793,6 +50793,7 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>What the next calibration would measure and how long it takes.</source><translation>Sonraki kalibrasyonun neyi ölçeceği ve ne kadar süreceği.</translation></message>
         <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
         <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
+        <message><source>%1: %2 earlier run(s) count in full again: the brightness on AC and a full power budget no longer weaken a run.</source><translation>%1: önceki %2 koşu yeniden tam sayılıyor: prizdeki parlaklık ve dolu güç bütçesi artık bir koşuyu zayıflatmıyor.</translation></message>
         <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
         <message><source>Benchmark phases run: %1</source><translation>Çalıştırılan ölçüm fazları: %1</translation></message>
         <message><source>Changed settings that also act in a phase that was not run (no claim about that part): %1</source><translation>Değişen ve çalıştırılmayan bir fazda da etkili olan ayarlar (o kısım için sonuç bildirilmez): %1</translation></message>
