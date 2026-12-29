@@ -91,11 +91,16 @@ private:
             for (next_ = now_ - bar.ago; next_ <= now_; group_ = (group_ + 1) % meter_->groups) next_ += meter_->length[group_] * quick_;
         }
         // Weighed on aksak and even music, and on people talking. Once believed, a few doubtful bars change nothing.
-        // An even beat speaks against it, except one that is simply the whole bar, or half of a bar of ten.
-        const double bars = heard.period() / BeatTracker::Step / (meter_->steps * quick_);
-        const bool whole = std::abs(bars - 1) < 0.03 || (meter_->steps == 10 && std::abs(bars - 0.5) < 0.015);
+        // An even beat speaks against it, except one that is simply the whole bar, or half of a bar of ten. A bar shorter
+        // than 0.75 s is no such thing: it is the one beat of plain music, split into quick steps that are not there.
+        const double length = meter_->steps * quick_, beat = heard.period() / BeatTracker::Step, bars = beat / length;
+        const bool whole = length * BeatTracker::Step >= 0.75
+                           && (std::abs(bars - 1) < 0.03 || (meter_->steps == 10 && std::abs(bars - 0.5) < 0.015));
+        // Sound that repeats after every beat as it does after the bar is even: the "bar" is only a row of equal beats.
+        const double again = repeats(heard, beat);
+        const bool even = !whole && again > 0.55 && again > 0.85 * repeats(heard, length);
         const double believed = -4 + 5.6 * agrees_ + 2.2 * met_ - (whole ? 0 : 3 * heard.sure()) + 4.4 * evenly_;
-        sure_ = believed > (sure_ ? -1.6 : 0.6);
+        sure_ = !even && believed > (sure_ ? -1.6 : 0.6);
     }
 
     // How far the running bar and `bar` are apart, in quick steps.

@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Scenes, lighting, System Info and packaging
+- A failed lighting, keyboard light or brightness step no longer drops the game scene's GPU curve.
+- After a game, a power source with no scene of its own goes back to the scene from before the game.
+- The game launcher knows the built-in **CO Verification** scene.
+- A power source change during a CPU curve trial is applied once the trial is over.
+- **Copy All** on System Info shortens mount paths, which can name the user and the disk.
+- Screen effects that hear sound start the audio monitor again when it ends.
+- A plain 4/4 beat is no longer taken for an aksak rhythm.
+- `make-dist.sh` no longer packs `.git` into the source archive at random.
+- Missing Turkish texts, among them the GPU curve safety warnings, are translated.
+
 ### New page layout, drawn plainly
 - The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
   glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.

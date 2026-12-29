@@ -473,6 +473,15 @@ static void x11CaptureTests() {
     fill(Qt::blue);
     check(waitFor([&] { return shown().blue() > 150 && shown().red() < 60; }), "the keyboard follows the screen");
 
+    // A screen effect that hears sound starts the monitor again when it ends.
+    const QString runs = testDirectory + "/parec-runs";
+    qputenv("CENTURION_TEST_PAREC_FAILURES", "2");
+    effects.choose("Screen bars");
+    check(waitFor([&] { return QFileInfo(runs).size() >= 3; }, 15000) && effects.current() == "Screen bars",
+          "the screen effect gets its sound back");
+    qunsetenv("CENTURION_TEST_PAREC_FAILURES");
+    effects.choose("Screen color sync");
+
     // How long the capture holds the window up: the longest and the summed gaps between two timer events.
     QElapsedTimer clock, whole;
     QTimer beat;

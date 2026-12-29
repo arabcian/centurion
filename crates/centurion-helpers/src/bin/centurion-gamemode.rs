@@ -915,11 +915,14 @@ fn leave_game_scene(reason: &str) {
     let Some(generation) = generation else { return keep("a newer scene owns the settings") };
     if paused { return keep("scenes paused, no scene change"); }
     let auto = read_json(&config_dir().join("scenes.json")).unwrap_or(Value::Null);
-    let (target, rule) = if auto["auto"] == true {
+    // A power source without a scene of its own goes back to what ran before the game.
+    let for_source = (auto["auto"] == true).then(|| {
         let key = if on_ac_settled().unwrap_or(true) { "on_ac" } else { "on_battery" };
-        (auto[key].as_str().filter(|n| valid_name(n)).map(str::to_owned), key)
-    } else {
-        (before.filter(|n| valid_name(n)), "before_game")
+        auto[key].as_str().filter(|n| valid_name(n)).map(|n| (n.to_owned(), key))
+    }).flatten();
+    let (target, rule) = match for_source {
+        Some((name, key)) => (Some(name), key),
+        None => (before.filter(|n| valid_name(n)), "before_game"),
     };
     match target {
         Some(t) => {
@@ -990,6 +993,8 @@ fn nvidia_asleep() -> bool {
             && matches!(rd(&p, "power/runtime_status").as_str(), "suspended" | "suspending" | "resuming")
     })
 }
+/// The GUI's soft steps (scenes.cpp, addSoftStep).
+const SOFT_STEPS: [&str; 4] = ["lighting", "4-zone lighting", "keyboard light", "brightness"];
 const GPU_OFF: &str = "skipped (NVIDIA dGPU is off)";
 
 fn current_platform_profile() -> Option<String> {
@@ -1038,12 +1043,30 @@ fn invalid_choice(v: &Value) -> Option<&str> {
     v["profile"].as_str().filter(|n| !n.is_empty() && !valid_name(n))
 }
 
+/// The GUI's built-in read-only scene (scenes.cpp, coVerification()): keep the two equal. It has no file.
+const CO_VERIFICATION: &str = "CO Verification";
+
+fn co_verification() -> Value {
+    let choices = match platform_profile_node() {
+        Some(n) => PathBuf::from(format!("/sys/class/platform-profile/{n}/choices")),
+        None => PathBuf::from("/sys/firmware/acpi/platform_profile_choices"),
+    };
+    let mut scene = json!({});
+    if std::fs::read_to_string(choices).is_ok_and(|c| c.split_whitespace().any(|c| c == "performance")) {
+        scene["platform_profile"] = json!("performance");
+    }
+    if tune::cpu_vendor() == tune::Vendor::Amd { scene["tuning"] = json!({"profile": "CO validation"}); }
+    scene
+}
+
 /// Same inheritance as scenes::resolve() in the GUI: parent, then layers, then the scene itself.
 /// Command and shortcut stay local; of the Studio options only these are inherited.
 fn resolve_scene(name: &str, path: &mut Vec<String>) -> Result<Value, String> {
     const INHERITED: [&str; 6] = ["amd", "effect", "mode", "scale", "hdr", "colorProfile"];
     if path.len() >= 16 || path.iter().any(|n| n == name) { return Err(format!("circular or oversized scene graph at {name}")); }
-    let own = valid_name(name).then(|| read_json(&scenes_dir().join(format!("{name}.json")))).flatten()
+    let file = scenes_dir().join(format!("{name}.json"));
+    let own = if name == CO_VERIFICATION && !file.exists() { Some(co_verification()) }
+        else { valid_name(name).then(|| read_json(&file)).flatten() }
         .filter(Value::is_object).ok_or_else(|| format!("missing scene: {name}"))?;
     path.push(name.to_owned());
     let studio = &own["studio"];
@@ -1180,12 +1203,15 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     // `partial`: something was left out, but nothing failed: the deferred GPU curve still follows.
     let (ok, partial) = (Cell::new(true), Cell::new(false));
     let problems = RefCell::new(Vec::new());
+    // The first failed step that holds the GPU curve back; lighting and screen brightness never do.
+    let blocker = RefCell::new(None::<String>);
     let trace = (entering_game || restore_generation.is_some()).then(|| RefCell::new(&mut *steps));
     let record = |what: &str, state: &str, msg: String| {
         log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if state == "failed" { "✗ " } else { "" });
         // Command arguments and their output do not belong in persistent history.
         let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
         if state != "ok" { problems.borrow_mut().push(format!("{what}: {detail}")); }
+        if state == "failed" && !SOFT_STEPS.contains(&what) { blocker.borrow_mut().get_or_insert_with(|| format!("{what}: {detail}")); }
         match state {
             "failed" => ok.set(false),
             "skipped" => partial.set(true),
@@ -1524,9 +1550,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if !later.is_empty() { line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
 
     // As in the GUI (scenepolicy.h, blocksDeferredGpu): no GPU curve on top of limits that are not the scene's.
-    if !ok.get() || limits_left_out {
+    if blocker.borrow().is_some() || limits_left_out {
         if let Some(n) = deferred_gpu.take() {
-            let cause = problems.borrow().first().cloned().unwrap_or_default();
+            let cause = blocker.borrow().clone().or_else(|| problems.borrow().first().cloned()).unwrap_or_default();
             record("GPU curve", "skipped", format!("'{n}' not applied: a prerequisite did not complete ({cause})"));
         }
     }
@@ -3090,6 +3116,27 @@ mod tests {
         std::fs::remove_file(scenes_dir().join("Manual.json")).unwrap();
         leave_game_scene("post");
         assert_eq!(way_back(), (json!("Game"), Value::Null, Value::Null));
+    }
+
+    #[test]
+    fn return_without_a_source_scene_and_to_the_built_in_one() {
+        if !isolated("tests::return_without_a_source_scene_and_to_the_built_in_one") { return; }
+        for name in ["Daily", "Game"] { write_scene(name, json!({})); }
+        // Automatic switching with no scene chosen for either source (D06-04).
+        std::fs::write(config_dir().join("scenes.json"), r#"{"auto":true}"#).unwrap();
+        for before in ["Daily", CO_VERIFICATION] {
+            assert!(write_scene_state(&json!({"active": before, "scene_generation": "g"})));
+            enter_game_scene("Game", true, true);
+            leave_game_scene("post");
+            let st = read_scene_state();
+            assert_eq!((&st["active"], &st["game_scene"]), (&json!(before), &Value::Null));
+        }
+    }
+
+    #[test]
+    fn lighting_does_not_hold_back_the_gpu_curve() {
+        assert!(["lighting", "4-zone lighting", "keyboard light", "brightness"].iter().all(|s| SOFT_STEPS.contains(s)));
+        assert!(!SOFT_STEPS.contains(&"firmware limits"));
     }
 
     #[test]
