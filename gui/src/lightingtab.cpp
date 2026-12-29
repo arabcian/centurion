@@ -1042,7 +1042,9 @@ void LightingTab::buildUi() {
         const auto store = [&] {
             st.setValue(key, keygroups::serialize(groups));
             st.sync();
-            if (st.status() != QSettings::NoError) showStatus(tr("Could not save the key groups."), theme::DANGER);
+            if (st.status() == QSettings::NoError) return true;
+            showStatus(tr("Could not save the key groups."), theme::DANGER);
+            return false;
         };
         const QList<int> mapKeys = map_.unique();
         QMenu menu(this);
@@ -1099,7 +1101,7 @@ void LightingTab::buildUi() {
         keys = keygroups::cleanKeys(keys);
         if (keys.isEmpty()) { showStatus(tr("The selection cannot be saved as a group."), theme::WARN); return; }
         groups.insert(name, keys);
-        store();
+        if (!store()) return;
         showStatus(tr("Key group \"%1\" saved (%2 keys).").arg(name).arg(keys.size()), theme::OK);
     });
     connect(paintBtn, &QPushButton::clicked, this, [this] { paintSelection(paint_); });
@@ -1370,8 +1372,8 @@ void LightingTab::activateProfile(int p) {
     }
     setBusy(true);
     run({{"op", "set"}, {"profile", p}}, this, [this, p](const privileged::Result &r) {
-        setBusy(false);
         if (!r.ok()) {
+            setBusy(false);
             profile_->setCurrentIndex(profile_->findData(editProfile_));
             const QString error = tr("Switching profile failed: %1").arg(r.message());
             showStatus(error, theme::DANGER);
@@ -1380,7 +1382,14 @@ void LightingTab::activateProfile(int p) {
             return;
         }
         active_ = editProfile_ = p;
+        // The old profile's effects go now: if the read fails they must not stand under the new number or block a retry.
+        loaded_.clear();
+        work_.clear();
+        resetEditHistory();
+        refreshAll();
+        profile_->setCurrentIndex(profile_->findData(p));
         showStatus(tr("Profile %1 active.").arg(p), theme::OK);
+        busy_ = false;  // reload() takes over at once
         reload();  // loads that profile's effects (and emits stateChanged)
     }, &access_);
 }
@@ -1389,6 +1398,7 @@ void LightingTab::activateProfile(int p) {
 // when the write in flight answers, so a late reply never undoes the newest choice.
 void LightingTab::setBrightness(int b) {
     b = std::clamp(b, 0, MAX_BRIGHTNESS);
+    if (ready_ && access_.granted()) brightDebounce_->stop();  // an older slider choice must not follow this one
     if (brightnessInFlight_) {
         if (ready_ && access_.granted()) queuedBrightness_ = b;
         operations::notifyChanged();
@@ -1551,6 +1561,10 @@ void LightingTab::pickEffectColor(const QColor &initial, const std::function<voi
     const Effect before = work_[i];
     const QColor picked = QColorDialog::getColor(initial, this, tr("Effect colour"));
     if (!picked.isValid()) return;
+    if (!canEditEffects()) {
+        showStatus(tr("The effects can no longer be edited; the colour was not used."), theme::WARN);
+        return;
+    }
     if (current() != i || work_[i] != before) {
         showStatus(tr("The effect changed while the colour was being chosen; the colour was not used."), theme::WARN);
         return;
@@ -1767,7 +1781,9 @@ void LightingTab::refreshBudget() {
 
 void LightingTab::fitToReport() {
     if (!canEditEffects()) return;
-    const auto p = lightingfit::plan(work_);
+    const auto draft = work_;
+    const int profile = editProfile_;
+    const auto p = lightingfit::plan(draft);
     if (p.bytesSaved <= 0) {
         showStatus(tr("No static effects can be merged safely; remove an effect or some keys instead."), theme::WARN);
         return;
@@ -1799,6 +1815,10 @@ void LightingTab::fitToReport() {
                     QMessageBox::Apply | QMessageBox::Cancel, this);
     box.setTextFormat(Qt::RichText);
     if (box.exec() != QMessageBox::Apply || !canEditEffects()) return;
+    if (editProfile_ != profile || work_ != draft) {
+        showStatus(tr("The profile changed while the merge was waiting for confirmation; nothing was merged."), theme::WARN);
+        return;
+    }
     work_ = p.effects;
     refreshAll();
     kb_->setSelection(QSet<int>(p.changedKeys.cbegin(), p.changedKeys.cend()));  // show what changed

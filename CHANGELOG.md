@@ -107,6 +107,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
+- **Lighting: taking keys away from one gauge leaves the others alone.** On Resource Reactive, a drag that removed keys also removed those of every
+  other gauge it passed, and saved it. Removing a gauge also no longer moves the selection to another one.
+- **Lighting: the last brightness choice counts.** Lights off from the tray right after a move of the slider was undone by the slider.
+- **Lighting: another live effect keeps the brightness.** It went back to full and the saved level was lost. Off, and Resource Reactive, which has no
+  brightness slider, still start at full.
+- Lighting: after a switch of the profile whose effects could not be read, the old profile's effects no longer stand under the new number, and the
+  read is tried again.
+- Lighting: a colour chosen while editing was locked, and a merge confirmed after the profile had changed, are no longer used. A key group that could
+  not be saved is no longer reported as saved.
+- 4-zone keyboards: Quit asks before it discards changes that were not applied, and waits for a write under way.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 

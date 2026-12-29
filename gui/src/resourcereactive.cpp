@@ -536,7 +536,10 @@ void ResourceReactive::update(const std::function<void(Config &)> &edit) {
     Config next = config_;
     edit(next);
     if (next == config_) return;
+    const QString chosen = selected_ < config_.indicators.size() ? config_.indicators[selected_].id : QString();
     config_ = next;
+    for (qsizetype i = 0; i < config_.indicators.size(); ++i)
+        if (config_.indicators[i].id == chosen) selected_ = int(i);  // one before it may have been removed
     rebuild();
     guiSettings().setValue(QLatin1String(ConfigKey), QJsonDocument(toJson(config_)).toJson(QJsonDocument::Compact));
     Q_EMIT changed();
@@ -568,8 +571,12 @@ void ResourceReactive::assign(int key, bool on) {
     if (selected_ < 0 || selected_ >= config_.indicators.size()) return;
     const int target = selected_;
     update([&](Config &c) {
+        if (!on) {
+            c.indicators[target].keys.removeAll(key);
+            return;
+        }
         for (Indicator &i : c.indicators) i.keys.removeAll(key);
-        if (on) c.indicators[target].keys.append(key);
+        c.indicators[target].keys.append(key);
     });
 }
 
