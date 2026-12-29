@@ -949,12 +949,15 @@ void SmuTelemetryTab::refreshStatus() {
         const QString time = QLocale().toString(sampleTime.date(), QLocale::ShortFormat)
                              + QLatin1Char(' ') + sampleTime.time().toString(QStringLiteral("HH:mm:ss"));
         text += QStringLiteral(" · ") + tr("Stale sample from %1 (PM table %2)").arg(time, sampleVersion_);
+        if (currentVersion_ != sampleVersion_ && currentVersion_ != dash)
+            text += QStringLiteral(" · ") + tr("Failed read: PM table %1").arg(currentVersion_);
     }
     for (auto *label : {status_, rawStatus_}) {
         label->setVisible(!text.isEmpty());
         label->setText(text);
     }
-    const QString version = currentVersion_.isEmpty() ? dash : currentVersion_;
+    // Beside the values of the last sample stands its own version, not that of a failed read since.
+    const QString version = sampleMs_ ? sampleVersion_ : currentVersion_.isEmpty() ? dash : currentVersion_;
     rawInfo_->setText(sampleMs_ ? tr("PM table %1 · %2 bytes · %3").arg(version, QLocale().toString(rawWords * 4),
                                       sampleTime.time().toString(QStringLiteral("HH:mm:ss")))
                                 : tr("No sample yet"));

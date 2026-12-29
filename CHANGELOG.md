@@ -97,11 +97,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   read shows "Unavailable" instead of an old number; a read-only 0 is shown as 0; after a WMI write the value read back is compared with the one asked for.
 - Firmware: remembered ranges are dropped after a BIOS update; the inspector says when a limit is not writable or Centurion is locked; the power
   budget shows the rounded value that is sent; nothing of a device that is gone stays on the page.
+- **Curve Optimizer no longer sends other offsets than the fields show or were typed.** "CCD0 Only" and back to "All CCDs" keeps what was entered for
+  the other CCD. "Refresh live CO" unticks Disable on a core whose offset it shows; the next apply used to send 0 there.
+- **Saving a Ryzen profile asks when a disabled core makes all-core and per-core different**, and no longer saves a profile that has nothing to apply.
+- Offsets edited while an apply is still running are marked as not being the active curve.
+- Curve Shaper can be taken out of the selection while the SMU does not offer it, so the PBO targets can still be tested.
+- SMU telemetry shows old values with the PM table version they were read with, and names the version of the failed read separately.
 - **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
   Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
   fan's range and what 0 means; a speed outside the range is answered with it.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
+- **The fan guard keeps the firmware's lower temperature targets while Home is hidden.** 15 seconds after Home was left it only stepped in at 90 °C.
+- A charge limit or an EC Full Speed that cannot be read is unknown on Home instead of 50 % or the last state, and the fan drawing empties when the
+  speed cannot be read. A fan speed changed elsewhere replaces one that was typed but not sent.
+- iGPU mode and Panel Over Drive are read again when Home is shown and after sleep. The iGPU mode is locked while it changes, and an NVIDIA GPU
+  that does not come back after Default is reported, with Retry.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
@@ -140,6 +151,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   The classic interface is unchanged.
 
 ### Development
+- Gentoo: `USE=ryzen-smu` needs the driver from [arabcian/ryzen_smu](https://github.com/arabcian/ryzen_smu) now (0.4.2_p20261218 or newer). The 0.1.5
+  of the Gentoo repository was accepted before, which is too old for Centurion.
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
 - CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
   six are built every week, for a version tag and on request.

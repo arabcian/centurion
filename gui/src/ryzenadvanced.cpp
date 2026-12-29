@@ -481,6 +481,8 @@ void RyzenAdvanced::refresh() {
         return out.join(", ");
     };
     QStringList missing;
+    // Without a reading the grid stays in place, greyed out, unless its target has to be taken out of the selection.
+    if (shaperNote_) shaperGrid_->setEnabled(shaperNote_->isHidden() || selected_.contains("shaper"));
     for (const auto &key : fields_.keys())
         render(key);
     for (const auto &key : effective.keys())
@@ -629,8 +631,7 @@ void RyzenAdvanced::readFeature(QStringList keys, QStringList errors, quint64 re
                                          : error.isEmpty() ? tr("Read failed or power mode changed. Refresh live values.")
                                                            : error;
                  if (merged_ && key == "shaper") {
-                     // Without a reading the grid stays in place, greyed out, with the reason under it.
-                     shaperGrid_->setEnabled(ok);
+                     // The reason stands under the grid; refresh() greys it out.
                      shaperNote_->setVisible(!ok);
                      shaperNote_->setText(tr("Curve Shaper is not available on this computer now: %1").arg(problem));
                  } else if (!ok) {

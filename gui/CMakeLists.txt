@@ -457,17 +457,18 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<FILTER:$<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS>,EXCLUDE,^CENTURION_HELPER_DIR=>
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
-    set_source_files_properties(tests/sceneengine_test.cpp tests/homeguard_test.cpp tests/fwattrtab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock coverify hooks game amd policy history rule fullrule inherit tab import regression rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals stress gputrial)
+    set_source_files_properties(tests/sceneengine_test.cpp tests/homeguard_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+    foreach(scenario lock coverify hooks game amd policy history rule fullrule inherit tab import regression rules ruleswindow log limits light ryzen curvemode curvedisable curvesave curverace pmversion options optionswindow translate values source tray grid approvals stress gputrial)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
-    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window misc)
+    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window hiddenlimits draft chargelimit unknownturbo panel misc)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
         set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     endforeach()
     # The Firmware page in both looks, against a fake sysfs tree and a fake EC. The base folder is read at start-up.
+    set_source_files_properties(tests/fwattrtab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     foreach(ui experimental classic)
         foreach(scenario limits oc)
             add_test(NAME firmware-${scenario}-${ui} COMMAND centurion-hometab-test --firmware ${scenario})
