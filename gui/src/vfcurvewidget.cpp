@@ -688,9 +688,10 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
         } else {
             sel_.clear();
             sel_.insert(hit);
-            Q_EMIT selectionChanged();
         }
+        // Also for another point of the same selection: the readout names the one that was pressed.
         cur_ = anchor_ = hit;
+        Q_EMIT selectionChanged();
     } else if ((ctrl || shift) && e->button() == Qt::LeftButton && !pts_.isEmpty()) {
         // Ctrl/Shift + drag on empty space: rubber band, added to the current selection.
         band_ = true;

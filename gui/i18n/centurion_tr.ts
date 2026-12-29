@@ -14796,6 +14796,38 @@ ve son okumadaki değer yan yana.</translation>
     <context>
         <name>NvidiaTab</name>
         <message>
+            <source>The VRAM lock in effect is unknown. Lock or Unlock sets it; Apply Offsets leaves it as it is while Max is empty.</source>
+            <translation>Geçerli VRAM kilidi bilinmiyor. Kilitle veya Kilidi aç onu belirler; Max boşken Ofsetleri uygula kilide dokunmaz.</translation>
+        </message>
+        <message>
+            <source>VRAM lock: Min is set but Max is empty. Enter a Max or clear Min.</source>
+            <translation>VRAM kilidi: Min girilmiş ama Max boş. Max girin veya Min değerini silin.</translation>
+        </message>
+        <message>
+            <source>The GPU state or the draft changed while the profile was being named; nothing was saved.</source>
+            <translation>Profile ad verilirken GPU durumu veya taslak değişti; hiçbir şey kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Your unsaved edits were set aside. Restore Edits puts them back on this curve.</source>
+            <translation>Kaydedilmemiş düzenlemeleriniz ayrıldı. Düzenlemeleri geri yükle onları bu eğriye geri koyar.</translation>
+        </message>
+        <message>
+            <source>The GPU or its curve points changed; the unsaved edits do not fit any more.</source>
+            <translation>GPU veya eğri noktaları değişti; kaydedilmemiş düzenlemeler artık uymuyor.</translation>
+        </message>
+        <message>
+            <source>unsaved edits</source>
+            <translation>kaydedilmemiş düzenlemeler</translation>
+        </message>
+        <message>
+            <source>Restore Edits</source>
+            <translation>Düzenlemeleri geri yükle</translation>
+        </message>
+        <message>
+            <source>Puts the unsaved edits that the last Read Curve replaced back into the editor; never writes to the GPU.</source>
+            <translation>Son eğri okumasının sildiği kaydedilmemiş düzenlemeleri düzenleyiciye geri koyar; GPU'ya hiçbir zaman yazmaz.</translation>
+        </message>
+        <message>
             <source>Zoom</source>
             <translation>Yakınlaştırma</translation>
         </message>
