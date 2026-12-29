@@ -997,7 +997,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                     return Ok(format!("{} = {} {} (WMAE)", f.label, before, f.unit));
                 }
                 if Some(before)!=original {return Err("WMAE ownership changed".into());}
-                attempted.push((f,wmae,v,original));
+                attempted.push((f,wmae,original));
                 wmae_set(f.id, v)?;
                 let mut back = wmae_get(f.id)?;
                 if back != v {
@@ -1007,7 +1007,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
                 Ok(format!("{} = {} {} (WMAE)", f.label, back, f.unit))
             } else {
-                attempted.push((f,wmae,v,original));
+                attempted.push((f,wmae,original));
                 sysfs_write(f.attr, v)?;  // re-validates against the live range at write time
                 let back = sysfs_read(f.attr).map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))?;
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
@@ -1023,10 +1023,11 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     let mut rollback=Vec::new();
     let mut restored=true;
     if !all {
-        for (f,wmae,want,original) in attempted.into_iter().rev() {
+        for (f,wmae,original) in attempted.into_iter().rev() {
             let read=|| if wmae {wmae_get(f.id).ok()} else {sysfs_read(f.attr).map(|s|s.cur)};
-            let now=read();
-            if let Some(old)=original.filter(|&old|old>0 && now==Some(want) && old!=want) {
+            // Every row here was written under our lease: whatever stands there instead of the original (the firmware may
+            // have capped the request) or cannot be read is ours to take back.
+            if let Some(old)=original.filter(|&old|old>0 && read()!=Some(old)) {
                 let _=if wmae {wmae_set(f.id,old)} else {sysfs_write(f.attr,old)};
             }
             let verified=original.is_some() && read()==original;

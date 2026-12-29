@@ -7,6 +7,7 @@
 //! That needs root or unprivileged user namespaces. Without either the tests say so and pass, unless
 //! CENTURION_REQUIRE_NAMESPACE is set (CI does, and runs them as root).
 
+use centurion_helpers::legion_wmi;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
@@ -220,6 +221,105 @@ fn keeping_a_stale_trial_comes_too_late() {
         assert_eq!((&reply["ok"], &reply["ended"]), (&json!(false), &json!(true)), "{reply}");
         assert_eq!(value(BUSY_POLL), "50");
         assert!(!Path::new(TRIAL).exists());
+    });
+}
+
+/// Until it is writable again, every write to busy_poll fails.
+fn busy_poll_writable(on: bool) {
+    let how = if on { "remount,bind,rw" } else { "remount,bind,ro" };
+    assert!(Command::new("mount").args(["-o", how, BUSY_POLL]).status().unwrap().success());
+}
+
+#[test]
+fn a_rollback_that_failed_is_tried_again() {
+    isolated("a_rollback_that_failed_is_tried_again", || {
+        let (id, before, asked) = start_trial();
+        busy_poll_writable(false);
+        while !history().iter().any(|r| r["source"] == "trial") {
+            assert!(asked.elapsed() < Duration::from_millis(TRIAL_MS + 10_000), "the failure left no trace");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let failed = history().pop().unwrap();
+        assert_eq!((&failed["ok"], &failed["trial"], &failed["changes"]), (&json!(false), &json!(id), &json!([])), "{failed}");
+        assert_eq!(failed["failed"], json!([{"key": "net.busy_poll", "tried": "100", "now": "100", "code": "restore_failed"}]));
+        assert_eq!(helper(json!({"op": "describe", "light": true}))["trial"]["id"], json!(id));
+
+        // Nothing is built on a value nobody confirmed, and it is too late to confirm it.
+        let reply = helper(json!({"op": "apply", "values": {"vm.page_cluster": 0}}));
+        assert_eq!((&reply["ok"], &reply["applied"], value(PAGE_CLUSTER).as_str()), (&json!(false), &json!(false), "3"), "{reply}");
+        let reply = helper(json!({"op": "tune_keep", "id": id}));
+        assert_eq!((&reply["ok"], reply.get("kept"), Path::new(TRIAL).exists()), (&json!(false), None, true), "{reply}");
+
+        // No operation from here on: the timer does it.
+        busy_poll_writable(true);
+        let writable = Instant::now();
+        while pid_of_timer(&id).is_some() {
+            assert!(writable.elapsed() < Duration::from_secs(20), "the timer never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((value(BUSY_POLL).as_str(), Path::new(TRIAL).exists()), ("50", false));
+        assert_trial_record(history().last().unwrap(), &id);
+        assert_eq!(helper(json!({"op": "describe", "light": true}))["state"], before);
+    });
+}
+
+#[test]
+fn a_rollback_that_keeps_failing_ends_and_does_not_block() {
+    isolated("a_rollback_that_keeps_failing_ends_and_does_not_block", || {
+        let (id, _, _) = start_trial();
+        kill_timer(&id);
+        busy_poll_writable(false);
+        let apply = json!({"op": "apply", "values": {"vm.page_cluster": 0}});
+        let refused = (0..20).take_while(|_| helper(apply.clone())["ok"] == false).count();
+        assert_eq!((refused, value(PAGE_CLUSTER).as_str()), (6, "0"));
+        assert!(!Path::new(TRIAL).exists());
+        // Still named, so that a freeze is put down to it.
+        assert!(std::fs::read_to_string(RISK).unwrap().contains("net.busy_poll"));
+        assert_eq!(value(BUSY_POLL), "100");
+
+        // "Back to stock" does not wait for a rollback that fails.
+        let reply = helper(json!({"op": "restore"}));
+        assert_eq!(reply["ok"], false, "{reply}");
+        busy_poll_writable(true);
+        let (id, _, _) = start_trial();
+        kill_timer(&id);
+        busy_poll_writable(false);
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], false);
+        assert!(!Path::new(TRIAL).exists(), "the old trial would write over the originals later");
+        busy_poll_writable(true);
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!((value(BUSY_POLL).as_str(), value(PAGE_CLUSTER).as_str()), ("0", "3"));
+    });
+}
+
+/// PL1 and PL2 as the EC holds them. PL2 has a ceiling the firmware tells nobody about.
+static EC: std::sync::Mutex<[i64; 2]> = std::sync::Mutex::new([90, 100]);
+fn capping_ec(expr: &str) -> String {
+    let args: Vec<u8> = expr.split(['{', '}']).nth(1).unwrap_or("").split(',')
+        .filter_map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).ok()).collect();
+    let slot = match args.get(..4) { Some([0, 0, 2, 1]) => 0, Some([0, 0, 1, 1]) => 1, _ => return "Error: AE_NOT_FOUND".into() };
+    let mut ec = EC.lock().unwrap();
+    if expr.contains(" 0x11 ") { return format!("0x{:x}", ec[slot]); }
+    ec[slot] = i64::from(args[4]).min(if slot == 1 { 120 } else { 255 });
+    "0x0".into()
+}
+
+#[test]
+fn a_power_limit_the_firmware_caps_goes_back() {
+    isolated("a_power_limit_the_firmware_caps_goes_back", || {
+        let ids = [0x0102_0000, 0x0101_0000];
+        std::fs::create_dir_all("/sys/firmware/acpi").unwrap();
+        std::fs::write("/sys/firmware/acpi/platform_profile", "custom\n").unwrap();
+        for dir in ["/run/centurion", "/var/lib/centurion"] { std::fs::create_dir_all(dir).unwrap(); }
+        std::fs::write("/run/centurion/capdata00.json", json!(ids.map(|id| [id, 7, 0])).to_string()).unwrap();
+        std::fs::write("/var/lib/centurion/wmae-verified.json", json!({"key": "83RU|", "ids": ids}).to_string()).unwrap();
+        legion_wmi::set_acpi_fake(Some(capping_ec));
+
+        let reply = legion_wmi::apply(json!({"spl": 95, "sppt": 150}).as_object().unwrap());
+        assert!(reply["results"].as_array().unwrap().iter().any(|r| r["message"] == "readback 120 ≠ 150"), "{reply}");
+        assert_eq!((&reply["ok"], &reply["rollback_verified"], *EC.lock().unwrap()), (&json!(false), &json!(true), [90, 100]), "{reply}");
+        let reply = legion_wmi::apply(json!({"spl": 95, "sppt": 110}).as_object().unwrap());
+        assert_eq!((&reply["ok"], *EC.lock().unwrap()), (&json!(true), [95, 110]), "{reply}");
     });
 }
 
