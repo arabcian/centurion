@@ -36,6 +36,17 @@ public:
         return false;
     }
 
+    /// Seconds until the first group that starts more than `from` seconds from now; 1000 = none is expected.
+    double next(double from) const {
+        if (!sure_) return 1000;
+        double at = next_;
+        for (int i = 0, group = group_; i < 4; ++i, group = (group + 1) % meter_->groups) {
+            if (const double in = (at - now_) * BeatTracker::Step; in > from && at > drawn_ + quick_) return in;
+            at += meter_->length[group] * quick_;
+        }
+        return 1000;
+    }
+
     /// Whether the music is aksak.
     bool sure() const { return sure_; }
     /// Seconds from the group last taken to the one after it.
@@ -81,6 +92,7 @@ private:
         const bool same = meter_ == bar.meter && apart(bar) < 0.6;
         agrees_ += ((same ? 1 : 0) - agrees_) * 0.15;
         evenly_ += (bar.evenly - evenly_) * 0.15;
+        inside_ += (inside(bar) - inside_) * 0.15;
         if (same) {
             others_ = std::max(0, others_ - 1);
         } else if (!meter_ || ++others_ >= 8) {
@@ -95,7 +107,26 @@ private:
         const double bars = heard.period() / BeatTracker::Step / (meter_->steps * quick_);
         const bool whole = std::abs(bars - 1) < 0.03 || (meter_->steps == 10 && std::abs(bars - 0.5) < 0.015);
         const double believed = -4 + 5.6 * agrees_ + 2.2 * met_ - (whole ? 0 : 3 * heard.sure()) + 4.4 * evenly_;
-        sure_ = believed > (sure_ ? -1.6 : 0.6);
+        // Without hits inside the bar it is an even beat seen as a bar of its own.
+        sure_ = believed > (sure_ ? -1.6 : 0.6) && inside_ > (sure_ ? 0.12 : 0.28);
+    }
+
+    // How much stronger the hits are where the groups after the first one start than on the steps between, -1..1.
+    double inside(const Bar &bar) const {
+        double starts = 0, startCount = 1e-9, between = 0, betweenCount = 1e-9;
+        for (int turn = 0; turn < 4; ++turn) {
+            double at = bar.ago + turn * bar.meter->steps * bar.quick;
+            if (at >= have_) break;
+            for (int group = 0; group < bar.meter->groups; ++group)
+                for (int step = 0; step < bar.meter->length[group]; ++step, at -= bar.quick) {
+                    if (at < 0 || (group == 0 && step == 0)) continue;
+                    const double hit = starts_[size_t(at + 0.5)];
+                    (step ? between : starts) += hit * hit;
+                    (step ? betweenCount : startCount) += 1;
+                }
+        }
+        starts /= startCount, between /= betweenCount;
+        return (starts - between) / (starts + between + 0.1);
     }
 
     // How far the running bar and `bar` are apart, in quick steps.
@@ -195,7 +226,7 @@ private:
     const Meter *meter_ = nullptr;
     int group_ = 0, others_ = 0, have_ = 0;  // group_ starts at next_
     double quick_ = 0, next_ = 0, drawn_ = -1000, gap_ = 0.5;
-    double agrees_ = 0, met_ = 0, evenly_ = -0.3;
+    double agrees_ = 0, met_ = 0, evenly_ = -0.3, inside_ = 0;
     bool sure_ = false;
     std::array<float, BeatTracker::Kept> starts_{}, energy_{};  // by steps ago
 };
