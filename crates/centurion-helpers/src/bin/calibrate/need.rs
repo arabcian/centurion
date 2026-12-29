@@ -16,7 +16,7 @@ const CHANGES_PER_RUN: f64 = 4.5;
 /// expected loss (mean over the goals) and the chance of a wrong call (the worst goal).
 pub(super) struct Knob { pub(super) covered: f64, pub(super) lacking: f64, pub(super) loss: Option<f64>, pub(super) wrong: Option<f64> }
 
-/// Full runs per (knob, value), counted as `progress` counts them: other kernels bring a value half way.
+/// Full runs per (knob, value), counted as `progress` counts them: other kernels bring a value all but one run of the way.
 pub(super) fn value_runs(cal: &Calibration, phase: Phase) -> BTreeMap<(&str, &str), f64> {
     let bv = calib::bench_version(phase);
     let mut n: BTreeMap<(&str, &str), (f64, f64)> = BTreeMap::new();
@@ -24,7 +24,7 @@ pub(super) fn value_runs(cal: &Calibration, phase: Phase) -> BTreeMap<(&str, &st
         let (say, here) = (cal.row_say(r), cal.this_kernel(&r.kernel));
         for (k, v) in &r.cfg { let e = n.entry((k, v)).or_default(); if here { e.0 += say } else { e.1 += say } }
     }
-    n.into_iter().map(|(k, (here, other))| (k, here + other.min(BASE_RUNS / 2.0))).collect()
+    n.into_iter().map(|(k, (here, other))| (k, here + other.min(BASE_RUNS - 1.0))).collect()
 }
 
 /// (expected loss, worst chance of a wrong call) per knob of one phase, from the phase's model. A knob the

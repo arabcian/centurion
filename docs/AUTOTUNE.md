@@ -864,7 +864,7 @@ calibration:
 
 | stage | until | what the session does |
 |---|---|---|
-| base | every value of every knob was in ≥ 6 runs, counted by what the model gives them: a disturbed or old run is part of one, and runs of another kernel bring a value at most half way | lean space-filling (knobs that are new — new kernel, new tunable — first) |
+| base | every value of every knob was in ≥ 6 runs, counted by what the model gives them: a disturbed or old run is part of one, and runs of another kernel bring a value at most 5 of the 6 runs | lean space-filling (knobs that are new — new kernel, new tunable — first) |
 | pairs | 90 % of knob pairs changed together in ≥ 2 runs | space-filling aimed at the pairs never seen together, interaction doubt |
 | crowd | max(24, knobs) runs with ≥ 8 changes | half of the runs change 8–14 knobs at once |
 | refine | one refinement session ran | doubt-driven runs, dose midpoints around the optima, 3× confirmation |
@@ -1234,7 +1234,7 @@ process per objective (Bayesian regression in kernel form):
   **synergy** (more together), **overlap** (both help, less together) or
   **conflict** (together credibly worse than the better one alone) — are
   printed after a calibration and by `--show`. Rows decay with a 180-day
-  half-life, another kernel (major.minor) counts 0.8 however many versions lie between, another BIOS or
+  half-life, another kernel (major.minor) counts 0.9 however many versions lie between, another BIOS or
   microcode 0.85, other `mitigations=` or `preempt=` boot parameters 0.5, rows from an older
   benchmark version 0.6, at most 1100 idle / 1100 load / 600 IO / 300 DEV rows kept per phase
   (oldest first; one shared cap of 1600 used to let long idle/load logs push out the rare IO and

@@ -19,6 +19,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Sound effects:** screen effects get their sound back when the audio source ends.
 - Removing the package says so when settings could not be restored, and missing Turkish texts were added.
 
+### Autotune calibration
+- **A new kernel costs less of the old measurements.** A run from another kernel version counts 0.9 instead of 0.8, and old runs now cover up to 5 of
+  the 6 runs a value needs (before: 3), so a new kernel tries every value once and then goes on to pairs and doubts.
+
 ### Lenovo firmware
 - **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level, GPU power limits and PL1 tau.** Mapped from that BIOS's
   ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU (RTX 4070:
