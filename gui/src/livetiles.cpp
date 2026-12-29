@@ -15,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
@@ -379,7 +380,7 @@ void SensorCard::paintEvent(QPaintEvent *event) {
     halo.setColorAt(0.30, dials::alpha(theme::pigment(hue), most));
     halo.setColorAt(0.62, dials::alpha(theme::pigment(hue), most * 0.45));
     halo.setColorAt(1, dials::alpha(theme::pigment(hue), 0));
-    dither::fill(p, face, QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), halo, theme::ground());
+    dither::fill(p, face, QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), halo, theme::ground(), event->rect());
 }
 
 void FactLine::paintEvent(QPaintEvent *event) {

@@ -22,8 +22,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
 - Events & Alerts keeps no empty strip free when there is no saved day to draw.
+- A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
+  nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
   was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
   may propose other values than before, and its first run afterwards takes longer.
@@ -32,6 +35,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
 - A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
 - A calibration run is no longer thrown away because several small disturbances came together.
+- **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
+  all the same, only the run in progress is measured again.
+- **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
 - **A device that went away no longer leaves scene and preset switches incomplete.** After an unplugged disk, an unmounted file system, a reloaded
   driver, or a change back to another disk scheduler or CPU governor, every later switch was reported as partial until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.

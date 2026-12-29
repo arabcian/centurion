@@ -117,8 +117,9 @@ inline QImage enlarge(const QImage &small, const QSize &size) {
 /// A translucent 16-bit picture (Format_RGBA64_Premultiplied) rounded for a surface of about the brightness `ground`
 /// (0…255). The painter rounds once more when it lays the picture over that surface, so the opacity is spread by as
 /// much as moves the result by one step. Over a light surface the colour follows the opacity: apart, the two could
-/// add up to more than a byte holds.
-inline QImage flatten(const QImage &deep, double ground) {
+/// add up to more than a byte holds. `first`: the row of the whole picture `deep` starts at, so a part of it gets
+/// the same pattern.
+inline QImage flatten(const QImage &deep, double ground, int first = 0) {
     QImage out(deep.size(), QImage::Format_ARGB32_Premultiplied);
     const bool light = ground > 127;
     const float reach = float(127.5 / std::max(light ? 8.0 : 32.0, light ? 255 - ground : ground));  // more would show on lines under a chart's fill
@@ -126,8 +127,9 @@ inline QImage flatten(const QImage &deep, double ground) {
     for (int y = 0; y < deep.height(); ++y) {
         const auto *from = reinterpret_cast<const QRgba64 *>(deep.constScanLine(y));
         auto *to = reinterpret_cast<QRgb *>(out.scanLine(y));
-        const float *nr = thresholds<Pattern::Colour>(y, 0), *ng = thresholds<Pattern::Colour>(y, 1), *nb = thresholds<Pattern::Colour>(y, 2),
-                    *na = thresholds<Pattern::Opacity>(y);
+        const int row = y + first;
+        const float *nr = thresholds<Pattern::Colour>(row, 0), *ng = thresholds<Pattern::Colour>(row, 1), *nb = thresholds<Pattern::Colour>(row, 2),
+                    *na = thresholds<Pattern::Opacity>(row);
         for (int x = 0; x < deep.width(); ++x) {
             const QRgba64 c = from[x];
             const int n = x & (SIDE - 1);
@@ -185,28 +187,33 @@ inline void fill(QPainter &p, const QPainterPath &shape, double y0, double y1, c
     p.fillPath(shape, brush);
 }
 
-/// The same for any other gradient: `box` is filled with it, within `shape`.
-inline void fill(QPainter &p, const QPainterPath &shape, const QRectF &box, const QBrush &gradient, double ground) {
+/// The same for any other gradient: `box` is filled with it, within `shape`. Only the rows that `dirty`, the
+/// rectangle of the paint event, needs are worked out.
+inline void fill(QPainter &p, const QPainterPath &shape, const QRectF &box, const QBrush &gradient, double ground, const QRect &dirty) {
     if (!theme::richGraphics()) return;  // light on a panel: decoration only
     const QTransform at = p.deviceTransform();
-    const QRect pixels = at.mapRect(box).toAlignedRect();
-    if (pixels.isEmpty() || at.type() > QTransform::TxScale || qint64(pixels.width()) * pixels.height() > 4'000'000) {
+    const QRect whole = at.mapRect(box).toAlignedRect();
+    if (whole.isEmpty() || at.type() > QTransform::TxScale || qint64(whole.width()) * whole.height() > 4'000'000) {
         p.save();
         p.setClipPath(shape, Qt::IntersectClip);
         p.fillRect(box, gradient);
         p.restore();
         return;
     }
+    // Two rows more on each side: a fractional screen scale repaints a little past the rectangle.
+    const QRect needed = whole.intersected(at.mapRect(QRectF(dirty)).toAlignedRect().adjusted(-2, -2, 2, 2));
+    if (needed.isEmpty()) return;
+    const QRect pixels(whole.x(), needed.y(), whole.width(), needed.height());
     QImage deep(pixels.size(), QImage::Format_RGBA64_Premultiplied);
     deep.fill(Qt::transparent);
     QPainter q(&deep);
     q.setTransform(at * QTransform::fromTranslate(-pixels.x(), -pixels.y()));
     q.fillRect(box, gradient);
     q.end();
-    QBrush brush(flatten(deep, ground));
+    QBrush brush(flatten(deep, ground, pixels.y() - whole.y()));
     brush.setTransform(QTransform::fromTranslate(pixels.x(), pixels.y()) * at.inverted());
     QPainterPath edge;
-    edge.addRect(at.inverted().mapRect(QRectF(pixels)));
+    edge.addRect(at.inverted().mapRect(QRectF(whole)));  // the same path for every part: a cut one has other corner pixels
     p.fillPath(shape.intersected(edge), brush);
 }
 

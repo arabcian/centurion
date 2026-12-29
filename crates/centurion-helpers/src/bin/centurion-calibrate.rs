@@ -1473,7 +1473,9 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     last_oom: bench::Oom, oom_uncertain: Vec<Value>,
                     /// Seconds spent putting settings back (a phase's overrun past its deadline is reported
                     /// apart from this: `overrun_s` and `restore_s` in its quality record).
-                    restore_s: f64 }
+                    restore_s: f64,
+                    /// Seconds the machine had been suspended since its start, when last looked at (`slept`).
+                    asleep: f64 }
 
 /// Attempted runs in a row without a measurement after which a phase ends. Every one of them was
 /// thrown away for a reason that lasts (a machine kept busy by other programs, a drive that stays at
@@ -1494,7 +1496,7 @@ impl Runner<'_> {
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0, io_seen: (0, 0), io_limited: false,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
-                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0 }
+                 last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0, asleep: suspended_s() }
     }
     /// Bytes the storage suite wrote today, every session counted.
     fn io_written_today(&self) -> u64 {
@@ -1638,6 +1640,16 @@ impl Runner<'_> {
     /// The segments of `rows` go into the signature beside them.
     fn keep_segments(&self, cal: &mut Calibration, rows: &[Row]) {
         for r in rows { if let Some(n) = self.seg.get(&r.t) { cal.row_seg.insert((r.sess, r.t), *n); } }
+    }
+    /// Whether the machine was suspended since the last look, `now` being what `suspended_s` reads. The next run
+    /// is then a reference: the die is cold and what the resume started is still running.
+    fn slept(&mut self, now: f64) -> bool {
+        let s = now - self.asleep;
+        self.asleep = now;
+        if s < 0.1 { return false; }
+        eprintln!("\nthe machine was suspended for {s:.0} s: a run it interrupted is thrown away and the next one is a reference run");
+        (self.need_ref, self.last_hot) = (true, None);
+        true
     }
     /// Whether the next run should be a reference: the panel went off or on, and the segment that starts
     /// with it has none yet.
@@ -1800,6 +1812,7 @@ impl Runner<'_> {
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
             if now != want { self.dropped += 1; return Ok(None); }
         }
+        if self.slept(suspended_s()) { self.dropped += 1; return Ok(None); }
         // The brakes stopped the ballast while this loaded run measured: part of it ran without the memory
         // pressure the load phase is about (its knobs would read as having relieved it). Thrown away; the
         // next run builds the ballast again (need_ballast). An OOM kill is kept: that is the knob's doing.
@@ -2272,6 +2285,55 @@ fn initial_design_count(total: usize, fraction: f64, factors: &[Factor], prior: 
     base.min(((total as f64 * target) as usize).max(floor).min(total))
 }
 
+/// Seconds this machine has been suspended since its start: the boot clock runs on in a sleep, the monotonic one
+/// stands still. The smallest of three readings, since the two clocks are not read in one step.
+fn suspended_s() -> f64 {
+    let read = |id| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::clock_gettime(id, &mut t) };
+        t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
+    };
+    (0..3).map(|_| { let awake = read(libc::CLOCK_MONOTONIC); read(libc::CLOCK_BOOTTIME) - awake }).fold(f64::INFINITY, f64::min)
+}
+
+/// Keeps the machine from suspending by itself for as long as it lives: logind's (or elogind's) own tool holds the
+/// lock while the program under it runs, a `cat` on a pipe that only this process holds open. However the
+/// calibration ends, SIGKILL included, the pipe closes and the lock goes with it.
+struct Awake(std::process::Child);
+
+impl Awake {
+    /// On battery the screen stays on as well: the whole machine's power is read there. On AC it may go off, which
+    /// costs one reference run and saves energy. The lid is left to the user's settings.
+    fn hold(battery: bool) -> Option<Awake> {
+        let a = Self::hold_with(&[&["systemd-inhibit"], &["elogind-inhibit"]], if battery { "sleep:idle" } else { "sleep" });
+        if a.is_none() { eprintln!("note: automatic sleep could not be blocked (no systemd-inhibit or elogind-inhibit, or it was refused): a run that a sleep interrupts is measured again later"); }
+        a
+    }
+    fn hold_with(tools: &[&[&str]], what: &str) -> Option<Awake> {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        use std::process::Stdio;
+        tools.iter().find_map(|tool| {
+            // A process group of its own: Ctrl-C must not end the lock before everything is put back.
+            let mut child = std::process::Command::new(tool[0]).args(&tool[1..])
+                .args([&format!("--what={what}"), "--who=Centurion", "--why=Calibration is running", "--mode=block", "cat"])
+                .env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C").process_group(0)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+            // The tool starts `cat` only once it has the lock: an echo proves it.
+            let held = child.stdin.as_mut().is_some_and(|i| i.write_all(b"\n").is_ok()) && child.stdout.as_mut().is_some_and(|o| o.read_exact(&mut [0]).is_ok());
+            let a = Awake(child);
+            held.then_some(a)
+        })
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
 /// Saves the signature. A failure stops the session (STOP: the runs end and everything is put back)
 /// and is returned, so no session reports results it could not store.
 fn save(cal: &Calibration) -> Result<(), String> {
@@ -2371,7 +2433,9 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
                     /// The seed of the design's random stream (`design_seed`), kept in its quality record.
                     seed: u64,
                     /// What the runs cost, for the phase's deadline (`Design::may_start`).
-                    clock: Clock, retune: Retune, dependency: DependencyChecks, local: LocalScreen }
+                    clock: Clock, retune: Retune, dependency: DependencyChecks, local: LocalScreen,
+                    /// Runs written to the signature by the last commit.
+                    saved: std::cell::Cell<usize> }
 
 /// Opt-in diagnostic classification, not a new model feature or Verify/Apply path.
 const DEPENDENCY_LIMIT: usize = 3;
@@ -2526,6 +2590,9 @@ impl QualityBase {
 /// placement and random 5-7 blocks there: no gain over a fixed gap (classic coverage fell).
 fn ref_due(i: usize) -> bool { i % 6 == 5 }
 
+/// Measured runs after which a phase writes them down (`Design::save_often`).
+const SAVE_EVERY: usize = 6;
+
 /// Whether a phase may shorten exploratory design runs (`CENTURION_FAST_SCAN`: a short run
 /// keeps only its power objective). Idle only: in the load phase the
 /// shorter workload took the memory work out of the package-power window, so the shortened run's
@@ -2552,6 +2619,7 @@ impl Design<'_> {
         self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
     fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), String> {
+        rn.slept(suspended_s());
         if !cfg.is_empty() && !rn.refused(cfg) && rn.segment_wants_reference() {
             // Asked for once: a reference that could not be measured does not hold the design up.
             rn.need_ref = false;
@@ -2608,8 +2676,14 @@ impl Design<'_> {
                           u.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "));
             }
         }
+        self.save_often(cal, rn);
         self.spent += t.elapsed().as_secs_f64();
         Ok(())
+    }
+    /// Commits once `SAVE_EVERY` runs were measured since the last commit, so that a crash, a freeze or a power
+    /// cut costs no more than those. The models are not refitted for it.
+    fn save_often(&self, cal: &mut Calibration, rn: &Runner) {
+        if self.runs.len() >= self.saved.get() + SAVE_EVERY { self.commit(cal, rn); }
     }
     /// An error ends the phase (interrupted, the power source gone, the ballast braked, the write
     /// budget): the runs measured since the last commit are committed first, when there are enough
@@ -2652,6 +2726,7 @@ impl Design<'_> {
         self.commit_rows(cal, rn, rows);
     }
     fn commit_rows(&self, cal: &mut Calibration, rn: &Runner, rows: Vec<Row>) {
+        self.saved.set(self.runs.len());
         let mut q = session_quality(&rows, self, rn);
         // Per attempt, without the heat soaks: `run_cost_hint` adds `heat_secs` to hot runs itself.
         // The soaks as timed: hot runs of a batch follow each other and only the first pays a full
@@ -2741,7 +2816,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
                          clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default(),
-                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default() };
+                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default(), saved: Default::default() };
     rn.disp0 = None;
     (rn.segment, rn.need_ref) = (0, false);
     rn.barren = 0;
@@ -3917,6 +3992,7 @@ fn main() {
     // The probe measures no phase: the power source on record stays that of the calibration.
     if !flag("--wifi-probe") { cal.on_battery = src == "battery"; }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
+    let _awake = Awake::hold(ctx.battery);
     if let Some((names, goal, rounds)) = race {
         let r = verify_race(&cal, &ctx, &names, goal, rounds, rate, ram, &kernel);
         centurion_helpers::autotune::evidence_taint(&ev0);
@@ -6405,7 +6481,7 @@ mod tests {
         let mut d = Design { phase: Phase::Io, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: f64::INFINITY, spent: 0.0,
                              meta: Meta::new(&cal, calib::PowerSrc::Rapl, String::new()), strategy: "test", tries: 0, checked: false, soak0: 0.0, q0: QualityBase::of(&rn), seed: 0,
-                             clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         assert_eq!(d.left(&rn), 4);
         rn.io.reserve("b", today(), gib(4.0));
         assert_eq!(rn.io_left(), 1);
@@ -6515,7 +6591,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 6, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         for i in 0..6 { d.runs.push(Run { order: i, t: 100 + i as u64, w: if i >= 3 { 0.2 } else { 1.0 }, ..run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]) }); }
         let mut cal = Calibration::default();
         d.commit(&mut cal, &rn);
@@ -6543,7 +6619,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
@@ -6553,6 +6629,50 @@ mod tests {
         assert!(d.exec(&mut cal, &mut rn, &Vec::new(), false).is_err());
         assert_eq!(cal.rows.iter().filter(|r| r.sess == 7 && r.phase == Phase::Idle).count(), 6, "the measured runs are in the signature");
         assert_eq!(cal.quality.len(), 1);
+    }
+
+    /// A crash costs at most the runs since the last multiple of `SAVE_EVERY`, also in the first scan.
+    #[test]
+    fn runs_are_saved_every_six() {
+        let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
+                        heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let rn = Runner::new(&ctx, 0, 0);
+        let refs = BTreeMap::new();
+        let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 60, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
+                             t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
+        let mut cal = Calibration::default();
+        for i in 0..15 {
+            d.runs.push(Run { order: i, t: 100 + i as u64, ..run(if i % 6 == 0 { Vec::new() } else { vec![("vm.a".into(), "1".into())] }, &[(Metric::WakeP99Us, 100.0 + i as f64)]) });
+            d.save_often(&mut cal, &rn);
+            assert_eq!(cal.rows.len(), (i + 1) / SAVE_EVERY * SAVE_EVERY);
+        }
+        // Another commit starts the count again, and a session keeps one record however often it is saved.
+        d.commit(&mut cal, &rn);
+        assert_eq!((cal.rows.len(), d.saved.get(), cal.quality.len()), (15, 15, 1));
+    }
+
+    #[test]
+    fn a_suspend_asks_for_a_reference() {
+        let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: 0, scale: 1.0, battery: false, bat_period: None,
+                        heat_secs: 0.0, cx: String::new(), heat: None, io_budget: 0, strict: false, own: None };
+        let mut rn = Runner::new(&ctx, 0, 0);
+        let t = suspended_s();
+        assert!((t - rn.asleep).abs() < 0.1 && t > -0.1, "{t}");
+        rn.last_hot = Some(Instant::now());
+        assert!(!rn.slept(t + 0.01) && !rn.need_ref && rn.last_hot.is_some());
+        assert!(rn.slept(t + 60.0) && rn.need_ref && rn.last_hot.is_none());
+        assert!(!rn.slept(t + 60.0), "one sleep counts once");
+    }
+
+    #[test]
+    fn the_sleep_lock_ends_with_its_holder() {
+        assert!(Awake::hold_with(&[&["no-such-inhibitor"], &["false"]], "sleep").is_none());
+        let a = Awake::hold_with(&[&["no-such-inhibitor"], &["sh", "-c", "exec cat"]], "sleep").expect("the second tool holds it");
+        let pid = a.0.id();
+        assert!(PathBuf::from(format!("/proc/{pid}")).exists());
+        drop(a);
+        assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
     }
 
     /// A phase's quality record counts that phase's events: the Runner lives for the whole session,
@@ -6570,7 +6690,7 @@ mod tests {
         let refs = BTreeMap::new();
         let d = Design { phase: Phase::Load, bs: Benches::default(), fast_scan: false, sess: 8, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                          t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::of(&rn),
-                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default(), saved: Default::default() };
         // The second phase: 2 thrown away, one more refusal, one IRQ storm, one disk one.
         rn.dropped += 2;
         rn.unwritable.push(("vm.b".into(), "1".into()));
