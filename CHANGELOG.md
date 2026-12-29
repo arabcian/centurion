@@ -194,6 +194,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **NVIDIA: a trial is taken back even when something else changed the power limit meanwhile.** The limit stays as it is; the curve and VRAM go back.
+  Until now nothing was taken back in that case.
+- **Safe mode also resets AMD GPUs and the Misc settings.** It says so when a Misc preset is set to load at boot. For this, restoring all Misc
+  settings to their originals no longer needs the unlock PIN; it still asks for administrator rights.
+- **The safety check refuses more values that starve the machine:** huge pages over half of the RAM, strict overcommit with a ratio below 50, and a
+  file name cache pressure below 0.1 through its divisor.
+- **Kernel settings:** a denied sysctl key is also denied in another spelling, such as `kernel//modprobe`.
+- **Misc presets:** the preset that loads at boot can no longer be overwritten with other values.
 - **A trial in Optimize that could not be taken back is tried again** for about a minute. One failed write used to leave the risky value in place for
   good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
 - **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
@@ -258,6 +266,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
 
 ### Packages
+- The source archive never contains the `.git` folder. It got in at random.
 - **The boot guard now runs before the login screen** on systemd and OpenRC, so scenes start only after the last boot has been checked for a crash.
 - **Optional tools are named in the Arch, Fedora and Debian/Ubuntu packages** (network lookups, System tools, backups, screen settings), as on Gentoo.
 - Every package carries the same user documents and the licences of the heading fonts; Arch no longer installs the developers' working notes.

@@ -484,3 +484,15 @@ fn an_unknown_cap_does_not_block_the_next_profile() {
     assert_eq!(held(), after(&from, Manual));
     assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
 }
+
+#[test]
+fn a_power_limit_moved_elsewhere_stays_and_the_rest_goes_back() {
+    let before = armed(Stable, Game);
+    run(Game).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    let moved = held().power_w + 10;
+    sim::card(|c| c.power_w = moved);
+    run_out();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (Held { power_w: moved, ..before }, "restored"));
+}

@@ -3101,7 +3101,9 @@ fn run() -> Value {
     // Preset deletion and the Testing controls always need the live window grant; they are not replayable scene steps.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
         let authorization = if op == "preset_delete" || op.starts_with("testing_") { &Value::Null } else { &req };
-        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
+        // Back to the recorded originals only, like "restore": centurion-safe-mode runs without the PIN.
+        let restore_all = op == "testing_restore" && req["all"] == true;
+        if let Some(r) = (!restore_all).then(|| centurion_helpers::unlock::refuse(authorization)).flatten() { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }
