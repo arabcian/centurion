@@ -229,7 +229,6 @@ private:
     telemetry::Tick limiterAt_{};
     QHash<QString, int> fwLimits_;
     quint64 fwLimitsGen_ = 0;
-    bool fanFwReading_ = false;  // the fan guard's own read of the targets is under way
     qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
     bool guardLimitsBusy_ = false;
     void refreshGuardLimits();
