@@ -922,7 +922,9 @@ QJsonArray IntelTab::hwpRules() const {
     if (hwpAlgo_->currentIndex() == 0) r["load"] = QJsonObject{{"multi", hwpMulti_->isChecked()}, {"threshold", hwpThreshold_->value()}};
     else r["power"] = QJsonArray{QJsonObject{{"domain", hwpDomain_->currentText()}, {"gt", hwpCmp_->currentIndex() == 0},
                                              {"watts", hwpWatts_->value()}}};
-    return {r};
+    QJsonArray rules{r};
+    for (const auto &more : hwpMoreRules_) rules.append(more);
+    return rules;
 }
 
 void IntelTab::setProfile(const QJsonObject &p) {
@@ -982,6 +984,8 @@ void IntelTab::setProfile(const QJsonObject &p) {
     const QJsonValue ct = p.value("ctdp");
     ctdp_->setCurrentIndex(ct.isDouble() ? ct.toInt() + 1 : 0);
     const QJsonArray hw = p.value("hwphint").toArray();
+    hwpMoreRules_ = hw;
+    if (!hwpMoreRules_.isEmpty()) hwpMoreRules_.removeFirst();
     hwpOn_->setChecked(!hw.isEmpty());
     if (!hw.isEmpty()) {
         const QJsonObject r = hw.first().toObject();
@@ -1666,6 +1670,13 @@ void IntelTab::showStatus(const QJsonObject &s) {
 // ── public (tray / game mode) ───────────────────────────────────────────────
 
 bool IntelTab::trialActive() const { return trial_ && trial_->running(); }
+
+bool IntelTab::prepareForShutdown() {
+    if (busy_) return false;  // an apply in flight offers its trial when it returns
+    // A revert that fails keeps the trial counting down, and the program stays until one works.
+    if (trialActive() && !exitRevertAsked_) { exitRevertAsked_ = true; revertTrial(trialId_); }
+    return !busy_ && !trialActive();
+}
 
 void IntelTab::revertTrial(quint64 id) {
     if (id != trialId_) { log(tr("Trial revert dropped: a newer write replaced that trial."), "cmd"); return; }

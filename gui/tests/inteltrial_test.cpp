@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -63,6 +64,7 @@ struct IntelTabTestAccess {
     void tick() { t.tjOn_->setChecked(true); t.pl1_.on->setChecked(true); }
     void load(const QJsonObject &p) { t.setProfile(p); }
     QJsonObject profile() { return t.currentProfile(); }
+    bool shutdown() { return t.prepareForShutdown(); }
     void revertNow() { t.trial_->findChildren<QPushButton *>().last()->click(); }
 };
 
@@ -135,5 +137,27 @@ int main(int argc, char **argv) {
     CHECK(pendingOp == QStringLiteral("reset"));
     reply(ok);
     CHECK(!tab.trialActive());
+    if (pendingReply) reply(ok);  // status read
+
+    // A quit signal ends a running trial and waits for the reset.
+    a.apply();
+    reply(ok);
+    CHECK(tab.trialActive());
+    pendingOp.clear();
+    CHECK(!a.shutdown() && pendingOp == QStringLiteral("reset") && !pendingHold);
+    reply(ok);
+    if (pendingReply) reply(ok);  // status read
+    CHECK(a.shutdown());
+
+    // hwphint rules after the first have no widgets and are kept.
+    const QJsonObject rule{{"mode", "switch"}, {"load_hint", "performance"}, {"normal_hint", "balance_performance"},
+                           {"load", QJsonObject{{"multi", true}, {"threshold", 0.8}}}};
+    QJsonObject second = rule;
+    second["load_hint"] = "balance_power";
+    a.load({{"hwphint", QJsonArray{rule, second}}});
+    CHECK(a.profile().value("hwphint").toArray().size() == 2);
+    CHECK(a.profile().value("hwphint").toArray().at(1).toObject() == second);
+    a.load({});
+    CHECK(a.profile().value("hwphint").toArray().isEmpty());
     return EXIT_SUCCESS;
 }

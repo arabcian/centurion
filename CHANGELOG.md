@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed (CPU, fan and BIOS review findings)
+- An Intel boot profile is no longer quarantined after a clean stop in the first 60 seconds of a boot.
+- BIOS memory timings: the editor stays usable after change, restore, change.
+- A CPU stress test (CO Search, your own command included) ends when the GUI dies.
+- A single firmware limit that does not read back is put back, and its row shows what the firmware holds.
+- Intel profiles keep all their hwphint rules.
+- A running Intel trial is reverted when the GUI is told to quit by a signal.
+- The fan guard knows the firmware's temperature targets while the window is hidden.
+
 ### New page layout, drawn plainly
 - The pages, tabs, menus and dialogs are arranged as on the experimental branch. They are painted without light, gradients,
   glass or animation, with the plain palettes and the older icons. The Classic layout and its selector are gone.
@@ -651,7 +660,7 @@ Classic keeps its layout; it shares the planner and the shorter button row under
 
 ### Intel undervolt: address check and fixes
 Every register it writes was compared again with other open-source Intel tools. The table and what is still open:
-`docs/INTEL_UNDERVOLT_DENETIM_DEVIR_2026-12-23_TR.md`. None of this has run on an Intel CPU yet.
+`docs/INTEL_UNDERVOLT_DENETIM_DEVIR_2026-12-23_TR.md`. Intel undervolt, writes included, has been run on a Core Ultra 7 255HX.
 - **Names.** Voltage planes 3 and 4 are now called *iGPU Unslice* and *System Agent*; they were *System Agent* and *Analog I/O*.
   Saved profiles still write the same planes.
 - **IccMax** for the cache and the iGPU is no longer raised above stock unless they share the core's rail. The lowest value

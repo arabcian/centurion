@@ -3619,6 +3619,20 @@ void HomeTab::checkFanGuard() {
     const bool gpuFresh = runtimePath == dgpuRuntimeStatus_ && runtime && *runtime == QLatin1String("active") && ecGpuTemp_ > 0 && ecFresh();
     const int gpu = gpuFresh ? ecGpuTemp_ : 0;
     const bool blind = fanGuardBlind(cpuTemp.has_value() && (!gpuRequired || gpuFresh));
+    // The page refreshes the firmware targets only while it is shown; the guard runs hidden too.
+    if (monoMs() - fwLimitsAt_ >= 9000 && !fanFwReading_) {
+        fanFwReading_ = true;
+        QThreadPool::globalInstance()->start([self = QPointer<HomeTab>(this), started = monoMs(), gen = fwLimitsGen_] {
+            const auto fw = firmwareLimits();
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, started, gen, fw] {
+                if (!self) return;
+                self->fanFwReading_ = false;
+                if (gen != self->fwLimitsGen_ || started <= self->fwLimitsAt_) return;
+                self->fwLimits_ = fw;
+                self->fwLimitsAt_ = started;
+            });
+        });
+    }
     const auto limit = [&](const char *key) {
         const int value = fwLimits_.value(QString::fromLatin1(key));
         return value > 0 && monoMs() - fwLimitsAt_ < 15000 ? std::min(FAN_GUARD_C, double(value)) : FAN_GUARD_C;

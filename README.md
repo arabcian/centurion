@@ -138,7 +138,7 @@ Centurion is the successor to LPM. Install **over** the old installation; do not
 
 ## Supported hardware
 
-Centurion is developed primarily on the **Lenovo Legion Pro 7 16AFR10H (Ryzen 9 9955HX3D, RTX 5080 Laptop GPU)**. Intel Legion support has also been checked on a Core Ultra 7 255HX.
+Centurion is developed primarily on the **Lenovo Legion Pro 7 16AFR10H (Ryzen 9 9955HX3D, RTX 5080 Laptop GPU)**. Intel Legion support has also been checked on a Core Ultra 7 255HX; that includes Intel undervolt writes.
 
 The recognized model families include Legion, LOQ, IdeaPad Gaming, Legion Go, regional gaming variants and selected ThinkBook, Yoga, Slim and IdeaPad models.
 

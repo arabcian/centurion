@@ -976,6 +976,9 @@ QStringList MainWindow::activeGuiOperations() const {
 
 bool MainWindow::prepareForSignalExit() {
     bool ready = true;
+    for (auto *intel : findChildren<IntelTab *>()) {
+        if (intel->trialActive() && !intel->prepareForShutdown()) ready = false;
+    }
     for (auto *dialog : findChildren<CoSearchDialog *>()) {
         if (!dialog->prepareForShutdown()) ready = false;
     }
