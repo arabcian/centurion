@@ -197,6 +197,13 @@ static void sensors() {
     polls(1); CHECK(!h.fanRecovery_);
     h.fwLimitsAt_ = sysinfo::testClock.count(); polls(1); CHECK(h.fanRecovery_ && idle(h) && !h.fanRecovery_);
     reset(h); armLow(h); cpuTemp(50); gpuTemp(h, 91); polls(1); CHECK(h.fanRecovery_ && idle(h) && !h.fanRecovery_);
+    // Hidden page: the guard reads the firmware's own target itself.
+    const auto before = testFirmware;
+    testFirmware = [] { return QHash<QString, int>{{"gpu_temp", 87}}; };
+    reset(h); armLow(h); gpuTemp(h, 87); h.fwLimits_.clear(); h.fwLimitsAt_ = sysinfo::testClock.count() - 20000;
+    polls(1); CHECK(until([&] { return !h.fanFwReading_; }));
+    gpuTemp(h, 87); polls(1); CHECK(h.fanRecovery_ && idle(h) && !h.fanRecovery_);
+    testFirmware = before;
 }
 
 // ── A2: an Auto recovery ends with a read-back, never with a request ────────

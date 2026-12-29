@@ -553,6 +553,8 @@ fn dram(args: &[String]) -> Result<(), String> {
 }
 
 fn main() {
+    // The GUI that started the test died: stop loading the CPU (the same way as its Cancel).
+    unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); }
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().map(String::as_str) == Some("dram") {
         if let Err(e) = dram(&argv[1..]) { eprintln!("{e}"); std::process::exit(1); }
