@@ -9,6 +9,9 @@
 #include "../src/privileged.h"
 #include "../src/shell.h"
 #include "../src/sysinfo.h"
+#include "../src/testingpage.h"
+#include "../src/diagreportview.h"
+#include "../src/limitwatch.h"
 #include "../src/theme.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
@@ -60,11 +63,12 @@ int homeGuardHelper(char **argv) {
         return 0;
     }
     const auto request = QJsonDocument::fromJson(in.readLine()).object();
+    const int ms = get("delay").toInt(); // before the log: a test that sees the request may change it
     {
         QFile log(root + "/requests.jsonl");
         if (log.open(QIODevice::Append)) log.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
     }
-    if (const int ms = get("delay").toInt()) ::usleep(useconds_t(ms) * 1000);
+    if (ms) ::usleep(useconds_t(ms) * 1000);
     QJsonObject reply{{"ok", true}};
     const QString op = request.value("op").toString();
     if (const QString key = request.value("device").toString(); !key.isEmpty()) {
@@ -686,6 +690,48 @@ static void quitting() {
     CHECK(stuck.home_->fanBusy() && stuck.canQuit());
 }
 
+/// Misc: the drive under watch stays chosen, and a late reading of an observation does not replace a later one's report.
+static void misc() {
+    TestingPage page;
+    unlockGui();
+    page.show();
+    auto *drives = page.nvmeDrive_;
+    drives->clear();
+    for (const char *name : {"nvme98", "nvme99"}) drives->addItem(name, name);
+    drives->setCurrentIndex(1);
+    page.updateControls();
+    CHECK(drives->isEnabled());
+    page.startNvmeWatch(false);
+    CHECK(page.nvmeWatch_ && page.nvmeWatch_->name == "nvme99" && !drives->isEnabled());
+    page.hide();
+    page.show(); // reads the drives again
+    CHECK(drives->currentData() == "nvme99" && !drives->isEnabled());
+    page.endNvmeWatch();
+    CHECK(until([&] { return !page.nvmeBusy_; }) && drives->isEnabled());
+
+    const auto asked = [] { return get("requests.jsonl").count("limit_sources"); };
+    const auto observe = [&] {
+        page.startWatch();
+        CHECK(page.watch_ && until([&] { return page.watch_->log().samples() > 0; }));
+    };
+    observe();
+    CHECK(until([&] { return asked() == 1; }));
+    put("delay", "2500");
+    page.watch_->stop(); // its closing reading comes late
+    CHECK(until([&] { return asked() == 2; }));
+    put("delay", "0");
+    observe();
+    unlock::Manager::instance().unlocked_ = false; // no closing reading of its own
+    page.watch_->stop();
+    diag::Report later;
+    later.code = "later";
+    page.showReport(TestingPage::Limits, later);
+    QElapsedTimer t;
+    t.start();
+    until([&] { return t.elapsed() > 4000; });
+    CHECK(page.panes_[TestingPage::Limits].view->report().code == "later");
+}
+
 int homeGuardTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -725,7 +771,7 @@ int homeGuardTest(int argc, char **argv) {
     theme::apply(app);
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
-        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"exit", quitting}};
+        {"profile", profile}, {"watch", watch}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams}, {"exit", quitting}, {"misc", misc}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;

@@ -463,7 +463,7 @@ if(CENTURION_BUILD_TESTS)
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     # Fan guard, Auto recovery and device state on Home, against a fake helper, sysfs and clock.
-    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window exit watch)
+    foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window exit watch misc)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
         set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     endforeach()
@@ -754,6 +754,9 @@ if(CENTURION_BUILD_TESTS)
         src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-healthcenter-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-healthcenter-test PRIVATE QT_NO_KEYWORDS)
+    if(CENTURION_SANITIZE)  # a missing reading (NaN) made an integer; "undefined" leaves this check out
+        target_compile_options(centurion-healthcenter-test PRIVATE -fsanitize=float-cast-overflow)
+    endif()
     add_test(NAME healthcenter COMMAND centurion-healthcenter-test)
     add_executable(centurion-healthevidence-test tests/healthevidence_test.cpp src/healthevidence.cpp src/healthevidence.h
         src/diagreportview.h src/theme.cpp src/theme.h ${DIAG_TEST_SOURCES})
