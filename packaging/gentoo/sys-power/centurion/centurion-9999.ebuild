@@ -353,7 +353,7 @@ pkg_postinst() {
 	elog "  memory leak (HC23), power limit (HC10) and audio dropout (HC34) checks supplied;"
 	elog "  disable it in the desktop's autostart settings."
 
-	optfeature "sound effects on the keyboard (parec)" media-libs/libpulse
+	optfeature "sound effects on the keyboard without USE=screencast or with PulseAudio (parec)" media-libs/libpulse
 	# Not in the Gentoo repository: used when installed from another overlay (e.g. ::guru).
 	optfeature "extra AMD CPU sensors (overlays, e.g. ::guru)" sys-kernel/zenpower3 sys-kernel/zenergy
 	optfeature "Scenes → refresh rate on wlroots compositors (::guru)" gui-apps/wlr-randr

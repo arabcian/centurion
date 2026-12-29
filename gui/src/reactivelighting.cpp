@@ -9,8 +9,10 @@
 #include "lightingaccess.h"
 #include "privileged.h"
 #include "screenpicture.h"
+#include "scenes.h"
 #include "screenportal.h"
 #include "simulationguard.h"
+#include "soundeffects.h"
 #include "theme.h"
 
 #include <QActionGroup>
@@ -134,6 +136,7 @@ QString description(lighting::LiveMode mode) {
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
 constexpr auto RotateColorsKey = "lighting/rotate_colors";  // sound effects; screen effects too until they had their own
 constexpr auto RotateScreenKey = "lighting/rotate_screen_colors";
+constexpr auto SaveOnBatteryKey = "lighting/save_power_on_battery";
 /// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
 constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
@@ -201,6 +204,10 @@ constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
+// So long without sound, and the effect rests until something plays.
+constexpr double RestAfterSeconds = 10;
+// How often a running effect looks where the power comes from ("Save power on battery").
+constexpr int BatteryReadMs = 10000;
 // `streamSession_` of a launch restore's helper: no lighting access session authorized it, and it needs no start signal.
 constexpr quint64 RestoreSession = ~quint64(0);
 
@@ -239,11 +246,12 @@ struct ReactiveLighting::ScreenCapture {
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
-      resource_(new ResourceReactive(access, *sources_, this)),
+      resource_(new ResourceReactive(access, *sources_, this)), sound_(new SoundSource(this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
       // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
       rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
-                                        guiSettings().value(QLatin1String(RotateColorsKey), false)).toBool()) {
+                                        guiSettings().value(QLatin1String(RotateColorsKey), false)).toBool()),
+      saveOnBattery_(guiSettings().value(QLatin1String(SaveOnBatteryKey), false).toBool()) {
     rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
     lettersColor_ = savedColor(LettersKey, lettersColor_);
     wasdColor_ = savedColor(WasdKey, wasdColor_);
@@ -258,10 +266,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     tick_.setTimerType(Qt::PreciseTimer);
     tick_.setInterval(25);
     consolelog::watch(helper_);
-    consolelog::watch(&audio_);
     helper_->setStandardErrorFile(QProcess::nullDevice());
-    audio_.setStandardErrorFile(QProcess::nullDevice());
-    audio_.setStandardInputFile(QProcess::nullDevice());
 
     connect(&startup_, &QTimer::timeout, this, [this] { stop(tr("Lighting source or keyboard did not respond.")); });
     connect(&stopTimer_, &QTimer::timeout, this, [this] {
@@ -303,8 +308,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     });
     // Emitted before Qt deletes the screen: a picture of it may still be on its way.
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this] { grabs_.waitForDone(); });
-    // Audio frames are drawn as soon as new samples arrive (readAudio); the tick keeps fades
-    // and screen animations running when no new input comes.
+    // The tick draws the frames. Sound that PipeWire delivers waits for it; parec's draws one as soon as it arrives.
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (usesAudio(mode_)) renderAudio();
         else if (usesScreen(mode_)) captureScreen();
@@ -313,13 +317,18 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             submitFrame(resource_->compose());
         }
     });
-    connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
-    connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (usesAudio(mode_) && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
+    connect(sound_, &SoundSource::ready, this, [this] {
+        if (usesAudio(mode_)) startHelper();
     });
-    connect(&audio_, &QProcess::finished, this, [this] {
-        if (usesAudio(mode_)) recover(tr("The audio monitor disconnected."));
-        else {
+    connect(sound_, &SoundSource::arrived, this, [this] {
+        if (usesAudio(mode_)) renderAudio();  // a screen effect takes the samples with its next frame
+    });
+    connect(sound_, &SoundSource::heard, this, &ReactiveLighting::wake);
+    connect(sound_, &SoundSource::lost, this, [this](bool started) {
+        if (usesAudio(mode_)) {
+            if (started) recover(tr("The audio monitor disconnected."));
+            else stop(tr("Could not start the audio monitor."));
+        } else {
             // A screen effect that hears sound keeps its picture; the monitor is started again, a few times.
             if (usesScreen(mode_) && lighting::hearsSound(mode_)) {
                 if (monitorRetries_ > 0) { --monitorRetries_; QTimer::singleShot(MonitorRetryMs, this, &ReactiveLighting::syncMonitor); }
@@ -329,6 +338,12 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         }
         startPending();
     });
+    connect(sound_, &SoundSource::stopped, this, [this] {
+        Q_EMIT changed();
+        startPending();
+    });
+    // Any choice may change the calm picture of an effect at rest.
+    connect(this, &ReactiveLighting::changed, this, &ReactiveLighting::wake);
     connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (mode_ != Mode::Off && error == QProcess::FailedToStart) stop(tr("Could not start the lighting helper."));
     });
@@ -373,10 +388,6 @@ ReactiveLighting::~ReactiveLighting() {
         disconnect(helper_, nullptr, this, nullptr);
         connect(helper_, &QProcess::finished, helper_, &QObject::deleteLater);
     }
-}
-
-QString ReactiveLighting::audioTool() const {
-    return QStandardPaths::findExecutable(QStringLiteral("parec"));
 }
 
 bool ReactiveLighting::screenAvailable() const {
@@ -478,7 +489,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
 // (audio, screen, Resource Reactive) stops the running one first (select, startPending).
 bool ReactiveLighting::modeAvailable(Mode mode) const {
     if (mode == Mode::Off || mode == mode_) return true;
-    if (usesAudio(mode)) return !audioTool().isEmpty();
+    if (usesAudio(mode)) return SoundSource::available();
     if (usesScreen(mode)) return screenAvailable();
     return true;
 }
@@ -551,6 +562,14 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
     rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
+    auto *thrifty = new QCheckBox(tr("Save power on battery"), head);
+    thrifty->setObjectName(QStringLiteral("saveOnBattery"));
+    thrifty->setToolTip(tr("On battery, sound effects light the keyboard on every beat and twice between two beats, not all the time. Movement is less smooth."));
+    thrifty->setChecked(saveOnBattery_);
+    connect(thrifty, &QCheckBox::toggled, this, [this](bool enabled) {
+        saveOnBattery_ = enabled;
+        guiSettings().setValue(QLatin1String(SaveOnBatteryKey), enabled);
+    });
     auto *screenRotate = studio ? new QCheckBox(tr("Rotate screen colors"), page) : nullptr;
     if (screenRotate) {
         screenRotate->setObjectName(QStringLiteral("rotateScreenColors"));
@@ -588,6 +607,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     if (headRow) {
         headRow->addLayout(light);
         headRow->addWidget(rotate);
+        headRow->addWidget(thrifty);
         headRow->addWidget(off);
         root->addWidget(head);
     }
@@ -782,6 +802,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         auto *options = new QVBoxLayout(head);
         options->addLayout(light);
         options->addWidget(rotate);
+        options->addWidget(thrifty);
         auto *screen = new QVBoxLayout(area);
         screen->addWidget(areaChoice);
         screen->addLayout(areaRow);
@@ -832,7 +853,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         for (const auto &[tile, mode] : tiles) {
             tile->setChecked(probeFor_ != Mode::Off ? mode == probeFor_ : mode == mode_ || mode == pending_);
             tile->setEnabled(canSelect(mode));
-            tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs parec and a playback monitor.")
+            tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs PipeWire or parec.")
                              : !modeAvailable(mode) && usesScreen(mode) ? tr("Needs X11 or Wayland screen capture support.")
                              : !access_.granted() ? tr("Unlock keyboard lighting to choose an effect.")
                              : description(mode));
@@ -843,7 +864,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             screenRotate->setChecked(rotateScreen_);
             screenRotate->setEnabled(rotate->isEnabled());
             for (const auto &[list, sound] : lists) {
-                list->setEnabled(access_.granted() && !stopping() && (sound ? !audioTool().isEmpty() : screenAvailable()));
+                list->setEnabled(access_.granted() && !stopping() && (sound ? SoundSource::available() : screenAvailable()));
                 auto *selection = list->selectionModel();
                 const auto matches = list->model()->match(list->model()->index(0, 0), Qt::UserRole, int(shownMode()), 1, Qt::MatchExactly);
                 if (matches.isEmpty()) selection->clearSelection();
@@ -858,12 +879,12 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                 why->setText(text);
                 why->setVisible(!text.isEmpty());
             };
-            say(soundBox, audioTool().isEmpty() ? tr("Needs parec and a playback monitor.") : QString());
+            say(soundBox, !SoundSource::available() ? tr("Needs PipeWire or parec.") : QString());
             say(screenBox, !screenAvailable() ? tr("Needs X11 or Wayland screen capture support.")
                            : waylandSession() ? captureText : tr("The last active effect resumes at launch."));
             return;
         }
-        soundBox->setTitle(audioTool().isEmpty() ? tr("Sound effects · needs parec and a playback monitor") : tr("Sound effects"));
+        soundBox->setTitle(!SoundSource::available() ? tr("Sound effects · needs PipeWire or parec") : tr("Sound effects"));
         screenBox->setTitle(screenAvailable() ? tr("Screen effects") : tr("Screen effects · needs X11 or Wayland screen capture"));
     };
     connect(this, &ReactiveLighting::changed, page, refresh);
@@ -1000,7 +1021,7 @@ bool ReactiveLighting::selectSceneMode(const QString &id, QString *error, int br
     for (const auto &[mode, key] : ModeNames) {
         if (id != QLatin1String(key)) continue;
         if (!modeAvailable(mode))
-            return reject(usesAudio(mode) ? tr("Audio reactive lighting requires parec.")
+            return reject(usesAudio(mode) ? tr("Sound effects need PipeWire or parec.")
                                           : tr("Screen capture support is unavailable."));
         if (mode != Mode::Off && mode != mode_ && privileged::pkexecPath().isEmpty())
             return reject(tr("Live lighting requires pkexec to authorize the keyboard stream."));
@@ -1107,10 +1128,9 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
     }
     if (awaitPortalCheck(mode, false, fromScene)) return;
     // A missing tool or capture support does not come back by retrying a restore.
-    const QString parec = usesAudio(mode) ? audioTool() : QString();
-    if (usesAudio(mode) && parec.isEmpty()) {
-        restoreAttempts_ = 0;
-        stop(tr("Audio reactive lighting requires parec and a playback monitor."));
+    if (usesAudio(mode) && !SoundSource::available()) {
+        if (!SoundSource::mayAppear()) restoreAttempts_ = 0;
+        stop(tr("Sound effects need PipeWire or parec."));
         return;
     }
     if (usesScreen(mode) && !screenAvailable()) {
@@ -1135,7 +1155,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
     tick_.start(25);
     Q_EMIT changed();
     if (usesAudio(mode)) {
-        startMonitor(parec);
+        sound_->start();
         return;
     }
     syncMonitor();
@@ -1262,26 +1282,6 @@ void ReactiveLighting::readHelper() {
     }
 }
 
-void ReactiveLighting::readAudio() {
-    const auto bytes = audio_.readAllStandardOutput();
-    if ((!usesAudio(mode_) && !lighting::hearsSound(mode_)) || bytes.isEmpty()) return;
-    if (monitorRetries_ == 0 && usesScreen(mode_)) {  // heard again: the warning is over
-        status_.clear();
-        Q_EMIT changed();
-    }
-    monitorRetries_ = MonitorRetries;
-    pcm_.append(bytes);
-    // Every sample since the last frame is kept (a quarter of a second at most): a drum hit between two frames counts.
-    constexpr qsizetype most = lighting::AudioRate / 4 * lighting::AudioSampleBytes;
-    const auto overflow = pcm_.size() - most;
-    if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
-    unheard_ = std::min(unheard_ + bytes.size(), pcm_.size());
-    lastAudio_.start();
-    if (!usesAudio(mode_)) return;  // a screen effect takes the samples with its next frame
-    if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
-    renderAudio();
-}
-
 bool ReactiveLighting::frameDue() const {
     return !layout_.lamps.isEmpty() && helper_->state() == QProcess::Running && helper_->bytesToWrite() == 0
         && (!lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs);
@@ -1302,21 +1302,33 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
     return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
 }
 
-void ReactiveLighting::renderAudio() {
-    if (!usesAudio(mode_) || !frameDue()) return;
-    // While playback is flowing: everything new since the last frame, and at least the newest 1024 samples (21 ms).
-    QByteArray block;
-    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75 && pcm_.size() >= lighting::AudioBlockBytes) {
-        const auto cut = pcm_.size() % lighting::AudioSampleBytes, fresh = std::max<qsizetype>(0, unheard_ - cut);
-        block = pcm_.chopped(cut).right(std::max<qsizetype>(lighting::AudioBlockBytes, fresh));
-        levels_.fresh = int(fresh / lighting::AudioSampleBytes);
-        unheard_ = cut;
+// The samples that came since the last call, and before them older ones up to `atLeast` bytes. Empty while nothing flows.
+QByteArray ReactiveLighting::freshSound(qsizetype atLeast) {
+    const QByteArray fresh = sound_->take();
+    if (!fresh.isEmpty()) {
+        if (monitorRetries_ == 0 && usesScreen(mode_)) {  // heard again: the warning is over
+            status_.clear();
+            Q_EMIT changed();
+        }
+        monitorRetries_ = MonitorRetries;
     }
+    if (!fresh.isEmpty()) {
+        pcm_ = (pcm_ + fresh).last(std::min(pcm_.size() + fresh.size(), std::max<qsizetype>(lighting::AudioBlockBytes, fresh.size())));
+        lastAudio_.start();
+    }
+    levels_.fresh = int(fresh.size() / lighting::AudioSampleBytes);
+    if (!lastAudio_.isValid() || lastAudio_.elapsed() >= 75 || pcm_.size() < atLeast) return {};
+    return pcm_.last(std::max(atLeast, fresh.size()));
+}
+
+void ReactiveLighting::renderAudio() {
+    if (!usesAudio(mode_) || resting_ || !frameDue()) return;
+    // While playback is flowing: everything new since the last frame, and at least the newest 1024 samples (21 ms).
+    const QByteArray block = freshSound(lighting::AudioBlockBytes);
     levels_.seconds = frameSeconds();
+    undrawn_ += levels_.seconds;
     bool hasSignal;
-    auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
-    lighting::limitFlashes(frame, flashes_, levels_.seconds);
-    submitFrame(frame);
+    lighting::hearAudio(layout_, block, levels_, mode_, rotates(mode_), &hasSignal);
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
         ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -1324,6 +1336,36 @@ void ReactiveLighting::renderAudio() {
         status_ = status;
         Q_EMIT changed();
     }
+    if (onBattery() && !lighting::thriftyFrame(levels_, drawnBeats_, undrawn_)) return;
+    drawnBeats_ = levels_.beats[0].count;
+    auto frame = lighting::drawSound(layout_, mode_, levels_);
+    lighting::limitFlashes(frame, flashes_, std::exchange(undrawn_, 0));
+    const bool shown = submitFrame(frame);
+    if (shown && !flashes_.held && levels_.idle >= 1 && levels_.colorBlend >= 1 && levels_.ear.quiet() >= RestAfterSeconds) rest();
+}
+
+// The calm picture is on the keyboard and the helper keeps it there. Until something plays there is nothing to do.
+void ReactiveLighting::rest() {
+    resting_ = true;
+    tick_.stop();
+    sound_->rest(true);
+}
+
+void ReactiveLighting::wake() {
+    if (!std::exchange(resting_, false)) return;
+    sound_->rest(false);
+    tick_.start();
+    renderAudio();
+}
+
+// Whether to save power now. The adapter is looked at every few seconds, and only while an effect runs.
+bool ReactiveLighting::onBattery() {
+    if (!saveOnBattery_) return false;
+    if (!batteryRead_.isValid() || batteryRead_.elapsed() >= BatteryReadMs) {
+        batteryRead_.start();
+        battery_ = scenes::onAc(true) == std::optional(false);
+    }
+    return battery_;
 }
 
 void ReactiveLighting::startPortal() {
@@ -1410,35 +1452,21 @@ void ReactiveLighting::renderScreen() {
 void ReactiveLighting::listen(double seconds) {
     motion_.sound = {};
     if (!lighting::hearsSound(mode_)) return;
-    QByteArray block;
-    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75) {
-        const auto cut = pcm_.size() % lighting::AudioSampleBytes;
-        const auto fresh = std::max<qsizetype>(0, unheard_ - cut);
-        block = pcm_.chopped(cut).right(fresh);
-        unheard_ = cut;
-    }
+    const QByteArray block = freshSound(0);
     auto &ear = levels_.ear;
     ear.hear(block, std::clamp(seconds, 0.0, 0.5));
     motion_.sound = {ear.level[lighting::SoundEar::Bass], ear.level[lighting::SoundEar::Mid], ear.level[lighting::SoundEar::Treble],
                      ear.pulse(ear.beat, 0.07, 0.12), ear.beat.count};
 }
 
-// The playback monitor runs for the sound effects and for the screen effects that hear sound.
-void ReactiveLighting::startMonitor(const QString &parec) {
-    audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
-                        QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
-                        QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
-}
-
 // A change between screen effects keeps the capture; only the monitor is started or stopped.
 void ReactiveLighting::syncMonitor() {
     if (!usesScreen(mode_)) return;
     if (!lighting::hearsSound(mode_)) {
-        if (audio_.state() != QProcess::NotRunning) audio_.kill();
+        sound_->stop();
         pcm_.clear();
-        unheard_ = 0;
-    } else if (const QString parec = audioTool(); !parec.isEmpty() && audio_.state() == QProcess::NotRunning) {
-        startMonitor(parec);
+    } else if (SoundSource::available() && !sound_->running()) {
+        sound_->start();
     }
 }
 
@@ -1480,7 +1508,8 @@ void ReactiveLighting::stop(const QString &status) {
     tick_.stop();
     layout_ = {};
     pcm_.clear();
-    unheard_ = 0;
+    resting_ = false;
+    undrawn_ = 0;
     captured_ = {};
     previousFrame_.clear();
     Q_EMIT frameShown();
@@ -1500,7 +1529,7 @@ void ReactiveLighting::stop(const QString &status) {
         screen_->pending = {};
     }
 #endif
-    if (audio_.state() != QProcess::NotRunning) audio_.kill();
+    sound_->stop();
     if (helper_->state() != QProcess::NotRunning && !stopTimer_.isActive()) {
         helper_->closeWriteChannel();
         stopTimer_.start(1500);
@@ -1543,5 +1572,5 @@ void ReactiveLighting::finishShutdown() {
     grabs_.waitForDone();
     if (mode_ != Mode::Off) stop({});
     if (helper_->state() != QProcess::NotRunning) helper_->waitForFinished(1000);
-    if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);
+    sound_->waitForEnd(1000);
 }
