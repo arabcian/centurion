@@ -1,4 +1,4 @@
-// A failed trial revert on the real IntelTab keeps the trial armed. Root helpers are the
+// Trial, profile and status handling on the real IntelTab: what a request holds and what is shown. Root helpers are the
 // privileged:: stand-ins below: nothing is written anywhere.
 #include "../src/diagreportview.h"
 #include "../src/inteltab.h"
@@ -12,8 +12,12 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -23,6 +27,8 @@
 namespace {
 QString pendingOp;
 bool pendingHold = false;
+QJsonObject pendingRequest;
+QString dialogs;  // texts of the message boxes shown; each is answered with its default (No / OK)
 privileged::Callback pendingReply;
 void reply(privileged::Result r) { std::exchange(pendingReply, {})(r); }
 }
@@ -36,6 +42,7 @@ bool resourceActive(const QString &) { return false; }
 bool coSearchActive() { return false; }
 void run(const QString &, const QJsonObject &payload, QObject *, Callback cb, int) {
     pendingOp = payload.value(QStringLiteral("op")).toString();
+    pendingRequest = payload;
     pendingHold = payload.value(QStringLiteral("hold")).toBool();
     pendingReply = std::move(cb);
 }
@@ -56,6 +63,16 @@ diag::Table systemdiagnostics::cpuTopology(const QString &) { return {}; }
 struct IntelTabTestAccess {
     IntelTab &t;
     void apply() { t.runOp({{"op", "apply"}}); }
+    void pressApply() { t.applySelected(); }
+    void saveBoot() { t.saveBoot(); }
+    static bool bootConfig(const QString &path, QJsonObject &cfg) { QString e; return IntelTab::readBootConfig(path, cfg, e) == e.isEmpty() && e.isEmpty(); }
+    void import(const QString &path) { t.importThrottleStopFile(path, 0); }
+    void setCore(bool on) { t.volt_[0].on->setChecked(on); }
+    bool linked() { return t.link_->isChecked(); }
+    void tickGroups(bool on) { t.groupsOn_->setChecked(on); }
+    QString logText() { return t.log_->toPlainText(); }
+    void clearLog() { t.log_->clear(); }
+    QString info() { return t.info_->text(); }
     QComboBox *profiles() { return t.profileCombo_; }
     bool loadSaved(const QString &name) { return t.loadProfile(name); }
     void reload() { t.reloadProfiles(); }
@@ -67,6 +84,186 @@ struct IntelTabTestAccess {
     bool shutdown() { return t.prepareForShutdown(); }
     void revertNow() { t.trial_->findChildren<QPushButton *>().last()->click(); }
 };
+
+namespace {
+QJsonObject plane(double mv) { return {{"mv", mv}, {"status", 0}}; }
+QJsonObject term(double watts, double seconds) { return {{"watts", watts}, {"seconds", seconds}, {"enabled", true}}; }
+
+/// A Coffee Lake-like reading; `more` replaces whole sections.
+privileged::Result status(const QJsonObject &more = {}) {
+    QJsonObject s{{"ok", true}, {"uv_floor_mv", -200},
+        {"voltage", QJsonObject{{"core", plane(0)}, {"cache", plane(0)}, {"gpu", plane(0)}, {"uncore", plane(0)}, {"analogio", plane(0)}}},
+        {"power", QJsonObject{{"pl1", term(65, 28)}, {"pl2", term(90, 0.002)}, {"locked", false}}},
+        {"hwp", QJsonObject{{"min_pct", 10}, {"max_pct", 100}}},
+        {"uncore", QJsonObject{{"min_khz", 800000}, {"max_khz", 4000000}, {"initial_min_khz", 800000}, {"initial_max_khz", 4000000}}},
+        {"turbo_ratio", QJsonObject{{"programmable", true}, {"base", 26}, {"stock_max", 50}, {"current_max", 50},
+            {"stock", QJsonArray{50, 49, 48, 47, 0, 0, 0, 0}}, {"current", QJsonArray{50, 49, 48, 47, 0, 0, 0, 0}}}}};
+    for (auto it = more.begin(); it != more.end(); ++it) s[it.key()] = it.value();
+    return {true, s, {}};
+}
+QJsonObject power(const QJsonObject &profile, const char *key) { return profile.value("power").toObject().value(QLatin1String(key)).toObject(); }
+
+int profiles() {
+    QTimer closer;
+    closer.setInterval(0);
+    QObject::connect(&closer, &QTimer::timeout, [] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) { dialogs += box->text(); box->close(); }
+    });
+    closer.start();
+    IntelTab tab;
+    IntelTabTestAccess a{tab};
+    const auto read = [&](const QJsonObject &more = {}) { a.read(); reply(status(more)); };
+    const auto sent = [&] { pendingRequest = {}; dialogs.clear(); a.pressApply(); return !pendingRequest.isEmpty(); };
+
+    // INT-11: a plane the CPU has not confirmed yet stays in the profile, and nothing is applied before the first read.
+    const QJsonObject memss{{"voltage", QJsonObject{{"memss", -20}, {"ngu", -10}}}};
+    a.load(memss);
+    CHECK(a.profile().value("voltage").toObject().value("memss").toDouble() == -20);
+    CHECK(!sent() && !dialogs.isEmpty());
+    pendingRequest = {};
+    a.saveBoot();
+    CHECK(pendingRequest.isEmpty());
+    QJsonObject arl;
+    for (const char *k : {"core", "cache", "gpu", "memss", "ngu"}) arl[QLatin1String(k)] = plane(0);
+    read({{"voltage", arl}});
+    CHECK(a.profile().value("voltage").toObject().value("ngu").toDouble() == -10);
+    // On a CPU without them they go, and that is said.
+    read();
+    CHECK(!a.profile().value("voltage").toObject().contains("memss"));
+    CHECK(a.logText().contains("voltage.memss"));
+
+    // INT-02: each imported plane keeps its own value.
+    QTemporaryDir dir;
+    const auto write = [&dir](const char *name, const QByteArray &text) {
+        QFile f(dir.filePath(QLatin1String(name)));
+        return f.open(QIODevice::WriteOnly) && f.write(text) == text.size() ? f.fileName() : QString();
+    };
+    a.load({});
+    CHECK(a.linked());
+    a.import(write("ts.ini", "[ThrottleStop]\nFIVRVoltage00=0xF8000000\nFIVRVoltage20=0xFC000000\n"));
+    QJsonObject v = a.profile().value("voltage").toObject();
+    CHECK(v.value("core").toDouble() == -62.5 && v.value("cache").toDouble() == -31.3);
+    CHECK(!a.linked());
+
+    // INT-01: the Apply button asks for the ticked planes only.
+    a.load({{"voltage", QJsonObject{{"core", -50}, {"cache", -50}}}});
+    CHECK(sent() && pendingOp == "apply" && pendingRequest.value("selected_only").toBool());
+    // INT-03: a rollback that failed is shown, and stays shown after the next reading.
+    reply({true, {{"ok", false}, {"state", "unknown"}, {"note", "locked note"},
+                  {"rollback", QJsonArray{QJsonObject{{"what", "voltage.core"}, {"ok", false}, {"message", "readback differs"}}}}}, {}});
+    CHECK(a.logText().contains("voltage.core") && a.logText().contains("readback differs") && a.logText().contains("locked note"));
+    CHECK(a.info().contains("Hardware state unknown"));
+    reply(status());
+    CHECK(a.info().contains("Hardware state unknown"));
+    tab.applyReset();
+    reply({true, {{"ok", true}}, {}});
+    reply(status());
+    CHECK(!a.info().contains("Hardware state unknown"));
+
+    // INT-04: limits the firmware has locked are not taken from a profile.
+    const QJsonObject limits{{"power", QJsonObject{{"pl1", QJsonObject{{"watts", 42}, {"seconds", 51}}}}}};
+    read({{"power", QJsonObject{{"pl1", term(65, 28)}, {"pl2", term(90, 0.002)}, {"locked", true}}}});
+    a.clearLog();
+    a.load(limits);
+    CHECK(power(a.profile(), "pl1").isEmpty() && a.logText().contains("power.pl1"));
+    read();
+
+    // INT-05: a side the profile leaves out is not written.
+    a.load({{"hwp", QJsonObject{{"min_pct", 70}, {"max_pct", 90}}}, {"uncore", QJsonObject{{"min_khz", 2000000}, {"max_khz", 3000000}}}});
+    a.load({{"hwp", QJsonObject{{"max_pct", 55}}}, {"uncore", QJsonObject{{"max_khz", 2500000}}}});
+    CHECK(a.profile().value("hwp").toObject() == (QJsonObject{{"max_pct", 55}}));
+    CHECK(a.profile().value("uncore").toObject() == (QJsonObject{{"max_khz", 2500000}}));
+    read();
+    CHECK(a.profile().value("uncore").toObject() == (QJsonObject{{"max_khz", 2500000}}));
+
+    // INT-07: the table is as long as the profile's; unticking offers the CPU's groups again.
+    a.load({{"turbo_ratios", QJsonArray{49, 48, 46, 45}}});
+    CHECK(a.profile().value("turbo_ratios").toArray() == (QJsonArray{49, 48, 46, 45}));
+    a.load({{"turbo_ratios", QJsonArray{49, 48}}});
+    read();
+    CHECK(a.profile().value("turbo_ratios").toArray() == (QJsonArray{49, 48}));
+    a.tickGroups(false);
+    a.tickGroups(true);
+    CHECK(a.profile().value("turbo_ratios").toArray().size() == 4);
+
+    // INT-08: without a window the CPU keeps its own.
+    a.load(limits);
+    CHECK(power(a.profile(), "pl1").value("seconds").toDouble() == 51);
+    a.load({{"power", QJsonObject{{"pl1", QJsonObject{{"watts", 40}}}}}});
+    CHECK(power(a.profile(), "pl1") == (QJsonObject{{"watts", 40}}));
+
+    // INT-09: rules and conditions without controls survive; a new profile does not inherit them.
+    const auto cond = [](const char *domain, double w) { return QJsonObject{{"domain", QLatin1String(domain)}, {"gt", true}, {"watts", w}}; };
+    QJsonObject second = cond("core", 5);
+    second["and"] = true;
+    const QJsonArray rules{
+        QJsonObject{{"mode", "force"}, {"load_hint", "odd_hint"}, {"normal_hint", "power"}, {"power", QJsonArray{cond("package", 20), second}}},
+        QJsonObject{{"mode", "switch"}, {"load_hint", "performance"}, {"normal_hint", "power"}, {"load", QJsonObject{{"multi", true}, {"threshold", 0.5}}}}};
+    a.load({{"hwphint", rules}});
+    CHECK(a.profile().value("hwphint").toArray() == rules);
+    // INT-15: such a profile is not for Apply.
+    CHECK(!sent() && dialogs.contains("daemon"));
+    a.load({{"hwphint", QJsonArray{rules[1]}}});
+    CHECK(a.profile().value("hwphint").toArray() == QJsonArray{rules[1]});
+    a.load({{"tjoffset", 5}, {"hwphint", rules}});
+    CHECK(sent());
+    a.clearLog();
+    reply({true, {{"ok", true}}, {}});
+    CHECK(a.logText().contains("hwphint"));
+    reply(status());
+
+    // INT-10: one failed plane read leaves the draft; a plane the CPU does not have goes without taking Core along.
+    a.load({{"voltage", QJsonObject{{"core", -65}, {"cache", -65}}}});
+    QJsonObject planes = status().json.value("voltage").toObject();
+    planes["cache"] = QJsonObject{{"error", "mailbox timeout"}};
+    read({{"voltage", planes}});
+    v = a.profile().value("voltage").toObject();
+    CHECK(v.value("core").toDouble() == -65 && v.value("cache").toDouble() == -65);
+    planes["cache"] = QJsonObject{{"mv", 0}, {"status", 2}};
+    read({{"voltage", planes}});
+    v = a.profile().value("voltage").toObject();
+    CHECK(v.value("core").toDouble() == -65 && !v.contains("cache"));
+    read();
+
+    // INT-06: no lock during a trial.
+    QJsonObject locking = limits;
+    locking["lock_power"] = true;
+    a.load(locking);
+    a.trial()->findChild<QCheckBox *>()->setChecked(true);
+    CHECK(!sent() && dialogs.contains("trial"));
+    a.trial()->findChild<QCheckBox *>()->setChecked(false);
+
+    // INT-12: a boot file that is there but unreadable is an error, never an empty configuration.
+    QJsonObject cfg;
+    CHECK(a.bootConfig(dir.filePath("none.json"), cfg) && cfg.isEmpty());
+    CHECK(a.bootConfig(write("ok.json", "{\"ac\":null,\"battery\":{\"tjoffset\":3}}"), cfg) && cfg.value("battery").isObject());
+    CHECK(a.bootConfig(write("old.json", "{\"tjoffset\":3}"), cfg) && cfg.value("ac").isObject() && cfg.value("battery").isObject());
+    CHECK(!a.bootConfig(write("cut.json", "{\"ac\":null,\"batt"), cfg));
+    CHECK(!a.bootConfig(write("list.json", "[]"), cfg));
+    CHECK(!a.bootConfig(dir.path(), cfg));  // cannot be opened as a file
+
+    // INT-13: a test that failed or left the offset changed is never green.
+    QPushButton *probe = nullptr;
+    for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == "Test UV lock") probe = b;
+    CHECK(probe);
+    for (const QJsonObject &r : {QJsonObject{{"ok", false}, {"error", "probe error"}, {"restored", false}},
+                                 QJsonObject{{"ok", true}, {"uv_locked", false}, {"message", "probe text"}, {"restored", false}},
+                                 QJsonObject{{"ok", true}, {"uv_locked", true}, {"message", "probe text"}, {"restored", true}}}) {
+        probe->setEnabled(true);  // the page is locked here
+        probe->click();
+        a.clearLog();
+        reply({true, r, r.value("error").toString()});
+        CHECK(a.logText().contains("probe") && !a.logText().contains("OK"));
+        reply(status());
+        CHECK(a.info().contains("Hardware state unknown"));
+    }
+
+    // INT-14: the reset names what else goes back.
+    read({{"stock", QJsonObject{{"pl1", QJsonObject{{"watts", 45}, {"seconds", 28}}}}}});
+    CHECK(tab.resetScope().contains("power limits") && tab.resetScope().contains("PL1: 65.0 W"));
+    return EXIT_SUCCESS;
+}
+}  // namespace
 
 int main(int argc, char **argv) {
     QTemporaryDir home;
@@ -159,5 +356,6 @@ int main(int argc, char **argv) {
     CHECK(a.profile().value("hwphint").toArray().at(1).toObject() == second);
     a.load({});
     CHECK(a.profile().value("hwphint").toArray().isEmpty());
-    return EXIT_SUCCESS;
+    a.trial()->findChild<QCheckBox *>()->setChecked(false);
+    return profiles();
 }

@@ -10612,8 +10612,8 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="301"/>
-            <source>Resetting voltage offsets to 0 mV…</source>
-            <translation>Voltaj ofsetleri 0 mV'ye sıfırlanıyor…</translation>
+            <source>Putting voltage offsets and the other changed CPU settings back to stock…</source>
+            <translation>Voltaj ofsetleri ve değiştirilen diğer CPU ayarları stok değerlere döndürülüyor…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="307"/>
@@ -14026,7 +14026,37 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <translation>Evet</translation>
     </message>
         <message><source>Reset voltages</source><translation>Voltajları sıfırla</translation></message>
-        <message><source>Set every voltage offset back to 0 mV?</source><translation>Bütün voltaj ofsetleri 0 mV'a döndürülsün mü?</translation></message>
+        <message><source>Not available on this CPU now (locked or not supported), left out: %1</source><translation>Bu CPU'da şu anda kullanılamıyor (kilitli veya desteklenmiyor), dışarıda bırakıldı: %1</translation></message>
+        <message><source>Trial over: putting the stock values back.</source><translation>Deneme süresi bitti: stok değerler geri yükleniyor.</translation></message>
+        <message><source>Every voltage offset goes back to 0 mV (or to the positive offset the BIOS had set).
+
+Everything else on this page that Centurion has changed since boot goes back to the recorded value too: IccMax, power limits, TCC offset, turbo ratios, cTDP, BD PROCHOT, C1E, C-state limit, Speed Shift, EPP and uncore.</source><translation>Bütün voltaj ofsetleri 0 mV'a (veya BIOS'un ayarladığı pozitif ofsete) döner.
+
+Bu sayfada Centurion'ın açılıştan beri değiştirdiği diğer ayarlar da kaydedilen değerlerine döner: IccMax, güç limitleri, TCC ofseti, turbo oranları, cTDP, BD PROCHOT, C1E, C-state sınırı, Speed Shift, EPP ve uncore.</translation></message>
+        <message><source>Different from the recorded values at the last reading:</source><translation>Son okumada kaydedilen değerlerden farklı olanlar:</translation></message>
+        <message><source>PL1/PL2 are locked until reboot and stay as they are.</source><translation>PL1/PL2 yeniden başlatmaya kadar kilitli ve olduğu gibi kalır.</translation></message>
+        <message><source>Continue?</source><translation>Devam edilsin mi?</translation></message>
+        <message><source>The first hwphint rule has %1 power conditions; only the first is editable here (all are kept).</source><translation>İlk hwphint kuralında %1 güç koşulu var; burada yalnızca ilki düzenlenebilir (hepsi korunur).</translation></message>
+        <message><source>CPU not read yet</source><translation>CPU henüz okunmadı</translation></message>
+        <message><source>What this CPU supports is not known yet, so nothing was written. Press Read current, check the values, then try again.</source><translation>Bu CPU'nun neleri desteklediği henüz bilinmiyor, bu yüzden hiçbir şey yazılmadı. Mevcut değerleri okuyun, değerleri kontrol edin ve yeniden deneyin.</translation></message>
+        <message><source>Trial apply</source><translation>Deneme olarak uygula</translation></message>
+        <message><source>A locked PL1/PL2 cannot be taken back when the trial ends. Untick "Lock PL1/PL2 until reboot" or "Trial apply" first. Nothing was written.</source><translation>Kilitlenen PL1/PL2, deneme bittiğinde geri alınamaz. Önce PL1/PL2 kilidinin veya "Deneme olarak uygula" seçeneğinin işaretini kaldırın. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>EPP switching (hwphint) was not started by Apply: the daemon runs it, from the profile stored with "Apply at boot &amp; resume".</source><translation>EPP geçişi (hwphint) Uygula ile başlatılmadı: onu daemon, açılış ve uyanma için kaydedilen profilden çalıştırır.</translation></message>
+        <message><source>EPP switching needs the daemon</source><translation>EPP geçişi için daemon gerekir</translation></message>
+        <message><source>EPP switching (hwphint) is run by centurion-intel-uv-daemon, not by Apply. Store it with "Apply at boot &amp; resume" and keep the daemon enabled. Nothing was written.</source><translation>EPP geçişini (hwphint) Uygula düğmesi değil, centurion-intel-uv-daemon çalıştırır. Profili açılış ve uyanma için kaydedin ve daemon'ı etkin tutun. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>not a JSON object</source><translation>JSON nesnesi değil</translation></message>
+        <message><source>The stored boot profile cannot be read, so nothing was saved: the values of the other power source and the daemon settings in it would be lost.
+
+%1: %2
+
+Repair the file, or remove it with Clear boot.</source><translation>Kayıtlı açılış profili okunamadığı için hiçbir şey kaydedilmedi: içindeki diğer güç kaynağının değerleri ve daemon ayarları kaybolurdu.
+
+%1: %2
+
+Dosyayı onarın veya açılış profilini temizleyin.</translation></message>
+        <message><source>undo %1: %2</source><translation>geri alma %1: %2</translation></message>
+        <message><source>The CPU holds the values from before this attempt.</source><translation>CPU, bu denemeden önceki değerlerini koruyor.</translation></message>
+        <message><source>Hardware state unknown: a value could not be put back, so the CPU may hold a mix of old and new values. Use Reset voltages or restart the computer.</source><translation>Donanım durumu belirsiz: bir değer geri yüklenemedi, CPU'da eski ve yeni değerler karışık olabilir. Voltajları sıfırlayın veya bilgisayarı yeniden başlatın.</translation></message>
         <message><source> — WARNING: original offset not restored</source><translation> — UYARI: özgün ofset geri yüklenmedi</translation></message>
         <message><source>Cannot open %1</source><translation>%1 açılamıyor</translation></message>
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
@@ -14083,7 +14113,6 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>%1 failed</source><translation>%1 başarısız oldu</translation></message>
         <message><source>%1 failed: %2</source><translation>%1 başarısız oldu: %2</translation></message>
         <message><source>Values read from the CPU.</source><translation>Değerler CPU'dan okundu.</translation></message>
-        <message><source>Trial over: resetting the voltage offsets to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a sıfırlanıyor.</translation></message>
         <message><source>Trial revert failed: the tested offsets may still be active. Trying again unless you keep them.</source><translation>Deneme geri alınamadı: denenen ofsetler hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation></message>
         <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
         <message><source>Profile name:</source><translation>Profil adı:</translation></message>

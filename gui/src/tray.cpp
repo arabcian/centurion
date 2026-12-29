@@ -964,7 +964,7 @@ void Tray::rebuild() {
             if (intel->operationActive()) { notify(tr("CPU undervolt"), tr("Still applying the previous change — try again in a moment.")); return; }
             if (!claimCooldown()) return;
             intel->applyReset();
-            notify(tr("CPU undervolt"), tr("Resetting voltage offsets to 0 mV…"));
+            notify(tr("CPU undervolt"), tr("Putting voltage offsets and the other changed CPU settings back to stock…"));
         });
     }
 

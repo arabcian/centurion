@@ -146,7 +146,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
                        "page goes back to the values read before Centurion first changed it since this boot.\n"
                        "A power limit locked until reboot stays."));
     connect(bReset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, tr("Reset voltages"), tr("Set every voltage offset back to 0 mV?"),
+        if (QMessageBox::question(this, tr("Reset voltages"), resetScope(),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
             applyReset();
     });
@@ -157,9 +157,11 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     connect(bProbe, &QPushButton::clicked, this, [this] {
         if (busy_) return;
         runOp({{"op", "probe_uv_lock"}}, [this](const QJsonObject &j) {
-            uvLock_ = j.value("uv_locked").isBool() ? std::optional<bool>(j.value("uv_locked").toBool()) : std::nullopt;
-            log(j.value("message").toString() + (j.value("restored").toBool(true) ? QString() : tr(" — WARNING: original offset not restored")),
-                uvLock_.value_or(false) ? "err" : "ok");
+            const bool ok = j.value("ok").toBool(), restored = j.value("restored").toBool(true);
+            uvLock_ = ok && j.value("uv_locked").isBool() ? std::optional<bool>(j.value("uv_locked").toBool()) : std::nullopt;
+            hardwareUnknown_ |= !restored;
+            if (!restored) log((ok ? j.value("message") : j.value("error")).toString() + tr(" — WARNING: original offset not restored"), "err");
+            else if (ok) log(j.value("message").toString(), uvLock_.value_or(false) ? "err" : "ok");  // runOp has logged a failed test
             readStatus();
         });
     });
@@ -227,7 +229,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         vg->addWidget(cur, i + 1, 2);
         volt_.append({planes[i].first, on, sp, cur});
         // Arrow Lake domains stay hidden until the CPU confirms them.
-        if (i >= 5) for (QWidget *w : {static_cast<QWidget *>(on), static_cast<QWidget *>(sp), static_cast<QWidget *>(cur)}) w->hide();
+        if (i >= 5) setPresent(volt_.last(), false);
     }
     link_ = new QCheckBox(tr("Link Core && Cache"));
     link_->setChecked(true);
@@ -236,6 +238,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto sync = [this](int from) {
         if (!link_->isChecked()) return;
         const int to = from == 0 ? 1 : 0;
+        if (!volt_[from].present || !volt_[to].present) return;
         QSignalBlocker b1(volt_[to].on), b2(volt_[to].val);
         volt_[to].on->setChecked(volt_[from].on->isChecked());
         volt_[to].val->setEnabled(volt_[from].on->isChecked());
@@ -498,7 +501,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     }
     grow->addStretch();
     groupsCur_ = muted(tr("Read current to show the CPU's groups."));
-    connect(groupsOn_, &QCheckBox::toggled, this, [this](bool on) { if (on) turboOn_->setChecked(false); });
+    connect(groupsOn_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) turboOn_->setChecked(false);
+        else showGroups(hwGroups_);  // a loaded table may be shorter than the CPU's
+    });
     connect(turboOn_, &QCheckBox::toggled, this, [this](bool on) { if (on) groupsOn_->setChecked(false); });
     lg->addWidget(groupsOn_, r, 0);
     lg->addLayout(grow, r++, 1, 1, 3);
@@ -506,9 +512,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     lg->addWidget(muted(tr("Package power (MSR 0x610)")), r++, 0, 1, 4);
     auto mkPl = [&](const QString &label, double w, double s, const QString &tip) {
-        PlRow p{new QCheckBox(label), dspin(1, 250, 1, 0, " W"), dspin(0.001, 1000, 0.5, 3, " s"), new QLabel("–")};
+        PlRow p{new QCheckBox(label), dspin(1, 250, 1, 0, " W"), dspin(0, 1000, 0.5, 3, " s"), new QLabel("–")};
         navigationtargets::mark(p.w, QStringLiteral("intel.power.") + label, label, QStringLiteral("RAPL MSR 0x610 watt güç limiti"));
         navigationtargets::mark(p.s, QStringLiteral("intel.time.") + label, tr("%1 time window").arg(label), QStringLiteral("tau süre zaman penceresi"));
+        p.s->setSpecialValueText(tr("untouched"));  // 0: the profile names no window, the CPU's stays
         p.w->setValue(w);
         p.s->setValue(s);
         p.s->setMinimumWidth(std::max(96, p.s->sizeHint().width()));
@@ -580,7 +587,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         on = new QCheckBox(label);
         on->setToolTip(tip);
         lo = new QSpinBox; hi = new QSpinBox;
-        for (QSpinBox *s : {lo, hi}) { s->setRange(min, max); s->setSuffix(suffix); s->setEnabled(false); connect(on, &QCheckBox::toggled, s, &QWidget::setEnabled); }
+        for (QSpinBox *s : {lo, hi}) { s->setRange(min, max); s->setSpecialValueText(tr("untouched")); s->setSuffix(suffix); s->setEnabled(false); connect(on, &QCheckBox::toggled, s, &QWidget::setEnabled); }
         hi->setValue(max);
         cur = new QLabel("–");
         lg->addWidget(on, r, 0);
@@ -588,10 +595,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         lg->addWidget(hi, r, 2);
         lg->addWidget(cur, r++, 3);
     };
-    mkRange(perfOn_, perfMin_, perfMax_, perfCur_, tr("Speed Shift min–max"), 1, 100, " %",
+    mkRange(perfOn_, perfMin_, perfMax_, perfCur_, tr("Speed Shift min–max"), 0, 100, " %",
             tr("intel_pstate min_perf_pct / max_perf_pct (the kernel turns them into the HWP min/max ratio —\n"
             "ThrottleStop's Speed Shift Min/Max), as % of the highest turbo P-state."));
-    mkRange(uncOn_, uncMin_, uncMax_, uncCur_, tr("Ring / uncore"), 100, 10000, " MHz",
+    mkRange(uncOn_, uncMin_, uncMax_, uncCur_, tr("Ring / uncore"), 0, 10000, " MHz",
             tr("intel_uncore_frequency min/max for every uncore domain (MSR 0x620), kept inside each domain's stock range.\n"
             "100 MHz steps (the driver stores a ratio)."));
     uncMin_->setSingleStep(100);
@@ -777,10 +784,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto *bApply = new QPushButton(tr("Apply"));
     bApply->setObjectName("btnAccent");
     bApply->setFixedWidth(132);
-    connect(bApply, &QPushButton::clicked, this, [this] {
-        const QJsonObject p = currentProfile();
-        if (validate(p)) runOp({{"op", "apply"}, {"profile", p}}, [this](const QJsonObject &) { readStatus(); });
-    });
+    connect(bApply, &QPushButton::clicked, this, &IntelTab::applySelected);
     auto *bBoot = new QPushButton(tr("⏻ Apply at boot && resume"));
     bBoot->setToolTip(tr("Store these values as /etc/centurion/intel-uv-boot.json. The centurion-intel-uv service\n"
                       "applies it at boot, and the elogind / systemd sleep hook re-applies it after resume\n"
@@ -881,11 +885,12 @@ void IntelTab::log(const QString &msg, const QString &level) {
 QJsonObject IntelTab::currentProfile() const {
     QJsonObject v, i;
     for (const Row &r : volt_)
-        if (!r.on->isHidden()) v[r.key] = r.on->isChecked() ? QJsonValue(r.val->value()) : QJsonValue();
+        if (r.present) v[r.key] = r.on->isChecked() ? QJsonValue(r.val->value()) : QJsonValue();
     for (const Row &r : icc_) i[r.key] = r.on->isChecked() ? QJsonValue(r.val->value()) : QJsonValue();
     auto pl = [](const PlRow &p, const QCheckBox *clamp) {
         if (!p.on->isChecked()) return QJsonValue();
-        QJsonObject o{{"watts", p.w->value()}, {"seconds", p.s->value()}};
+        QJsonObject o{{"watts", p.w->value()}};
+        if (p.s->value() > 0) o["seconds"] = p.s->value();
         if (clamp->checkState() != Qt::PartiallyChecked) o["clamp"] = clamp->isChecked();
         return QJsonValue(o);
     };
@@ -893,10 +898,19 @@ QJsonObject IntelTab::currentProfile() const {
     const bool anyPl = pl1_.on->isChecked() || pl2_.on->isChecked();
     QJsonArray groups;
     if (groupsOn_->isChecked())
-        for (const QSpinBox *g : groups_) if (!g->isHidden()) groups << g->value();
+        for (int g = 0; g < groupCount_; ++g) groups << groups_[g]->value();
     QJsonObject hwp;
-    if (perfOn_->isChecked()) { hwp["min_pct"] = perfMin_->value(); hwp["max_pct"] = perfMax_->value(); }
+    // A side at its lowest step ("untouched") is left out, not written.
+    if (perfOn_->isChecked()) {
+        if (perfMin_->value() > perfMin_->minimum()) hwp["min_pct"] = perfMin_->value();
+        if (perfMax_->value() > perfMax_->minimum()) hwp["max_pct"] = perfMax_->value();
+    }
     if (epp_->currentIndex() > 0) hwp["epp"] = epp_->currentText();
+    QJsonObject uncore;
+    if (uncOn_->isChecked()) {
+        if (uncMin_->value() > uncMin_->minimum()) uncore["min_khz"] = uncMin_->value() * 1000;
+        if (uncMax_->value() > uncMax_->minimum()) uncore["max_khz"] = uncMax_->value() * 1000;
+    }
     return {{"voltage", v}, {"iccmax", i}, {"tjoffset", tjOn_->isChecked() ? QJsonValue(tj_->value()) : QJsonValue()},
             {"power", QJsonObject{{"pl1", pl(pl1_, clamp1_)}, {"pl2", pl(pl2_, clamp2_)}, {"mchbar", mchbar_->isChecked()},
                                   {"pl4", pl4On_->isChecked() ? QJsonValue(pl4_->value()) : QJsonValue()},
@@ -911,8 +925,7 @@ QJsonObject IntelTab::currentProfile() const {
             {"c1e", c1 == 0 ? QJsonValue() : QJsonValue(c1 == 2)},
             {"pkg_cstate_limit", cstOn_->isChecked() ? QJsonValue(cst_->value()) : QJsonValue()},
             {"hwp", hwp.isEmpty() ? QJsonValue() : QJsonValue(hwp)},
-            {"uncore", uncOn_->isChecked() ? QJsonValue(QJsonObject{{"min_khz", uncMin_->value() * 1000}, {"max_khz", uncMax_->value() * 1000}})
-                                           : QJsonValue()}};
+            {"uncore", uncore.isEmpty() ? QJsonValue() : QJsonValue(uncore)}};
 }
 
 QJsonArray IntelTab::hwpRules() const {
@@ -920,11 +933,26 @@ QJsonArray IntelTab::hwpRules() const {
     QJsonObject r{{"mode", hwpMode_->currentText()}, {"load_hint", hwpLoadHint_->currentText()},
                   {"normal_hint", hwpNormalHint_->currentText()}};
     if (hwpAlgo_->currentIndex() == 0) r["load"] = QJsonObject{{"multi", hwpMulti_->isChecked()}, {"threshold", hwpThreshold_->value()}};
-    else r["power"] = QJsonArray{QJsonObject{{"domain", hwpDomain_->currentText()}, {"gt", hwpCmp_->currentIndex() == 0},
-                                             {"watts", hwpWatts_->value()}}};
-    QJsonArray rules{r};
-    for (const auto &more : hwpMoreRules_) rules.append(more);
+    else {
+        QJsonArray terms = hwpLoaded_.first().toObject().value("power").toArray();
+        const QJsonObject edited{{"domain", hwpDomain_->currentText()}, {"gt", hwpCmp_->currentIndex() == 0}, {"watts", hwpWatts_->value()}};
+        if (terms.isEmpty()) terms << edited; else terms[0] = edited;
+        r["power"] = terms;
+    }
+    // The other rules and conditions have no controls here: kept as loaded.
+    QJsonArray rules = hwpLoaded_;
+    if (rules.isEmpty()) rules << r; else rules[0] = r;
     return rules;
+}
+
+void IntelTab::setPresent(Row &r, bool present) {
+    r.present = present;
+    for (QWidget *w : {static_cast<QWidget *>(r.on), static_cast<QWidget *>(r.val), static_cast<QWidget *>(r.cur)}) w->setVisible(present);
+}
+
+void IntelTab::showGroups(int n) {
+    groupCount_ = qMin(n, int(groups_.size()));
+    for (int g = 0; g < groups_.size(); ++g) groups_[g]->setVisible(g < groupCount_);
 }
 
 void IntelTab::setProfile(const QJsonObject &p) {
@@ -939,6 +967,8 @@ void IntelTab::setProfile(const QJsonObject &p) {
             if (v.isDouble()) r.val->setValue(v.toDouble());
         }
     };
+    // Shown even if the CPU has not confirmed the plane yet; renderStatus takes away what it does not have.
+    for (Row &r : volt_) if (p.value("voltage").toObject().value(r.key).isDouble()) setPresent(r, true);
     fill(volt_, p.value("voltage").toObject());
     fill(icc_, p.value("iccmax").toObject());
     tjOn_->setChecked(p.value("tjoffset").isDouble());
@@ -949,7 +979,7 @@ void IntelTab::setProfile(const QJsonObject &p) {
     for (auto [row, key] : {std::pair{&pl1_, "pl1"}, std::pair{&pl2_, "pl2"}}) {
         const QJsonObject t = pw.value(key).toObject();
         row->on->setChecked(!t.isEmpty());
-        if (!t.isEmpty()) { row->w->setValue(t.value("watts").toDouble()); row->s->setValue(t.value("seconds").toDouble(row->s->value())); }
+        if (!t.isEmpty()) { row->w->setValue(t.value("watts").toDouble()); row->s->setValue(t.value("seconds").isDouble() ? qMax(0.001, t.value("seconds").toDouble()) : 0); }
     }
     mchbar_->setChecked(pw.value("mchbar").toBool(true));
     for (auto [box, key] : {std::pair{clamp1_, "pl1"}, std::pair{clamp2_, "pl2"}}) {
@@ -963,35 +993,39 @@ void IntelTab::setProfile(const QJsonObject &p) {
     mmioOff_->setChecked(pw.value("mchbar_disable").toBool());
     const QJsonArray grp = p.value("turbo_ratios").toArray();
     groupsOn_->setChecked(!grp.isEmpty());
-    for (int g = 0; g < grp.size() && g < groups_.size(); ++g) { groups_[g]->setValue(grp[g].toInt()); groups_[g]->show(); }
+    if (!grp.isEmpty()) showGroups(grp.size());
+    for (int g = 0; g < grp.size() && g < groups_.size(); ++g) groups_[g]->setValue(grp[g].toInt());
     const QJsonValue c1 = p.value("c1e");
     c1e_->setCurrentIndex(c1.isBool() ? (c1.toBool() ? 2 : 1) : 0);
     cstOn_->setChecked(p.value("pkg_cstate_limit").isDouble());
     if (cstOn_->isChecked()) cst_->setValue(p.value("pkg_cstate_limit").toInt());
     const QJsonObject hw2 = p.value("hwp").toObject();
-    perfOn_->setChecked(hw2.contains("min_pct") || hw2.contains("max_pct"));
-    // A side the profile leaves out keeps the spin box's value (the live one once read), never a range end.
-    if (hw2.contains("min_pct")) perfMin_->setValue(hw2.value("min_pct").toInt());
-    if (hw2.contains("max_pct")) perfMax_->setValue(hw2.value("max_pct").toInt());
+    perfOn_->setChecked(hw2.value("min_pct").isDouble() || hw2.value("max_pct").isDouble());
+    // A side the profile leaves out is "untouched" (0), never the previous profile's value.
+    perfMin_->setValue(hw2.value("min_pct").toInt());
+    perfMax_->setValue(hw2.value("max_pct").toInt());
     epp_->setCurrentIndex(hw2.contains("epp") ? qMax(0, epp_->findText(hw2.value("epp").toString())) : 0);
     const QJsonObject un = p.value("uncore").toObject();
     uncOn_->setChecked(!un.isEmpty());
-    if (un.contains("min_khz")) uncMin_->setValue(un.value("min_khz").toInt() / 1000);
-    if (un.contains("max_khz")) uncMax_->setValue(un.value("max_khz").toInt() / 1000);
+    for (auto [sp, key] : {std::pair{uncMin_, "min_khz"}, std::pair{uncMax_, "max_khz"}}) {
+        sp->setRange(0, 10000);  // renderStatus narrows it to the CPU's range again
+        sp->setValue(un.value(key).toInt() / 1000);
+    }
     lock_->setChecked(p.value("lock_power").toBool());
     const QJsonValue bd = p.value("disable_bdprochot");
     bdprochot_->setCurrentIndex(bd.isBool() ? (bd.toBool() ? 1 : 2) : 0);
     const QJsonValue ct = p.value("ctdp");
     ctdp_->setCurrentIndex(ct.isDouble() ? ct.toInt() + 1 : 0);
     const QJsonArray hw = p.value("hwphint").toArray();
-    hwpMoreRules_ = hw;
-    if (!hwpMoreRules_.isEmpty()) hwpMoreRules_.removeFirst();
+    hwpLoaded_ = hw;
+    // A name this kernel does not list is added, or the previous profile's would stay selected.
+    auto pick = [](QComboBox *c, const QString &t) { if (!t.isEmpty() && c->findText(t) < 0) c->addItem(t); c->setCurrentText(t); };
     hwpOn_->setChecked(!hw.isEmpty());
     if (!hw.isEmpty()) {
         const QJsonObject r = hw.first().toObject();
         hwpMode_->setCurrentText(r.value("mode").toString("switch"));
-        hwpLoadHint_->setCurrentText(r.value("load_hint").toString());
-        hwpNormalHint_->setCurrentText(r.value("normal_hint").toString());
+        pick(hwpLoadHint_, r.value("load_hint").toString());
+        pick(hwpNormalHint_, r.value("normal_hint").toString());
         if (r.contains("load")) {
             hwpAlgo_->setCurrentIndex(0);
             hwpMulti_->setChecked(r.value("load").toObject().value("multi").toBool());
@@ -1000,27 +1034,61 @@ void IntelTab::setProfile(const QJsonObject &p) {
             hwpAlgo_->setCurrentIndex(1);
             const QJsonArray pw = r.value("power").toArray();
             const QJsonObject t = pw.isEmpty() ? QJsonObject() : pw.first().toObject();
-            hwpDomain_->setCurrentText(t.value("domain").toString("package"));
+            pick(hwpDomain_, t.value("domain").toString("package"));
             hwpCmp_->setCurrentIndex(t.value("gt").toBool(true) ? 0 : 1);
             hwpWatts_->setValue(t.value("watts").toDouble());
         }
         if (hw.size() > 1) log(tr("Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).").arg(hw.size()), "cmd");
+        if (const auto terms = r.value("power").toArray(); terms.size() > 1)
+            log(tr("The first hwphint rule has %1 power conditions; only the first is editable here (all are kept).").arg(terms.size()), "cmd");
     }
     link_->setChecked(wasLinked && volt_[0].on->isChecked() == volt_[1].on->isChecked() && volt_[0].val->value() == volt_[1].val->value());
+    if (!status_.isEmpty()) renderStatus();
 }
 
-bool IntelTab::validate(const QJsonObject &p) {
+bool IntelTab::hardwareRead() {
+    if (!status_.isEmpty()) return true;
+    QMessageBox::information(this, tr("CPU not read yet"), tr("What this CPU supports is not known yet, so nothing was written. "
+                                                             "Press Read current, check the values, then try again."));
+    return false;
+}
+
+// Only what is ticked. Scenes and the tray apply a saved profile as a whole (scenes.cpp).
+void IntelTab::applySelected() {
+    if (!hardwareRead()) return;
+    const QJsonObject p = currentProfile();
+    if (p.value("lock_power").toBool() && (trial_->wanted() || trial_->running())) {
+        QMessageBox::warning(this, tr("Trial apply"), tr("A locked PL1/PL2 cannot be taken back when the trial ends. "
+                                                         "Untick \"Lock PL1/PL2 until reboot\" or \"Trial apply\" first. Nothing was written."));
+        return;
+    }
+    if (!validate(p)) return;
+    const bool hints = !p.value("hwphint").toArray().isEmpty();
+    runOp({{"op", "apply"}, {"profile", p}, {"selected_only", true}}, [this, hints](const QJsonObject &j) {
+        if (hints && j.value("ok").toBool())
+            log(tr("EPP switching (hwphint) was not started by Apply: the daemon runs it, from the profile stored with \"Apply at boot & resume\"."), "warn");
+        readStatus();
+    });
+}
+
+bool IntelTab::validate(const QJsonObject &p, bool boot) {
     bool any = false;
     for (const char *k : {"voltage", "iccmax"})
         for (const auto &v : p.value(k).toObject()) any |= v.isDouble();
     any |= p.value("tjoffset").isDouble() || p.value("turbo_ratio_max").isDouble();
     const QJsonObject pw = p.value("power").toObject();
     any |= pw.value("pl1").isObject() || pw.value("pl2").isObject();
-    any |= p.value("disable_bdprochot").isBool() || p.value("ctdp").isDouble() || !p.value("hwphint").toArray().isEmpty();
+    any |= p.value("disable_bdprochot").isBool() || p.value("ctdp").isDouble();
     any |= pw.value("pl4").isDouble() || pw.value("pp0").isDouble() || pw.value("mchbar_disable").toBool()
         || p.value("turbo_ratios").isArray() || p.value("c1e").isBool() || p.value("pkg_cstate_limit").isDouble()
         || p.value("hwp").isObject() || p.value("uncore").isObject();
-    if (!any) { QMessageBox::information(this, tr("Nothing to apply"), tr("Tick at least one value to write.")); return false; }
+    const bool hints = !p.value("hwphint").toArray().isEmpty();
+    if (!any && hints && !boot) {
+        QMessageBox::information(this, tr("EPP switching needs the daemon"), tr("EPP switching (hwphint) is run by centurion-intel-uv-daemon, "
+            "not by Apply. Store it with \"Apply at boot & resume\" and keep the daemon enabled. Nothing was written."));
+        return false;
+    }
+    if (!any && !hints) { QMessageBox::information(this, tr("Nothing to apply"), tr("Tick at least one value to write.")); return false; }
     const QJsonObject v = p.value("voltage").toObject();
     if (v.value("core").isDouble() != v.value("cache").isDouble() || v.value("core").toDouble() != v.value("cache").toDouble())
         if (QMessageBox::warning(this, tr("Core / Cache differ"),
@@ -1059,11 +1127,16 @@ void IntelTab::importThrottleStop() {
     if (path.isEmpty()) return;
     bool ok = false;
     const int idx = QInputDialog::getInt(this, tr("ThrottleStop profile"), tr("Profile index (0-3):"), 0, 0, 3, 1, &ok);
-    if (!ok) return;
+    if (ok) importThrottleStopFile(path, idx);
+}
+
+void IntelTab::importThrottleStopFile(const QString &path, int idx) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) { log(tr("Cannot read %1").arg(path), "err"); return; }
     // Same parse as intel_uv::parse_throttlestop / undervolt.py: [ThrottleStop] FIVRVoltage{plane}{profile}=hex.
     const QStringList keys{"core", "gpu", "cache", "uncore", "analogio"};  // plane index order
+    const bool wasLinked = link_->isChecked();
+    link_->setChecked(false);  // both planes verbatim, then re-link
     bool inSec = false;
     int n = 0;
     for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
@@ -1083,27 +1156,48 @@ void IntelTab::importThrottleStop() {
             if (t >= 0x400) t -= 0x800;
             const double mv = qRound(t / 1.024 * 10.0) / 10.0;
             double set = mv;
-            for (Row &r : volt_) if (r.key == keys[plane]) { r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
+            for (Row &r : volt_) if (r.key == keys[plane]) { setPresent(r, true); r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
             if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(keys[plane]).arg(mv, 0, 'f', 1));
             else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(keys[plane])
                          .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
             ++n;
         }
     }
+    link_->setChecked(wasLinked && volt_[0].on->isChecked() == volt_[1].on->isChecked() && volt_[0].val->value() == volt_[1].val->value());
+    if (n && !status_.isEmpty()) renderStatus();
     if (!n) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
     else log(tr("Imported — review the values, then Apply."), "ok");
 }
 
+/// The stored boot configuration (empty without a file). False: there is one, but it cannot be read.
+bool IntelTab::readBootConfig(const QString &path, QJsonObject &cfg, QString &error) {
+    cfg = {};
+    QFile f(path);
+    if (!f.exists()) return true;
+    if (!f.open(QIODevice::ReadOnly)) { error = f.errorString(); return false; }
+    QJsonParseError parse{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &parse);
+    if (f.error() != QFileDevice::NoError) { error = f.errorString(); return false; }
+    if (!doc.isObject()) { error = parse.error == QJsonParseError::NoError ? tr("not a JSON object") : parse.errorString(); return false; }
+    const QJsonObject old = doc.object();
+    if (old.contains("ac") || old.contains("battery")) cfg = old;
+    else if (!old.isEmpty()) cfg = {{"ac", old}, {"battery", old}};  // legacy single profile
+    return true;
+}
+
 void IntelTab::saveBoot() {
-    const QJsonObject p = currentProfile();
-    if (!validate(p)) return;
+    if (!hardwareRead()) return;
     // Keep the other power-source slot of the stored file (world-readable, no root needed to read).
     QJsonObject cfg;
-    if (QFile f(QString::fromLatin1(BOOT_FILE)); f.open(QIODevice::ReadOnly)) {
-        const QJsonObject old = QJsonDocument::fromJson(f.readAll()).object();
-        if (old.contains("ac") || old.contains("battery")) cfg = old;
-        else if (!old.isEmpty()) cfg = {{"ac", old}, {"battery", old}};  // legacy single profile
+    QString error;
+    if (!readBootConfig(QString::fromLatin1(BOOT_FILE), cfg, error)) {
+        QMessageBox::critical(this, tr("Apply at boot"), tr("The stored boot profile cannot be read, so nothing was saved: the values of the other "
+            "power source and the daemon settings in it would be lost.\n\n%1: %2\n\nRepair the file, or remove it with Clear boot.")
+            .arg(QString::fromLatin1(BOOT_FILE), error));
+        return;
     }
+    const QJsonObject p = currentProfile();
+    if (!validate(p, true)) return;
     const int t = bootTarget_->currentIndex();
     if (t == 0 || t == 1) cfg["ac"] = p;
     if (t == 0 || t == 2) cfg["battery"] = p;
@@ -1387,6 +1481,18 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
             log(o.value("what").toString() + ": " + o.value("message").toString(),
                 !o.value("ok").toBool() ? "err" : o.value("warn").toBool() ? "warn" : "ok");
         }
+        const QString state = j.value("state").toString();
+        for (const auto &v : j.value("rollback").toArray()) {
+            const QJsonObject o = v.toObject();
+            log(tr("undo %1: %2").arg(o.value("what").toString(), o.value("message").toString()), o.value("ok").toBool() ? "info" : "err");
+        }
+        if (const QString note = j.value("note").toString(); !note.isEmpty()) log(note, "err");
+        if (!r.ok() && state == QLatin1String("original")) log(tr("The CPU holds the values from before this attempt."), "warn");
+        if (state == QLatin1String("unknown")) {
+            hardwareUnknown_ = true;
+            log(unknownText(), "err");
+            info_->setText(QStringLiteral("<span style='color:%1'><b>%2</b></span>").arg(QLatin1String(theme::DANGER), unknownText().toHtmlEscaped()));
+        }
         if (op == "status") {
             // A failed read holds no values: showing it would hide the planes and untick what is being edited.
             if (r.ok()) showStatus(j);
@@ -1396,12 +1502,12 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
                 if (status_.isEmpty()) info_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), why.toHtmlEscaped()));
             }
         }
-        else if (r.ok()) log(j.value("message").toString(tr("%1 done.").arg(op)), "ok");
+        else if (r.ok()) { if (op != QLatin1String("probe_uv_lock")) log(j.value("message").toString(tr("%1 done.").arg(op)), "ok"); }  // its caller logs the test
         else log(r.message().isEmpty() ? tr("%1 failed").arg(op) : tr("%1 failed: %2").arg(op, r.message()), "err");
         // Only a confirmed write takes over (or ends) the revert responsibility; a cancelled password
         // prompt or a failed reset keeps the running trial and its revert.
         if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }
-        if (r.ok() && op == QLatin1String("reset")) profileCombo_->setCurrentIndex(-1);
+        if (r.ok() && op == QLatin1String("reset")) { profileCombo_->setCurrentIndex(-1); hardwareUnknown_ = false; }
         if (r.ok() && j.value("boot_profile").toBool()) {
             if (op == QLatin1String("reset") && held)
                 log(tr("The boot service leaves these values alone until you store a boot profile again or restart the computer."));
@@ -1465,9 +1571,36 @@ void IntelTab::showStock() {
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
 }
 
+QString IntelTab::unknownText() {
+    return tr("Hardware state unknown: a value could not be put back, so the CPU may hold a mix of old and new values. "
+              "Use Reset voltages or restart the computer.");
+}
+
+/// Names of what `before` sets and `after` no longer does.
+static QStringList leftOut(const QJsonObject &before, const QJsonObject &after, const QString &prefix = {}) {
+    QStringList out;
+    for (auto it = before.begin(); it != before.end(); ++it) {
+        const QJsonValue now = after.value(it.key());
+        if (it->isObject()) out << leftOut(it->toObject(), now.toObject(), prefix + it.key() + '.');
+        else if ((it->isDouble() && !now.isDouble()) || (it->isBool() && it->toBool() && !now.toBool()) || (it->isString() && !now.isString())
+                 || it->toArray().size() > now.toArray().size()) out << prefix + it.key();
+    }
+    return out;
+}
+
 void IntelTab::showStatus(const QJsonObject &s) {
     status_ = s;
+    voltageSnapshotTime_ = QDateTime::currentDateTime().toString(Qt::ISODate);
+    renderStatus();
+    log(tr("Values read from the CPU."), "ok");
+}
+
+void IntelTab::renderStatus() {
+    const QJsonObject s = status_, wanted = currentProfile();
+    // The box's own state: on a locked page every isEnabled() is false.
+    const auto available = [](const QWidget *w) { return w->isEnabledTo(w->parentWidget()); };
     QStringList bits;
+    if (hardwareUnknown_) bits << QStringLiteral("<span style='color:%1'><b>%2</b></span>").arg(QLatin1String(theme::DANGER), unknownText().toHtmlEscaped());
     const QJsonObject cpu = s.value("cpu").toObject();
     if (!cpu.isEmpty())
         bits << QStringLiteral("<b>%1</b> · %2 (model %3, stepping %4)").arg(cpu.value("name").toString().toHtmlEscaped(),
@@ -1489,18 +1622,22 @@ void IntelTab::showStatus(const QJsonObject &s) {
         for (Row &r : volt_) r.val->setMinimum(floor);
     }
     const QJsonObject v = s.value("voltage").toObject();
-    voltageSnapshot_ = v; voltageSnapshotTime_ = QDateTime::currentDateTime().toString(Qt::ISODate);
+    voltageSnapshot_ = v;
+    const auto answers = [&v](const Row &r) { const QJsonObject o = v.value(r.key).toObject(); return o.contains("mv") && o.value("status").toInt(-1) == 0; };
+    bool mailbox = false;  // it has answered for some plane, so a plane that fails now is a failed read
+    for (Row &r : volt_) { r.answered |= answers(r); mailbox |= r.answered; }
     bool anyPlane = false;
     for (Row &r : volt_) {
         const QJsonObject o = v.value(r.key).toObject();
         // Only planes the CPU answers for (status 0) are shown: iGPU Unslice on
         // Arrow Lake, MemSS/NGU everywhere else, are not offered at all.
-        const bool supported = o.contains("mv") && o.value("status").toInt(-1) == 0;
-        for (QWidget *w : {static_cast<QWidget *>(r.on), static_cast<QWidget *>(r.val), static_cast<QWidget *>(r.cur)})
-            w->setVisible(supported);
-        if (!supported) { r.on->setChecked(false); continue; }
+        const bool supported = answers(r);
+        const int status = o.value("status").toInt(-1);
+        const bool absent = o.isEmpty() || status == 2 || status == 5;  // intel_uv::mb_absent
+        setPresent(r, supported || (mailbox && !absent));
+        if (!r.present) { r.on->setChecked(false); continue; }
         anyPlane = true;
-        r.cur->setText(o.contains("mv") ? QStringLiteral("%1 mV").arg(o.value("mv").toDouble(), 0, 'f', 1) : tr("error"));
+        r.cur->setText(supported ? QStringLiteral("%1 mV").arg(o.value("mv").toDouble(), 0, 'f', 1) : tr("error"));
         r.cur->setToolTip(o.contains("raw") ? "raw " + o.value("raw").toString() : o.value("error").toString());
     }
     noPlanes_->setVisible(!anyPlane);
@@ -1526,7 +1663,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
         if (t.contains("max_offset")) tj_->setMaximum(t.value("max_offset").toInt());
         if (!tjOn_->isChecked()) tj_->setValue(t.value("offset").toInt());
         tjOn_->setEnabled(t.value("programmable").toBool(true) && !tccLocked);
-        if (!tjOn_->isEnabled()) tjOn_->setChecked(false);
+        if (!available(tjOn_)) tjOn_->setChecked(false);
     } else tjCur_->setText(tr("n/a"));
     const QJsonObject turboSt = s.value("turbo_ratio").toObject();
     if (turboSt.contains("current_max")) {
@@ -1537,35 +1674,41 @@ void IntelTab::showStatus(const QJsonObject &s) {
         // Pre-fill with the live cap so ticking the box changes nothing by itself.
         if (!turboOn_->isChecked()) turbo_->setValue(cur);
         turboOn_->setEnabled(turboSt.value("programmable").toBool());
-        if (!turboOn_->isEnabled()) turboOn_->setChecked(false);
+        if (!available(turboOn_)) turboOn_->setChecked(false);
     } else {
         turboCur_->setText(tr("n/a"));
         turboCur_->setToolTip(turboSt.value("error").toString());
     }
     const QJsonArray stockG = turboSt.value("stock").toArray(), curG = turboSt.value("current").toArray();
     QStringList gtext;
+    hwGroups_ = 0;
+    while (hwGroups_ < stockG.size() && stockG[hwGroups_].toInt() > 0) ++hwGroups_;
+    showGroups(groupsOn_->isChecked() ? qMin(groupCount_, hwGroups_) : hwGroups_);
     for (int g = 0; g < groups_.size(); ++g) {
         const int st = g < stockG.size() ? stockG[g].toInt() : 0;
-        groups_[g]->setVisible(st > 0);
         if (st <= 0) continue;
         groups_[g]->setRange(qMax(1, turboSt.value("base").toInt()), st);
-        if (!groupsOn_->isChecked() && g < curG.size()) groups_[g]->setValue(curG[g].toInt());
+        if ((!groupsOn_->isChecked() || g >= groupCount_) && g < curG.size()) groups_[g]->setValue(curG[g].toInt());
         gtext << QStringLiteral("%1/%2").arg(g < curG.size() ? curG[g].toInt() : 0).arg(st);
     }
     groupsCur_->setText(gtext.isEmpty() ? tr("n/a") : tr("now/stock: %1").arg(gtext.join("  ")));
     groupsOn_->setEnabled(turboSt.value("programmable").toBool() && !gtext.isEmpty());
-    if (!groupsOn_->isEnabled()) groupsOn_->setChecked(false);
+    if (!available(groupsOn_)) groupsOn_->setChecked(false);
     const QJsonObject hs = s.value("hwp").toObject();
     perfCur_->setText(hs.value("max_pct").isDouble() ? tr("now %1–%2 %").arg(hs.value("min_pct").toInt()).arg(hs.value("max_pct").toInt())
                                                      : tr("n/a"));
     perfOn_->setEnabled(hs.value("max_pct").isDouble());
-    if (perfOn_->isEnabled() && !perfOn_->isChecked()) { perfMin_->setValue(hs.value("min_pct").toInt()); perfMax_->setValue(hs.value("max_pct").toInt()); }
+    if (available(perfOn_) && !perfOn_->isChecked()) { perfMin_->setValue(hs.value("min_pct").toInt()); perfMax_->setValue(hs.value("max_pct").toInt()); }
     if (hs.value("epp").isString()) epp_->setItemText(0, tr("untouched (now %1)").arg(hs.value("epp").toString()));
     const QJsonObject us = s.value("uncore").toObject();
     if (us.value("max_khz").isDouble()) {
         const int lo = us.value("initial_min_khz").toInt() / 1000, hi = us.value("initial_max_khz").toInt() / 1000;
         uncCur_->setText(tr("now %1–%2 · stock %3–%4").arg(us.value("min_khz").toInt() / 1000).arg(us.value("max_khz").toInt() / 1000).arg(lo).arg(hi));
-        for (QSpinBox *sp : {uncMin_, uncMax_}) sp->setRange(lo, hi);
+        for (QSpinBox *sp : {uncMin_, uncMax_}) {  // one step below the CPU's range = untouched
+            const bool untouched = sp->value() == sp->minimum();
+            sp->setRange(qMax(0, lo - 100), hi);
+            sp->setValue(untouched ? sp->minimum() : qMax(lo, sp->value()));
+        }
         if (!uncOn_->isChecked()) { uncMin_->setValue(us.value("min_khz").toInt() / 1000); uncMax_->setValue(us.value("max_khz").toInt() / 1000); }
         uncOn_->setEnabled(true);
     } else {
@@ -1622,7 +1765,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
     plLock_->setText((plLocked ? tr("MSR power limit is LOCKED by firmware. ") : QString()) + mtext +
                      tr(". The EC may re-program PL1/PL2 on profile changes."));
     mmioOff_->setEnabled(!mc.contains("error") && !mc.value("locked").toBool());
-    if (!mmioOff_->isEnabled()) mmioOff_->setChecked(false);
+    if (!available(mmioOff_)) mmioOff_->setChecked(false);
     for (auto [on, sp, cur, key] : {std::tuple{pl4On_, pl4_, pl4Cur_, "pl4"}, std::tuple{pp0On_, pp0_, pp0Cur_, "pp0"}}) {
         const QJsonObject o = pw.value(key).toObject();
         const bool ok = o.value("watts").isDouble();
@@ -1643,8 +1786,8 @@ void IntelTab::showStatus(const QJsonObject &s) {
     const QJsonObject ct = s.value("ctdp").toObject();
     const bool ctOk = ct.value("programmable").toBool() && !ct.value("locked").toBool();
     ctdp_->setEnabled(ctOk);
-    if (!ctOk) ctdp_->setCurrentIndex(0);
-    else for (int lvl = 0; lvl < 3; ++lvl)
+    if (!ctOk || ctdp_->currentIndex() - 1 > ct.value("levels").toInt()) ctdp_->setCurrentIndex(0);
+    if (ctOk) for (int lvl = 0; lvl < 3; ++lvl)
         if (auto *m = qobject_cast<QStandardItemModel *>(ctdp_->model())) m->item(lvl + 1)->setEnabled(lvl <= ct.value("levels").toInt());
     if (ct.value("current").isDouble()) ctdp_->setItemText(0, tr("untouched (now %1)").arg(ct.value("current").toInt()));
 
@@ -1664,7 +1807,8 @@ void IntelTab::showStatus(const QJsonObject &s) {
     else
         bits << tr("Undervolt protection: not tested — press <b>Test UV lock</b> (a 1 mV write, restored).");
     info_->setText(bits.join("<br>"));
-    log(tr("Values read from the CPU."), "ok");
+    if (const QStringList gone = leftOut(wanted, currentProfile()); !gone.isEmpty())
+        log(tr("Not available on this CPU now (locked or not supported), left out: %1").arg(gone.join(QStringLiteral(", "))), "warn");
 }
 
 // ── public (tray / game mode) ───────────────────────────────────────────────
@@ -1681,10 +1825,23 @@ bool IntelTab::prepareForShutdown() {
 void IntelTab::revertTrial(quint64 id) {
     if (id != trialId_) { log(tr("Trial revert dropped: a newer write replaced that trial."), "cmd"); return; }
     if (busy_) { QTimer::singleShot(1500, this, [this, id] { revertTrial(id); }); return; }
-    log(tr("Trial over: resetting the voltage offsets to 0 mV."), "cmd");
+    log(tr("Trial over: putting the stock values back."), "cmd");
     trialRevert_ = true;
     // Without "hold": after a trial the boot service goes on with the stored profile.
     runOp({{"op", "reset"}}, [this](const QJsonObject &) { readStatus(); });
+}
+
+QString IntelTab::resetScope() const {
+    QString text = tr("Every voltage offset goes back to 0 mV (or to the positive offset the BIOS had set).\n\n"
+                      "Everything else on this page that Centurion has changed since boot goes back to the recorded value too: IccMax, "
+                      "power limits, TCC offset, turbo ratios, cTDP, BD PROCHOT, C1E, C-state limit, Speed Shift, EPP and uncore.");
+    QList<QPair<QString, QString>> currents;
+    for (const Row &r : icc_) currents << qMakePair(r.key, r.on->text());
+    QStringList changed;
+    for (const auto &r : intelstock::rows(status_, {}, currents)) if (r.changed) changed << QStringLiteral("%1: %2 → %3").arg(r.name, r.now, r.stock);
+    if (!changed.isEmpty()) text += QStringLiteral("\n\n") + tr("Different from the recorded values at the last reading:") + '\n' + changed.join('\n');
+    if (status_.value("power").toObject().value("locked").toBool()) text += QStringLiteral("\n\n") + tr("PL1/PL2 are locked until reboot and stay as they are.");
+    return text + QStringLiteral("\n\n") + tr("Continue?");
 }
 
 // "hold": the user asked for stock values, so the boot service must not write its profile over them.
