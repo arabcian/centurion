@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Scenes and game mode:** a failed light or brightness step no longer drops the GPU curve, the previous scene returns when the power source has none
   of its own, "CO Verification" is known to game mode, and a power source change during a CPU trial is applied afterwards.
 - **Sound effects:** screen effects get their sound back when the audio source ends.
+- **Fans:** a fixed speed goes back to Auto when Centurion crashes or is killed.
 - Removing the package says so when settings could not be restored, and missing Turkish texts were added.
 
 ### Autotune calibration

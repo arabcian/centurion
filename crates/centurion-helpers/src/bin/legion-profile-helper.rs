@@ -31,6 +31,11 @@
 //!   stdout: {"ok": true, "on": bool, "backend": "pwm1_enable" | "fan_fullspeed" | "wmae"}
 //!   stdout: {"ok": true, "device": .., "effective": ..} | {"ok": false, "error": ..}
 //!
+//! Fan watch (`--fan-guard`, long-running, held open by a GUI that guards a fixed fan speed):
+//!   stdin:  "release" ends it without a write; stdin closing without that line (the GUI crashed or was
+//!           killed) writes 0 to every fan target.
+//!   stdout: {"ok": true, "armed": true}
+//!
 //! Custom-mode fan table (Legion 16AFR10H, via acpi_call; see centurion_helpers::fan_table):
 //!   stdin:  {"fan_table": "get"} | {"fan_table": "set", "levels": [10 x 1..10, non-decreasing]}
 //!   stdout: {"ok": true, "levels": [..], "fans": [{fan, sensor, rpm[10], temp[10]}], "fan_limits"?: [{id, name, min_rpm, max_rpm}]}
@@ -47,7 +52,7 @@
 
 use centurion_helpers::*;
 use serde_json::{json, Value};
-use std::io;
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 
 const MAX_STDIN_BYTES: usize = 4 * 1024;
@@ -483,7 +488,39 @@ fn cooling_recovery(obj: &serde_json::Map<String, Value>) -> bool {
     }
 }
 
+/// True when the GUI gave the watch up itself; false when its end of the pipe just closed.
+fn released(input: impl BufRead) -> bool {
+    input.lines().map_while(Result::ok).any(|line| line == "release")
+}
+
+/// The GUI's temperature guard is a timer in its own process. This one outlives it: a fixed speed it
+/// leaves behind goes back to the EC.
+fn fan_guard() -> i32 {
+    // The end of a session signals every process in it: this one goes only after the GUI's pipe has closed.
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] { unsafe { libc::signal(signal, libc::SIG_IGN); } }
+    emit(&json!({"ok": true, "armed": true}));
+    if released(io::stdin().lock()) { return 0; }
+    // A running calibration owns the fans.
+    while centurion_helpers::refuse_during_calibration().is_some() { std::thread::sleep(std::time::Duration::from_secs(1)); }
+    // Returning the fans is worth more than the lock: go on without one that cannot be had.
+    let _hardware = centurion_helpers::calctx::recovery_lock();
+    let _lock = centurion_helpers::helper_lock("legion-profile-helper");
+    let mut failed = 0;
+    for dir in sorted_dir(HWMON_DIR) {
+        if read_trimmed(&dir.join("name")).ok().as_deref() != Some("lenovo_wmi_other") { continue; }
+        for file in sorted_dir(dir.to_str().unwrap_or_default()) {
+            let Some(key) = file.file_name().and_then(|n| n.to_str()) else { continue };
+            if fan_index(key).is_some() && set_device(key, "0")["ok"] != true { failed += 1; }
+        }
+    }
+    i32::from(failed > 0)
+}
+
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fan-guard")) {
+        init();
+        std::process::exit(fan_guard());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--machine-policy")) {
         centurion_helpers::emit(&centurion_helpers::machine::policy());
         return;
@@ -504,6 +541,12 @@ mod tests {
         assert!(!valid_node("platform-profile-1/../x"));
         assert!(!valid_node("../platform-profile-1"));
         assert!(!valid_node("platform-profile-1\n"));
+    }
+    #[test]
+    fn only_an_explicit_release_keeps_the_fans() {
+        assert!(released(&b"{\"fan_guard\":true}\nrelease\n"[..]));
+        assert!(!released(&b"{\"fan_guard\":true}\n"[..]));
+        assert!(!released(&b""[..]));
     }
     #[test]
     fn device_keys() {
