@@ -63,6 +63,10 @@ int firmwareHelper(char **argv) {
             if (has("list") && key == QByteArray("ctgp")) { o["min"] = 80; o["max"] = 150; o["allowed"] = QJsonArray{80, 85, 120, 130, 135, 150}; }
             values[key] = o;
         }
+        if (ec.contains("pl1_tau")) {
+            values["pl1_tau"] = QJsonObject{{"min", 20}, {"max", 160}, {"value", ec.value("pl1_tau")}, {"writable", true}, {"allowed", QJsonArray{20, 24, 28, 32, 40, 48, 56, 160}}};
+            reply["pl1_tau_s"] = ec.value("pl1_tau");
+        }
         reply["acpi"] = true;
         reply["values"] = values;
     } else if (op == "check" || op == "apply") {
@@ -228,6 +232,24 @@ static void limits(FwattrTab &f) {
     row(f, "gpu_nv_ctgp").apply->click();
     idle(f);
     CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
+    // PL1 tau: a row of its own on the 16IRX8's BIOS only, instead of the read-only one.
+    const auto hasTau = [&] { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [](const auto &r) { return r.info.name == QLatin1String("ppt_pl1_tau"); }); };
+    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN54WW"));
+    auto withTau = json("ec.json");
+    withTau["pl1_tau"] = 56;
+    put("ec.json", withTau);
+    CHECK(!hasTau() && f.tauSlider_);
+    f.rebuild();
+    idle(f);
+    CHECK(hasTau() && !f.tauSlider_ && row(f, "ppt_pl1_tau").spin->value() == 56);
+    row(f, "ppt_pl1_tau").spin->setValue(43);
+    row(f, "ppt_pl1_tau").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("pl1_tau") == 40 && row(f, "ppt_pl1_tau").info.current == 40 && f.status_->text().contains("ppt_pl1_tau = 40 (readback matches)"));
+    fwattrTestMachine = machine;
+    withTau = json("ec.json");
+    withTau.remove("pl1_tau");
+    put("ec.json", withTau);
     QFile::remove(root + "/list");
     f.rebuild();
     idle(f);

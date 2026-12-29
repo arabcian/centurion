@@ -113,6 +113,8 @@ pub const FEATURES: &[Feat] = &[
     Feat { key: "ctgp",       attr: "gpu_nv_ctgp",      id: 0x0202_0000, label: "cTGP",                  unit: "W",  via_acpi: true,  lo: CTGP_MIN, hi: CTGP_FALLBACK_MAX },
     Feat { key: "boost_up",   attr: "gpu_nv_ppab",      id: 0x0201_0000, label: "Dynamic Boost ceiling", unit: "W",  via_acpi: true,  lo: 1,  hi: 25 },
     Feat { key: "boost_down", attr: "gpu_nv_cpu_boost", id: 0x020B_0000, label: "Dynamic Boost floor",   unit: "W",  via_acpi: true,  lo: 1,  hi: 25 },
+    // PL1 time window: only where allowed_values() has the firmware's list of seconds (16IRX8).
+    Feat { key: "pl1_tau",    attr: "ppt_pl1_tau",      id: 0x0107_0000, label: "CPU PL1 tau",           unit: "s",  via_acpi: true,  lo: 20, hi: 160 },
     Feat { key: "ac_offset",  attr: "gpu_nv_ac_offset", id: 0,           label: "CPU+GPU total offset",  unit: "W",  via_acpi: false, lo: 10, hi: 130 },
     Feat { key: "gpu_temp",   attr: "gpu_temp",         id: 0,           label: "GPU temp target",       unit: "°C", via_acpi: false, lo: 75, hi: 87 },
     // CPU limits: written through sysfs; the WMAE id (same numbering as the
@@ -128,10 +130,13 @@ pub const FEATURES: &[Feat] = &[
 
 pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key == key) }
 
-/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE.
+/// Device 2 of the WMAE feature ids: only touched while the dGPU is usable.
+fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
+
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1 tau on KWCN54WW.
 /// A missing kernel range must never make an arbitrary attribute writable.
 pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
-    FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).map(|f| f.key)
+    FEATURES.iter().find(|f| f.via_acpi && f.attr == attr && (is_gpu(f) || crate::machine::kwcn_firmware())).map(|f| f.key)
 }
 
 pub fn zero_firmware_range(min: i64, max: i64) -> bool { min == 0 && max == 0 }
@@ -698,7 +703,7 @@ pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
     FEATURES.iter().filter(|f| f.via_acpi && (
         if caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             power_capability(caps.as_deref(), f.id, false)
-        } else { crate::machine::verified_firmware() && kernel_gpu_power_confirmed(f) }  // a list of values is not a range to test
+        } else { kernel_gpu_power_confirmed(f) }
     )).filter_map(|f| {
         let current = read_value(f).ok()?;
         let max = if f.key == "ctgp" { ctgp_cap()? } else { f.hi };
@@ -754,12 +759,11 @@ fn power_capability(caps: Option<&[Cap]>, id: u32, kernel_confirmed: bool) -> bo
 }
 
 fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
-    if !f.via_acpi || !(crate::machine::verified_firmware() || allowed_values(f).is_some()) { return false; }
+    if !f.via_acpi || !is_gpu(f) || !crate::machine::verified_firmware() { return false; }
     let Some(dir) = attr_dir(f.attr) else { return false };
     // The kernel creates these tunable attributes after CAPDATA01 support
     // and a successful GetFeatureValue probe. The verified SMCN DSDT has
-    // explicit WMAE 0x11/0x12 handlers for all three fixed IDs, KWCN54WW for
-    // the two it lists values for. Zero bounds
+    // explicit WMAE 0x11/0x12 handlers for all three fixed IDs. Zero bounds
     // block sysfs writes but do not block that firmware method.
     let Some(device) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) else { return false };
     if !device.starts_with("lenovo-wmi-other-") { return false; }
@@ -808,7 +812,7 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a GPU limit may take on the 16IRX8. Not boost_down: that BIOS (KWCN54WW) sets
+/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS (KWCN54WW) sets
 /// EC0.G1PL back to 0 right after writing it.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi || f.key == "boost_down" || !crate::machine::kwcn_firmware() { return None; }
@@ -816,6 +820,10 @@ fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
 }
 
 fn power_wmae_access(f: &Feat) -> bool {
+    // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
+    // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries.
+    if allowed_values(f).is_some() { return (!is_gpu(f) || crate::dgpu_usable()) && wmi().other == "\\_SB.GZFD.WMAE"; }
+    if f.via_acpi && !is_gpu(f) { return false; }
     let caps = capabilities();
     if f.via_acpi {
         // Do not touch WMI merely to check a capability explicitly listed in
@@ -845,6 +853,8 @@ pub fn status(want_envelope: bool) -> Value {
     // can hang in the kernel, and the Firmware tab asks for this status every time it is shown.
     let gpu_ok = crate::dgpu_usable();
     for f in FEATURES {
+        if f.key == "pl1_tau" && allowed_values(f).is_none() { continue; }  // shown read-only below
+        let gpu_ok = gpu_ok || !is_gpu(f);
         let sys = sysfs_read(f.attr);
         let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": f.via_acpi, "attr": f.attr,
                            "present": sys.is_some(), "wmae_fallback": f.id != 0 && sys.is_none()});
@@ -953,7 +963,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
             let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
             let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
             if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
-            if f.via_acpi && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
+            if f.via_acpi && is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
             // One sysfs read decides the channel (as use_wmae does) and gives the range: every
             // current_value read of a firmware attribute is a WMI call into the EC.
             let sys = if f.via_acpi { None } else { sysfs_read(f.attr) };
@@ -2165,6 +2175,7 @@ mod tests {
             assert_eq!(wmae_set_expr(path, id, value), format!("{path} 0x0 0x12 {set_tail}"));
         }
         assert_eq!(gpu_wmae_key("ppt_pl1_spl"), None);
+        assert_eq!(gpu_wmae_key("ppt_pl1_tau"), None, "only on the BIOS that lists its values");
         assert_eq!(gpu_wmae_key("gpu_temp"), None);
         assert_eq!(gpu_wmae_key("dgpu_enable"), None);
     }
@@ -2320,6 +2331,10 @@ mod tests {
         assert_eq!(allowed_in(&list, 0x0202_0000), Some(vec![80, 85]));
         assert_eq!(allowed_in(&list, 0x0201_0000), Some(vec![15]), "0 is never offered");
         assert_eq!(allowed_in(&list, 0x020B_0000), None);
+        // PL1 tau: Intel's time-window steps, not a range.
+        let tau = [160, 20, 24, 0, 28].map(|s| (0x0107_FF00, s));
+        assert_eq!(allowed_in(&tau, feat("pl1_tau").unwrap().id), Some(vec![20, 24, 28, 160]));
+        assert!(!is_gpu(feat("pl1_tau").unwrap()) && ["ctgp", "boost_up", "boost_down"].iter().all(|k| is_gpu(feat(k).unwrap())));
     }
 
     #[test]
