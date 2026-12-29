@@ -25,6 +25,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   throws the draft away, now needs the unlock.
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
+- **The core cap sent is the one shown.** A profile with a cap but no compensation no longer takes over the compensation of the one before, a
+  recorded cap just above 210 MHz is no longer raised, and turning only the cap off is applied instead of answered with "No offsets to apply".
+- **A flatten takes its core cap along.** Editing a flattened point drops the flatten and the cap it filled in; a cap set by hand stays. Undo and
+  Redo also cover the compensation.
+- **Read Curve shows the VRAM lock in effect**, or "?" when it is unknown, so an older lock is not written again with the next Apply. A Min without
+  a Max is reported instead of left out.
+- **Unsaved edits survive Read Curve.** Restore Edits puts them back on the same curve, for example after a failed Apply.
+- A scene that changes the curve while a draft is validated or a profile is named makes the old check void. A pressed point of a selection shows its
+  own values, and points above 127 can be flattened.
 
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
