@@ -44,7 +44,7 @@ set(CENTURION_GUI_SOURCES
     src/mainwindow.cpp   src/mainwindow.h
     src/crashlog.cpp     src/crashlog.h
     src/shell.cpp        src/shell.h
-    src/dials.h src/pageparts.h src/steadybar.h src/tablefit.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
+    src/dials.h src/pageparts.h src/steadybar.h src/tablefit.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h src/foldgrid.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -939,6 +939,20 @@ if(CENTURION_BUILD_TESTS)
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
     add_test(NAME inteltrial COMMAND centurion-inteltrial-test)
     set_tests_properties(inteltrial PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # The AMD GPU page on made-up sysfs trees: privileged:: stand-ins, no writes.
+    add_executable(centurion-amdgputab-test tests/amdgputab_test.cpp
+        src/amdgputab.cpp src/amdgputab.h src/amdgpu.cpp src/amdgpu.h src/foldgrid.h src/wraprow.h
+        src/platformprofile.cpp src/platformprofile.h src/unlock.cpp src/unlock.h src/onscreen.h
+        src/theme.cpp src/theme.h src/charts.cpp src/charts.h src/operationevents.h)
+    target_link_libraries(centurion-amdgputab-test PRIVATE Qt6::Widgets Qt6::DBus)
+    target_compile_definitions(centurion-amdgputab-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture"
+        AMDGPU_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/amdgpu/snapshots")
+    set_source_files_properties(tests/amdgputab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+    foreach(ui experimental classic)
+        add_test(NAME amdgputab-${ui} COMMAND centurion-amdgputab-test)
+        set_tests_properties(amdgputab-${ui} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui}")
+    endforeach()
     add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
     target_link_libraries(centurion-ryzenadvanced-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-ryzenadvanced-test PRIVATE QT_NO_KEYWORDS)

@@ -9,7 +9,7 @@ class PairedCards(unittest.TestCase):
     def test_amd_gpu_boxes_use_one_grid(self):
         body = (SRC / "amdgputab.cpp").read_text()
         self.assertNotIn("leftColumn", body, "independent columns give side-by-side boxes different heights")
-        self.assertIn("g->addWidget(shown[i], i / 2, i % 2", body)
+        self.assertIn("new pageparts::FoldGrid(2, FORM_GAP)", body)
 
     def test_intel_pairs_are_not_top_aligned_in_the_grid(self):
         body = (SRC / "inteltab.cpp").read_text()

@@ -35628,6 +35628,18 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>AmdGpuTab</name>
+        <message><source>GPU clock</source><translation>GPU frekansı</translation></message>
+        <message><source>Memory clock</source><translation>Bellek frekansı</translation></message>
+        <message><source>GPU load</source><translation>GPU yükü</translation></message>
+        <message><source>Edge temperature</source><translation>Kenar sıcaklığı</translation></message>
+        <message><source>Voltage</source><translation>Voltaj</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Fan</source><translation>Fan</translation></message>
+        <message><source>Hotspot temperature</source><translation>Sıcak nokta sıcaklığı</translation></message>
+        <message><source>voltage offset only</source><translation>yalnızca voltaj ofseti</translation></message>
+        <message><source>custom (read-only)</source><translation>özel (salt okunur)</translation></message>
+        <message><source>The GPU settings changed outside this page. The form shows them; your unapplied edits are kept.</source><translation>GPU ayarları bu sayfanın dışında değişti. Form yeni değerleri gösteriyor; uygulamadığınız düzenlemeler korundu.</translation></message>
+        <message><source>Preset loaded into the form — review it, then Apply. Its clocks and fan values are the first ones seen on this card, not confirmed factory values; &quot;Reset to stock&quot; confirms them.</source><translation>Ön ayar forma yüklendi. Gözden geçirip Uygula düğmesine basın. Frekans ve fan değerleri bu kartta ilk görülen değerlerdir, doğrulanmış fabrika değerleri değildir; &quot;Varsayılan ayarlara dön&quot; bunları doğrular.</translation></message>
         <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
         <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
         <message>
@@ -36204,11 +36216,11 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         </message>
         <message>
             <source>Fills the form (nothing is written until Apply):
-Stock — the values the driver started with.
+Stock — the factory values, read back after &quot;Reset to stock&quot;; before the first reset, the first values seen.
 Efficiency — power limit −15 %, max GPU clock −10 %, −30 mV where the card allows it.
 Performance — highest power limit and the 3D full-screen profile; clocks stay stock.</source>
             <translation>Formu doldurur. Uygula düğmesine basana kadar ayarlar yazılmaz.
-Varsayılan — sürücünün açılış değerleri.
+Varsayılan — &quot;Varsayılan ayarlara dön&quot; sonrasında okunan fabrika değerleri; ilk sıfırlamadan önce ilk görülen değerler.
 Verimlilik — güç sınırı yüzde 15, en yüksek GPU frekansı yüzde 10 azalır ve kart destekliyorsa −30 mV ofset uygulanır.
 Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. Frekanslar varsayılan değerlerinde kalır.</translation>
         </message>
@@ -36233,8 +36245,8 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
             <translation>Voltajı bir adım düşür: −%1 mV</translation>
         </message>
         <message>
-            <source>Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the game or stress test crashes, then keep the last step that held.</source>
-            <translation>Voltaj ofsetini %1 mV düşürür ve deneme olarak uygular. Oyun veya stres testi çökene kadar tekrarlayın ve kararlı çalışan son adımı koruyun.</translation>
+            <source>Lowers the voltage offset the card runs with by %1 mV and applies it as a trial; other changes in the form are left out. Repeat until the game or stress test crashes, then keep the last step that held.</source>
+            <translation>Kartın o an çalıştığı voltaj ofsetini %1 mV düşürür ve deneme olarak uygular; formdaki diğer değişiklikler dahil edilmez. Oyun veya stres testi çökene kadar tekrarlayın ve kararlı çalışan son adımı koruyun.</translation>
         </message>
         <message>
             <source>Reset to stock</source>

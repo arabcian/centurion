@@ -26,6 +26,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The graph starts about 150 pixels higher in windows below about 1240 pixels.** The readings take two rows there instead of four; the memory
   part of the load stands beside its caption.
 
+### AMD GPU page
+- **Load, the presets and the undervolt step change only what they say.** A profile without a voltage kept the one of the profile loaded before it, and a
+  step also applied every other change waiting in the form. Both now start from what the card runs with; a step tests its 10 mV alone, and the
+  waiting changes come back after the trial.
+- **A failed Apply that could not be undone completely can be reverted again**, like a failed Revert. Until then only Revert and Reset work.
+- **More cards have their controls**: the voltage offset of mobile RDNA2 cards that report nothing else (RX 6800M) and the power profiles of the RX 7700S.
+- A running CUSTOM profile is shown instead of the first one in the list and is no longer sent. Next to a power profile that needs Manual, the
+  performance level says Manual.
+- Stock is what the driver reports after "Reset to stock". Before the first reset the driver's own defaults count where it names them, and the page
+  says that the rest are the first values seen.
+- During a trial, profiles cannot be loaded or saved. Settings changed by another program appear when you come back; your unapplied edits stay.
+- Integrated graphics are recognised by a sensor only they have, not by the size of their memory.
+- **Two equal columns, or one.** Cards of a row have the same width; below that they stand under each other. Tables with many points take the whole row
+  and fold into 4 + 4 before anything scrolls sideways. The readings have fixed places in two rows, and profiles and card actions are two groups.
+
 ### Interface
 - Reports without "Run again" have as many keys on the left of their bar as on the right.
 - Fan Curve: the Level row under the chart is no longer cut in half while no fan has reported, and the columns stand exactly under their points.
