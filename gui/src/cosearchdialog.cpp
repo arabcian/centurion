@@ -72,6 +72,7 @@
 #include <memory>
 #include <algorithm>
 #include <csignal>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 using namespace cosearch;
@@ -2685,14 +2686,17 @@ void CoSearchDialog::runTest() {
     status_->setText(tr("Trial %1: your own test, %2 min").arg(trialNo_).arg(t.seconds / 60));
     test_->setProcessChannelMode(QProcess::MergedChannels);
     test_->setStandardInputFile(QProcess::nullDevice());
-    test_->setChildProcessModifier([] { ::setsid(); });  // its own process group, so its children end with it
+    // Its own process group, so its children end with it. `timeout` is told when this process dies and ends
+    // the group; its own limit is only a backstop behind the timer below.
+    test_->setChildProcessModifier([] { ::setsid(); ::prctl(PR_SET_PDEATHSIG, SIGTERM); });
     QTimer::singleShot(t.seconds * 1000, test_, [this, current] {
         if (!current()) return;
         ownTimeUp_ = true;
         stopTest(SIGTERM);
         QTimer::singleShot(5000, test_, [this, current] { if (current()) stopTest(SIGKILL); });
     });
-    test_->start(t.args.first(), t.args.mid(1));
+    test_->start(QStringLiteral("timeout"),
+                 QStringList{QStringLiteral("--kill-after=5"), QString::number(t.seconds + 30)} + t.args);
 }
 
 void CoSearchDialog::stopTest(int signal) {

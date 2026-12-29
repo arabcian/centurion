@@ -2100,6 +2100,13 @@ impl Calibration {
             p["bv"].as_object().is_some_and(|m|
                 Phase::ALL.iter().all(|ph| m.get(ph.name()).map_or(true, |bv| *bv == json!(bench_version(*ph))))))
     }
+    /// `is_parked_at` for a session on this power source, with `reference` as the setting's current one. What the
+    /// data showed on another source, or around another reference, says nothing here.
+    pub fn parked_here(&self, key: &str, margin: f64, battery: bool, reference: Option<&str>) -> bool {
+        self.is_parked_at(key, margin) && self.parked.get(key).is_some_and(|p| p["by"] == "user" || (
+            p["sources"].as_array().map_or(true, |s| s.iter().any(|x| x == if battery { "battery" } else { "rapl" })) &&
+            reference.map_or(true, |r| p["reference"].as_str().map_or(true, |old| old == r))))
+    }
     /// Takes a setting back into calibration; false when it was not parked.
     pub fn unpark(&mut self, key: &str, now: u64) -> bool {
         let was = self.parked.remove(key).is_some();
@@ -2808,8 +2815,21 @@ impl IoLedger {
         json!({"days": self.days.iter().map(|(d, b)| (d.to_string(), json!(b))).collect::<Map<_, _>>(),
                "open": self.open.iter().map(|(id, (d, b))| (id.clone(), json!([d, b]))).collect::<Map<_, _>>()})
     }
-    pub fn load(path: &str) -> IoLedger {
-        crate::read_root_file(path, 1 << 20).and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
+    /// No file is an empty ledger. A file that cannot be read may hold today's writes: an error on the day it
+    /// was last written (the storage suite then stays off), an empty ledger from the next day on.
+    pub fn load(path: &str) -> Result<IoLedger, String> {
+        let meta = match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(IoLedger::default()),
+            other => other,
+        };
+        if let Some(v) = crate::read_root_file(path, 1 << 20).and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|v| v["days"].is_object()) {
+            return Ok(Self::from_json(&v));
+        }
+        let day = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400);
+        match meta.and_then(|m| m.modified()) {
+            Ok(t) if day(t) < day(std::time::SystemTime::now()) => Ok(IoLedger::default()),
+            _ => Err(format!("{path}: today's write record cannot be read")),
+        }
     }
     pub fn save(&self, path: &str) -> Result<(), String> {
         crate::secure_dir("/var/lib/centurion")?;
@@ -2835,6 +2855,33 @@ impl IoLedger {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_damaged_write_ledger_is_not_an_empty_one() {
+        use super::*;
+        let path = std::env::temp_dir().join(format!("centurion-ledger-{}", std::process::id()));
+        let p = path.to_str().unwrap();
+        assert_eq!(IoLedger::load(p), Ok(IoLedger::default()), "no file");
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(IoLedger::load(p).is_err(), "written today");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        assert_eq!(IoLedger::load(p), Ok(IoLedger::default()), "from an earlier day");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_verdict_from_data_holds_only_where_it_was_reached() {
+        use super::*;
+        let mut c = Calibration::default();
+        c.parked.insert("vm.x".into(), json!({"by": "data", "margin": crate::autotune::JOINT_MARGIN, "bv": {}, "sources": ["rapl"], "reference": "60"}));
+        let m = crate::autotune::JOINT_MARGIN;
+        assert!(c.parked_here("vm.x", m, false, Some("60")));
+        assert!(!c.parked_here("vm.x", m, true, Some("60")), "not measured on battery");
+        assert!(!c.parked_here("vm.x", m, false, Some("10")), "another reference");
+        c.parked.insert("vm.y".into(), json!({"by": "user"}));
+        assert!(c.parked_here("vm.y", m, true, Some("1")));
+    }
+
     #[test]
     fn format_10_battery_power_scores_are_masked_when_read() {
         use super::*;

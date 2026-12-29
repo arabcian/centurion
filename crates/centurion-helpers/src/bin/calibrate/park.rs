@@ -90,7 +90,7 @@ pub(super) fn best_of(j: &Joint, factors: &[Factor], bad: &[Cfg], margin: f64) -
 /// context the best configurations are chosen in; `own`: the user's own weights, judged like a fifth goal.
 pub(super) fn judge(cal: &Calibration, items: &[Item], cx: &str, own: Option<Weights>, margin: f64) -> Vec<Judged> {
     let mut out: BTreeMap<&str, Judged> = BTreeMap::new();
-    for i in items.iter().filter(|i| !cal.is_parked_at(&i.key, margin)) {
+    for i in items.iter().filter(|i| !cal.parked_here(&i.key, margin, cal.on_battery, Some(&i.reference))) {
         // A value no session may run (unsafe on its own) is not waited for.
         let values: Vec<String> = i.values.iter().filter(|v| !cal.avoid_cfg(&[(i.key.clone(), (*v).clone())])).cloned().collect();
         let counts: Vec<(usize, usize)> = values.iter().map(|v| cal.sessions_with(&i.key, v, i.phase)).collect();
@@ -153,7 +153,9 @@ pub(super) fn apply(cal: &mut Calibration, judged: &[Judged], now: u64, margin: 
         let Verdict::Nothing(e) = &j.verdict else { continue };
         if j.phases.iter().any(|p| cal.model_bench_version(*p) != calib::bench_version(*p)) { continue; }
         let bv: serde_json::Map<String, Value> = j.phases.iter().map(|p| (p.name().to_owned(), json!(cal.model_bench_version(*p)))).collect();
-        cal.parked.insert(j.key.clone(), json!({"by": "data", "t": now, "kernel": cal.kernel, "bv": bv, "reference": j.reference, "values": j.values,
+        let sources: BTreeSet<&str> = cal.rows.iter().filter(|r| !r.field && j.phases.contains(&r.phase) && r.cfg.iter().any(|(k, _)| *k == j.key))
+            .map(|r| r.src.name()).collect();
+        cal.parked.insert(j.key.clone(), json!({"sources": sources, "by": "data", "t": now, "kernel": cal.kernel, "bv": bv, "reference": j.reference, "values": j.values,
             "sessions": j.sessions, "runs": j.runs, "effect": e.json(), "margin": margin, "unmeasured": j.unmeasured}));
         cal.unparked.remove(&j.key);
         out.push(j.key.clone());

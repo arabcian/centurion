@@ -177,6 +177,9 @@ private:
     int savedBrightness_ = -1;
     bool restoreStart_ = false;  // start() runs for the launch restore
     int restoreAttempts_ = 0;
+    // Restarts of a screen effect's audio monitor that are left before it is given up.
+    static constexpr int MonitorRetries = 5, MonitorRetryMs = 2000;
+    int monitorRetries_ = MonitorRetries;
     bool recovering_ = false;  // the attempts are recover()'s, not the launch restore's
     int recoverTries_ = 0;     // made so far; a stream that lasts starts the count again
     QElapsedTimer streamedSince_;

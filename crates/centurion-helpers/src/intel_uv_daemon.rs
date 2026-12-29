@@ -745,6 +745,8 @@ pub fn run_daemon() -> i32 {
         let nap = guard_settle.map_or(nap, |t| nap.min(t.saturating_duration_since(Instant::now()).as_millis() as u64 + 50));
         wait(rd, nap);
     }
+    // A clean stop is not a cut-short boot: the guard file this daemon still owns goes with it.
+    if guard_settle.is_some() { let _ = std::fs::remove_file(GUARD_FILE); }
     // Nobody else would undo the alarm's lower limits.
     if let Err(e) = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, (None, None))) { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
     eprintln!("centurion-intel-uv: daemon stopped");

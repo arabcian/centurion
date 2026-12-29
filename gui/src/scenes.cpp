@@ -1647,10 +1647,12 @@ void SceneEngine::pollPower(bool timerTick) {
     commitPowerChange(*now);
 }
 
-// A source change blocked by a CO search or a game-scene recovery: once the block is gone, read the source
+bool SceneEngine::cpuTrialActive() const { return win_ && win_->ryzen() && win_->ryzen()->trialActive(); }
+
+// A source change blocked by a CO search, a CPU trial or a game-scene recovery: once the block is gone, read the source
 // again and apply its scene once (applyForSource keeps pause, a running game and a queued manual pick).
 void SceneEngine::catchUpSource() {
-    if (!sourcePending_ || privileged::coSearchActive() || orphanPruneActive_ || busy_) return;
+    if (!sourcePending_ || privileged::coSearchActive() || orphanPruneActive_ || busy_ || cpuTrialActive()) return;
     if (!auto_.enabled || auto_.paused) { sourcePending_ = false; return; }
     // Only the normal poll/debounce path may complete the catch-up.
     const auto now = onAc();
@@ -1770,9 +1772,9 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
 }
 
 void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &expectedGeneration) {
-    // A CO search or a game-scene recovery blocks the switch, but the source change must not be lost:
+    // A CO search, a CPU trial or a game-scene recovery blocks the switch, but the source change must not be lost:
     // `ac_` already holds the new source, so a later read would see no change. Catch up once the block ends.
-    if (privileged::coSearchActive() || orphanPruneActive_) {
+    if (privileged::coSearchActive() || orphanPruneActive_ || cpuTrialActive()) {
         if (expectedGeneration.isNull() && auto_.enabled && !auto_.paused) { sourcePending_ = true; retunePoll(); }
         return;
     }

@@ -48,10 +48,22 @@ static QJsonObject json(const QString &name) { return QJsonDocument::fromJson(ge
 
 // ── the fake helper ─────────────────────────────────────────────────────────
 // Files in the test folder steer it: refuse = device keys whose write fails, ignore = keys accepted but not kept.
-int homeGuardHelper(char **) {
+int homeGuardHelper(char **argv) {
     root = qEnvironmentVariable("CENTURION_GUARD_TEST_ROOT");
     QFile in;
     if (!in.open(stdin, QIODevice::ReadOnly)) return 1;
+    if (argv[2] && qstrcmp(argv[2], "--fan-guard") == 0) {  // the fan watch: one line per start and end
+        const auto note = [](const char *what) {
+            QFile log(root + "/watch.log");
+            if (log.open(QIODevice::Append)) log.write(QByteArray(what) + '\n');
+        };
+        note("armed");
+        if (QFile::exists(root + "/watch.refuse")) return 126;
+        bool released = false;
+        for (QByteArray line = in.readLine(); !line.isEmpty(); line = in.readLine()) released |= line.trimmed() == "release";
+        note(released ? "released" : "lost");
+        return 0;
+    }
     const auto request = QJsonDocument::fromJson(in.readLine()).object();
     const int ms = get("delay").toInt(); // before the log: a test that sees the request may change it
     {
@@ -618,6 +630,36 @@ static void window() {
     CHECK(targetsAre("0") && !h.hasGuardedFans());
 }
 
+// ── The watch that outlives the GUI: held while a fixed speed is guarded ────
+static void watch() {
+    auto h = std::make_unique<HomeTab>();
+    unlockGui();
+    cpuTemp(50);
+    const auto log = [] { return get("watch.log").replace('\n', ' '); };
+    armLow(*h);
+    CHECK(until([&] { return log() == "armed"; }));
+    h->refreshDevice();  // one watch, however often the target is read
+    targets("0", "0");
+    h->refreshDevice();
+    CHECK(!h->fanWatch_ && until([&] { return log() == "armed released"; }));
+    // The tab goes without a verified Auto: the pipe closes with no release, as at a crash.
+    QFile::remove(root + "/watch.log");
+    armLow(*h);
+    CHECK(until([&] { return log() == "armed"; }));
+    h.reset();
+    CHECK(until([&] { return log() == "armed lost"; }));
+    // Refused: said once, not started again at every read-back.
+    QFile::remove(root + "/watch.log");
+    put("watch.refuse", "1");
+    targets("0", "0");
+    HomeTab again;
+    armLow(again);
+    CHECK(until([&] { return again.fanWatchFailed_ && !again.fanWatch_; }));
+    again.refreshDevice();
+    wait(200);
+    CHECK(log() == "armed");
+}
+
 // ── C: rows, limits and the sensor stream around the guard ──────────────────
 static void streams() {
     HomeTab h;
@@ -964,7 +1006,7 @@ int homeGuardTest(int argc, char **argv) {
     static const struct { const char *name; void (*run)(); } SCENARIOS[] = {
         {"sensors", sensors}, {"recovery", recovery}, {"fans", fans}, {"fullspeed", fullspeed}, {"mux", mux},
         {"profile", profile}, {"toggles", toggles}, {"limiter", limiter}, {"window", window}, {"streams", streams},
-        {"hiddenlimits", hiddenlimits}, {"draft", draft}, {"chargelimit", chargelimit}, {"unknownturbo", unknownturbo}, {"panel", panel}, {"misc", misc}};
+        {"hiddenlimits", hiddenlimits}, {"draft", draft}, {"chargelimit", chargelimit}, {"unknownturbo", unknownturbo}, {"panel", panel}, {"misc", misc}, {"watch", watch}};
     for (const auto &s : SCENARIOS) if (test == s.name) { s.run(); std::fflush(nullptr); ::_exit(0); }
     std::fprintf(stderr, "no such scenario\n");
     return 1;

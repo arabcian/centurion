@@ -5,6 +5,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: the medium findings of the December review
+- **PIN and privacy:** a restart for a theme or language locks again, and "Copy all" in System Info no longer copies your mount paths.
+- **GPU trial and test evidence:** the first trial after a restart no longer asks for Reset All, cards without clock locks can be tried, test results
+  are kept when the power limit cannot be read or the base curve moved with temperature, and a test of another GPU is not labelled with the NVIDIA curve.
+- **CPU and firmware:** a clean stop no longer counts as a crash for the Intel boot guard, a quit signal ends a running Intel trial, CPU stress and your
+  own test end when the window dies, a firmware value that does not verify is put back, and the BIOS timing editor no longer locks up after a restore.
+- **Optimize and calibration:** the discard limit can be written on a computer with a disk without TRIM, a shared interrupt file is restored, one failed
+  stage no longer cancels the remaining calibration sessions, a setting left out on one power source is measured on the other, and an unreadable disk
+  write ledger no longer starts again from zero.
+- **Scenes and game mode:** a failed light or brightness step no longer drops the GPU curve, the previous scene returns when the power source has none
+  of its own, "CO Verification" is known to game mode, and a power source change during a CPU trial is applied afterwards.
+- **Sound effects:** screen effects get their sound back when the audio source ends.
+- **Fans:** a fixed speed goes back to Auto when Centurion crashes or is killed.
+- Removing the package says so when settings could not be restored, and missing Turkish texts were added.
+
 ### Autotune calibration
 - **A new kernel costs less of the old measurements.** A run from another kernel version counts 0.9 instead of 0.8, and old runs now cover up to 5 of
   the 6 runs a value needs (before: 3), so a new kernel tries every value once and then goes on to pairs and doubts.

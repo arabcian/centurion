@@ -5,25 +5,39 @@
 
 namespace uvevidence {
 
-static std::optional<QVector<QPointF>> observedCurve(const QJsonObject &values,const Gpu &gpu) {
+// How far the stock base may have moved with temperature (two driver steps, nvcurve's V3_AGREE_KHZ).
+constexpr double BASE_DRIFT_MHZ = 30;
+
+/// The recorded curve on today's base. `unknownPower` is null for evidence against a curve: that holds under any
+/// power limit. A pass needs the same limit; where neither side can read one it is set, and the pass is weak.
+static std::optional<QVector<QPointF>> observedCurve(const QJsonObject &values,const Gpu &gpu,bool *unknownPower) {
     const auto observed=values.value("observed").toObject();
     const auto dev=observed.value("device").toObject();
     if (gpu.device.isEmpty() || dev!=gpu.device || gpu.base.size()!=gpu.ids.size()) return std::nullopt;
     // No inferred comparison across a different memory offset, power limit or
     // VRAM lock configuration. Unknown metadata is not evidence of equality.
-    for (const auto *key: {"memory","power_mw","mem_lock"}) {
+    for (const auto *key: {"memory","mem_lock"}) {
         const auto v=observed.value(key);
         if (v.isNull() || v.isUndefined() || v!=gpu.readback.value(key)) return std::nullopt;
     }
+    if (unknownPower) {
+        const auto then=observed.value("power_mw"), now=gpu.readback.value("power_mw");
+        const auto unread=[](const QJsonValue &v) { return v.isNull() || v.isUndefined(); };
+        *unknownPower=unread(then) && unread(now);
+        if (!*unknownPower && then!=now) return std::nullopt;
+    }
     const auto rows=observed.value("points").toArray();
     if (rows.size()!=gpu.base.size()) return std::nullopt;
+    // A flat top is a clock, set against whatever the base is; the other points are offsets on the base.
+    const int flat=values.value("flatten_mhz").toInt()>0 ? int(gpu.ids.indexOf(values.value("flatten_from").toInt(-1))) : -1;
     QVector<QPointF> out;
     for (qsizetype i=0;i<rows.size();++i) {
         const auto r=rows.at(i).toArray();
         if (r.size()!=5 || r[0].toInt(-1)!=gpu.ids.at(i) || !r[2].isDouble() || !r[3].isDouble() ||
             std::abs(r[1].toDouble()/1000.0-gpu.base.at(i).x())>=1.0 ||
-            std::abs(r[2].toDouble()/1000.0-gpu.base.at(i).y())>uvplan::TOLERANCE) return std::nullopt;
-        out.append(QPointF(gpu.base.at(i).x(),r[3].toDouble()/1000.0));
+            std::abs(r[2].toDouble()/1000.0-gpu.base.at(i).y())>BASE_DRIFT_MHZ) return std::nullopt;
+        const double offset=(r[3].toDouble()-r[2].toDouble())/1000.0;
+        out.append(QPointF(gpu.base.at(i).x(),flat>=0 && i>=flat ? r[3].toDouble()/1000.0 : gpu.base.at(i).y()+offset));
     }
     return out;
 }
@@ -91,8 +105,10 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
     const auto values = record.value(QStringLiteral("curve_values"));
     out.stock = record.value(QStringLiteral("curve")).toString() == QLatin1String("stock");
     if (!out.stock && !values.isObject()) return std::nullopt;
-    const auto curve = observedCurve(values.toObject(),gpu);
+    bool unknownPower = false;
+    const auto curve = observedCurve(values.toObject(),gpu,out.kind == Kind::Pass ? &unknownPower : nullptr);
     if (!curve) return std::nullopt;
+    if (unknownPower) out.weak = true;
     out.curve = *curve;
     out.t = record.value(QStringLiteral("t")).toInteger();
     out.seconds = record.value(QStringLiteral("seconds")).toInt();
@@ -111,7 +127,7 @@ QVector<uvplan::Evidence> fromUse(const QMap<QString, curvehistory::Stat> &stats
     const auto stock = stats.value(QStringLiteral("gpu|stock|"));
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
         if (!it.key().startsWith(QLatin1String("gpu|")) || !it->values.isObject() || !curvehistory::suspect(*it, stock)) continue;
-        const auto curve = observedCurve(it->values.toObject(),gpu);
+        const auto curve = observedCurve(it->values.toObject(),gpu,nullptr);
         if (!curve) continue;
         uvplan::Evidence e;
         e.curve = *curve;

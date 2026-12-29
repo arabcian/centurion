@@ -1172,14 +1172,15 @@ void FwattrTab::applyRow(int index) {
         [this, index, value, name](const privileged::Result &r) {
             setBusy(false);
             if (!r.reached) { QMessageBox::critical(this, "Authorization failed", r.error); return; }
+            if (index >= rows_.size()) return;
+            // Also after a failure: the firmware may have kept another value.
+            const auto actual = readInt(rows_[index].info.path);
+            if (actual) { rows_[index].info.current = *actual; rows_[index].info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate); }
+            refreshDrafts();
             if (!r.ok()) {
                 QMessageBox::critical(this, "Error", name + " not written:\n" + (r.message().isEmpty() ? "unknown error" : r.message()));
                 return;
             }
-            if (index >= rows_.size()) return;
-            const auto actual = readInt(rows_[index].info.path);
-            if (actual) { rows_[index].info.current = *actual; rows_[index].info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate); }
-            refreshDrafts();
             if (!actual || *actual != value) {
                 showStatus(tr("%1: write returned, but direct readback did not verify the requested value.").arg(name), 10000);
                 return;

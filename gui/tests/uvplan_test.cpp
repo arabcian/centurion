@@ -278,6 +278,34 @@ static int files() {
     CHECK(uvevidence::fromTest(record(10, "running", "other"), gpu, boot)->kind == Kind::Crash);
     CHECK(uvevidence::fromTest(record(10, "crashed", "other"), gpu, boot)->kind == Kind::Crash);
     CHECK(!uvevidence::fromTest(record(10, "incomplete", boot), gpu, boot));
+    // An unreadable power limit on both sides leaves a weak pass; a failure holds under any limit.
+    {
+        auto blind = gpu;
+        blind.readback["power_mw"] = QJsonValue();
+        auto blindValues = graded["curve_values"].toObject();
+        auto seen = blindValues["observed"].toObject();
+        seen["power_mw"] = QJsonValue();
+        blindValues["observed"] = seen;
+        auto unreadable = graded;
+        unreadable["curve_values"] = blindValues;
+        CHECK(uvevidence::fromTest(unreadable, blind, boot)->weak);
+        CHECK(!uvevidence::fromTest(unreadable, gpu, boot));
+        CHECK(!uvevidence::fromTest(graded, blind, boot));
+        auto failed = unreadable;
+        failed["errors"] = 1;
+        CHECK(uvevidence::fromTest(failed, gpu, boot)->kind == Kind::Fail);
+    }
+    // The base moves in steps of 7.5 / 15 MHz with temperature: the same offsets are still the same curve.
+    {
+        auto warm = gpu;
+        for (QPointF &p : warm.base) p.ry() += 30;
+        const auto then = uvevidence::fromTest(graded, gpu, boot), now = uvevidence::fromTest(graded, warm, boot);
+        CHECK(now && now->curve.size() == then->curve.size());
+        CHECK(now->curve.first().y() == then->curve.first().y() + 30);  // an untouched point
+        CHECK(now->curve.last().y() == then->curve.last().y());        // the flat top is a clock
+        for (QPointF &p : warm.base) p.ry() += 1;
+        CHECK(!uvevidence::fromTest(graded, warm, boot));
+    }
     auto other = record(10, "pass", boot);
     other["pci"] = "0000:06:00.0";  // the integrated GPU, tested while the curve was applied to this one
     CHECK(!uvevidence::fromTest(other, gpu, boot));

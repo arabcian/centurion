@@ -38,6 +38,8 @@ public:
     bool requestUnlockFor(QWidget *parent, std::function<void()> then);
     /// Locks the UI. `keepScenes`: scene steps keep the grant (window closed, app still in the tray).
     void lock(bool keepScenes);
+    /// Revokes whatever grant root may still hold for this process, although this window is locked.
+    void revokeLeftover() { revokeGrant(true); }
     /// Sets a new PIN (administrator password), then unlocks with it.
     void changePin(QWidget *parent);
     /// Replaces the plain input dialogs. Gets the note to show and whether a new PIN is wanted (it then asks for it
