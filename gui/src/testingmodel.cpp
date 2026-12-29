@@ -1190,6 +1190,9 @@ NvmeSample nvmeSample(const QString &controller, const QString &root) {
     }
     return out;
 }
+QString nvmeComposite(const NvmeSample &sample) {
+    return sample.temps.contains(CompositeSensor) ? Text::tr("%1 °C").arg(sample.temps.value(CompositeSensor), 0, 'f', 0) : Text::tr("N/A");
+}
 QMap<QString, double> nvmeLimits(const QString &controller, const QString &root) {
     auto out = nvmeTemperatures(controller, QStringLiteral("_max"), root);
     for (const auto &label : out.keys()) if (out.value(label) <= 0) out.remove(label);

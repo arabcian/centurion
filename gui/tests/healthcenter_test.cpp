@@ -308,6 +308,64 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Review, QStringLiteral("cpu_c stayed at one value")));
     }
 
+    // Sensor reliability: nothing read is not healthy, every stretch counts, a missing power reading is not 0 W.
+    {
+        hc::Sources none = empty;
+        none.root = tmp.path() + QStringLiteral("/no-sensors");
+        const auto check = [&](const QJsonArray &samples) {
+            hc::Sources s = none;
+            s.flight = QJsonObject{{"boot", bootA}, {"interval", 10}, {"samples", samples}};
+            return hc::report(QStringLiteral("HC44"), s);
+        };
+        const auto sample = [](double temp, const QJsonValue &watts) {
+            QJsonObject o{{"cpu_c", temp}};
+            if (!watts.isUndefined()) o.insert(QStringLiteral("pkg_w"), watts);
+            return o;
+        };
+        const QString frozen = QStringLiteral("cpu_c stayed at one value for 60 samples while package power moved by 20 W");
+        const auto empty_ = check({});
+        CHECK(has(empty_, Level::Unknown, QStringLiteral("No temperature sensor could be read")) && !has(empty_, Level::Ok, QString()));
+        QJsonArray samples;
+        for (int i = 0; i < 60; ++i) samples.append(sample(55, i % 2 ? 30 : 10));
+        CHECK(has(check(samples), Level::Review, frozen));
+        for (int i = 0; i < 61; ++i) samples.append(sample(60, 20));
+        CHECK(has(check(samples), Level::Review, frozen));   // a longer steady stretch does not hide it
+        samples = {};
+        for (int i = 0; i < 60; ++i) samples.append(sample(55, 20));
+        CHECK(has(check(samples), Level::Ok, QStringLiteral("plausible")));
+        for (const QJsonValue &missing : {QJsonValue(QJsonValue::Undefined), QJsonValue()}) {
+            samples.replace(0, sample(55, missing));
+            const auto r = check(samples);
+            CHECK(r.findings.size() == 1 && has(r, Level::Unknown, QStringLiteral("package power is missing in 1 of them")));
+        }
+    }
+
+    // GPU power states: unreadable counters, one failure in both logs, and another device's failure.
+    {
+        hc::Sources s = empty;
+        s.root = tmp.path() + QStringLiteral("/gpu-power");
+        const QString gpu = QStringLiteral("/sys/bus/pci/devices/0000:01:00.0");
+        put(s.root, gpu + QStringLiteral("/class"), "0x030000\n");
+        put(s.root, QStringLiteral("/sys/bus/pci/devices/0000:02:00.0/class"), "0x010802\n");
+        const auto r = hc::report(QStringLiteral("HC14"), s);
+        CHECK(r.tables.first().rows.size() == 1 && r.tables.first().rows.first().mid(3, 3) == QStringList(3, QStringLiteral("—")));
+        put(s.root, gpu + QStringLiteral("/power/runtime_active_time"), "60000\n");
+        CHECK(hc::report(QStringLiteral("HC14"), s).tables.first().rows.first().at(3) != QStringLiteral("—"));
+
+        const auto failure = [&](const QString &device, quint64 seq, const QString &boot, bool event) {
+            const QString text = device + QStringLiteral(": Unable to change power state from D3cold to D0, device inaccessible");
+            (event ? s.events : s.kernel) << line(now, boot, seq, QStringLiteral("critical"), event ? QStringLiteral("d3cold") : QString(), QStringLiteral("D3cold"), text);
+        };
+        for (const bool event : {true, false}) failure(QStringLiteral("nvme 0000:02:00.0"), 5, bootA, event);
+        CHECK(has(hc::report(QStringLiteral("HC14"), s), Level::Ok, QStringLiteral("No failed power transition")));
+        failure(QStringLiteral("vfio-pci 0000:01:00.0"), 6, bootA, true);
+        failure(QStringLiteral("vfio-pci 0000:01:00.0"), 6, bootA.left(8), false);   // the short form of the same boot
+        CHECK(has(hc::report(QStringLiteral("HC14"), s), Level::Review, QStringLiteral("1 failed or slow")));
+        failure(QStringLiteral("vfio-pci 0000:01:00.0"), 6, bootB, false);           // the same number in another boot
+        failure(QStringLiteral("nvidia 0000:03:00.0"), 7, bootA, false);             // a GPU that is gone now
+        CHECK(has(hc::report(QStringLiteral("HC14"), s), Level::Review, QStringLiteral("3 failed or slow")));
+    }
+
     // Feature 26: 2 GiB a day on a 100 GiB disk with 10 GiB left: about 5 days.
     {
         hc::Sources s = empty;
@@ -552,6 +610,26 @@ int main(int argc, char **argv) {
         CHECK(has(drain, Level::Review, QStringLiteral("Connected devices: usb:1234:5678@1-2")));
         CHECK(!drain.tables.isEmpty());
         for (const QStringList &row : drain.tables.first().rows) CHECK(row.first() != QStringLiteral("Mode: adapter"));
+    }
+
+    // Sleeps that form no two groups of one kind are not a good comparison.
+    {
+        hc::Sources s = empty;
+        const auto sleep = [&](const QString &mode, double after) {
+            s.sleeps << QJsonObject{{"start", double(now - 40000)}, {"end", double(now - 40000 + 2 * 3600)}, {"mode", mode}, {"energy_before", 60.0},
+                                    {"energy_after", after}, {"full", 60.0}, {"dgpu_before", "suspended"}, {"status_before", "Discharging"}};
+        };
+        const auto unknown = [&] {
+            const auto r = hc::report(QStringLiteral("HC43"), s);
+            return r.findings.size() == 1 && has(r, Level::Unknown, QStringLiteral("Too few sleeps to compare"));
+        };
+        sleep(QStringLiteral("deep"), 36);   // 20 % an hour
+        CHECK(unknown());
+        sleep(QStringLiteral("deep"), 36);
+        sleep(QStringLiteral("s2idle"), 36);
+        CHECK(unknown());                    // one sleep in the second mode
+        sleep(QStringLiteral("s2idle"), 36);
+        CHECK(has(hc::report(QStringLiteral("HC43"), s), Level::Ok, QStringLiteral("No group drains clearly more")));
     }
 
     // HC30: an unreadable compositor response does not mean the display is healthy.
