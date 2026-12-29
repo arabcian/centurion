@@ -69,6 +69,16 @@ public:
         return in >= Never - 1 ? Never : std::max(0.0, in - lead);
     }
 
+    /// Another song: its beat has nothing to do with the last one's.
+    void forgetRhythm() {
+        tracker_ = {};
+        uneven_ = {};
+        tracked_.fill(0);
+        drums_.fill(-1000);
+        repeat_ = 0;
+        even_ = false;
+    }
+
     /// Takes the newest samples (interleaved stereo, 16 bit). `seconds` have passed since the last call.
     void hear(QByteArrayView pcm, double seconds) {
         constexpr int frame = 2 * sizeof(qint16);
