@@ -350,6 +350,11 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             if (started) recover(tr("The audio monitor disconnected."));
             else stop(tr("Could not start the audio monitor."));
         } else {
+            // A screen effect that hears sound keeps its picture; the source is started again, a few times.
+            if (usesScreen(mode_) && lighting::hearsSound(mode_)) {
+                if (monitorRetries_ > 0) { --monitorRetries_; QTimer::singleShot(MonitorRetryMs, this, &ReactiveLighting::syncMonitor); }
+                else status_ = tr("The audio monitor disconnected. The effect follows the screen only.");
+            }
             Q_EMIT changed();
         }
         startPending();
@@ -1444,6 +1449,11 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
 QByteArray ReactiveLighting::freshSound(qsizetype atLeast) {
     const qsizetype held = qsizetype(held_ * lighting::AudioRate) * lighting::AudioSampleBytes;
     if (const QByteArray came = sound_->take(); !came.isEmpty()) {
+        if (monitorRetries_ == 0 && usesScreen(mode_)) {  // heard again: the warning is over
+            status_.clear();
+            Q_EMIT changed();
+        }
+        monitorRetries_ = MonitorRetries;
         unheard_ = std::min(unheard_ + came.size(), held + lighting::AudioRate / 4 * lighting::AudioSampleBytes);
         pcm_ = (pcm_ + came).right(std::max(unheard_, held + lighting::AudioBlockBytes));
         lastAudio_.start();
