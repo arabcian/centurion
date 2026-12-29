@@ -4270,6 +4270,16 @@ void OptimizeTab::fillAutotuneContexts() {
     autoCtx_->setCurrentIndex(std::max(0, autoCtx_->findData(sel)));
 }
 
+static const QString REST_DISCARDED = QStringLiteral("optimization/calibration_rest_discarded");
+
+/// The interrupted calibration that can go on: none while one runs or waits, or after "Discard".
+static calibrationplan::Rest unfinishedCalibration(const calibrationjob::Status &job) {
+    const QString boot = readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json")).value("state").toString();
+    if ((job.active && !job.stale) || boot == QLatin1String("running") || boot == QLatin1String("waiting")) return {};
+    auto rest = calibrationplan::parseRest(readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-resume.json")));
+    return rest.valid() && QSettings().value(REST_DISCARDED).toString() != rest.id ? rest : calibrationplan::Rest{};
+}
+
 void OptimizeTab::refreshCalibrationStatus() {
     if (!calLabel_) return;
     const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
@@ -4330,6 +4340,7 @@ void OptimizeTab::refreshCalibrationStatus() {
         t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
     else t = studio_ ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
                      : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    if (const auto rest = unfinishedCalibration(job); rest.valid()) t += QLatin1Char(' ') + tr("An unfinished calibration with %1 min left can be resumed.").arg(rest.minutes);
     calLabel_->setText(t);
 }
 
@@ -4359,9 +4370,12 @@ void OptimizeTab::openCalibration(bool atBoot) {
     const QString LIMIT = QStringLiteral("optimization/calibration_write_limit");
     setup.writeLimit = std::clamp(QSettings().value(LIMIT, calibrationplan::WRITE_LIMIT).toInt(), 1, 200);
     setup.locale = QLocale(i18n::effective());
+    setup.rest = unfinishedCalibration(job);
     CalibrationDialog dlg(setup, this);
-    if (dlg.exec() != QDialog::Accepted) return;
-    QSettings().setValue(LIMIT, dlg.writeLimit());
+    const bool go = dlg.exec() == QDialog::Accepted;
+    if (dlg.restDiscarded()) { QSettings().setValue(REST_DISCARDED, setup.rest.id); refreshCalibrationStatus(); }
+    if (!go) return;
+    if (!dlg.resumed()) QSettings().setValue(LIMIT, dlg.writeLimit());
     if (!dlg.atBoot()) { startCalibration(dlg.request()); return; }
     privileged::run(helperForOp(QStringLiteral("calibrate_on_boot")), dlg.request(), this, [this](const privileged::Result &r) {
         if (!r.ok()) { QMessageBox::warning(this, tr("Calibration"), tr("The calibration was not scheduled: %1").arg(r.message())); return; }
