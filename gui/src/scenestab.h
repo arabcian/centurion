@@ -46,8 +46,9 @@ public:
     /// What a scene sets, in a few words ("Custom · RGB"); empty when nothing of note.
     static QString summary(const scenes::Scene &scene);
     /// What *Capture current* stores: the writable firmware attributes as they read now. `wmiUnread`: the
-    /// GPU cTGP / boost values (WMI) were not read back this session, so they are missing.
-    static QMap<QString, int> firmwareSnapshot(MainWindow *win, bool *wmiUnread = nullptr);
+    /// GPU cTGP / boost values (WMI) were not read back this session, so they are missing. `unread`: every writable
+    /// attribute without a usable value; 0 is none, the helpers refuse to write it.
+    static QMap<QString, int> firmwareSnapshot(MainWindow *win, bool *wmiUnread = nullptr, QStringList *unread = nullptr);
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -57,6 +58,8 @@ private:
     void filterList();
     QLineEdit *sceneSearch_ = nullptr;
     quint64 editorRevision_ = 0;
+    // One count per field that a capture fills later: a newer capture or an edit of the field makes the reading stale.
+    quint64 fanBoostEdit_ = 0, fanTableEdit_ = 0, screenBrightEdit_ = 0;
     void reloadList(const QString &select = {});
     void select(const QString &name);
     void setEditor(const scenes::Scene &s);
@@ -73,6 +76,7 @@ private:
     void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
+    bool matchesDisk();
     void importSettings(const QString &path);
     void newScene(bool duplicate);
     void deleteScene();

@@ -590,7 +590,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     pop->setToolTip(tr("Apply the previous scene from this session"));
     if (ll) { stackRow->addWidget(push); stackRow->addWidget(pop); ll->addLayout(stackRow); }
     connect(push,&QPushButton::clicked,this,[this] {
-        if (loaded_.name.isEmpty() || (hasUnappliedChanges() && !saveCurrent())) return;
+        if (loaded_.name.isEmpty() || (hasUnappliedChanges() ? !saveCurrent() : !matchesDisk())) return;
         eng_->pushScene(loaded_.name);
     });
     connect(pop,&QPushButton::clicked,eng_,&SceneEngine::popScene);
@@ -716,7 +716,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     g->addWidget(muted(tr("Fan curve")), row, 0);
     g->addWidget(fanTableLabel_, row, 1, 1, 2);
     g->addWidget(fanClear_, row++, 3);
-    addRow(tr("Fan boost"), fan_, tr("EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too."));
+    addRow(tr("Fan boost"), fan_, tr("EC Full Speed flag (the Turbo fan switch). Applied before the power profile and checked again after it; Capture current reads it too."));
 
     if (win_->ryzen() || win_->intel()) {
         cpu_ = new QComboBox;
@@ -1545,12 +1545,13 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);dlg.exec();
     });
     connect(fwCapture_, &QPushButton::clicked, this, &ScenesTab::captureFirmware);
-    connect(fanClear_, &QPushButton::clicked, this, [this] { fanTable_.clear(); updateFanTableLabel(); updateDirty(); });
+    connect(fanClear_, &QPushButton::clicked, this, [this] { ++fanTableEdit_; fanTable_.clear(); updateFanTableLabel(); updateDirty(); });
     connect(fwClear_, &QPushButton::clicked, this, [this] { firmware_.clear(); updateFirmwareLabel(); updateDirty(); });
     for (QComboBox *c : {profile_, cpu_, gpu_, tuning_, lightProfile_, lightBright_, fan_, panelOd_, kbdLevel_, refresh_})
         if (c) connect(c, &QComboBox::currentIndexChanged, this, [this] { if (!filling_) updateDirty(); });
     connect(command_, &QLineEdit::textChanged, this, [this] { if (!filling_) updateDirty(); });
-    connect(screenBright_, &QSpinBox::valueChanged, this, [this] { if (!filling_) updateDirty(); });
+    connect(screenBright_, &QSpinBox::valueChanged, this, [this] { ++screenBrightEdit_; if (!filling_) updateDirty(); });
+    connect(fan_, &QComboBox::currentIndexChanged, this, [this] { ++fanBoostEdit_; });
     connect(auto_, &QCheckBox::toggled, this, [this](bool on) { resume_->setEnabled(on); if (!filling_) storeAuto(); });
     connect(resume_, &QCheckBox::toggled, this, [this] { if (!filling_) storeAuto(); });
     for (QComboBox *c : {onAc_, onBattery_})
@@ -1756,7 +1757,7 @@ Scene ScenesTab::fromEditor() const {
     s.platformProfile = profile_->currentData().toString();
     s.firmware = firmware_;
     s.fanTable = fanTable_;
-    if (cpu_) s.cpu = decode(cpu_->currentData().toString());
+    s.cpu = cpu_ ? decode(cpu_->currentData().toString()) : loaded_.cpu;  // no CPU page here: keep what the scene file says
     s.gpu = decode(gpu_->currentData().toString());
     s.tuning = decode(tuning_->currentData().toString());
     if (lightProfile_) {
@@ -1799,7 +1800,10 @@ void ScenesTab::fillRefresh(double keep) {
         double best = 0.5;
         for (int k = 1; k < refresh_->count(); ++k)
             if (const double d = std::abs(refresh_->itemData(k).toDouble() - keep); d < best) { best = d; i = k; }
-        if (i > 0) refresh_->setItemData(i, keep);  // the stored value: opening a scene does not change it
+        if (i > 0) {  // the stored value, and a label that says so: opening a scene does not change it
+            refresh_->setItemData(i, keep);
+            refresh_->setItemText(i, QStringLiteral("%1 Hz").arg(keep, 0, 'f', digits(keep)));
+        }
         if (i == 0) { refresh_->addItem(tr("%1 Hz  (not offered now)").arg(keep, 0, 'f', digits(keep)), keep); i = refresh_->count() - 1; }
     }
     refresh_->setCurrentIndex(i);
@@ -1856,10 +1860,11 @@ void ScenesTab::syncExtraRows() {
 void ScenesTab::captureScreenBrightness() {
     auto *p = new QProcess(this);
     consolelog::watch(p);
-    connect(p, &QProcess::finished, this, [this, p, revision = editorRevision_](int, QProcess::ExitStatus) {
+    connect(p, &QProcess::finished, this, [this, p, revision = editorRevision_, edit = ++screenBrightEdit_](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed().split('\n').last()).object();
         p->deleteLater();
         if (revision != editorRevision_) { captureDiscarded(); return; }
+        if (edit != screenBrightEdit_) return;
         if (!o.value("ok").toBool()) { setStatus(tr("Could not read the screen brightness: %1").arg(o.value("error").toString("centurion-display failed")), theme::WARN); return; }
         screenBright_->setValue(std::clamp(o.value("percent").toInt(), 1, 100));
         setStatus(tr("Screen brightness %1 % captured (%2).").arg(screenBright_->value()).arg(o.value("device").toString()), theme::OK);
@@ -2106,14 +2111,16 @@ void ScenesTab::updateFanTableLabel() {
     fanTableLabel_->setText(fanTable_.isEmpty() ? tr("unchanged") : l.join(QStringLiteral(" · ")));
 }
 
-QMap<QString, int> ScenesTab::firmwareSnapshot(MainWindow *win, bool *wmiUnread) {
+QMap<QString, int> ScenesTab::firmwareSnapshot(MainWindow *win, bool *wmiUnread, QStringList *unread) {
     QMap<QString, int> fw;
     bool hasWmi = false;
-    for (const FwAttr &a : FwattrTab::discover()) {
-        if (a.viaWmi()) { hasWmi = true; continue; }
-        if (a.ranged && !a.readOnly && a.current > 0) fw.insert(a.name, a.current);
-    }
     const QMap<QString, int> wmi = win->fwattr() ? win->fwattr()->wmiValues() : QMap<QString, int>();
+    for (const FwAttr &a : FwattrTab::discover()) {
+        if (a.viaWmi()) hasWmi = true;
+        else if (!a.ranged || a.readOnly) continue;
+        else if (a.current > 0) { fw.insert(a.name, a.current); continue; }
+        if (unread && !wmi.contains(a.name)) *unread << a.name;
+    }
     for (auto it = wmi.cbegin(); it != wmi.cend(); ++it) fw.insert(it.key(), it.value());
     if (wmiUnread) *wmiUnread = hasWmi && wmi.isEmpty();
     return fw;
@@ -2125,17 +2132,26 @@ void ScenesTab::captureDiscarded() {
 
 void ScenesTab::captureFirmware() {
     bool wmiUnread = false;
-    const QMap<QString, int> fw = firmwareSnapshot(win_, &wmiUnread);
-    if (fw.isEmpty()) {
+    QStringList unread;
+    const QMap<QString, int> fw = firmwareSnapshot(win_, &wmiUnread, &unread);
+    if (fw.isEmpty() && unread.isEmpty()) {
         // No firmware attributes: the fan curve alone can still be captured.
         captureFanTable(QString());
         setStatus(tr("This machine exposes no writable firmware attributes."), theme::WARN);
         return;
     }
-    firmware_ = fw;
+    // What could not be read keeps the value the scene has, and is named.
+    QStringList missing, kept;
+    for (const QString &name : std::as_const(unread))
+        if (!firmware_.contains(name)) missing << fwShown(name).name;
+    for (auto it = firmware_.cbegin(); it != firmware_.cend(); ++it)
+        if (!fw.contains(it.key()) && !readOnlyAttr(it.key())) kept << fwShown(it.key()).name;
+    firmware_.insert(fw);
     QString note = tr("Captured %1 firmware value(s).").arg(fw.size());
+    if (!kept.isEmpty()) note += QLatin1Char(' ') + tr("Not readable now, saved value kept: %1.").arg(kept.join(QStringLiteral(", ")));
+    if (!missing.isEmpty()) note += QLatin1Char(' ') + tr("Not readable now, not captured: %1.").arg(missing.join(QStringLiteral(", ")));
     if (wmiUnread) note += QLatin1Char(' ') + tr("The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.");
-    if (profile_->currentData().toString() != QLatin1String("custom") && profile_->findData(QStringLiteral("custom")) >= 0) {
+    if (!fw.isEmpty() && profile_->currentData().toString() != QLatin1String("custom") && profile_->findData(QStringLiteral("custom")) >= 0) {
         profile_->setCurrentIndex(profile_->findData(QStringLiteral("custom")));
         note += QLatin1Char(' ') + tr("Power profile set to Custom (required for these).");
     }
@@ -2144,9 +2160,10 @@ void ScenesTab::captureFirmware() {
     setStatus(note, theme::OK);
     // The EC fan boost state belongs to the same custom-mode snapshot.
     privileged::run(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
-                    [this, note, revision = editorRevision_](const privileged::Result &r) {
+                    [this, note, revision = editorRevision_, edit = ++fanBoostEdit_](const privileged::Result &r) {
                         if (!r.ok()) return;
                         if (revision != editorRevision_) { captureDiscarded(); return; }
+                        if (edit != fanBoostEdit_) return;
                         fan_->setCurrentIndex(std::max(0, fan_->findData(r.json.value("on").toBool() ? 1 : 0)));
                         updateDirty();
                         setStatus(note + QLatin1Char(' ') + (r.json.value("on").toBool() ? tr("Fan boost: turbo.") : tr("Fan boost: auto.")), theme::OK);
@@ -2158,11 +2175,12 @@ void ScenesTab::captureFirmware() {
 // the fan-table interface answer "unsupported" and simply keep it unchanged.
 void ScenesTab::captureFanTable(const QString &note) {
     privileged::run(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_table", "get"}}, this,
-                    [this, note, revision = editorRevision_](const privileged::Result &r) {
+                    [this, note, revision = editorRevision_, edit = ++fanTableEdit_](const privileged::Result &r) {
                         if (!r.ok()) return;
                         const QJsonArray a = r.json.value("levels").toArray();
                         if (a.size() != 10) return;
                         if (revision != editorRevision_) { captureDiscarded(); return; }
+                        if (edit != fanTableEdit_) return;
                         fanTable_.clear();
                         for (const QJsonValue &v : a) fanTable_ << v.toInt();
                         updateFanTableLabel();
@@ -2203,8 +2221,27 @@ void ScenesTab::applyCurrent() {
             return;
         }
         if (!saveCurrent()) return;
-    }
+    } else if (!matchesDisk()) return;
     eng_->apply(loaded_.name);
+}
+
+/// The engine applies the scene file, Preview shows the editor. False when the file was changed outside meanwhile:
+/// the user may reload it, and then applies what the editor shows.
+bool ScenesTab::matchesDisk() {
+    const auto current = scenes::load(loaded_.name);
+    if (!current || *current == loaded_) return true;  // the engine reports a missing scene
+    QMessageBox box(QMessageBox::Warning, tr("Scene changed on disk"),
+                    tr("Scene '%1' changed on disk after it was opened here, so it would not be applied as shown. Reload it?").arg(loaded_.name),
+                    QMessageBox::Cancel, this);
+    auto *reload = box.addButton(tr("Reload"), QMessageBox::AcceptRole);
+    box.setDefaultButton(reload);
+    box.exec();
+    if (box.clickedButton() != reload) return false;
+    if (const auto latest = scenes::load(loaded_.name)) {
+        setEditor(*latest);
+        setStatus(tr("Scene '%1' was reloaded. Review it, then apply it again.").arg(loaded_.name), theme::WARN);
+    }
+    return false;
 }
 
 void ScenesTab::newScene(bool duplicate) {
@@ -2241,13 +2278,16 @@ void ScenesTab::deleteScene() {
     if (scenes::locked(n)) { setStatus(tr("Unlock this scene first."),theme::WARN); return; }
     if (n.isEmpty()) return;
     // What still points at this scene. Scenes built on it (parent, layer) could no longer be applied: change them first.
-    QMap<QString, QJsonObject> studios;
-    for (const QString &other : scenes::names())
-        if (const auto s = scenes::load(other)) studios.insert(other, s->studio);
+    const auto readStudios = [] {
+        QMap<QString, QJsonObject> studios;
+        for (const QString &other : scenes::names())
+            if (const auto s = scenes::load(other)) studios.insert(other, s->studio);
+        return studios;
+    };
     auto a = eng_->autoConfig();
     QList<std::pair<QString, QString>> rules;
     for (const auto &r : a.rules) rules.append({r.gameMode && r.process.isEmpty() ? QStringLiteral("GameMode") : r.process, r.scene});
-    const auto deps = scenepolicy::dependents(n, studios, rules, a.onAc, a.onBattery);
+    const auto deps = scenepolicy::dependents(n, readStudios(), rules, a.onAc, a.onBattery);
     const auto lines = [](const QList<scenepolicy::Reference> &refs) {
         QStringList out;
         for (const auto &r : refs) {
@@ -2280,6 +2320,13 @@ void ScenesTab::deleteScene() {
     if (a != eng_->autoConfig()) {
         reloadAuto();
         setStatus(tr("Automatic switching changed meanwhile. Review the scene and try deleting again."), theme::WARN);
+        return;
+    }
+    // Nor delete a scene that another one was built on meanwhile. The check and the removal need no lock: no event
+    // loop runs between them, and the editor, the import and the first-run wizard save scenes on this thread.
+    const auto studios = readStudios();
+    if (scenepolicy::dependents(n, studios, rules, a.onAc, a.onBattery) != deps) {
+        setStatus(tr("The scenes that use '%1' changed meanwhile. Review them and try deleting again.").arg(n), theme::WARN);
         return;
     }
     const auto original = a;

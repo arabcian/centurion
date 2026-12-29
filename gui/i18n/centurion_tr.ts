@@ -8943,7 +8943,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Auto (EC fan curve)</source><translation>Otomatik (EC fan eğrisi)</translation></message>
         <message><source>Turbo (EC full speed)</source><translation>Turbo (EC tam hız)</translation></message>
         <message><source>Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; applied only while the scene uses the Custom power profile.</source><translation>Özel moddaki EC fan eğrisi (10 sıcaklık basamağı, seviye 1-10). Yukarıdaki Mevcut durumu yakala düğmesiyle kaydedilir; yalnızca sahne Özel güç profilini kullanıyorsa uygulanır.</translation></message>
-        <message><source>EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden sonra uygulanır; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
+        <message><source>EC Full Speed flag (the Turbo fan switch). Applied before the power profile and checked again after it; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden önce uygulanır, sonrasında yeniden denetlenir; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
         <message><source>CPU curve (Ryzen)</source><translation>CPU eğrisi (Ryzen)</translation></message>
         <message><source>CPU undervolt (Intel)</source><translation>CPU gerilim düşürme (Intel)</translation></message>
         <message><source>A profile saved in the CPU tab. Reset sets every offset back to 0.</source><translation>CPU sekmesinde kaydedilmiş bir profil. Sıfırla, tüm ofsetleri 0'a döndürür.</translation></message>
@@ -8998,6 +8998,13 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
         <message><source>unchanged</source><translation>değiştirilmez</translation></message>
         <message><source>This machine exposes no writable firmware attributes.</source><translation>Bu makinede yazılabilir donanım yazılımı özniteliği yok.</translation></message>
+        <message><source>Not readable now, saved value kept: %1.</source><translation>Şu anda okunamadı, kayıtlı değer korundu: %1.</translation></message>
+        <message><source>Not readable now, not captured: %1.</source><translation>Şu anda okunamadı, yakalanmadı: %1.</translation></message>
+        <message><source>Reload</source><translation>Yeniden yükle</translation></message>
+        <message><source>Scene changed on disk</source><translation>Sahne diskte değişti</translation></message>
+        <message><source>Scene '%1' changed on disk after it was opened here, so it would not be applied as shown. Reload it?</source><translation>'%1' sahnesi burada açıldıktan sonra diskte değişti; bu yüzden göründüğü gibi uygulanmaz. Yeniden yüklensin mi?</translation></message>
+        <message><source>Scene '%1' was reloaded. Review it, then apply it again.</source><translation>'%1' sahnesi yeniden yüklendi. Gözden geçirip yeniden uygulayın.</translation></message>
+        <message><source>The scenes that use '%1' changed meanwhile. Review them and try deleting again.</source><translation>Bu sırada '%1' sahnesini kullanan sahneler değişti. Gözden geçirip silmeyi yeniden deneyin.</translation></message>
         <message><source>Captured %1 firmware value(s).</source><translation>%1 donanım yazılımı değeri kaydedildi.</translation></message>
         <message><source>The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.</source><translation>GPU cTGP/boost değerleri henüz okunmadı. Bunları da eklemek için Donanım Yazılımı Öznitelikleri'ni bir kez açıp yeniden kaydedin.</translation></message>
         <message><source>Power profile set to Custom (required for these).</source><translation>Güç profili Özel yapıldı (bu değerler için gerekli).</translation></message>
