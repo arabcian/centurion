@@ -9,6 +9,9 @@
 //!   * the deadline: a detached copy of this binary (`--tune-trial-worker`) does the same, with or without a window.
 //!     Every other operation does so too before its own work (`locked_mode`), so a killed worker changes nothing. An
 //!     operation that writes (ENDED_BY) does not even wait for the deadline.
+//!
+//! When not everything could be written back, the file stays with "tries" and "retry_ms" (CLOCK_BOOTTIME), and the same
+//! way back is taken again after each of RETRY_MS. Until then an ENDED_BY operation is refused, and nothing can be kept.
 
 use super::*;
 
@@ -16,6 +19,8 @@ const FILE: &str = "/run/centurion/tune/trial.json";
 pub const WORKER_ARG: &str = "--tune-trial-worker";
 /// Operations that write settings of their own: they take a running trial back first.
 pub const ENDED_BY: &[&str] = &["apply", "apply_preset", "apply_scene_preset", "restore", "restore_keys", "restore_defaults", "boot", "calibrate_now"];
+/// The waits between the attempts to take a trial back. After the last one the values stay, named in the risk record.
+const RETRY_MS: [i64; 6] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 pub const RANGE_MS: std::ops::RangeInclusive<u64> = 5_000..=60_000;
 
 /// The request's `trial_ms`: None without one.
@@ -27,7 +32,7 @@ pub fn asked(req: &Value) -> Result<Option<i64>, String> {
     }
 }
 
-pub struct Trial { pub id: String, pub deadline_ms: i64, pub keys: Vec<String>, values: Vec<(String, String)>, before: State, saved: ReplaceSnapshot }
+pub struct Trial { pub id: String, pub deadline_ms: i64, retry_ms: Option<i64>, pub keys: Vec<String>, values: Vec<(String, String)>, before: State, saved: ReplaceSnapshot }
 
 fn decode(text: &str) -> Option<Trial> {
     let v: Value = serde_json::from_str(text).ok()?;
@@ -37,7 +42,7 @@ fn decode(text: &str) -> Option<Trial> {
     let values = v["values"].as_array()?.iter().map(|e| Some((e[0].as_str()?.to_owned(), e[1].as_str()?.to_owned()))).collect::<Option<_>>()?;
     let stamps = v["stamps"].as_object()?.iter().map(|(p, s)| (PathBuf::from(p), s.clone())).collect();
     Some(Trial {
-        id: v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 64)?.to_owned(), deadline_ms: v["deadline_ms"].as_i64()?, keys, values,
+        id: v["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 64)?.to_owned(), deadline_ms: v["deadline_ms"].as_i64()?, retry_ms: v["retry_ms"].as_i64(), keys, values,
         before: State::decode(&v["before"].to_string()).ok()?, saved: ReplaceSnapshot { originals, stamps, ..Default::default() },
     })
 }
@@ -50,6 +55,9 @@ pub fn describe() -> Value { load().map_or(Value::Null, |t| json!({"id": t.id, "
 
 impl Trial {
     pub fn left_ms(&self) -> i64 { self.deadline_ms - centurion_helpers::testing_knobs::boot_ms() }
+
+    /// Until its values go back by themselves: at the deadline, or at the next attempt.
+    pub fn due_in_ms(&self) -> i64 { self.retry_ms.unwrap_or(self.deadline_ms) - centurion_helpers::testing_knobs::boot_ms() }
 
     /// Puts the values of the trial back, with what the record said about them. What happened to other settings meanwhile
     /// (the pressure guard may have taken some back) stays. The reply has the rows a history record is made of.
@@ -133,9 +141,23 @@ pub fn extend(id: &str, ms: i64) -> Value {
     }
 }
 
-/// The trial is over without a confirmation. `back`: its values are gone; otherwise they stay named, so that a freeze
-/// is still put down to them.
+/// Leaves the trial for another attempt. False when there was the last one.
+fn postpone() -> bool {
+    let Some(mut v) = read_root_file(FILE, 8 << 20).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return false };
+    let tries = v["tries"].as_u64().unwrap_or(0) as usize;
+    let Some(wait) = RETRY_MS.get(tries) else { return false };
+    let now = centurion_helpers::testing_knobs::boot_ms();
+    v["tries"] = json!(tries + 1);
+    v["retry_ms"] = json!(now + wait);
+    // Taken back before its time: from here on it is over all the same.
+    v["deadline_ms"] = json!(v["deadline_ms"].as_i64().unwrap_or(now).min(now));
+    write_root_file(FILE, v.to_string().as_bytes()).is_ok()
+}
+
+/// The trial is over without a confirmation. `back`: its values are gone; otherwise they are taken back again later, and
+/// stay named meanwhile and afterwards, so that a freeze is still put down to them.
 pub fn end(back: bool) {
+    if !back && postpone() { return; }
     clear();
     if !back { return; }
     if let Some(mut record) = risk_record().filter(|r| r.trying.is_some()) {
@@ -160,7 +182,7 @@ pub fn worker(id: &str) -> i32 {
     let _ = OP.set(OpInfo { op: "trial".into(), ..Default::default() });
     for _ in 0..600 {
         loop {
-            let Some(left) = load().filter(|t| t.id == id).map(|t| t.left_ms()) else { return 0 };
+            let Some(left) = load().filter(|t| t.id == id).map(|t| t.due_in_ms()) else { return 0 };
             if left <= 0 { break; }
             std::thread::sleep(Duration::from_millis(left.min(500) as u64));
         }
@@ -180,6 +202,7 @@ pub fn decide(req: &Value, keep: bool) -> Value {
     let Some(id) = req["id"].as_str() else { return json!({"ok": false, "error": "id must name the running trial"}) };
     locked(|st| match load().filter(|t| t.id == id) {
         None => json!({"ok": false, "ended": true, "error": "this trial has already ended"}),
+        Some(t) if keep && t.left_ms() <= 0 => json!({"ok": false, "error": "this trial is over; its old values are being written back"}),
         Some(t) if keep => {
             clear();
             let mut out = json!({"ok": true, "kept": true});
