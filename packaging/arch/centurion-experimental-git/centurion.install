@@ -28,5 +28,6 @@ pre_remove() {
             centurion-intel-uv.service centurion-calibrate-boot.service 2>/dev/null || true
     fi
     # Put every tuned value back while the helper is still there (same as uninstall.sh).
-    printf '%s' '{"op":"restore"}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 || true
+    printf '%s' '{"op":"restore"}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
+        || echo "centurion: warning: tune restore failed; some knobs may stay changed until reboot" >&2
 }

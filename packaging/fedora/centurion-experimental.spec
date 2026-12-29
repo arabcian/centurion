@@ -118,7 +118,8 @@ rm -r %{buildroot}%{_sysconfdir}/init.d
 %systemd_preun %{units}
 # Removal (not upgrade): put every tuned value back while the helper is still there.
 if [ $1 -eq 0 ]; then
-    printf '%s' '{"op":"restore"}' | %{_libexecdir}/centurion/tune-helper >/dev/null 2>&1 || :
+    printf '%s' '{"op":"restore"}' | %{_libexecdir}/centurion/tune-helper >/dev/null 2>&1 \
+        || echo "centurion: warning: tune restore failed; some knobs may stay changed until reboot" >&2
 fi
 
 %postun
