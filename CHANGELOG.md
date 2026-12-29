@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Lenovo firmware
+- **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level, GPU power limits and PL1 tau.** Mapped from that BIOS's
+  ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU (RTX 4070:
+  115 W + 25 W = 140 W), PL1 tau only its 13 time steps from 20 to 160 s. These three need no kernel attribute, so they also work before Linux 7.1. The
+  Dynamic Boost floor stays off: this BIOS sets it back to 0.
+  A value outside those lists is refused even if the kernel reports a wider range, and nothing is written while the present value is implausible.
+- **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
+  the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
+
 ## [2026.12.3] - 2026-12-29
 
 ### Optimize and Autotune

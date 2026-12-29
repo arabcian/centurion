@@ -113,6 +113,8 @@ pub const FEATURES: &[Feat] = &[
     Feat { key: "ctgp",       attr: "gpu_nv_ctgp",      id: 0x0202_0000, label: "cTGP",                  unit: "W",  via_acpi: true,  lo: CTGP_MIN, hi: CTGP_FALLBACK_MAX },
     Feat { key: "boost_up",   attr: "gpu_nv_ppab",      id: 0x0201_0000, label: "Dynamic Boost ceiling", unit: "W",  via_acpi: true,  lo: 1,  hi: 25 },
     Feat { key: "boost_down", attr: "gpu_nv_cpu_boost", id: 0x020B_0000, label: "Dynamic Boost floor",   unit: "W",  via_acpi: true,  lo: 1,  hi: 25 },
+    // PL1 time window: only where allowed_values() has the firmware's list of seconds (16IRX8).
+    Feat { key: "pl1_tau",    attr: "ppt_pl1_tau",      id: 0x0107_0000, label: "CPU PL1 tau",           unit: "s",  via_acpi: true,  lo: 20, hi: 160 },
     Feat { key: "ac_offset",  attr: "gpu_nv_ac_offset", id: 0,           label: "CPU+GPU total offset",  unit: "W",  via_acpi: false, lo: 10, hi: 130 },
     Feat { key: "gpu_temp",   attr: "gpu_temp",         id: 0,           label: "GPU temp target",       unit: "°C", via_acpi: false, lo: 75, hi: 87 },
     // CPU limits: written through sysfs; the WMAE id (same numbering as the
@@ -128,10 +130,18 @@ pub const FEATURES: &[Feat] = &[
 
 pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key == key) }
 
-/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE.
+/// Device 2 of the WMAE feature ids: only touched while the dGPU is usable.
+fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
+
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1 tau on KWCN54WW.
 /// A missing kernel range must never make an arbitrary attribute writable.
 pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
-    FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).map(|f| f.key)
+    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| f.via_acpi).map(|f| f.key)
+}
+
+/// The knob behind a kernel attribute. PL1 tau is one only on KWCN54WW: elsewhere the kernel's range is the whole rule.
+fn power_feat(attr: &str, kwcn: bool) -> Option<&'static Feat> {
+    FEATURES.iter().find(|f| f.attr == attr && (kwcn || !f.via_acpi || is_gpu(f)))
 }
 
 pub fn zero_firmware_range(min: i64, max: i64) -> bool { min == 0 && max == 0 }
@@ -586,8 +596,9 @@ fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
 }
 
 pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
-    let Some(f) = FEATURES.iter().find(|f| f.attr == attr) else { return Ok(()) };
+    let Some(f) = power_feat(attr, crate::machine::kwcn_firmware()) else { return Ok(()) };
     if !(f.lo..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
+    refuse_unlisted(f, value, allowed_values(f).as_deref())?;
     if f.key == "ctgp" {
         if !crate::dgpu_usable() { return Err("NVIDIA dGPU is unavailable".into()); }
         let cap = write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?;
@@ -689,13 +700,13 @@ fn power_baseline_refusal(keys: &[(&str, Option<i64>, i64)]) -> Option<Value> {
 }
 
 fn testing_gpu_feature(key: &str) -> Option<&'static Feat> {
-    feat(key).filter(|f| f.via_acpi)
+    feat(key).filter(|f| f.via_acpi && is_gpu(f))
 }
 
 pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
     if !acpi_available() || !crate::dgpu_usable() { return Vec::new(); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
-    FEATURES.iter().filter(|f| f.via_acpi && (
+    FEATURES.iter().filter(|f| f.via_acpi && is_gpu(f) && (
         if caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             power_capability(caps.as_deref(), f.id, false)
         } else { kernel_gpu_power_confirmed(f) }
@@ -709,7 +720,7 @@ pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
 /// The firmware method's value of one unranged GPU limit, for comparison with sysfs. Read-only: loads
 /// no module, and asks the firmware only after support was confirmed.
 pub(crate) fn testing_gpu_read(attr: &str) -> Result<i64, &'static str> {
-    let f = FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).ok_or("not_applicable")?;
+    let f = FEATURES.iter().find(|f| f.via_acpi && is_gpu(f) && f.attr == attr).ok_or("not_applicable")?;
     if !acpi_available() { return Err("acpi_call_missing"); }
     if !crate::dgpu_usable() { return Err("gpu_unavailable"); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
@@ -772,6 +783,56 @@ fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
     zero_firmware_range(min, max) || read_i64(&dir.join("current_value")) == Some(live)
 }
 
+/// LENOVO_DISCRETE_DATA: the values the firmware accepts for a limit it gives no range for, one
+/// {u32 id, u32 value} per instance; ids carry the Custom mode (0xFF) in their second byte.
+const DISCRETE_GUID: &str = "91433B17-B7B7-4640-BB40-34C67349FBEC";
+const DISCRETE_CACHE: &str = "/run/centurion/discrete.json";
+
+fn parse_discrete(reply: &str) -> Option<(u32, i64)> {
+    let b = parse_buf(reply.trim());
+    let u = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+    Some((u(0)?, i64::from(u(4)?)))
+}
+
+/// Sorted, without 0 ("feature off", never written). None when the list does not name the feature.
+fn allowed_in(list: &[(u32, i64)], id: u32) -> Option<Vec<i64>> {
+    let mut v: Vec<i64> = list.iter().filter(|(i, w)| *i == id | 0xFF00 && *w > 0).map(|&(_, w)| w).collect();
+    v.sort_unstable();
+    v.dedup();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Static firmware data (it depends on the GPU fitted), so it is read once per boot.
+fn discrete_values() -> Option<&'static [(u32, i64)]> {
+    static D: std::sync::OnceLock<Option<Vec<(u32, i64)>>> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        let cached = crate::read_root_file(DISCRETE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<(u32, i64)>>(&t).ok());
+        if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
+        let (path, n) = crate::fan_table::wmi_query_path(DISCRETE_GUID).ok()?;
+        if !acpi_available() { modprobe_acpi_call(); }
+        if !acpi_available() || n == 0 || n > 256 { return None; }
+        // One unreadable entry voids the list, as in read_capdata00().
+        let list = (0..n).map(|i| parse_discrete(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)).collect::<Option<Vec<_>>>()?;
+        let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(DISCRETE_CACHE, json!(list).to_string().as_bytes()));
+        Some(list)
+    }).as_deref()
+}
+
+/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS (KWCN54WW) sets
+/// EC0.G1PL back to 0 right after writing it.
+fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
+    if !f.via_acpi || f.key == "boost_down" || !crate::machine::kwcn_firmware() { return None; }
+    allowed_in(discrete_values()?, f.id)
+}
+
+/// A value the firmware does not list is never sent, whatever range the kernel reports.
+fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), String> {
+    match list {
+        Some(list) if !list.contains(&value) => Err(format!("{}: the firmware accepts only {list:?} {}", f.key, f.unit)),
+        _ => Ok(()),
+    }
+}
+
 fn power_wmae_access(f: &Feat) -> bool {
     let caps = capabilities();
     if f.via_acpi {
@@ -781,7 +842,14 @@ fn power_wmae_access(f: &Feat) -> bool {
         if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             return power_capability(caps, f.id, false);
         }
-        return crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
+        // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
+        // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries. An implausible live value
+        // is no baseline to roll back to.
+        if allowed_values(f).is_some() {
+            return (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+                && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+        }
+        return is_gpu(f) && crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
     }
     testing_gpu_access(caps, f.id)
         && (crate::machine::verified_firmware() || cap_usable(f.id, CAP_GET | CAP_SET))
@@ -802,6 +870,8 @@ pub fn status(want_envelope: bool) -> Value {
     // can hang in the kernel, and the Firmware tab asks for this status every time it is shown.
     let gpu_ok = crate::dgpu_usable();
     for f in FEATURES {
+        if f.key == "pl1_tau" && allowed_values(f).is_none() { continue; }  // shown read-only below
+        let gpu_ok = gpu_ok || !is_gpu(f);
         let sys = sysfs_read(f.attr);
         let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": f.via_acpi, "attr": f.attr,
                            "present": sys.is_some(), "wmae_fallback": f.id != 0 && sys.is_none()});
@@ -849,6 +919,11 @@ pub fn status(want_envelope: bool) -> Value {
         if o.get("ranged").is_none() {
             let hi = if f.key == "ctgp" { gpu_cap.unwrap_or(CTGP_FALLBACK_MAX) } else { f.hi };
             o["min"] = json!(f.lo); o["max"] = json!(hi); o["step"] = json!(1); o["ranged"] = json!(false);
+            if let Some(mut list) = allowed_values(f) {
+                list.retain(|v| (f.lo..=hi).contains(v));
+                if let (Some(lo), Some(hi)) = (list.first(), list.last()) { o["min"] = json!(lo); o["max"] = json!(hi); }
+                o["allowed"] = json!(list);
+            }
         }
         vals.insert(f.key.into(), o);
     }
@@ -905,7 +980,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
             let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
             let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
             if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
-            if f.via_acpi && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
+            if f.via_acpi && is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
             // One sysfs read decides the channel (as use_wmae does) and gives the range: every
             // current_value read of a firmware attribute is a WMI call into the EC.
             let sys = if f.via_acpi { None } else { sysfs_read(f.attr) };
@@ -919,11 +994,13 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                     return Err(format!("{key}: firmware write capability unavailable"));
                 }
                 if f.via_acpi {
+                    let list = allowed_values(f);
+                    refuse_unlisted(f, v, list.as_deref())?;
                     if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
                         if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
                             return Err(format!("{key}: outside firmware range or step"));
                         }
-                    } else if !crate::machine::verified_firmware() {
+                    } else if list.is_none() && !crate::machine::verified_firmware() {
                         return Err(format!("{key}: model-specific power range unavailable"));
                     }
                 }
@@ -1533,7 +1610,7 @@ fn flip_backend() -> Option<FlipBackend> {
     else { None }
 }
 
-// Sub-levels and lights (DSDT of SMCN19WW; offered on that verified firmware only) ------
+// Sub-levels and lights (DSDT of SMCN19WW; the lights also from KWCN54WW, which has no sub-levels) ------
 //
 //   WMAE 0x001E0200 / 0x001E0300: power sub-level of Balanced / Performance, 0 = the profile's own
 //     limits, 1-5 = another CPU power table (the GPU driver is told to read its limits again too).
@@ -1553,6 +1630,36 @@ const KEY_SUB_LEVEL: &str = "sub_level";
 
 fn mapped_dsdt() -> bool { acpi_fake().is_some() || crate::machine::verified_firmware() }
 
+// LENOVO_LIGHTING_DATA: the lights this machine has, one 7-byte instance each: {id, control, type, states,
+// default state, levels, default level}. id 0xFF = not fitted. control 1 = through LENOVO_LIGHTING_METHOD,
+// 0 = the keyboard's own (HID) interface. KWCN54WW lists the keyboard as {0, 1, 0, ..} only when it is
+// not an RGB one. LenovoLegionToolkit asks for the same (id, control, type) triples.
+const LIGHTING_DATA_GUID: &str = "4DD5BD84-15A9-47E2-AD65-CC61A5C62FD0";
+
+/// (id, control, type) of the lights; None when the table is missing or not fully readable.
+fn lights_listed() -> Option<Vec<[u8; 3]>> {
+    let (path, n) = if acpi_fake().is_some() { (format!("{FALLBACK_DEV}.WQA4"), 4) }
+                    else { crate::fan_table::wmi_query_path(LIGHTING_DATA_GUID).ok()? };
+    if n == 0 || n > 32 { return None; }
+    (0..n).map(|i| match parse_buf(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)[..] {
+        [id, control, kind, ..] => Some([id, control, kind]),
+        _ => None,
+    }).collect()
+}
+
+/// Whether to offer a firmware light. The white keyboard backlight needs the table's word, and is never
+/// offered on a Legion Pro 7 (all have a per-key RGB keyboard) whatever the table says. For the logo a
+/// missing table is no evidence against it on the 16AFR10H, where the switch was read from the DSDT.
+fn light_fitted(id: u8, list: Option<&[[u8; 3]]>, series: crate::machine::Series, smcn: bool) -> bool {
+    if id == LIGHT_KBD && series == crate::machine::Series::LegionPro7 { return false; }
+    list.map_or(id == LIGHT_LOGO && smcn, |l| l.contains(&[id, 1, 0]))
+}
+
+fn light_offered(id: u8) -> bool {
+    (mapped_dsdt() || crate::machine::kwcn_firmware())
+        && light_fitted(id, lights_listed().as_deref(), crate::machine::info().series, mapped_dsdt())
+}
+
 fn light_path() -> Result<String, String> {
     if acpi_fake().is_some() { return Ok(format!("{FALLBACK_DEV}.WMAF")); }
     crate::fan_table::wmi_method_path(LIGHTING_GUID)
@@ -1568,7 +1675,11 @@ fn light_set(id: u8, state: u8, level: u8) -> Result<(), String> {
     acpi_raw(&format!("{} 0x0 0x2 {{0x{id:02x}, 0x{state:02x}, 0x{level:02x}}}", light_path()?)).map(|_| ())
 }
 fn logo_get() -> Option<bool> {
-    match light_get(LIGHT_LOGO).ok()?.0 { 1 => Some(true), 2 => Some(false), _ => None }
+    logo_state(light_get(LIGHT_LOGO).ok()?.0, crate::machine::kwcn_firmware())
+}
+/// KWCN54WW answers 0 for a logo that is off, the 16AFR10H 2.
+fn logo_state(state: u8, kwcn: bool) -> Option<bool> {
+    match state { 1 => Some(true), 0 if kwcn => Some(false), 2 if !kwcn => Some(false), _ => None }
 }
 fn logo_set(on: bool) -> Result<(), String> {
     if logo_get().is_none() { return Err(format!("{KEY_LOGO}: the firmware reports no such light")); }
@@ -1588,11 +1699,13 @@ fn sub_level_mode() -> Option<(&'static str, u32)> {
 
 fn levels_get(hidden: &[String]) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
-    if !mapped_dsdt() { return m; }
-    // Listed without a value in the other profiles, so the GUI can say why it is off.
-    let sub = sub_level_mode().and_then(|(mode, id)| Some((mode, wmae_get(id).ok().filter(|v| (0..=5).contains(v))?)));
-    m.insert(KEY_SUB_LEVEL.into(), json!({"min": 0, "max": 5, "mode": sub.map(|s| s.0), "value": sub.map(|s| s.1)}));
-    if let Some(v) = kbd_white_get().filter(|_| !hidden.iter().any(|h| h == KEY_KBD_WHITE)) {
+    if mapped_dsdt() {
+        // Listed without a value in the other profiles, so the GUI can say why it is off.
+        let sub = sub_level_mode().and_then(|(mode, id)| Some((mode, wmae_get(id).ok().filter(|v| (0..=5).contains(v))?)));
+        m.insert(KEY_SUB_LEVEL.into(), json!({"min": 0, "max": 5, "mode": sub.map(|s| s.0), "value": sub.map(|s| s.1)}));
+    }
+    if hidden.iter().any(|h| h == KEY_KBD_WHITE) || !light_offered(LIGHT_KBD) { return m; }
+    if let Some(v) = kbd_white_get() {
         m.insert(KEY_KBD_WHITE.into(), json!({"min": 1, "max": 3, "value": v}));
     }
     m
@@ -1602,7 +1715,8 @@ fn levels_get(hidden: &[String]) -> serde_json::Map<String, Value> {
 pub fn level_set(key: &str, value: i64, mode: Option<&str>) -> Value {
     if !acpi_available() { modprobe_acpi_call(); }
     if !acpi_available() { return json!({"ok": false, "error": "acpi_call is not loaded"}); }
-    if !mapped_dsdt() || unsupported_keys().iter().any(|k| k == key) {
+    let offered = if key == KEY_KBD_WHITE { light_offered(LIGHT_KBD) } else { mapped_dsdt() };
+    if !offered || unsupported_keys().iter().any(|k| k == key) {
         return json!({"ok": false, "error": format!("{key}: not supported by this firmware")});
     }
     let r: Result<(), String> = (|| match key {
@@ -1646,7 +1760,7 @@ pub fn wmae_toggles_get() -> Value {
         if cap_usable(FEAT_POWER_LED, CAP_GET | CAP_SET) {
             if let Ok(v @ (0 | POWER_LED_SYNC_ON)) = wmae_get(FEAT_POWER_LED) { put(KEY_POWER_LED_SYNC, v != 0); }
         }
-        if mapped_dsdt() { if let Some(on) = logo_get() { put(KEY_LOGO, on); } }
+        if light_offered(LIGHT_LOGO) { if let Some(on) = logo_get() { put(KEY_LOGO, on); } }
     }
     match flip_backend() {
         Some(FlipBackend::Wmae) if acpi => { if let Ok(v @ (0 | 1)) = wmae_get(0x0003_0000) { put(KEY_FLIP, v == 1); } }
@@ -1683,7 +1797,7 @@ pub fn wmae_toggle_set(key: &str, on: bool) -> Value {
     } else if key == KEY_USB_BATTERY {
         usb_battery_set(on)
     } else if key == KEY_LOGO {
-        if mapped_dsdt() { logo_set(on) } else { Err(format!("{key}: not verified on this firmware")) }
+        if light_offered(LIGHT_LOGO) { logo_set(on) } else { Err(format!("{key}: not verified on this firmware")) }
     } else if key == KEY_POWER_LED_SYNC {
         if !cap_usable(FEAT_POWER_LED, CAP_GET | CAP_SET) { Err(format!("{key}: not in this firmware's capability list")) }
         else {
@@ -2079,6 +2193,7 @@ mod tests {
             assert_eq!(wmae_set_expr(path, id, value), format!("{path} 0x0 0x12 {set_tail}"));
         }
         assert_eq!(gpu_wmae_key("ppt_pl1_spl"), None);
+        assert_eq!(gpu_wmae_key("ppt_pl1_tau"), None, "only on the BIOS that lists its values");
         assert_eq!(gpu_wmae_key("gpu_temp"), None);
         assert_eq!(gpu_wmae_key("dgpu_enable"), None);
     }
@@ -2210,6 +2325,56 @@ mod tests {
         // Read-only: every id in the stream is a fan-speed getter (0x0403xxxx), never a setter.
         assert!(EC_FANS.iter().all(|&(_, id)| id >> 16 == 0x0403));
     }
+    #[test]
+    fn firmware_lights_follow_the_lighting_table() {
+        use crate::machine::Series::{LegionPro5, LegionPro7};
+        // KWCN54WW's WQA4: white keyboard and logo, RGB keyboard without a logo.
+        let white = [[0, 1, 0], [0xFF, 0, 0], [3, 1, 0], [4, 1, 0]];
+        let rgb = [[0, 0, 1], [0xFF, 0, 0], [0xFF, 1, 0], [4, 1, 0]];
+        assert!(light_fitted(LIGHT_KBD, Some(&white), LegionPro5, false) && light_fitted(LIGHT_LOGO, Some(&white), LegionPro5, false));
+        assert!(!light_fitted(LIGHT_KBD, Some(&rgb), LegionPro5, false) && !light_fitted(LIGHT_LOGO, Some(&rgb), LegionPro5, false));
+        assert!(!light_fitted(LIGHT_KBD, None, LegionPro5, false) && !light_fitted(LIGHT_LOGO, None, LegionPro5, false));
+        // Legion Pro 7: per-key RGB, whatever the table says; the logo stays when there is no table.
+        assert!(!light_fitted(LIGHT_KBD, Some(&white), LegionPro7, true) && !light_fitted(LIGHT_KBD, None, LegionPro7, true));
+        assert!(light_fitted(LIGHT_LOGO, None, LegionPro7, true) && !light_fitted(LIGHT_LOGO, Some(&rgb), LegionPro7, true));
+        assert_eq!([0, 1, 2].map(|s| logo_state(s, true)), [Some(false), Some(true), None]);
+        assert_eq!([0, 1, 2].map(|s| logo_state(s, false)), [None, Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn discrete_gpu_limits() {
+        assert_eq!(parse_discrete("{0x00, 0xFF, 0x02, 0x02, 0x50, 0x00, 0x00, 0x00}"), Some((0x0202_FF00, 80)));
+        assert_eq!(parse_discrete("{0x00, 0xFF, 0x02, 0x02}"), None);
+        let list = [(0x0202_FF00, 85), (0x0201_FF00, 0), (0x0201_FF00, 15), (0x0202_FF00, 80), (0x0202_FF00, 85), (0, 0)];
+        assert_eq!(allowed_in(&list, 0x0202_0000), Some(vec![80, 85]));
+        assert_eq!(allowed_in(&list, 0x0201_0000), Some(vec![15]), "0 is never offered");
+        assert_eq!(allowed_in(&list, 0x020B_0000), None);
+        // PL1 tau: Intel's time-window steps, not a range.
+        let tau = [160, 20, 24, 0, 28].map(|s| (0x0107_FF00, s));
+        assert_eq!(allowed_in(&tau, feat("pl1_tau").unwrap().id), Some(vec![20, 24, 28, 160]));
+        assert!(!is_gpu(feat("pl1_tau").unwrap()) && ["ctgp", "boost_up", "boost_down"].iter().all(|k| is_gpu(feat(k).unwrap())));
+    }
+
+    #[test]
+    fn pl1_tau_changes_nothing_on_other_models() {
+        // The kernel publishes ppt_pl1_tau elsewhere too, with ranges of its own (1-28 s and the like).
+        assert_eq!(check_power_attribute("ppt_pl1_tau", 8), Ok(()));
+        assert!(power_feat("ppt_pl1_tau", false).is_none() && power_feat("ppt_pl1_tau", true).is_some());
+        assert!(power_feat("gpu_nv_ctgp", false).is_some() && power_feat("ppt_pl1_spl", false).is_some());
+        // Its values are a list, so the Testing page, which samples ranges, never gets it.
+        assert!(testing_gpu_feature("pl1_tau").is_none() && testing_gpu_feature("ctgp").is_some());
+        assert_eq!(testing_gpu_read("ppt_pl1_tau"), Err("not_applicable"));
+    }
+
+    #[test]
+    fn a_listed_limit_takes_no_other_value() {
+        let (tau, ctgp) = (feat("pl1_tau").unwrap(), feat("ctgp").unwrap());
+        for v in [i64::MIN, -1, 0, 43, 161, 1 << 32 | 56, i64::MAX] { assert!(refuse_unlisted(tau, v, Some(&[20, 56, 160])).is_err(), "{v}"); }
+        assert_eq!(refuse_unlisted(tau, 56, Some(&[20, 56, 160])), Ok(()));
+        assert!(refuse_unlisted(ctgp, 83, Some(&[80, 85])).is_err() && refuse_unlisted(ctgp, 80, Some(&[])).is_err());
+        assert_eq!(refuse_unlisted(ctgp, 83, None), Ok(()), "no list: the range checks decide");
+    }
+
     #[test]
     fn wmae_id_le() {
         assert_eq!(0x0202_0000u32.to_le_bytes(), [0, 0, 2, 2]);

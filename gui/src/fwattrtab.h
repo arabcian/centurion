@@ -29,6 +29,7 @@ struct FwAttr {
     // instead through the Lenovo WMI method via acpi_call (legion-gpu-helper).
     QString wmiKey;              // helper knob key; empty = normal sysfs attribute
     int wmiMin = 0, wmiMax = 0;  // range used for these (none from firmware)
+    QList<int> wmiAllowed;       // the only values this firmware accepts (ascending); empty = the whole range
     bool viaWmi() const { return !wmiKey.isEmpty(); }
 };
 

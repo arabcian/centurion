@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <QFontMetrics>
 #include <memory>
+#include <numeric>
 #include "fwattrtab.h"
 #include "hometab.h"
 #include "nextbootcheck.h"
@@ -129,6 +130,7 @@ static const WmiKnob WMI_KNOBS[] = {
     {"gpu_nv_ctgp", "ctgp", 5, 150},
     {"gpu_nv_ppab", "boost_up", 1, 25},
     {"gpu_nv_cpu_boost", "boost_down", 1, 25},
+    {"ppt_pl1_tau", "pl1_tau", 20, 160},
 };
 // Shown, never written (not even by a scene): dgpu_enable is the same firmware call as
 // GameZone NotifyDGPUStatus — a write runs \_SB.GZFD.HTPL, which ejects the dGPU from the
@@ -161,6 +163,11 @@ static QString rangeCacheMachine() {
 #endif
     const auto id = [](const char *f) { return sysinfo::dmi(QString::fromLatin1(f)).value_or(QString()).trimmed(); };
     return id("product_name") + QLatin1Char('|') + id("bios_version");
+}
+/// PL1 tau is written only on the BIOS whose tables list its values (legion_wmi::allowed_values): 16IRX8, KWCN54WW.
+static bool knobHere(const WmiKnob &k) {
+    const QString machine = rangeCacheMachine();
+    return k.key != QLatin1String("pl1_tau") || (machine.startsWith(QLatin1String("82WK")) && machine.endsWith(QLatin1String("|KWCN54WW")));
 }
 static QJsonObject readRangeCache() {
     QFile f(rangeCacheFile());
@@ -221,7 +228,7 @@ QList<FwAttr> FwattrTab::discover() {
             if (readOnlyAttr(name)) { f.readOnly = true; f.ranged = false; out.append(f); continue; }
             if (!f.ranged)
                 for (const WmiKnob &k : WMI_KNOBS)
-                    if (name == QLatin1String(k.attr)) { f.wmiKey = QString::fromLatin1(k.key); f.wmiMin = k.lo; f.wmiMax = k.hi; }
+                    if (name == QLatin1String(k.attr) && knobHere(k)) { f.wmiKey = QString::fromLatin1(k.key); f.wmiMin = k.lo; f.wmiMax = k.hi; }
             out.append(f);
         }
     }
@@ -232,7 +239,7 @@ QList<FwAttr> FwattrTab::discover() {
     const QJsonObject cache = readRangeCache();
     const QString dev = out.isEmpty() ? cache.value("_device").toString(QStringLiteral("lenovo-wmi-other-0")) : out.first().device;
     for (const WmiKnob &k : WMI_KNOBS) {
-        if (have(k.attr)) continue;
+        if (have(k.attr) || !knobHere(k)) continue;
         const QJsonObject c = cache.value(QLatin1String(k.attr)).toObject();
         FwAttr f;
         f.device = dev; f.name = QString::fromLatin1(k.attr);
@@ -650,6 +657,7 @@ static LimitLook limitLook(const FwAttr &a) {
     if (n == QLatin1String("ppt_pl3_fppt")) return {t("Fast package power"), t("Fast package power tracking limit"), "fast", "W", 2};
     if (n == QLatin1String("ppt_cpu_cl")) return {t("Cross loading power"), t("CPU cross loading power limit"), "cross", "W", 3};
     if (n == QLatin1String("cpu_temp")) return {t("Thermal limit"), t("CPU thermal load limit"), "temp", "°C", 4};
+    if (n == QLatin1String("ppt_pl1_tau")) return {t("PL1 time window"), t("CPU PL1 tau"), "clock", "s", 5};
     if (n == QLatin1String("gpu_nv_ctgp")) return {t("Graphics power"), t("Configurable TGP"), "card", "W", 0};
     if (n == QLatin1String("gpu_nv_ppab")) return {t("Performance aware boost"), t("Power aware boost limit"), "gauge", "W", 1};
     if (n == QLatin1String("gpu_nv_cpu_boost")) return {t("GPU to CPU boost"), t("Dynamic boost limit"), "transfer", "W", 2};
@@ -928,7 +936,8 @@ void FwattrTab::rebuild() {
                     connect(spin, &QSpinBox::valueChanged, this, &FwattrTab::refreshDrafts);
                 }
             }
-            if (group == QLatin1String("CPU") && !tauSlider_) {
+            const auto isTau = [](const FwAttr &a) { return a.viaWmi() && a.name == QLatin1String("ppt_pl1_tau"); };
+            if (group == QLatin1String("CPU") && !tauSlider_ && std::none_of(items.cbegin(), items.cend(), isTau)) {
                 // PL1 tau: laid out like the rows above but never editable (no kernel attribute; on AMD
                 // nothing in the ACPI tables passes a write on). Hidden until the EC has been read.
                 const QString tip = QStringLiteral(
@@ -979,7 +988,7 @@ void FwattrTab::rebuild() {
             }
             // Explain the WMI rows right under the box that contains them.
             bool anyWmi = false;
-            for (const FwAttr &a : items) anyWmi |= a.viaWmi();
+            for (const FwAttr &a : items) anyWmi |= a.viaWmi() && !isTau(a);  // the note is about the GPU limits
             if (anyWmi) {
                 auto *note = new QLabel(tr("<span style='color:%1'>⚙</span> <b>cTGP</b>, <b>power performance aware boost</b> and <b>GPU to CPU dynamic "
                     "boost</b> are reported by the firmware without a valid range (min = max = 0), so the kernel refuses "
@@ -1066,6 +1075,9 @@ bool FwattrTab::touched(const Row &r) {
 /// in firmware-specific ways, so it's never sent).
 int FwattrTab::snapped(const Row &r) const {
     const int v = r.spin->value();
+    if (r.info.viaWmi() && !r.info.wmiAllowed.isEmpty())  // the firmware's own list; a value in between goes to the nearest one
+        return *std::min_element(r.info.wmiAllowed.cbegin(), r.info.wmiAllowed.cend(),
+                                 [v](int a, int b) { return std::abs(a - v) < std::abs(b - v); });
     if (r.info.viaWmi() || !r.info.ranged || r.info.step <= 1) return v;
     const int first = std::max(0, (1 - r.info.min + r.info.step - 1) / r.info.step);
     const int last = (r.info.max - r.info.min) / r.info.step;
@@ -1251,7 +1263,7 @@ void FwattrTab::applySysfs(const QList<int> &changed, const QJsonArray &items, c
 QJsonObject FwattrTab::wmiRequest(const QString &op, const QList<int> &indices) const {
     QJsonObject values, expected;
     for (int i : indices) {
-        values[rows_[i].info.wmiKey] = rows_[i].spin->value();
+        values[rows_[i].info.wmiKey] = snapped(rows_[i]);
         expected[rows_[i].info.wmiKey] = rows_[i].info.current;
     }
     return {{"op", op}, {"values", values}, {"expected", expected}};
@@ -1302,7 +1314,7 @@ void FwattrTab::applyWmi(const QList<int> &indices, const QJsonArray &undo) {
         QStringList changes;
         for (int index : indices) {
             const Row &row = rows_[index];
-            changes << tr("%1: %2 → %3").arg(row.info.wmiKey).arg(row.info.current).arg(row.spin->value());
+            changes << tr("%1: %2 → %3").arg(row.info.wmiKey).arg(row.info.current).arg(snapped(row));
         }
         comparison_->appendPlainText(tr("Before apply → requested (WMAE): %1").arg(changes.join(", ")));
     }
@@ -1404,6 +1416,12 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                     row.spin->setRange(lo, hi);
                     if (row.slider) row.slider->setRange(lo, hi);
                 }
+                row.info.wmiAllowed.clear();
+                const auto allowed = o.value("allowed").toArray();
+                for (const auto &a : allowed) row.info.wmiAllowed << a.toInt();
+                int step = 0;  // the largest one that reaches every listed value
+                for (const int a : std::as_const(row.info.wmiAllowed)) step = std::gcd(step, a - row.info.wmiAllowed.first());
+                row.spin->setSingleStep(std::max(1, step));
                 row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
             }
             row.spin->setEnabled(row.wmiWritable);
