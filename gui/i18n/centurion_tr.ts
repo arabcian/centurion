@@ -19255,6 +19255,7 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
 
 %1</translation></message>
         <message><source>No Input</source><translation>Girdi yok</translation></message>
+        <message><source>Nothing to save. Enter an offset or select an advanced target first.</source><translation>Kaydedilecek bir şey yok. Önce bir ofset girin veya gelişmiş bir hedef seçin.</translation></message>
         <message><source>No per-core values have been entered.</source><translation>Çekirdek başına değer girilmedi.</translation></message>
         <message><source>Skipping %1 slot(s) on the parked CCD (kept in the profile).</source><translation>Park edilmiş CCD'deki %1 yuva atlanıyor (profilde tutuluyor).</translation></message>
         <message><source>Previous operation still running, please wait.</source><translation>Önceki işlem hâlâ sürüyor, lütfen bekleyin.</translation></message>
@@ -44512,6 +44513,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Live</source><translation>Canlı</translation></message>
         <message><source>No sample yet</source><translation>Henüz örnek yok</translation></message>
         <message><source>Sample at %1</source><translation>Örnek zamanı %1</translation></message>
+        <message><source>Failed read: PM table %1</source><translation>Başarısız okuma: PM tablosu %1</translation></message>
         <message><source>Stale sample from %1 (PM table %2)</source><translation>%1 zamanındaki eski örnek (PM tablosu %2)</translation></message>
         <message><source>The ryzen_smu driver was not found.</source><translation>ryzen_smu sürücüsü bulunamadı.</translation></message>
         <message><source>The driver does not expose %1.</source><translation>Sürücü %1 dosyasını sunmuyor.</translation></message>
