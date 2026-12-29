@@ -59,6 +59,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   The classic interface is unchanged.
 
 ### Development
+- Gentoo: `USE=ryzen-smu` needs the driver from [arabcian/ryzen_smu](https://github.com/arabcian/ryzen_smu) now (0.4.2_p20261218 or newer). The 0.1.5
+  of the Gentoo repository was accepted before, which is too old for Centurion.
 - `scripts/ci-local.sh --base main` runs the checks on `main` (0.9.1) instead of `experimental`, also together with `--prs`.
 - CI runs the tests of the GPU stress tool once instead of twice. Pull requests that touch the packaging build the Arch and Debian 13 packages; all
   six are built every week, for a version tag and on request.
