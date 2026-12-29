@@ -987,8 +987,9 @@ bool MainWindow::prepareForSignalExit() {
 void MainWindow::returnFansOnce() {
     if (fanReturn_) return;
     fanReturn_ = QDeadlineTimer(home_->returnFixedFans() ? FAN_RETURN_MS : 0);
-    // Has the exit look again when the firmware has not answered by then.
-    if (!fanReturn_->hasExpired()) QTimer::singleShot(FAN_RETURN_MS + 50, this, [] { operations::notifyChanged(); });
+    // Has the exit look again when the firmware has not answered by then. A coarse timer may fire 5 % early, before the
+    // deadline, and nothing would look again.
+    if (!fanReturn_->hasExpired()) QTimer::singleShot(FAN_RETURN_MS + 50, Qt::PreciseTimer, this, [] { operations::notifyChanged(); });
 }
 
 bool MainWindow::fansSettled() const {
