@@ -22,6 +22,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+- **A fixed fan speed no longer outlives a crashed Centurion.** While Centurion guards a fixed speed below the maximum, a root helper waits at the
+  other end of a pipe and returns the fans to Auto if Centurion crashes or is killed.
 
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same

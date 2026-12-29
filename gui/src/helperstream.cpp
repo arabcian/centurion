@@ -12,7 +12,7 @@
 
 HelperStream::~HelperStream() { stop(); }
 
-void HelperStream::start(const QString &launcher, const QString &helper, const QJsonObject &request) {
+void HelperStream::start(const QString &launcher, const QString &helper, const QJsonObject &request, const QStringList &arguments) {
     if (simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") || launcher.isEmpty()) {
         QTimer::singleShot(0, this, [this] { Q_EMIT ended(tr("This reading is not available in this session.")); });
         return;
@@ -32,12 +32,14 @@ void HelperStream::start(const QString &launcher, const QString &helper, const Q
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) end(process_->errorString());
     });
-    process_->start(launcher, {privileged::helperPath(helper)});
+    process_->start(launcher, QStringList{privileged::helperPath(helper)} + arguments);
     process_->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }
 
-void HelperStream::stop() {
-    if (process_) process_->closeWriteChannel();
+void HelperStream::stop(const QByteArray &lastWords) {
+    if (!process_) return;
+    if (!lastWords.isEmpty()) process_->write(lastWords);
+    process_->closeWriteChannel();
 }
 
 void HelperStream::read() {
