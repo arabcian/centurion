@@ -170,13 +170,9 @@ pub fn failed(id:Option<&str>, why:&str) {
         }
     }
 }
+/// Writes the baseline over the trial, or over what an earlier try left of it: it starts from a stock core curve.
 fn restore(v:&Value) -> Result<(),String> {
     let baseline=&v["baseline"];
-    let live=settled(v)?;
-    if &live==baseline { return Ok(()); }
-    if live!=v["target"] {
-        return Err(format!("GPU changed outside the verified trial; no rollback write ({})",difference(&v["target"],&live)));
-    }
     let (g,name)=gpu::get_gpu(0).map_err(|e|e.to_string())?;
     if gpu::curve_device_identity(0,g,&name)?!=baseline["device"] { return Err("GPU identity changed".into()); }
     let old:Vec<i32>=serde_json::from_value(baseline["ct"].clone()).map_err(|e|e.to_string())?;
@@ -206,31 +202,48 @@ fn restore(v:&Value) -> Result<(),String> {
         return Err("Memory or unclassified CT baseline could not be restored safely; no additional CT write".into());
     }
     if !changes.is_empty() { vfcurve::restore_offsets_verified(g,&changes)?; }
+    crate::ocjournal::record_live(g,"previous curve (trial rollback)");
     if let Some(mw)=baseline["power_mw"].as_u64().and_then(|x|u32::try_from(x).ok()) { set_power_mw(mw)?; }
     if snapshot(v)?!=*baseline { return Err("Restored GPU state does not match the captured baseline".into()); }
-    crate::ocjournal::record_live(g,"previous curve (trial rollback)");
     Ok(())
 }
 fn rollback(mut v:Value) -> Result<String,String> {
     if v["state"]!="active" { return Err("Trial not active; see journal".into()); }
-    // Do not blindly retry a partial recovery against a now different state.
+    let live=ops::retry(||settled(&v));
+    // Only what somebody else wrote is left alone. A driver that does not answer proves no such thing.
+    let foreign=match &live {
+        Ok(live) if *live==v["baseline"] || *live==v["target"] => None,
+        Ok(live) => Some(difference(&v["target"],live)),
+        Err(_) => limits::foreign_memory_offsets(0).ok().filter(|o|!o.is_empty()),
+    };
+    if let Some(what)=foreign {
+        let e=format!("GPU changed outside the verified trial; no rollback write ({what})");
+        v["state"]=json!("unknown");
+        v["detail"]=json!(e);
+        save(&v)?;
+        return Err(e);
+    }
+    // From here on the card may hold half of each: whoever finds this state ends it at stock.
     v["state"]=json!("restoring");
     save(&v)?;
-    let r=restore(&v);
-    v["state"]=json!(if r.is_ok() {"restored"} else {"unknown"});
-    v["detail"]=json!(r.as_ref().err());
+    let r=live.and_then(|live| if live==v["baseline"] { Ok(()) } else { ops::retry(||restore(&v)) });
+    if let Err(e)=r { return recover(v,&format!("The previous settings could not be put back ({e})")); }
+    v["state"]=json!("restored");
+    v["detail"]=Value::Null;
     save(&v)?;
-    r.map(|()|"Previous GPU settings restored and verified (lock ranges based on nvcurve records).".into())
+    Ok("Previous GPU settings restored and verified (lock ranges based on nvcurve records).".into())
 }
 /// Ends a trial that has no verified target: its apply or its rollback died, or was never recorded. Nobody else
 /// writes the GPU meanwhile, so what differs from the baseline is the trial's. The previous curve cannot be put
-/// back over a half-written one, and leaving an overclock nobody confirmed is worse than stock.
+/// back over a half-written one, and leaving an overclock nobody confirmed is worse than stock. When not even stock
+/// can be reached the trial stays "restoring": the worker and the next write try again.
 fn recover(mut v:Value,why:&str) -> Result<String,String> {
-    let r=if settled(&v).ok().as_ref()==Some(&v["baseline"]) { Ok("restored") } else { to_stock(&v).map(|()|"stock") };
-    v["state"]=json!(r.as_ref().map_or("unknown",|s|*s));
+    let r=if settled(&v).ok().as_ref()==Some(&v["baseline"]) { Ok("restored") } else { ops::retry(||to_stock(&v)).map(|()|"stock") };
+    v["state"]=json!(r.as_ref().map_or("restoring",|s|*s));
     v["detail"]=json!(match &r { Err(e)=>format!("{why}; return to stock failed: {e}"), Ok("stock")=>format!("{why}; the GPU was returned to stock"), Ok(_)=>why.to_owned() });
     save(&v)?;
-    r.map(|s| if s=="stock" { "the GPU was returned to stock".into() } else { "the previous GPU settings are in place".into() })
+    r.map_err(|e|format!("GPU trial not ended yet, return to stock failed: {e}. Use Reset All if this stays"))
+        .map(|s| if s=="stock" { "the GPU was returned to stock".into() } else { "the previous GPU settings are in place".into() })
 }
 fn to_stock(v:&Value) -> Result<(),String> {
     // Curve and cap, the VRAM offset every profile sets, and only those other limits the profile named.
@@ -267,16 +280,26 @@ pub fn before_write() -> Result<(),String> {
     let Some(v)=read()? else { return Ok(()); };
     if settle(v)? { Ok(()) } else { Err("GPU trial pending: keep or revert it before another write".into()) }
 }
-/// After a stock reset that succeeded. Not before it: a trial whose reset failed must still end by itself.
-pub fn superseded() -> Result<(),String> {
-    if let Some(mut v)=read()? {
-        if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) { v["state"]=json!("superseded"); save(&v)?; }
-    }
-    Ok(())
+fn unfinished() -> Result<Option<Value>,String> {
+    Ok(read()?.filter(|v| matches!(v["state"].as_str(),Some("pending"|"active"|"restoring"))))
+}
+/// After Reset All. One that failed may have stopped half way, which is no foreign change: the trial ends at stock.
+pub fn reset_all_ended(ok:bool) -> Result<(),String> {
+    let Some(mut v)=unfinished()? else { return Ok(()); };
+    v["state"]=json!(if ok {"superseded"} else {"restoring"});
+    save(&v)
+}
+/// Before the curve reset after a driver fault: that one does not cover all a trial may have set.
+pub fn stop() -> Result<(),String> {
+    let Some(mut v)=unfinished()? else { return Ok(()); };
+    v["state"]=json!("restoring");
+    save(&v)?;
+    recover(v,"The GPU curve was reset during this trial").map(drop)
 }
 pub fn worker(id:&str) -> Result<(),String> {
     if unsafe { libc::geteuid() }!=0 || !valid_id(id) { return Err("Invalid worker invocation".into()); }
     // No inherited GUI or pkexec pipe. Use the normal lock order; retry lock contention rather than write concurrently.
+    let mut failures=0;
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let Some(v)=read()? else { return Ok(()); };
@@ -292,6 +315,16 @@ pub fn worker(id:&str) -> Result<(),String> {
         if centurion_helpers::calibration_hold().is_some() { continue; }
         let Some(v)=read()? else { return Ok(()); };
         if v["request_id"]!=id { return Ok(()); }
-        if settle(v)? { return Ok(()); }
+        match settle(v) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            // Further and further apart, about four minutes in all; after that the next GPU write tries again.
+            Err(e) => {
+                failures+=1;
+                if failures==8 { return Err(e); }
+                drop((_gpu,_hardware));
+                std::thread::sleep(Duration::from_secs(1<<failures));
+            }
+        }
     }
 }
