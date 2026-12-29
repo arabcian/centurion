@@ -112,6 +112,8 @@ bool thriftyFrame(const AudioLevels &state, unsigned drawnBeats, double seconds)
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
                       std::optional<double> paletteTurns = {});
+/// For setting the light against the sound: every lamp flashes with the beat and is dark between.
+QByteArray syncFrame(const LampLayout &layout, const AudioLevels &levels);
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
                        MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
 /// Rear accent strip: lamps not on a key that sit behind (above, smaller y than) every key lamp.

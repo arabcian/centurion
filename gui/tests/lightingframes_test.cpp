@@ -133,6 +133,63 @@ static void earTests(const LampLayout &layout) {
     check(count == unsigned(loose.size()), "a loose drum is followed hit by hit");
 }
 
+// As the app plays it: sound comes in pieces that are up to 20 ms late, the clock runs a little off, frames follow each
+// other every 33 ms, and one more is drawn at the very moment SoundEar names. That one has the beat.
+static void beatFrameTests() {
+    const double period = 60 / 128.0;
+    QVector<double> kicks, hats;
+    for (double at = 0.5; at < 24; at += period) kicks << at, hats << at + period / 2;
+    const auto song = drums(26, kicks, hats);
+    for (const double lead : {0.17, 0.095, 0.0}) {
+        SoundEar ear;
+        ear.lead = lead;
+        std::minstd_rand chance(3);
+        constexpr int piece = 1024;
+        qsizetype given = 0, ready = 0;
+        double last = 0, planned = 1e9, arrives = piece / double(AudioRate);
+        QVector<double> lights;
+        int exact = 0;
+        for (int tick = 1; tick < 25 * 4000; ++tick) {
+            const double now = tick / 4000.0;
+            while (now >= arrives && ready + piece <= song.size() / AudioSampleBytes) {
+                ready += piece;
+                arrives = 1.0002 * (ready + piece) / AudioRate + 0.02 * (chance() % 1000 / 999.0);
+            }
+            const bool timed = now >= planned;
+            if (!timed && now < last + 0.033) continue;
+            const unsigned before = ear.beat.count;
+            ear.hear(QByteArrayView(song).sliced(given * AudioSampleBytes, (ready - given) * AudioSampleBytes), now - last);
+            given = ready;
+            last = now;
+            planned = ear.next() < 0.5 ? now + ear.next() : 1e9;
+            if (ear.beat.count == before || now < 6) continue;
+            lights << now;
+            exact += timed;
+        }
+        double worst = 0, sum = 0;
+        for (const double kick : kicks) {
+            if (kick < 6.5 || kick > 23) continue;
+            double off = 1;
+            for (const double light : lights) if (const double by = light + lead - kick; std::abs(by) < std::abs(off)) off = by;
+            worst = std::max(worst, std::abs(off)), sum += off;
+        }
+        if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+            std::cerr << "beat frames, " << lead << " s ahead: at most " << worst << " s off, " << exact << " of " << lights.size() << " timed, "
+                      << sum << " in all, " << ear.tempo() << " a minute\n";
+        check(worst < 0.02, "the frame of a beat goes out on the beat, however the sound is delivered");
+        check(exact >= 0.9 * lights.size(), "and is not left to the next regular frame");
+        check(ear.locked() && std::abs(ear.tempo() - 128) < 1, "the tempo shown is the music's");
+    }
+    // A fast drum with hats between is not taken for a slower tempo.
+    kicks.clear(), hats.clear();
+    for (double at = 0.5; at < 12; at += 60 / 174.0) kicks << at, hats << at + 30 / 174.0;
+    const auto fast = drums(12, kicks, hats);
+    SoundEar ear;
+    for (qsizetype at = 0; at + AudioBlockBytes <= fast.size(); at += AudioBlockBytes)
+        ear.hear(QByteArrayView(fast).sliced(at, AudioBlockBytes), double(AudioSamples) / AudioRate);
+    check(ear.locked() && std::abs(ear.tempo() - 174) < 2, "nor is a fast tempo shown as a slower one");
+}
+
 // A person at the drums: the tempo wanders around 112 beats a minute, every hit is up to 25 ms early or late, and
 // every ninth beat is left out.
 static void drummerTests(const LampLayout &layout) {
@@ -218,6 +275,23 @@ static void aksakTests(const LampLayout &layout) {
                 std::cerr << "aksak " << rhythm.name << ", up to " << loose / 2 << " s off: " << met << " of " << all << " beats are lit on time\n";
             check(met >= 0.85 * all, "the unequal beats of an aksak rhythm are lit on time");
             check(lights.last() < at + 1, "the light stops with the aksak rhythm");
+        }
+    // A drum machine that only beats time is not aksak, whatever its tempo.
+    for (double tempo = 84; tempo < 176; tempo += 8)
+        for (const bool offbeats : {false, true}) {
+            QVector<double> kicks, hats;
+            for (double at = 0.5; at < 30; at += 60 / tempo) {
+                kicks << at;
+                if (offbeats) hats << at + 30 / tempo;
+            }
+            unsigned lights = 0;
+            double last = 0;
+            play(layout, drums(31, kicks, hats), LiveMode::BassBloom, 0.09, [&](double, const QByteArray &, const AudioLevels &levels) {
+                if (levels.ear.beat.count == lights) return;
+                lights = levels.ear.beat.count;
+                check(lights < 8 || std::abs(levels.ear.beat.at - last - 60 / tempo) < 0.03, "an even beat stays even");
+                last = levels.ear.beat.at;
+            });
         }
 }
 
@@ -388,7 +462,11 @@ static void songTests() {
         constexpr double end = 8.02;  // just after the last kick
         for (qsizetype at = 0; at + step <= qsizetype(end * AudioRate) * AudioSampleBytes; at += step) ear.hear(QByteArrayView(song).sliced(at, step), 0.01);
         check(ear.foreseen > 4, "a steady drum is foreseen");
-        if (forget) ear.forgetRhythm();
+        if (forget) {
+            check(ear.locked(), "a steady drum is followed");
+            ear.forgetRhythm();
+            check(!ear.locked() && std::isfinite(ear.tempo()) && ear.next() == SoundEar::Never, "no tempo is left of the last song");
+        }
         const unsigned before = ear.foreseen;
         for (int i = 0; i < 100; ++i) ear.hear(QByteArray(step, '\0'), 0.01);
         check(forget ? ear.foreseen == before : ear.foreseen >= before, "nothing of the last song is drawn ahead");
@@ -554,6 +632,7 @@ int main() {
     flashTests();
     earTests(board);
     drummerTests(board);
+    beatFrameTests();
     aksakTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
