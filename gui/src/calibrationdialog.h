@@ -30,6 +30,7 @@ public:
         int changed = 0;              ///< settings that differ from the boot defaults
         QString preset;               ///< the active preset, if any
         int writeLimit = calibrationplan::WRITE_LIMIT;  ///< GiB per day, as chosen last time
+        calibrationplan::Rest rest;   ///< an interrupted calibration that can go on; not valid: none
         QLocale locale;               ///< for numbers and times
         QString program = QStringLiteral("/usr/bin/centurion-calibrate");
     };
@@ -42,12 +43,17 @@ public:
     static QString groupName(const QString &id);  ///< of calibrationplan::ids(), as the dialog shows it
     /// The scheduled calibration is to be cancelled instead.
     bool cancelScheduled() const { return cancelScheduled_; }
+    /// The interrupted calibration goes on: request() is what was left of it.
+    bool resumed() const { return resumed_; }
+    /// The interrupted calibration is not to be offered again, also when the window was closed afterwards.
+    bool restDiscarded() const { return restDiscarded_; }
     void showPlan(const calibrationplan::Plan &plan);
 
 protected:
     void showEvent(QShowEvent *e) override;
 
 private:
+    QWidget *restCard();
     QWidget *groupsCard();
     QWidget *optionsCard();
     void load(bool need);
@@ -67,5 +73,5 @@ private:
     QComboBox *scene_ = nullptr, *depth_ = nullptr, *heat_ = nullptr;
     QCheckBox *fan_ = nullptr, *confirm_ = nullptr, *own_ = nullptr, *thorough_ = nullptr, *strict_ = nullptr;
     QList<QCheckBox *> phases_;
-    bool cancelScheduled_ = false;
+    bool cancelScheduled_ = false, resumed_ = false, restDiscarded_ = false;
 };

@@ -109,7 +109,7 @@ Unchanged data locations: `/etc/nvcurve/{config.json,profiles/}` (GPU),
 {tune-presets/,tune.json}` (tuning presets, ★ game preset),
 `/etc/centurion/tune-boot.json` (root-owned boot preset),
 `/run/centurion/tune/state.json` (saved originals; tmpfs).
-Calibration and its records: `/var/lib/centurion/{signature.json,exposure.json,calibrate-on-boot.json,calibrate-inflight.json}`,
+Calibration and its records: `/var/lib/centurion/{signature.json,exposure.json,calibrate-on-boot.json,calibrate-resume.json,calibrate-inflight.json}`,
 `/run/centurion/{calibrating.json,calibrate-status.json,co-state.json}`; while
 `calibrating.json` names a live process, the hardware helpers (profile, firmware attributes,
 GPU WMI, Curve Optimizer, Intel undervolt) refuse writes from anyone but that calibration and

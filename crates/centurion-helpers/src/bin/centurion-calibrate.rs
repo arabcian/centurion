@@ -4338,6 +4338,7 @@ fn boot_run() -> i32 {
     };
     log(&format!("boot calibration: {sessions} session(s) of {budget:.0} min{}", scene.as_deref().map(|s| format!(" in scene \"{s}\"")).unwrap_or_default()));
     if !unlinked { log("could not remove the boot service from the boot (rc-update / systemctl): remove it by hand"); }
+    let note_rest = |done: u64| centurion_helpers::caljob::note_rest(&format!("boot-{t0}"), &v, (sessions - done) * budget as u64);
     while done < sessions && now() - t0 < BOOT_DEADLINE_S {
         if STOP.load(Ordering::SeqCst) { break; }
         if let Some(why) = boot_blocker() {
@@ -4347,6 +4348,8 @@ fn boot_run() -> i32 {
         }
         set_status(json!({"state": "running", "session": done + 1, "sessions": sessions, "stopped": stopped}));
         log(&format!("session {} of {sessions} starts", done + 1));
+        // What stays undone if this boot does not get to it: the calibration window offers to go on.
+        note_rest(done);
         let out = std::fs::OpenOptions::new().create(true).append(true).open(BOOT_LOG);
         let mut cmd = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/centurion-calibrate")));
         cmd.args(["--sessions", "1", "--budget", &format!("{budget}")]).args(&options).env("CENTURION_CALIBRATE_OWNER", &me);
@@ -4374,6 +4377,7 @@ fn boot_run() -> i32 {
         if interrupted { stopped += 1; if stopped >= 6 { log("stopped six times: giving up for this boot"); break; } continue; }
         if !ok { log("session failed (see above): giving up"); break; }
         done += 1;
+        note_rest(done);
     }
     let _ = std::fs::remove_file(BOOT_TAKEN);
     // Back to the normal state: the boot preset (held this boot whether or not a session ran — the

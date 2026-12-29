@@ -222,6 +222,7 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     auto *all = new QVBoxLayout(this);
     all->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
     all->setSpacing(theme::GAP_M);
+    if (setup_.rest.valid()) all->addWidget(restCard());
     auto *cards = new QHBoxLayout;
     cards->setSpacing(theme::GAP_M);
     cards->addWidget(groupsCard(), 1);
@@ -255,6 +256,35 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     refresh();
     start_->setFocus();
     load(false);
+}
+
+/// The interrupted calibration, above everything else. Nothing starts by itself.
+QWidget *CalibrationDialog::restCard() {
+    QVBoxLayout *column = nullptr;
+    QFrame *frame = card(column);
+    const QJsonObject req = setup_.rest.request;
+    const auto groups = req.value(QLatin1String("options"))[QLatin1String("groups")].toArray();
+    QString what = groups.isEmpty() ? tr("All groups") : tr("%n group(s)", nullptr, int(groups.size()));
+    if (const QString scene = req.value(QLatin1String("scene")).toString(); !scene.isEmpty()) {
+        const auto at = std::find_if(setup_.scenes.cbegin(), setup_.scenes.cend(), [&](const auto &s) { return s.second == scene; });
+        what += QStringLiteral(" · ") + (at == setup_.scenes.cend() ? scene : at->first);
+    }
+    auto *go = new QPushButton(tr("Resume"));
+    go->setToolTip(tr("Measures for the time that was left, with the same choices. What was measured before counts."));
+    auto *drop = new QPushButton(tr("Discard"));
+    drop->setToolTip(tr("Does not offer it again. The finished measurements stay."));
+    auto *row = new QGridLayout;
+    row->setHorizontalSpacing(theme::GAP_S);
+    row->setVerticalSpacing(2);
+    row->addWidget(text(tr("Unfinished calibration: %1 left").arg(length(setup_.rest.minutes)), "groupTitle"), 0, 0);
+    row->addWidget(text(what, "sensorDetail"), 1, 0);
+    row->addWidget(go, 0, 1, 2, 1, Qt::AlignVCenter);
+    row->addWidget(drop, 0, 2, 2, 1, Qt::AlignVCenter);
+    row->setColumnStretch(0, 1);
+    column->addLayout(row);
+    connect(go, &QPushButton::clicked, this, [this] { resumed_ = true; accept(); });
+    connect(drop, &QPushButton::clicked, this, [this, frame] { restDiscarded_ = true; frame->hide(); });
+    return frame;
 }
 
 QWidget *CalibrationDialog::groupsCard() {
@@ -444,7 +474,7 @@ void CalibrationDialog::showEvent(QShowEvent *e) {
     QDialog::showEvent(e);
 }
 
-bool CalibrationDialog::atBoot() const { return when_->checkedId() == 1; }
+bool CalibrationDialog::atBoot() const { return !resumed_ && when_->checkedId() == 1; }
 int CalibrationDialog::writeLimit() const { return ioBudget_->value(); }
 
 QStringList CalibrationDialog::chosen() const {
@@ -478,6 +508,11 @@ calibrationplan::Options CalibrationDialog::options() const {
 }
 
 QJsonObject CalibrationDialog::request() const {
+    if (resumed_) {
+        QJsonObject rest = setup_.rest.request;
+        rest.insert(QStringLiteral("op"), QStringLiteral("calibrate_now"));
+        return rest;
+    }
     QJsonObject req{{QStringLiteral("op"), atBoot() ? QStringLiteral("calibrate_on_boot") : QStringLiteral("calibrate_now")},
                     {QStringLiteral("sessions"), sessions_->value()}, {QStringLiteral("budget"), minutes_->value()}};
     if (atBoot()) req.insert(QStringLiteral("cancel"), cancelScheduled_);

@@ -122,6 +122,26 @@ inline bool onlyStorage(const Options &o) {
     return o.groups == QStringList{QStringLiteral("storage")} || o.phases == QStringList{QStringLiteral("io")};
 }
 
+/// What an interrupted calibration left unmeasured (/var/lib/centurion/calibrate-resume.json, caljob::note_rest).
+struct Rest {
+    QString id;
+    int minutes = 0;
+    QJsonObject request;  ///< sessions, budget and what was chosen for the first start
+    bool valid() const { return minutes > 0; }
+};
+
+inline Rest parseRest(const QJsonObject &o) {
+    Rest rest;
+    const QJsonObject req = o.value(QLatin1String("request")).toObject();
+    const int minutes = o.value(QLatin1String("minutes")).toInt(), sessions = req.value(QLatin1String("sessions")).toInt(), budget = req.value(QLatin1String("budget")).toInt();
+    rest.id = o.value(QLatin1String("id")).toString();
+    if (o.value(QLatin1String("version")).toInt() != 1 || rest.id.isEmpty() || minutes < 5 || sessions < 1 || sessions > 12 || budget < 5 || budget > 60) return {};
+    rest.minutes = minutes;
+    for (const char *key : {"sessions", "budget", "scene", "own", "options"})
+        if (const QJsonValue v = req.value(QLatin1String(key)); !v.isNull() && !v.isUndefined()) rest.request.insert(QLatin1String(key), v);
+    return rest;
+}
+
 /// Only what differs from the automatic choice.
 inline QJsonObject toJson(const Options &o) {
     QJsonObject out;
