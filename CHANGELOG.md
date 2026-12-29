@@ -5,6 +5,160 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Backported from experimental
+
+#### Lenovo firmware
+- **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level, GPU power limits and PL1 tau.** Mapped from that BIOS's
+  ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU (RTX 4070:
+  115 W + 25 W = 140 W), PL1 tau only its 13 time steps from 20 to 160 s. These three need no kernel attribute, so they also work before Linux 7.1. The
+  Dynamic Boost floor stays off: this BIOS sets it back to 0.
+  A value outside those lists is refused even if the kernel reports a wider range, and nothing is written while the present value is implausible.
+- **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
+  the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
+
+#### Optimize and Autotune
+- **Autotune: a press on a value chooses it.** In every list with values, also "You can try by hand", "Left out for this goal" and "Estimates
+  weighed and left out", a press on the proposed value takes it and a press on the running one leaves it alone; the chosen one is framed. What was
+  chosen beside the proposal is written, saved and forecast together with it. A press on the name still opens the setting.
+
+#### Sound effects
+- **They wake the computer less.** Centurion reads the sound from PipeWire itself instead of through `parec`, which stays for PulseAudio. The window
+  wakes 31 instead of 111 times a second while music plays (measured in a virtual machine with a virtual output, not on a laptop).
+- **Silence is rest.** After 10 seconds without sound nothing is drawn until something plays, and the sound card can go to sleep. `parec` kept it awake.
+- **Save power on battery**, a new choice on the Live effects page, off by default: on battery a sound effect lights the keyboard on every beat and
+  twice between two beats.
+- Only the four effects that show the spectrum still work it out.
+- **They can follow music in the room.** "Sound source" on the Live effects page offers the microphone or line input. It is off by default and again after
+  every start of Centurion. Nothing is recorded, and the noise of a quiet room does not light the keyboard.
+- **A new song starts afresh.** When the player goes on to another song, the old tempo is dropped at once; when it pauses, the light calms down sooner.
+
+#### Keyboard lighting
+- **Sound effects: the light falls on the beat more exactly.** The frame of a beat goes out at the beat's own moment instead of with the next regular
+  frame, and to the keys alone; light strips follow one frame later. How long the keyboard takes for a frame is now measured, not assumed.
+- **Sync…** on Live effects sets the light against the sound with a steady click, for example for wireless headphones. It is kept for each output.
+- Live effects shows the tempo that the light follows, and whether the next beats are known.
+- **Sound effects move with the music.** Rings, turns and fades follow the tempo, the light gathers just before a beat and opens on it, and one wave
+  runs around the keyboard when the bass returns after four silent beats. With "Rotate colors" the colours change every eight bars instead of
+  every 14 seconds.
+- Even beats of a drum machine or a metronome are no longer taken for an aksak rhythm.
+
+#### NVIDIA page
+- **The core cap sent is the one shown.** A profile with a cap but no compensation no longer takes over the compensation of the one before, a
+  recorded cap just above 210 MHz is no longer raised, and turning only the cap off is applied instead of answered with "No offsets to apply".
+- **A flatten takes its core cap along.** Editing a flattened point drops the flatten and the cap it filled in; a cap set by hand stays. Undo and
+  Redo also cover the compensation.
+- **Read Curve shows the VRAM lock in effect**, or "?" when it is unknown, so an older lock is not written again with the next Apply. A Min without
+  a Max is reported instead of left out.
+- **Unsaved edits survive Read Curve.** Restore Edits puts them back on the same curve, for example after a failed Apply.
+- A scene that changes the curve while a draft is validated or a profile is named makes the old check void. A pressed point of a selection shows its
+  own values, and points above 127 can be flattened.
+
+#### AMD GPU page
+- **Load, the presets and the undervolt step change only what they say.** A profile without a voltage kept the one of the profile loaded before it, and a
+  step also applied every other change waiting in the form. Both now start from what the card runs with; a step tests its 10 mV alone, and the
+  waiting changes come back after the trial.
+- **A failed Apply that could not be undone completely can be reverted again**, like a failed Revert. Until then only Revert and Reset work.
+- **More cards have their controls**: the voltage offset of mobile RDNA2 cards that report nothing else (RX 6800M) and the power profiles of the RX 7700S.
+- A running CUSTOM profile is shown instead of the first one in the list and is no longer sent. Next to a power profile that needs Manual, the
+  performance level says Manual.
+- Stock is what the driver reports after "Reset to stock". Before the first reset the driver's own defaults count where it names them, and the page
+  says that the rest are the first values seen.
+- During a trial, profiles cannot be loaded or saved. Settings changed by another program appear when you come back; your unapplied edits stay.
+- Integrated graphics are recognised by a sensor only they have, not by the size of their memory.
+- **Two equal columns, or one.** Cards of a row have the same width; below that they stand under each other. Tables with many points take the whole row
+  and fold into 4 + 4 before anything scrolls sideways. The readings have fixed places in two rows, and profiles and card actions are two groups.
+
+#### Intel Undervolt page
+- **Apply writes only what is ticked.** Ticking one voltage plane used to put the planes left unticked back to stock. Scenes and the tray still
+  apply a saved profile as a whole.
+- **A failed write says what became of it.** Each value put back is in the log, and "Hardware state unknown" stays on the page until a reset
+  works, when one could not be. A failed UV lock test is no longer green.
+- **A loaded profile brings nothing along from the one before it**: turbo groups, Speed Shift and uncore limits and power windows it does not name
+  are "untouched". All its EPP switching rules survive saving. Limits this CPU has locked or does not have are left out, and the log names them.
+- ThrottleStop import keeps different Core and Cache offsets, and one failed reading of a voltage plane no longer drops the values being edited.
+- PL1/PL2 cannot be locked during a trial, and nothing is applied before the CPU has been read once.
+- A boot profile that cannot be read is no longer replaced, which lost the other power source's values.
+- The question before Reset voltages names everything that goes back, and Apply says that EPP switching needs the daemon.
+
+#### Scenes
+- **The way back survives Push and Return.** After a temporary scene, the scene that a high GPU load had started still returns by itself. When an
+  automatic return fails, Return goes to the scene that the message names, also with temporary scenes open.
+- **A GPU that falls asleep ends the high load scene.** Its load could not be read then, and the scene stayed for good.
+- **Capture current loses nothing.** Limits that cannot be read at the moment keep their saved value and are named, and a value changed by hand while
+  the computer is still being read stays.
+- Saving a scene on a computer without CPU tuning keeps its CPU profile.
+- Apply and Push ask first when the scene's file was changed outside, instead of applying something else than the page shows. Deleting stops when
+  another scene was built on it while the question was open.
+- The refresh rate shows the stored value (59.94 instead of 60 Hz), and the hint of Fan boost gives the real order.
+
+#### Health Center
+- **Missing readings are no longer shown as good results.** Sensor reliability without a readable temperature sensor and Sleep drain comparison
+  without two groups to compare say so; a GPU's missing runtime counters show as "—" and a drive's missing Composite temperature as "N/A".
+- **Sensor reliability judges every stretch on its own.** A frozen sensor stays reported when a longer steady stretch follows, and a sample without
+  a power reading no longer counts as 0 W.
+- **GPU power state residency counts a failure once and only for GPUs.** The same record in both saved logs was counted twice, and an NVMe drive's
+  failed transition was counted too.
+
+#### Misc
+- While a drive's temperature is watched, the load test runs on that drive; another one can be chosen after "Stop watching".
+- Power Limit Drift: the late closing reading of one observation no longer replaces the report of a later one.
+
+#### Interface
+- A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
+
+#### Fixed
+- **Firmware: a WMI limit that changed meanwhile is no longer overwritten.** The request names the value it was chosen against, and the helper writes
+  nothing if the firmware holds another one.
+- **Firmware: Apply All no longer stops halfway without saying so.** The WMI limits are checked in full before the kernel limits are written. If
+  their write still fails, the page says what was applied and offers to put the kernel limits back.
+- Firmware, CPU overclocking: the values that were sent count as saved, not what the boxes hold when the write ends. The strip is locked while it is
+  written, counts as a running operation, and is read again by Rescan and whenever the page opens.
+- Firmware: Default is only offered where the firmware reports a default (on the graphics limits it could set 5 W); a WMI limit that could not be
+  read shows "Unavailable" instead of an old number; a read-only 0 is shown as 0; after a WMI write the value read back is compared with the one asked for.
+- Firmware: remembered ranges are dropped after a BIOS update; the inspector says when a limit is not writable or Centurion is locked; the power
+  budget shows the rounded value that is sent; nothing of a device that is gone stays on the page.
+- **Curve Optimizer no longer sends other offsets than the fields show or were typed.** "CCD0 Only" and back to "All CCDs" keeps what was entered for
+  the other CCD. "Refresh live CO" unticks Disable on a core whose offset it shows; the next apply used to send 0 there.
+- **Saving a Ryzen profile asks when a disabled core makes all-core and per-core different**, and no longer saves a profile that has nothing to apply.
+- Offsets edited while an apply is still running are marked as not being the active curve.
+- Curve Shaper can be taken out of the selection while the SMU does not offer it, so the PBO targets can still be tested.
+- SMU telemetry shows old values with the PM table version they were read with, and names the version of the failed read separately.
+- **Fans: the Auto boxes follow.** After fixed speeds were handed back to Auto, the boxes under the fans stayed unticked. A typed 0 now asks for
+  Auto and says why: the firmware has no value that stops a fan. Unticking Auto shows the
+  fan's range and what 0 means; a speed outside the range is answered with it.
+- **The fan guard keeps the firmware's lower temperature targets while Home is hidden.** 15 seconds after Home was left it only stepped in at 90 °C.
+- Home shows what the hardware holds: a fan returned to Auto elsewhere no longer keeps its old speed and an active Set, and a charge limit or an EC
+  Full Speed that cannot be read is unknown instead of 50 % or the last state. The fan drawing empties when the speed cannot be read.
+- iGPU mode and Panel Over Drive are read again when Home is shown and after sleep. The iGPU mode is locked while it changes, and an NVIDIA GPU
+  that does not come back after Default is reported, with Retry.
+- **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget
+  was full, count in full again when they are read; nothing has to be measured again and the file stays as it is. The report says how many. Autotune
+  may propose other values than before, and its first run afterwards takes longer.
+- **Autotune no longer adds effects up beyond what a score can show.** Memory, storage and power scores end at a limit; two settings that
+  both reach it were predicted at almost twice the limit. Predictions of memory use are far closer to the measurements, and Autotune may propose
+  other values than before. No new calibration is needed; the first Autotune run afterwards takes longer.
+- A confirmation at the end of a calibration in a noisy session is no longer called a surprise because of the noise alone.
+- A calibration run is no longer thrown away because several small disturbances came together.
+- **A calibration is no longer split by automatic sleep.** It blocks it while it measures; on AC the screen may still go off. If the machine sleeps
+  all the same, only the run in progress is measured again.
+- **An interrupted calibration can go on.** After a stop, a pulled charger or a crash, the Calibration window shows the time that was left and offers
+  Resume, with the same choices, or Discard. Nothing starts by itself.
+- **A crash or power cut during a calibration costs at most six runs.** The first part of each phase was saved only at its end.
+- **Lighting: taking keys away from one gauge leaves the others alone.** On Resource Reactive, a drag that removed keys also removed those of every
+  other gauge it passed, and saved it. Removing a gauge also no longer moves the selection to another one.
+- **Lighting: the last brightness choice counts.** Lights off from the tray right after a move of the slider was undone by the slider.
+- **Lighting: another live effect keeps the brightness.** It went back to full and the saved level was lost. Off, and Resource Reactive, which has no
+  brightness slider, still start at full.
+- Lighting: after a switch of the profile whose effects could not be read, the old profile's effects no longer stand under the new number, and the
+  read is tried again.
+- Lighting: a colour chosen while editing was locked, and a merge confirmed after the profile had changed, are no longer used. A key group that could
+  not be saved is no longer reported as saved.
+- 4-zone keyboards: Quit asks before it discards changes that were not applied, and waits for a write under way.
+
+#### Development
+- Gentoo: `USE=ryzen-smu` needs the driver from [arabcian/ryzen_smu](https://github.com/arabcian/ryzen_smu) now (0.4.2_p20261218 or newer). The 0.1.5
+  of the Gentoo repository was accepted before, which is too old for Centurion.
+
 ### Fixed (CPU, fan and BIOS review findings)
 - An Intel boot profile is no longer quarantined after a clean stop in the first 60 seconds of a boot.
 - BIOS memory timings: the editor stays usable after change, restore, change.
