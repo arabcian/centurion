@@ -33,6 +33,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A new temperature reading costs less to draw on the CPU and GPU cards of Home, and trying many accents or scene colours no longer fills memory.
 
 ### Fixed
+- **Firmware: a WMI limit that changed meanwhile is no longer overwritten.** The request names the value it was chosen against, and the helper writes
+  nothing if the firmware holds another one.
+- **Firmware: Apply All no longer stops halfway without saying so.** The WMI limits are checked in full before the kernel limits are written. If
+  their write still fails, the page says what was applied and offers to put the kernel limits back.
+- Firmware, CPU overclocking: the values that were sent count as saved, not what the boxes hold when the write ends. The strip is locked while it is
+  written, counts as a running operation, and is read again by Rescan and whenever the page opens.
+- Firmware: Default is only offered where the firmware reports a default (on the graphics limits it could set 5 W); a WMI limit that could not be
+  read shows "Unavailable" instead of an old number; a read-only 0 is shown as 0; after a WMI write the value read back is compared with the one asked for.
+- Firmware: remembered ranges are dropped after a BIOS update; the inspector says when a limit is not writable or Centurion is locked; the power
+  budget shows the rounded value that is sent; nothing of a device that is gone stays on the page.
 - **A fixed fan speed no longer outlives the session.** At logout, shutdown or a signal that ends Centurion, the fans go back to Auto, because
   nothing watches the temperature any more. The exit waits at most 5 seconds for the firmware. Fans at maximum stay as they are, and Quit still asks.
 - **Earlier calibrations get their weight back.** Runs that counted 20 % because the brightness changed on AC, or half because the power budget

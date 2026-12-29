@@ -1275,7 +1275,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 let fallback = [("ppt_pl1_spl", "spl"), ("ppt_pl2_sppt", "sppt"), ("ppt_pl3_fppt", "fppt"), ("cpu_temp", "cpu_temp")];
                 if dir.is_none() {
                     if let Some((_, key)) = fallback.iter().find(|(a, _)| *a == attr) {
-                        if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| v[attr.as_str()]["wmae_verified"] == true) {
+                        if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| {
+                            v["_machine"] == json!(centurion_helpers::legion_wmi::verify_key()) && v[attr.as_str()]["wmae_verified"] == true
+                        }) {
                             wmi.insert((*key).into(), json!(v)); continue;
                         }
                     }

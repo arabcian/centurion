@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <map>
+#include "sysinfo.h"
 #include "systemdiagnostics.h"
 #include "diagreportview.h"
 #include <QDateTime>
@@ -149,11 +150,25 @@ static const std::pair<const char *, const char *> WMAE_FALLBACK[] = {
 static QString rangeCacheFile() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/centurion/fwattr-ranges.json");
 }
+#ifdef CENTURION_HOME_TEST
+QString fwattrTestMachine;
+#endif
+/// What the cache was recorded on. Ranges and WMAE checks of another model or BIOS say nothing about this one.
+/// The same text as legion_wmi::verify_key().
+static QString rangeCacheMachine() {
+#ifdef CENTURION_HOME_TEST
+    if (!fwattrTestMachine.isEmpty()) return fwattrTestMachine;
+#endif
+    const auto id = [](const char *f) { return sysinfo::dmi(QString::fromLatin1(f)).value_or(QString()).trimmed(); };
+    return id("product_name") + QLatin1Char('|') + id("bios_version");
+}
 static QJsonObject readRangeCache() {
     QFile f(rangeCacheFile());
-    return f.open(QIODevice::ReadOnly) && f.size() < 256 * 1024 ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    const QJsonObject o = f.open(QIODevice::ReadOnly) && f.size() < 256 * 1024 ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    return o.value("_machine").toString() == rangeCacheMachine() ? o : QJsonObject();
 }
-static void writeRangeCache(const QJsonObject &o) {
+static void writeRangeCache(QJsonObject o) {
+    o["_machine"] = rangeCacheMachine();
     QDir().mkpath(QFileInfo(rangeCacheFile()).absolutePath());
     QSaveFile f(rangeCacheFile());
     if (f.open(QIODevice::WriteOnly)) { f.write(QJsonDocument(o).toJson()); f.commit(); }
@@ -233,7 +248,7 @@ QList<FwAttr> FwattrTab::discover() {
         f.displayName = c.value("display").toString(f.name) + QStringLiteral("  (missing from sysfs — via WMI)");
         f.ranged = false; f.wmiKey = QString::fromLatin1(key);
         f.wmiMin = std::max(1, c.value("min").toInt(1)); f.wmiMax = std::max(f.wmiMin, c.value("max").toInt(f.wmiMin));
-        f.def = c.value("default").toInt(f.wmiMin);
+        f.def = c.value("default").toInt();  // 0 = unknown
         out.append(f);
     }
     return out;
@@ -256,153 +271,10 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     banner_->hide();
     lay->addWidget(banner_);
 
-    // Firmware CPU OC (LENOVO_CPU_METHOD via legion-gpu-helper).
-    // Values written here are remembered with this boot's id; on the first start after the reboot the
-    // firmware's read-back is compared with them (nextbootcheck), so a limited value shows at once. Same store as the
-    // BIOS setup page; applied by the firmware at the next boot.
-    {
-        const bool studio = theme::experimentalEnabled();
-        QWidget *oc = studio ? new QWidget : new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
-        QBoxLayout *ol = studio ? static_cast<QBoxLayout *>(new QVBoxLayout(oc)) : new QHBoxLayout(oc);
-        ol->setSpacing(10);
-        if (studio) {
-            oc->setAccessibleName(tr("CPU Overclocking (Firmware, Next Boot)"));
-            ol->setContentsMargins(0, 0, 0, 0);
-        }
-        QLabel *note = studio ? new pageparts::Note : new QLabel;
-        note->setProperty("role", "muted");
-        oc->hide();
-        lay->addWidget(oc);
-        privileged::run(gpuHelperPath(), QJsonObject{{"op", "fw_oc"}}, this, [this, oc, ol, note, studio](const privileged::Result &r) {
-            // Experimental: one strip, the title at the left, the tunes in the middle, the switch and Apply at the right.
-            const auto strip = [&](QWidget *tunes, std::initializer_list<QWidget *> ends) {
-                QWidget *title = pageparts::cardTitle(tr("CPU overclocking"), "chip");
-                title->setToolTip(oc->accessibleName());
-                note->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                ol->addWidget(new pageparts::ActionBar(title, tunes, pageparts::strip(ends)));
-            };
-            if (!r.ok()) {
-                if (r.message().contains(QLatin1String("unknown"))) return;  // not a Legion / old helper
-                if (studio) {
-                    note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
-                    strip(nullptr, {note});
-                    oc->show();
-                    return;
-                }
-                ol->addWidget(note); note->setWordWrap(true);
-                note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
-                oc->show();
-                return;
-            }
-            const QJsonObject t = r.json.value("tunes").toObject();
-            const int mode = r.json.value("bios_oc_mode").toInt(-1);
-            static const struct { const char *key, *text, *tip; } DEFS[] = {
-                {"pbo_scalar", "PBO scalar", "Precision Boost Overdrive scalar (x)."},
-                {"boost_mhz", "Boost override (MHz)", "Max CPU boost clock override, added to stock fmax."},
-                {"curve_optimizer", "All-core CO", "Firmware all-core Curve Optimizer; negative = undervolt.\nRuntime per-core CO stays in the Ryzen tab."},
-            };
-            // One Apply for all tunes: writes only the changed ones, in one helper call.
-            auto spins = std::make_shared<QList<std::pair<QString, QSpinBox *>>>();
-            auto *btn = new QPushButton(tr("Apply"));
-            btn->setObjectName("btnAccent");
-            btn->setEnabled(false);
-            btn->setToolTip("Stored in the BIOS, applied at the next boot. Asks for the administrator password.");
-            auto dirty = [spins, btn] {
-                bool any = false;
-                for (const auto &[k, sb] : *spins) any |= sb->value() != sb->property("stored").toInt();
-                btn->setEnabled(any);
-            };
-            auto *middle = studio ? new QWidget : nullptr;
-            auto *tunes = studio ? new QHBoxLayout(middle) : nullptr;
-            if (tunes) { tunes->setContentsMargins(0, 0, 0, 0); tunes->setSpacing(theme::GAP_S); }
-            for (const auto &d : DEFS) {
-                if (!t.contains(d.key)) continue;
-                const QJsonObject v = t.value(d.key).toObject();
-                auto *lbl = new QLabel(d.text);
-                auto *sb = new QSpinBox;
-                navigationtargets::mark(sb, QStringLiteral("fw.oc.") + QString::fromLatin1(d.key), QString::fromLatin1(d.text), QString::fromLatin1(d.key) + QStringLiteral(" BIOS PBO overclock hız aşırtma"));
-                sb->setRange(v.value("min").toInt(), v.value("max").toInt());
-                sb->setValue(v.value("value").toInt());
-                sb->setProperty("stored", sb->value());
-                sb->setToolTip(d.tip);
-                connect(sb, &QSpinBox::valueChanged, this, dirty);
-                spins->append({QString::fromLatin1(d.key), sb});
-                if (studio) {
-                    if (tunes->count()) tunes->addSpacing(theme::GAP_M);
-                    lbl->setProperty("role", "muted");
-                    tunes->addWidget(lbl);
-                    tunes->addWidget(sb);
-                } else { ol->addWidget(lbl); ol->addWidget(sb); ol->addSpacing(8); }
-            }
-            connect(btn, &QPushButton::clicked, this, [this, spins, btn, note, dirty] {
-                QJsonObject vals;
-                for (const auto &[k, sb] : *spins)
-                    if (sb->value() != sb->property("stored").toInt()) vals[k] = sb->value();
-                if (vals.isEmpty()) return;
-                btn->setEnabled(false);
-                prewrite::backupThen(QStringLiteral("biosoc"), this, [this, spins, note, vals, dirty] {
-                    privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER),
-                                    QJsonObject{{"op", "set_fw_oc_many"}, {"values", vals}}, this,
-                                    [spins, note, vals, dirty](const privileged::Result &r) {
-                        if (r.ok()) {
-                            for (const auto &[k, sb] : *spins) if (vals.contains(k)) sb->setProperty("stored", sb->value());
-                            savePendingNextBoot(vals);
-                        }
-                        note->setText(r.ok() ? QStringLiteral("%1 change(s) saved — reboot to apply").arg(vals.size())
-                                             : QStringLiteral("Failed: ") + r.message());
-                        dirty();
-                    }, privileged::FIRMWARE_TIMEOUT_MS);
-                });
-            });
-            QCheckBox *biosSwitch = nullptr;
-            if (!spins->isEmpty() && !studio) ol->addWidget(btn);
-            if (r.json.contains("cpu_oc")) {
-                const QJsonValue state = r.json.value("cpu_oc");
-                auto *sw = new QCheckBox(studio ? tr("BIOS switch") : tr("CPU overclocking switch"));
-                sw->setAccessibleName(tr("CPU overclocking switch"));
-                sw->setChecked(state.toBool());
-                sw->setEnabled(state.isBool());
-                sw->setToolTip(state.isBool()
-                    ? tr("The BIOS's own switch for CPU overclocking (firmware feature 0x01080200). Its state is read back,\n"
-                         "but what the BIOS changes with it has not been tested. Asks for the administrator password.")
-                    : tr("The firmware answers only while the full-power adapter is connected."));
-                navigationtargets::mark(sw, QStringLiteral("fw.oc.switch"), QStringLiteral("CPU overclocking switch"), QStringLiteral("BIOS CPU OC overclock hız aşırtma anahtarı"));
-                connect(sw, &QCheckBox::clicked, this, [this, sw, note](bool on) {
-                    const auto undo = [sw, on] { sw->setChecked(!on); sw->setEnabled(true); };
-                    if (QMessageBox::question(this, tr("CPU overclocking switch"),
-                            tr("Turn the BIOS's CPU overclocking switch %1?\n\nThis was read from the firmware code and has not been tested on "
-                               "hardware. If the laptop does not start afterwards, load the BIOS defaults.").arg(on ? tr("on") : tr("off")))
-                        != QMessageBox::Yes) { undo(); return; }
-                    sw->setEnabled(false);
-                    prewrite::backupThen(QStringLiteral("biosoc"), this, [this, sw, note, on, undo] {
-                        privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_cpu_oc"}, {"on", on}}, this,
-                                        [sw, note, undo](const privileged::Result &r) {
-                            if (!r.ok()) { undo(); note->setText(tr("Failed: %1").arg(r.message())); return; }
-                            sw->setEnabled(true);
-                            sw->setChecked(r.json.value("cpu_oc").toBool());
-                            note->setText(r.json.value("verified").toBool() ? tr("CPU overclocking switch saved")
-                                : tr("Request sent, but the firmware still reports the old state — check again after a restart"));
-                        }, privileged::FIRMWARE_TIMEOUT_MS);
-                    });
-                });
-                if (studio) biosSwitch = sw;
-                else ol->addWidget(sw);
-            }
-            if (!studio) { ol->addStretch(1); ol->addWidget(note); }
-            else {
-                if (spins->isEmpty()) { delete btn; btn = nullptr; }
-                strip(middle, {biosSwitch, note, btn});
-            }
-            QString status = mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored")
-                                       : QStringLiteral("Takes effect after reboot");
-            if (const QString check = pendingNextBootReport(t); !check.isEmpty()) status = check;
-            // NVS OCRT: the BIOS put its OC defaults back after a boot that did not complete.
-            if (r.json.value("oc_restored").toBool())
-                status = QStringLiteral("BIOS restored the OC settings after a failed boot — check the values. ") + status;
-            note->setText(status);
-            oc->show();
-        });
-    }
+    // Firmware CPU OC (LENOVO_CPU_METHOD via legion-gpu-helper), filled by readOc().
+    oc_ = theme::experimentalEnabled() ? new QWidget : new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
+    oc_->hide();
+    lay->addWidget(oc_);
 
     const bool studio = theme::experimentalEnabled();
     auto *top = new QHBoxLayout;
@@ -441,7 +313,9 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
             const QString baseline = row.baselineNote && !row.baselineNote->isHidden() ? row.baselineNote->text() : QString();
             const QString access = !baseline.isEmpty() ? baseline
                 : a.readOnly ? tr("Read-only") : (!a.ranged && !wmi) ? tr("No valid range")
-                : busy_ ? tr("Operation in progress") : locked_ ? tr("Profile locked") : !known ? tr("WMI not verified") : tr("Reported available");
+                : busy_ ? tr("Operation in progress") : locked_ ? tr("Profile locked")
+                : !unlock::Manager::instance().unlocked() ? tr("Centurion is locked") : !known ? tr("WMI not verified")
+                : wmi && !row.wmiWritable ? tr("Not writable") : tr("Reported available");
             const QStringList cells{a.displayName + QStringLiteral(" [") + a.name + QStringLiteral("]"), a.device,
                 known ? QString::number(a.current) : QStringLiteral("—"),
                 baseline.isEmpty() ? QString::number(row.spin->value()) : QStringLiteral("—"), range,
@@ -507,7 +381,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         if (enabled) readWmi();
     });
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, [this] {
-        if (comparison_->isVisible()) QTimer::singleShot(500, this, &FwattrTab::readWmi);
+        if (comparison_->isVisible()) QTimer::singleShot(500, this, [this] { readWmi(); });
     });
     tabs_ = new QTabWidget;
     tabs_->setDocumentMode(!studio);
@@ -533,7 +407,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         discard_->setToolTip(tr("Put every row back to the value the firmware has now. Nothing is written."));
         connect(discard_, &QPushButton::clicked, this, [this] {
             entryWmiDrafts_.clear();
-            for (const Row &row : std::as_const(rows_)) row.spin->setValue(row.info.current);
+            for (const Row &row : std::as_const(rows_)) if (!row.info.viaWmi() || row.wmiKnown) row.spin->setValue(row.info.current);
         });
         lay->addWidget(new pageparts::ActionBar(pageparts::strip({waitingCount_, waiting_}), new pageparts::Keys(discard_, applyAll_, rescan_),
                                                 pageparts::strip({src, compare_, inspect})));
@@ -545,6 +419,183 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     refreshLockState();
 }
 
+void FwattrTab::readOc() {
+    if (ocBusy_ || ocReading_) return;
+    ocReading_ = true;
+    operations::notifyChanged();
+    refreshOc();
+    privileged::run(gpuHelperPath(), QJsonObject{{"op", "fw_oc"}}, this, [this](const privileged::Result &r) {
+        ocReading_ = false;
+        operations::notifyChanged();
+        showOc(r);
+        refreshOc();
+    });
+}
+
+// Values written here are remembered with this boot's id; on the first start after the reboot the
+// firmware's read-back is compared with them (nextbootcheck), so a limited value shows at once. Same store as the
+// BIOS setup page; applied by the firmware at the next boot.
+void FwattrTab::showOc(const privileged::Result &r) {
+    const bool studio = theme::experimentalEnabled();
+    for (const auto &[k, sb] : std::as_const(ocSpins_)) {  // a value set but not applied outlives the read
+        if (sb->value() != sb->property("stored").toInt()) ocDrafts_[k] = sb->value();
+        else ocDrafts_.remove(k);
+    }
+    ocSpins_.clear();
+    ocApply_ = nullptr;
+    ocSwitch_ = nullptr;
+    ocNote_ = nullptr;
+    navigationtargets::forget(oc_);
+    auto *ol = static_cast<QBoxLayout *>(oc_->layout());
+    if (!ol) {
+        ol = studio ? static_cast<QBoxLayout *>(new QVBoxLayout(oc_)) : new QHBoxLayout(oc_);
+        ol->setSpacing(10);
+        if (studio) {
+            oc_->setAccessibleName(tr("CPU Overclocking (Firmware, Next Boot)"));
+            ol->setContentsMargins(0, 0, 0, 0);
+        }
+    }
+    while (QLayoutItem *item = ol->takeAt(0)) { delete item->widget(); delete item; }
+    if (!r.ok() && r.message().contains(QLatin1String("unknown"))) { oc_->hide(); return; }  // not a Legion / old helper
+
+    QLabel *note = ocNote_ = studio ? new pageparts::Note : new QLabel;
+    note->setProperty("role", "muted");
+    // Experimental: one strip, the title at the left, the tunes in the middle, the switch and Apply at the right.
+    const auto strip = [&](QWidget *tunes, std::initializer_list<QWidget *> ends) {
+        QWidget *title = pageparts::cardTitle(tr("CPU overclocking"), "chip");
+        title->setToolTip(oc_->accessibleName());
+        note->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        ol->addWidget(new pageparts::ActionBar(title, tunes, pageparts::strip(ends)));
+    };
+    if (!r.ok()) {
+        note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
+        if (studio) strip(nullptr, {note});
+        else { ol->addWidget(note); note->setWordWrap(true); }
+        oc_->show();
+        return;
+    }
+    const QJsonObject t = r.json.value("tunes").toObject();
+    const int mode = r.json.value("bios_oc_mode").toInt(-1);
+    static const struct { const char *key, *text, *tip; } DEFS[] = {
+        {"pbo_scalar", "PBO scalar", "Precision Boost Overdrive scalar (x)."},
+        {"boost_mhz", "Boost override (MHz)", "Max CPU boost clock override, added to stock fmax."},
+        {"curve_optimizer", "All-core CO", "Firmware all-core Curve Optimizer; negative = undervolt.\nRuntime per-core CO stays in the Ryzen tab."},
+    };
+    auto *middle = studio ? new QWidget : nullptr;
+    auto *tunes = studio ? new QHBoxLayout(middle) : nullptr;
+    if (tunes) { tunes->setContentsMargins(0, 0, 0, 0); tunes->setSpacing(theme::GAP_S); }
+    for (const auto &d : DEFS) {
+        if (!t.contains(d.key)) continue;
+        const QString key = QString::fromLatin1(d.key);
+        const QJsonObject v = t.value(d.key).toObject();
+        auto *lbl = new QLabel(d.text);
+        auto *sb = new QSpinBox;
+        navigationtargets::mark(sb, QStringLiteral("fw.oc.") + key, QString::fromLatin1(d.text), key + QStringLiteral(" BIOS PBO overclock hız aşırtma"));
+        sb->setRange(v.value("min").toInt(), v.value("max").toInt());
+        sb->setValue(v.value("value").toInt());
+        sb->setProperty("stored", sb->value());
+        if (const int draft = ocDrafts_.value(key, sb->value()); draft >= sb->minimum() && draft <= sb->maximum()) sb->setValue(draft);
+        sb->setToolTip(d.tip);
+        connect(sb, &QSpinBox::valueChanged, this, &FwattrTab::refreshOc);
+        ocSpins_.append({key, sb});
+        if (studio) {
+            if (tunes->count()) tunes->addSpacing(theme::GAP_M);
+            lbl->setProperty("role", "muted");
+            tunes->addWidget(lbl);
+            tunes->addWidget(sb);
+        } else { ol->addWidget(lbl); ol->addWidget(sb); ol->addSpacing(8); }
+    }
+    ocDrafts_.clear();
+    if (!ocSpins_.isEmpty()) {  // one Apply for all tunes: writes only the changed ones, in one helper call
+        ocApply_ = new QPushButton(tr("Apply"));
+        ocApply_->setObjectName("btnAccent");
+        ocApply_->setToolTip("Stored in the BIOS, applied at the next boot. Asks for the administrator password.");
+        connect(ocApply_, &QPushButton::clicked, this, &FwattrTab::applyOc);
+        if (!studio) ol->addWidget(ocApply_);
+    }
+    if (r.json.contains("cpu_oc")) {
+        const QJsonValue state = r.json.value("cpu_oc");
+        auto *sw = ocSwitch_ = new QCheckBox(studio ? tr("BIOS switch") : tr("CPU overclocking switch"));
+        sw->setAccessibleName(tr("CPU overclocking switch"));
+        sw->setChecked(state.toBool());
+        sw->setProperty("known", state.isBool());
+        sw->setToolTip(state.isBool()
+            ? tr("The BIOS's own switch for CPU overclocking (firmware feature 0x01080200). Its state is read back,\n"
+                 "but what the BIOS changes with it has not been tested. Asks for the administrator password.")
+            : tr("The firmware answers only while the full-power adapter is connected."));
+        navigationtargets::mark(sw, QStringLiteral("fw.oc.switch"), QStringLiteral("CPU overclocking switch"), QStringLiteral("BIOS CPU OC overclock hız aşırtma anahtarı"));
+        connect(sw, &QCheckBox::clicked, this, &FwattrTab::switchOc);
+        if (!studio) ol->addWidget(sw);
+    }
+    if (!studio) { ol->addStretch(1); ol->addWidget(note); }
+    else strip(middle, {ocSwitch_, note, ocApply_});
+    // The report is given once (its file is then dropped), so it is kept for the reads after it.
+    if (const QString check = pendingNextBootReport(t); !check.isEmpty()) ocCheck_ = check;
+    QString status = !ocCheck_.isEmpty() ? ocCheck_
+        : mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored") : QStringLiteral("Takes effect after reboot");
+    // NVS OCRT: the BIOS put its OC defaults back after a boot that did not complete.
+    if (r.json.value("oc_restored").toBool())
+        status = QStringLiteral("BIOS restored the OC settings after a failed boot — check the values. ") + status;
+    note->setText(status);
+    oc_->show();
+}
+
+void FwattrTab::refreshOc() {
+    const bool free = !ocBusy_ && !busy_;
+    bool dirty = false;
+    for (const auto &[k, sb] : std::as_const(ocSpins_)) {
+        sb->setEnabled(free);
+        dirty |= sb->value() != sb->property("stored").toInt();
+    }
+    if (ocApply_) ocApply_->setEnabled(free && !ocReading_ && dirty);
+    if (ocSwitch_) ocSwitch_->setEnabled(free && !ocReading_ && ocSwitch_->property("known").toBool());
+}
+
+void FwattrTab::setOcBusy(bool b) {
+    ocBusy_ = b;
+    setBusy(busy_);
+}
+
+void FwattrTab::applyOc() {
+    if (busy_ || ocBusy_ || ocReading_) return;
+    QJsonObject vals;
+    for (const auto &[k, sb] : std::as_const(ocSpins_))
+        if (sb->value() != sb->property("stored").toInt()) vals[k] = sb->value();
+    if (vals.isEmpty()) return;
+    setOcBusy(true);
+    prewrite::backupThen(QStringLiteral("biosoc"), this, [this, vals] {
+        privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_fw_oc_many"}, {"values", vals}}, this,
+                        [this, vals](const privileged::Result &r) {
+            if (r.ok()) {  // what was sent, not what the boxes hold
+                for (const auto &[k, sb] : std::as_const(ocSpins_)) if (vals.contains(k)) sb->setProperty("stored", vals.value(k).toInt());
+                savePendingNextBoot(vals);
+            }
+            ocNote_->setText(r.ok() ? QStringLiteral("%1 change(s) saved — reboot to apply").arg(vals.size())
+                                    : QStringLiteral("Failed: ") + r.message());
+            setOcBusy(false);
+        }, privileged::FIRMWARE_TIMEOUT_MS);
+    });
+}
+
+void FwattrTab::switchOc(bool on) {
+    const auto undo = [this, on] { ocSwitch_->setChecked(!on); setOcBusy(false); };
+    setOcBusy(true);  // from the question on: a read would replace the switch under it
+    if (QMessageBox::question(this, tr("CPU overclocking switch"),
+            tr("Turn the BIOS's CPU overclocking switch %1?\n\nThis was read from the firmware code and has not been tested on "
+               "hardware. If the laptop does not start afterwards, load the BIOS defaults.").arg(on ? tr("on") : tr("off")))
+        != QMessageBox::Yes) { undo(); return; }
+    prewrite::backupThen(QStringLiteral("biosoc"), this, [this, on, undo] {
+        privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_cpu_oc"}, {"on", on}}, this,
+                        [this, undo](const privileged::Result &r) {
+            if (!r.ok()) { undo(); ocNote_->setText(tr("Failed: %1").arg(r.message())); return; }
+            ocSwitch_->setChecked(r.json.value("cpu_oc").toBool());
+            ocNote_->setText(r.json.value("verified").toBool() ? tr("CPU overclocking switch saved")
+                : tr("Request sent, but the firmware still reports the old state — check again after a restart"));
+            setOcBusy(false);
+        }, privileged::FIRMWARE_TIMEOUT_MS);
+    });
+}
+
 void FwattrTab::showStatus(const QString &m, int t) {
     status_->setText(m);
     if (theme::experimentalEnabled()) status_->setVisible(!m.isEmpty());
@@ -554,14 +605,15 @@ void FwattrTab::showStatus(const QString &m, int t) {
 void FwattrTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
-    const bool canEdit = !b && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
+    const bool canEdit = !b && !ocBusy_ && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
     if (theme::experimentalEnabled()) {  // the rows, not the page: the budget and its key stay readable
         for (const Row &row : std::as_const(rows_)) if (row.line) row.line->setEnabled(canEdit);
         refreshDrafts();
     } else tabs_->setEnabled(canEdit);
     applyAll_->setEnabled(canEdit);
-    rescan_->setEnabled(!b && !wmiReading_);
-    if (!b && !wmiReading_ && entryRefreshPending_ && isVisible())
+    rescan_->setEnabled(!b && !wmiReading_ && !ocBusy_);
+    refreshOc();
+    if (!b && !wmiReading_ && !ocBusy_ && entryRefreshPending_ && isVisible())
         QTimer::singleShot(0, this, &FwattrTab::refreshOnEntry);
 }
 
@@ -664,9 +716,9 @@ void FwattrTab::refreshDrafts() {
     for (const Row &row : std::as_const(rows_)) {
         if (!row.line) continue;
         const FwAttr &a = row.info;
-        const int v = row.spin->value();
+        const int v = planned(row);
         const bool editable = !a.readOnly && (a.ranged || a.viaWmi()), known = !a.viaWmi() || row.wmiKnown;
-        row.line->setDirty(editable && known && touched(row) && snapped(row) != a.current);
+        row.line->setDirty(editable && known && v != a.current);
         const QString unit = QString::fromUtf8(limitLook(a).unit);
         QLabel *delta = row.line->parts().delta;
         delta->setText(!editable || !known || a.def < row.spin->minimum() || v == a.def ? QString()
@@ -684,8 +736,8 @@ void FwattrTab::refreshDrafts() {
                   *boost = find("gpu_nv_ppab"), *cpuHeat = find("cpu_temp"), *gpuHeat = find("gpu_temp");
         limitui::BudgetDial::Half cpu, gpu;
         for (const Row *row : {fast, slow, sustained})  // the highest limit the firmware knows
-            if (row) { cpu = {row->info.current, row->spin->value(), row->spin->maximum()}; break; }
-        if (tgp) gpu = {tgp->info.current + (boost ? boost->info.current : 0), tgp->spin->value() + (boost ? boost->spin->value() : 0),
+            if (row) { cpu = {row->info.current, planned(*row), row->spin->maximum()}; break; }
+        if (tgp) gpu = {tgp->info.current + (boost ? boost->info.current : 0), planned(*tgp) + (boost ? planned(*boost) : 0),
                         tgp->spin->maximum() + (boost ? boost->spin->maximum() : 0)};
         const auto say = [](const Row *row, const char *unit) { return row ? QStringLiteral("%1 %2").arg(row->info.current).arg(QString::fromUtf8(unit)) : QString(); };
         const QString levels[3][2] = {{say(sustained, "W"), say(tgp, "W")},
@@ -708,7 +760,8 @@ void FwattrTab::refreshDrafts() {
 }
 
 void FwattrTab::rebuild() {
-    if (busy_ || wmiReading_) return;
+    if (busy_ || wmiReading_ || ocBusy_) return;
+    readOc();
     entryWmiDrafts_.clear();
     const QString selectedTab = tabs_->tabText(tabs_->currentIndex());
     ++rowsRevision_;
@@ -734,7 +787,14 @@ void FwattrTab::rebuild() {
         const auto known = [&](const char *prefix) { return std::any_of(attrs.cbegin(), attrs.cend(), [&](const FwAttr &a) { return category(a.name) == QLatin1String(prefix); }); };
         compare_->setVisible(!known("CPU") && !known("GPU"));  // else it stands in the budget card
     }
-    if (attrs.isEmpty()) { tabs_->addTab(new QLabel(tr("No firmware-attributes device found.")), QStringLiteral("—")); return; }
+    if (attrs.isEmpty()) {
+        tabs_->addTab(new QLabel(tr("No firmware-attributes device found.")), QStringLiteral("—"));
+        if (theme::experimentalEnabled()) findChild<QLabel *>(QStringLiteral("fwSource"))->setText(BASE);
+        wmiStale_ = true;
+        setBusy(false);
+        refreshDrafts();
+        return;
+    }
 
     QMap<QString, QList<FwAttr>> byDev;
     for (const FwAttr &a : attrs) byDev[a.device].append(a);
@@ -815,7 +875,7 @@ void FwattrTab::rebuild() {
                 spin->setMinimumWidth(std::max(70, spin->sizeHint().width()));
                 if (a.viaWmi()) spin->setRange(std::max(1, a.wmiMin), std::max(1, a.wmiMax));
                 else if (a.ranged) { spin->setRange(std::max(1, a.min), std::max(1, a.max)); spin->setSingleStep(a.step); }
-                else spin->setRange(1, std::max({1, a.current, a.def}));
+                else { spin->setRange(std::min(0, a.current), std::max(0, a.current)); spin->setButtonSymbols(QAbstractSpinBox::NoButtons); }  // shown as it is, 0 too
                 spin->setValue(a.current);
                 if (!board) g->addWidget(spin, r, 2);
                 if (slider) {
@@ -832,30 +892,27 @@ void FwattrTab::rebuild() {
                 connect(def, &QPushButton::clicked, spin, [spin, d = a.def] { spin->setValue(d); });
                 if (!board) g->addWidget(def, r, 4);
                 // No authoritative range → nothing safe to offer: whole row disabled.
-                if (!a.ranged && !a.viaWmi()) { spin->setEnabled(false); apply->setEnabled(false); def->setEnabled(false); }
+                if (!a.ranged && !a.viaWmi()) { spin->setEnabled(false); apply->setEnabled(false); }
                 QLabel *baselineNote = nullptr;
                 if (a.viaWmi()) {
                     spin->setEnabled(false);
                     slider->setEnabled(false);
                     apply->setEnabled(false);
-                    def->setEnabled(false);
                     baselineNote = new QLabel;
                     baselineNote->setTextFormat(Qt::PlainText);
                     baselineNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
                     baselineNote->setProperty("tone", "warn");
                     baselineNote->setWordWrap(true);
                     baselineNote->hide();
-                    if (!board) g->addWidget(baselineNote, r, 1, 1, 2);
+                    if (!board) g->addWidget(baselineNote, r, 1);
                 }
                 rows_.append({a, slider, spin, apply, def, baselineNote});
+                refreshDefault(rows_.last(), a.ranged);
                 ++r;
                 if (board) {
                     spin->setObjectName(QStringLiteral("limitValue"));
                     spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
                     if (*look.unit) spin->setSuffix(QLatin1Char(' ') + QString::fromUtf8(look.unit));
-                    QSizePolicy kept = spin->sizePolicy();
-                    kept.setRetainSizeWhenHidden(true);  // a note in place of the rail hides the value, not its column
-                    spin->setSizePolicy(kept);
                     apply->setObjectName(QStringLiteral("limitApply"));
                     QFont heavy = apply->font();  // a changed row names its key in bold
                     heavy.setBold(true);
@@ -957,6 +1014,7 @@ void FwattrTab::rebuild() {
     }
     for (int i = 0; i < tabs_->count(); ++i)
         if (tabs_->tabText(i) == selectedTab) { tabs_->setCurrentIndex(i); break; }
+    for (const Row &row : std::as_const(rows_)) if (row.info.viaWmi()) showUnknown(row, tr("Not read yet"), {});
     setBusy(false);
     refreshDrafts();
     // WMI rows are read through pkexec + acpi_call: only once the tab is
@@ -977,7 +1035,7 @@ void FwattrTab::showEvent(QShowEvent *e) {
 
 void FwattrTab::refreshOnEntry() {
     if (!isVisible()) return;
-    if (busy_ || wmiReading_) { entryRefreshPending_ = true; return; }
+    if (busy_ || wmiReading_ || ocBusy_) { entryRefreshPending_ = true; return; }
     entryRefreshPending_ = false;
     refreshLockState();
     // Explicit Rescan still rebuilds from scratch. On navigation preserve drafts by
@@ -1016,6 +1074,27 @@ int FwattrTab::snapped(const Row &r) const {
     return r.info.min + k * r.info.step;
 }
 
+/// What Apply would leave in the firmware: the value it sends, or the current one while the box was not changed.
+int FwattrTab::planned(const Row &r) const { return touched(r) ? snapped(r) : r.info.current; }
+
+/// Default is offered only when the firmware reported one inside the range that may be written (0 = none).
+void FwattrTab::refreshDefault(const Row &r, bool writable) {
+    const bool known = r.info.def >= r.spin->minimum() && r.info.def <= r.spin->maximum();
+    r.def->setEnabled(writable && known);
+    if (!known) r.def->setToolTip(tr("The firmware reports no usable default for this limit"));
+}
+
+/// A WMI row whose value is not known shows `note` in place of its rail and "—" in place of a number.
+void FwattrTab::showUnknown(const Row &r, const QString &note, const QString &tip) {
+    r.baselineNote->setText(note);
+    r.baselineNote->setToolTip(tip);
+    r.baselineNote->setVisible(!note.isEmpty());
+    r.slider->setVisible(note.isEmpty());
+    if (r.scale) r.scale->setVisible(note.isEmpty());
+    r.spin->setSpecialValueText(note.isEmpty() ? QString() : QStringLiteral("—"));
+    if (!note.isEmpty()) r.spin->setValue(r.spin->minimum());
+}
+
 bool FwattrTab::confirmChanges(const QList<int> &indices) {
     if (busy_ || wmiReading_ || locked_ || indices.isEmpty()) return false;
     const auto revision = rowsRevision_;
@@ -1043,7 +1122,7 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
         }
         const int value = snapped(row);
         captured.append(Change{i, a.path, a.wmiKey, *current, value});
-        const QString transport = a.viaWmi() ? tr("WMI (last read, not a fresh verification)") : tr("sysfs (direct read)");
+        const QString transport = a.viaWmi() ? tr("WMI (last read; checked again before writing)") : tr("sysfs (direct read)");
         lines << QStringLiteral("%1 / %2: %3 → %4 · %5").arg(a.device, a.name).arg(*current).arg(value).arg(transport);
     }
     QMessageBox dialog(QMessageBox::Question, tr("Firmware changes"),
@@ -1087,7 +1166,7 @@ void FwattrTab::applyRow(int index) {
             }
             if (index >= rows_.size()) return;
             const auto actual = readInt(rows_[index].info.path);
-            if (actual) rows_[index].info.current = *actual;
+            if (actual) { rows_[index].info.current = *actual; rows_[index].info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate); }
             refreshDrafts();
             if (!actual || *actual != value) {
                 showStatus(tr("%1: write returned, but direct readback did not verify the requested value.").arg(name), 10000);
@@ -1122,6 +1201,18 @@ void FwattrTab::applyAll() {
     if (!confirmChanges(changed + wmiChanged)) return;
     if (changed.isEmpty()) { applyWmi(wmiChanged); return; }
     for (int i : changed) rows_[i].spin->setValue(snapped(rows_[i]));
+    if (wmiChanged.isEmpty()) { applySysfs(changed, items, {}); return; }
+    // Two helpers, two writes: the second one is checked in full before the first one starts.
+    setBusy(true);
+    privileged::run(gpuHelperPath(), wmiRequest(QStringLiteral("check"), wmiChanged), this, [this, changed, wmiChanged, items](const privileged::Result &r) {
+        setBusy(false);
+        if (r.ok()) { applySysfs(changed, items, wmiChanged); return; }
+        QMessageBox::warning(this, tr("Firmware changes"), tr("Nothing was written. The WMI limits cannot be applied now:\n%1").arg(wmiFailure(r)));
+        readWmi();
+    });
+}
+
+void FwattrTab::applySysfs(const QList<int> &changed, const QJsonArray &items, const QList<int> &wmiChanged) {
     setBusy(true);
     privileged::run(helperPath(), QJsonDocument(items).toJson(QJsonDocument::Compact), this,
         [this, changed, wmiChanged, items](const privileged::Result &r) {
@@ -1145,24 +1236,68 @@ void FwattrTab::applyAll() {
             else QMessageBox::warning(this, "Some writes failed",
                 QStringLiteral("%1/%2 attribute(s) applied.\n\nFailures:\n").arg(applied).arg(changed.size()) + failures.join('\n'));
             if (!wmiChanged.isEmpty()) {
-                if (failures.isEmpty() && r.ok()) applyWmi(wmiChanged);
-                else showStatus(tr("WMI phase not sent because the sysfs phase was not fully verified. Review and retry separately."), 10000);
+                if (failures.isEmpty() && r.ok()) {
+                    QJsonArray undo;
+                    for (const auto &item : items)
+                        undo.append(QJsonObject{{"path", item.toObject().value("path")}, {"value", item.toObject().value("expected")}, {"expected", item.toObject().value("value")}});
+                    applyWmi(wmiChanged, undo);
+                } else showStatus(tr("WMI phase not sent because the sysfs phase was not fully verified. Review and retry separately."), 10000);
             }
         });
 }
 
-void FwattrTab::applyWmi(const QList<int> &indices) {
-    if (busy_ || wmiReading_ || locked_ || indices.isEmpty()) return;
+/// The knobs of `indices` with the values to write and, as "expected", the ones they were chosen against.
+/// The helper compares those with the firmware under its lock and writes nothing if one has changed.
+QJsonObject FwattrTab::wmiRequest(const QString &op, const QList<int> &indices) const {
+    QJsonObject values, expected;
+    for (int i : indices) {
+        values[rows_[i].info.wmiKey] = rows_[i].spin->value();
+        expected[rows_[i].info.wmiKey] = rows_[i].info.current;
+    }
+    return {{"op", op}, {"values", values}, {"expected", expected}};
+}
+
+QString FwattrTab::wmiFailure(const privileged::Result &r) {
+    const QString why = r.reached ? r.firmwareMessage() : r.error;
+    return r.json.value("rollback_verified") == QJsonValue(false) ? why + QLatin1Char('\n') + tr("The previous WMI limits could not be confirmed after the failure.") : why;
+}
+
+/// The sysfs limits of an Apply All are written but its WMI limits are not: say so and offer the way back.
+/// `undo` = fwattr-helper batch with the previous values; empty when there was no sysfs part.
+void FwattrTab::offerSysfsUndo(const QJsonArray &undo, const QString &reason) {
+    if (undo.isEmpty()) return;
+    setBusy(true);  // the page stays as it is while the question is open
+    if (QMessageBox::question(this, tr("Only part of the changes was applied"),
+            tr("%n sysfs limit(s) were written, but the WMI limits were not confirmed:\n%1\n\nPut the sysfs limits back to their previous values?", nullptr, int(undo.size())).arg(reason))
+        != QMessageBox::Yes) {
+        setBusy(false);
+        showStatus(tr("Partly applied: the sysfs limits are new, the WMI limits were not confirmed."), 10000);
+        readWmi();
+        return;
+    }
+    privileged::run(helperPath(), QJsonDocument(undo).toJson(QJsonDocument::Compact), this, [this, undo](const privileged::Result &r) {
+        for (const auto &item : undo)
+            for (Row &row : rows_)
+                if (row.info.path == item.toObject().value("path").toString())
+                    if (const auto actual = readInt(row.info.path)) { row.info.current = *actual; row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate); }
+        setBusy(false);
+        refreshDrafts();
+        if (r.ok()) showStatus(tr("The previous sysfs limits are back."), 10000);
+        else QMessageBox::warning(this, tr("Only part of the changes was applied"), tr("The previous sysfs limits could not be restored:\n%1").arg(r.reached ? r.firmwareMessage() : r.error));
+        readWmi();
+    });
+}
+
+void FwattrTab::applyWmi(const QList<int> &indices, const QJsonArray &undo) {
+    if (busy_ || wmiReading_ || indices.isEmpty()) return;
+    if (locked_) { offerSysfsUndo(undo, tr("The power profile is no longer Custom.")); return; }
     if (!wmiReady_) {
         QMessageBox::warning(this, "acpi_call needed", tr("These attributes are written through acpi_call, which is not available.\n"
                                             "Load it with: modprobe acpi_call (install: %1).").arg(systools::installCommand(QStringLiteral("acpi_call"))));
         return;
     }
-    QJsonObject vals;
-    for (int i : indices) {
+    for (int i : indices)
         if (i < 0 || i >= rows_.size() || rows_[i].info.readOnly || !rows_[i].info.viaWmi() || !rows_[i].wmiKnown || !rows_[i].wmiWritable || wmiStale_) return;
-        vals[rows_[i].info.wmiKey] = rows_[i].spin->value();
-    }
     if (comparison_->isVisible()) {
         QStringList changes;
         for (int index : indices) {
@@ -1171,11 +1306,13 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
         }
         comparison_->appendPlainText(tr("Before apply → requested (WMAE): %1").arg(changes.join(", ")));
     }
+    const QJsonObject request = wmiRequest(QStringLiteral("apply"), indices);
     setBusy(true);
-    privileged::run(gpuHelperPath(), QJsonObject{{"op", "apply"}, {"values", vals}}, this,
-        [this](const privileged::Result &r) {
-            setBusy(false);
+    privileged::run(gpuHelperPath(), request, this,
+        [this, undo, requested = request.value("values").toObject()](const privileged::Result &r) {
             wmiStale_ = true;
+            if (!r.ok() && !undo.isEmpty()) { offerSysfsUndo(undo, wmiFailure(r)); return; }
+            setBusy(false);
             if (!r.reached) { QMessageBox::critical(this, "Authorization failed", r.error); readWmi(); return; }
             QStringList fails, oks;
             for (const auto &x : r.json.value("results").toArray()) {
@@ -1184,15 +1321,15 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
             }
             if (r.json.value("code").toString() == QLatin1String("power_baseline_unavailable"))
                 showStatus(tr("Firmware values were not changed. The original power limit could not be verified."), 10000);
-            else if (!r.ok()) QMessageBox::warning(this, "WMI write failed", r.firmwareMessage());
+            else if (!r.ok()) QMessageBox::warning(this, "WMI write failed", wmiFailure(r));
             else if (!fails.isEmpty()) QMessageBox::warning(this, "WMI write failed", fails.join('\n'));
-            if (!oks.isEmpty()) showStatus(tr("WMI write returned; refreshing hardware values.") + QStringLiteral(" · ") + oks.join(" · "), 5000);
+            if (r.ok() && !oks.isEmpty()) showStatus(tr("WMI write returned; refreshing hardware values.") + QStringLiteral(" · ") + oks.join(" · "), 5000);
             wmiStale_ = true;
-            readWmi();  // show what the EC holds now
+            readWmi(r.ok() ? requested : QJsonObject());  // show what the EC holds now
         });
 }
 
-void FwattrTab::readWmi() {
+void FwattrTab::readWmi(const QJsonObject &requested) {
     bool any = false;
     for (const Row &r : std::as_const(rows_)) any |= r.info.viaWmi();
     if ((!any && !comparison_->isVisible()) || busy_ || wmiReading_) return;
@@ -1200,7 +1337,7 @@ void FwattrTab::readWmi() {
     operations::notifyChanged();
     const auto revision = rowsRevision_;
     setBusy(false);
-    privileged::run(gpuHelperPath(), QJsonObject{{"op", "status"}, {"envelope", comparison_->isVisible()}}, this, [this, revision](const privileged::Result &r) {
+    privileged::run(gpuHelperPath(), QJsonObject{{"op", "status"}, {"envelope", comparison_->isVisible()}}, this, [this, revision, requested](const privileged::Result &r) {
         wmiReading_ = false;
         operations::notifyChanged();
         setBusy(false);
@@ -1246,13 +1383,16 @@ void FwattrTab::readWmi() {
             else if (wmiReady_ && (issue == QLatin1String("unreadable") || issue == QLatin1String("invalid")))
                 note = tr("Original limit unavailable. Rescan to check again.");
             const bool have = wmiReady_ && value.isDouble() && value.toInt() > 0;
+            if (!have && note.isEmpty()) note = tr("Unavailable");
+            const QString why = wmiReady_ ? o.value("error").toString() : r.reached ? tr("acpi_call not loaded") : r.error;
             const bool wasKnown = row.wmiKnown;
             row.wmiKnown = have;
             row.wmiWritable = have && o.value("writable").toBool(true);
+            showUnknown(row, note, why.isEmpty() ? note : why);
             if (have) {
                 const auto key = row.info.device + '/' + row.info.name;
                 const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
-                    : touched(row) && wasKnown ? row.spin->value() : 0;
+                    : wasKnown && touched(row) ? row.spin->value() : 0;
                 const int v = value.toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
@@ -1269,17 +1409,22 @@ void FwattrTab::readWmi() {
             row.spin->setEnabled(row.wmiWritable);
             if (row.slider) row.slider->setEnabled(row.wmiWritable);
             if (row.apply) row.apply->setEnabled(row.wmiWritable);
-            if (row.def) row.def->setEnabled(row.wmiWritable);
-            row.spin->setToolTip(row.wmiWritable ? QString() : (wmiReady_ ? o.value("error").toString() : tr("acpi_call not loaded")));
-            row.baselineNote->setText(note);
-            row.baselineNote->setToolTip(note);
-            row.baselineNote->setVisible(!note.isEmpty());
-            row.spin->setVisible(note.isEmpty());
-            row.slider->setVisible(note.isEmpty());
-            if (row.scale) row.scale->setVisible(note.isEmpty());
+            refreshDefault(row, row.wmiWritable);
+            row.spin->setToolTip(row.wmiWritable ? QString() : why);
         }
         refreshDrafts();
         if (!wmiReady_ && r.reached) showStatus("acpi_call not loaded — the three WMI-handled GPU attributes are read-only (modprobe acpi_call).", 8000);
+        if (requested.isEmpty()) return;
+        // The value the firmware holds now, against the one that was asked for.
+        QStringList same, other;
+        for (const Row &row : std::as_const(rows_)) {
+            if (!requested.contains(row.info.wmiKey)) continue;
+            const int want = requested.value(row.info.wmiKey).toInt();
+            if (!row.wmiKnown) other << tr("%1: %2 requested, but the value could not be read back").arg(row.info.name).arg(want);
+            else if (row.info.current != want) other << tr("%1: %2 requested, the firmware holds %3").arg(row.info.name).arg(want).arg(row.info.current);
+            else same << tr("%1 = %2 (readback matches)").arg(row.info.name).arg(want);
+        }
+        showStatus((other + same).join(QStringLiteral(" · ")), other.isEmpty() ? 5000 : 10000);
     });
 }
 
