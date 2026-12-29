@@ -1545,7 +1545,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);dlg.exec();
     });
     connect(fwCapture_, &QPushButton::clicked, this, &ScenesTab::captureFirmware);
-    connect(fanClear_, &QPushButton::clicked, this, [this] { ++fanTableEdit_; fanTable_.clear(); updateFanTableLabel(); updateDirty(); });
+    connect(fanClear_, &QPushButton::clicked, this, [this] { ++fanTableEdit_; fanTable_ = {}; updateFanTableLabel(); updateDirty(); });
     connect(fwClear_, &QPushButton::clicked, this, [this] { firmware_.clear(); updateFirmwareLabel(); updateDirty(); });
     for (QComboBox *c : {profile_, cpu_, gpu_, tuning_, lightProfile_, lightBright_, fan_, panelOd_, kbdLevel_, refresh_})
         if (c) connect(c, &QComboBox::currentIndexChanged, this, [this] { if (!filling_) updateDirty(); });
