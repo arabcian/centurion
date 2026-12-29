@@ -111,32 +111,55 @@ static void thermalPriority() {
 
 // BUG-04 / BUG-05: separate manual and automatic histories.
 static void histories() {
-    QStringList stack;
+    using Stack = QList<StackEntry>;
+    Stack stack;
     QString base;
     commitHistory(stack, base, "stack push", "Daily", true);
-    CHECK(stack == QStringList{"Daily"});
+    CHECK((stack == Stack{{"Daily", {}}}));
     commitHistory(stack, base, "workload enter", "Temp", true);      // automatic switch keeps the manual stack
-    CHECK(stack == QStringList{"Daily"} && base == "Temp");
+    CHECK((stack == Stack{{"Daily", {}}}) && base == "Temp");
     commitHistory(stack, base, "thermal adjustment", "Render", false);
     CHECK(base == "Temp");                                             // a failed thermal step keeps the way back
     commitHistory(stack, base, "workload restore", "Render", false);
-    CHECK(base == "Temp" && stack == QStringList{"Daily"});           // failed return: Return tries again
+    CHECK(base == "Temp" && (stack == Stack{{"Daily", {}}}));           // failed return: Return tries again
     commitHistory(stack, base, "workload restore", "Render", true);
-    CHECK(base.isEmpty() && stack == QStringList{"Daily"});
+    CHECK(base.isEmpty() && (stack == Stack{{"Daily", {}}}));
     commitHistory(stack, base, "stack restore", "Temp", true);
     CHECK(stack.isEmpty());
     commitHistory(stack, base, "workload enter", "Daily", false);     // partial entry keeps its way back
     CHECK(base == "Daily");
-    stack = {"Daily"};
+    stack = {{"Daily", {}}};
     const auto kept = stack;
     commitHistory(stack, base, "automatic process rule", "Render", true);  // an app rule comes and goes by itself
     commitHistory(stack, base, ruleReturnTrigger(), "Game", true);
     CHECK(stack == kept && base.isEmpty());
     commitHistory(stack, base, "manual", "Render", true);
     CHECK(base.isEmpty() && stack.isEmpty());
-    stack = {"A"};
+    stack = {{"A", {}}};
     commitHistory(stack, base, "power: on AC", "B", true);            // other switches still end the manual stack
     CHECK(stack.isEmpty());
+    // Push and Return during a workload scene: the automatic way back returns with the scene.
+    stack.clear();
+    base = "Daily";
+    commitHistory(stack, base, "stack push", "Render", true);
+    CHECK((stack == Stack{{"Render", "Daily"}}) && base.isEmpty());
+    commitHistory(stack, base, "stack restore", "Temp", false);        // a failed Return can be tried again
+    CHECK(stack.size() == 1 && base.isEmpty());
+    commitHistory(stack, base, "stack restore", "Temp", true);
+    CHECK(stack.isEmpty() && base == "Daily");
+}
+
+// A GPU that is asleep or gone is idle; one that cannot be read is not.
+static void gpuLoads() {
+    CHECK(gpuLoad({{"active", 90}, {"active", 5}}) == 90);
+    CHECK(gpuLoad({{"suspended"}}) == 0 && gpuLoad({}) == 0);
+    CHECK(gpuLoad({{"active", 40}, {"suspended"}}) == 40);
+    CHECK(gpuLoad({{"active"}}) == -1 && gpuLoad({{"active"}, {"suspended"}}) == -1);
+    CHECK(gpuLoad({{"resuming"}}) == -1 && gpuLoad({{QString()}}) == -1);
+    Policy p;
+    p.workloadBase = "Daily";
+    CHECK(decide(p, {.battery = 80, .load = gpuLoad({{"suspended"}})}).action == "workload restore");
+    CHECK(decide(p, {.battery = 80, .load = gpuLoad({{"active"}})}).action.isEmpty());
 }
 
 // BUG-06: what points at a scene before it is deleted.
@@ -207,6 +230,7 @@ int main() {
     thermalPriority();
     thermalRestoreWithoutGpuReading();
     histories();
+    gpuLoads();
     deletion();
     recovery();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }

@@ -15,6 +15,7 @@
 //   ~/.config/centurion/scenes/<name>.json
 //   ~/.config/centurion/scenes.json      {"auto", "on_ac", "on_battery"}
 #include "sceneapplysummary.h"
+#include "scenepolicy.h"
 #include "scenerules.h"
 #include <QElapsedTimer>
 #include <memory>
@@ -177,7 +178,6 @@ class SceneEngine : public QObject {
 public:
     void pushScene(const QString &name);
     void popScene();
-    QStringList stack() const { return stack_; }
     explicit SceneEngine(MainWindow *win);
     /// powerSupplyEvent() is emitted (the kernel event socket could be opened).
     bool watchesPowerSupplies() const { return uevFd_ >= 0; }
@@ -255,8 +255,9 @@ Q_SIGNALS:
 
 private:
     using Done = std::function<void(bool ok, const QString &msg)>;
-    QStringList stack_;
+    QList<scenepolicy::StackEntry> stack_;
     QString stackGeneration_;
+    bool workloadRetry_ = false;  // the last apply was a workload switch that did not complete: Return takes its way back first
     void policyTick();
     QElapsedTimer dwell_;
     QString dwellKey_, adaptiveProfile_, workloadBase_, workloadTarget_;
