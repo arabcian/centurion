@@ -29,6 +29,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   driver, or a change back to another disk scheduler or CPU governor, every later switch was taken back until the next start.
 - With systemd, the boot guard can write the copy of the settings that only root can read, so Optimize shows them right after the start.
 - A preset that leaves out a setting because its drive is another one now says that it is only partly in place.
+- **A trial in Optimize that could not be taken back is tried again** for about a minute. One failed write used to leave the risky value in place for
+  good and forget the old one. Meanwhile nothing else is applied on top of it, and the page no longer says that a value went back when it did not.
+- **A CPU or GPU power limit that the firmware caps is taken back.** When the firmware set another value than the one asked for, the request was
+  reported as failed but the capped value stayed.
 
 ### NVIDIA page
 - **Several selected points move together.** Dragging one of them takes the others along, and an arrow of the Offset field moves them all by the same

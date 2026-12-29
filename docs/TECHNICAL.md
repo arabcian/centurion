@@ -245,7 +245,10 @@ notification when the window is hidden.
   `$XDG_STATE_HOME/centurion/gpu-deferred.log`), so a game launch is not held
   back. Until then the previous curve stays. `gpu_pending` in `scene.json`
   names the one deferred apply still wanted: any scene applied meanwhile, by
-  either side, cancels it. *Reset to stock* is still immediate.
+  either side, cancels it; only a thermal step keeps it waiting. *Reset to
+  stock* is still immediate. A runtime-suspended GPU is not woken: both sides
+  look every 5 s for 5 minutes, then skip the curve. Neither the wait nor the
+  skip holds back thermal control and rules.
 
 - **Game start** (Optimizations → Game launch → *System at game start*): pick
   a scene and the first game started through `centurion-gamemode PRE` / `WRAP`
