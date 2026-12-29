@@ -2667,13 +2667,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const int lo = rdText(d.filePath("fan" + n + "_min")).toInt(), hi = rdText(d.filePath("fan" + n + "_max")).toInt();
             const int top = std::max(0, hi);  // no invented hardware maximum
             auto *edit = new QLineEdit;
-            edit->setValidator(new QIntValidator(1, std::max(1, top), edit));
+            edit->setValidator(new QIntValidator(0, std::max(1, top), edit));
             edit->setPlaceholderText(tr("RPM"));
             edit->setMaximumWidth(80);
-            edit->setToolTip(tr("Type a target RPM (1–%1) and press Enter or Set.\n"
-                                            "Firmware-reported range is %2–%1; below %2 the EC may clamp it —\n"
-                                            "the RPM column shows what it really runs at.\n"
-                                            "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(lo));
+            edit->setToolTip(tr("Type a target RPM (%2–%1) and press Enter or Set.\n"
+                                "0 means Auto: this firmware has no value that stops a fan.\n"
+                                "The RPM column shows what it really runs at.\n"
+                                "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(std::max(1, lo)));
             auto *autoBox = new QCheckBox(tr("Auto"));
             autoBox->setToolTip(tr("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
                                 "every fan is on Auto; while another fan is manual this one keeps its last speed."));
@@ -2684,9 +2684,23 @@ QGroupBox *HomeTab::buildDeviceBox() {
             rpm->setWordWrap(false);
             rpm->setMinimumWidth(rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             const QString key = f;
-            auto apply = [this, key, edit] {
-                if (!edit->hasAcceptableInput()) { showStatus(tr("Enter an RPM value first"), 4000); return; }
-                setDevice(key, QString::number(edit->text().toInt()));
+            auto apply = [this, key, edit, autoBox, lo, top] {
+                const int rpm = edit->text().toInt();
+                if (edit->hasAcceptableInput() && rpm == 0) {
+                    // The firmware reads 0 as "Auto", so a fan cannot be stopped from here.
+                    edit->clear();
+                    edit->clearFocus();
+                    autoBox->setChecked(true);
+                    setFanAuto(key);
+                    showStatus(tr("A fan cannot be stopped here: the firmware takes 0 as Auto, so Auto was requested."), 10000);
+                    return;
+                }
+                // The helper refuses a speed under the fan's own minimum; said here before it is asked.
+                if (!edit->hasAcceptableInput() || rpm < lo) {
+                    showStatus(tr("Enter a speed from %1 to %2 RPM, or 0 for Auto.").arg(std::max(1, lo)).arg(top), 8000);
+                    return;
+                }
+                setDevice(key, QString::number(rpm));
                 edit->clearFocus();
             };
             connect(set, &QPushButton::clicked, this, apply);
@@ -3218,7 +3232,11 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     fanInfoGen_ = deviceGen_;
     fanInfoAt_ = snap.capturedAt >= 0 ? snap.capturedAt : now;
     fanInfoSuspend_ = snap.capturedAt >= 0 ? snap.suspendOffset : offset;
-    for (int i = 0; i < fans_.size(); ++i) fans_[i].knownTarget = snap.fans[i].second;
+    for (int i = 0; i < fans_.size(); ++i) {
+        const int target = snap.fans[i].second;
+        fans_[i].backToAuto = fans_[i].knownTarget > 0 && target == 0;
+        fans_[i].knownTarget = target;
+    }
     if (charge_ && !charge_->view()->isVisible()) {
         const QString &raw = snap.charge;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
@@ -3364,6 +3382,12 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
             continue;
         }
         f.maxBox->setToolTip(tr("Run this fan at its maximum, %1 RPM.").arg(f.max));
+        // A fixed speed that ended: Auto is shown, whatever the field still holds. Without this an unticked
+        // Auto beside an old number passes for somebody about to type.
+        if (f.backToAuto) {
+            f.target->clearFocus();
+            f.autoBox->setChecked(true);
+        }
         if (!f.target->hasFocus()) {
             // Auto only reflects the hardware while the user is not mid-edit
             // (unticked Auto + empty box = about to type a value).

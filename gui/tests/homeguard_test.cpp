@@ -301,6 +301,35 @@ static void fans() {
     put("fans/pwm1_enable", "9");
     h.refreshDevice();
     CHECK(h.fullSpeed_->checkState() == Qt::PartiallyChecked);
+    // Fixed speeds that go back to Auto together: the boxes follow, also with the old number and the cursor in the field.
+    put("fans/pwm1_enable", "2");
+    targets("1500", "2000");
+    h.refreshDevice();
+    CHECK(!f.autoBox->isChecked() && f.target->isEnabled() && f.target->text() == "1500" && !h.fans_[1].autoBox->isChecked());
+    h.show();
+    h.activateWindow();
+    f.target->setFocus();
+    h.setAllFansAuto();
+    CHECK(idle(h) && !h.fanRecovery_);
+    for (const auto &fan : h.fans_) CHECK(fan.autoBox->isChecked() && !fan.maxBox->isChecked() && !fan.target->isEnabled() && !fan.set->isEnabled());
+    // An unticked Auto beside a typed number is still somebody about to press Set.
+    f.autoBox->click();
+    f.target->setText("2500");
+    f.target->clearFocus();
+    h.refreshDevice();
+    CHECK(!f.autoBox->isChecked() && f.target->text() == "2500" && f.target->isEnabled());
+    // 0 is Auto for the firmware, and what it refuses is said before it is asked.
+    writes();
+    for (const char *bad : {"", "500", "6000"}) {
+        f.target->setText(bad);
+        f.set->click();
+        CHECK(h.status_->text().contains("1000 to 5000") && idle(h) && writes().isEmpty());
+    }
+    f.target->setText("0");
+    f.set->click();
+    CHECK(h.status_->text().contains("cannot be stopped"));
+    CHECK(idle(h) && writes().contains("fan1_target=0") && f.autoBox->isChecked() && !f.target->isEnabled());
+    h.hide();
     // No maximum: no fixed speed of any kind, and Auto still works.
     put("fans/fan3_target", "0");  // and with a gap in the numbers
     QFile::rename(root + "/fans/fan3_target", root + "/fans/fan4_target");
