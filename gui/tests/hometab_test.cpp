@@ -3554,10 +3554,14 @@ void healthNavigationTest();  // healthnavigation_test.cpp
 void systemInfoTest();
 int homeGuardHelper(char **argv);  // homeguard_test.cpp
 int homeGuardTest(int argc, char **argv);
+int firmwareHelper(char **);
+int firmwareTest(int, char **);
 
 int main(int argc, char **argv) {
     if (argc > 1 && qEnvironmentVariableIsSet("CENTURION_GUARD_TEST_ROOT") && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return homeGuardHelper(argv);
     if (argc > 1 && QByteArray(argv[1]) == "--guard") return homeGuardTest(argc, argv);
+    if (argc > 1 && qEnvironmentVariableIsSet("CENTURION_FIRMWARE_TEST_ROOT") && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return firmwareHelper(argv);
+    if (argc > 1 && QByteArray(argv[1]) == "--firmware") return firmwareTest(argc, argv);
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
     // The settings of whoever runs this (refresh rates, theme) are not part of any test here.

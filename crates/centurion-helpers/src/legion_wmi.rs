@@ -629,7 +629,8 @@ fn parse_power_limits(text: &str) -> Option<(i64, i64, Option<f64>)> {
 const VERIFIED_FILE: &str = "/var/lib/centurion/wmae-verified.json";
 
 /// Key tying a WMAE verification to this exact machine + BIOS.
-fn verify_key() -> String {
+/// This model and BIOS. The GUI marks its range cache with the same text (fwattrtab.cpp rangeCacheMachine).
+pub fn verify_key() -> String {
     let d = |n: &str| std::fs::read_to_string(format!("/sys/class/dmi/id/{n}")).map(|s| s.trim().to_owned()).unwrap_or_default();
     format!("{}|{}", d("product_name"), d("bios_version"))
 }
@@ -729,7 +730,7 @@ pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<()
         && kernel_gpu_power_confirmed(f);
     if !power_capability(caps.as_deref(), f.id, kernel_confirmed) { return Err("Firmware marks this WMAE limit as unavailable for writing".into()); }
     let values = serde_json::Map::from_iter([(f.key.to_owned(), json!(value))]);
-    let result = apply_locked(&values, Some(expected), None);
+    let result = apply_locked(&values, Some(expected), None, false);
     if result["ok"] == true { return Ok(()); }
     let detail = result["results"][0]["message"].as_str().or_else(|| result["error"].as_str());
     Err(detail.unwrap_or("Could not verify WMAE GPU limit").to_owned())
@@ -869,22 +870,26 @@ pub fn status(want_envelope: bool) -> Value {
     out
 }
 
-/// Apply pre-validated integer values by key.
-pub fn apply(values: &serde_json::Map<String, Value>) -> Value {
-    apply_with_expected(values, &serde_json::Map::new())
-}
-
-/// Also used by legacy fwattr-helper requests. Check expected WMAE originals
+/// Apply pre-validated integer values by key. Also used by legacy fwattr-helper requests. Check expected WMAE originals
 /// under the same power-limit lease as the actual write.
 pub fn apply_with_expected(values: &serde_json::Map<String, Value>, expected: &serde_json::Map<String, Value>) -> Value {
     match crate::helper_lock("legion-power-limits") {
-        Ok(_lock) => apply_locked(values, None, Some(expected)),
+        Ok(_lock) => apply_locked(values, None, Some(expected), false),
+        Err(error) => json!({"ok": false, "error": error}),
+    }
+}
+
+/// Everything `apply_with_expected` checks before its first write, and no write. The GUI asks before it
+/// writes the sysfs part of the same batch through fwattr-helper.
+pub fn check_with_expected(values: &serde_json::Map<String, Value>, expected: &serde_json::Map<String, Value>) -> Value {
+    match crate::helper_lock("legion-power-limits") {
+        Ok(_lock) => apply_locked(values, None, Some(expected), true),
         Err(error) => json!({"ok": false, "error": error}),
     }
 }
 
 // The Testing path sends an expected value for its single WMAE GPU limit.
-fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>, expected_map: Option<&serde_json::Map<String, Value>>) -> Value {
+fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>, expected_map: Option<&serde_json::Map<String, Value>>, check_only: bool) -> Value {
     if !in_custom() { return json!({"ok":false,"error":"Firmware limits require the Custom platform profile"}); }
     let mut results = Vec::new();
     let mut all = true;
@@ -973,6 +978,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
             return json!({"ok":false,"state":"original","error":"Invalid or unavailable Dynamic Boost interval"});
         }
     }
+    if check_only { return json!({"ok": true, "written": false}); }
     let order = crate::fw_write_order(&keys);
     let plan: Vec<_> = order.into_iter().map(|i| plan[i]).collect();
 

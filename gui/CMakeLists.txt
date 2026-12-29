@@ -451,7 +451,7 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
-    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp tests/homeguard_test.cpp ${CENTURION_GUI_SOURCES})
+    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp tests/homeguard_test.cpp tests/fwattrtab_test.cpp ${CENTURION_GUI_SOURCES})
     target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
     # Its own helper directory: the installed helpers must not answer when Centurion is installed on this machine.
     target_compile_definitions(centurion-hometab-test PRIVATE
@@ -466,6 +466,15 @@ if(CENTURION_BUILD_TESTS)
     foreach(scenario sensors recovery fans fullspeed mux profile toggles limiter streams window exit watch hiddenlimits draft chargelimit unknownturbo panel misc)
         add_test(NAME homeguard-${scenario} COMMAND centurion-hometab-test --guard ${scenario})
         set_tests_properties(homeguard-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
+    endforeach()
+    # The Firmware page in both looks, against a fake sysfs tree and a fake EC. The base folder is read at start-up.
+    set_source_files_properties(tests/fwattrtab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+    foreach(ui experimental classic)
+        foreach(scenario limits oc)
+            add_test(NAME firmware-${scenario}-${ui} COMMAND centurion-hometab-test --firmware ${scenario})
+            set_tests_properties(firmware-${scenario}-${ui} PROPERTIES TIMEOUT 60
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui};CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/firmware-${scenario}-${ui}")
+        endforeach()
     endforeach()
     # Both looks of the scene windows, whatever the user's own setting.
     set_property(TEST scenes-rules APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")

@@ -15,8 +15,8 @@ checks = {
     'Intel Classic retains original scrolling form': 'mid->addLayout(left, 1)' in intel and 'mid->addLayout(right, 1)' in intel,
     'Firmware groups stand in equal wings (Classic: full width), no duplicate': 'board = new limitui::LimitBoard(card);' in fw and 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
     'Unavailable WMI baseline replaces the controls in the existing row': all(t in fw for t in [
-        'g->addWidget(baselineNote, r, 1, 1, 2)', 'row.baselineNote->setVisible(!note.isEmpty())',
-        'row.spin->setVisible(note.isEmpty())', 'row.slider->setVisible(note.isEmpty())',
+        'g->addWidget(baselineNote, r, 1)', 'r.baselineNote->setVisible(!note.isEmpty())',
+        'r.spin->setSpecialValueText(', 'r.slider->setVisible(note.isEmpty())',
         'connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild)']),
     'Firmware still locks non-Custom profile': 'refreshLockState()' in fw and 'setBusy(busy_)' in fw,
     'Scenes automation is visible under the editor, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'body->addWidget(new ActionBar(new FoldRow({auto_, strip({muted(tr("On AC")), onAc_' in scenes and 'right->addWidget(autoBox)' in scenes,

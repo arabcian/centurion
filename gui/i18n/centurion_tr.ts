@@ -36686,8 +36686,8 @@ Bu, firmware kodundan okundu ve donanımda denenmedi. Dizüstü sonrasında aç�
             <translation>Bir parametre değişti veya okunamıyor. Uygulamadan önce yeniden tarayın ve taslağı inceleyin.</translation>
         </message>
         <message>
-            <source>WMI (last read, not a fresh verification)</source>
-            <translation>WMI (son okuma, güncel doğrulama değil)</translation>
+            <source>WMI (last read; checked again before writing)</source>
+            <translation>WMI (son okuma; yazmadan önce yeniden denetlenir)</translation>
         </message>
         <message>
             <source>sysfs (direct read)</source>
@@ -36989,7 +36989,79 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>sustained</source><translation>sürekli</translation></message>
         <message><source>slow / boost</source><translation>yavaş / artış</translation></message>
         <message><source>thermal</source><translation>termal</translation></message>
-</context>
+        <message>
+            <source>Centurion is locked</source>
+            <translation>Centurion kilitli</translation>
+        </message>
+        <message>
+            <source>Not writable</source>
+            <translation>Yazılamıyor</translation>
+        </message>
+        <message>
+            <source>Not read yet</source>
+            <translation>Henüz okunmadı</translation>
+        </message>
+        <message>
+            <source>Unavailable</source>
+            <translation>Kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>The firmware reports no usable default for this limit</source>
+            <translation>Firmware bu limit için kullanılabilir bir varsayılan bildirmiyor</translation>
+        </message>
+        <message>
+            <source>Nothing was written. The WMI limits cannot be applied now:
+%1</source>
+            <translation>Hiçbir şey yazılmadı. WMI limitleri şu an uygulanamıyor:
+%1</translation>
+        </message>
+        <message>
+            <source>The previous WMI limits could not be confirmed after the failure.</source>
+            <translation>Hatadan sonra önceki WMI limitleri doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>Only part of the changes was applied</source>
+            <translation>Değişikliklerin yalnızca bir kısmı uygulandı</translation>
+        </message>
+        <message>
+            <source>Partly applied: the sysfs limits are new, the WMI limits were not confirmed.</source>
+            <translation>Kısmen uygulandı: sysfs limitleri yeni, WMI limitleri doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>The previous sysfs limits are back.</source>
+            <translation>Önceki sysfs limitleri geri yüklendi.</translation>
+        </message>
+        <message>
+            <source>The previous sysfs limits could not be restored:
+%1</source>
+            <translation>Önceki sysfs limitleri geri yüklenemedi:
+%1</translation>
+        </message>
+        <message>
+            <source>The power profile is no longer Custom.</source>
+            <translation>Güç profili artık Özel değil.</translation>
+        </message>
+        <message>
+            <source>%1: %2 requested, but the value could not be read back</source>
+            <translation>%1: %2 istendi, ancak değer geri okunamadı</translation>
+        </message>
+        <message>
+            <source>%1: %2 requested, the firmware holds %3</source>
+            <translation>%1: %2 istendi, firmware'deki değer %3</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n sysfs limit(s) were written, but the WMI limits were not confirmed:
+%1
+
+Put the sysfs limits back to their previous values?</source>
+            <translation>
+                <numerusform>%n sysfs limiti yazıldı, ancak WMI limitleri doğrulanamadı:
+%1
+
+sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
+            </translation>
+        </message>
+    </context>
     <context>
         <name>FanCurveDialog</name>
         <message>

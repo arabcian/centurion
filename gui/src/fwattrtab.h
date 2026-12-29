@@ -2,10 +2,13 @@
 // Firmware Attributes tab — port of fwattr_tab.py.
 // One slider/spinbox per /sys/class/firmware-attributes/*/attributes/*
 // entry, ranges taken from the driver itself; writes via fwattr-helper.
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMap>
 #include <QPointer>
 #include <QWidget>
 
+class QCheckBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -13,6 +16,7 @@ class QTabWidget;
 class QTimer;
 class QSlider;
 class QSpinBox;
+namespace privileged { struct Result; }
 namespace limitui { class LimitRow; class BudgetCard; }
 
 struct FwAttr {
@@ -37,7 +41,7 @@ public:
     /// A firmware-attributes device with attributes, or the GameZone WMAE interface.
     static bool present();
     explicit FwattrTab(QWidget *parent = nullptr);
-    bool operationActive() const { return busy_ || wmiReading_; }
+    bool operationActive() const { return busy_ || wmiReading_ || ocBusy_ || ocReading_; }
     static QList<FwAttr> discover();
     /// Values of the WMI-only GPU knobs as last read back from the EC, or
     /// empty when they have not been read this session (sysfs is stale for them).
@@ -62,12 +66,35 @@ private:
     bool confirmChanges(const QList<int> &indices);
     void applyRow(int index);
     void applyAll();
-    void applyWmi(const QList<int> &indices);  // write WMI-handled rows via legion-gpu-helper
-    void readWmi();                            // refresh their true values (WMAE get)
+    void applySysfs(const QList<int> &changed, const QJsonArray &items, const QList<int> &wmiChanged);  // then the WMI rows
+    void applyWmi(const QList<int> &indices, const QJsonArray &undo = {});  // write WMI-handled rows via legion-gpu-helper
+    QJsonObject wmiRequest(const QString &op, const QList<int> &indices) const;
+    static QString wmiFailure(const privileged::Result &r);
+    void offerSysfsUndo(const QJsonArray &undo, const QString &reason);
+    void readWmi(const QJsonObject &requested = {});  // refresh their true values (WMAE get); compares them with `requested`
+    void showUnknown(const Row &r, const QString &note, const QString &tip);
+    void refreshDefault(const Row &r, bool writable);
     void setBusy(bool busy);
     void showStatus(const QString &msg, int timeoutMs = 3000);
     int snapped(const Row &r) const;
     static bool touched(const Row &r);
+    int planned(const Row &r) const;
+
+    // Firmware CPU OC (BIOS, next boot): read with every rebuild(), written through legion-firmware-helper.
+    void readOc();
+    void showOc(const privileged::Result &r);
+    void refreshOc();
+    void applyOc();
+    void switchOc(bool on);
+    void setOcBusy(bool busy);
+    QWidget *oc_ = nullptr;
+    QList<std::pair<QString, QSpinBox *>> ocSpins_;
+    QPushButton *ocApply_ = nullptr;
+    QCheckBox *ocSwitch_ = nullptr;
+    QLabel *ocNote_ = nullptr;
+    QMap<QString, int> ocDrafts_;
+    QString ocCheck_;  // last next-boot report
+    bool ocBusy_ = false, ocReading_ = false;
 
     QPlainTextEdit *comparison_;
     QList<Row> rows_;

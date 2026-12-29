@@ -1,0 +1,365 @@
+// The Firmware page against a fake firmware-attributes tree, a fake EC and a fake BIOS, one scenario per process
+// (centurion-hometab-test --firmware NAME). Nothing here reaches real hardware. Built with -fno-access-control.
+// The test binary is its own pkexec: started with a helper path it plays the helper.
+#include "../src/fwattrtab.h"
+#include "../src/platformprofile.h"
+#include "../src/privileged.h"
+#include "../src/theme.h"
+#include "../src/unlock.h"
+
+#include <QtWidgets>
+#include <unistd.h>
+
+namespace pp { extern QString testClassDir; }
+extern QString fwattrTestWmiDevices, fwattrTestMachine;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
+
+static QString root;
+
+static void put(const QString &path, const QByteArray &data) {
+    QDir().mkpath(QFileInfo(path).path());
+    QFile f(path);
+    CHECK(f.open(QIODevice::WriteOnly) && f.write(data) == data.size());
+}
+static QByteArray get(const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed() : QByteArray(); }
+static QJsonObject json(const QString &name) { return QJsonDocument::fromJson(get(root + '/' + name)).object(); }
+static void put(const QString &name, const QJsonObject &o) { put(root + '/' + name, QJsonDocument(o).toJson(QJsonDocument::Compact)); }
+static bool has(const char *flag) { return QFile::exists(root + '/' + flag); }
+
+// ── the fake helpers ────────────────────────────────────────────────────────
+// ec.json = what the EC holds; oc.json = the BIOS's CPU OC reply. Flags: refuse = the EC refuses writes, clamp = it
+// takes them 5 W lower, deaf = it does not answer, slow = a BIOS write takes a while.
+int firmwareHelper(char **argv) {
+    root = qEnvironmentVariable("CENTURION_FIRMWARE_TEST_ROOT");
+    QFile in;
+    if (!in.open(stdin, QIODevice::ReadOnly)) return 1;
+    const auto doc = QJsonDocument::fromJson(in.readLine());
+    const auto request = doc.object();
+    const QString op = request.value("op").toString(), helper = QFileInfo(QString::fromLocal8Bit(argv[1])).fileName();
+    {
+        QFile log(root + "/requests.jsonl");
+        if (log.open(QIODevice::Append))
+            log.write(QJsonDocument(QJsonObject{{"helper", helper}, {"op", op}, {"request", doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(request)}}).toJson(QJsonDocument::Compact) + '\n');
+    }
+    QJsonObject reply{{"ok", true}};
+    auto ec = json("ec.json");
+    if (helper == "fwattr-helper") {
+        QJsonArray results;
+        const QJsonArray items = doc.isArray() ? doc.array() : QJsonArray{request};
+        for (const auto &item : items)
+            if (get(item.toObject().value("path").toString()).toInt() != item.toObject().value("expected").toInt()) reply = {{"ok", false}, {"error", "changed"}};
+        if (reply.value("ok").toBool())
+            for (const auto &item : items) {
+                put(item.toObject().value("path").toString(), QByteArray::number(item.toObject().value("value").toInt()));
+                results << QJsonObject{{"ok", true}, {"path", item.toObject().value("path")}};
+            }
+        if (doc.isArray() && !results.isEmpty()) reply["results"] = results;
+    } else if (op == "status") {
+        QJsonObject values;
+        for (const char *key : {"ctgp", "boost_up", "boost_down"}) {
+            QJsonObject o{{"min", key == QByteArray("ctgp") ? 5 : 1}, {"max", key == QByteArray("ctgp") ? 150 : 25}};
+            if (ec.contains(key) && !has("deaf")) { o["value"] = ec.value(key); o["writable"] = !has("fixed"); }
+            else { o["error"] = "no answer"; o["writable"] = false; }
+            values[key] = o;
+        }
+        reply["acpi"] = true;
+        reply["values"] = values;
+    } else if (op == "check" || op == "apply") {
+        const auto values = request.value("values").toObject(), expected = request.value("expected").toObject();
+        for (auto it = values.begin(); it != values.end(); ++it)
+            if (expected.value(it.key()) != ec.value(it.key())) reply = {{"ok", false}, {"error", "WMAE value changed"}};
+        if (reply.value("ok").toBool() && op == "apply") {
+            if (has("refuse")) reply = {{"ok", false}, {"error", "EC refused"}, {"rollback_verified", true}};
+            else {
+                for (auto it = values.begin(); it != values.end(); ++it) ec[it.key()] = it.value().toInt() - (has("clamp") ? 5 : 0);
+                put("ec.json", ec);
+                reply["results"] = QJsonArray{QJsonObject{{"ok", true}, {"message", "written"}}};
+            }
+        }
+    } else if (op == "fw_oc") {
+        reply = json("oc.json");
+    } else if (op == "set_fw_oc_many") {
+        if (has("slow")) ::usleep(400000);
+        auto oc = json("oc.json"), tunes = oc.value("tunes").toObject();
+        const auto values = request.value("values").toObject();
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            auto tune = tunes.value(it.key()).toObject();
+            tune["value"] = it.value();
+            tunes[it.key()] = tune;
+        }
+        oc["tunes"] = tunes;
+        put("oc.json", oc);
+    } else reply = {{"ok", false}, {"error", "unknown op"}};
+    std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
+    return 0;
+}
+
+// ── helpers of the scenarios ────────────────────────────────────────────────
+static void until(auto ready) {
+    QElapsedTimer t;
+    t.start();
+    while (!ready()) {
+        CHECK(t.elapsed() < 15000);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        ::usleep(1000);
+    }
+}
+static QStringList dialogs;       // the texts of the message boxes that were answered
+static QString refuse;            // a box with this title is answered with No
+static void answerDialogs() {
+    auto *timer = new QTimer(qApp);
+    QObject::connect(timer, &QTimer::timeout, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box) return;
+        dialogs << box->text() + '\n' + box->informativeText();
+        const bool no = !refuse.isEmpty() && box->windowTitle() == refuse;
+        for (const auto button : {no ? QMessageBox::No : QMessageBox::Yes, QMessageBox::Ok})
+            if (auto *b = box->button(button)) { b->click(); return; }
+    });
+    timer->start(20);
+}
+static int asked(const char *text) { int n = 0; for (const QString &d : std::as_const(dialogs)) n += d.contains(QLatin1String(text)); return n; }
+/// Requests with `op` ("" = sysfs) since the last call of clear().
+static QList<QJsonObject> requests(const char *op) {
+    QList<QJsonObject> out;
+    for (const auto &line : get(root + "/requests.jsonl").split('\n')) {
+        const auto o = QJsonDocument::fromJson(line).object();
+        if (!o.isEmpty() && o.value("op").toString() == QLatin1String(op)) out << o;
+    }
+    return out;
+}
+static QJsonValue sent(const char *op, const char *part, const char *key) {
+    return requests(op).first().value("request").toObject().value(QLatin1String(part)).toObject().value(QLatin1String(key));
+}
+static void clear() { QFile::remove(root + "/requests.jsonl"); dialogs.clear(); }
+static void idle(const FwattrTab &f) { until([&] { QCoreApplication::processEvents(); return !f.operationActive(); }); }
+static FwattrTab::Row &row(FwattrTab &f, const char *name) {
+    for (auto &r : f.rows_) if (r.info.name == QLatin1String(name)) return r;
+    CHECK(false && "row");
+    return f.rows_.first();
+}
+static QString base() { return qEnvironmentVariable("CENTURION_FWATTR_BASE"); }
+static QString attribute(const char *name) { return base() + "/lenovo-wmi-other-0/attributes/" + QLatin1String(name) + '/'; }
+static void attribute(const char *name, int current, int def, int min, int max, int step) {
+    for (const auto &[file, value] : {std::pair{"current_value", current}, {"default_value", def}, {"min_value", min}, {"max_value", max}, {"scalar_increment", step}})
+        put(attribute(name) + QLatin1String(file), QByteArray::number(value));
+    put(attribute(name) + "display_name", name);
+}
+static QString shown(const QSpinBox *s) { return s->findChild<QLineEdit *>()->text(); }
+
+static void limits(FwattrTab &f) {
+    const bool studio = theme::experimentalEnabled();
+    // Before the first read, and whenever the EC does not answer, no number stands in for the value (FW-09).
+    CHECK(shown(row(f, "gpu_nv_ctgp").spin) == "—" && !row(f, "gpu_nv_ctgp").baselineNote->isHidden());
+    f.show();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").wmiKnown && row(f, "gpu_nv_ctgp").spin->value() == 125 && row(f, "gpu_nv_ctgp").baselineNote->isHidden());
+    // No default in the firmware, none on offer; a real one is (FW-04).
+    CHECK(!row(f, "gpu_nv_ctgp").def->isEnabled() && row(f, "gpu_nv_ctgp").apply->isEnabled());
+    CHECK(row(f, "ppt_pl1_spl").def->isEnabled());
+    // A read-only 0 is shown as 0 (FW-11).
+    CHECK(shown(row(f, "dgpu_enable").spin) == "0" && !row(f, "dgpu_enable").spin->isEnabled() && !row(f, "dgpu_enable").def->isEnabled());
+
+    // The budget follows the value that would be sent, not the off-grid one in the box (FW-14).
+    row(f, "ppt_pl3_fppt").spin->setValue(103);
+    CHECK(f.planned(row(f, "ppt_pl3_fppt")) == 105);
+    if (studio) CHECK(f.waiting_->text().contains("100 → 105"));
+    row(f, "ppt_pl3_fppt").spin->setValue(100);
+
+    // A single sysfs write renews the time of the reading (FW-12).
+    row(f, "ppt_pl1_spl").info.capturedAt.clear();
+    row(f, "ppt_pl1_spl").spin->setValue(60);
+    row(f, "ppt_pl1_spl").apply->click();
+    idle(f);
+    CHECK(get(attribute("ppt_pl1_spl") + "current_value") == "60" && !row(f, "ppt_pl1_spl").info.capturedAt.isEmpty());
+
+    // The EC changed after the read: the request names the old value and nothing is written (FW-01).
+    clear();
+    put("ec.json", QJsonObject{{"ctgp", 90}, {"boost_up", 15}, {"boost_down", 10}});
+    row(f, "gpu_nv_ctgp").spin->setValue(130);
+    row(f, "gpu_nv_ctgp").apply->click();
+    idle(f);
+    CHECK(requests("apply").size() == 1 && sent("apply", "expected", "ctgp") == 125);
+    CHECK(json("ec.json").value("ctgp") == 90 && asked("WMAE value changed") == 1);
+    CHECK(row(f, "gpu_nv_ctgp").info.current == 90 && row(f, "gpu_nv_ctgp").spin->value() == 130);
+
+    // Apply All with a WMI value that no longer holds writes neither part (FW-03).
+    clear();
+    put("ec.json", QJsonObject{{"ctgp", 95}, {"boost_up", 15}, {"boost_down", 10}});
+    row(f, "ppt_pl1_spl").spin->setValue(70);
+    f.applyAll_->click();
+    idle(f);
+    CHECK(asked("Nothing was written") == 1 && requests("").isEmpty() && requests("apply").isEmpty());
+    CHECK(get(attribute("ppt_pl1_spl") + "current_value") == "60" && row(f, "ppt_pl1_spl").spin->value() == 70);
+    // The check passes and the write fails: the sysfs part goes back, or stays when that is the answer.
+    put(root + "/refuse", "1");
+    for (const bool keep : {false, true}) {
+        clear();
+        refuse = keep ? "Only part of the changes was applied" : "";
+        f.applyAll_->click();
+        idle(f);
+        CHECK(asked("EC refused") == 1 && requests("check").size() == 1 && requests("").size() == (keep ? 1 : 2));
+        CHECK(get(attribute("ppt_pl1_spl") + "current_value") == (keep ? "70" : "60"));
+        CHECK(row(f, "ppt_pl1_spl").info.current == (keep ? 70 : 60) && json("ec.json").value("ctgp") == 95);
+    }
+    QFile::remove(root + "/refuse");
+    // All of it succeeds, and the values read afterwards are compared with the ones asked for (FW-08).
+    clear();
+    row(f, "ppt_pl1_spl").spin->setValue(75);
+    f.applyAll_->click();
+    idle(f);
+    CHECK(json("ec.json").value("ctgp") == 130 && get(attribute("ppt_pl1_spl") + "current_value") == "75" && dialogs.size() == 1);
+    CHECK(f.status_->text().contains("gpu_nv_ctgp = 130 (readback matches)"));
+    put(root + "/clamp", "1");
+    row(f, "gpu_nv_ctgp").spin->setValue(140);
+    row(f, "gpu_nv_ctgp").apply->click();
+    idle(f);
+    CHECK(f.status_->text().contains("140 requested, the firmware holds 135") && row(f, "gpu_nv_ctgp").info.current == 135);
+    QFile::remove(root + "/clamp");
+
+    // The inspector's access column: the app lock and a row that may not be written (FW-10).
+    const auto access = [&] {
+        QString out;
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, [&] {
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d || d->objectName() != "firmwareParameterInspector") return;
+            auto *table = d->findChild<QTableWidget *>();
+            for (int i = 0; i < table->rowCount(); ++i) if (table->item(i, 0)->text().contains("gpu_nv_ctgp")) out = table->item(i, 6)->text();
+            d->reject();
+        });
+        poll.start(20);
+        for (auto *b : f.findChildren<QPushButton *>()) if (b->text() == "Parameter inspector…") { b->click(); break; }
+        return out;
+    };
+    CHECK(access() == "Reported available");
+    put(root + "/fixed", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(access() == "Not writable");
+    QFile::remove(root + "/fixed");
+    unlock::Manager::instance().unlocked_ = false;
+    CHECK(access() == "Centurion is locked");
+    unlock::Manager::instance().unlocked_ = true;
+
+    put(root + "/deaf", "1");
+    f.rebuild();
+    idle(f);
+    CHECK(row(f, "gpu_nv_ctgp").baselineNote->text() == "Unavailable" && shown(row(f, "gpu_nv_ctgp").spin) == "—" && !row(f, "gpu_nv_ctgp").apply->isEnabled());
+
+    // The cache of another BIOS is not used (FW-07).
+    const QString cache = root + "/cache/centurion/fwattr-ranges.json";
+    auto saved = QJsonDocument::fromJson(get(cache)).object();
+    CHECK(saved.value("_machine") == "83RU|OLD");
+    auto pl2 = saved.value("ppt_pl2_sppt").toObject();
+    pl2["wmae_verified"] = true;
+    saved["ppt_pl2_sppt"] = pl2;
+    put(cache, QJsonDocument(saved).toJson());
+    CHECK(QDir(attribute("ppt_pl2_sppt")).removeRecursively());
+    const auto offered = [] { for (const auto &a : FwattrTab::discover()) if (a.name == "ppt_pl2_sppt") return true; return false; };
+    CHECK(offered());
+    fwattrTestMachine = "83RU|NEW";
+    CHECK(!offered());
+
+    // The device is gone: nothing of it stays in the bar (FW-13).
+    row(f, "ppt_pl1_spl").spin->setValue(80);
+    if (studio) CHECK(!f.waitingCount_->isHidden());
+    CHECK(QDir(base()).removeRecursively() && QDir(fwattrTestWmiDevices).removeRecursively());
+    f.rebuild();
+    CHECK(f.rows_.isEmpty());
+    if (studio) CHECK(f.waitingCount_->isHidden() && f.findChild<QLabel *>("fwSource")->text() == base());
+    idle(f);
+}
+
+static void oc(FwattrTab &f) {
+    const auto spin = [&](const char *key) { for (const auto &[k, sb] : f.ocSpins_) if (k == QLatin1String(key)) return sb; CHECK(false && "tune"); return f.ocSpins_.first().second; };
+    f.show();
+    idle(f);
+    CHECK(spin("curve_optimizer")->value() == 0 && !f.ocApply_->isEnabled());
+    // The BIOS changed elsewhere: Rescan shows it, and a value that waits for Apply stays (FW-05).
+    auto reply = json("oc.json"), tunes = reply.value("tunes").toObject();
+    tunes["pbo_scalar"] = QJsonObject{{"value", 4}, {"min", 1}, {"max", 10}};
+    reply["tunes"] = tunes;
+    put("oc.json", reply);
+    spin("curve_optimizer")->setValue(-10);
+    f.rescan_->click();
+    idle(f);
+    CHECK(spin("pbo_scalar")->value() == 4 && spin("curve_optimizer")->value() == -10 && f.ocApply_->isEnabled());
+
+    // While it is written: counted as an operation, nothing editable, no second request (FW-02, FW-06).
+    put(root + "/slow", "1");
+    clear();
+    f.ocApply_->click();
+    CHECK(f.operationActive() && !f.ocApply_->isEnabled() && !spin("curve_optimizer")->isEnabled() && !f.rescan_->isEnabled());
+    f.applyOc();
+    spin("curve_optimizer")->setValue(-20);  // even a value that changes now is not the one that was saved
+    idle(f);
+    CHECK(requests("set_fw_oc_many").size() == 1 && sent("set_fw_oc_many", "values", "curve_optimizer") == -10);
+    CHECK(spin("curve_optimizer")->property("stored").toInt() == -10 && f.ocApply_->isEnabled() && f.ocNote_->text().contains("1 change(s) saved"));
+
+    // The report of the first start after the reboot is still there after the next read.
+    const QString pending = root + "/state/centurion/fw-nextboot.json";
+    auto record = QJsonDocument::fromJson(get(pending)).object();
+    record["boot"] = "an earlier boot";
+    put(pending, QJsonDocument(record).toJson());
+    for (int i = 0; i < 2; ++i) {
+        f.rebuild();
+        idle(f);
+        CHECK(f.ocNote_->text().contains("-10 requested = -10 read back"));
+    }
+    CHECK(!QFile::exists(pending));
+
+    // No answer: nothing old stays, and the next read brings it back.
+    put("oc.json", QJsonObject{{"ok", false}, {"error", "acpi_call is not loaded"}});
+    f.rebuild();
+    idle(f);
+    CHECK(f.ocSpins_.isEmpty() && !f.ocApply_ && f.ocNote_->text().contains("acpi_call is not loaded"));
+    put("oc.json", reply);
+    f.rebuild();
+    idle(f);
+    CHECK(spin("curve_optimizer")->value() == -20);
+}
+
+int firmwareTest(int argc, char **argv) {
+    const QByteArray test = argc > 2 ? argv[2] : "";
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    root = dir.path();
+    qputenv("CENTURION_FIRMWARE_TEST_ROOT", root.toUtf8());
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+    for (const auto &[var, sub] : {std::pair{"XDG_RUNTIME_DIR", "/run"}, {"XDG_CONFIG_HOME", "/config"}, {"XDG_STATE_HOME", "/state"},
+                                   {"XDG_CACHE_HOME", "/cache"}, {"XDG_DATA_HOME", "/data"}, {"HOME", "/home"}})
+        qputenv(var, (root + sub).toUtf8());
+    pp::testClassDir = root + "/platform-profile";
+    put(root + "/platform-profile/platform-profile-0/name", "lenovo-wmi-gamezone");
+    put(root + "/platform-profile/platform-profile-0/choices", "low-power balanced performance custom");
+    put(root + "/platform-profile/platform-profile-0/profile", "custom");
+    CHECK(!base().isEmpty() && !base().startsWith("/sys"));
+    QDir(base()).removeRecursively();
+    attribute("ppt_pl1_spl", 55, 50, 15, 120, 1);
+    attribute("ppt_pl2_sppt", 80, 80, 15, 140, 1);
+    attribute("ppt_pl3_fppt", 100, 100, 15, 160, 5);
+    attribute("dgpu_enable", 0, 1, 0, 1, 1);
+    fwattrTestMachine = "83RU|OLD";
+    fwattrTestWmiDevices = root + "/wmi";
+    QDir().mkpath(fwattrTestWmiDevices + "/DC2A8805-3A8C-41BA-A6F7-092E0089CD3B");
+    put("ec.json", QJsonObject{{"ctgp", 125}, {"boost_up", 15}, {"boost_down", 10}});
+    put("oc.json", QJsonObject{{"ok", true}, {"bios_oc_mode", 1}, {"tunes", QJsonObject{
+        {"pbo_scalar", QJsonObject{{"value", 1}, {"min", 1}, {"max", 10}}}, {"curve_optimizer", QJsonObject{{"value", 0}, {"min", -50}, {"max", 30}}}}}});
+
+    QApplication app(argc, argv);
+    theme::load();
+    theme::apply(app);
+    unlock::Manager::instance().unlocked_ = true;
+    unlock::Manager::instance().session_ = 1;
+    answerDialogs();
+    {
+        FwattrTab f;
+        f.resize(1200, 800);
+        if (test == "limits") limits(f);
+        else if (test == "oc") oc(f);
+        else CHECK(false && "unknown scenario");
+    }
+    QDir(base()).removeRecursively();
+    return 0;
+}
