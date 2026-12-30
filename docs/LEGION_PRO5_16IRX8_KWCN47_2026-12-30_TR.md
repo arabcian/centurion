@@ -52,7 +52,7 @@ Bu modele özgü olanlar (Centurion'un ortak Intel kodu kullanılır, değişmed
 
 Önce salt okunur:
 
-1. Health > Device information: model 82WK, BIOS KWCN47WW, "read-only on BIOS KWCN47WW" notu ve WMI blokları görünmeli.
+1. Ana sayfa > "Device info…": model 82WK, BIOS KWCN47WW, "read-only on BIOS KWCN47WW" notu ve WMI blokları görünmeli.
 2. Fan eğrisi penceresini açın: 10 seviye okunmalı. Kaydetmek "read-only" hatası vermeli ve eğri değişmemeli.
 3. Firmware sekmesi: PL1 30-135, PL2 55-190 görünmeli; PL3 yazılamamalı.
 
