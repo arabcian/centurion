@@ -366,4 +366,15 @@ pkg_postinst() {
 pkg_postrm() {
 	xdg_pkg_postrm
 	udev_reload
+
+	if [[ -z ${REPLACED_BY_VERSION} ]]; then
+		elog "Removed. Left in place (delete by hand if you do not want them):"
+		elog "  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves"
+		elog "  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,"
+		elog "                                 boot history, kernel logs of crashes, data used per program and day"
+		elog "  /var/log/centurion             write log, network guard and connection logs"
+		elog "  /var/cache/centurion           probed values"
+		elog "  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer, ~/.local/state/centurion,"
+		elog "            ~/.local/share/centurion, ~/.cache/centurion (settings, Health, process and game history)"
+	fi
 }

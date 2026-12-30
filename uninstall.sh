@@ -63,7 +63,7 @@ echo "Removed. Left in place (delete by hand if you do not want them):"
 left() { [[ -e $1 ]] && printf '  %-34s %s\n' "$1" "$2"; return 0; }
 left /etc/nvcurve                  "NVIDIA curve profiles and the default-profile setting"
 left /etc/centurion     "boot presets, approved Optimizations presets, network guard rules"
-left /var/lib/centurion "BIOS memory-timing backups (AodSetupRpl-*), calibration signature, boot defaults, risky settings you confirmed or that froze this computer"
+left /var/lib/centurion "BIOS memory-timing backups (AodSetupRpl-*), calibration signature, boot defaults, boot and tuning history, kernel logs of crashes (pstore), data used per program and day (traffic.json), settings backups"
 left /var/log/centurion "writes.log, network guard and connection logs"
 # NVIDIA module options stay: dropping them under a loaded driver (VRAM preservation for suspend)
 # would only change the behaviour at the next module load, unnoticed.
@@ -71,4 +71,5 @@ left /etc/modprobe.d/zz-centurion-nvidia.conf "NVIDIA module options set from th
 left /etc/modprobe.d/nvidia-centurion.conf    "NVIDIA module options migrated from Legion Power Manager"
 for b in /backup-*.tar.*; do left "$b" "system backup made from Health > Backup (others may be where you saved them)"; done
 echo "  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer (scenes, presets, profiles)"
-echo "            ~/.local/state/centurion (Health and kernel-log history)"
+echo "            ~/.local/state/centurion (Health and kernel-log history, which game was played when, frame times)"
+echo "            ~/.local/share/centurion (process samples, incident notes, diagnostic records), ~/.cache/centurion"
