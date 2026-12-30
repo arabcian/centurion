@@ -34,6 +34,7 @@ mkdir -p /sys/bus/wmi/devices /sys/devices/g/firmware_node
 printf '%s\n' '\_SB_.GZFD' > /sys/devices/g/firmware_node/path
 block() { mkdir /sys/devices/g/$1; echo $2 > /sys/devices/g/$1/object_id; echo $3 > /sys/devices/g/$1/instance_count; ln -s /sys/devices/g/$1 /sys/bus/wmi/devices/$1$LAB_WMI_SUFFIX; }
 [ -n "$LAB_NO_WMAE" ] || block DC2A8805-3A8C-41BA-A6F7-092E0089CD3B AE 1
+block 92549549-4BDE-4F06-AC04-CE8BF898DBAA AB 1
 block 91433B17-B7B7-4640-BB40-34C67349FBEC A7 22
 gpu=/sys/bus/pci/devices/0000:01:00.0
 if [ -z "$LAB_GPU_OFF" ]; then
@@ -84,8 +85,9 @@ fn isolated(test: &str, parts: &[Part]) {
 
 // ── the firmware ────────────────────────────────────────────────────────────
 
-struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)> }
-static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, lost: 0, unreadable: false, writes: Vec::new() });
+struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
+static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, lost: 0, unreadable: false, writes: Vec::new(),
+    fans: [1, 2, 3, 4, 5, 6, 7, 8, 8, 8], stuck: false, fan_calls: Vec::new() });
 fn ec(change: impl FnOnce(&mut Ec)) { change(&mut EC.lock().unwrap()); }
 fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
 
@@ -127,6 +129,17 @@ fn firmware(call: &str) -> String {
             _ => panic!("a write to an id nobody asked for: {call}"),
         }
         return "0x0".into();
+    }
+    // WMAB: 5 answers with a count and ten dwords, cut as acpi_call cuts them; 6 copies FSS0..FSS9.
+    if let Some(call) = call.strip_prefix("\\_SB.GZFD.WMAB 0 0x0") {
+        ec.fan_calls.push(call.into());
+        if let Some(hex) = call.strip_prefix("6 b") {
+            let byte = |i: usize| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+            if !ec.stuck { ec.fans = std::array::from_fn(|i| byte(6 + 2 * i)); }
+            return "0x0".into();
+        }
+        let bytes: Vec<String> = std::iter::once(10).chain(ec.fans).flat_map(|v| [v, 0, 0, 0]).take(42).map(|b| format!("0x{b:02x}")).collect();
+        return format!("{{{},", bytes.join(", "));
     }
     "Error: AE_NOT_FOUND".into()
 }
@@ -246,6 +259,50 @@ fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
         ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
             assert_eq!(switch_on()["ok"], true, "other models keep their rules");
             assert_eq!(sent(), [(SWITCH, 1)]);
+        }),
+    ]);
+}
+
+/// The fan curve is open on every KWCN BIOS, in Custom only, with LenovoLegionToolkit's own calls (FanTable.GetBytes).
+#[test]
+fn the_fan_curve_is_written_as_llt_does() {
+    const LEVELS: [u8; 10] = [1, 1, 2, 3, 4, 5, 6, 8, 9, 10];
+    fn set(levels: &[u8]) -> Value { centurion_helpers::fan_table::handle("set", Some(&json!(levels))) }
+    fn writes() -> Vec<String> { EC.lock().unwrap().fan_calls.drain(..).filter(|c| c.starts_with('6')).collect() }
+    fn refused(reply: Value, why: &str) { assert!(reply["ok"] == false && reply["error"].as_str().unwrap().contains(why), "{reply}"); assert_eq!(writes(), [""; 0]); }
+    isolated("the_fan_curve_is_written_as_llt_does", &[
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], || {
+            let reply = centurion_helpers::fan_table::handle("get", None);
+            assert_eq!(reply["levels"], json!([1, 2, 3, 4, 5, 6, 7, 8, 8, 8]), "{reply}");
+            assert_eq!(EC.lock().unwrap().fan_calls, ["5 b0101"]);
+            assert_eq!(set(&LEVELS)["levels"], json!(LEVELS));
+            let bytes = format!("01000a000000{}{}", LEVELS.map(|v| format!("{v:02x}00")).concat(), "00".repeat(38));
+            assert_eq!(writes(), [format!("6 b{bytes}")], "FSTM 1, FSID 0, FSTL 10, ten u16, 64 bytes");
+
+            for bad in [&[1, 1, 1, 1, 1, 1, 1, 1, 3, 5][..], &[0, 1, 2, 3, 4, 5, 6, 8, 9, 10], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 11], &[2, 1, 2, 3, 4, 5, 6, 8, 9, 10], &[5; 9]] {
+                assert_eq!(set(bad)["ok"], false, "{bad:?}");
+                assert_eq!(writes(), [""; 0]);
+            }
+            // A table the EC does not take is reported, and the old one is sent again.
+            ec(|e| e.stuck = true);
+            assert!(set(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])["error"].as_str().unwrap().contains("previous table restored"));
+            assert_eq!(writes().len(), 2);
+            // Never been in Custom: no table to go back to. The interface is there, so the editor may read again.
+            ec(|e| { e.stuck = false; e.fans = [0; 10]; });
+            assert_eq!(set(&LEVELS)["unsupported"], false);
+            refused(set(&LEVELS), "still empty");
+            ec(|e| e.fans = LEVELS);
+            std::fs::write(PROFILE, "balanced").unwrap();
+            refused(set(&LEVELS), "Custom profile first");
+        }),
+        ("unknown BIOS", &[("LAB_BIOS", "XXCN47WW")], || refused(set(&LEVELS), "read-only on BIOS XXCN47WW")),
+        // Models that had the curve before keep their calls and rules.
+        ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
+            std::fs::write(PROFILE, "balanced").unwrap();
+            assert_eq!(set(&LEVELS)["ok"], true);
+            let calls = std::mem::take(&mut EC.lock().unwrap().fan_calls);
+            let bytes = format!("010000000000{}{}", LEVELS.map(|v| format!("{v:02x}00")).concat(), "00".repeat(6));
+            assert_eq!(calls, ["5 0".into(), "5 0".into(), format!("6 b{bytes}"), "5 0".into()]);
         }),
     ]);
 }
