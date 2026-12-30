@@ -133,8 +133,8 @@ pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key
 /// Device 2 of the WMAE feature ids: only touched while the dGPU is usable.
 fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
 
-/// PL1 and PL2 on KWCN54WW go through WMAE even where the kernel has the attribute: lenovo-wmi-other (Linux 6.18) puts
-/// the thermal mode in the id, that DSDT compares the whole id with mode 0. Its reads give 0 and its writes get lost
+/// PL1 and PL2 on the 16IRX8 (machine::kwcn_firmware) go through WMAE even where the kernel has the attribute: lenovo-wmi-other (Linux 6.18) puts
+/// the thermal mode in the id, its DSDT compares the whole id with mode 0. Its reads give 0 and its writes get lost
 /// without an error. The kernel's range is right and stays the rule.
 pub fn kernel_id_misses(attr: &str) -> bool {
     matches!(attr, "ppt_pl1_spl" | "ppt_pl2_sppt") && crate::machine::kwcn_firmware()
@@ -142,13 +142,13 @@ pub fn kernel_id_misses(attr: &str) -> bool {
 
 fn owned_by_wmae(f: &Feat) -> bool { f.via_acpi || kernel_id_misses(f.attr) }
 
-/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1, PL2 and PL1 tau on KWCN54WW.
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1, PL2 and PL1 tau on the 16IRX8.
 /// A missing kernel range must never make an arbitrary attribute writable.
 pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
     power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| owned_by_wmae(f)).map(|f| f.key)
 }
 
-/// The knob behind a kernel attribute. PL1 tau is one only on KWCN54WW: elsewhere the kernel's range is the whole rule.
+/// The knob behind a kernel attribute. PL1 tau is one only on machine::kwcn_firmware: elsewhere the kernel's range is the whole rule.
 fn power_feat(attr: &str, kwcn: bool) -> Option<&'static Feat> {
     FEATURES.iter().find(|f| f.attr == attr && (kwcn || !f.via_acpi || is_gpu(f)))
 }
@@ -836,7 +836,7 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS (KWCN54WW) sets
+/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS sets
 /// EC0.G1PL back to 0 right after writing it.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi || f.key == "boost_down" || !crate::machine::kwcn_firmware() { return None; }
@@ -864,7 +864,7 @@ fn power_wmae_access(f: &Feat) -> bool {
         if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             return power_capability(caps, f.id, false);
         }
-        // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
+        // 16IRX8: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
         // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries. An implausible live value
         // is no baseline to roll back to.
         if allowed_values(f).is_some() {

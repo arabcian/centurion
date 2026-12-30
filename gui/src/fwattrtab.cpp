@@ -164,16 +164,16 @@ static QString rangeCacheMachine() {
     const auto id = [](const char *f) { return sysinfo::dmi(QString::fromLatin1(f)).value_or(QString()).trimmed(); };
     return id("product_name") + QLatin1Char('|') + id("bios_version");
 }
-/// PL1 tau is written only on the BIOS whose tables list its values (legion_wmi::allowed_values): 16IRX8, KWCN54WW.
-static bool knobHere(const WmiKnob &k) {
+/// 16IRX8 with a BIOS whose tables were read (machine::kwcn_firmware).
+static bool kwcnFirmware() {
     const QString machine = rangeCacheMachine();
-    return k.key != QLatin1String("pl1_tau") || (machine.startsWith(QLatin1String("82WK")) && machine.endsWith(QLatin1String("|KWCN54WW")));
+    return machine.startsWith(QLatin1String("82WK")) && (machine.endsWith(QLatin1String("|KWCN47WW")) || machine.endsWith(QLatin1String("|KWCN54WW")));
 }
-/// PL1 and PL2 on KWCN54WW: the kernel's current_value is not the firmware's (legion_wmi::kernel_id_misses).
+/// PL1 tau is written only on the BIOS whose tables list its values (legion_wmi::allowed_values).
+static bool knobHere(const WmiKnob &k) { return k.key != QLatin1String("pl1_tau") || kwcnFirmware(); }
+/// PL1 and PL2 there: the kernel's current_value is not the firmware's (legion_wmi::kernel_id_misses).
 static bool kernelIdMisses(const QString &attr) {
-    const QString machine = rangeCacheMachine();
-    return (attr == QLatin1String("ppt_pl1_spl") || attr == QLatin1String("ppt_pl2_sppt"))
-        && machine.startsWith(QLatin1String("82WK")) && machine.endsWith(QLatin1String("|KWCN54WW"));
+    return (attr == QLatin1String("ppt_pl1_spl") || attr == QLatin1String("ppt_pl2_sppt")) && kwcnFirmware();
 }
 static QJsonObject readRangeCache() {
     QFile f(rangeCacheFile());

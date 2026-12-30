@@ -93,7 +93,7 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 Needs **Custom** profile for most limits.
 
 - **CPU PL1 / PL2 / PL3** — sustained / short boost / peak power. Raise in small steps; watch temperature in Home.
-- **CPU PL1 tau** (*PL1 time window* in the new interface, last row of the CPU box) — how long the CPU may stay above PL1. It can be set only on the Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW, to one of 13 steps from 20 to 160 s; that was mapped from the BIOS and has not been tried on a laptop yet. Elsewhere it is read-only: on AMD nothing in the ACPI tables passes it on, so it is shown but not offered.
+- **CPU PL1 tau** (*PL1 time window* in the new interface, last row of the CPU box) — how long the CPU may stay above PL1. It can be set only on the Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW, to one of 13 steps from 20 to 160 s; that was mapped from the BIOS and has not been tried on a laptop yet. Elsewhere it is read-only: on AMD nothing in the ACPI tables passes it on, so it is shown but not offered.
 - **Temperature target** — where the CPU starts to throttle.
 - **GPU cTGP / Dynamic Boost** — GPU power and the boost ceiling / floor. Written over WMI (needs `acpi_call`).
 - **CPU overclocking (firmware, next boot)** — PBO scalar, boost override, all-core CO stored in the BIOS. Asks for the password.
