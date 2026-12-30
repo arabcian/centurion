@@ -234,6 +234,10 @@ fn modprobe_acpi_call() { crate::modprobe("acpi_call"); }
 /// therefore done under an exclusive flock on the proc file, and the reply
 /// is bounded (the module's buffer is small; a runaway read never grows).
 pub(crate) fn acpi_raw(expr: &str) -> Result<String, String> {
+    // Every write through ACPI passes here (the lighting and fan table ones too).
+    if !acpi_is_read(expr) {
+        if let Some(why) = crate::machine::unread_firmware() { return Err(why); }
+    }
     let r = acpi_raw_inner(expr);
     if !acpi_is_read(expr) {
         crate::wlog::log("acpi", &format!("{expr} -> {}", match &r { Ok(o) => format!("ok {}", o.chars().take(40).collect::<String>()), Err(e) => format!("err {e}") }));
@@ -904,10 +908,11 @@ pub fn status(want_envelope: bool) -> Value {
         let gpu_cap = if f.key == "ctgp" && gpu_ok { ctgp_cap() } else { None };
         if f.via_acpi {
             let within_budget = f.key != "ctgp" || gpu_cap.is_some_and(|cap| cap >= CTGP_MIN);
-            let writable = gpu_ok && within_budget && baseline_issue.is_none() && power_wmae_access(f);
+            let unread = crate::machine::unread_firmware();
+            let writable = gpu_ok && within_budget && baseline_issue.is_none() && unread.is_none() && power_wmae_access(f);
             o["writable"] = json!(writable);
             if !writable && o.get("error").is_none() {
-                o["error"] = json!(if within_budget { "Firmware write capability or recoverable baseline unavailable" }
+                o["error"] = json!(if let Some(why) = &unread { why.as_str() } else if within_budget { "Firmware write capability or recoverable baseline unavailable" }
                                   else { "Cannot verify live GPU power limit and no usable matching cache" });
             }
         }
@@ -1201,6 +1206,8 @@ pub fn notify_dgpu(in_use: bool) -> Result<(), String> {
 
 pub fn set_igpu_mode(mode: u64, force: bool) -> Value {
     if mode > 2 { return json!({"ok": false, "error": "mode must be 0 (default), 1 (iGPU only) or 2 (auto)"}); }
+    // Before the NVIDIA driver is released for a write that acpi_raw() would then refuse.
+    if let Some(why) = crate::machine::unread_firmware() { return json!({"ok": false, "error": why}); }
     // iGPU-only cuts the dGPU off. In dGPU (MUX direct) mode the panel hangs on
     // the dGPU, and without amdgpu nothing can drive it: a black screen either
     // way. Same guard as set_gpu_mode, overridable with force.
@@ -2084,6 +2091,7 @@ pub fn device_report() -> Value {
     if let Some(min) = crate::machine::custom_mode_needs_bios(&mi.bios) {
         out["note"] = json!(format!("Custom mode needs BIOS {}{min} or newer on this board", mi.bios.prefix));
     }
+    if let Some(why) = crate::machine::unread_firmware() { out["note"] = json!(why); }
     if let Some(why) = crate::machine::rgb_firmware_controlled(mi) {
         out["lighting_note"] = json!(why);
     }

@@ -124,19 +124,33 @@ fn wc_names(tables: &[Vec<u8>]) -> Vec<[u8; 2]> {
 pub(crate) fn has_wmi_object(path: &str) -> bool {
     let Some((dev, method)) = path.rsplit_once('.') else { return false };
     let Some(oid) = method.get(2..) else { return false };
-    fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok).filter(|entry| {
-        let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
-        name.len() == 36 && wmi_node(&name).is_ok_and(|n| n.dev == dev && n.oid == oid
-            && (if method.starts_with("WQ") { n.queryable() && n.instances>=3 } else { n.instances>0 }))
-    }).take(2).count()==1
+    let names = fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().to_ascii_uppercase());
+    let guids: std::collections::BTreeSet<String> = names.filter_map(|n| wmi_guid(&n).map(str::to_owned)).collect();
+    guids.iter().filter(|guid| wmi_node(guid).is_ok_and(|n| n.dev == dev && n.oid == oid
+        && (if method.starts_with("WQ") { n.queryable() && n.instances>=3 } else { n.instances>0 }))).take(2).count()==1
+}
+
+/// The GUID in a WMI device name. The bus names a device "GUID", with a "-N" only on a repeated GUID, or, without
+/// CONFIG_ACPI_WMI_LEGACY_DEVICE_NAMES (Linux 6.18 of the 16IRX8 archive), always "GUID-N".
+fn wmi_guid(name: &str) -> Option<&str> {
+    let (guid, rest) = (name.get(..36)?, &name[36..]);
+    let numbered = rest.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (rest.is_empty() || numbered).then_some(guid)
+}
+
+/// The device names that carry this GUID (or GUID prefix). One without a number wins: it is the first of its GUID.
+fn wmi_matches(names: Vec<String>, guid: &str) -> Vec<String> {
+    let mut found: Vec<String> = names.into_iter()
+        .filter(|n| wmi_guid(n).is_some_and(|g| g.to_ascii_uppercase().starts_with(guid))).collect();
+    if found.iter().any(|n| n.len() == 36) { found.retain(|n| n.len() == 36); }
+    found
 }
 
 pub fn wmi_node(guid: &str) -> Result<WmiNode, String> {
-    let mut matches = fs::read_dir(WMI_DEVICES).map_err(|e| format!("{WMI_DEVICES}: {e}"))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str())
-            .is_some_and(|n| n.len()==36 && n.to_ascii_uppercase().starts_with(guid)));
+    let names = fs::read_dir(WMI_DEVICES).map_err(|e| format!("{WMI_DEVICES}: {e}"))?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    let mut matches = wmi_matches(names, guid).into_iter().map(|n| Path::new(WMI_DEVICES).join(n));
     let dev = matches.next().ok_or("no such WMI interface (not a Lenovo Legion, or lenovo WMI not exposed)")?;
     if matches.next().is_some() {return Err("Ambiguous WMI block".into())}
     let oid = fs::read_to_string(dev.join("object_id")).map(|s| s.trim().to_string())
@@ -370,6 +384,23 @@ mod tests {
         for t in temp { b.extend(t.to_le_bytes()); }
         b.extend([0u8; 16]);  // the buffer's tail
         b
+    }
+
+    #[test]
+    fn wmi_devices_are_found_under_both_naming_schemes() {
+        let find = |names: &[&str], guid| wmi_matches(names.iter().map(|n| n.to_string()).collect(), guid);
+        const OTHER: &str = "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B";
+        const BMOF: &str = "05901221-D566-11D1-B2F0-00A0C9062910";
+        let (numbered, b1, b3) = (format!("{OTHER}-8"), format!("{BMOF}-1"), format!("{BMOF}-3"));
+        // Linux 6.18 without the legacy names, as on the 16IRX8: every device has a number, a repeated GUID stays ambiguous.
+        let new = [numbered.as_str(), &b1, &b3, "C3A03776-51AC-49AA-AD0F-F2F7D62C3F3C-2"];
+        assert_eq!(find(&new, OTHER), [numbered.as_str()]);
+        assert_eq!(find(&new, "C3A03776").len(), 1);
+        assert_eq!(find(&new, BMOF).len(), 2);
+        // Legacy names: only a repeated GUID has a number, and the first one is meant.
+        assert_eq!(find(&[&b1, BMOF, OTHER], BMOF), [BMOF]);
+        assert_eq!(find(&[&b1, BMOF, OTHER], OTHER), [OTHER]);
+        for bad in [format!("{OTHER}-"), format!("{OTHER}-8x"), format!("{OTHER}8"), OTHER[..35].to_owned()] { assert!(find(&[&bad], OTHER).is_empty(), "{bad}"); }
     }
 
     #[test]

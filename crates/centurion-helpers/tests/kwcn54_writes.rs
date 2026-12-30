@@ -16,6 +16,8 @@ const BOOST: u32 = 0x0201_0000;
 /// The Dynamic Boost floor: readable, but this BIOS sets it back to 0 after every write.
 const FLOOR: u32 = 0x020B_0000;
 const TAU: u32 = 0x0107_0000;
+/// A plain on/off switch (Custom mode in Fn+Q).
+const SWITCH: u32 = 0x0010_0000;
 
 const SETUP: &str = r#"set -e
 for d in /sys /run /var/cache /usr/libexec /opt /proc/driver; do [ ! -d $d ] || mount -t tmpfs -o mode=755 tmpfs $d; done
@@ -30,7 +32,7 @@ echo "low-power balanced performance custom" > $pp/choices
 echo custom > $pp/profile
 mkdir -p /sys/bus/wmi/devices /sys/devices/g/firmware_node
 printf '%s\n' '\_SB_.GZFD' > /sys/devices/g/firmware_node/path
-block() { mkdir /sys/devices/g/$1; echo $2 > /sys/devices/g/$1/object_id; echo $3 > /sys/devices/g/$1/instance_count; ln -s /sys/devices/g/$1 /sys/bus/wmi/devices/$1; }
+block() { mkdir /sys/devices/g/$1; echo $2 > /sys/devices/g/$1/object_id; echo $3 > /sys/devices/g/$1/instance_count; ln -s /sys/devices/g/$1 /sys/bus/wmi/devices/$1$LAB_WMI_SUFFIX; }
 [ -n "$LAB_NO_WMAE" ] || block DC2A8805-3A8C-41BA-A6F7-092E0089CD3B AE 1
 block 91433B17-B7B7-4640-BB40-34C67349FBEC A7 22
 gpu=/sys/bus/pci/devices/0000:01:00.0
@@ -82,8 +84,8 @@ fn isolated(test: &str, parts: &[Part]) {
 
 // ── the firmware ────────────────────────────────────────────────────────────
 
-struct Ec { tau: u32, boost: u32, ctgp: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)> }
-static EC: Mutex<Ec> = Mutex::new(Ec { tau: 56, boost: 25, ctgp: 80, lost: 0, unreadable: false, writes: Vec::new() });
+struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)> }
+static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, lost: 0, unreadable: false, writes: Vec::new() });
 fn ec(change: impl FnOnce(&mut Ec)) { change(&mut EC.lock().unwrap()); }
 fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
 
@@ -110,7 +112,7 @@ fn firmware(call: &str) -> String {
         return format!("{{{}}}", bytes.join(", "));
     }
     if let Some(id) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x11 ") {
-        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [FLOOR] => 0, _ => return "Error: AE_NOT_FOUND".into() };
+        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [FLOOR] => 0, [SWITCH] => ec.switch, _ => return "Error: AE_NOT_FOUND".into() };
         return if ec.unreadable { "Error: AE_TIME".into() } else { format!("0x{value:x}") };
     }
     if let Some(request) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x12 ") {
@@ -121,6 +123,7 @@ fn firmware(call: &str) -> String {
             TAU => ec.tau = if SECONDS.contains(&value) { value } else { 56 },
             BOOST => ec.boost = value & 0xFF,
             CTGP => ec.ctgp = value & 0xFF,
+            SWITCH => ec.switch = value,
             _ => panic!("a write to an id nobody asked for: {call}"),
         }
         return "0x0".into();
@@ -170,6 +173,8 @@ fn only_listed_values_reach_the_firmware() {
             assert!(wmi::check_power_attribute("ppt_pl1_tau", 43).is_err() && wmi::check_power_attribute("gpu_nv_ctgp", 83).is_err());
             assert!(wmi::check_power_attribute("ppt_pl1_tau", 64).is_ok() && wmi::check_power_attribute("gpu_nv_ctgp", 100).is_ok());
         }),
+        // Linux 6.18 without the legacy WMI names: every device has a number.
+        ("numbered WMI devices", &[("LAB_WMI_SUFFIX", "-8")], || { assert!(apply(json!({"ctgp": 100}))); assert_eq!(sent(), [(CTGP, 100)]); }),
         // The GPU's own maximum counts too: 125 W less 25 W of Dynamic Boost.
         ("smaller GPU", &[("LAB_GPU_MAX", "125")], || { refused(&[json!({"ctgp": 115})]); assert!(apply(json!({"ctgp": 100}))); }),
         ("GPU off", &[("LAB_GPU_OFF", "1")], || { refused(&[json!({"ctgp": 80}), json!({"boost_up": 15})]); assert!(apply(json!({"pl1_tau": 64}))); }),
@@ -210,6 +215,38 @@ fn other_firmware_keeps_its_own_rules() {
     isolated("other_firmware_keeps_its_own_rules", &[
         ("other BIOS", &[("LAB_BIOS", "KWCN53WW")], untouched),
         ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], untouched),
+    ]);
+}
+
+/// KWCN47WW: the interfaces of the archive are the kernel's PL1 30-135 W and PL2 55-190 W, and PL3 without a range.
+/// Its ACPI tables were not read: its own switches are shown, and nothing is written through them.
+#[test]
+fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
+    fn switch_on() -> Value { wmi::wmae_toggle_set("fnq_custom", true) }
+    isolated("a_bios_with_unread_tables_is_read_only_beside_the_kernel", &[
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], || {
+            assert_eq!(wmi::wmae_toggles_get()["toggles"]["fnq_custom"], false, "still readable");
+            for reply in [switch_on(), wmi::set_igpu_mode(1, true)] { assert!(reply["error"].as_str().unwrap().contains("read-only on BIOS KWCN47WW"), "{reply}"); }
+            for values in [json!({"ctgp": 100}), json!({"boost_up": 15}), json!({"pl1_tau": 64})] { assert!(!apply(values.clone()), "{values}"); }
+
+            assert!(!apply(json!({"spl": 80})), "no kernel attribute, no write");
+            kernel_attribute("ppt_pl1_spl", 70, 30, 135);
+            kernel_attribute("ppt_pl2_sppt", 119, 55, 190);
+            kernel_attribute("ppt_pl3_fppt", 0, 0, 0);
+            for values in [json!({"spl": 29}), json!({"spl": 136}), json!({"sppt": 54}), json!({"sppt": 191}), json!({"fppt": 200}), json!({"spl": 80, "sppt": 191})] {
+                assert!(!apply(values.clone()), "{values}");
+            }
+            assert!(apply(json!({"spl": 135, "sppt": 190})) && apply(json!({"spl": 30, "sppt": 55})));
+            // Outside Custom the kernel reports 0, as in the archive: no value to go back to, so no write.
+            kernel_attribute("ppt_pl1_spl", 0, 30, 135);
+            assert!(!apply(json!({"spl": 80})));
+            assert_eq!(sent(), []);
+        }),
+        ("KWCN54WW", &[], || { assert_eq!(switch_on()["ok"], true); assert_eq!(sent(), [(SWITCH, 1)]); }),
+        ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
+            assert_eq!(switch_on()["ok"], true, "other models keep their rules");
+            assert_eq!(sent(), [(SWITCH, 1)]);
+        }),
     ]);
 }
 
