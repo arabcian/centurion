@@ -129,6 +129,7 @@ jobs:
       - run: python3 tests/packaging_static_test.py
       - run: python3 tests/test_lpm_collect.py
       - run: python3 tests/test_lpm_collect_privacy.py
+      - run: python3 tests/test_sysdump_privacy.py
       - run: python3 tests/test_nov2026_security_fixes_static.py
       - run: python3 tests/test_security_2026_12_24.py
 
