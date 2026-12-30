@@ -6696,6 +6696,18 @@ Daemon çalışıyor olmalı; açmak conntrack bayt sayaçlarını da açar.</tr
             <translation>Günlük</translation>
         </message>
         <message>
+            <source>Delete totals…</source>
+            <translation>Toplamları sil…</translation>
+        </message>
+        <message>
+            <source>Delete traffic totals</source>
+            <translation>Trafik toplamlarını sil</translation>
+        </message>
+        <message>
+            <source>Delete the saved traffic totals of every program and day?</source>
+            <translation>Bütün programların ve günlerin kayıtlı trafik toplamları silinsin mi?</translation>
+        </message>
+        <message>
             <location filename="../src/netpage.cpp" line="354"/>
             <source>Totals per program</source>
             <translation>Program başına toplamlar</translation>

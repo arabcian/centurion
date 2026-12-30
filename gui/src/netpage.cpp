@@ -1017,6 +1017,9 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     });
     auto *bExpT = button(QT_TR_NOOP("Export…"), rt);
     glyphs::button(bExpT, "export");
+    auto *bClearT = new QPushButton(tr("Delete totals…"));
+    glyphs::button(bClearT, "trash");
+    rt->addWidget(bClearT);
     vt->addLayout(rt);
     trafficTree_ = makeTree({tr("Day"), tr("Program"), tr("Sent"), tr("Received"), tr("Connections")});
     trafficTree_->setColumnWidth(0, 110);
@@ -1026,10 +1029,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     vt->addWidget(trafficTree_, 1);
     if (theme::experimentalEnabled())
         pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
-                             new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), bExpT));
+                             new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), pageparts::strip({bClearT, bExpT})));
     trafficTab_ = tabs_->addTab(pt, tr("Traffic"));
     connect(trafficMode_, &QComboBox::currentIndexChanged, this, [this] { trafficSeen_ = QDateTime(); trafficTree_->clear(); fillTraffic(); });
     connect(bExpT, &QPushButton::clicked, this, [this] { exportTree(trafficTree_, QStringLiteral("traffic")); });
+    connect(bClearT, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, tr("Delete traffic totals"), tr("Delete the saved traffic totals of every program and day?")) == QMessageBox::Yes)
+            runRoot({{"op", "clear_traffic"}}, false);
+    });
 
     // ── Open ports ── what this machine offers to the network (listening sockets of the last snapshot)
     auto *pp = new QWidget;

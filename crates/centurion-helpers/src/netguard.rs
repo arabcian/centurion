@@ -1043,7 +1043,22 @@ struct Acct {
     open: HashMap<u32, Conn>,              // conntrack id → owner, from NEW until DESTROY
     ledger: traffic::Ledger,
     dirty: Option<Instant>,                // totals changed and not written yet
+    on_disk: bool,                         // the ledger was read from or written to its file
     lost_logged: Option<Instant>,          // last "events lost" line (at most one a minute)
+}
+
+impl Acct {
+    fn new(fd: OwnedFd) -> Acct {
+        Acct { fd, open: HashMap::new(), ledger: traffic::Ledger::load(), dirty: None, on_disk: Path::new(traffic::FILE).exists(), lost_logged: None }
+    }
+
+    /// "clear_traffic" deleted the file: the totals kept here go too, or the next save would bring them back.
+    fn forget_if_cleared(&mut self, file: &str) {
+        if !self.on_disk || Path::new(file).exists() { return; }
+        self.ledger = traffic::Ledger::default();
+        self.dirty = None;
+        self.on_disk = false;
+    }
 }
 
 struct Conn { exe: String, inbound: bool }
@@ -1343,7 +1358,7 @@ impl Guard {
         if self.acct.is_some() { return Ok(()); }
         enable_ct_accounting()?;
         let fd = ct_open().map_err(|e| format!("traffic accounting: conntrack events unavailable: {e} (kernel: NF_CT_NETLINK)"))?;
-        self.acct = Some(Acct { fd, open: HashMap::new(), ledger: traffic::Ledger::load(), dirty: None, lost_logged: None });
+        self.acct = Some(Acct::new(fd));
         Ok(())
     }
 
@@ -1405,8 +1420,12 @@ impl Guard {
     fn acct_save(&mut self) {
         let gid = log_gid();
         let Some(a) = self.acct.as_mut() else { return };
+        a.forget_if_cleared(traffic::FILE);
         a.dirty = None;
-        if let Err(e) = a.ledger.save(gid) { eprintln!("centurion-netguard: traffic totals not saved: {e}"); }
+        match a.ledger.save(gid) {
+            Ok(()) => a.on_disk = true,
+            Err(e) => eprintln!("centurion-netguard: traffic totals not saved: {e}"),
+        }
     }
 
     /// Writes the pending connection-log lines (runs after the verdicts went out).
@@ -1621,6 +1640,7 @@ pub fn run_daemon() -> i32 {
     let mut buf = [0u8; 8192];
     while !STOP.load(Ordering::SeqCst) {
         if RELOAD.swap(false, Ordering::SeqCst) {
+            if let Some(a) = g.acct.as_mut() { a.forget_if_cleared(traffic::FILE); }
             match Config::load() {
                 Ok(c) => {
                     let was_logging = g.cfg.log_conns;
@@ -1634,7 +1654,7 @@ pub fn run_daemon() -> i32 {
                     let (new_acct, acct_error) = if c.traffic && g.acct.is_none() {
                         match enable_ct_accounting().and_then(|_| ct_open().map_err(|e| format!(
                             "traffic accounting: conntrack events unavailable: {e} (kernel: NF_CT_NETLINK)"))) {
-                            Ok(fd) => (Some(Acct { fd, open: HashMap::new(), ledger: traffic::Ledger::load(), dirty: None, lost_logged: None }), None),
+                            Ok(fd) => (Some(Acct::new(fd)), None),
                             Err(e) => (None, Some(e)),
                         }
                     } else { (None, None) };
@@ -2141,6 +2161,13 @@ pub fn handle(req: &Value) -> Value {
         "clear_conn_log" => {
             let _ = std::fs::remove_file(CONN_LOG);
             let _ = std::fs::remove_file(format!("{CONN_LOG}.1"));
+            return json!({"ok": true});
+        }
+        "clear_traffic" => {
+            if let Err(e) = std::fs::remove_file(traffic::FILE) {
+                if e.kind() != std::io::ErrorKind::NotFound { return json!({"ok": false, "error": format!("{}: {e}", traffic::FILE)}); }
+            }
+            reload_daemon();  // it forgets the totals it holds
             return json!({"ok": true});
         }
         _ => return json!({"ok": false, "error": "unknown op"}),
@@ -2869,6 +2896,27 @@ mod tests {
             assert_eq!(reload_state(&revision, &failed), ReloadState::Pending);
             assert_eq!(reload_state(&revision, &state_json(&updated, None, None)), ReloadState::Applied);
         }
+    }
+
+    #[test]
+    fn cleared_traffic_totals_are_not_written_back() {
+        let file = std::env::temp_dir().join(format!("centurion-traffic-{}", std::process::id()));
+        let path = file.to_str().unwrap();
+        let mut a = Acct { fd: std::fs::File::open("/dev/null").unwrap().into(), open: HashMap::new(), ledger: traffic::Ledger::default(),
+                           dirty: None, on_disk: false, lost_logged: None };
+        a.ledger.add("2026-12-30", "/usr/bin/x", 1, 2);
+        // Counted before the first save: there is no file yet, and nothing was cleared.
+        a.forget_if_cleared(path);
+        assert_ne!(a.ledger, traffic::Ledger::default());
+        std::fs::write(path, "{}").unwrap();
+        a.on_disk = true;
+        a.forget_if_cleared(path);
+        assert_ne!(a.ledger, traffic::Ledger::default());
+        std::fs::remove_file(path).unwrap();
+        a.dirty = Some(Instant::now());
+        a.forget_if_cleared(path);
+        assert_eq!(a.ledger, traffic::Ledger::default());
+        assert!(a.dirty.is_none());
     }
 
     #[test]
