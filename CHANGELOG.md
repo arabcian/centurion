@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: a missing button in the Firmware parameter inspector
+- "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
+
+### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 ### Lenovo firmware
 - **Lenovo's firmware interfaces are found again on kernels that number every WMI device** (`CONFIG_ACPI_WMI_LEGACY_DEVICE_NAMES` off, as in Gentoo's
   distribution kernel 6.18). The fan curve, fan speeds, firmware switches, lights, GPU limits and the capability list were reported as missing there, on
@@ -13,9 +19,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   the fan curve, Full Speed, GPU mode, Over Drive, cTGP, Dynamic Boost, the firmware switches and the boot logo are not written, because the ACPI tables
   of those BIOS versions were not read. Power profiles, Custom mode, PL1, PL2 and the charge type work through the kernel's own interfaces.
   Mapped from an archive of the laptop, not yet tried on one.
-
-### Fixed: Health Center, Throttling reasons
-- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 
 ## [2026.12.4] - 2026-12-30
 
