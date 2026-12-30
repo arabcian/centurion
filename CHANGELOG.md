@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: findings of the December security, privacy and stability audit
+- **System backup:** an image that fails its verification is marked. No increment continues it, and "keep the newest" removes it before any good image.
+
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 

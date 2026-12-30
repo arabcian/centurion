@@ -800,6 +800,7 @@ void BackupPage::refreshList() {
                 else if (info.value(QLatin1String("encrypted")).toBool()) notes << tr("encrypted (key)");
                 if (!str(info, "verified").isEmpty()) notes << tr("Sidecar reports verification %1 (identity not established)").arg(shortDate(str(info, "verified")));
                 if (info.value(QLatin1String("include_home")).toBool()) notes << tr("with /home");
+                if (info.value(QLatin1String("bad")).toBool()) { notes.prepend(tr("FAILED verification: do not rely on this image")); bad = true; }
                 if (num(info, "tar_status") == 2) notes << tr("tar reported errors");
                 if (!str(info, "kernel").isEmpty()) notes << tr("kernel %1").arg(str(info, "kernel"));
             }

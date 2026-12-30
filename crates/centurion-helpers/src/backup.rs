@@ -547,7 +547,7 @@ fn chain_tip(dir: &Path, enc: &Enc) -> (Option<Tip>, bool) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let p = e.path();
-        if !is_image_name(&n) || !fs::symlink_metadata(snar_of(&p)).is_ok_and(|m| m.is_file()) { continue; }
+        if !is_image_name(&n) || !fs::symlink_metadata(snar_of(&p)).is_ok_and(|m| m.is_file()) || known_bad(&p) { continue; }
         let Some(info) = read_info(&p) else { continue };
         let (Some(level), Some(chain)) = (info["level"].as_u64(), info["chain"].as_str()) else { continue };
         any = true;
@@ -648,7 +648,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
         match chain_tip(&dest, &enc) {
             (Some(t), _) => match continues(&t, &enc, key.as_ref(), &rules)? { None => Some(t), Some(n) => { notes.push(n); None } },
             (None, true) => { notes.push(format!("a new full image: the earlier images here were made another way (this one is {})", enc.label())); None }
-            (None, false) => { notes.push("no earlier image with a snapshot here: this one is the full image of a new chain".into()); None }
+            (None, false) => { notes.push("no earlier image with a snapshot to continue here: this one is the full image of a new chain".into()); None }
         }
     } else { None };
     let level_out = tip.as_ref().map_or(0, |t| t.level + 1);
@@ -803,9 +803,15 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
                 info["verified"] = json!(stamp().iso);
                 let _ = crate::write_root_file(&side, info.to_string().as_bytes());
             }
-            Ok(r) => return Err(format!("verification failed: {} entries written, {} read back — {} was kept, do not rely on it",
-                                        files, r.files, fin.display())),
-            Err(e) => return Err(format!("verification failed: {e} — {} was kept, do not rely on it", fin.display())),
+            Ok(r) => {
+                mark_bad(&side, &mut info);
+                return Err(format!("verification failed: {} entries written, {} read back — {} was kept, do not rely on it",
+                                   files, r.files, fin.display()));
+            }
+            Err(e) => {
+                if says_damaged(&e) { mark_bad(&side, &mut info); }
+                return Err(format!("verification failed: {e} — {} was kept, do not rely on it", fin.display()));
+            }
         }
     }
     let removed = prune(&dest, req["keep"].as_u64().unwrap_or(0) as usize, &chain);
@@ -853,6 +859,28 @@ fn read_info(archive: &Path) -> Option<Value> {
     text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object)
 }
 
+/// Whether an error of `read_archive` is about the archive's contents, not about the run (cancelled, wrong key,
+/// a missing tool).
+fn says_damaged(e: &str) -> bool {
+    ["the archive is damaged", "tar failed with status", "age could not decrypt"].iter().any(|p| e.starts_with(p))
+}
+
+/// Records in the sidecar that an image failed its verification: no increment continues it (`chain_tip`) and
+/// retention does not count it as a good one (`prune`). A later successful verification clears it.
+fn mark_bad(side: &str, info: &mut Value) {
+    info["bad"] = json!(true);
+    if let Some(o) = info.as_object_mut() { o.remove("verified"); }
+    if let Err(e) = crate::write_root_file(side, info.to_string().as_bytes()) {
+        crate::wlog::log("backup", &format!("could not record the failed verification: {e}"));
+    }
+}
+
+/// Whether this image, or one it needs for a restore, failed its verification.
+fn known_bad(archive: &Path) -> bool {
+    let bad = |p: &Path| read_info(p).is_some_and(|i| i["bad"] == json!(true));
+    bad(archive) || restore_sequence(archive).is_ok_and(|s| s.iter().any(|(p, _)| bad(p)))
+}
+
 const IMAGE_EXT: &[&str] = &[".tar.gz.age", ".tar.zst.age", ".tar.xz.age", ".tar.gz", ".tar.zst", ".tar.xz"];
 
 /// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
@@ -886,7 +914,8 @@ fn chain_of(archive: &Path, name: &str) -> String {
 
 /// Keeps the newest `keep` chains in `dir` (0 = keep everything). A chain is a full image with its increments
 /// and is only ever removed whole, so no kept increment is left without the image it continues from. The chain
-/// `kept` (the one just made) is always kept and counts as one of them.
+/// `kept` (the one just made) is always kept and counts as one of them. Chains whose images all failed their
+/// verification are the first to go, so they never push out one that can be restored.
 fn prune(dir: &Path, keep: usize, kept: &str) -> Vec<String> {
     if keep == 0 { return Vec::new(); }
     // chain → (newest modification time, its images)
@@ -900,11 +929,11 @@ fn prune(dir: &Path, keep: usize, kept: &str) -> Vec<String> {
         c.0 = c.0.max(m.modified().unwrap_or(SystemTime::UNIX_EPOCH));
         c.1.push(n);
     }
-    let mut others: Vec<(SystemTime, String)> = chains.iter().filter(|(c, _)| c.as_str() != kept)
-        .map(|(c, v)| (v.0, c.clone())).collect();
-    others.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    let mut others: Vec<(bool, SystemTime, String)> = chains.iter().filter(|(c, _)| c.as_str() != kept)
+        .map(|(c, v)| (v.1.iter().all(|n| known_bad(&dir.join(n))), v.0, c.clone())).collect();
+    others.sort_by_key(|(bad, t, _)| (*bad, std::cmp::Reverse(*t)));
     let mut removed = Vec::new();
-    for (_, c) in others.into_iter().skip(keep.saturating_sub(1)) {
+    for (_, _, c) in others.into_iter().skip(keep.saturating_sub(1)) {
         for n in &chains[&c].1 {
             let p = dir.join(n);
             if fs::remove_file(&p).is_ok() {
@@ -1288,7 +1317,12 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
     crate::emit(&json!({"event": "start", "phase": "verify", "archive": archive}));
     let r = match read_archive(&archive, None, low, key, None) {
         Ok(r) => r,
-        Err(e) => { let mut f = fail(e); f["archive"] = json!(archive); return f; }
+        Err(e) => {
+            if let Some(mut i) = read_info(&archive).filter(|_| is_root() && says_damaged(&e)) { mark_bad(&sidecar(&archive), &mut i); }
+            let mut f = fail(e);
+            f["archive"] = json!(archive);
+            return f;
+        }
     };
     let side = sidecar(&archive);
     // As root only a root-owned, non-symlink sidecar counts (the archive's directory may be the
@@ -1297,6 +1331,7 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
     let mut info = text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object);
     if let Some(expect) = info.as_ref().and_then(|i| i["files"].as_u64()) {
         if expect != r.files {
+            if let Some(i) = info.as_mut().filter(|_| is_root()) { mark_bad(&side, i); }
             let mut f = fail(format!("{} entries recorded when the backup was made, {} read back", expect, r.files));
             f["archive"] = json!(archive);
             return f;
@@ -1305,6 +1340,7 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
     let chain_error = restore_sequence(&archive).err();
     if let Some(i) = info.as_mut().filter(|_| is_root()) {
         i["verified"] = json!(stamp().iso);
+        if let Some(o) = i.as_object_mut() { o.remove("bad"); }
         let _ = crate::write_root_file(&side, i.to_string().as_bytes());
     }
     json!({"ok": true, "archive": archive, "files": r.files, "compared": info.is_some(), "elapsed": r.elapsed, "chain_error": chain_error})
@@ -2136,6 +2172,54 @@ mod tests {
         assert!(!snar_of(&dir.join("backup-2026-10-01.tar.gz")).exists());
         assert!(!sidecar(&dir.join("backup-2026-10-02_100000-i1.tar.gz")).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A is good, B failed its verification: the next increment continues A, and retention removes B, not A.
+    #[test]
+    fn a_bad_image_is_not_continued_and_does_not_push_out_a_good_one() {
+        let dir = tmp("bad-image");
+        let mk = |name: &str, info: Value| {
+            let p = dir.join(name);
+            fs::write(&p, b"x").unwrap();
+            fs::write(snar_of(&p), b"s").unwrap();
+            fs::write(sidecar(&p), info.to_string()).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let (a, b, c) = ("backup-2026-10-01.tar.gz", "backup-2026-10-02.tar.gz", "backup-2026-10-03.tar.gz");
+        mk(a, json!({"level": 0, "chain": a}));
+        mk(b, json!({"level": 0, "chain": b, "bad": true}));
+        assert_eq!(chain_tip(&dir, &Enc::None).0.unwrap().image, dir.join(a));
+        // An increment that itself read back well is no better than the bad image under it.
+        let inc = "backup-2026-10-02_100000-i1.tar.gz";
+        mk(inc, json!({"level": 1, "chain": b, "parent": b}));
+        assert_eq!(chain_tip(&dir, &Enc::None).0.unwrap().image, dir.join(a));
+        mk(c, json!({"level": 0, "chain": c}));
+        let mut removed = prune(&dir, 2, c);
+        removed.sort();
+        assert_eq!(removed, vec![b, inc]);
+        assert!(dir.join(a).exists() && dir.join(c).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only root writes sidecars, so this part of the test needs root.
+    #[test]
+    fn verification_marks_and_clears_a_damaged_image() {
+        if !is_root() || !(have("tar") && have("gzip")) { return; }
+        let dir = tmp("mark-bad");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let p = dir.join("backup-2026-10-01.tar.gz");
+        sh(&format!("cd {0} && head -c 300000 /dev/urandom > f && tar -czf {1} f", dir.display(), p.display()));
+        crate::write_root_file(&sidecar(&p), json!({"level": 0, "files": 1, "verified": "x"}).to_string().as_bytes()).unwrap();
+        let whole = fs::read(&p).unwrap();
+        fs::write(&p, &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(verify(&json!({"archive": p}))["ok"], false);
+        assert!(known_bad(&p) && read_info(&p).unwrap()["verified"].is_null());
+        fs::write(&p, &whole).unwrap();
+        assert_eq!(verify(&json!({"archive": p}))["ok"], true);
+        assert!(!known_bad(&p) && read_info(&p).unwrap()["verified"].is_string());
+        assert!(says_damaged("the archive is damaged or truncated") && !says_damaged("cancelled")
+                && !says_damaged("this passphrase does not open the archive"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

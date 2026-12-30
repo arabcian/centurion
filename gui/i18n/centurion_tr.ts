@@ -11903,6 +11903,10 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <translation>doğrulama BAŞARISIZ %1: %2</translation>
         </message>
         <message>
+            <source>FAILED verification: do not rely on this image</source>
+            <translation>doğrulama BAŞARISIZ: bu imaja güvenmeyin</translation>
+        </message>
+        <message>
             <source>System Image</source>
             <translation>Sistem imajı</translation>
         </message>
