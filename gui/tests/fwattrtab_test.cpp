@@ -256,6 +256,7 @@ static void limits(FwattrTab &f) {
     CHECK(row(f, "gpu_nv_ctgp").info.wmiAllowed.isEmpty() && row(f, "gpu_nv_ctgp").spin->singleStep() == 1);
 
     // The inspector's access column: the app lock and a row that may not be written (FW-10).
+    bool sourcesShown = false;  // the power limit sources button is in the dialog, not just created
     const auto access = [&] {
         QString out;
         QTimer poll;
@@ -264,6 +265,7 @@ static void limits(FwattrTab &f) {
             if (!d || d->objectName() != "firmwareParameterInspector") return;
             auto *table = d->findChild<QTableWidget *>();
             for (int i = 0; i < table->rowCount(); ++i) if (table->item(i, 0)->text().contains("gpu_nv_ctgp")) out = table->item(i, 6)->text();
+            for (auto *b : d->findChildren<QPushButton *>()) if (b->text() == "Read Power Limit Sources…") sourcesShown = b->isVisible();
             d->reject();
         });
         poll.start(20);
@@ -271,6 +273,7 @@ static void limits(FwattrTab &f) {
         return out;
     };
     CHECK(access() == "Reported available");
+    CHECK(sourcesShown);
     put(root + "/fixed", "1");
     f.rebuild();
     idle(f);
