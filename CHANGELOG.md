@@ -14,6 +14,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Configuration restore:** files that could not be restored are shown, a restore that stops halfway names the system files it already replaced, and a crash can no longer leave a user file half-written.
 - **Crash and boot history:** the record is kept under its size limit by dropping the oldest boots, and a file that cannot be read is set aside. It was replaced by an empty one before.
 - **Firmware updates (fwupd):** Quit in the tray and a logout wait while an update is written; Centurion could close and end it before.
+- **System backup:** the page warns when the image is not encrypted, and asks first when the folder's filesystem cannot keep it from other users.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

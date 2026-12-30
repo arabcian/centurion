@@ -584,8 +584,16 @@ fn continues(tip: &Tip, enc: &Enc, key: Option<&Key>, rules: &Value) -> Result<O
 /// {"op":"system_backup","dest_dir":"/…","compressor":"pigz|zstd|xz","level":6,"threads":0,
 ///  "include_home":false,"excludes":[…],"low_priority":true,"verify":true,"keep":0,"incremental":false,
 ///  "recipient":"age1…" | "passphrase":"…", "identity":"AGE-SECRET-KEY-1…" (only to verify a recipient image)}
+/// An image that is not encrypted, on a filesystem that cannot keep it from other users: nothing is written and the
+/// answer has "needs_confirm"; the same request with "confirm_readable": true writes it anyway.
 pub fn system_backup(req: &Value) -> Value {
     match system_backup_inner(req) { Ok(v) => v, Err(e) => fail(e) }
+}
+
+/// Whether other users cannot read this file: some filesystems (FAT, exFAT) ignore the 0600 it was created with.
+fn owner_only(f: &File) -> std::io::Result<bool> {
+    let m = f.metadata()?;
+    Ok(m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0)
 }
 
 fn system_backup_inner(req: &Value) -> Result<Value, String> {
@@ -681,6 +689,10 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     struct Partial<'a>(&'a Path, bool);
     impl Drop for Partial<'_> { fn drop(&mut self) { if !self.1 { let _ = fs::remove_file(self.0); } } }
     let mut guard = Partial(&partial, false);
+    if enc == Enc::None && req["confirm_readable"].as_bool() != Some(true)
+        && !owner_only(&out).map_err(|e| format!("{}: {e}", partial.display()))? {
+        return Ok(json!({"ok": false, "needs_confirm": true, "error": format!("{} cannot keep the image from other users of this computer", dest.display())}));
+    }
     let mut snap = Partial(&snar_part, false);
     let _ = fs::remove_file(&snar_part);  // a leftover from a crashed run would make this a wrong increment
     // The folder may be the user's: the snapshot is created here once (no symlink followed) and from then on
@@ -2186,6 +2198,17 @@ mod tests {
         assert!(!snar_of(&dir.join("backup-2026-10-01.tar.gz")).exists());
         assert!(!sidecar(&dir.join("backup-2026-10-02_100000-i1.tar.gz")).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_others_can_read_is_not_owner_only() {
+        let dir = tmp("owner-only");
+        let f = File::create(dir.join("f")).unwrap();
+        for (mode, private) in [(0o600, true), (0o700, true), (0o644, false), (0o755, false), (0o640, false)] {
+            f.set_permissions(fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(owner_only(&f).unwrap(), private, "{mode:o}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A is good, B failed its verification: the next increment continues A, and retention removes B, not A.

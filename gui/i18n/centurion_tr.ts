@@ -11945,6 +11945,22 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <translation>İmaj iptal edildi.</translation>
         </message>
         <message>
+            <source>Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system.</source>
+            <translation>Şifrelenmemiş: imajı ele geçiren herkes /etc/shadow dosyasını ve bu sistemdeki bütün özel anahtarları okuyabilir.</translation>
+        </message>
+        <message>
+            <source>Image readable by others</source>
+            <translation>İmajı başkaları okuyabilir</translation>
+        </message>
+        <message>
+            <source>The filesystem of this folder does not keep file permissions, so other users of this computer may be able to read the image. It is not encrypted and holds /etc/shadow and every private key.
+
+Make it anyway?</source>
+            <translation>Bu klasörün dosya sistemi dosya izinlerini tutmuyor; bu bilgisayarın diğer kullanıcıları imajı okuyabilir. İmaj şifreli değil ve /etc/shadow ile bütün özel anahtarları içeriyor.
+
+Yine de oluşturulsun mu?</translation>
+        </message>
+        <message>
             <source>Encrypted with a passphrase: without it the image cannot be read. Centurion does not keep it.</source>
             <translation>Parolayla şifreli: parola olmadan imaj okunamaz. Centurion parolayı saklamaz.</translation>
         </message>

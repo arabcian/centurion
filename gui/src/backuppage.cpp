@@ -356,6 +356,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ir->addWidget(keyGen_);
     ir->addStretch(0);
     sv->addLayout(ir);
+    plainNote_ = new QLabel(tr("Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system."));
+    plainNote_->setWordWrap(true);
+    theme::setSheet(plainNote_, QStringLiteral("color:%1").arg(QLatin1String(theme::WARN)));
+    sv->addWidget(plainNote_);
     connect(encMode_, &QComboBox::currentIndexChanged, this, [this] { updateEncryptionUi(); saveSettings(); });
     updateEncryptionUi();
 
@@ -1187,6 +1191,7 @@ void BackupPage::updateEncryptionUi() {
     const bool key = encMode_->currentData().toString() == QLatin1String("recipient");
     recipient_->setVisible(key);
     keyGen_->setVisible(key);
+    plainNote_->setVisible(encMode_->currentData().toString() == QLatin1String("none"));
 }
 
 void BackupPage::fillDefaultsMenu(QMenu *menu) {
@@ -1281,7 +1286,23 @@ void BackupPage::systemBackup() {
         log(tr("Encrypted: keep the AGE-SECRET-KEY that goes with this key somewhere other than this computer. Without it the image cannot be read."), theme::WARN);
     else if (mode == QLatin1String("passphrase"))
         log(tr("Encrypted with a passphrase: without it the image cannot be read. Centurion does not keep it."), theme::WARN);
-    run(req, true, tr("Waiting for the administrator password…"), [this, mode](const QJsonObject &r) {
+    runSystemBackup(req, mode);
+}
+
+void BackupPage::runSystemBackup(QJsonObject req, const QString &mode) {
+    run(req, true, tr("Waiting for the administrator password…"), [this, req, mode](const QJsonObject &r) mutable {
+            if (r.value("needs_confirm").toBool()) {
+                if (QMessageBox::warning(this, tr("Image readable by others"),
+                        tr("The filesystem of this folder does not keep file permissions, so other users of this computer may be able to read the image. "
+                           "It is not encrypted and holds /etc/shadow and every private key.\n\nMake it anyway?"),
+                        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+                    status_->setText(tr("Image cancelled."));
+                    return;
+                }
+                req["confirm_readable"] = true;
+                runSystemBackup(req, mode);
+                return;
+            }
             for (const QJsonValue &m : r.value("messages").toArray()) log(m.toString(), theme::WARN);
             // The same notes came with the start line; only ones not shown yet (a job that failed early).
             for (const QJsonValue &n : r.value("notes").toArray())

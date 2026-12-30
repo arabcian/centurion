@@ -91,6 +91,7 @@ private:
 
     void configRestore();
     void systemBackup();
+    void runSystemBackup(QJsonObject req, const QString &mode);
     void systemRestore();
     void previewRestore();
     void verifySelected();
@@ -113,6 +114,7 @@ private:
     QLabel *free_, *status_;
     QLabel *cfgFree_;
     QPushButton *openConfigFolder_;
+    QLabel *plainNote_ = nullptr;
     QLabel *distroNote_ = nullptr;
     QStringList swaps_;            // swap files in use, read on show (not on every keystroke)
     QString caveat_;               // distroprofile::imageCaveat(), read on show
