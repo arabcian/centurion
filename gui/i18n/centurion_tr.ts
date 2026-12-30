@@ -12880,6 +12880,22 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
             <translation>Hiçbir dosya geri yüklenmedi: </translation>
         </message>
         <message>
+            <source>not restored: </source>
+            <translation>geri yüklenmedi: </translation>
+        </message>
+        <message>
+            <source>%1 file(s) could not be restored; they are listed below.</source>
+            <translation>%1 dosya geri yüklenemedi; aşağıda listelendi.</translation>
+        </message>
+        <message>
+            <source>already replaced: </source>
+            <translation>zaten değiştirildi: </translation>
+        </message>
+        <message>
+            <source>The restore stopped halfway; %1 system file(s) were already replaced (listed below): </source>
+            <translation>Geri yükleme yarıda kaldı; %1 sistem dosyası zaten değiştirilmişti (aşağıda listelendi): </translation>
+        </message>
+        <message>
             <source>not restored (fails the check its save would run): </source>
             <translation>Kaydetme sırasında yapılan denetimden geçemediği için geri yüklenmedi: </translation>
         </message>

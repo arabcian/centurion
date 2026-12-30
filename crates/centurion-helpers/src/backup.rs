@@ -1507,6 +1507,8 @@ fn user_state() -> Option<PathBuf> { xdg("XDG_STATE_HOME", ".local/state").map(|
 
 #[derive(Default)]
 struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, unread_overflow: bool, links: bool,
+                /// Copy next to the destination and rename: a live file is never left half-written.
+                atomic: bool,
                 /// Source paths that are left out silently (permission grants, never copied).
                 private: Vec<PathBuf> }
 
@@ -1540,7 +1542,7 @@ impl Copier {
         } else if ft.is_file() {
             if md.len() > MAX_FILE || self.bytes + md.len() > MAX_STAGE { return self.skip(src, "too large"); }
             if let Some(p) = dst.parent() { let _ = fs::create_dir_all(p); }
-            match fs::copy(src, dst) {
+            match if self.atomic { copy_atomic(src, dst) } else { fs::copy(src, dst) } {
                 Ok(n) => { self.files += 1; self.bytes += n; }
                 Err(e) => self.skip(src, &e.to_string()),
             }
@@ -1550,6 +1552,16 @@ impl Copier {
         if self.skipped.len() < 200 { self.skipped.push(format!("{} ({why})", p.display())); }
         if self.unread.len() < 1000 { self.unread.push(p.to_path_buf()); } else { self.unread_overflow = true; }
     }
+}
+
+/// `fs::copy` through a temporary file and a rename. A destination that is a symlink keeps being one.
+fn copy_atomic(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    let dst = fs::canonicalize(dst).unwrap_or_else(|_| dst.to_path_buf());
+    let mut tmp = dst.clone().into_os_string();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let r = fs::copy(src, &tmp).and_then(|n| File::open(&tmp)?.sync_all().map(|_| n)).and_then(|n| fs::rename(&tmp, &dst).map(|_| n));
+    if r.is_err() { let _ = fs::remove_file(&tmp); }
+    r
 }
 
 fn write_text(p: &Path, body: &str) { if let Some(d) = p.parent() { let _ = fs::create_dir_all(d); } let _ = fs::write(p, body); }
@@ -1955,7 +1967,7 @@ pub fn config_restore_user(req: &Value) -> Value {
         let (dropped, unreadable) = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
         // An archive made before permission grants were left out may still hold one: it stays out.
         let mut c = Copier { private: USER_CONFIG_PRIVATE.iter().map(|p| stage.0.join("user/config").join(p)).collect(),
-                             ..Default::default() };
+                             atomic: true, ..Default::default() };
         for d in USER_CONFIG_DIRS { c.copy(&stage.0.join("user/config").join(d), &dst.join(d), 0); }
         Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped, "scenes_dropped": unreadable}))
     })();
@@ -2059,6 +2071,7 @@ fn read_nofollow(p: &Path) -> Result<Vec<u8>, String> {
 /// network guard rules, NVIDIA curve profiles, calibration data and Centurion's
 /// NVIDIA module options. Whitelisted paths only.
 pub fn config_restore_root(req: &Value) -> Value {
+    let (mut done, mut refused) = (Vec::new(), Vec::new());
     let r: Result<Value, String> = (|| {
         let archive = abs_file(&req["archive"])?;
         crate::secure_dir("/var/lib/centurion")?;
@@ -2066,7 +2079,6 @@ pub fn config_restore_root(req: &Value) -> Value {
             return Ok(json!({"ok": true, "files": 0, "restored": []}));
         };
         let s = stage.0.join("system");
-        let (mut done, mut refused) = (Vec::new(), Vec::new());
         crate::secure_dir("/etc/centurion")?;
         install_dir(&s.join("etc/centurion"), "/etc/centurion", Some(ETC_RESTORE), &mut done, &mut refused)?;
         install_dir(&s.join("etc/centurion/presets"), "/etc/centurion/presets", None, &mut done, &mut refused)?;
@@ -2089,7 +2101,8 @@ pub fn config_restore_root(req: &Value) -> Value {
         }
         Ok(json!({"ok": true, "files": done.len(), "restored": done, "refused": refused}))
     })();
-    r.unwrap_or_else(fail)
+    // What was already replaced when it failed: the caller must not say that nothing changed.
+    r.unwrap_or_else(|e| { let mut f = fail(e); f["restored"] = json!(done); f })
 }
 
 mod config_diff;
@@ -2738,6 +2751,29 @@ mod tests {
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(fs::read_to_string(cfg.join("screen-restore-token")).unwrap(), "portal-token-b");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_restored_file_is_replaced_whole_and_a_failed_one_is_listed() {
+        let base = tmp("atomic-copy");
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(dst.join("blocked.json")).unwrap();  // a directory where a file should go
+        for f in ["a.json", "blocked.json", "linked.json"] { fs::write(src.join(f), "new").unwrap(); }
+        fs::write(dst.join("a.json"), "old").unwrap();
+        fs::write(base.join("dotfile"), "old").unwrap();
+        std::os::unix::fs::symlink(base.join("dotfile"), dst.join("linked.json")).unwrap();
+        let old = File::open(dst.join("a.json")).unwrap();
+        let mut c = Copier { atomic: true, ..Default::default() };
+        c.copy(&src, &dst, 0);
+        assert_eq!((c.files, c.skipped.len()), (2, 1), "{:?}", c.skipped);
+        assert!(c.skipped[0].contains("blocked.json"));
+        assert_eq!(fs::read_to_string(dst.join("a.json")).unwrap(), "new");
+        assert_eq!(std::io::read_to_string(old).unwrap(), "old");  // another file took its place
+        assert!(fs::symlink_metadata(dst.join("linked.json")).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(base.join("dotfile")).unwrap(), "new");
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 3);  // no temporary file left
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

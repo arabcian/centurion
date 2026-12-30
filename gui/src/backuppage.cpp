@@ -1148,7 +1148,11 @@ void BackupPage::configRestore() {
                                 log(tr("scene \"%1\": its Command step and Studio actions were not restored (re-enter them in the scene editor)").arg(d.toString()));
                             for (const QJsonValue &d : u.value("scenes_dropped").toArray())
                                 log(tr("scene \"%1\" was not restored: its file is damaged").arg(d.toString()), theme::WARN);
-                            finished(tr("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
+                            const QJsonArray skipped = u.value("skipped").toArray();
+                            for (const QJsonValue &s : skipped) log(tr("not restored: ") + s.toString(), theme::WARN);
+                            const QString restored = tr("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles);
+                            if (skipped.isEmpty()) finished(restored, true);
+                            else finished(restored + QLatin1Char(' ') + tr("%1 file(s) could not be restored; they are listed below.").arg(skipped.size()), false);
                             QMessageBox ask(QMessageBox::Information, tr("Configuration restored"),
                                             tr("Centurion has to restart to load the restored configuration."),
                                             QMessageBox::NoButton, this);
@@ -1161,7 +1165,14 @@ void BackupPage::configRestore() {
                 if (!hasRoot) { userPart(0); return; }
                 run({{"op", "config_restore_root"}, {"archive", archive}}, true, tr("Restoring system files (waiting for the password)…"),
                     [this, userPart](const QJsonObject &s) {
-                        if (!s.value("ok").toBool()) { finished(tr("Nothing was restored: ") + str(s, "error"), false); return; }
+                        if (!s.value("ok").toBool()) {
+                            const QJsonArray changed = s.value("restored").toArray();
+                            for (const QJsonValue &p : changed) log(tr("already replaced: ") + p.toString(), theme::WARN);
+                            finished((changed.isEmpty() ? tr("Nothing was restored: ")
+                                      : tr("The restore stopped halfway; %1 system file(s) were already replaced (listed below): ").arg(changed.size()))
+                                         + str(s, "error"), false);
+                            return;
+                        }
                         for (const QJsonValue &r : s.value("refused").toArray())
                             log(tr("not restored (fails the check its save would run): ") + r.toString());
                         userPart(num(s, "files"));
