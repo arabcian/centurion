@@ -151,7 +151,9 @@ fn postpone() -> bool {
     v["retry_ms"] = json!(now + wait);
     // Taken back before its time: from here on it is over all the same.
     v["deadline_ms"] = json!(v["deadline_ms"].as_i64().unwrap_or(now).min(now));
-    write_root_file(FILE, v.to_string().as_bytes()).is_ok()
+    // Not on record (a full /run): the file stays as it is and the next round tries again.
+    let _ = write_root_file(FILE, v.to_string().as_bytes());
+    true
 }
 
 /// The trial is over without a confirmation. `back`: its values are gone; otherwise they are taken back again later, and
