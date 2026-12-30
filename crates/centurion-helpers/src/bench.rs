@@ -1043,7 +1043,9 @@ const TREE_PREFIX: &str = ".centurion-files-";
 /// The session's file tree on the measured disk: 8192 empty files in 64 directories, for the cold listing. Made
 /// once, because making it writes far more than listing it does. It has names, so unlike the other benchmark
 /// files it must be removed: when the session ends, or by the next one after a crash.
-struct FileTree(std::path::PathBuf);
+/// `dir` may belong to a user, who could put something else under the tree's name: it is only reached through the
+/// descriptor opened when it was made (`path`), except to remove it.
+struct FileTree(std::path::PathBuf, std::fs::File);
 impl Drop for FileTree { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 static TREE: std::sync::Mutex<Option<FileTree>> = std::sync::Mutex::new(None);
 
@@ -1055,19 +1057,28 @@ impl FileTree {
         let mut name = format!("{dir}/{TREE_PREFIX}{}-XXXXXX\0", std::process::id()).into_bytes();
         if unsafe { libc::mkdtemp(name.as_mut_ptr().cast()) }.is_null() { return Err(std::io::Error::last_os_error()); }
         name.pop();
-        let tree = FileTree(std::ffi::OsString::from_vec(name).into());
+        let tree = FileTree::open(std::ffi::OsString::from_vec(name).into())?;
         for d in 0..TREE_DIRS {
-            let sub = tree.0.join(format!("dir-{d:02}"));
+            let sub = tree.path().join(format!("dir-{d:02}"));
             std::fs::create_dir(&sub)?;
             for f in 0..TREE_FILES { std::fs::File::create(sub.join(format!("file-{f:03}")))?; }
         }
         Ok(tree)
     }
+    /// The directory `mkdtemp` just made: no symlink, ours, and nobody else's to write.
+    fn open(made: std::path::PathBuf) -> std::io::Result<FileTree> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&made)?;
+        let m = dir.metadata()?;
+        if m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 { return Err(std::io::Error::other("the test directory was replaced")); }
+        Ok(FileTree(made, dir))
+    }
+    fn path(&self) -> std::path::PathBuf { format!("/proc/self/fd/{}", self.1.as_raw_fd()).into() }
     /// Reads every name and every file's record; the number of files.
     fn list(&self) -> std::io::Result<usize> {
         let mut n = 0;
         for d in 0..TREE_DIRS {
-            for e in std::fs::read_dir(self.0.join(format!("dir-{d:02}")))? { std::hint::black_box(e?.metadata()?); n += 1; }
+            for e in std::fs::read_dir(self.path().join(format!("dir-{d:02}")))? { std::hint::black_box(e?.metadata()?); n += 1; }
         }
         Ok(n)
     }
@@ -1077,12 +1088,11 @@ impl FileTree {
     fn write_small(&self) -> std::io::Result<f64> {
         let mut x = 0x5EED_0701u64;
         let buf: Vec<u8> = (0..128 * 1024).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect();
-        let root = std::fs::File::open(&self.0)?;
-        let commit = || if unsafe { libc::syncfs(root.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+        let commit = || if unsafe { libc::syncfs(self.1.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
         commit()?;  // what the storage suite left behind
         let mut ms = Vec::new();
         for r in 0..3 {
-            let sub = self.0.join(format!("new-{r}"));
+            let sub = self.path().join(format!("new-{r}"));
             let t = Instant::now();
             std::fs::create_dir(&sub)?;
             for i in 0..256 {
@@ -1094,7 +1104,7 @@ impl FileTree {
             commit()?;
             ms.push(t.elapsed().as_secs_f64() * 1000.0);
         }
-        for r in 0..3 { std::fs::remove_dir_all(self.0.join(format!("new-{r}")))?; }
+        for r in 0..3 { std::fs::remove_dir_all(self.path().join(format!("new-{r}")))?; }
         Ok(crate::calib::median(&mut ms).unwrap_or(f64::NAN))
     }
 }
@@ -2327,6 +2337,20 @@ mod tests {
         assert_eq!(std::fs::read_dir(&tree.0).unwrap().count(), TREE_DIRS, "the new files are gone");
         drop(tree);
         assert_eq!(names(), [format!("{TREE_PREFIX}1-live"), format!("{TREE_PREFIX}x")]);
+        // The owner of the folder swaps the tree for a link: nothing is written where the link points.
+        let victim = format!("{base}/victim");
+        std::fs::create_dir(&victim).unwrap();
+        let tree = FileTree::new(base).unwrap();
+        let aside = format!("{base}/aside");
+        std::fs::rename(&tree.0, &aside).unwrap();
+        std::os::unix::fs::symlink(&victim, &tree.0).unwrap();
+        assert!(FileTree::open(tree.0.clone()).is_err());
+        tree.write_small().unwrap();
+        assert_eq!(tree.list().unwrap(), TREE_DIRS * TREE_FILES);
+        assert_eq!(std::fs::read_dir(&victim).unwrap().count(), 0);
+        drop(tree);
+        std::fs::remove_dir_all(&aside).unwrap();
+        std::fs::remove_dir_all(&victim).unwrap();
         std::fs::remove_dir_all(base).unwrap();
         assert!(FileTree::new("/nonexistent").is_err());
     }
