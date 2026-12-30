@@ -266,7 +266,13 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
         let previous = config_lines(kind, old);
         let known: std::collections::HashSet<&str> = previous.iter().map(|(_, line)| line.trim()).collect();
         for (n, line) in config_lines(kind, new) {
-            if !known.contains(line.trim()) { check_modprobe_hook(n, line.trim())?; }
+            if known.contains(line.trim()) { continue; }
+            // modprobe drops a backslash and reads `in\stall` as `install`; only one that continues a line is needed.
+            if line.contains('\\') {
+                return Err(format!("line {n}: a backslash is accepted only at the end of a line, to continue it: {}",
+                                   line.chars().take(80).collect::<String>()));
+            }
+            check_modprobe_hook(n, line.trim())?;
         }
     }
     if kind == Kind::Udev {
@@ -754,6 +760,18 @@ mod tests {
         }
         // The file's own lines stay as they are.
         assert!(ok("FOO=\"a;b\"\n", "FOO=\"a;b\"\nmodules=\"loop\"\n"));
+    }
+
+    #[test]
+    fn a_backslash_cannot_hide_a_modprobe_command() {
+        let ok = |o: &str, n: &str| new_lines_allowed(Kind::Modprobe, o, n).is_ok();
+        assert!(ok("", "options foo a=1 \\\n b=2\nblacklist bar\n"));
+        for bad in ["in\\stall foo /bin/sh -c id", "options foo bar\\\\\nin\\stall foo /bin/sh -c id", "# note\\\\\nin\\stall foo /bin/sh",
+                    "options foo bar\\\\\n"] { assert!(!ok("", bad), "{bad}"); }
+        // A backslash the file already had does not block another change, but nothing can be hung on it.
+        let old = "options foo path=a\\b\n";
+        assert!(ok(old, "options foo path=a\\b\nblacklist bar\n"));
+        assert!(!ok("options foo bar\\\\\nblacklist x\n", "options foo bar\\\\\nin\\stall foo /bin/sh\nblacklist x\n"));
     }
 
     #[test]
