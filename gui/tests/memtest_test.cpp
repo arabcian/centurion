@@ -2,6 +2,7 @@
 #include "../src/memtest.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -73,6 +74,17 @@ int main(int argc, char **argv) {
     CHECK(load().last().toObject().value("verdict").toString() == "crashed" && settle("new").isEmpty());
     CHECK(store({{"id", 102}, {"boot", "new"}, {"verdict", "running"}}) && settle("new").isEmpty());
     CHECK(load().last().toObject().value("verdict").toString() == "incomplete");
+
+    // A history that is there but cannot be read is not replaced.
+    {
+        QFile f(stateFile());
+        CHECK(f.open(QIODevice::WriteOnly) && f.write("[{\"id\":") == 7);
+    }
+    CHECK(load().isEmpty() && !store({{"id", 1}, {"verdict", "pass"}}) && settle("x").isEmpty());
+    QFile left(stateFile());
+    CHECK(left.open(QIODevice::ReadOnly) && left.readAll() == "[{\"id\":");
+    left.close();
+    CHECK(left.remove() && store({{"id", 1}, {"verdict", "pass"}}) && load().size() == 1);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     // Review f86c9e9: built-in DRAM pattern test.

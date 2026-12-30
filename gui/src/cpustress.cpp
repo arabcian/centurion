@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <algorithm>
+#include <optional>
 
 namespace cpustress {
 
@@ -143,11 +144,21 @@ QString stateFile() {
     return dir + QStringLiteral("/centurion/cpustress.json");
 }
 
-QJsonArray load() {
+static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;
+
+/// No file is an empty history; one that cannot be read, is too large or is not a JSON array is nullopt.
+static std::optional<QJsonArray> readHistory() {
     QFile f(stateFile());
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) return {};
-    return QJsonDocument::fromJson(f.readAll()).array();
+    if (!f.exists()) return QJsonArray{};
+    if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_HISTORY_BYTES) return std::nullopt;
+    const QByteArray bytes = f.readAll();
+    if (f.error() != QFileDevice::NoError) return std::nullopt;
+    const auto doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isArray()) return std::nullopt;
+    return doc.array();
 }
+
+QJsonArray load() { return readHistory().value_or(QJsonArray{}); }
 
 static bool save(const QJsonArray &all) {
     QDir().mkpath(QFileInfo(stateFile()).absolutePath());
@@ -158,13 +169,16 @@ static bool save(const QJsonArray &all) {
 }
 
 bool store(const QJsonObject &result) {
-    QJsonArray all = load();
+    const auto previous = readHistory();
+    if (!previous) return false;  // never replace an unreadable history
+    QJsonArray all = *previous;
     const QJsonObject last = all.isEmpty() ? QJsonObject() : all.last().toObject();
     if (last.value(QStringLiteral("verdict")).toString() == QLatin1String("running")
         && last.value(QStringLiteral("id")) == result.value(QStringLiteral("id")))
         all.removeLast();
     all.append(result);
     while (all.size() > KEEP) all.removeFirst();
+    while (all.size() > 1 && QJsonDocument(all).toJson(QJsonDocument::Compact).size() > MAX_HISTORY_BYTES) all.removeFirst();
     return save(all);
 }
 

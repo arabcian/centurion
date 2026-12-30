@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **System restore:** asks first when an image does not belong to root, because somebody else may have changed it.
 - **Calibration with `--dir`:** the test files in a folder of yours can no longer be redirected to another place through a link.
 - The memory test puts a record on file when it starts, so a machine that goes down during the test shows as such afterwards.
+- A record that is there but cannot be read (data used per program, tuning outcomes, memory and CPU test history) is no longer replaced by an empty one: the helpers set it aside as `.unreadable`, the tests leave it and say the result was not saved.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

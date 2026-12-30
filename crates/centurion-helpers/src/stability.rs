@@ -50,11 +50,7 @@ pub fn load() -> Value {
 fn load_to_change(path: &str) -> Value {
     let v = crate::read_root_file(path, EXPOSURE_BYTES).and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v["boots"].is_array());
     v.unwrap_or_else(|| {
-        if std::fs::symlink_metadata(path).is_ok() {
-            let aside = format!("{path}.unreadable");
-            let moved = std::fs::rename(path, &aside);
-            crate::wlog::log("stability", &format!("{path} could not be read; set aside as {aside}: {}", if moved.is_ok() { "ok" } else { "failed" }));
-        }
+        crate::set_aside(path);
         json!({"boots": []})
     })
 }

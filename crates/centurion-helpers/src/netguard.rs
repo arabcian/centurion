@@ -1049,7 +1049,7 @@ struct Acct {
 
 impl Acct {
     fn new(fd: OwnedFd) -> Acct {
-        Acct { fd, open: HashMap::new(), ledger: traffic::Ledger::load(), dirty: None, on_disk: Path::new(traffic::FILE).exists(), lost_logged: None }
+        Acct { fd, open: HashMap::new(), ledger: traffic::Ledger::load(traffic::FILE), dirty: None, on_disk: Path::new(traffic::FILE).exists(), lost_logged: None }
     }
 
     /// "clear_traffic" deleted the file: the totals kept here go too, or the next save would bring them back.
@@ -2167,6 +2167,7 @@ pub fn handle(req: &Value) -> Value {
             if let Err(e) = std::fs::remove_file(traffic::FILE) {
                 if e.kind() != std::io::ErrorKind::NotFound { return json!({"ok": false, "error": format!("{}: {e}", traffic::FILE)}); }
             }
+            let _ = std::fs::remove_file(format!("{}.unreadable", traffic::FILE));  // see Ledger::load
             reload_daemon();  // it forgets the totals it holds
             return json!({"ok": true});
         }

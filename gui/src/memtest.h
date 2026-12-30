@@ -49,9 +49,10 @@ Verdict verdict(const Run &r, Tool t, int exitCode, bool crashed, bool stopped, 
 QString verdictName(Verdict v);
 
 QString stateFile();
+/// The stored results; empty when there are none or the file cannot be read.
 QJsonArray load();
 /// Adds one result, or replaces the running record of the same "id", and keeps the newest KEEP. False when
-/// the file could not be written.
+/// the file could not be written, or is there but could not be read (it is then left as it is).
 bool store(const QJsonObject &result);
 /// At startup: a running record of an earlier boot becomes "crashed" (the machine went down during the
 /// test), one of this boot "incomplete" (Centurion itself ended). Returns the crashed ones.

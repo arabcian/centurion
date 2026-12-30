@@ -235,9 +235,15 @@ impl Ledger {
         l
     }
 
-    /// The saved totals; a missing or unreadable file starts an empty ledger.
-    pub fn load() -> Ledger {
-        crate::read_root_file(FILE, MAX_FILE).map(|s| Ledger::from_json(&s)).unwrap_or_default()
+    /// The saved totals, for the daemon that saves them again. A missing file starts an empty ledger; one that
+    /// cannot be read is set aside first (`crate::set_aside`).
+    pub fn load(path: &str) -> Ledger {
+        let text = crate::read_root_file(path, MAX_FILE)
+            .filter(|s| serde_json::from_str::<Value>(s).is_ok_and(|v| v["days"].is_object()));
+        match text {
+            Some(s) => Ledger::from_json(&s),
+            None => { crate::set_aside(path); Ledger::default() }
+        }
     }
 
     /// Writes the file 0640 root:`gid` (0600 when there is no such group), atomically.
@@ -426,6 +432,18 @@ mod tests {
         }
         assert!(l.to_json().to_string().len() as u64 > MAX_FILE);
         assert!(l.to_bytes(MAX_FILE).is_err());
+    }
+
+    #[test]
+    fn unreadable_totals_are_set_aside() {
+        let p = std::env::temp_dir().join(format!("centurion-traffic-{}", std::process::id()));
+        let (path, aside) = (p.to_str().unwrap(), format!("{}.unreadable", p.display()));
+        assert_eq!(Ledger::load(path), Ledger::default());
+        assert!(!std::path::Path::new(&aside).exists(), "no file is not a failure");
+        std::fs::write(&p, r#"{"days": {"2026-01-01": {"cur"#).unwrap();
+        assert_eq!(Ledger::load(path), Ledger::default());
+        assert!(!p.exists() && std::fs::read(&aside).unwrap().ends_with(b"cur"));
+        std::fs::remove_file(&aside).unwrap();
     }
 
     #[test]

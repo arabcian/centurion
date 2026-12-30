@@ -244,6 +244,15 @@ pub fn read_root_file(p: &str, max: u64) -> Option<String> {
     String::from_utf8(read_root_bytes(p, max)?).ok()
 }
 
+/// For a caller about to write a fresh record: a file that is there but could not be read as one is renamed
+/// to `<path>.unreadable` and logged, not overwritten.
+pub(crate) fn set_aside(path: &str) {
+    if std::fs::symlink_metadata(path).is_err() { return; }
+    let aside = format!("{path}.unreadable");
+    let moved = std::fs::rename(path, &aside);
+    wlog::log("helpers", &format!("{path} could not be read; set aside as {aside}: {}", if moved.is_ok() { "ok" } else { "failed" }));
+}
+
 pub(crate) fn read_root_bytes(p: &str, max: u64) -> Option<Vec<u8>> {
     let f = std::fs::OpenOptions::new().read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(p).ok()?;
