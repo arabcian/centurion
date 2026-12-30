@@ -235,7 +235,7 @@ static void limits(FwattrTab &f) {
     CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
     // PL1 tau: a row of its own on the 16IRX8's BIOS only, instead of the read-only one.
     const auto hasTau = [&] { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [](const auto &r) { return r.info.name == QLatin1String("ppt_pl1_tau"); }); };
-    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN54WW"));
+    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN47WW"));
     auto withTau = json("ec.json");
     withTau["pl1_tau"] = 56;
     withTau["spl"] = 72;

@@ -521,23 +521,22 @@ pub fn verified_firmware()->bool {
     mapped_83ru() && matches!(read(Path::new("/sys/class/dmi/id"),"bios_version").as_str(),"SMCN19WW"|"SMCN20WW")
 }
 
-/// Legion Pro 5 16IRX8 on the BIOS whose DSDT was read (KWCN54WW). It maps the firmware lights and the GPU
+/// Legion Pro 5 16IRX8 on a BIOS whose DSDT was read: KWCN54WW, and KWCN47WW with the same `\_SB.GZFD` device. It maps the firmware lights and the GPU
 /// power limits only: nothing else verified_firmware() stands for exists there in the same form.
 pub fn kwcn_firmware()->bool { kwcn_firmware_at(Path::new("/sys/class/dmi/id")) }
 
 fn kwcn_firmware_at(dmi: &Path) -> bool {
-    mapped_at(dmi, "82WK", "16IRX8") && read(dmi,"bios_version") == "KWCN54WW"
+    mapped_at(dmi, "82WK", "16IRX8") && matches!(read(dmi,"bios_version").as_str(), "KWCN47WW" | "KWCN54WW")
 }
 
 /// Why nothing may be written through ACPI methods (acpi_call) or to the boot logo here. A 16IRX8 whose BIOS is not
-/// the one whose DSDT was read (KWCN54WW) is read-only on those paths: the archive of KWCN47WW shows the same WMI
-/// blocks, but not what their methods do. The kernel's own interfaces (profiles, charge type, PL1/PL2 where it reads them) stay open, and
+/// one whose DSDT was read is read-only on those paths: the same WMI blocks do not tell what their methods do. The kernel's own interfaces (profiles, charge type, PL1/PL2 where it reads them) stay open, and
 /// so does the fan curve on every KWCN BIOS (fan_table::write_gate).
 pub fn unread_firmware() -> Option<String> { unread_firmware_at(Path::new("/sys/class/dmi/id")) }
 
 fn unread_firmware_at(dmi: &Path) -> Option<String> {
     (machine_code(&read(dmi,"product_name")).eq_ignore_ascii_case("82WK") && !kwcn_firmware_at(dmi)).then(||
-        format!("read-only on BIOS {}: only KWCN54WW's ACPI tables were read for the Legion Pro 5 16IRX8, so nothing but the \
+        format!("read-only on BIOS {}: only the ACPI tables of KWCN47WW and KWCN54WW were read for the Legion Pro 5 16IRX8, so nothing but the \
             fan curve is written through this BIOS's own methods", read(dmi,"bios_version")))
 }
 
@@ -1085,8 +1084,8 @@ mod llt_handoff_tests {
             std::fs::write(d.0.join("bios_version"), format!("{bios}\n")).unwrap();
             kwcn_firmware_at(&d.0)
         };
-        assert!(at("LENOVO", "82WK", full, "KWCN54WW") && at("LENOVO", "82WKCTO1WW", full, "KWCN54WW"));
-        for bios in ["KWCN53WW", "KWCN55WW", "SMCN19WW", ""] { assert!(!at("LENOVO", "82WK", full, bios), "{bios}"); }
+        assert!(at("LENOVO", "82WK", full, "KWCN54WW") && at("LENOVO", "82WKCTO1WW", full, "KWCN54WW") && at("LENOVO", "82WK", full, "KWCN47WW"));
+        for bios in ["KWCN46WW", "KWCN48WW", "KWCN53WW", "KWCN55WW", "SMCN19WW", ""] { assert!(!at("LENOVO", "82WK", full, bios), "{bios}"); }
         assert!(!at("LENOVO", "82WR", "Legion Pro 7 16IRX8", "KWCN54WW"), "same BIOS family, another machine");
         assert!(!at("LENOVO", "82WK", "", "KWCN54WW") && !at("LENOVO", "82WK", "16IRX8", "KWCN54WW"));
         assert!(!at("ASUSTeK", "82WK", full, "KWCN54WW"));
@@ -1101,11 +1100,11 @@ mod llt_handoff_tests {
             assert!(!kwcn_firmware_at(&d.0) || kwcn_family_at(&d.0));
             (unread_firmware_at(&d.0), kwcn_family_at(&d.0))
         };
-        assert!(at("82WK", full, "KWCN47WW").0.is_some_and(|why| why.contains("KWCN47WW")));
-        assert_eq!(at("82WK", full, "KWCN54WW"), (None, true));
+        assert!(at("82WK", full, "KWCN53WW").0.is_some_and(|why| why.contains("BIOS KWCN53WW")));
+        for bios in ["KWCN47WW", "KWCN54WW"] { assert_eq!(at("82WK", full, bios), (None, true)); }
         // Anything short of the exact model and BIOS stays closed; other machine types are not concerned.
         // The fan curve is open on the whole BIOS family (second value).
-        for (mt, name, bios, fan) in [("82WK", full, "KWCN42WW", true), ("82WKCTO1WW", full, "KWCN47WW", true), ("82wk", full, "KWCN47WW", false),
+        for (mt, name, bios, fan) in [("82WK", full, "KWCN42WW", true), ("82WKCTO1WW", full, "KWCN46WW", true), ("82wk", full, "KWCN47WW", false),
             ("82WK", "", "KWCN54WW", false), ("82WK", full, "", false), ("82WK", full, "KWCNWW", false), ("82WK", full, "KWCN4XWW", false), ("82WK", full, "LPCN47WW", false)] {
             let (why, open) = at(mt, name, bios);
             assert!(why.is_some() && open == fan, "{mt} {name:?} {bios:?}");
