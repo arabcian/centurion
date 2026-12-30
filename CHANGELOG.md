@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
   previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
 - **Optimize:** when a tried setting cannot be put back and `/run` is full, the record of its old value is kept and the rollback is tried again.
+- **Fan watch:** the root process that returns a fixed fan speed no longer reads a line of any length into memory. An overlong line ends the watch and
+  gives the fans back to the EC.
 
 ### Lenovo firmware
 - **Lenovo's firmware interfaces are found again on kernels that number every WMI device** (`CONFIG_ACPI_WMI_LEGACY_DEVICE_NAMES` off, as in Gentoo's
