@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: a missing button in the Firmware parameter inspector
+- "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
+
 ### Fixed: the medium findings of the December review
 - **PIN and privacy:** a restart for a theme or language locks again, and "Copy all" in System Info no longer copies your mount paths.
 - **GPU trial and test evidence:** the first trial after a restart no longer asks for Reset All, cards without clock locks can be tried, test results
