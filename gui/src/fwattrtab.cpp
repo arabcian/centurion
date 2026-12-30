@@ -344,7 +344,8 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         auto *sources = new QPushButton(tr("Read Power Limit Sources…"));
         navigationtargets::mark(sources, QStringLiteral("fw.sources"), QStringLiteral("Power Limit Sources"), QStringLiteral("PPT PL1 STAPM güç limit kaynakları"));
         sources->setEnabled(!powerSourcesPending_ && !qEnvironmentVariableIsSet("CENTURION_FWATTR_BASE"));
-        auto *sourceView = new DiagReportView; sourceView->hide(); layout->addWidget(sourceView, 1);
+        layout->addWidget(sources);
+        auto *sourceView = new DiagReportView; sourceView->setCompact(true); sourceView->hide(); layout->addWidget(sourceView, 1);
         connect(sources, &QPushButton::clicked, &dlg, [this, sources, sourceView, &dlg] {
             if (powerSourcesPending_) return;
             powerSourcesPending_ = true; sources->setEnabled(false);
@@ -355,8 +356,10 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 for (auto &f : report->findings) { f.fix = {}; f.fixLabel.clear(); }
             });
             connect(worker, &QThread::finished, this, [this] { powerSourcesPending_ = false; });
-            connect(worker, &QThread::finished, &dlg, [sources, sourceView, report] {
+            connect(worker, &QThread::finished, &dlg, [sources, sourceView, report, &dlg] {
                 sources->setEnabled(true); sourceView->setReport(*report); sourceView->show();
+                // The report needs more room than the table alone; stay within the screen.
+                dlg.resize(dlg.width(), qMax(dlg.height(), qMin(860, dlg.screen()->availableGeometry().height() - 60)));
             });
             connect(worker, &QThread::finished, worker, &QObject::deleteLater);
             worker->start();
