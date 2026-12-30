@@ -342,8 +342,11 @@ fn new_coverage_profiles_pass() {
         assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0),"{profile}: {lines:?}");
         assert_eq!(end(&lines)["coverage_complete"],true);
     }
-    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","10","--vram-profile","scattered"]);
-    assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0));
+    // 10 % of this "GPU" is 10 % of the RAM: a slow machine needs longer than 10 s to cover it once.
+    let scattered=|seconds:&str| run(&["vram","--device",&dev,"--percent","10","--seconds",seconds,"--vram-profile","scattered"]);
+    let (mut lines,mut code,_)=scattered("10");
+    if end(&lines)["msg"].as_str().is_some_and(|m| m.starts_with("time expired")) { (lines,code,_)=scattered("120"); }
+    assert_eq!((end(&lines)["status"].as_str(),code),(Some("pass"),0),"{lines:?}");
 }
 #[cfg(feature="fault-inject")]
 #[test]
