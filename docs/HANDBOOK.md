@@ -78,7 +78,7 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 - **Layers** — build a scene on others. They are applied in the listed order, a later one wins, and the scene itself wins over all. The table shows what comes out and from which scene. Commands, shortcut, card and rules are not taken over.
 - **Devices** — resolution and rate from the modes the screen offers now, scale, HDR, colour source, live lighting effect. A resolution replaces the refresh rate on the Scenes page.
 - **Actions** — commands before, after, on failure, when another scene takes over and on return. No shell is used: write `sh -c "…"` for pipes, `~` or variables.
-- **Adaptive** — temperature control for Performance and Balanced Performance. Custom has the temperature limits of the firmware instead.
+- **Adaptive** — temperature control for the two strongest profiles (Extreme and Performance, or Performance and Balanced Performance). Custom has the temperature limits of the firmware instead.
 
 **Game start:** Optimizations → Game launch → *System at game start*: the first game switches to the chosen scene, the last exit switches back.
 
@@ -95,6 +95,7 @@ Needs **Custom** profile for most limits.
 - **CPU PL1 / PL2 / PL3** — sustained / short boost / peak power. Raise in small steps; watch temperature in Home.
 - **CPU PL1 tau** (*PL1 time window* in the new interface, last row of the CPU box) — how long the CPU may stay above PL1. It can be set only on the Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW, to one of 13 steps from 20 to 160 s; that was mapped from the BIOS and has not been tried on a laptop yet. Elsewhere it is read-only: on AMD nothing in the ACPI tables passes it on, so it is shown but not offered.
 - **Temperature target** — where the CPU starts to throttle.
+- **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW** — also the CPU limit for CPU and GPU loaded together (*cross loading*), the CPU and GPU temperature limits and the extra total power. Range and default come from the BIOS. The extra total power needs the full-power adapter. The CPU temperature limit is the same register as *TCC offset* in Optimizations and in Undervolt: set it in one place, the last write counts. Mapped from the BIOS and not tried on a laptop yet.
 - **GPU cTGP / Dynamic Boost** — GPU power and the boost ceiling / floor. Written over WMI (needs `acpi_call`).
 - **CPU overclocking (firmware, next boot)** — PBO scalar, boost override, all-core CO stored in the BIOS. Asks for the password.
 

@@ -908,6 +908,25 @@ int main(int argc, char **argv) {
         CHECK(package().isEmpty());
         put(s.root, dir + QStringLiteral("package_throttle_count"), "0\n");
         CHECK(package() == QStringLiteral("0"));
+        // intel_pstate: turbo that the firmware took away is told from no_turbo. A passive trip of 0 °C is none.
+        const auto cell = [&](const char *name) {
+            const diag::Report r = hc::report(QStringLiteral("HC11"), s);
+            for (const auto &row : r.tables.first().rows) if (row.first() == QLatin1String(name)) return row.at(1);
+            return QString();
+        };
+        CHECK(cell("Boost").isEmpty());
+        put(s.root, QStringLiteral("/sys/devices/system/cpu/intel_pstate/no_turbo"), "1\n");
+        CHECK(cell("Boost") == QStringLiteral("off") && !has(hc::report(QStringLiteral("HC11"), s), Level::Review, QStringLiteral("switched turbo off")));
+        put(s.root, QStringLiteral("/run/centurion/debugfs.json"), "{\"firmware#turbo_off\": true}");
+        CHECK(cell("Boost") == QStringLiteral("switched off by the firmware") && has(hc::report(QStringLiteral("HC11"), s), Level::Review, QStringLiteral("switched turbo off")));
+        const QString zone = QStringLiteral("/sys/class/thermal/thermal_zone0/");
+        put(s.root, zone + QStringLiteral("type"), "acpitz\n");
+        put(s.root, zone + QStringLiteral("temp"), "45000\n");
+        put(s.root, zone + QStringLiteral("trip_point_0_type"), "passive\n");
+        put(s.root, zone + QStringLiteral("trip_point_0_temp"), "0\n");
+        CHECK(cell("Thermal zone acpitz").isEmpty());
+        put(s.root, zone + QStringLiteral("trip_point_0_temp"), "46000\n");
+        CHECK(!cell("Thermal zone acpitz").isEmpty());
     }
     // HC-10: HC39 and HC41 say when they compare CPU temperatures without the room temperature, and use
     // the room temperature where the record has it (HC39 used to drop the ambient sums of each period).

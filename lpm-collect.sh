@@ -551,7 +551,7 @@ Centurion interface discovery archive
 interfaces.tsv     Kernel interfaces, mode and selected text values; owner/group omitted (-).
 devices.tsv        Device paths, resolved paths, bus/class, driver, module and modalias.
 device-nodes.tsv   Existing character-device and bridge endpoints, without opening them.
-hid-report-descriptors.tsv  HID report descriptor sizes only (no raw bytes).
+hid-report-descriptors.tsv  HID report descriptor size and longest feature report, in bytes (no raw bytes).
 dbus-interfaces.txt  Introspection for selected system services.
 driver-interfaces.txt  Module versions, aliases and parameter descriptions.
 acpi-tables.tsv    Loaded ACPI table names and sizes.
@@ -572,13 +572,55 @@ EOF
         [[ -f $t ]] && tsv "$t" "$(stat -c %s -- "$t" 2>/dev/null)"
     done
 } > "$D/acpi-tables.tsv"
-{
-    tsv device_path descriptor_bytes
-    for path in /sys/bus/hid/devices/*; do
-        [[ -e $path/report_descriptor ]] || continue
-        tsv "$path" "$(stat -c %s -- "$path/report_descriptor" 2>/dev/null)"
-    done
-} > "$D/hid-report-descriptors.tsv"
+# stat gives the page size (4096) for a sysfs file: the descriptor has to be read. Only two numbers leave this step.
+python3 -I - > "$D/hid-report-descriptors.tsv" <<'PY_HID'
+from pathlib import Path
+
+
+def longest_feature_report(d):
+    """Bytes of the longest feature report with its report number, 0 without one."""
+    size = count = number = at = 0
+    bits, stack = {}, []
+    while at < len(d):
+        prefix = d[at]
+        if prefix == 0xFE:  # long item: its length stands in the next byte
+            at += 3 + (d[at + 1] if at + 1 < len(d) else 0)
+            continue
+        n = (0, 1, 2, 4)[prefix & 3]
+        value = int.from_bytes(d[at + 1:at + 1 + n], 'little')
+        at += 1 + n
+        tag = prefix & 0xFC
+        if tag == 0x74:
+            size = value
+        elif tag == 0x94:
+            count = value
+        elif tag == 0x84:
+            number = value
+        elif tag == 0xA4:
+            stack.append((size, count, number))
+        elif tag == 0xB4 and stack:
+            size, count, number = stack.pop()
+        elif tag == 0xB0:
+            bits[number] = bits.get(number, 0) + size * count
+    return max((1 + (b + 7) // 8 for b in bits.values()), default=0)
+
+
+def rows(base):
+    yield 'device_path\tdescriptor_bytes\tlongest_feature_report_bytes'
+    for path in sorted(base.glob('*')):
+        if not (path / 'report_descriptor').exists():
+            continue
+        try:
+            with open(path / 'report_descriptor', 'rb') as f:
+                d = f.read(4096)  # HID_MAX_DESCRIPTOR_SIZE
+            yield f'{path}\t{len(d)}\t{longest_feature_report(d)}'
+        except OSError:
+            yield f'{path}\tunavailable\tunavailable'
+
+
+if __name__ == '__main__':
+    print('\n'.join(rows(Path('/sys/bus/hid/devices'))))
+PY_HID
 {
     if have modinfo; then
         # Include bound drivers discovered on this model alongside likely
@@ -783,6 +825,7 @@ import struct
 import uuid
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 # Never silently fall back to the original AML. The disassembly is an analysis
@@ -947,13 +990,23 @@ def acpi_export(destination, scratch, root, identifiers, bases=None):
                     continue
         if not files:
             return 'unavailable (no valid DSDT/SSDT)'
-        try:
-            r = subprocess.run([iasl,'-da','-db','-dl',*files], cwd=private,
-                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
-            if r.returncode:
+        def run(*args, timeout):
+            try:
+                return subprocess.run([iasl, *args], cwd=private, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=timeout).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+        how = ''
+        if not run('-da', '-db', '-dl', *files, timeout=90):
+            # Together the tables share one namespace. Two that define the same name (tables for different
+            # CPUs do) make iasl give up on all of them, so each one gets its own.
+            how = ' one by one (together they do not disassemble)'
+            for name in files:
+                (private / name).with_suffix('.dsl').unlink(missing_ok=True)
+            deadline = time.monotonic() + 90
+            done = [time.monotonic() < deadline and run('-db', '-dl', name, timeout=30) for name in files]
+            if not any(done):
                 return 'disassembly failed; no AML exported'
-        except (OSError, subprocess.TimeoutExpired):
-            return 'disassembly failed; no AML exported'
         for name in files:
             dsl = private / Path(name).with_suffix('.dsl')
             try:
@@ -964,7 +1017,7 @@ def acpi_export(destination, scratch, root, identifiers, bases=None):
                 count += 1
             except (OSError, UnicodeError, ValueError, RecursionError):
                 continue
-        return f'{count}/{len(files)} validated tables exported as filtered ASL'
+        return f'{count}/{len(files)} validated tables exported as filtered ASL{how}'
     finally:
         shutil.rmtree(private)
 

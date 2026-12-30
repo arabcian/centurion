@@ -42,6 +42,8 @@ pub const MSR_FLEX_RATIO: u64 = 0x194;
 pub const MSR_TEMPERATURE_TARGET: u64 = 0x1A2;
 /// One max turbo ratio per byte (per active-core group); P-cores only on hybrid CPUs.
 pub const MSR_TURBO_RATIO_LIMIT: u64 = 0x1AD;
+/// Bit 38 = turbo disabled. The firmware's switch: the kernel (intel_pstate) only reads it, and so do we.
+pub const MSR_MISC_ENABLE: u64 = 0x1A0;
 pub const MSR_RAPL_POWER_UNIT: u64 = 0x606;
 pub const MSR_PKG_POWER_LIMIT: u64 = 0x610;
 pub const IA32_PERF_STATUS: u64 = 0x198;
@@ -530,6 +532,27 @@ pub enum Rmw {
     /// `build` refused after seeing this read response: nothing was written.
     Vetoed(u64),
     Done { cmd: u64, back: u64 },
+}
+
+/// Whether the firmware has switched turbo off. None: the register cannot be read (no root, no msr module, not Intel).
+pub fn turbo_off_in_firmware() -> Option<bool> {
+    Msr::open(false).ok()?.read(MSR_MISC_ENABLE).ok().map(turbo_disable_bit)
+}
+
+/// The temperature the CPU itself limits at now (TjMax less the TCC offset), °C. None: cannot be read.
+pub fn tcc_target() -> Option<i64> {
+    let v = Msr::open(false).ok()?.read(MSR_TEMPERATURE_TARGET).ok()?;
+    let tjmax = (v >> 16) & 0xFF;
+    (tjmax > 0).then(|| tjmax.saturating_sub((v >> 24) & tcc_mask()) as i64)
+}
+
+fn turbo_disable_bit(misc_enable: u64) -> bool { misc_enable >> 38 & 1 == 1 }
+
+/// Turbo as the hardware has it, in one word: "on", "off" (no_turbo is set) or "firmware" (switched off below Linux,
+/// where no_turbo cannot change it). None: this kernel has no such switch.
+fn turbo_state(no_turbo: Option<&str>, firmware_off: Option<bool>) -> Option<&'static str> {
+    if firmware_off == Some(true) { return Some("firmware"); }
+    Some(if no_turbo? == "1" { "off" } else { "on" })
 }
 
 fn modprobe_msr() -> bool { crate::modprobe("msr") }
@@ -1090,6 +1113,8 @@ pub fn read_status() -> Value {
         }
         Err(e) => json!({"error": err_str(e)}),
     };
+    out["turbo"] = json!(turbo_state(read_trim(&Path::new(PSTATE).join("no_turbo")).ok().as_deref(),
+        msr.read(MSR_MISC_ENABLE).ok().map(turbo_disable_bit)));
     out["turbo_ratio"] = match (&plat, msr.read(MSR_TURBO_RATIO_LIMIT)) {
         (Ok(pi), Ok(cur)) => {
             let stock = stored_turbo_stock().unwrap_or(cur);
@@ -1107,9 +1132,9 @@ pub fn read_status() -> Value {
             let (a, b, locked) = decode_pl(raw, units);
             let t = |t: Term| json!({"watts": t.watts, "seconds": t.seconds, "enabled": t.enabled, "clamp": t.clamp});
             let mut pw = json!({"pl1": t(a), "pl2": t(b), "locked": locked, "raw": format!("{raw:#018x}")});
-            pw["pl4"] = match rapl_constraint(RAPL_PKG, "peak_power").map(|f| read_u64(&f)) {
-                Some(Ok(uw)) => json!({"watts": uw as f64 / 1e6}),
-                Some(Err(e)) => json!({"error": e}),
+            pw["pl4"] = match pl4_file(&[RAPL_PKG, RAPL_MMIO]).map(|(zone, f)| (zone, read_u64(&f))) {
+                Some((zone, Ok(uw))) => json!({"watts": uw as f64 / 1e6, "zone": zone_name(zone)}),
+                Some((_, Err(e))) => json!({"error": e}),
                 None => json!({"error": "no PL4 (peak_power) in powercap"}),
             };
             pw["pp0"] = match rapl_constraint(RAPL_CORE, "long_term").map(|f| read_u64(&f)) {
@@ -1315,6 +1340,20 @@ fn capture_counter(path: &str, key: &str, read: impl FnOnce() -> Result<u64, Str
     }
 }
 
+/// As `capture_counter`, with the powercap zone the value came from: one interface's PL4 is no stock value of the other.
+fn capture_pl4(path: &str, zone: &str, read: impl FnOnce() -> Result<u64, String>) -> Result<u64, String> {
+    let known = read_stock(path)?;
+    if known == json!({}) {
+        let uw = read()?;
+        crate::write_root_file(path, json!({"uw": uw, "zone": zone}).to_string().as_bytes())?;
+        return Ok(uw);
+    }
+    // Records without a zone are from versions that knew only the MSR interface.
+    let from = known["zone"].as_str().unwrap_or(zone_name(RAPL_PKG));
+    if from != zone { return Err(format!("this boot's stock PL4 was read from {from}, the kernel now offers {zone}: nothing written")); }
+    known["uw"].as_u64().ok_or_else(|| format!("invalid stock uw in {path}"))
+}
+
 /// The current values of a FIRMWARE_GROUPS entry; None where this machine has none (or they cannot be read).
 fn group_now(g: &str) -> Option<Value> {
     let map = |m: Map<String, Value>| (!m.is_empty()).then_some(Value::Object(m));
@@ -1467,12 +1506,8 @@ fn capture_stock(p: &Profile, msr: &Msr) -> Result<ProfileStock, String> {
         saved.turbo = Some(capture_counter(TURBO_STOCK_FILE, "raw", || read(MSR_TURBO_RATIO_LIMIT))?);
     }
     if p.pl4.is_some() {
-        saved.pl4 = Some(capture_counter(PL4_STOCK_FILE, "uw", || {
-            if read_trim(&Path::new(RAPL_PKG).join("name"))? != "package-0" {
-                return Err("missing RAPL package-0".into());
-            }
-            read_u64(&rapl_constraint(RAPL_PKG, "peak_power").ok_or("missing PL4 constraint")?)
-        })?);
+        let (zone, f) = pl4_file(&[RAPL_PKG, RAPL_MMIO]).ok_or("missing PL4 constraint")?;
+        saved.pl4 = Some(capture_pl4(PL4_STOCK_FILE, zone_name(zone), || read_u64(&f))?);
     }
     Ok(saved)
 }
@@ -1564,6 +1599,14 @@ fn rapl_write(p: &Path, watts: f64, unit_w: f64, done: &mut Vec<(std::path::Path
     if !rapl_close(back, uw, unit_w) { return Err(format!("readback {:.2} W ≠ {watts} W (locked?)", back as f64 / 1e6)); }
     Ok(format!("{:.2} W", back as f64 / 1e6))
 }
+
+/// PL4 of package 0 in the first of `zones` that has it. Raptor Lake HX, for one, has it only in the MMIO zone.
+fn pl4_file<'a>(zones: &[&'a str]) -> Option<(&'a str, std::path::PathBuf)> {
+    zones.iter().filter(|z| read_trim(&Path::new(z).join("name")).is_ok_and(|n| n == "package-0"))
+        .find_map(|z| Some((*z, rapl_constraint(z, "peak_power")?)))
+}
+
+fn zone_name(zone: &str) -> &str { zone.rsplit('/').next().unwrap_or(zone) }
 
 /// PL4 protects the adapter and battery from current spikes: only lowering from a known stock value.
 /// A stock of 0 (no PL4 programmed / not reported) gives nothing to compare with: refused.
@@ -2022,8 +2065,7 @@ fn apply_ex(p: &Profile, rollback: bool, whole: bool) -> Value {
     let mut files: Vec<(std::path::PathBuf, String)> = Vec::new();
     if let Some(w) = p.pl4 {
         let r = (|| {
-            if read_trim(&Path::new(RAPL_PKG).join("name"))? != "package-0" { return Err(format!("{RAPL_PKG} is not package-0")); }
-            let f = rapl_constraint(RAPL_PKG, "peak_power").ok_or("no peak_power (PL4) constraint: kernel or CPU without PL4 support")?;
+            let (_, f) = pl4_file(&[RAPL_PKG, RAPL_MMIO]).ok_or("no peak_power (PL4) constraint: kernel or CPU without PL4 support")?;
             let stock = stock.pl4.ok_or("missing stock PL4")?;
             pl4_check(stock, w)?;
             let unit = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?).power_w;
@@ -2432,6 +2474,34 @@ pub fn probe_uv_lock() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turbo_off_in_the_firmware_is_told_from_no_turbo() {
+        assert!(turbo_disable_bit(1 << 38) && !turbo_disable_bit(0x85_0089));
+        assert_eq!(turbo_state(Some("1"), Some(true)), Some("firmware"));
+        assert_eq!(turbo_state(Some("1"), Some(false)), Some("off"));
+        assert_eq!(turbo_state(Some("0"), None), Some("on"));
+        assert_eq!(turbo_state(None, None), None);
+    }
+
+    #[test]
+    fn pl4_is_found_in_the_mmio_zone_when_the_msr_zone_has_none() {
+        let root = std::env::temp_dir().join(format!("centurion-pl4-{}", std::process::id()));
+        let put = |f: &str, v: &str| { let f = root.join(f); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, v).unwrap(); };
+        for z in ["intel-rapl:0", "intel-rapl-mmio:0"] { put(&format!("{z}/name"), "package-0\n"); put(&format!("{z}/constraint_0_name"), "long_term\n"); }
+        let (msr, mmio) = (root.join("intel-rapl:0"), root.join("intel-rapl-mmio:0"));
+        let zones = [msr.to_str().unwrap(), mmio.to_str().unwrap()];
+        assert_eq!(pl4_file(&zones), None);
+        for f in ["name", "power_limit_uw"] { put(&format!("intel-rapl-mmio:0/constraint_2_{f}"), if f == "name" { "peak_power\n" } else { "293000000\n" }); }
+        let (zone, file) = pl4_file(&zones).unwrap();
+        assert_eq!((zone_name(zone), file), ("intel-rapl-mmio:0", mmio.join("constraint_2_power_limit_uw")));
+        // The MSR interface keeps the first say.
+        for f in ["name", "power_limit_uw"] { put(&format!("intel-rapl:0/constraint_2_{f}"), if f == "name" { "peak_power\n" } else { "293000000\n" }); }
+        assert_eq!(pl4_file(&zones).map(|(z, _)| zone_name(z)), Some("intel-rapl:0"));
+        put("intel-rapl:0/name", "package-1\n");
+        assert_eq!(pl4_file(&zones).map(|(z, _)| zone_name(z)), Some("intel-rapl-mmio:0"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn offset_vectors_match_all_three() {

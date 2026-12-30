@@ -1005,8 +1005,22 @@ fn current_platform_profile() -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned())
 }
 
+/// The profile the firmware runs for the kernel's word. Before Linux 7.0 lenovo-wmi-gamezone had no "max-power":
+/// with the Extreme mode, "performance" is Extreme and "balanced-performance" is Performance. The same rule as
+/// pp::extremeAsPerformance() in the GUI (platformprofile.h): keep the two equal.
+fn extreme_as_performance(handler: &str, choices: &str) -> bool {
+    let has = |c: &str| choices.split_whitespace().any(|x| x == c);
+    handler.trim() == "lenovo-wmi-gamezone" && has("balanced-performance") && has("performance") && !has("max-power")
+}
+
+fn profile_meaning(profile: String) -> String {
+    let rd = |f: &str| platform_profile_node().and_then(|n| std::fs::read_to_string(format!("/sys/class/platform-profile/{n}/{f}")).ok());
+    if !rd("name").zip(rd("choices")).is_some_and(|(n, c)| extreme_as_performance(&n, &c)) { return profile; }
+    match profile.as_str() { "performance" => "max-power".into(), "balanced-performance" => "performance".into(), _ => profile }
+}
+
 /// OVERLAY: the line MangoHud shows next to `custom_text=Centurion` (its `exec=` re-runs this while
-/// the game runs, so it only reads two small files). Labels as on the Home tab.
+/// the game runs, so it only reads a few small files). Labels as on the Home tab.
 fn overlay_line(scene: Option<&str>, profile: Option<&str>) -> String {
     let label = profile.map(|p| match p {
         "low-power" => "Power Saver".to_owned(), "quiet" => "Quiet".into(), "cool" => "Cool".into(),
@@ -1111,7 +1125,7 @@ fn window_only(studio: &Value) -> (Vec<&'static str>, Vec<&'static str>) {
 
 /// CPU limits can take the WMI route too; only the GPU's own values need the GPU. (cpu, gpu)
 fn split_wmi(values: serde_json::Map<String, Value>) -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>) {
-    values.into_iter().partition(|(k, _)| !matches!(k.as_str(), "ctgp" | "boost_up" | "boost_down"))
+    values.into_iter().partition(|(k, _)| !matches!(k.as_str(), "ctgp" | "boost_up" | "boost_down" | "gpu_temp" | "ac_offset"))
 }
 
 fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
@@ -2580,7 +2594,7 @@ fn main() {
         Some("RECOVER-GAME-SCENE" | "RETRY-SCENE-TUNING") if args.len() == 2 =>
             (!recover_scene(&args[1], args[0].eq_ignore_ascii_case("RECOVER-GAME-SCENE"))) as i32,
         Some("OVERLAY") => {
-            println!("{}", overlay_line(read_scene_state()["active"].as_str(), current_platform_profile().as_deref()));
+            println!("{}", overlay_line(read_scene_state()["active"].as_str(), current_platform_profile().map(profile_meaning).as_deref()));
             0
         }
         Some("RUN") => run_exec(&args[1..]),
@@ -3056,6 +3070,11 @@ mod tests {
         assert_eq!(overlay_line(Some(""), Some("new-mode")), "new mode");
         assert_eq!(overlay_line(Some("Quiet night"), None), "Quiet night");
         assert_eq!(overlay_line(None, None), "");
+        // Linux 6.18 on an Extreme machine; Linux 7.0; a machine without Extreme; another driver.
+        assert!(extreme_as_performance("lenovo-wmi-gamezone\n", "low-power balanced balanced-performance performance custom\n"));
+        assert!(!extreme_as_performance("lenovo-wmi-gamezone", "low-power balanced performance max-power custom"));
+        assert!(!extreme_as_performance("lenovo-wmi-gamezone", "low-power balanced performance"));
+        assert!(!extreme_as_performance("ideapad-laptop", "low-power balanced balanced-performance performance"));
     }
     #[test]
     fn split() {

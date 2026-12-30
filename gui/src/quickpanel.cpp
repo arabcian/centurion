@@ -373,7 +373,7 @@ void QuickPanel::refresh() {
     const int columns = names.size() == 4 ? 2 : 3;
     for (int i = 0; i < names.size(); ++i) {
         const auto &name = names.at(i);
-        auto *b = new QPushButton(fresh_ ? sceneicons::powerIcon(name) : dot(theme::profileAccent(name)), HomeTab::profileLabel(name));
+        auto *b = new QPushButton(fresh_ ? sceneicons::powerIcon(pp::meaning(name)) : dot(theme::profileAccent(pp::meaning(name))), HomeTab::profileLabel(name));
         if (fresh_) b->setIconSize({20, 20});
         b->setCheckable(true);
         b->setChecked(current == name);

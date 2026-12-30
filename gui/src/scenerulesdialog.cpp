@@ -289,7 +289,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     for (const auto &profile : std::as_const(machine_.profiles)) {
         if (profile == QLatin1String("custom") || covered.contains(profile)) continue;
         if (!std::exchange(divided, true)) row->scene->insertSeparator(row->scene->count());
-        row->scene->addItem(sceneicons::powerIcon(profile), tr("Create a %1 scene").arg(HomeTab::profileLabel(profile)), QStringLiteral("profile:") + profile);
+        row->scene->addItem(sceneicons::powerIcon(pp::meaning(profile)), tr("Create a %1 scene").arg(HomeTab::profileLabel(profile)), QStringLiteral("profile:") + profile);
     }
     if (!rule.scene.isEmpty() && row->scene->findData(rule.scene) < 0) row->scene->addItem(tr("%1 (missing)").arg(rule.scene), rule.scene);
     row->scene->setCurrentIndex(std::max(0, row->scene->findData(rule.scene)));

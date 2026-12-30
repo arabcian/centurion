@@ -946,7 +946,7 @@ void MainWindow::syncStatusChips() {
 void MainWindow::refreshStatusChipTheme() {
     if (!expProfileChip_) return;
     const QString profile = expProfileChip_->property("profileId").toString();
-    if (!profile.isEmpty()) expProfileChip_->setIcon(experimentalui::dotIcon(QColor(theme::profileAccent(profile))));
+    if (!profile.isEmpty()) expProfileChip_->setIcon(experimentalui::dotIcon(QColor(theme::profileAccent(pp::meaning(profile)))));
 }
 
 QStringList MainWindow::activeOperations() const {
