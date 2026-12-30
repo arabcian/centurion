@@ -16160,6 +16160,34 @@ Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her s
         <message><source>Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured</source><translation>Etkiler: %1 belirsiz · %2 ölçüldü, görülemeyecek kadar küçük · %3 ölçüldü, henüz karar verilemedi · %4 hiç ölçülmedi</translation></message>
         <message><source>Frame times of the next A/B launches are recorded.</source><translation>Sonraki A/B başlatmalarının kare süreleri kaydedilecek.</translation></message>
         <message><source>Frame-time recording off.</source><translation>Kare süresi kaydı kapalı.</translation></message>
+        <message>
+            <source>Delete game history…</source>
+            <translation>Oyun geçmişini sil…</translation>
+        </message>
+        <message>
+            <source>Centurion notes which game started and ended when (game-sessions.jsonl), for the A/B comparison.</source>
+            <translation>Centurion, A/B karşılaştırması için hangi oyunun ne zaman başlayıp bittiğini kaydeder (game-sessions.jsonl).</translation>
+        </message>
+        <message>
+            <source>There is no game history.</source>
+            <translation>Oyun geçmişi yok.</translation>
+        </message>
+        <message>
+            <source>Delete game history</source>
+            <translation>Oyun geçmişini sil</translation>
+        </message>
+        <message>
+            <source>Delete the record of which games were played when? The A/B comparison can then no longer use earlier launches.</source>
+            <translation>Hangi oyunun ne zaman oynandığının kaydı silinsin mi? A/B karşılaştırması bundan sonra önceki oturumları kullanamaz.</translation>
+        </message>
+        <message>
+            <source>Game history deleted.</source>
+            <translation>Oyun geçmişi silindi.</translation>
+        </message>
+        <message>
+            <source>Could not delete %1: %2</source>
+            <translation>%1 silinemedi: %2</translation>
+        </message>
         <message><source>MangoHud is not installed.</source><translation>MangoHud kurulu değil.</translation></message>
         <message><source>MangoHud logs every frame of an A/B launch for ten minutes, from 30 seconds after the start. Your MangoHud settings stay as they are; the overlay is not shown unless you use it already. Vulkan games need nothing else; OpenGL games need mangohud in their launch options. Import the logs with &quot;Import game telemetry&quot;.</source><translation>MangoHud, A/B başlatmasının her karesini başlangıçtan 30 saniye sonra başlayarak on dakika kaydeder. MangoHud ayarlarınız olduğu gibi kalır; katmanı zaten kullanmıyorsanız ekranda gösterilmez. Vulkan oyunları için başka bir şey gerekmez; OpenGL oyunlarının başlatma seçeneklerinde mangohud bulunmalıdır. Günlükleri &quot;Oyun telemetrisini içe aktar&quot; ile alın.</translation></message>
         <message><source>Median reduction (95% interval)</source><translation>Medyan azalması (yüzde 95 aralığı)</translation></message>

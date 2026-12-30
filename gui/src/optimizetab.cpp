@@ -149,6 +149,11 @@ static const QString UNDERVOLT_PROFILE = QStringLiteral("GAMING");
 static const QString NVCURVE_PROFILES = QStringLiteral("/etc/nvcurve/profiles");
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-helper")); }
+/// Where centurion-gamemode keeps its records.
+static QString gameStateDir() {
+    const QString base = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
+    return (base.startsWith('/') ? base : QDir::homePath() + QStringLiteral("/.local/state")) + QStringLiteral("/centurion");
+}
 static bool optimizationHelperActive() {
     return privileged::resourceActive(QStringLiteral("tune-helper")) || privileged::resourceActive(QStringLiteral("tune-profile-helper"));
 }
@@ -1393,6 +1398,20 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ntsyncState->setTextFormat(Qt::RichText);
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
+    auto *forget = new QPushButton(tr("Delete game history…"));
+    glyphs::button(forget, "trash");
+    forget->setObjectName(QStringLiteral("deleteGameHistory"));
+    forget->setToolTip(tr("Centurion notes which game started and ended when (game-sessions.jsonl), for the A/B comparison."));
+    connect(forget, &QPushButton::clicked, this, [this] {
+        const QString file = gameStateDir() + QStringLiteral("/game-sessions.jsonl");
+        if (!QFileInfo::exists(file)) { showStatus(tr("There is no game history."), theme::OK, 6000); return; }
+        if (QMessageBox::question(this, tr("Delete game history"),
+                tr("Delete the record of which games were played when? The A/B comparison can then no longer use earlier launches.")) != QMessageBox::Yes) return;
+        QFile f(file);
+        if (f.remove()) showStatus(tr("Game history deleted."), theme::OK, 6000);
+        else showStatus(tr("Could not delete %1: %2").arg(file, f.errorString()), theme::DANGER);
+    });
+    ug->addWidget(forget, 7, 0);
     ug->setColumnStretch(2, 1);
     v->addWidget(uvBox);
     fillGameScenes();
@@ -4604,9 +4623,7 @@ void OptimizeTab::showVerificationHistory() {
 void OptimizeTab::importFieldData() {
     if (busy_ || autoRunning_) return;
     // Where centurion-gamemode records A/B launches, once there is a recording.
-    QString recorded = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
-    if (!recorded.startsWith('/')) recorded = QDir::homePath() + QStringLiteral("/.local/state");
-    recorded += QStringLiteral("/centurion/frametimes");
+    const QString recorded = gameStateDir() + QStringLiteral("/frametimes");
     const QStringList files = QFileDialog::getOpenFileNames(this, tr("Import game telemetry"),
         QDir(recorded).exists() ? recorded : QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
         tr("Frame-time logs (*.csv *.log *.txt);;All files (*)"));

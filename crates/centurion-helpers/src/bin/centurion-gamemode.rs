@@ -555,9 +555,12 @@ fn finish_incomplete_session(expected: Option<&str>) {
     log_session(&json!({"id": id, "end": now_s(), "failed": true}));
 }
 
+/// Which game was played when: for this user only, also a file an earlier version made.
 fn log_session(v: &Value) {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let _ = std::fs::create_dir_all(state_dir());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(state_dir().join("game-sessions.jsonl")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(state_dir().join("game-sessions.jsonl")) {
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
         let _ = writeln!(f, "{v}");
     }
 }
@@ -3291,6 +3294,19 @@ mod tests {
         assert_eq!(read_scene_state()["active"], "Daily");
         let last: Value = serde_json::from_str(sessions().lines().last().unwrap()).unwrap();
         assert_eq!((last["id"].as_str(), last["failed"].as_bool()), (Some(id.as_str()), Some(true)));
+    }
+
+    #[test]
+    fn game_history_is_for_its_user_only() {
+        if !isolated("tests::game_history_is_for_its_user_only") { return; }
+        use std::os::unix::fs::PermissionsExt;
+        let path = state_dir().join("game-sessions.jsonl");
+        std::fs::create_dir_all(state_dir()).unwrap();
+        std::fs::write(&path, "{\"id\":\"old\"}\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        log_session(&json!({"id": "new"}));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
     }
 
     #[test]

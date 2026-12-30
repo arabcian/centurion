@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Firmware updates (fwupd):** Quit in the tray and a logout wait while an update is written; Centurion could close and end it before.
 - **System backup:** the page warns when the image is not encrypted, and asks first when the folder's filesystem cannot keep it from other users.
 - **Crash records:** the archive of kernel crash logs (`/var/lib/centurion/pstore`) is readable by root only; existing files are tightened too.
+- **Game history:** `game-sessions.jsonl` is readable by you only, and Optimizations → Game launch has a button to delete it.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
