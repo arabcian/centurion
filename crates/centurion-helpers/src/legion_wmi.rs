@@ -133,10 +133,19 @@ pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key
 /// Device 2 of the WMAE feature ids: only touched while the dGPU is usable.
 fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
 
-/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1 tau on KWCN54WW.
+/// PL1 and PL2 on KWCN54WW go through WMAE even where the kernel has the attribute: lenovo-wmi-other (Linux 6.18) puts
+/// the thermal mode in the id, that DSDT compares the whole id with mode 0. Its reads give 0 and its writes get lost
+/// without an error. The kernel's range is right and stays the rule.
+pub fn kernel_id_misses(attr: &str) -> bool {
+    matches!(attr, "ppt_pl1_spl" | "ppt_pl2_sppt") && crate::machine::kwcn_firmware()
+}
+
+fn owned_by_wmae(f: &Feat) -> bool { f.via_acpi || kernel_id_misses(f.attr) }
+
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1, PL2 and PL1 tau on KWCN54WW.
 /// A missing kernel range must never make an arbitrary attribute writable.
 pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
-    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| f.via_acpi).map(|f| f.key)
+    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| owned_by_wmae(f)).map(|f| f.key)
 }
 
 /// The knob behind a kernel attribute. PL1 tau is one only on KWCN54WW: elsewhere the kernel's range is the whole rule.
@@ -153,7 +162,7 @@ pub fn unranged_gpu_path(path: &Path, attr: &str) -> Option<&'static str> {
     let dir = attr_dir(attr)?;
     let real = crate::canonical_in_sysfs(&dir.join("current_value"))?;
     if crate::canonical_in_sysfs(path)? != real { return None; }
-    if !zero_firmware_range(read_i64(&dir.join("min_value"))?, read_i64(&dir.join("max_value"))?) { return None; }
+    if !kernel_id_misses(attr) && !zero_firmware_range(read_i64(&dir.join("min_value"))?, read_i64(&dir.join("max_value"))?) { return None; }
     Some(key)
 }
 
@@ -673,7 +682,7 @@ fn record_verified(id: u32) {
         .and_then(|_| crate::write_root_file(VERIFIED_FILE, rec.to_string().as_bytes()));
 }
 
-fn use_wmae(f: &Feat) -> bool { f.via_acpi || (f.id != 0 && sysfs_read(f.attr).is_none()) }
+fn use_wmae(f: &Feat) -> bool { owned_by_wmae(f) || (f.id != 0 && sysfs_read(f.attr).is_none()) }
 
 fn read_value(f: &Feat) -> Result<i64, String> {
     if use_wmae(f) { wmae_get(f.id) } else {
@@ -843,6 +852,10 @@ fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), Str
 }
 
 fn power_wmae_access(f: &Feat) -> bool {
+    if kernel_id_misses(f.attr) {
+        return sysfs_read(f.attr).is_some_and(|r| r.ranged) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+            && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+    }
     let caps = capabilities();
     if f.via_acpi {
         // Do not touch WMI merely to check a capability explicitly listed in
@@ -882,18 +895,19 @@ pub fn status(want_envelope: bool) -> Value {
         if f.key == "pl1_tau" && allowed_values(f).is_none() { continue; }  // shown read-only below
         let gpu_ok = gpu_ok || !is_gpu(f);
         let sys = sysfs_read(f.attr);
-        let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": f.via_acpi, "attr": f.attr,
+        let via_acpi = owned_by_wmae(f);
+        let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": via_acpi, "attr": f.attr,
                            "present": sys.is_some(), "wmae_fallback": f.id != 0 && sys.is_none()});
         // Cross-check for the GUI: WMAE read-back of a sysfs-backed limit.
-        if !f.via_acpi && f.id != 0 && sys.is_some() && acpi_available() {
+        if !via_acpi && f.id != 0 && sys.is_some() && acpi_available() {
             if let Ok(w) = wmae_get(f.id) {
                 o["wmae"] = json!(w);
                 if sys.as_ref().map(|r| r.cur) == Some(w) { record_verified(f.id); }
             }
         }
         // Same channel rule as read_value(), reusing the sysfs read above.
-        let value = if f.via_acpi && !gpu_ok { Err(GPU_OFF.to_owned()) }
-            else if f.via_acpi || (f.id != 0 && sys.is_none()) { wmae_get(f.id) } else {
+        let value = if via_acpi && !gpu_ok { Err(GPU_OFF.to_owned()) }
+            else if via_acpi || (f.id != 0 && sys.is_none()) { wmae_get(f.id) } else {
             sys.as_ref().map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))
         };
         match value {
@@ -902,16 +916,16 @@ pub fn status(want_envelope: bool) -> Value {
         }
         // A default, stale sysfs value or NVIDIA's aggregate power limit
         // cannot establish the rollback value of an individual WMAE limit.
-        let wmae_channel = f.via_acpi || (f.id != 0 && sys.is_none());
+        let wmae_channel = via_acpi || (f.id != 0 && sys.is_none());
         let baseline_issue = power_baseline_issue(o["value"].as_i64());
-        if wmae_channel && acpi_available() && (!f.via_acpi || gpu_ok) {
+        if wmae_channel && acpi_available() && (!via_acpi || gpu_ok) {
             if let Some(issue) = baseline_issue {
                 o["baseline_issue"] = json!(issue);
                 o["writable"] = json!(false);
             }
         }
         let gpu_cap = if f.key == "ctgp" && gpu_ok { ctgp_cap() } else { None };
-        if f.via_acpi {
+        if via_acpi {
             let within_budget = f.key != "ctgp" || gpu_cap.is_some_and(|cap| cap >= CTGP_MIN);
             let unread = crate::machine::unread_firmware();
             let writable = gpu_ok && within_budget && baseline_issue.is_none() && unread.is_none() && power_wmae_access(f);
@@ -993,9 +1007,10 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
             if f.via_acpi && is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
             // One sysfs read decides the channel (as use_wmae does) and gives the range: every
             // current_value read of a firmware attribute is a WMI call into the EC.
-            let sys = if f.via_acpi { None } else { sysfs_read(f.attr) };
-            let wmae = f.via_acpi || (f.id != 0 && sys.is_none());
-            if !f.via_acpi && wmae && !verified_ids().contains(&f.id) {
+            let via_acpi = owned_by_wmae(f);
+            let sys = if via_acpi { None } else { sysfs_read(f.attr) };
+            let wmae = via_acpi || (f.id != 0 && sys.is_none());
+            if !via_acpi && wmae && !verified_ids().contains(&f.id) {
                 return Err(format!("{}: sysfs attribute missing and the WMAE fallback was never verified \
                     against it on this machine/BIOS; refusing", f.label));
             }
@@ -1003,7 +1018,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 if !power_wmae_access(f) {
                     return Err(format!("{key}: firmware write capability unavailable"));
                 }
-                if f.via_acpi {
+                if via_acpi {
                     let list = allowed_values(f);
                     refuse_unlisted(f, v, list.as_deref())?;
                     if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
