@@ -81,6 +81,20 @@ fn shell_assignment_ok(line: &str) -> bool {
     }
 }
 
+/// Whether a line added to OpenRC's conf.d/modules is one of its own settings with plain module arguments. OpenRC
+/// sources the file and runs the arguments through `eval`, so a `;` inside the quotes, PATH= or LD_PRELOAD= would
+/// run a command as root.
+fn openrc_modules_line_ok(line: &str) -> bool {
+    let Some((name, rest)) = line.split_once('=') else { return false };
+    let known = name == "modules" || name.starts_with("modules_")
+        || name.strip_prefix("module_").is_some_and(|n| n.ends_with("_args") || n.contains("_args_"));
+    let value = match rest.as_bytes().first() {
+        Some(&q @ (b'"' | b'\'')) => rest[1..].split(q as char).next().unwrap_or(""),
+        _ => rest.split(char::is_whitespace).next().unwrap_or(""),
+    };
+    known && value.bytes().all(|b| b.is_ascii_alphanumeric() || b" \t_.,:/+=@%-".contains(&b))
+}
+
 fn module_name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -272,7 +286,11 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
                 if sysctl_key_denied(k, v) { return bad("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"); }
             },
             Kind::Modprobe => check_modprobe_hook(n, line)?,
-            Kind::Udev | Kind::ModulesLoad | Kind::Fstab | Kind::ShellVars => {}
+            Kind::ShellVars => if !openrc_modules_line_ok(line) {
+                return bad("only modules, modules_*, module_*_args and module_*_args_* with plain module arguments are accepted here \
+                            (OpenRC runs this file as root)");
+            },
+            Kind::Udev | Kind::ModulesLoad | Kind::Fstab => {}
         }
     }
     Ok(())
@@ -723,6 +741,19 @@ mod tests {
                     "1x=\"a\"", "modules=\"a", "m='a'b", "modules=a&&b", "modules=\"a\\\"\""] {
             assert!(validate(Kind::ShellVars, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn openrc_module_lines_cannot_carry_a_command() {
+        let ok = |o: &str, n: &str| new_lines_allowed(Kind::ShellVars, o, n).is_ok();
+        for good in ["modules=\"zenpower ryzen_smu\"", "modules_6_12=\"a\" # c", "modules=loop", "module_nvidia_args='NVreg_X=1 y=a,b:c'",
+                     "module_loop_args_6_12=\"max_loop=8\""] { assert!(ok("", good), "{good}"); }
+        for bad in ["module_loop_args=\"max_loop=8; touch /x\"", "module_loop_args='a|b'", "module_loop_args=\"a & b\"", "module_loop_args='$(id)'",
+                    "module_loop_args='`id`'", "module_loop_args='a > /etc/x'", "PATH=/tmp", "LD_PRELOAD=\"/tmp/x.so\"", "module_args_=a"] {
+            assert!(!ok("", bad), "{bad}");
+        }
+        // The file's own lines stay as they are.
+        assert!(ok("FOO=\"a;b\"\n", "FOO=\"a;b\"\nmodules=\"loop\"\n"));
     }
 
     #[test]
