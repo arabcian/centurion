@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 
+### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 ## [2026.12.4] - 2026-12-30
 
 ### Fixed: the medium findings of the December review
