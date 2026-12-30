@@ -45,6 +45,33 @@ pub fn load() -> Value {
         .filter(|v| v["boots"].is_array()).unwrap_or_else(|| json!({"boots": []}))
 }
 
+/// `load` for a caller that saves again: a file that is there but cannot be read is set aside, not overwritten
+/// with an empty record.
+fn load_to_change(path: &str) -> Value {
+    let v = crate::read_root_file(path, EXPOSURE_BYTES).and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v["boots"].is_array());
+    v.unwrap_or_else(|| {
+        if std::fs::symlink_metadata(path).is_ok() {
+            let aside = format!("{path}.unreadable");
+            let moved = std::fs::rename(path, &aside);
+            crate::wlog::log("stability", &format!("{path} could not be read; set aside as {aside}: {}", if moved.is_ok() { "ok" } else { "failed" }));
+        }
+        json!({"boots": []})
+    })
+}
+
+/// The bytes `save` writes: the oldest boots go first when the file would be larger than its reader accepts.
+fn file_body(v: &Value) -> Result<Vec<u8>, String> {
+    let mut body = serde_json::to_vec(v).map_err(|e| e.to_string())?;
+    if body.len() as u64 <= EXPOSURE_BYTES { return Ok(body); }
+    let mut v = v.clone();
+    while body.len() as u64 > EXPOSURE_BYTES {
+        let boots = v["boots"].as_array_mut().filter(|b| b.len() > 1).ok_or("exposure history larger than its size limit; previous file kept")?;
+        boots.drain(..boots.len().div_ceil(20));
+        body = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    }
+    Ok(body)
+}
+
 /// tune-helper (after every apply/restore), centurion-calibrate and centurion-boot-guard all rewrite
 /// exposure.json: without one lock a record at shutdown could drop the boot's `clean` mark, and the next
 /// boot would then close it as a crash. Best effort, like the record itself.
@@ -52,7 +79,7 @@ fn exposure_lock() -> Option<std::fs::File> { crate::helper_lock("exposure").ok(
 
 fn save(v: &Value) -> Result<(), String> {
     crate::secure_dir(crate::defaults::DIR)?;
-    crate::write_root_file(EXPOSURE, &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+    crate::write_root_file(EXPOSURE, &file_body(v)?)
 }
 
 /// This boot's entry (created if missing).
@@ -126,7 +153,7 @@ fn fill_refs(v: &mut Value, boot_value: &dyn Fn(&str) -> Option<String>) {
 /// Adds a segment to this boot when the configuration changed (root; best effort).
 pub fn record(cfg: &BTreeMap<String, String>) {
     let Some(_lock) = exposure_lock() else { return };
-    let mut v = load();
+    let mut v = load_to_change(EXPOSURE);
     add_segment(&mut v, cfg);
     let defaults = crate::defaults::load();
     fill_refs(&mut v, &|k| defaults.as_ref()?.values.get(k).cloned());
@@ -214,7 +241,7 @@ pub fn on_shutdown() {
         *ev.entry(k).or_default() += 1;
     }
     let Some(_lock) = exposure_lock() else { return };
-    let mut v = load();
+    let mut v = load_to_change(EXPOSURE);
     let Some(b) = this_boot(&mut v) else { return };
     b["end"] = json!(now());
     b["clean"] = json!(true);
@@ -236,7 +263,7 @@ pub fn on_boot() -> Vec<String> {
     let mut msgs = Vec::new();
     let cur = boot_id();
     let Some(l) = exposure_lock() else { return vec!["exposure history busy".into()] };
-    let mut v = load();
+    let mut v = load_to_change(EXPOSURE);
     let mut unclean_prev: Option<String> = None;
     // Runs before bootguard::arm(): the guard file still names the last boot centurion-boot-guard
     // watched. Only that boot can be judged - it was armed and its clean shutdown would have closed
@@ -395,6 +422,33 @@ pub fn field_risk(exposure: &Value, now_s: u64, current_boot: &str, boot_value: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_large_history_drops_its_oldest_boots_and_stays_readable() {
+        let seg = json!({"t": 1, "cfg": {"vm.swappiness": "x".repeat(400)}});
+        let boots: Vec<Value> = (0..140).map(|i| json!({"boot": i, "segs": vec![seg.clone(); 60]})).collect();
+        let whole = json!({"boots": boots});
+        assert!(serde_json::to_vec(&whole).unwrap().len() as u64 > EXPOSURE_BYTES);
+        let body = file_body(&whole).unwrap();
+        assert!(body.len() as u64 <= EXPOSURE_BYTES);
+        let kept = serde_json::from_slice::<Value>(&body).unwrap()["boots"].as_array().unwrap().clone();
+        assert!(kept.len() > 50 && kept.last() == boots.last(), "{}", kept.len());
+        let small = json!({"boots": [{"boot": "a"}]});
+        assert_eq!(file_body(&small).unwrap(), serde_json::to_vec(&small).unwrap());
+    }
+
+    #[test]
+    fn an_unreadable_history_is_set_aside() {
+        let p = std::env::temp_dir().join(format!("centurion-exposure-{}", std::process::id()));
+        let (path, aside) = (p.to_str().unwrap(), format!("{}.unreadable", p.display()));
+        assert_eq!(load_to_change(path), json!({"boots": []}));
+        assert!(!std::path::Path::new(&aside).exists());
+        std::fs::write(path, "{\"boots\": [").unwrap();
+        assert_eq!(load_to_change(path), json!({"boots": []}));
+        assert!(!p.exists());
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{\"boots\": [");
+        std::fs::remove_file(aside).unwrap();
+    }
+
     #[test]
     fn versions_are_filled_once_and_never_replaced() {
         let mut b = json!({"boot": "x", "start": 1});
