@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Uninstalling:** the list of data that stays is complete, and the Arch, Debian, Fedora and Gentoo packages show it too.
 - **Traffic per program:** the Traffic tab can delete the saved totals, also while counting is on.
 - **`centurion-sysdump.py`:** MAC addresses, disk ids, UUIDs, asset tags and the host name are left out or replaced, and the file is for root only.
+- **System restore:** asks first when an image does not belong to root, because somebody else may have changed it.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

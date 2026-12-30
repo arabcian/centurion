@@ -93,6 +93,7 @@ private:
     void systemBackup();
     void runSystemBackup(QJsonObject req, const QString &mode);
     void systemRestore();
+    void runSystemRestore(QJsonObject req, const QString &target, const QString &name);
     void previewRestore();
     void verifySelected();
     // Automatic configuration backup + system image reminder (the GUI lives in the tray, so no scheduler is needed).

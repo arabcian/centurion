@@ -11957,6 +11957,22 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <translation>İmaj iptal edildi.</translation>
         </message>
         <message>
+            <source>Image not owned by root</source>
+            <translation>İmaj root&apos;a ait değil</translation>
+        </message>
+        <message>
+            <source>Another program or user could have changed this image since it was made: it does not belong to root. That is also the case for a copy you made yourself, and on disks that do not keep file owners.
+
+%1
+
+Restore it only if you know where it comes from. Restore it?</source>
+            <translation>Bu imaj root&apos;a ait değil; oluşturulduktan sonra başka bir program veya kullanıcı onu değiştirmiş olabilir. Kendi yaptığınız bir kopyada ve dosya sahibini tutmayan disklerde de durum böyledir.
+
+%1
+
+Yalnızca nereden geldiğini biliyorsanız geri yükleyin. Geri yüklensin mi?</translation>
+        </message>
+        <message>
             <source>Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system.</source>
             <translation>Şifrelenmemiş: imajı ele geçiren herkes /etc/shadow dosyasını ve bu sistemdeki bütün özel anahtarları okuyabilir.</translation>
         </message>

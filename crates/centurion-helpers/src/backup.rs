@@ -809,7 +809,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let mut verified = Value::Null;
     let can_read = age.is_none() || matches!(&key, Some(Key::Passphrase(_))) || matches!(&key, Some(Key::Identity(_)));
     if req["verify"].as_bool().unwrap_or(false) && can_read {
-        match read_archive(&fin, None, low, key.as_ref(), None) {
+        match read_archive(&fin, None, low, key.as_ref(), None, false) {
             Ok(r) if r.files == files => {
                 verified = json!(true);
                 info["verified"] = json!(stamp().iso);
@@ -967,10 +967,12 @@ struct ReadResult { files: u64, tar_status: i32, prog: Arc<Progress>, elapsed: u
 /// file's magic bytes; an encrypted image is decrypted with `key` first, and its inner compression is read
 /// from its name. With `chain`, the tar stream also passes through `ChainRestore` (an image of a chain being
 /// restored step by step); `true` = this step is an increment, whose renames and deletions are applied.
+/// `only_roots`: refuse a file that somebody other than root could have changed (see `system_restore`).
 fn read_archive(archive: &Path, target: Option<&Path>, low: bool, key: Option<&Key>,
-                chain: Option<(&mut ChainRestore, bool)>) -> Result<ReadResult, String> {
+                chain: Option<(&mut ChainRestore, bool)>, only_roots: bool) -> Result<ReadResult, String> {
     let tar = tool("tar").ok_or("tar is not installed")?;
     let file = File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    if only_roots && !roots_file(&file) { return Err(format!("{} was replaced while the restore was running", archive.display())); }
     let total = file.metadata().map_or(0, |m| m.len());
     let comp = Comp::from_magic(&file);
     let phase = if target.is_some() { "restore" } else { "verify" };
@@ -1327,7 +1329,7 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
         return json!({"ok": false, "needs_key": true, "archive": archive, "error": "the archive is encrypted: its passphrase or age key is needed"});
     }
     crate::emit(&json!({"event": "start", "phase": "verify", "archive": archive}));
-    let r = match read_archive(&archive, None, low, key, None) {
+    let r = match read_archive(&archive, None, low, key, None, false) {
         Ok(r) => r,
         Err(e) => {
             if let Some(mut i) = read_info(&archive).filter(|_| is_root() && says_damaged(&e)) { mark_bad(&sidecar(&archive), &mut i); }
@@ -1440,8 +1442,12 @@ fn restore_preflight(seq: &[(PathBuf, bool)], key: Option<&Key>) -> Result<(), S
     Ok(())
 }
 
+fn roots_file(f: &File) -> bool { f.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0) }
+
 /// {"op":"system_restore","archive":"/…","target":"/mnt/gentoo","confirm":"/mnt/gentoo","identity":"AGE-SECRET-KEY-1…"}
 /// `confirm` must repeat the target: a request cannot restore somewhere by accident.
+/// Images are made by root for root only. One that belongs to another user, or that others may write, may have been
+/// changed since: the answer then has "needs_confirm" and nothing is written; "confirm_owner": true restores it.
 pub fn system_restore(req: &Value) -> Value {
     let (archive, target) = match (abs_file(&req["archive"]), abs_dir(&req["target"], "target")) {
         (Ok(a), Ok(t)) => (a, t),
@@ -1456,6 +1462,12 @@ pub fn system_restore(req: &Value) -> Value {
         return json!({"ok": false, "needs_key": true, "archive": archive, "error": "the archive is encrypted: its passphrase or age key is needed"});
     }
     if let Err(e) = restore_preflight(&seq, key.as_ref()) { return fail(format!("{e} — nothing was written to {}", target.display())); }
+    let only_roots = req["confirm_owner"].as_bool() != Some(true);
+    let foreign: Vec<String> = seq.iter().filter(|(f, _)| !File::open(f).is_ok_and(|f| roots_file(&f))).map(|(f, _)| f.display().to_string()).collect();
+    if only_roots && !foreign.is_empty() {
+        return json!({"ok": false, "needs_confirm": true, "archive": archive, "foreign": foreign,
+                      "error": format!("not owned by root, so it may have been changed since it was made: {}", foreign.join(", "))});
+    }
     crate::wlog::log("backup", &format!("system_restore {} -> {}{}", archive.display(), target.display(),
                                         if seq.len() > 1 { format!(" ({} steps)", seq.len()) } else { String::new() }));
     crate::emit(&json!({"event": "start", "phase": "restore", "archive": archive, "target": target, "steps": seq.len(),
@@ -1472,7 +1484,7 @@ pub fn system_restore(req: &Value) -> Value {
         if seq.len() > 1 {
             crate::emit(&json!({"event": "start", "phase": "restore", "archive": file, "step": i + 1, "steps": seq.len()}));
         }
-        let r = match read_archive(file, Some(&target), low, key.as_ref(), chain.as_mut().map(|c| (c, *incremental))) {
+        let r = match read_archive(file, Some(&target), low, key.as_ref(), chain.as_mut().map(|c| (c, *incremental)), only_roots) {
             Ok(r) => r,
             Err(e) => return fail(if seq.len() > 1 { format!("{} (step {} of {}): {e}", file.display(), i + 1, seq.len()) } else { e }),
         };
@@ -2438,14 +2450,14 @@ mod tests {
         sh(&format!("tar -C {} -cf - etc | gzip -c | age -r {} > {}", dir.join("src").display(), recipient, img.display()));
 
         assert_eq!(sniff(&img), Comp::Age);
-        assert!(read_archive(&img, None, true, None, None).is_err());
+        assert!(read_archive(&img, None, true, None, None, false).is_err());
         // The whole key file is accepted; the key travels through a pipe, never a file.
         let key = key_of(&json!({"identity": text})).unwrap().unwrap();
-        assert_eq!(read_archive(&img, None, true, Some(&key), None).unwrap().files, 2);
+        assert_eq!(read_archive(&img, None, true, Some(&key), None, false).unwrap().files, 2);
         assert!(key_opens(&img, &key));
         let wrong = key_of(&json!({"identity": other})).unwrap().unwrap();
         assert!(!key_opens(&img, &wrong));
-        let e = read_archive(&img, None, true, Some(&wrong), None).err().unwrap();
+        let e = read_archive(&img, None, true, Some(&wrong), None, false).err().unwrap();
         assert!(e.contains("does not open"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2468,10 +2480,10 @@ mod tests {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         assert!(!fs::read(&img).unwrap().windows(6).any(|w| w == b"root:x"));
         assert!(key_opens(&img, &pass));
-        assert_eq!(read_archive(&img, None, true, Some(&pass), None).unwrap().files, 2);
+        assert_eq!(read_archive(&img, None, true, Some(&pass), None, false).unwrap().files, 2);
         let wrong = key_of(&json!({"passphrase": "nope"})).unwrap().unwrap();
         assert!(!key_opens(&img, &wrong));
-        let e = read_archive(&img, None, true, Some(&wrong), None).err().unwrap();
+        let e = read_archive(&img, None, true, Some(&wrong), None, false).err().unwrap();
         assert!(e.contains("passphrase does not open"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2603,6 +2615,30 @@ mod tests {
 
     /// An increment may be made with another compressor or level than the image it continues: each image is
     /// its own stream, so the restore picks the decompressor per file.
+    /// Needs root: only root can own the images.
+    #[test]
+    fn an_image_of_another_user_is_restored_only_when_confirmed() {
+        if !is_root() || !(have("tar") && have("gzip")) { return; }
+        let base = fs::canonicalize(tmp("foreign-image")).unwrap();
+        let (img, target) = (base.join("backup-2026-10-01.tar.gz"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        sh(&format!("cd {0} && echo a > f && tar -czf {1} f && chmod 600 {1}", base.display(), img.display()));
+        let req = json!({"archive": img, "target": target, "confirm": target});
+        std::os::unix::fs::chown(&img, Some(1000), None).unwrap();
+        let r = system_restore(&req);
+        assert_eq!((r["ok"].as_bool(), r["needs_confirm"].as_bool()), (Some(false), Some(true)), "{r}");
+        assert!(fs::read_dir(&target).unwrap().next().is_none());
+        // Swapped after the check: the open file is looked at again.
+        assert!(read_archive(&img, Some(&target), true, None, None, true).err().unwrap().contains("replaced"));
+        let mut yes = req.clone();
+        yes["confirm_owner"] = json!(true);
+        assert_eq!(system_restore(&yes)["ok"], true);
+        assert!(target.join("f").exists());
+        std::os::unix::fs::chown(&img, Some(0), None).unwrap();
+        assert_eq!(system_restore(&req)["ok"], true);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn chain_with_mixed_compression_restores() {
         if !(have("tar") && have("gzip") && have("xz")) { return; }

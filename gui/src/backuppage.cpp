@@ -1906,7 +1906,25 @@ void BackupPage::systemRestore() {
     QJsonObject req{{"op", "system_restore"}, {"archive", archive}, {"target", target}, {"confirm", target}, {"low_priority", false}};
     if (archive.endsWith(QLatin1String(".age")) && !askSecret({archive}, &req)) { status_->setText(tr("Restore cancelled.")); return; }
     log_->clear();
-    run(req, true, tr("Waiting for the administrator password…"), [this, target, name](const QJsonObject &r) {
+    runSystemRestore(req, target, name);
+}
+
+void BackupPage::runSystemRestore(QJsonObject req, const QString &target, const QString &name) {
+    run(req, true, tr("Waiting for the administrator password…"), [this, req, target, name](const QJsonObject &r) mutable {
+            if (r.value("needs_confirm").toBool()) {
+                QStringList files;
+                for (const QJsonValue &f : r.value("foreign").toArray()) files << f.toString();
+                if (QMessageBox::warning(this, tr("Image not owned by root"),
+                        tr("Another program or user could have changed this image since it was made: it does not belong to root. That is also the case "
+                           "for a copy you made yourself, and on disks that do not keep file owners.\n\n%1\n\nRestore it only if you know where it comes from. Restore it?")
+                            .arg(files.join(QLatin1Char('\n'))), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+                    status_->setText(tr("Restore cancelled."));
+                    return;
+                }
+                req["confirm_owner"] = true;
+                runSystemRestore(req, target, name);
+                return;
+            }
             for (const QJsonValue &m : r.value("messages").toArray()) log(m.toString(), theme::WARN);
             if (!r.value("ok").toBool()) {
                 if (r.value("needs_key").toBool()) {
