@@ -263,6 +263,28 @@ fn a_rollback_that_failed_is_tried_again() {
     });
 }
 
+/// A full /run: the next attempt cannot be put on record. The way back must not be dropped for that.
+#[test]
+fn a_full_run_does_not_drop_the_way_back() {
+    isolated("a_full_run_does_not_drop_the_way_back", || {
+        let sh = |c: &str| assert!(Command::new("sh").args(["-c", c]).status().unwrap().success(), "{c}");
+        sh("mkdir -p /run/centurion/tune && mount -t tmpfs -o mode=755,size=256k tmpfs /run/centurion/tune");
+        let (id, _, asked) = start_trial();
+        busy_poll_writable(false);
+        sh("dd if=/dev/zero of=/run/centurion/tune/fill bs=4k 2>/dev/null; test -s /run/centurion/tune/fill");
+        wait_past_deadline(asked);
+        assert!(Path::new(TRIAL).exists(), "the way back is gone while the risky value is still set");
+        sh("rm /run/centurion/tune/fill");
+        busy_poll_writable(true);
+        let writable = Instant::now();
+        while pid_of_timer(&id).is_some() {
+            assert!(writable.elapsed() < Duration::from_secs(20), "the timer never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!((value(BUSY_POLL).as_str(), Path::new(TRIAL).exists()), ("50", false));
+    });
+}
+
 #[test]
 fn a_rollback_that_keeps_failing_ends_and_does_not_block() {
     isolated("a_rollback_that_keeps_failing_ends_and_does_not_block", || {
