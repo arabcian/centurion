@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 ## [2026.12.4] - 2026-12-30
 
 ### Fixed: the medium findings of the December review

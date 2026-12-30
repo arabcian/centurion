@@ -893,6 +893,22 @@ int main(int argc, char **argv) {
         QFile::remove(root + QStringLiteral("/run/tlp/last_pwr"));
         QFile::remove(root + QStringLiteral("/proc/4242/comm"));
     }
+    // HC11: a CPU with a core throttle counter but no package counter: no package reading, not a made-up one.
+    {
+        hc::Sources s = empty;
+        s.root = tmp.path() + QStringLiteral("/throttle");
+        const QString dir = QStringLiteral("/sys/devices/system/cpu/cpu0/thermal_throttle/");
+        put(s.root, dir + QStringLiteral("core_throttle_count"), "2\n");
+        const auto package = [&] {
+            const diag::Report r = hc::report(QStringLiteral("HC11"), s);
+            for (const auto &row : r.tables.first().rows) if (row.first() == QStringLiteral("Thermal (package)")) return row.at(1);
+            return QString();
+        };
+        CHECK(has(hc::report(QStringLiteral("HC11"), s), Level::Review, QStringLiteral("limit 2 time(s)")));
+        CHECK(package().isEmpty());
+        put(s.root, dir + QStringLiteral("package_throttle_count"), "0\n");
+        CHECK(package() == QStringLiteral("0"));
+    }
     // HC-10: HC39 and HC41 say when they compare CPU temperatures without the room temperature, and use
     // the room temperature where the record has it (HC39 used to drop the ambient sums of each period).
     {

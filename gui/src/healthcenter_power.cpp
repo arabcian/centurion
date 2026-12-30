@@ -117,7 +117,7 @@ static Report throttling(const Sources &src) {
     t.title = tr("Counters and caps");
     t.headers = {tr("Reason"), tr("Reading"), tr("Meaning")};
     // Intel thermal throttle counters (since boot).
-    qint64 core = 0, pkg = 0;
+    qint64 core = 0, pkg = -1;  // -1: no CPU exports a package counter
     bool counters = false;
     for (const QString &c : dirs(root, QStringLiteral("/sys/devices/system/cpu"), QStringLiteral("cpu[0-9]*"))) {
         bool ok = false;
@@ -125,12 +125,14 @@ static Report throttling(const Sources &src) {
         if (!ok) continue;
         counters = true;
         core += qint64(a);
-        pkg = std::max(pkg, qint64(num(root, QStringLiteral("/sys/devices/system/cpu/") + c + QStringLiteral("/thermal_throttle/package_throttle_count"))));
+        const double p = num(root, QStringLiteral("/sys/devices/system/cpu/") + c + QStringLiteral("/thermal_throttle/package_throttle_count"), &ok);
+        if (ok) pkg = std::max(pkg, qint64(p));
     }
     if (counters) {
         t.add({tr("Thermal (core)"), QString::number(core), tr("times a core hit its temperature limit since boot")}, core ? Level::Review : Level::Ok);
-        t.add({tr("Thermal (package)"), QString::number(pkg), tr("times the package hit its temperature limit since boot")}, pkg ? Level::Review : Level::Ok);
-        if (core + pkg > 0) r.add(Level::Review, tr("The CPU hit its temperature limit %1 time(s) since boot").arg(core + pkg),
+        if (pkg >= 0) t.add({tr("Thermal (package)"), QString::number(pkg), tr("times the package hit its temperature limit since boot")}, pkg ? Level::Review : Level::Ok);
+        const qint64 hits = core + std::max<qint64>(pkg, 0);
+        if (hits > 0) r.add(Level::Review, tr("The CPU hit its temperature limit %1 time(s) since boot").arg(hits),
                                   tr("Heavy sustained load does this on thin laptops; many hits at light load point to cooling."));
     } else r.limits << tr("This CPU exports no thermal throttle counters (AMD); temperature limiting is estimated from the flight recorder.");
     const double maxF = num(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")), hwF = num(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"));
