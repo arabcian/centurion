@@ -12860,6 +12860,10 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
             <translation>“%1” sahnesinin Komut adımı ve Studio eylemleri geri yüklenmedi. Bunları sahne düzenleyicisinde yeniden girin.</translation>
         </message>
         <message>
+            <source>scene &quot;%1&quot; was not restored: its file is damaged</source>
+            <translation>&quot;%1&quot; sahnesi geri yüklenmedi: dosyası bozuk</translation>
+        </message>
+        <message>
             <source>Restored %1 user and %2 system file(s).</source>
             <translation>%1 kullanıcı dosyası ve %2 sistem dosyası geri yüklendi.</translation>
         </message>

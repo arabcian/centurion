@@ -1952,12 +1952,12 @@ pub fn config_restore_user(req: &Value) -> Value {
         let dst = config_home().ok_or("no home directory")?;
         // A scene's "command" step runs a program at the next scene switch: one that arrives from
         // an archive is dropped (the user re-enters it in the scene editor if it is theirs).
-        let dropped = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
+        let (dropped, unreadable) = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
         // An archive made before permission grants were left out may still hold one: it stays out.
         let mut c = Copier { private: USER_CONFIG_PRIVATE.iter().map(|p| stage.0.join("user/config").join(p)).collect(),
                              ..Default::default() };
         for d in USER_CONFIG_DIRS { c.copy(&stage.0.join("user/config").join(d), &dst.join(d), 0); }
-        Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped}))
+        Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped, "scenes_dropped": unreadable}))
     })();
     r.unwrap_or_else(fail)
 }
@@ -1966,15 +1966,17 @@ pub fn config_restore_user(req: &Value) -> Value {
 const SCENE_HOOKS: &[&str] = &["before", "after", "exit", "restore", "failure"];
 
 /// Removes the "command" field and the Studio action hooks from the staged scene files; returns the scenes
-/// that had one. A scene with a command that cannot be rewritten is removed from the stage, not restored as is.
-fn strip_scene_commands(dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return out; }
+/// that had one, and those removed from the stage because they could not be read or rewritten: the GUI's parser
+/// accepts files this one does not, and would run the command left in them.
+fn strip_scene_commands(dir: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut unreadable) = (Vec::new(), Vec::new());
+    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return (out, unreadable); }
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) { continue; }
-        let Ok(text) = fs::read_to_string(&p) else { let _ = fs::remove_file(&p); continue };
-        let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
+        let name = e.file_name().to_string_lossy().trim_end_matches(".json").to_owned();
+        let parsed = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object);
+        let Some(mut v) = parsed else { let _ = fs::remove_file(&p); unreadable.push(name); continue };
         let Some(o) = v.as_object_mut() else { continue };
         let mut had = o.remove("command").is_some();
         if let Some(studio) = o.get_mut("studio").and_then(Value::as_object_mut) {
@@ -1982,11 +1984,10 @@ fn strip_scene_commands(dir: &Path) -> Vec<String> {
         }
         if had {
             let ok = serde_json::to_vec_pretty(&v).ok().is_some_and(|b| fs::write(&p, b).is_ok());
-            if !ok { let _ = fs::remove_file(&p); }
-            out.push(e.file_name().to_string_lossy().trim_end_matches(".json").to_owned());
+            if ok { out.push(name); } else { let _ = fs::remove_file(&p); unreadable.push(name); }
         }
     }
-    out
+    (out, unreadable)
 }
 
 fn safe_name(n: &std::ffi::OsStr) -> Option<&str> {
@@ -2747,7 +2748,14 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("A.json"), r#"{"name":"A","studio":{"after":"x","icon":"I","effect":"screen"}}"#).unwrap();
         fs::write(dir.join("B.json"), r#"{"name":"B","studio":{"icon":"I"}}"#).unwrap();
-        assert_eq!(strip_scene_commands(&dir), vec!["A".to_string()]);
+        // The GUI's parser reads these three; this one does not, or finds no object.
+        fs::write(dir.join("C.json"), r#"{"name":"\ud800","command":"x"}"#).unwrap();
+        fs::write(dir.join("D.json"), format!(r#"{{"command":"x","deep":{}{}}}"#, "[".repeat(200), "]".repeat(200))).unwrap();
+        fs::write(dir.join("E.json"), "[]").unwrap();
+        let (dropped, mut unreadable) = strip_scene_commands(&dir);
+        unreadable.sort();
+        assert_eq!((dropped, unreadable), (vec!["A".to_string()], vec!["C".to_string(), "D".to_string(), "E".to_string()]));
+        assert!(!dir.join("C.json").exists() && !dir.join("D.json").exists() && dir.join("B.json").exists());
         let a: Value = serde_json::from_str(&fs::read_to_string(dir.join("A.json")).unwrap()).unwrap();
         assert_eq!(a["studio"], json!({"icon": "I", "effect": "screen"}));
         // An old archive's grant is skipped by the restore's copier.

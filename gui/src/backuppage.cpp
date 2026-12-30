@@ -1146,6 +1146,8 @@ void BackupPage::configRestore() {
                             if (!u.value("ok").toBool()) { finished(tr("Restoring the user files failed: ") + str(u, "error"), false); return; }
                             for (const QJsonValue &d : u.value("commands_dropped").toArray())
                                 log(tr("scene \"%1\": its Command step and Studio actions were not restored (re-enter them in the scene editor)").arg(d.toString()));
+                            for (const QJsonValue &d : u.value("scenes_dropped").toArray())
+                                log(tr("scene \"%1\" was not restored: its file is damaged").arg(d.toString()), theme::WARN);
                             finished(tr("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
                             QMessageBox ask(QMessageBox::Information, tr("Configuration restored"),
                                             tr("Centurion has to restart to load the restored configuration."),
