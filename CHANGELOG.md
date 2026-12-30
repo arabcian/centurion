@@ -14,6 +14,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   of those BIOS versions were not read. Power profiles, Custom mode, PL1, PL2 and the charge type work through the kernel's own interfaces.
   Mapped from an archive of the laptop, not yet tried on one.
 
+### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 ## [2026.12.4] - 2026-12-30
 
 ### Fixed: the medium findings of the December review
