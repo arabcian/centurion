@@ -5127,6 +5127,10 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <translation>Fanın azami hızı okunamıyor; sabit hız istenmedi.</translation>
         </message>
         <message>
+            <source>The fan crash guard is not running: if Centurion crashes, a fixed fan speed stays.</source>
+            <translation>Fan çökme koruması çalışmıyor: Centurion çökerse sabit fan hızı olduğu gibi kalır.</translation>
+        </message>
+        <message>
             <source>Fan recovery is not yet verified; manual request blocked.</source>
             <translation>Otomatik'e dönüş henüz doğrulanmadı; elle ayar isteği engellendi.</translation>
         </message>
