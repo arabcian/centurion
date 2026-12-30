@@ -52,7 +52,7 @@
 
 use centurion_helpers::*;
 use serde_json::{json, Value};
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 const MAX_STDIN_BYTES: usize = 4 * 1024;
@@ -489,8 +489,15 @@ fn cooling_recovery(obj: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// True when the GUI gave the watch up itself; false when its end of the pipe just closed.
-fn released(input: impl BufRead) -> bool {
-    input.lines().map_while(Result::ok).any(|line| line == "release")
+fn released(mut input: impl BufRead) -> bool {
+    loop {
+        let mut line = Vec::new();
+        // No message is longer; without a limit an endless line fills the memory of a root process.
+        match input.by_ref().take(64).read_until(b'\n', &mut line) {
+            Ok(1..=63) => if line == b"release\n" { return true; },
+            _ => return false,
+        }
+    }
 }
 
 /// The GUI's temperature guard is a timer in its own process. This one outlives it: a fixed speed it
@@ -547,6 +554,8 @@ mod tests {
         assert!(released(&b"{\"fan_guard\":true}\nrelease\n"[..]));
         assert!(!released(&b"{\"fan_guard\":true}\n"[..]));
         assert!(!released(&b""[..]));
+        let long = [vec![b'x'; 100], b"\nrelease\n".to_vec()].concat();
+        assert!(!released(&long[..]), "a line longer than any message ends the watch");
     }
     #[test]
     fn device_keys() {
