@@ -333,12 +333,14 @@ static const QHash<QString, const char *> DESCRIPTIONS{
 
 /// The description of a profile in the interface language; `fallback` for one that has none.
 static QString profileDescription(const QString &p, const QString &fallback = QString()) {
-    const auto it = DESCRIPTIONS.find(p);
+    if (p == QLatin1String("performance") && pp::meaning(p) != p)
+        return HomeTab::tr("Highest BIOS limits, only with the full-power adapter. This kernel calls it \"performance\".");
+    const auto it = DESCRIPTIONS.find(pp::meaning(p));
     return it == DESCRIPTIONS.end() ? fallback : QCoreApplication::translate("HomeTab", *it);
 }
 
 QString HomeTab::profileLabel(const QString &p, bool translated) {
-    if (auto it = LABELS.find(p); it != LABELS.end()) return translated ? tr(*it) : QString::fromLatin1(*it);
+    if (auto it = LABELS.find(pp::meaning(p)); it != LABELS.end()) return translated ? tr(*it) : QString::fromLatin1(*it);
     QString t = p;
     t.replace('-', ' ');
     if (!t.isEmpty()) t[0] = t[0].toUpper();
@@ -366,11 +368,11 @@ static QLabel *muted(const QString &text, QWidget *parent = nullptr) {
 }
 
 static QPushButton *profileButton(const QString &label, const QString &profile) {
-    if (theme::experimentalEnabled()) return new homeparts::GemButton(label, profile);
+    if (theme::experimentalEnabled()) return new homeparts::GemButton(label, pp::meaning(profile));
     auto *b = new QPushButton(label);
     b->setCheckable(true);
     b->setCursor(Qt::PointingHandCursor);
-    b->setIcon(sceneicons::powerIcon(profile));  // as in the tray menu and the notifications
+    b->setIcon(sceneicons::powerIcon(pp::meaning(profile)));  // as in the tray menu and the notifications
     b->setIconSize(QSize(22, 22));
     // Rows grow a little into the card's height instead of leaving it empty.
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -385,7 +387,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
         b->setMinimumWidth(b->sizeHint().width() + std::max(0, extra));
     };
     theme::bindPresentation(b, [b, profile, reserveBold] {
-        const QString accent = theme::profileAccent(profile);
+        const QString accent = theme::profileAccent(pp::meaning(profile));
         const QByteArray a = accent.toLatin1();
         // A plate per profile with its LED colour on the left edge; the active one is lit
         // (a wash of its colour fading to the right, a matching hairline frame).
@@ -3715,7 +3717,7 @@ void HomeTab::showStatus(const QString &msg, int timeoutMs) {
 
 void HomeTab::updateDescription(const std::optional<QString> &p) {
     if (description_) description_->setText(p ? profileDescription(*p) : QString());
-    if (medal_) medal_->setProfile(p.value_or(QString()));
+    if (medal_) medal_->setProfile(pp::meaning(p.value_or(QString())));
     if (medalName_) medalName_->setText(p ? profileLabel(*p) : QStringLiteral("—"));
 }
 

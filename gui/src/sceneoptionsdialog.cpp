@@ -768,7 +768,8 @@ void SceneOptionsDialog::check() {
         works_->setText(tr("Works with this scene (%1).").arg(HomeTab::profileLabel(profile)));
     else {
         QString text = profile.isEmpty() ? tr("Has no effect: this scene sets no power profile.") : tr("Has no effect: this scene uses %1.").arg(HomeTab::profileLabel(profile));
-        text += QLatin1Char(' ') + tr("Only Performance and Balanced Performance are stepped down.");
+        text += QLatin1Char(' ') + tr("Only %1 and %2 are stepped down.").arg(HomeTab::profileLabel(QStringLiteral("performance")),
+                                                                          HomeTab::profileLabel(QStringLiteral("balanced-performance")));
         if (profile == QLatin1String("custom")) text += QLatin1Char(' ') + tr("In Custom, set the CPU and GPU temperature in the firmware limits instead.");
         works_->setText(text);
     }

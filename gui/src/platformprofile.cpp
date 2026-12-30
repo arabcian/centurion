@@ -167,6 +167,18 @@ QStringList offeredProfiles(const std::optional<Handler> &h) {
     return out;
 }
 
+bool extremeAsPerformance() {
+    // Asked for every label: read once, and again only while no driver has answered.
+    static std::optional<bool> known;
+    static QString from;
+    if (!known || from != CLASS_DIR) {
+        const auto h = primaryHandler();
+        from = CLASS_DIR;
+        known = h ? std::optional(extremeAsPerformance(h->name, h->choices)) : std::nullopt;
+    }
+    return known.value_or(false);
+}
+
 // ── change notifications ────────────────────────────────────────────────────
 
 static constexpr int SAFETY_POLL_MS = 30000, FALLBACK_POLL_MS = 2500;

@@ -51,7 +51,7 @@ inline bool blocksDeferredGpu(const QString &step, const QString &state, bool ok
 
 /// WMI limits that remain when the NVIDIA GPU is off: CPU limits can use the same helper request.
 inline QJsonObject withoutGpuLimits(QJsonObject values) {
-    for (const auto key : {"ctgp", "boost_up", "boost_down"}) values.remove(QLatin1String(key));
+    for (const auto key : {"ctgp", "boost_up", "boost_down", "gpu_temp", "ac_offset"}) values.remove(QLatin1String(key));
     return values;
 }
 

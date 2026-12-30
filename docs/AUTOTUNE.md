@@ -805,6 +805,7 @@ that governor is in use. At most two values each. `cpu.wake_latency_ccd1` is tri
 **Settings the benchmarks cannot judge.** `vm.overcommit_memory` with its companions
 (`vm.overcommit_ratio`, `vm.user_reserve_kbytes`, `vm.admin_reserve_kbytes`),
 `vm.lowmem_reserve_ratio_dma32`, `kernel.sched_rr_timeslice_ms`, `kernel.watchdog_thresh`,
+`kernel.watchdog_cpumask`, `net.tcp_ecn_option`,
 `kernel.split_lock_mitigate` and `fs.fuse_max_pages_limit` are out of the plan. No
 benchmark depends on them, and strict overcommit (2) can stop a game, a browser or Wine
 from starting while memory is free: that is never tried unattended. What an older

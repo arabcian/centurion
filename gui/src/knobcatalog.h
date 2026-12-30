@@ -352,6 +352,8 @@ inline constexpr Entry ENTRIES[] = {
      "net tcp fastopen blackhole tcp_fastopen_blackhole_timeout_sec fast open sorun molası"},
     {"net.tcp_ecn_fallback", 2, "net.tcp", QT_TRANSLATE_NOOP("Knobs", "Retry without ECN"), QT_TRANSLATE_NOOP("Knobs", "Tries again without ECN when a network drops the first packets"),
      "net tcp ecn fallback tcp_ecn_fallback olmadan yeniden dene"},
+    {"net.tcp_ecn_option", 2, "net.tcp", QT_TRANSLATE_NOOP("Knobs", "AccECN counters"), QT_TRANSLATE_NOOP("Knobs", "How often Accurate ECN adds its byte counters to a packet; only with TCP ECN at 3, 4 or 5"),
+     "net tcp ecn option tcp_ecn_option accecn accurate doğru tıkanıklık sayaçları"},
     {"net.tcp_base_mss", 2, "net.tcp", QT_TRANSLATE_NOOP("Knobs", "First probe size"), QT_TRANSLATE_NOOP("Knobs", "Packet size path probing starts from"),
      "net tcp base mss tcp_base_mss i̇lk yoklama boyutu"},
     {"net.tcp_probe_interval", 2, "net.tcp", QT_TRANSLATE_NOOP("Knobs", "Time between size probes"), QT_TRANSLATE_NOOP("Knobs", "Seconds until path probing tries a larger packet again"),
@@ -938,6 +940,8 @@ inline constexpr Entry ENTRIES[] = {
     // Scheduler: housekeeping
     {"kernel.watchdog_thresh", 2, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Lock-up alarm after"), QT_TRANSLATE_NOOP("Knobs", "Seconds without progress before a hung CPU is reported; 0 turns the detectors off"),
      "kilitlenme uyarısı süresi watchdog freeze donma"},
+    {"kernel.watchdog_cpumask", 2, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Cores watched for lock-ups"), QT_TRANSLATE_NOOP("Knobs", "Keeps the lock-up detector's timer off the game's cores; a hang there is then not reported"),
+     "kilitlenme gözcüsü çekirdek watchdog cpumask ccd x3d p-core e-core jitter donma"},
     {"sched.numa_scan_size_mb", 2, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Memory nodes: checked per pass"), QT_TRANSLATE_NOOP("Knobs", "Memory looked at in one pass; no effect with one memory node (MB)"),
      "bellek düğümleri geçiş başına numa"},
     {"sched.numa_scan_period_min_ms", 2, "sch.kernel", QT_TRANSLATE_NOOP("Knobs", "Memory nodes: shortest pause"), QT_TRANSLATE_NOOP("Knobs", "Least time between two passes; no effect with one memory node (ms)"),

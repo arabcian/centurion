@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
 #include <QSet>
@@ -145,6 +146,15 @@ static Report throttling(const Sources &src) {
     }
     const QString boost = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"), 10);
     if (!boost.isEmpty()) t.add({tr("Boost"), boost == QStringLiteral("1") ? tr("on") : tr("off"), tr("off holds the CPU at its base clock")}, boost == QStringLiteral("0") ? Level::Review : Level::Ok);
+    // intel_pstate has its own switch, and the firmware one above it (MSR 0x1A0 bit 38, as root last read it).
+    if (const QString noTurbo = rd(root, QStringLiteral("/sys/devices/system/cpu/intel_pstate/no_turbo"), 10); boost.isEmpty() && !noTurbo.isEmpty()) {
+        const bool firmware = QJsonDocument::fromJson(rd(root, QStringLiteral("/run/centurion/debugfs.json"), 256 * 1024).toUtf8()).object()
+                                  .value(QStringLiteral("firmware#turbo_off")).toBool();
+        t.add({tr("Boost"), firmware ? tr("switched off by the firmware") : noTurbo == QStringLiteral("1") ? tr("off") : tr("on"), tr("off holds the CPU at its base clock")},
+              firmware || noTurbo == QStringLiteral("1") ? Level::Review : Level::Ok);
+        if (firmware) r.add(Level::Review, tr("The firmware has switched turbo off"), tr("The CPU stays at its base clock (MSR 0x1A0 bit 38). Linux cannot switch it back on."),
+                            tr("Try another power profile, then the BIOS setup."));
+    }
     const QString profile = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"), 40);
     if (!profile.isEmpty()) t.add({tr("Platform profile"), profile, tr("the firmware's power and fan target")}, profile.contains(QStringLiteral("quiet")) || profile.contains(QStringLiteral("low-power")) ? Level::Info : Level::Ok);
     // Thermal zones near a passive trip point.
@@ -156,7 +166,7 @@ static Report throttling(const Sources &src) {
             if (type.isEmpty()) break;
             if (type != QStringLiteral("passive")) continue;
             const double trip = num(root, base + QStringLiteral("/trip_point_%1_temp").arg(i)) / 1000;
-            if (std::isfinite(temp) && std::isfinite(trip) && temp >= trip - 3)
+            if (std::isfinite(temp) && std::isfinite(trip) && trip > 0 && temp >= trip - 3)  // 0 °C and below: a trip the firmware left out
                 t.add({tr("Thermal zone %1").arg(rd(root, base + QStringLiteral("/type"), 40)), tr("%1 °C, passive at %2 °C").arg(fmt(temp, 0), fmt(trip, 0)),
                        tr("the kernel is reducing speed for this zone")}, Level::Review);
         }
@@ -727,8 +737,10 @@ static Report sensorReliability(const Sources &src) {
             QString state = tr("ok");
             Level l = Level::Ok;
             if (!ok) { state = tr("cannot be read"); l = Level::Review; }
+            // A sensor slot the drive does not fill reads 273 K, which is -0.15 °C.
+            else if (name == QLatin1String("nvme") && v <= 0) { state = tr("no sensor"); l = Level::Info; }
             else if (v < -20 || v > 150 || v == 0) { state = tr("impossible value"); l = Level::Review; }
-            if (l != Level::Ok) ++bad;
+            if (l == Level::Review) ++bad;
             t.add({name + QLatin1Char('/') + f.section(QLatin1Char('_'), 0, 0), ok ? fmt(v, 1) + QStringLiteral(" °C") : QStringLiteral("—"), state}, l);
         }
     }

@@ -45,6 +45,16 @@ int main(int argc, char **argv) {
         put(r, "/etc/tlp.d/99-off.conf", "TLP_ENABLE=0\n");
         CHECK(!pp::tlpManagesProfile(r));                                   // TLP disabled: applies nothing
     }
+    {   // Extreme under the kernel's word "performance" (Linux before 7.0), and the cases that keep their names.
+        const QStringList old{"low-power", "balanced", "balanced-performance", "performance", "custom"};
+        const QString gz = QStringLiteral("lenovo-wmi-gamezone");
+        CHECK(pp::extremeAsPerformance(gz, old));
+        CHECK(!pp::extremeAsPerformance(gz, {"low-power", "balanced", "performance", "max-power"}));
+        CHECK(!pp::extremeAsPerformance(gz, {"low-power", "balanced", "performance"}));
+        CHECK(!pp::extremeAsPerformance(QStringLiteral("ideapad-laptop"), old));
+        CHECK(pp::meaningOf("performance", true) == "max-power" && pp::meaningOf("balanced-performance", true) == "performance");
+        CHECK(pp::meaningOf("balanced", true) == "balanced" && pp::meaningOf("performance", false) == "performance");
+    }
     {   using profileverify::Action; using profileverify::decide;
         const QString bal = QStringLiteral("balanced"), perf = QStringLiteral("performance"), custom = QStringLiteral("custom");
         CHECK(decide(std::nullopt, perf, false) == Action::Nothing);           // unreadable: never write

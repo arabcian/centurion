@@ -27,6 +27,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The fan curve of the Legion Pro 5 16IRX8 can be written on every KWCN BIOS**, in the Custom profile only. The
   calls are those of Lenovo Legion Toolkit, which has no BIOS limit for this model, and the table is read back twice. A table the firmware has not
   filled yet is explained instead of being called unsupported. Not yet tried by Centurion on this laptop.
+- **Four more limits on the Legion Pro 5 16IRX8 (KWCN47WW and KWCN54WW), in Custom only:** the CPU limit while CPU and GPU are both loaded, the CPU and
+  the GPU temperature limit, and the extra total power on the full-power adapter. Range, step and default come from the BIOS's own list, a limit it does
+  not list is not written, and every value is read back. The CPU temperature limit shares a register with *TCC offset* and Intel Undervolt; the
+  page says so when they differ. Mapped from KWCN54WW's ACPI tables, not yet tried on a laptop.
+- **The "Custom in Fn+Q" switch is shown on this laptop only if the BIOS lists it.**
+- **The profile the kernel calls `performance` is named Extreme where it is Extreme.** Kernels before Linux 7.0 use that word for Lenovo's Extreme mode
+  and `balanced-performance` for Performance, when both are offered. Home, tray, scenes and the game overlay now say what the profile does; what is
+  written stays the same. A scene that uses `performance` there warns that the word changes its meaning with Linux 7.0.
+- A limit the kernel lists without a range (0 to 0) says "Not supported by this BIOS".
+
+### Intel
+- **Turbo switched off by the firmware is recognised** (MSR 0x1A0 bit 38). Optimize, Undervolt and Health Center say so, and Optimize no longer
+  tries to switch on what Linux cannot.
+- **PL4 is found where only the MMIO copy of the limits has it**, as on Raptor Lake HX. The stock value remembers its interface; the two are never mixed.
+- **PL1 and PL2 in Optimize:** the CPU's rated power (TDP) is no longer taken for the highest value allowed. The ceiling is the one the laptop's firmware
+  names. The row shows the lower of the MSR and MMIO limits, the one the CPU follows, and lists both.
+
+### Optimize
+- **New: Lockup watchdog CPUs** (`kernel.watchdog_cpumask`, Kernel Tuning) keeps the lock-up detector's timer off the game's cores, and **AccECN counters
+  in the TCP header** (`net.tcp_ecn_option`, Network Tuning). TCP ECN takes 3, 4 and 5 where the kernel has Accurate ECN. No preset sets any of them.
+- **PCIe link speed cap:** a device that is slower than its port no longer reads as a cap that somebody set.
+
+### Health and hardware report
+- An NVMe drive that reports 0 °C counts as having no sensor, and a trip point of 0 °C is ignored.
+- `lpm-collect.sh` collects the size of HID feature reports, and disassembles the ACPI tables one by one when they cannot be read together.
 
 ## [2026.12.4] - 2026-12-30
 

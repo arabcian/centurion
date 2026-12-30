@@ -565,7 +565,7 @@ pub fn group_of(key: &str, table: &str) -> &'static str {
     if dev_key(key) { return "devices"; }
     if key.starts_with("kernel.sched_burst_") || matches!(key, "kernel.sched_bore" | "kernel.infinity_smt_divisor") { return "bore"; }
     // What puts a CPU to sleep, and what wakes it without work.
-    if key.starts_with("cpu.wake_latency") || matches!(key, "cpu.idle_governor" | "cpu.cstate_max" | "kernel.nmi_watchdog" | "kernel.watchdog_thresh" | "kernel.timer_migration" | "vm.stat_interval") { return "idle"; }
+    if key.starts_with("cpu.wake_latency") || matches!(key, "cpu.idle_governor" | "cpu.cstate_max" | "kernel.nmi_watchdog" | "kernel.watchdog_thresh" | "kernel.watchdog_cpumask" | "kernel.timer_migration" | "vm.stat_interval") { return "idle"; }
     // Where a task runs, as opposed to when.
     if ["sched.llc_", "sched.mc_", "sched.pkg_", "sched.feat_wa_"].iter().any(|p| key.starts_with(p))
         || matches!(key, "sched.migration_cost_ns" | "sched.nr_migrate" | "sched.cgroup_mode" | "sched.feat_sis_util" | "sched.feat_ni_random" | "sched.feat_ttwu_queue"
@@ -607,6 +607,8 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("vm.admin_reserve_kbytes", "an emergency reserve, not a cost"), ("vm.lowmem_reserve_ratio_dma32", "an emergency reserve, not a cost"),
     ("kernel.sched_rr_timeslice_ms", "SCHED_RR programs only: none in the benchmarks"),
     ("kernel.watchdog_thresh", "when a lockup is reported: behaviour, not performance"),
+    ("kernel.watchdog_cpumask", "which CPUs are watched for lockups: behaviour, not performance"),
+    ("net.tcp_ecn_option", "acts on Accurate ECN connections only: no network benchmark"),
     ("kernel.split_lock_mitigate", "no split locks in the benchmarks: unmeasurable"),
     ("fs.fuse_max_pages_limit", "FUSE file systems mounted afterwards only"),
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
@@ -4072,7 +4074,7 @@ mod tests {
     #[test]
     fn settings_the_benchmarks_cannot_judge_are_never_tested() {
         for k in ["vm.overcommit_memory", "vm.overcommit_ratio", "vm.user_reserve_kbytes", "vm.admin_reserve_kbytes", "vm.lowmem_reserve_ratio_dma32",
-                  "kernel.sched_rr_timeslice_ms", "kernel.watchdog_thresh", "kernel.split_lock_mitigate", "fs.fuse_max_pages_limit"] {
+                  "kernel.sched_rr_timeslice_ms", "kernel.watchdog_thresh", "kernel.watchdog_cpumask", "net.tcp_ecn_option", "kernel.split_lock_mitigate", "fs.fuse_max_pages_limit"] {
             assert!(crate::tune::find(k).is_some(), "{k}");
             assert!(why_excluded(k).is_some_and(|w| !w.is_empty()), "{k}");
         }

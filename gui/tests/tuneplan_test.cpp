@@ -208,7 +208,7 @@ static void names(const QString &table) {
         CHECK(good);
         owner.insert(name, key);
     }
-    CHECK(rows >= 592);
+    CHECK(rows >= 594);
     for (const Entry &e : ENTRIES) CHECK(used.contains(QLatin1String(e.key)));
     CHECK(title("f2fs.fs2.live.gc_idle") == "Cleaning while idle · F2FS 2" && title("zram.1_mem_limit_bytes") == "Most RAM used · zram 1");
     CHECK(baseKey("zram.writeback_batch") == "zram.writeback_batch" && baseKey("disk.apm_0") == "disk.apm" && section("f2fs.fs1.readdir_ra") == section("btrfs.discard_max_size"));
