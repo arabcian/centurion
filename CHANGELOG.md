@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 
+### Fixed: ways back that could be lost
+- **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
+  previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
+
 ### Lenovo firmware
 - **Lenovo's firmware interfaces are found again on kernels that number every WMI device** (`CONFIG_ACPI_WMI_LEGACY_DEVICE_NAMES` off, as in Gentoo's
   distribution kernel 6.18). The fan curve, fan speeds, firmware switches, lights, GPU limits and the capability list were reported as missing there, on

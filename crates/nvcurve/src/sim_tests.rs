@@ -392,6 +392,24 @@ fn one_failed_call_does_not_keep_a_trial() {
     } } } }
 }
 
+/// The driver refuses everything from one call of the apply on, its own rollback included: the trial is not over until
+/// the card is back at the baseline or at stock.
+#[test]
+fn a_failed_apply_does_not_strand_its_trial() {
+    for (a, b) in TRIALS { for fault in [Fault::Refused, Fault::Late] { for on in [false, true] { for at in 1.. {
+        let before = armed(a, b);
+        sim::card(|c| { c.calls = 0; c.fault = Some((at, fault, on)); });
+        let result = run(b);
+        if sim::card(|c| c.hit.is_none()) { break; }
+        let Err((_, e)) = result else { continue };
+        crate::trial::failed(Some(TRIAL_ID), &e);
+        sim::card(|c| c.fault = None);
+        crate::trial::before_write().unwrap();
+        let want = if trial_state() == "restored" { before } else { trial_stock(&before, b) };
+        assert_eq!(held(), want, "{a:?} → {b:?}, {fault:?} at call {at}, on {on}, {}: {e}", trial_state());
+    } } } }
+}
+
 /// While the driver refuses everything the trial stays open and no other write gets through; once it answers, it ends.
 #[test]
 fn a_trial_that_cannot_end_yet_is_not_given_up() {

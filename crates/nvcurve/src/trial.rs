@@ -161,12 +161,8 @@ pub fn finish(id:Option<&str>) -> Result<(),String> {
 }
 pub fn failed(id:Option<&str>, why:&str) {
     if let Some(id)=id {
-        if let Ok(Some(mut v))=read() {
-            if v["request_id"]==id && v["state"]=="pending" {
-                v["state"]=json!("unknown");
-                v["detail"]=json!(why);
-                let _=save(&v);
-            }
+        if let Ok(Some(v))=read() {
+            if v["request_id"]==id && v["state"]=="pending" { let _=recover(v,why); }
         }
     }
 }

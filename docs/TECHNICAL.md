@@ -352,8 +352,8 @@ limits, 5-point curve).
   refused during a trial; `trial` = ends the trial with that ID and puts the previous settings back.
 - **End of a GPU trial** (`trial.rs`): a failed driver call is tried again. If the previous settings still
   cannot be put back, the GPU goes to stock; if that fails too the journal stays `restoring`, other GPU writes
-  are refused, and the worker and the next write try again. `unknown` means that something else changed the GPU,
-  or that the apply itself failed.
+  are refused, and the worker and the next write try again. An apply that failed ends the same way: `restored`,
+  `stock` or `restoring`. `unknown` means that something else changed the GPU.
 - **Simulated card** (`crates/nvcurve/src/sim.rs`, tests only): NvAPI and NVML entry
   points of a fake GPU behind the real apply / reset / rollback code. `sim_tests.rs`
   fails every single driver call of every switch, on drivers that behave differently.
