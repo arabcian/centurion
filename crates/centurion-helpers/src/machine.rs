@@ -531,7 +531,7 @@ fn kwcn_firmware_at(dmi: &Path) -> bool {
 
 /// Why nothing may be written through ACPI methods (acpi_call) or to the boot logo here. A 16IRX8 whose BIOS is not
 /// the one whose DSDT was read (KWCN54WW) is read-only on those paths: the archive of KWCN47WW shows the same WMI
-/// blocks, but not what their methods do. The kernel's own interfaces (profiles, PL1/PL2, charge type) stay open, and
+/// blocks, but not what their methods do. The kernel's own interfaces (profiles, charge type, PL1/PL2 where it reads them) stay open, and
 /// so does the fan curve on every KWCN BIOS (fan_table::write_gate).
 pub fn unread_firmware() -> Option<String> { unread_firmware_at(Path::new("/sys/class/dmi/id")) }
 

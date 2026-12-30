@@ -1299,7 +1299,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 if let Some(dir) = dir {
                     let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
                     if let (Some(min), Some(max), Some(_step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
-                        if !centurion_helpers::legion_wmi::zero_firmware_range(min, max) {
+                        if !centurion_helpers::legion_wmi::zero_firmware_range(min, max) && !centurion_helpers::legion_wmi::kernel_id_misses(attr) {
                             batch.push(json!({"path": dir.join("current_value"), "value": v}));
                             continue;
                         }
