@@ -7,6 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Backported from experimental
 
+#### Fixed: ways back that could be lost
+- **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
+  previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
+- **Optimize:** when a tried setting cannot be put back and `/run` is full, the record of its old value is kept and the rollback is tried again.
+- **Fan watch:** the root process that returns a fixed fan speed no longer reads a line of any length into memory. An overlong line ends the watch and
+  gives the fans back to the EC.
+
 #### Documentation
 - The handbook now covers the Optimizations views, all Health pages, CO Search, Curve Shaper and PBO, SMU telemetry and the newer
   commands. New: an index of `docs/`, CONTRIBUTING and SECURITY.
