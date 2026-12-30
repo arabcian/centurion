@@ -52,6 +52,10 @@ fn run() -> Value {
     if !oc_ok || (needs_layout && !machine::verified_firmware()) {
         return json!({"ok":false,"error":"Persistent changes require an exact verified model and BIOS","state":"original"});
     }
+    // ACPI writes are refused in legion_wmi; the boot logo is a UEFI variable and does not pass there.
+    if op == Some("boot_logo_set") {
+        if let Some(why) = machine::unread_firmware() { return json!({"ok":false,"error":why,"state":"original"}); }
+    }
     if let Some(r) = refuse_during_calibration() { return r; }
     match op {
         Some("aod_set") => memory_spd::aod_set(o.get("values"), o.get("confirm_below_safe").and_then(Value::as_bool).unwrap_or(false)),

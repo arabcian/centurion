@@ -725,6 +725,10 @@ int main(int argc, char **argv) {
 
     const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
     put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
+    // Linux 6.18 without the legacy names gives every device a number.
+    const QString hotkey = QStringLiteral("8FC0DE0C-B4E4-43FD-B0F3-8871711C1294");
+    put(root, QStringLiteral("/sys/bus/wmi/devices/") + hotkey + QStringLiteral("-32/notify_id"), "D0");
+    CHECK(wmiInventory(root).value(0xD0) == QStringList{hotkey});
     const auto inventory = wmiInventory(root);
     CHECK(inventory.value(0xE3) == QStringList{guid});
     const WmiEvent event{QStringLiteral("wmi"), QStringLiteral("PNP0C14:00"), 0xE3};

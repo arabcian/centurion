@@ -529,6 +529,17 @@ fn kwcn_firmware_at(dmi: &Path) -> bool {
     mapped_at(dmi, "82WK", "16IRX8") && read(dmi,"bios_version") == "KWCN54WW"
 }
 
+/// Why nothing may be written through ACPI methods (acpi_call) or to the boot logo here. A 16IRX8 whose BIOS is not
+/// the one whose DSDT was read (KWCN54WW) is read-only on those paths: the archive of KWCN47WW shows the same WMI
+/// blocks, but not what their methods do. The kernel's own interfaces (profiles, PL1/PL2, charge type) stay open.
+pub fn unread_firmware() -> Option<String> { unread_firmware_at(Path::new("/sys/class/dmi/id")) }
+
+fn unread_firmware_at(dmi: &Path) -> Option<String> {
+    (machine_code(&read(dmi,"product_name")).eq_ignore_ascii_case("82WK") && !kwcn_firmware_at(dmi)).then(||
+        format!("read-only on BIOS {}: only KWCN54WW's ACPI tables were read for the Legion Pro 5 16IRX8, so nothing is written \
+            through this BIOS's own methods", read(dmi,"bios_version")))
+}
+
 // Separate permission records: qualifying a memory layout never enables CPU OC.
 pub fn oc_allowed(key:&str)->bool {
     const OC_BIOS:&[(&str,&[&str])]=&[
@@ -1069,6 +1080,30 @@ mod llt_handoff_tests {
         assert!(!at("LENOVO", "82WR", "Legion Pro 7 16IRX8", "KWCN54WW"), "same BIOS family, another machine");
         assert!(!at("LENOVO", "82WK", "", "KWCN54WW") && !at("LENOVO", "82WK", "16IRX8", "KWCN54WW"));
         assert!(!at("ASUSTeK", "82WK", full, "KWCN54WW"));
+    }
+
+    #[test]
+    fn a_16irx8_with_unread_tables_is_read_only() {
+        let full = "Legion Pro 5 16IRX8";
+        let at = |mt, name, bios: &str| {
+            let d = dmi("LENOVO", mt, name, name);
+            std::fs::write(d.0.join("bios_version"), format!("{bios}\n")).unwrap();
+            unread_firmware_at(&d.0)
+        };
+        assert!(at("82WK", full, "KWCN47WW").is_some_and(|why| why.contains("KWCN47WW")));
+        assert_eq!(at("82WK", full, "KWCN54WW"), None);
+        // Anything short of the exact model and BIOS stays closed; other machine types are not concerned.
+        for (mt, name, bios) in [("82WKCTO1WW", full, "KWCN47WW"), ("82wk", full, "KWCN47WW"), ("82WK", "", "KWCN54WW"), ("82WK", full, "")] {
+            assert!(at(mt, name, bios).is_some(), "{mt} {name:?} {bios:?}");
+        }
+        for (mt, name, bios) in [("82WR", "Legion Pro 7 16IRX8", "KWCN47WW"), ("83RU", "Legion Pro 7 16AFR10H", "SMCN20WW"), ("83DF", "Legion Pro 5 16IRX9", "N0CN30WW")] {
+            assert_eq!(at(mt, name, bios), None, "{mt}");
+        }
+        // The DMI of the archive: recognised, and never taken for a 16AFR10H.
+        let d = dmi("LENOVO", "82WK", full, full);
+        let info = info_at(&d.0);
+        assert!(known_at(&d.0) && check_at(&d.0).is_ok() && !mapped_83ru_at(&d.0));
+        assert_eq!((info.series, info.generation, info.machine_type.as_str()), (Series::LegionPro5, 8, "82WK"));
     }
 
     #[test]
