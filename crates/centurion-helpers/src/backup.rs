@@ -1749,7 +1749,10 @@ fn config_backup_inner(req: &Value) -> Result<Value, String> {
     if !o.status.success() {
         return Err(format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
+    // On the disk before it has its name: the copies made before a firmware write or a restore are needed after a crash.
+    File::open(&partial).and_then(|f| f.sync_all()).map_err(|e| format!("{}: {e}", partial.display()))?;
     fs::rename(&partial, &fin).map_err(|e| format!("{}: {e}", fin.display()))?;
+    fsync_dir(&dest);
     // Hand-restore instructions next to the archive (best effort).
     let guide = crate::restore_guide::guide_path(&fin);
     let c = &manifest["contents"];
