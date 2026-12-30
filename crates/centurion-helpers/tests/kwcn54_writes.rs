@@ -1,7 +1,7 @@
-//! What reaches the firmware of a Legion Pro 5 16IRX8 (82WK, BIOS KWCN54WW): every WMAE and WMAF write, byte for byte.
+//! What reaches the firmware of a Legion Pro 5 16IRX8 (82WK, BIOS KWCN54WW or KWCN47WW): every WMAE and WMAF write, byte for byte.
 //!
 //! Like tune_trial.rs, each test runs again inside its own mount namespace, with a made-up laptop in /sys, /run and /proc.
-//! acpi_call is replaced by an EC that answers as that BIOS's DSDT does, so nothing reaches real hardware. Without root
+//! acpi_call is replaced by an EC that answers as their DSDT does (the same `\_SB.GZFD` in both), so nothing reaches real hardware. Without root
 //! or unprivileged user namespaces the tests say so and pass, unless CENTURION_REQUIRE_NAMESPACE is set (CI does).
 
 use centurion_helpers::{calctx, legion_wmi as wmi};
@@ -16,6 +16,8 @@ const BOOST: u32 = 0x0201_0000;
 /// The Dynamic Boost floor: readable, but this BIOS sets it back to 0 after every write.
 const FLOOR: u32 = 0x020B_0000;
 const TAU: u32 = 0x0107_0000;
+const PL1: u32 = 0x0102_0000;
+const PL2: u32 = 0x0101_0000;
 /// A plain on/off switch (Custom mode in Fn+Q).
 const SWITCH: u32 = 0x0010_0000;
 
@@ -85,8 +87,8 @@ fn isolated(test: &str, parts: &[Part]) {
 
 // ── the firmware ────────────────────────────────────────────────────────────
 
-struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
-static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, lost: 0, unreadable: false, writes: Vec::new(),
+struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, pl1: u32, pl2: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
+static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, pl1: 70, pl2: 119, lost: 0, unreadable: false, writes: Vec::new(),
     fans: [1, 2, 3, 4, 5, 6, 7, 8, 8, 8], stuck: false, fan_calls: Vec::new() });
 fn ec(change: impl FnOnce(&mut Ec)) { change(&mut EC.lock().unwrap()); }
 fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
@@ -114,7 +116,7 @@ fn firmware(call: &str) -> String {
         return format!("{{{}}}", bytes.join(", "));
     }
     if let Some(id) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x11 ") {
-        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [FLOOR] => 0, [SWITCH] => ec.switch, _ => return "Error: AE_NOT_FOUND".into() };
+        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [PL1] => ec.pl1, [PL2] => ec.pl2, [FLOOR] => 0, [SWITCH] => ec.switch, _ => return "Error: AE_NOT_FOUND".into() };
         return if ec.unreadable { "Error: AE_TIME".into() } else { format!("0x{value:x}") };
     }
     if let Some(request) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x12 ") {
@@ -125,6 +127,8 @@ fn firmware(call: &str) -> String {
             TAU => ec.tau = if SECONDS.contains(&value) { value } else { 56 },
             BOOST => ec.boost = value & 0xFF,
             CTGP => ec.ctgp = value & 0xFF,
+            PL1 => ec.pl1 = value & 0xFF,
+            PL2 => ec.pl2 = value & 0xFF,
             SWITCH => ec.switch = value,
             _ => panic!("a write to an id nobody asked for: {call}"),
         }
@@ -166,18 +170,20 @@ fn only_listed_values_reach_the_firmware() {
         for values in cases { assert!(!apply(values.clone()), "{values}"); }
         assert_eq!(sent(), [], "a refused request writes nothing");
     }
+    fn listed_only() {
+        assert!(apply(json!({"ctgp": 115, "boost_up": 25, "pl1_tau": 160})));
+        let mut writes = sent();
+        writes.sort_unstable();
+        assert_eq!(writes, [(TAU, 160), (BOOST, 25), (CTGP, 115)]);
+        refused(&[json!({"ctgp": 0}), json!({"ctgp": -80}), json!({"ctgp": 80.5}), json!({"ctgp": "80"}), json!({"ctgp": null}), json!({"ctgp": 83}),
+            json!({"ctgp": 120}), json!({"ctgp": (1i64 << 32) + 80}), json!({"ctgp": u64::MAX}), json!({"boost_up": 0}), json!({"boost_up": 30}),
+            json!({"boost_down": 5}), json!({"pl1_tau": 0}), json!({"pl1_tau": 43}), json!({"pl1_tau": 161}), json!({"pl1_tau": 56, "ctgp": 120}), json!({"other": 1})]);
+        std::fs::write(PROFILE, "balanced").unwrap();
+        refused(&[json!({"ctgp": 80}), json!({"pl1_tau": 56})]);
+    }
     isolated("only_listed_values_reach_the_firmware", &[
-        ("listed", &[], || {
-            assert!(apply(json!({"ctgp": 115, "boost_up": 25, "pl1_tau": 160})));
-            let mut writes = sent();
-            writes.sort_unstable();
-            assert_eq!(writes, [(TAU, 160), (BOOST, 25), (CTGP, 115)]);
-            refused(&[json!({"ctgp": 0}), json!({"ctgp": -80}), json!({"ctgp": 80.5}), json!({"ctgp": "80"}), json!({"ctgp": null}), json!({"ctgp": 83}),
-                json!({"ctgp": 120}), json!({"ctgp": (1i64 << 32) + 80}), json!({"ctgp": u64::MAX}), json!({"boost_up": 0}), json!({"boost_up": 30}),
-                json!({"boost_down": 5}), json!({"pl1_tau": 0}), json!({"pl1_tau": 43}), json!({"pl1_tau": 161}), json!({"pl1_tau": 56, "ctgp": 120}), json!({"other": 1})]);
-            std::fs::write(PROFILE, "balanced").unwrap();
-            refused(&[json!({"ctgp": 80}), json!({"pl1_tau": 56})]);
-        }),
+        ("listed", &[], listed_only),
+        ("listed on KWCN47WW", &[("LAB_BIOS", "KWCN47WW")], listed_only),
         // A range from the kernel does not widen the list, neither here nor for a sysfs write.
         ("ranged", &[], || {
             kernel_attribute("ppt_pl1_tau", 56, 20, 160);
@@ -216,6 +222,46 @@ fn rollback_writes_back_only_a_plausible_value() {
     ]);
 }
 
+/// The kernel's attribute gives the range; its current_value (0, its id is none of this BIOS's) is not used.
+#[test]
+fn pl1_and_pl2_go_through_the_firmware_method() {
+    fn both_limits() {
+        for values in [json!({"spl": 80}), json!({"sppt": 100})] { assert!(!apply(values.clone()), "no kernel range, no write: {values}"); }
+        kernel_attribute("ppt_pl1_spl", 0, 30, 135);
+        kernel_attribute("ppt_pl2_sppt", 0, 55, 190);
+        for values in [json!({"spl": 0}), json!({"spl": 29}), json!({"spl": 136}), json!({"sppt": 54}), json!({"sppt": 191}), json!({"spl": 80, "sppt": 191})] {
+            assert!(!apply(values.clone()), "{values}");
+        }
+        assert_eq!(sent(), []);
+        assert_eq!((wmi::read_feature("spl"), wmi::read_feature("sppt")), (Ok(70), Ok(119)));
+        let status = &wmi::status(false)["values"];
+        assert_eq!([&status["spl"]["value"], &status["spl"]["min"], &status["spl"]["max"], &status["spl"]["writable"]], [&json!(70), &json!(30), &json!(135), &json!(true)]);
+        assert!(apply(json!({"spl": 130, "sppt": 150})));
+        let mut writes = sent();
+        writes.sort_unstable();
+        assert_eq!(writes, [(PL2, 150), (PL1, 130)]);
+        // One is not taken: the other goes back.
+        ec(|e| e.lost = PL1);
+        assert!(!apply(json!({"spl": 60, "sppt": 100})));
+        assert_eq!(EC.lock().unwrap().pl2, 150);
+        ec(|e| { e.lost = 0; e.pl1 = 0; e.writes.clear(); });
+        assert!(!apply(json!({"spl": 80})), "0 W is no value to go back to");
+        ec(|e| e.pl1 = 70);
+        std::fs::write(PROFILE, "balanced").unwrap();
+        assert!(!apply(json!({"spl": 80})));
+        assert_eq!(sent(), []);
+    }
+    isolated("pl1_and_pl2_go_through_the_firmware_method", &[
+        ("KWCN54WW", &[], both_limits),
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW")], both_limits),
+        ("unread tables", &[("LAB_BIOS", "KWCN53WW")], || {
+            kernel_attribute("ppt_pl1_spl", 0, 30, 135);
+            assert!(!wmi::kernel_id_misses("ppt_pl1_spl") && !apply(json!({"spl": 80})));
+            assert_eq!(sent(), []);
+        }),
+    ]);
+}
+
 #[test]
 fn other_firmware_keeps_its_own_rules() {
     fn untouched() {
@@ -231,15 +277,15 @@ fn other_firmware_keeps_its_own_rules() {
     ]);
 }
 
-/// KWCN47WW: the interfaces of the archive are the kernel's PL1 30-135 W and PL2 55-190 W, and PL3 without a range.
+/// KWCN53WW: the kernel's PL1 30-135 W and PL2 55-190 W, and PL3 without a range, as in the archive of a KWCN47WW.
 /// Its ACPI tables were not read: its own switches are shown, and nothing is written through them.
 #[test]
 fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
     fn switch_on() -> Value { wmi::wmae_toggle_set("fnq_custom", true) }
     isolated("a_bios_with_unread_tables_is_read_only_beside_the_kernel", &[
-        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], || {
+        ("KWCN53WW", &[("LAB_BIOS", "KWCN53WW"), ("LAB_WMI_SUFFIX", "-8")], || {
             assert_eq!(wmi::wmae_toggles_get()["toggles"]["fnq_custom"], false, "still readable");
-            for reply in [switch_on(), wmi::set_igpu_mode(1, true)] { assert!(reply["error"].as_str().unwrap().contains("read-only on BIOS KWCN47WW"), "{reply}"); }
+            for reply in [switch_on(), wmi::set_igpu_mode(1, true)] { assert!(reply["error"].as_str().unwrap().contains("read-only on BIOS KWCN53WW"), "{reply}"); }
             for values in [json!({"ctgp": 100}), json!({"boost_up": 15}), json!({"pl1_tau": 64})] { assert!(!apply(values.clone()), "{values}"); }
 
             assert!(!apply(json!({"spl": 80})), "no kernel attribute, no write");
@@ -250,12 +296,13 @@ fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
                 assert!(!apply(values.clone()), "{values}");
             }
             assert!(apply(json!({"spl": 135, "sppt": 190})) && apply(json!({"spl": 30, "sppt": 55})));
-            // Outside Custom the kernel reports 0, as in the archive: no value to go back to, so no write.
+            // The kernel reports 0, as in the archive: no value to go back to, so no write.
             kernel_attribute("ppt_pl1_spl", 0, 30, 135);
             assert!(!apply(json!({"spl": 80})));
             assert_eq!(sent(), []);
         }),
         ("KWCN54WW", &[], || { assert_eq!(switch_on()["ok"], true); assert_eq!(sent(), [(SWITCH, 1)]); }),
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], || { assert_eq!(switch_on()["ok"], true); assert_eq!(sent(), [(SWITCH, 1)]); }),
         ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
             assert_eq!(switch_on()["ok"], true, "other models keep their rules");
             assert_eq!(sent(), [(SWITCH, 1)]);
@@ -307,19 +354,20 @@ fn the_fan_curve_is_written_as_llt_does() {
     ]);
 }
 
-/// fwattr-helper refuses a batch that mixes PL1 tau with kernel attributes, so a calibration scene sends it by itself.
+/// fwattr-helper refuses a batch that mixes firmware-method limits with kernel attributes, so a calibration scene sends two.
 #[test]
-fn a_calibration_scene_sends_pl1_tau_by_itself() {
-    isolated("a_calibration_scene_sends_pl1_tau_by_itself", &[("scene", &[], || {
-        kernel_attribute("ppt_pl1_spl", 70, 30, 135);
-        calctx::apply_scene_power(&json!({"firmware": {"ppt_pl1_spl": 80, "ppt_pl1_tau": 64}}));
+fn a_calibration_scene_sends_firmware_method_limits_by_themselves() {
+    isolated("a_calibration_scene_sends_firmware_method_limits_by_themselves", &[("scene", &[], || {
+        kernel_attribute("gpu_temp", 87, 75, 87);
+        kernel_attribute("ppt_pl1_spl", 0, 30, 135);
+        calctx::apply_scene_power(&json!({"firmware": {"gpu_temp": 80, "ppt_pl1_spl": 80, "ppt_pl1_tau": 64}}));
         let journal: Value = serde_json::from_str(&std::fs::read_to_string(calctx::SCENE_JOURNAL).unwrap()).unwrap();
-        assert_eq!(journal["firmware"], json!({"ppt_pl1_spl": 70, "ppt_pl1_tau": 56}));
+        assert_eq!(journal["firmware"], json!({"gpu_temp": 87, "ppt_pl1_spl": 70, "ppt_pl1_tau": 56}));
         let requests = std::fs::read_to_string(SENT).unwrap();
         let requests: Vec<_> = requests.lines().map(|l| l.split_once(' ').unwrap()).collect();
         assert_eq!(requests.len(), 2, "{requests:?}");
-        assert!(requests[0].0 == "fwattr-helper" && !requests[0].1.contains("tau"), "{requests:?}");
+        assert!(requests[0].0 == "fwattr-helper" && !requests[0].1.contains("ppt_pl1"), "{requests:?}");
         assert_eq!((requests[1].0, serde_json::from_str::<Value>(requests[1].1).unwrap()),
-            ("legion-gpu-helper", json!({"op": "apply", "values": {"pl1_tau": 64}})));
+            ("legion-gpu-helper", json!({"op": "apply", "values": {"pl1_tau": 64, "spl": 80}})));
     })]);
 }

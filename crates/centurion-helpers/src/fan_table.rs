@@ -18,8 +18,8 @@
 //! reboots, AC changes and profile switches, and follows it in Custom mode (AC only).
 //!
 //! Legion Pro 5 16IRX8 (82WK), BIOS family KWCN: LenovoLegionToolkit writes this table on any BIOS version, and
-//! LenovoLegionLinux measured it on a KWCN54WW laptop (level 9 = 4400/4600 RPM, 10 = 5400/5400 RPM). On a version whose
-//! DSDT was not read, the calls are therefore LLT's, byte for byte (see `write_gate`). Not tried by Centurion.
+//! LenovoLegionLinux measured it on a KWCN54WW laptop (level 9 = 4400/4600 RPM, 10 = 5400/5400 RPM). The calls
+//! there are LLT's, byte for byte (see `write_gate`). Not tried by Centurion.
 //!
 //! Goes through acpi_call, whose reply is cut at 256 chars: method 5's buffer prints as
 //! "0xNN, " per byte, so the reply stops around byte 42 — past byte 40, the low byte of
@@ -196,11 +196,10 @@ fn parse_bytes(out: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Whether the table may be written now. A 16IRX8 whose DSDT was not read takes it on a KWCN BIOS and in Custom mode
-/// only, as LLT sends it; every other machine is decided by its answer to Fan_Get_Table.
+/// Whether the table may be written now. A 16IRX8 takes it on a KWCN BIOS and in Custom mode only, as LLT sends it;
+/// every other machine is decided by its answer to Fan_Get_Table.
 fn write_gate() -> Result<(), String> {
-    let Some(why) = crate::machine::unread_firmware() else { return Ok(()) };
-    if !crate::machine::kwcn_family() { return Err(why); }
+    if !crate::machine::kwcn_family() { return crate::machine::unread_firmware().map_or(Ok(()), Err); }
     if crate::legion_wmi::platform_profile().as_deref() != Some("custom") {
         return Err("switch to the Custom profile first: this model's fan curve is written only there".into());
     }
@@ -213,7 +212,7 @@ const EMPTY: &str = "the fan table is still empty: the firmware fills it when th
 /// Fan_Get_Table through the method; refuses anything that is not a sane 10-level table.
 pub fn read_levels(method: &str) -> Result<Vec<u8>, String> {
     // LLT names fan 1 and sensor 1 (two bytes); the other firmware was verified with a plain 0.
-    let call = format!("{method} 0 0x05 {}", if crate::machine::unread_firmware().is_some() { "b0101" } else { "0" });
+    let call = format!("{method} 0 0x05 {}", if crate::machine::kwcn_family() { "b0101" } else { "0" });
     let mut out = acpi_read(&call)?;
     if !out.starts_with('{') {
         // another acpi_call user may have raced us between write and read: retry once
@@ -282,7 +281,7 @@ pub fn write_levels(method: &str, levels: &[u8]) -> Result<Vec<u8>, String> {
     write_gate()?;
     let before = read_levels(method)?;
     validate(&before)?;
-    let llt = crate::machine::unread_firmware().is_some();
+    let llt = crate::machine::kwcn_family();
     write_checked(&before, levels, |values| set_raw(method, values, llt), || {
         if !llt { return read_levels(method); }
         // LLT trusts the table only when it reads the same 100 ms and 200 ms after the write.

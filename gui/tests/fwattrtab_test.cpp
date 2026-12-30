@@ -67,6 +67,7 @@ int firmwareHelper(char **argv) {
             values["pl1_tau"] = QJsonObject{{"min", 20}, {"max", 160}, {"value", ec.value("pl1_tau")}, {"writable", true}, {"allowed", QJsonArray{20, 24, 28, 32, 40, 48, 56, 160}}};
             reply["pl1_tau_s"] = ec.value("pl1_tau");
         }
+        if (ec.contains("spl")) values["spl"] = QJsonObject{{"min", 15}, {"max", 120}, {"value", ec.value("spl")}, {"writable", true}};
         reply["acpi"] = true;
         reply["values"] = values;
     } else if (op == "check" || op == "apply") {
@@ -234,9 +235,10 @@ static void limits(FwattrTab &f) {
     CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
     // PL1 tau: a row of its own on the 16IRX8's BIOS only, instead of the read-only one.
     const auto hasTau = [&] { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [](const auto &r) { return r.info.name == QLatin1String("ppt_pl1_tau"); }); };
-    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN54WW"));
+    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN47WW"));
     auto withTau = json("ec.json");
     withTau["pl1_tau"] = 56;
+    withTau["spl"] = 72;
     put("ec.json", withTau);
     CHECK(!hasTau() && f.tauSlider_);
     f.rebuild();
@@ -246,9 +248,19 @@ static void limits(FwattrTab &f) {
     row(f, "ppt_pl1_tau").apply->click();
     idle(f);
     CHECK(json("ec.json").value("pl1_tau") == 40 && row(f, "ppt_pl1_tau").info.current == 40 && f.status_->text().contains("ppt_pl1_tau = 40 (readback matches)"));
+    // There the kernel's PL1 value is not the firmware's: the row reads and writes the firmware's own, in the kernel's range.
+    const QByteArray kernelPl1 = get(attribute("ppt_pl1_spl") + "current_value");
+    CHECK(kernelPl1 != "72" && row(f, "ppt_pl1_spl").info.current == 72);
+    CHECK(row(f, "ppt_pl1_spl").spin->minimum() == 15 && row(f, "ppt_pl1_spl").spin->maximum() == 120);
+    row(f, "ppt_pl1_spl").spin->setValue(66);
+    row(f, "ppt_pl1_spl").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("spl") == 66 && row(f, "ppt_pl1_spl").info.current == 66);
+    CHECK(get(attribute("ppt_pl1_spl") + "current_value") == kernelPl1);
     fwattrTestMachine = machine;
     withTau = json("ec.json");
     withTau.remove("pl1_tau");
+    withTau.remove("spl");
     put("ec.json", withTau);
     QFile::remove(root + "/list");
     f.rebuild();
