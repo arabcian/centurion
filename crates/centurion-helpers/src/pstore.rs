@@ -76,8 +76,23 @@ fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
+/// The archive holds the kernel log of a crash (serial numbers, MAC addresses, process names): for root only, also
+/// what an earlier version wrote readable for everyone. Best effort.
+fn make_private(archive: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let set = |p: &Path, mode| { let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)); };
+    if !std::fs::symlink_metadata(archive).is_ok_and(|m| m.is_dir()) { return; }
+    set(Path::new(archive), 0o700);
+    for e in std::fs::read_dir(archive).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_file()) { set(&e.path(), 0o600); }
+    }
+}
+
 /// {"available": any source directory exists, "entries": [{"src", "name", "kind", "t", "size", "text"}]}, newest first.
-pub fn list() -> Value { list_in(SOURCES) }
+pub fn list() -> Value {
+    make_private(ARCHIVE);
+    list_in(SOURCES)
+}
 
 fn list_in(sources: &[(&str, &str)]) -> Value {
     let mut entries: Vec<Value> = Vec::new();
@@ -105,14 +120,16 @@ pub fn clear() -> Value { clear_in(PSTORE, ARCHIVE, &mut |m| crate::wlog::log("p
 fn clear_in(pstore: &str, archive: &str, log: &mut dyn FnMut(&str)) -> Value {
     let mut files = Vec::new();
     walk(Path::new(pstore), "", 0, &mut files);
+    make_private(archive);
     if files.is_empty() { return json!({"ok": true, "archived": 0, "removed": 0}); }
     if let Err(e) = crate::secure_dir(archive) { return json!({"ok": false, "error": e}); }
+    make_private(archive);  // before the first record goes in
     let (mut archived, mut removed, mut errors) = (0u32, 0u32, Vec::<String>::new());
     for (name, path) in files {
         let Some((mtime, size, bytes)) = read_file(&path) else { errors.push(format!("{name}: cannot read")); continue };
         // read_file stops at MAX_FILE: a clipped copy is not an archive of the record, so it stays in place.
         if (bytes.len() as u64) < size { errors.push(format!("{name}: larger than {} MiB, left in place", MAX_FILE >> 20)); continue; }
-        // The whole record (not the clipped tail), scrubbed: the archive is world-readable.
+        // The whole record (not the clipped tail), scrubbed.
         let text = crate::health::scrub(&String::from_utf8_lossy(&bytes));
         let dest = format!("{archive}/{}", archive_name(mtime, &name));
         if let Err(e) = crate::write_root_file(&dest, text.as_bytes()) { errors.push(e); continue; }  // never remove what is not archived
@@ -122,6 +139,7 @@ fn clear_in(pstore: &str, archive: &str, log: &mut dyn FnMut(&str)) -> Value {
             Err(e) => errors.push(format!("{name}: {e}")),
         }
     }
+    make_private(archive);
     prune_archive(archive, log);
     let mut out = json!({"ok": errors.is_empty(), "archived": archived, "removed": removed});
     if !errors.is_empty() { out["error"] = json!(errors.join("; ")); }
@@ -206,6 +224,7 @@ mod tests {
         let (p, a) = (tmp("clr-p"), tmp("clr-a"));
         std::fs::write(p.join("dmesg-efi-1"), "panic ffff8881234567ab\n").unwrap();
         std::fs::write(p.join("dmesg-efi-2"), "second\n").unwrap();
+        std::fs::write(a.join("1000-dmesg-efi-0.txt"), "from an earlier version\n").unwrap();
         let (ps, ars) = (p.to_str().unwrap().to_owned(), a.to_str().unwrap().to_owned());
         // secure_dir wants a root-owned directory: unprivileged test runs get the refusal and must remove nothing.
         let mut logged = Vec::<String>::new();
@@ -216,7 +235,10 @@ mod tests {
             assert_eq!(logged.len(), 2);
             assert!(!p.join("dmesg-efi-1").exists());
             let names: Vec<String> = std::fs::read_dir(&a).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-            assert_eq!(names.len(), 2);
+            assert_eq!(names.len(), 3);
+            let mode = |p: &Path| { use std::os::unix::fs::PermissionsExt; std::fs::metadata(p).unwrap().permissions().mode() & 0o777 };
+            assert_eq!(mode(&a), 0o700);
+            for n in &names { assert_eq!(mode(&a.join(n)), 0o600, "{n}"); }
             let first = names.iter().find(|n| n.contains("dmesg-efi-1")).unwrap();
             let body = std::fs::read_to_string(a.join(first)).unwrap();
             assert!(body.contains("<addr>") && !body.contains("ffff8881"));

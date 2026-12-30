@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Crash and boot history:** the record is kept under its size limit by dropping the oldest boots, and a file that cannot be read is set aside. It was replaced by an empty one before.
 - **Firmware updates (fwupd):** Quit in the tray and a logout wait while an update is written; Centurion could close and end it before.
 - **System backup:** the page warns when the image is not encrypted, and asks first when the folder's filesystem cannot keep it from other users.
+- **Crash records:** the archive of kernel crash logs (`/var/lib/centurion/pstore`) is readable by root only; existing files are tightened too.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
