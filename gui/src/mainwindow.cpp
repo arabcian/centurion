@@ -952,6 +952,12 @@ QStringList MainWindow::activeOperations() const {
     return privileged::activeOperations() + activeGuiOperations();
 }
 
+static bool firmwareUpdateRunning(const QObject *window) {
+    for (auto *process : window->findChildren<QProcess *>(QStringLiteral("firmwareUpdateProcess")))
+        if (process->state() != QProcess::NotRunning) return true;
+    return false;
+}
+
 QStringList MainWindow::activeGuiOperations() const {
     QStringList out;
     if (safeModeRunning_) out << tr("Safe mode");
@@ -971,6 +977,7 @@ QStringList MainWindow::activeGuiOperations() const {
     for (auto *box : findChildren<GpuStressBox *>()) if (box->operationActive()) out << tr("GPU stress test");
     for (auto *box : findChildren<MemTestBox *>()) if (box->operationActive()) out << tr("Memory test");
     for (auto *box : findChildren<CoSearchDialog *>()) if (box->operationActive()) out << tr("CO Search");
+    if (firmwareUpdateRunning(this)) out << tr("Firmware update");
     out.removeDuplicates();
     return out;
 }
@@ -983,6 +990,7 @@ bool MainWindow::prepareForSignalExit() {
     for (auto *dialog : findChildren<CoSearchDialog *>()) {
         if (!dialog->prepareForShutdown()) ready = false;
     }
+    if (firmwareUpdateRunning(this)) ready = false;  // the exit is asked again when it ends
     returnFansOnce();
     return ready && fansSettled();
 }
@@ -1323,9 +1331,7 @@ bool MainWindow::coSearchConflictingOperation() const {
         if (box->operationActive()) return true;
     for (auto *page : findChildren<TestingPage *>())
         if (page->operationActive()) return true;
-    for (auto *process : findChildren<QProcess *>(QStringLiteral("firmwareUpdateProcess")))
-        if (process->state() != QProcess::NotRunning) return true;
-    return false;
+    return firmwareUpdateRunning(this);
 }
 
 void MainWindow::refreshCoSearchLock() {

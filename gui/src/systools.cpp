@@ -75,6 +75,7 @@ class FirmwareUpdateDialog final : public QDialog {
 public:
     using QDialog::QDialog;
     bool writing = true;
+    void finish() { writing = false; operations::notifyChanged(); }  // an exit may be waiting for it
     void reject() override { if (!writing) QDialog::reject(); }
 protected:
     void closeEvent(QCloseEvent *event) override {
@@ -670,7 +671,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                 if (!keep) return;
                 if (ids->isEmpty()) {
                     out->appendPlainText(tl("Finished."));
-                    log->writing = false;
+                    log->finish();
                     close->setEnabled(true);
                     rerun();
                     return;
@@ -686,7 +687,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                     if (exit != QProcess::NormalExit || code != 0) {
                         out->appendPlainText(tl("fwupdmgr reported a problem (exit %1).").arg(code));
                         out->appendPlainText(tl("Remaining updates were not started."));
-                        log->writing = false;
+                        log->finish();
                         close->setEnabled(true);
                         return;
                     }
@@ -696,7 +697,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                     if (error != QProcess::FailedToStart) return;
                     out->appendPlainText(p->errorString());
                     out->appendPlainText(tl("Remaining updates were not started."));
-                    log->writing = false;
+                    log->finish();
                     close->setEnabled(true);
                     p->deleteLater();
                 });

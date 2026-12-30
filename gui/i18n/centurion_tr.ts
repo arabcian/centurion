@@ -6086,6 +6086,10 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>CO Arama</translation>
         </message>
         <message>
+            <source>Firmware update</source>
+            <translation>Aygıt yazılımı güncellemesi</translation>
+        </message>
+        <message>
             <source>Reported by existing GUI operation states; background or external jobs may not appear here.</source>
             <translation>Mevcut arayüz işlem durumları gösterilir; arka plan veya harici işlemler burada görünmeyebilir.</translation>
         </message>
