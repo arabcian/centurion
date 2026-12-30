@@ -219,7 +219,7 @@ fn acpi_available() -> bool { acpi_fake().is_some() || Path::new(ACPI_CALL).exis
 /// Stand-in for /proc/acpi/call: (expression) -> the module's raw reply.
 pub type AcpiFake = fn(&str) -> String;
 static ACPI_FAKE: std::sync::Mutex<Option<AcpiFake>> = std::sync::Mutex::new(None);
-fn acpi_fake() -> Option<AcpiFake> { *ACPI_FAKE.lock().unwrap_or_else(|e| e.into_inner()) }
+pub(crate) fn acpi_fake() -> Option<AcpiFake> { *ACPI_FAKE.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// Virtual hardware test lab only (tests/virtual_lab.rs): every acpi_call of this process goes to
 /// `f` instead of the kernel module (None = back to the module). No helper ever sets it.
@@ -234,10 +234,15 @@ fn modprobe_acpi_call() { crate::modprobe("acpi_call"); }
 /// therefore done under an exclusive flock on the proc file, and the reply
 /// is bounded (the module's buffer is small; a runaway read never grows).
 pub(crate) fn acpi_raw(expr: &str) -> Result<String, String> {
-    // Every write through ACPI passes here (the lighting and fan table ones too).
+    // Every write through ACPI passes here (the lighting ones too), but for the fan table's.
     if !acpi_is_read(expr) {
         if let Some(why) = crate::machine::unread_firmware() { return Err(why); }
     }
+    acpi_raw_fan_table(expr)
+}
+
+/// Without the check above: for Fan_Set_Table only, which has its own (fan_table::write_gate).
+pub(crate) fn acpi_raw_fan_table(expr: &str) -> Result<String, String> {
     let r = acpi_raw_inner(expr);
     if !acpi_is_read(expr) {
         crate::wlog::log("acpi", &format!("{expr} -> {}", match &r { Ok(o) => format!("ok {}", o.chars().take(40).collect::<String>()), Err(e) => format!("err {e}") }));

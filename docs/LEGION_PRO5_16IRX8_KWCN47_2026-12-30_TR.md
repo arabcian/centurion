@@ -5,6 +5,7 @@ Arşivde ACPI tabloları yok: `privacy.txt` "disassembly failed" diyor. **Burada
 
 Kural: çekirdeğin kendi arayüzü ve arşivdeki aralık varsa yazılır. BIOS'un kendi ACPI metotlarına, KWCN47WW'nin DSDT'si okunana kadar
 yazılmaz; değerler yine okunur ve gösterilir (`machine::unread_firmware`). DSDT'si okunmuş tek sürüm KWCN54WW'dir.
+Tek istisna fan eğrisidir: aşağıdaki "Fan eğrisi" bölümüne bakın.
 
 ## Özellikler
 
@@ -18,7 +19,7 @@ yazılmaz; değerler yine okunur ve gösterilir (`machine::unread_firmware`). DS
 | CPU PL3 | Kapalı: kernel aralığı 0-0 | `firmware-attributes.txt` | aynı |
 | CPU sıcaklık sınırı, PL1 tau | Kernel özniteliği yok. Kapalı | `firmware-attributes.txt` | `legion_wmi.rs`: `FEATURES`, `allowed_values` |
 | cTGP, Dynamic Boost, GPU sıcaklık sınırı | Kernel özniteliği yok. cTGP ve Dynamic Boost salt okunur, GPU sıcaklığı kapalı | `firmware-attributes.txt`, `wmi.txt` | `legion_wmi.rs`: `status`, `acpi_raw` |
-| Fan eğrisi | Blok var (`92549549`), içeriği doğrulanamıyor. Salt okunur | `wmi.txt` | `fan_table.rs`: `read_levels`, `write_levels` |
+| Fan eğrisi | Açık: her KWCN BIOS'unda, yalnız Custom modda, LLT'nin çağrılarıyla | `wmi.txt` (`92549549`), LLT, LenovoLegionLinux | `fan_table.rs`: `write_gate`, `table_bytes`, `write_levels` |
 | Fan hızı | hwmon'da fan yok. Yalnız BIOS'un yetenek listesi izin verirse okunur | `hwmon.txt`, `wmi.txt` | `legion_wmi.rs`: `ec_fans` |
 | Fan tam hız | Doğrulanamıyor. Salt okunur | `wmi.txt` | `legion_wmi.rs`: `fullspeed_probe` |
 | CPU, SSD, RAM, Wi-Fi sıcaklıkları | Destekleniyor (coretemp, nvme, spd5118, iwlwifi) | `hwmon.txt` | ortak hwmon kodu, değişmedi |
@@ -41,8 +42,24 @@ Bu modele özgü olanlar (Centurion'un ortak Intel kodu kullanılır, değişmed
 | Intel undervolt | MSR 0x150 okunmamış (`cpu.txt`) | Kilitli olup olmadığı bilinmiyor |
 | P ve E çekirdekleri | 8 P (16 iş parçacığı) + 8 E, mikrokod 0x3e | Tanınıyor |
 
+## Fan eğrisi
+
+| Konu | LLT | Centurion, bu modelde |
+|---|---|---|
+| Model ve BIOS | 82WK için BIOS sınırı yok (`Compatibility.cs`); Custom modu ve fan sürümünü firmware bildirir | 82WK + "Legion Pro 5 16IRX8" + `KWCNnnWW` |
+| Okuma | `LENOVO_FAN_METHOD.Fan_Get_Table(1, 1)` (metot 5) | `\_SB.GZFD.WMAB 0 0x05 b0101` |
+| Yazma | `Fan_Set_Table` (metot 6), 64 bayt: `01 00 0A000000` + 10 adet u16 seviye | aynı 64 bayt |
+| Seviyeler | 1-10, en az 1,1,1,1,1,1,1,1,3,5 | 1-10, azalamaz, son üç adım en az 3, 5, 7 |
+| Doğrulama | 100 ms arayla iki okuma, 3 deneme | aynı iki okuma; tutmazsa eski tablo geri yazılır |
+| Custom modu | Yalnız Custom'da uygulanır | Custom değilse yazma reddedilir |
+
+LenovoLegionLinux aynı yöntemi bir 82WK'da, BIOS KWCN54WW ile ölçmüş: seviye 9 = 4400/4600 RPM, seviye 10 = 5400/5400 RPM.
+KWCN47WW ile yapılmış bir ölçüm bulunamadı. KWCN42WW'de fan eğrisinin çalışmadığını yazan eski bir kayıt var (LenovoLegionLinux #206);
+geliştiriciler bunu o sürümün seviye yerine yüzde yazmasına bağlıyor.
+
 ## Doğrulanamayan noktalar
 
+- KWCN47WW'nin fan tablosunu kabul edip fanlara uyguladığı. Geri okuma yalnız tablonun saklandığını gösterir; fanların uyduğunu 7. adım gösterir.
 - KWCN47WW'nin ACPI metotlarının ne yaptığı. WMI blokları listeleniyor, davranışları bilinmiyor.
 - PL1 ve PL2'nin Custom modundaki değeri. Arşiv `low-power` profilinde alınmış, kernel orada 0 döndürüyor. Custom'da da 0 gelirse Centurion yazmayı reddeder.
 - `performance` profili. Kernel 6.18'in `lenovo-wmi-gamezone` sürücüsü, `balanced-performance` seçeneği varsa `performance`'ı Extreme moduna çevirir;
@@ -53,7 +70,7 @@ Bu modele özgü olanlar (Centurion'un ortak Intel kodu kullanılır, değişmed
 Önce salt okunur:
 
 1. Ana sayfa > "Device info…": model 82WK, BIOS KWCN47WW, "read-only on BIOS KWCN47WW" notu ve WMI blokları görünmeli.
-2. Fan eğrisi penceresini açın: 10 seviye okunmalı. Kaydetmek "read-only" hatası vermeli ve eğri değişmemeli.
+2. Fan eğrisi penceresini açın: 10 seviye okunmalı. "Still empty" derse Custom'a geçip yeniden okuyun. Custom dışında kaydetmek reddedilmeli.
 3. Firmware sekmesi: PL1 30-135, PL2 55-190 görünmeli; PL3 yazılamamalı.
 
 Sonra yazma, adaptör takılıyken ve sıcaklığı izleyerek:
@@ -61,7 +78,9 @@ Sonra yazma, adaptör takılıyken ve sıcaklığı izleyerek:
 4. `low-power` ile `balanced` arasında geçin, geri okunan profil aynı olmalı.
 5. Custom'a geçin. PL1 ve PL2 0 görünüyorsa durun.
 6. PL2'yi 119, PL1'i 70 W yapın, sonra PL1'i 65 W'a indirip geri alın. Her adımda okunan değer yazılanla aynı olmalı.
-7. Şarj türünü Long_Life yapıp Standard'a geri alın.
-8. `balanced-performance`'ı deneyin. `performance`'ı (Extreme) en sona bırakın; ilk denemede fan hızı ve sıcaklığı izleyin.
+7. Fan eğrisi, Custom'da: okunan eğriyi not edin, yalnız son adımı bir seviye yükseltip kaydedin ve yeniden okuyun. Sonra bütün adımları 9 yapın:
+   fanlar 30 saniye içinde yaklaşık 4400/4600 RPM'e çıkmalı. Çıkmazsa notunuzdaki eğriyi geri yazın.
+8. Şarj türünü Long_Life yapıp Standard'a geri alın.
+9. `balanced-performance`'ı deneyin. `performance`'ı (Extreme) en sona bırakın; ilk denemede fan hızı ve sıcaklığı izleyin.
 
 Kalan yazmaları açmak için DSDT gerekir: `sudo cat /sys/firmware/acpi/tables/DSDT > dsdt.aml`

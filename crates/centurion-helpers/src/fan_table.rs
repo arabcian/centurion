@@ -17,6 +17,10 @@
 //! Verified on Legion Pro 7 16AFR10H (SMCN19WW/SMCN20WW): the EC keeps the table across
 //! reboots, AC changes and profile switches, and follows it in Custom mode (AC only).
 //!
+//! Legion Pro 5 16IRX8 (82WK), BIOS family KWCN: LenovoLegionToolkit writes this table on any BIOS version, and
+//! LenovoLegionLinux measured it on a KWCN54WW laptop (level 9 = 4400/4600 RPM, 10 = 5400/5400 RPM). On a version whose
+//! DSDT was not read, the calls are therefore LLT's, byte for byte (see `write_gate`). Not tried by Centurion.
+//!
 //! Goes through acpi_call, whose reply is cut at 256 chars: method 5's buffer prints as
 //! "0xNN, " per byte, so the reply stops around byte 42 — past byte 40, the low byte of
 //! the last level, which is all we need (levels are 1..10).
@@ -35,24 +39,27 @@ const LEVELS: usize = 10;
 pub const TAIL_FLOORS: [u8; 3] = [3, 5, 7];
 
 
+fn module() -> Result<(), String> {
+    if crate::legion_wmi::acpi_fake().is_some() { return Ok(()); }
+    if !Path::new(ACPI_CALL).exists() { crate::modprobe("acpi_call"); }
+    if !Path::new(ACPI_CALL).exists() {
+        return Err("/proc/acpi/call missing — install the acpi_call module (sys-power/acpi_call)".into());
+    }
+    Ok(())
+}
+
 /// One acpi_call transaction through legion_wmi::acpi_raw: a single
 /// descriptor and an exclusive flock around the write→read pair. The module has
 /// one global result buffer, so an unlocked caller could read the reply of a
 /// concurrent WMAE/WMAA call (Home tab polls) — or have its own reply stolen.
 fn acpi_call(cmd: &str) -> Result<String, String> {
-    if !Path::new(ACPI_CALL).exists() { crate::modprobe("acpi_call"); }
-    if !Path::new(ACPI_CALL).exists() {
-        return Err("/proc/acpi/call missing — install the acpi_call module (sys-power/acpi_call)".into());
-    }
-    crate::legion_wmi::acpi_raw(cmd)
+    module()?;
+    crate::legion_wmi::acpi_raw_fan_table(cmd)
 }
 
 /// Same, for pure reads: not recorded in writes.log.
 fn acpi_read(cmd: &str) -> Result<String, String> {
-    if !Path::new(ACPI_CALL).exists() { crate::modprobe("acpi_call"); }
-    if !Path::new(ACPI_CALL).exists() {
-        return Err("/proc/acpi/call missing — install the acpi_call module (sys-power/acpi_call)".into());
-    }
+    module()?;
     crate::legion_wmi::acpi_raw_read(cmd)
 }
 
@@ -189,12 +196,28 @@ fn parse_bytes(out: &str) -> Vec<u8> {
         .collect()
 }
 
+/// Whether the table may be written now. A 16IRX8 whose DSDT was not read takes it on a KWCN BIOS and in Custom mode
+/// only, as LLT sends it; every other machine is decided by its answer to Fan_Get_Table.
+fn write_gate() -> Result<(), String> {
+    let Some(why) = crate::machine::unread_firmware() else { return Ok(()) };
+    if !crate::machine::kwcn_family() { return Err(why); }
+    if crate::legion_wmi::platform_profile().as_deref() != Some("custom") {
+        return Err("switch to the Custom profile first: this model's fan curve is written only there".into());
+    }
+    Ok(())
+}
+
+/// Said when the firmware has not filled the table yet; the interface itself is there.
+const EMPTY: &str = "the fan table is still empty: the firmware fills it when the Custom profile is switched on. Switch to Custom, then reload.";
+
 /// Fan_Get_Table through the method; refuses anything that is not a sane 10-level table.
 pub fn read_levels(method: &str) -> Result<Vec<u8>, String> {
-    let mut out = acpi_read(&format!("{method} 0 0x05 0"))?;
+    // LLT names fan 1 and sensor 1 (two bytes); the other firmware was verified with a plain 0.
+    let call = format!("{method} 0 0x05 {}", if crate::machine::unread_firmware().is_some() { "b0101" } else { "0" });
+    let mut out = acpi_read(&call)?;
     if !out.starts_with('{') {
         // another acpi_call user may have raced us between write and read: retry once
-        out = acpi_read(&format!("{method} 0 0x05 0"))?;
+        out = acpi_read(&call)?;
     }
     let b = parse_bytes(&out);
     // count dword + 10 dwords; the tail may be cut by acpi_call, byte 40 is the last we need
@@ -215,6 +238,7 @@ pub fn read_levels(method: &str) -> Result<Vec<u8>, String> {
             }
         }
     }
+    if levels.iter().all(|&v| v == 0) { return Err(EMPTY.into()); }
     if levels.iter().any(|&v| !(1..=10).contains(&v)) {
         return Err(format!("Fan_Get_Table returned out-of-range levels {levels:?}"));
     }
@@ -239,19 +263,34 @@ pub fn validate(levels: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn set_raw(method: &str, levels: &[u8]) -> Result<(), String> {
-    let mut buf = [0u8; 32];
+/// Fan_Set_Table's argument. `llt`: as LLT's FanTable.GetBytes sends it, 64 bytes with the length filled in.
+fn table_bytes(levels: &[u8], llt: bool) -> Vec<u8> {
+    let mut buf = vec![0u8; if llt { 64 } else { 32 }];
     buf[0] = 1; // FSTM
+    if llt { buf[2] = LEVELS as u8; } // FSTL
     for (i, &v) in levels.iter().enumerate() { buf[6 + 2 * i] = v; }
-    let hex: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    buf
+}
+
+fn set_raw(method: &str, levels: &[u8], llt: bool) -> Result<(), String> {
+    let hex: String = table_bytes(levels, llt).iter().map(|b| format!("{b:02x}")).collect();
     acpi_call(&format!("{method} 0 0x06 b{hex}")).map(|_| ())
 }
 
 pub fn write_levels(method: &str, levels: &[u8]) -> Result<Vec<u8>, String> {
     validate(levels)?;
+    write_gate()?;
     let before = read_levels(method)?;
     validate(&before)?;
-    write_checked(&before, levels, |values| set_raw(method, values), || read_levels(method))
+    let llt = crate::machine::unread_firmware().is_some();
+    write_checked(&before, levels, |values| set_raw(method, values, llt), || {
+        if !llt { return read_levels(method); }
+        // LLT trusts the table only when it reads the same 100 ms and 200 ms after the write.
+        let read = || { std::thread::sleep(std::time::Duration::from_millis(100)); read_levels(method) };
+        let first = read()?;
+        if read()? != first { return Err("the table changed by itself after the write".into()); }
+        Ok(first)
+    })
 }
 
 fn write_checked(before: &[u8], levels: &[u8], mut set: impl FnMut(&[u8]) -> Result<(),String>,
@@ -277,23 +316,27 @@ const FAN_DATA_GUID: &str = "87FB2A6D-D802-48E7-9208-4576C5F5C8D8";
 /// One Custom-mode row: (fan, sensor, rpm[10], temp[10]).
 type FanRow = (u16, u32, Vec<u16>, Vec<u16>);
 
-/// Custom-mode (0xFF) rows of LENOVO_FAN_TABLE_DATA if the DSDT holds them as static
-/// buffers: {u8 mode, u8 0, u16 fan, u32 10, u16 rpm[10], u32 sensor, u32 10, u16 temp[10]}.
+/// The mode a Custom row carries: 0xFF, or 0x100 in some Legion Zone firmware (LenovoLegionLinux names KWCN among them).
+const CUSTOM_ROWS: [u16; 2] = [0xFF, 0x100];
+
+/// Custom-mode rows of LENOVO_FAN_TABLE_DATA if the DSDT holds them as static
+/// buffers: {u16 mode, u16 fan, u32 10, u16 rpm[10], u32 sensor, u32 10, u16 temp[10]}.
 /// The firmware can hold several sets and pick one at run time (16AFR10H: by GPU type, NVS
 /// GPTY 7 / 9 / other, which differ in the level-9 RPM); the live block chooses among them.
 pub fn fan_data() -> Result<Vec<Value>, String> {
     let aml = fs::read(DSDT).map_err(|e| format!("{DSDT}: {e}"))?;
-    let out = pick_rows(dsdt_rows(&aml), &live_rpm());
+    let mode = CUSTOM_ROWS.into_iter().find(|&m| !dsdt_rows(&aml, m).is_empty()).unwrap_or(CUSTOM_ROWS[0]);
+    let out = pick_rows(dsdt_rows(&aml, mode), &live_rpm(mode));
     if out.is_empty() { return Err("no static fan table data in the DSDT (RPM/°C columns unavailable)".into()); }
     Ok(out)
 }
 
 /// Every sane Custom-mode row in the DSDT, in table order, without exact repeats.
-fn dsdt_rows(aml: &[u8]) -> Vec<FanRow> {
+fn dsdt_rows(aml: &[u8], mode: u16) -> Vec<FanRow> {
     let mut out: Vec<FanRow> = Vec::new();
     for i in 0..(aml.len() + 1).saturating_sub(56) {
         let b = &aml[i..i + 56];
-        if b[0] != 0xFF || b[1] != 0 || u32at(b, 4) != 10 || u32at(b, 32) != 10 { continue; }
+        if u16at(b, 0) != mode || u32at(b, 4) != 10 || u32at(b, 32) != 10 { continue; }
         let (fid, sensor) = (u16at(b, 2), u32at(b, 28));
         let rpm: Vec<u16> = (0..10).map(|k| u16at(b, 8 + 2 * k)).collect();
         let temp: Vec<u16> = (0..10).map(|k| u16at(b, 36 + 2 * k)).collect();
@@ -327,13 +370,13 @@ fn pick_rows(rows: Vec<FanRow>, live: &[(u16, u32, Vec<u16>)]) -> Vec<Value> {
 /// (fan, sensor, rpm[10]) of the Custom-mode rows the firmware serves now, one acpi_call per
 /// instance of LENOVO_FAN_TABLE_DATA. acpi_call cuts the reply near byte 42: past the sensor
 /// (bytes 28..31), short of the temperatures, which come from the DSDT row these RPMs pick.
-fn live_rpm() -> Vec<(u16, u32, Vec<u16>)> {
+fn live_rpm(mode: u16) -> Vec<(u16, u32, Vec<u16>)> {
     let Ok((path, instances)) = wmi_query_path(FAN_DATA_GUID) else { return Vec::new() };
-    (0..instances.min(32)).filter_map(|i| live_row(&parse_bytes(&acpi_read(&format!("{path} 0x{i:x}")).ok()?))).collect()
+    (0..instances.min(32)).filter_map(|i| live_row(&parse_bytes(&acpi_read(&format!("{path} 0x{i:x}")).ok()?), mode)).collect()
 }
 
-fn live_row(b: &[u8]) -> Option<(u16, u32, Vec<u16>)> {
-    if b.len() < 32 || b[0] != 0xFF || b[1] != 0 || u32at(b, 4) != 10 { return None; }
+fn live_row(b: &[u8], mode: u16) -> Option<(u16, u32, Vec<u16>)> {
+    if b.len() < 32 || u16at(b, 0) != mode || u32at(b, 4) != 10 { return None; }
     Some((u16at(b, 2), u32at(b, 28), (0..10).map(|k| u16at(b, 8 + 2 * k)).collect()))
 }
 
@@ -343,14 +386,14 @@ pub fn handle(op: &str, levels: Option<&Value>) -> Value {
         Err(e) => return json!({"ok": false, "unsupported": true, "error": e}),
     };
     let res = match op {
-        "get" => read_levels(&method).map_err(|e| (true, e)),
+        "get" => read_levels(&method).map_err(|e| (e != EMPTY, e)),
         "set" => {
             let lv: Option<Vec<u8>> = levels.and_then(Value::as_array).and_then(|a| a.iter()
                 .map(|v| v.as_u64().filter(|&x| x <= 255).map(|x| x as u8)).collect());
             match lv {
                 // a machine that fails the read probe is unsupported, not merely failing
                 Some(lv) => match read_levels(&method) {
-                    Err(e) => Err((true, e)),
+                    Err(e) => Err((e != EMPTY, e)),
                     Ok(_) => write_levels(&method, &lv).map_err(|e| (false, e)),
                 },
                 None => Err((false, "'levels' must be 10 integers".into())),
@@ -421,7 +464,7 @@ mod tests {
         let f2 = [1700, 1800, 1900, 2100, 2400, 2700, 3400, 3800, 4200, 5400];
         let mut aml = vec![0x5B, 0x80];
         for r in [row(1, 1, g7, T1), row(2, 5, f2, T2), row(1, 1, g9, T1), row(1, 1, g7, T1)] { aml.extend(r); }
-        let rows = dsdt_rows(&aml);
+        let rows = dsdt_rows(&aml, 0xFF);
         assert_eq!(rows.len(), 3, "an exact repeat (the Default case) is one row");
         let first = pick_rows(rows.clone(), &[]);
         assert_eq!(first[0]["rpm"][8], 4000);
@@ -435,11 +478,16 @@ mod tests {
         assert_eq!(pick_rows(rows, &[(1, 1, vec![1; 10])])[0]["rpm"][8], 4000);
         // The live reply is cut near byte 42; the head is enough.
         let head = &row(1, 1, g9, T1)[..42];
-        assert_eq!(live_row(head), Some((1, 1, g9.to_vec())));
-        assert_eq!(live_row(&head[..30]), None);
+        assert_eq!(live_row(head, 0xFF), Some((1, 1, g9.to_vec())));
+        assert_eq!(live_row(&head[..30], 0xFF), None);
         let mut other = head.to_vec();
         other[0] = 0x01;
-        assert_eq!(live_row(&other), None, "only Custom-mode rows");
+        assert_eq!(live_row(&other, 0xFF), None, "only Custom-mode rows");
+        // The same row numbered 0x100.
+        let mut zone = row(1, 4, g7, T1);
+        zone[..2].copy_from_slice(&0x100u16.to_le_bytes());
+        assert!(dsdt_rows(&zone, 0xFF).is_empty() && live_row(&zone, 0xFF).is_none());
+        assert_eq!(dsdt_rows(&zone, 0x100), [(1, 4, g7.to_vec(), T1.to_vec())]);
     }
 
     #[test]

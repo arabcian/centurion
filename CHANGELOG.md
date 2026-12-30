@@ -16,9 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   distribution kernel 6.18). The fan curve, fan speeds, firmware switches, lights, GPU limits and the capability list were reported as missing there, on
   every model. The list of WMI notifications in Health was empty for the same reason.
 - **Legion Pro 5 16IRX8 (82WK) with another BIOS than KWCN54WW, such as KWCN47WW, is read-only on the firmware's own methods.** Its values are shown, but
-  the fan curve, Full Speed, GPU mode, Over Drive, cTGP, Dynamic Boost, the firmware switches and the boot logo are not written, because the ACPI tables
+  Full Speed, GPU mode, Over Drive, cTGP, Dynamic Boost, the firmware switches and the boot logo are not written, because the ACPI tables
   of those BIOS versions were not read. Power profiles, Custom mode, PL1, PL2 and the charge type work through the kernel's own interfaces.
   Mapped from an archive of the laptop, not yet tried on one.
+- **The fan curve of the Legion Pro 5 16IRX8 can be written on every KWCN BIOS**, in the Custom profile only. Where the ACPI tables were not read, the
+  calls are those of Lenovo Legion Toolkit, which has no BIOS limit for this model, and the table is read back twice. A table the firmware has not
+  filled yet is explained instead of being called unsupported. Not yet tried by Centurion on this laptop.
 
 ## [2026.12.4] - 2026-12-30
 
