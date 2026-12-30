@@ -774,7 +774,8 @@ if(CENTURION_BUILD_TESTS)
     set_tests_properties(healthevidence PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-diagnostictools-test tests/diagnostictools_test.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-diagnostictools-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS)
+    target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS
+        REDACTION_SAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/tests/redaction-samples.tsv")
     add_test(NAME diagnostictools COMMAND centurion-diagnostictools-test)
     add_executable(centurion-testingmodel-test tests/testingmodel_test.cpp
         src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp)

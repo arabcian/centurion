@@ -252,6 +252,18 @@ int main(int argc, char **argv) {
     const auto sourcePrivacy=diag::redactPrivateText(QStringLiteral("$ uname -a\nLinux secret-host 6.11.0 #1 SMP\nPARTUUID=ab12cd34-12ab-34cd-56ef-123456789abc\nMachine-ID: ab12cd3412ab34cd56ef123456789abc\nGPU UUID: GPU-11111111-2222-3333-4444-555555555555\nSSID=private-network\nID_SERIAL_SHORT=private-serial\n/run/media/private-user/disk\nWMI GUID: 87654321-4321-4321-4321-210987654321\n0000:01:00.0 Xid 154 MCE\n"));
     for(const auto &secret:{QStringLiteral("secret-host"),QStringLiteral("ab12cd34-12ab-34cd-56ef-123456789abc"),QStringLiteral("ab12cd3412ab34cd56ef123456789abc"),QStringLiteral("GPU-11111111-2222-3333-4444-555555555555"),QStringLiteral("private-network"),QStringLiteral("private-serial"),QStringLiteral("private-user")}) CHECK(!sourcePrivacy.contains(secret));
     CHECK(sourcePrivacy.contains(QStringLiteral("WMI GUID: 87654321-4321-4321-4321-210987654321")) && sourcePrivacy.contains(QStringLiteral("0000:01:00.0 Xid 154 MCE")));
+    // The samples the Rust side of the report is checked with, too (helpers' diagreport.rs).
+    {
+        QFile f(QStringLiteral(REDACTION_SAMPLES));
+        CHECK(f.open(QIODevice::ReadOnly));
+        int rows=0;
+        for(const auto &line:QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'),Qt::SkipEmptyParts)) {
+            const auto part=line.split(QLatin1Char('\t')); ++rows;
+            CHECK(part.size()==3 && diag::redactPrivateText(part.value(2)).contains(part.value(1))==(part.value(0)==QLatin1String("keep")));
+        }
+        CHECK(rows>5);
+        CHECK(diag::redactPrivateText(QStringLiteral("8232DE3D-663D-4327-A8F4-E293ADB9BF05")).startsWith(QStringLiteral("8232DE3D")));  // a cell of the WMI table
+    }
     diag::Report original; original.add(Level::Attention,QStringLiteral("excluded evidence"));
     auto selected=original; selected.findings.clear();
     diag::Table privateTable; privateTable.headers={QStringLiteral("Serial Number"),QStringLiteral("PCI")}; privateTable.add({QStringLiteral("secret-456"),QStringLiteral("0000:01:00.0")}); selected.tables.append(privateTable);

@@ -254,17 +254,68 @@ fn mask_ipv6(text: &str) -> (String, u64) {
 }
 
 /// /home/alice/Games/x.exe → /home/<user>/Games/x.exe: process names and commands in the logs carry the
-/// account name with them. Only the path component after /home/ goes; the rest of the path stays readable.
-fn mask_home(text: &str) -> (String, u64) {
-    const HOME: &str = "/home/";
+/// account name with them, and so do the mount points of removable disks (/run/media/alice, /media/alice).
+/// Only the path component after `dir` goes; the rest of the path stays readable.
+fn mask_user_dir(text: &str, dir: &str) -> (String, u64) {
     let mut out = String::with_capacity(text.len());
     let (mut rest, mut n) = (text, 0);
-    while let Some(p) = rest.find(HOME) {
-        let after = &rest[p + HOME.len()..];
+    while let Some(p) = rest.find(dir) {
+        let after = &rest[p + dir.len()..];
         let len = after.find(|c: char| c == '/' || c.is_whitespace() || "\"',;:)]}|".contains(c)).unwrap_or(after.len());
-        out.push_str(&rest[..p + HOME.len()]);
-        if len > 0 && &after[..len] != "<user>" {
+        out.push_str(&rest[..p + dir.len()]);
+        // Only at the start of a path: ".../drivers/media/usb" names no account.
+        let before = rest[..p].strip_suffix("/run").unwrap_or(&rest[..p]);
+        let inside = before.ends_with(|c: char| c.is_alphanumeric() || "_-.".contains(c));
+        if len > 0 && !(inside && dir == "/media/") && &after[..len] != "<user>" {
             out.push_str("<user>");
+            n += 1;
+        } else {
+            out.push_str(&after[..len]);
+        }
+        rest = &after[len..];
+    }
+    out.push_str(rest);
+    (out, n)
+}
+
+/// "filesystem 0f3c2a11-7b1e-…" → <hidden>: a UUID without a label names a disk or an installation. A line
+/// about WMI or a GUID keeps it: those are the same on every machine of a model.
+fn mask_uuids(text: &str) -> (String, u64) {
+    let is_uuid = |s: &[u8]| s.iter().enumerate().all(|(k, c)| if [8, 13, 18, 23].contains(&k) { *c == b'-' } else { c.is_ascii_hexdigit() });
+    let mut out = String::with_capacity(text.len());
+    let mut n = 0;
+    for line in text.split_inclusive('\n') {
+        let low = line.to_ascii_lowercase();
+        let b = line.as_bytes();
+        let keep = low.contains("wmi") || low.contains("guid");
+        let mut i = 0;
+        while i < b.len() {
+            let ends = |at: usize| b.get(at).map_or(true, |c| !c.is_ascii_alphanumeric());
+            if !keep && i + 36 <= b.len() && is_uuid(&b[i..i + 36]) && (i == 0 || ends(i - 1)) && ends(i + 36) {
+                out.push_str("<hidden>");
+                i += 36;
+                n += 1;
+            } else {
+                let ch = line[i..].chars().next().unwrap_or('\0');
+                out.push(ch);
+                i += ch.len_utf8().max(1);
+            }
+        }
+    }
+    (out, n)
+}
+
+/// systemd's "Hostname set to <name>." at boot.
+fn mask_hostname(text: &str) -> (String, u64) {
+    const KEY: &str = "Hostname set to ";
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut n) = (text, 0);
+    while let Some(p) = rest.find(KEY) {
+        let (head, after) = rest.split_at(p + KEY.len());
+        let len = after.find(char::is_whitespace).unwrap_or(after.len());
+        out.push_str(head);
+        if len > 0 && !after.starts_with("<hidden>") {
+            out.push_str("<hidden>");
             n += 1;
         } else {
             out.push_str(&after[..len]);
@@ -364,8 +415,11 @@ pub fn sanitize(text: &str) -> (String, u64) {
     let (b, macs) = mask_macs(&a);
     let (c, ips6) = mask_ipv6(&b);
     let (d, ips) = mask_ipv4(&c);
-    let (e, homes) = mask_home(&d);
-    (e, addr + boots + serials + macs + ips + ips6 + homes)
+    let (e, homes) = mask_user_dir(&d, "/home/");
+    let (f, media) = mask_user_dir(&e, "/media/");
+    let (g, uuids) = mask_uuids(&f);
+    let (h, hosts) = mask_hostname(&g);
+    (h, addr + boots + serials + macs + ips + ips6 + homes + media + uuids + hosts)
 }
 
 // ── collecting ───────────────────────────────────────────────────────────────
@@ -1031,6 +1085,18 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// The same samples are checked against the GUI's redaction (gui/tests/diagnostictools_test.cpp).
+    #[test]
+    fn shared_redaction_samples() {
+        for line in include_str!("../tests/redaction-samples.tsv").lines() {
+            let [rule, token, text] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let (clean, n) = sanitize(text);
+            assert_eq!(clean.contains(token), rule == "keep", "{text} -> {clean}");
+            assert_eq!(n > 0, rule == "hide", "{text} -> {clean}");
+            assert_eq!(sanitize(&clean), (clean.clone(), 0));
+        }
+    }
+
     #[test]
     fn overlapping_identity_values_are_masked_in_full() {
         assert_eq!(mask_serials("serial=uuid:alpha beta | end"), ("serial=<hidden> | end".to_owned(), 1));
@@ -1099,12 +1165,12 @@ mod tests {
 
     #[test]
     fn home_paths_lose_the_user_name_only() {
-        assert_eq!(mask_home("exe=/home/alice/Games/x.exe arg").0, "exe=/home/<user>/Games/x.exe arg");
-        assert_eq!(mask_home("\"/home/alice\", '/home/bob' /home/çağrı/x").0, "\"/home/<user>\", '/home/<user>' /home/<user>/x");
-        assert_eq!(mask_home("cd /home/alice").0, "cd /home/<user>");
-        assert_eq!(mask_home("ls /home/ and /homework/alice"), ("ls /home/ and /homework/alice".to_owned(), 0));
+        assert_eq!(mask_user_dir("exe=/home/alice/Games/x.exe arg", "/home/").0, "exe=/home/<user>/Games/x.exe arg");
+        assert_eq!(mask_user_dir("\"/home/alice\", '/home/bob' /home/çağrı/x", "/home/").0, "\"/home/<user>\", '/home/<user>' /home/<user>/x");
+        assert_eq!(mask_user_dir("cd /home/alice", "/home/").0, "cd /home/<user>");
+        assert_eq!(mask_user_dir("ls /home/ and /homework/alice", "/home/"), ("ls /home/ and /homework/alice".to_owned(), 0));
         // Already masked (a second pass, or the README's own text): not counted again.
-        assert_eq!(mask_home("/home/<user>/x"), ("/home/<user>/x".to_owned(), 0));
+        assert_eq!(mask_user_dir("/home/<user>/x", "/home/"), ("/home/<user>/x".to_owned(), 0));
         assert_eq!(sanitize(README).1, 0, "the README names the placeholders; none of them is a masked value");
     }
 
