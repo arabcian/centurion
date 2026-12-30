@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 ### Fixed: the medium findings of the December review
 - **PIN and privacy:** a restart for a theme or language locks again, and "Copy all" in System Info no longer copies your mount paths.
 - **GPU trial and test evidence:** the first trial after a restart no longer asks for Reset All, cards without clock locks can be tried, test results
