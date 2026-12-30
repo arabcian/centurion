@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **System backup:** an image that fails its verification is marked. No increment continues it, and "keep the newest" removes it before any good image.
 - **OpenRC modules file:** added lines may only set module names and plain module arguments; a command hidden in the quotes was accepted before.
 - **modprobe settings:** a backslash can no longer hide an `install` command from the check.
+- **sysctl and udev settings:** `fs.binfmt_misc` keys are refused; they can register an interpreter that setuid programs run through.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

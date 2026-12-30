@@ -230,7 +230,7 @@ pub fn validate(kind: Kind, text: &str) -> Result<(), String> {
 const SYSCTL_DENY: &[&str] = &[
     "kernel.modprobe", "kernel.poweroff_cmd", "kernel.hotplug", "kernel.usermodehelper.", "kernel.kptr_restrict", "kernel.yama.ptrace_scope",
     "kernel.unprivileged_bpf_disabled", "kernel.perf_event_paranoid", "fs.protected_", "kernel.randomize_va_space",
-    "kernel.modules_disabled", "kernel.dmesg_restrict", "kernel.kexec_load_disabled", "fs.suid_dumpable",
+    "kernel.modules_disabled", "kernel.dmesg_restrict", "kernel.kexec_load_disabled", "fs.suid_dumpable", "fs.binfmt_misc.",
 ];
 
 /// The modprobe `install` / `remove` commands accepted: only the "never load this module" idiom.
@@ -676,6 +676,7 @@ mod tests {
     #[test]
     fn a_denied_sysctl_key_in_another_spelling_is_denied() {
         for line in ["kernel//modprobe=/x", "kernel..modprobe=/x", "/kernel/modprobe=/x", ".kernel.modprobe=/x",
+                     "fs.binfmt_misc.register=:x:M::x::/x:C", "fs/binfmt_misc/register=:x:M::x::/x:C", "fs.binfmt*.register=x",
                      "net/../kernel/modprobe=/x", "net/ipv4/../../kernel/core_pattern=|/x"] {
             assert!(new_lines_allowed(Kind::Sysctl, "", line).is_err(), "{line}");
         }
