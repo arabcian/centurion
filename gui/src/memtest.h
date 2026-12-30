@@ -5,7 +5,8 @@
 // The test runs as the user, no root: stressapptest when installed (time-bounded, needs no mlock), else
 // memtester (runs until stopped; it must lock its memory, so the size is held to RLIMIT_MEMLOCK and the
 // user is told when that is the limit). Results go to $XDG_STATE_HOME/centurion/memtest.json, newest
-// last, at most KEEP entries, each with the BIOS memory timing snapshot taken before the run
+// last, at most KEEP entries; a "running" record is stored at the start, so a machine that goes down leaves
+// a trace. Each has the BIOS memory timing snapshot taken before the run
 // (tune-profile-helper {"op":"mem_snapshot"}).
 #include <QJsonArray>
 #include <QJsonObject>
@@ -49,7 +50,11 @@ QString verdictName(Verdict v);
 
 QString stateFile();
 QJsonArray load();
-/// Appends one result and keeps the newest KEEP. False when the file could not be written.
-bool append(const QJsonObject &result);
+/// Adds one result, or replaces the running record of the same "id", and keeps the newest KEEP. False when
+/// the file could not be written.
+bool store(const QJsonObject &result);
+/// At startup: a running record of an earlier boot becomes "crashed" (the machine went down during the
+/// test), one of this boot "incomplete" (Centurion itself ended). Returns the crashed ones.
+QJsonArray settle(const QString &bootId);
 
 } // namespace memtest

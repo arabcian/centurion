@@ -55,6 +55,7 @@ private:
     QByteArray partial_;
     memtest::Run run_state_;
     memtest::Plan plan_;
+    QJsonObject running_;  // the record stored at the start; the result replaces it
     QJsonObject bios_, dimmPeaks_, dimmAtError_, dimmLatest_;
     qint64 firstErrorSecond_ = -1;
     int seconds_ = 0, mce_ = 0, umcEvents_ = 0, fabricEvents_ = 0;

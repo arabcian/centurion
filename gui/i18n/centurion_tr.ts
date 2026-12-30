@@ -13257,6 +13257,22 @@ Devam etmek için RESTORE yazın:</translation>
             <translation>tamamlanmadı</translation>
         </message>
         <message>
+            <source>machine went down</source>
+            <translation>makine kapandı</translation>
+        </message>
+        <message>
+            <source>running</source>
+            <translation>sürüyor</translation>
+        </message>
+        <message>
+            <source>The machine went down during the memory test (%1). Do not trust these memory timings until a full test passes.</source>
+            <translation>Makine bellek testi sırasında kapandı (%1). Tam bir test geçene kadar bu bellek zamanlamalarına güvenmeyin.</translation>
+        </message>
+        <message>
+            <source>Memory test: the machine went down</source>
+            <translation>Bellek testi: makine kapandı</translation>
+        </message>
+        <message>
             <source>%1 MiB</source>
             <translation>%1 MiB</translation>
         </message>

@@ -61,9 +61,18 @@ int main(int argc, char **argv) {
     QTemporaryDir dir;
     qputenv("XDG_STATE_HOME", dir.path().toUtf8());
     CHECK(load().isEmpty());
-    for (int i = 0; i < KEEP + 3; ++i) CHECK(append(QJsonObject{{"t", i}}));
+    for (int i = 0; i < KEEP + 3; ++i) CHECK(store(QJsonObject{{"t", i}}));
     const QJsonArray all = load();
     CHECK(all.size() == KEEP && all.first().toObject().value("t").toInt() == 3 && all.last().toObject().value("t").toInt() == KEEP + 2);
+
+    // A run is on file from its start: the result replaces it, a machine that went down leaves it behind.
+    CHECK(store({{"id", 100}, {"boot", "old"}, {"verdict", "running"}}) && store({{"id", 100}, {"verdict", "pass"}}));
+    CHECK(load().size() == KEEP && load().last().toObject().value("verdict").toString() == "pass");
+    CHECK(settle("new").isEmpty());
+    CHECK(store({{"id", 101}, {"boot", "old"}, {"verdict", "running"}}) && settle("new").size() == 1);
+    CHECK(load().last().toObject().value("verdict").toString() == "crashed" && settle("new").isEmpty());
+    CHECK(store({{"id", 102}, {"boot", "new"}, {"verdict", "running"}}) && settle("new").isEmpty());
+    CHECK(load().last().toObject().value("verdict").toString() == "incomplete");
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     // Review f86c9e9: built-in DRAM pattern test.
