@@ -37,6 +37,24 @@ bool available();
 std::optional<QString> currentProfile(const std::optional<Handler> &h);
 QStringList offeredProfiles(const std::optional<Handler> &h);
 
+/// Before Linux 7.0 lenovo-wmi-gamezone had no "max-power": on a machine with the Extreme mode "performance" is
+/// Extreme and "balanced-performance" is Performance (Documentation/wmi/devices/lenovo-wmi-gamezone.rst). The same
+/// rule as extreme_as_performance() in centurion-gamemode.rs: keep the two equal.
+inline bool extremeAsPerformance(const QString &handler, const QStringList &choices) {
+    return handler == QLatin1String("lenovo-wmi-gamezone") && choices.contains(QStringLiteral("balanced-performance"))
+        && choices.contains(QStringLiteral("performance")) && !choices.contains(QStringLiteral("max-power"));
+}
+inline QString meaningOf(const QString &profile, bool extremeAsPerformance) {
+    if (!extremeAsPerformance) return profile;
+    return profile == QLatin1String("performance") ? QStringLiteral("max-power")
+         : profile == QLatin1String("balanced-performance") ? QStringLiteral("performance") : profile;
+}
+/// extremeAsPerformance() of this machine's own handler.
+bool extremeAsPerformance();
+/// The profile the firmware runs for the kernel's word, for names, texts, pictures and colours. What is stored,
+/// compared and written stays the kernel's word.
+inline QString meaning(const QString &profile) { return meaningOf(profile, extremeAsPerformance()); }
+
 /// True when TLP is installed AND its effective configuration assigns a platform profile
 /// (PLATFORM_PROFILE_ON_AC/BAT/SAV non-empty; later files and later lines win). Merely having
 /// TLP installed does not count, nor does TLP_ENABLE=0. `root` prefixes /etc and /usr/share/tlp (tests).

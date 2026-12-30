@@ -567,7 +567,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     };
     mkW(pl4On_, pl4_, pl4Cur_, "PL4", tr("Peak power limit through the kernel's powercap 'peak_power' constraint (MSR 0x601).\n"
         "Lower only: it protects the adapter and battery from current spikes, so a value above this boot's stock\n"
-        "PL4 is refused."));
+        "PL4 is refused. Some CPUs have it only in the MMIO copy of the limits; it is read and written there then."));
     mkW(pp0On_, pp0_, pp0Cur_, tr("PP0 (cores)"), tr("Core-domain long-term limit through powercap intel-rapl:0:0 (MSR 0x638),\n"
         "enabled when written. A cap: it can only lower power. Some newer CPUs ignore it."));
     mmioOff_ = new QCheckBox(tr("Disable MCHBAR (MMIO) limits"));
@@ -1679,6 +1679,12 @@ void IntelTab::renderStatus() {
         turboCur_->setText(tr("n/a"));
         turboCur_->setToolTip(turboSt.value("error").toString());
     }
+    // The switch itself, apart from the ratios: MSR 0x1A0 bit 38 belongs to the firmware and is only shown.
+    if (const QString turbo = s.value("turbo").toString(); turbo == QLatin1String("firmware")) {
+        turboCur_->setText(turboCur_->text() + tr(" · turbo switched off by the firmware"));
+        turboCur_->setToolTip(turboCur_->toolTip() + tr("\nThe CPU stays at its base clock whatever the ratios say (MSR 0x1A0 bit 38). Linux cannot switch turbo back on;\n"
+                                                        "another power profile or the BIOS setup may."));
+    } else if (turbo == QLatin1String("off")) turboCur_->setText(turboCur_->text() + tr(" · turbo off (no_turbo)"));
     const QJsonArray stockG = turboSt.value("stock").toArray(), curG = turboSt.value("current").toArray();
     QStringList gtext;
     hwGroups_ = 0;
@@ -1774,7 +1780,7 @@ void IntelTab::renderStatus() {
         // The editor stops at the helper's 250 W: the clamped value would lower a higher stock limit unnoticed.
         if (ok && o.value("watts").toDouble() > sp->maximum())
             cur->setText(cur->text() + tr(" — above the %1 W editor maximum: ticking lowers it to %1 W").arg(sp->maximum(), 0, 'f', 0));
-        cur->setToolTip(o.value("error").toString());
+        cur->setToolTip(o.contains("error") ? o.value("error").toString() : o.value("zone").toString());
         on->setEnabled(ok);
         if (!ok) on->setChecked(false);
         else if (!on->isChecked() && o.value("watts").toDouble() >= 1) sp->setValue(o.value("watts").toDouble());

@@ -65,7 +65,7 @@ const MEDIUM: &[&str] = &[
     "vm.watermark_scale_factor", "vm.zone_reclaim_mode", "vm.dirty_background_ratio", "vm.dirty_ratio",
     "vm.dirty_background_bytes", "vm.dirty_bytes", "vm.dirty_writeback_centisecs", "vm.dirty_expire_centisecs",
     "zswap.enabled", "zram.1_mem_limit_bytes", "fs.f2fs_cp_interval_s", "zram.2_mem_limit_bytes", "kernel.watchdog",
-    "kernel.nmi_watchdog", "kernel.watchdog_thresh", "kernel.rcu_expedited", "kernel.rcu_normal",
+    "kernel.nmi_watchdog", "kernel.watchdog_thresh", "kernel.watchdog_cpumask", "kernel.rcu_expedited", "kernel.rcu_normal",
     "kernel.numa_balancing", "sched.preempt", "sched.feat_next_buddy", "sched.feat_run_to_parity",
     "sched.feat_preempt_short", "sched.feat_delay_dequeue", "sched.feat_hrtick", "sched.feat_sis_util",
     "sched.feat_ttwu_queue", "sched.feat_cache_hot_buddy", "sched.feat_place_lag",
@@ -598,9 +598,9 @@ mod tests {
         let of = |r: Risk| tune::TUNABLES.iter().map(|t| t.key).filter(|k| risk(k) == r).collect::<BTreeSet<_>>();
         assert_eq!(of(Risk::Critical), CRITICAL.iter().copied().collect());
         assert_eq!(of(Risk::High), HIGH.iter().copied().collect());
-        assert_eq!(of(Risk::Medium).len(), 180);
+        assert_eq!(of(Risk::Medium).len(), 181);
         // A new row is low unless somebody thinks about it: put it in a table if it is more, then raise the number.
-        assert_eq!(of(Risk::Low).len(), 359, "decide the risk level of the new row (tunerisk.rs)");
+        assert_eq!(of(Risk::Low).len(), 360, "decide the risk level of the new row (tunerisk.rs)");
         for key in FORMER_CAUTION { assert!(risk(key) >= Risk::High, "{key}"); }
     }
 

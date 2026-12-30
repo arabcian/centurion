@@ -1678,7 +1678,7 @@ void OptimizeTab::refreshDebugfs() {
 /// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
 /// must not be rewritten to "ccdN".
 bool OptimizeTab::ccdRole(const QString &key) {
-    return key == QLatin1String("wq.cpumask") || key == QLatin1String("cpu.ccd_park") || key.startsWith(QLatin1String("irq."))
+    return key == QLatin1String("wq.cpumask") || key == QLatin1String("kernel.watchdog_cpumask") || key == QLatin1String("cpu.ccd_park") || key.startsWith(QLatin1String("irq."))
         || key == QLatin1String("net.rps_cpus") || key == QLatin1String("net.xps_cpus");
 }
 

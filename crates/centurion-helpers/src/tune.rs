@@ -178,6 +178,8 @@ pub enum Target {
     PciLatency,
     /// Unbound workqueue cpumask; value = CCD role.
     WqCpumask,
+    /// /proc/sys/kernel/watchdog_cpumask: a CPU list, set by role like the workqueue mask.
+    WatchdogCpumask,
     /// /proc/irq/N/smp_affinity_list for every IRQ; value = CCD role (best effort).
     Irq,
     /// cpu*/online of one CCD (never cpu0's).
@@ -462,7 +464,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Floor of the uncore clock. Raising it (up to the max) removes the ramp-up delay of the ring/memory path after idle - a small but measurable win in frame-time consistency for latency-sensitive games, paid for with idle package power. Leave at the stock minimum on battery.",
       int(400_000, 8_000_000), NO, Target::Uncore("min_freq_khz"))),
     intel(t("cpu.rapl_pl1", "CPU", "RAPL PL1 · long term (W)",
-      "Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows.",
+      "Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl', where it names one. The CPU follows the lower of the two interfaces.",
       int(5, 250), NO, Target::RaplWatts("long_term"))),
     intel(t("cpu.rapl_pl2", "CPU", "RAPL PL2 · short term (W)",
       "Package short-term (turbo burst) power limit on both RAPL interfaces. Same caveat as PL1: the EC's 'ppt_pl2_sppt' firmware attribute rewrites it on a profile change. Keep it >= PL1.",
@@ -773,6 +775,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("kernel.watchdog_thresh", "Scheduler", "Lockup watchdog threshold (s)",
       "Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.",
       int(0, 60), NO, Target::File("/proc/sys/kernel/watchdog_thresh")),
+    t("kernel.watchdog_cpumask", "Scheduler", "Lockup watchdog CPUs",
+      "Which CPUs the lockup detector watches. On each watched CPU a timer wakes a small kernel task every few seconds. Leaving out the CPUs a game runs on spares them these interruptions; a hang on a CPU that is left out is then no longer reported. 'all' (stock) watches every CPU. Only offered with 2+ CCDs or with P- and E-cores, and only has an effect while kernel.watchdog is on.",
+      Kind::Choice, Options::Special, Target::WatchdogCpumask),
     t("kernel.rcu_expedited", "Scheduler", "RCU expedited grace periods",
       "1 = kernel work that waits for RCU (module loading, network and cgroup changes) finishes sooner, by interrupting every busy CPU; this can raise CPU use, real-time latency and power draw. 0 = kernel default. Set at boot by rcupdate.rcu_expedited=1. Has no effect while the row below is 1.",
       Kind::Bool, NO, Target::File("/sys/kernel/rcu_expedited")),
@@ -1222,8 +1227,8 @@ pub const TUNABLES: &[Tunable] = &[
       "Percentage of the estimated bandwidth at which TCP paces packets after slow start (stock 120). Higher probes for more bandwidth, lower stays closer to the measured rate and keeps queues shorter. Same pacing conditions as the slow-start row.",
       int(1, 1000), NO, Target::File("/proc/sys/net/ipv4/tcp_pacing_ca_ratio")),
     t("net.tcp_ecn", "Network", "TCP ECN",
-      "Explicit Congestion Notification: 0 = off, 1 = request ECN on outgoing connections and accept it on incoming ones, 2 = accept it only when the peer asks (stock). With 1, routers that support ECN can signal congestion by marking packets instead of dropping them, which helps latency on queue-managed links; a few old middleboxes mishandle it, so connections to those hosts can stall until the kernel falls back.",
-      int(0, 2), NO, Target::File("/proc/sys/net/ipv4/tcp_ecn")),
+      "Explicit Congestion Notification: 0 = off, 1 = request ECN on outgoing connections and accept it on incoming ones, 2 = accept it only when the peer asks (stock). With 1, routers that support ECN can signal congestion by marking packets instead of dropping them, which helps latency on queue-managed links; a few old middleboxes mishandle it, so connections to those hosts can stall until the kernel falls back. Kernels with Accurate ECN also take 3 = request and accept AccECN, 4 = accept AccECN but request only classic ECN, 5 = accept AccECN and request nothing. AccECN reports every mark instead of one per round trip; both ends have to support it.",
+      int(0, 5), NO, Target::File("/proc/sys/net/ipv4/tcp_ecn")),
     t("net.tcp_rmem_max", "Network", "TCP receive auto-tuning ceiling (bytes)",
       "The third value of tcp_rmem: how far TCP may grow the receive buffer of one connection by itself (stock 6291456). It caps download speed on fast links with a long round trip: ceiling / round-trip time, about 250 Mbit/s at 200 ms with the stock value. Raise it for distant servers on a fast line; more memory per busy connection. The minimum and default values stay as they are. Not the same as net.rmem_max, which only limits programs that set a size themselves.",
       int(131_072, 1_073_741_824), NO, Target::Column("/proc/sys/net/ipv4/tcp_rmem", 2)),
@@ -1853,8 +1858,11 @@ pub const TUNABLES: &[Tunable] = &[
       "Seconds Fast Open stays off after a network seems to swallow its packets. Only matters while TCP Fast Open is on.",
       int(0, 86_400), NO, Target::File("/proc/sys/net/ipv4/tcp_fastopen_blackhole_timeout_sec")),
     t("net.tcp_ecn_fallback", "Network", "Retry without ECN",
-      "Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1).",
+      "Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1, 3 or 4).",
       Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_ecn_fallback")),
+    t("net.tcp_ecn_option", "Network", "AccECN counters in the TCP header",
+      "How often Accurate ECN adds its byte counters as a TCP option: 0 = never, 1 = only where the standard asks for it, 2 = with nearly every acknowledgement (stock). Only matters while TCP ECN is 3, 4 or 5. Lower it if a network drops packets with this option.",
+      int(0, 2), NO, Target::File("/proc/sys/net/ipv4/tcp_ecn_option")),
     t("net.tcp_base_mss", "Network", "First probe size",
       "Packet size path probing starts from. Only matters while path probing (net.tcp_mtu_probing) is on.",
       int(512, 65_535), NO, Target::File("/proc/sys/net/ipv4/tcp_base_mss")),
@@ -2430,6 +2438,7 @@ fn save_debugfs_snapshot() -> Result<(), String> {
             m.insert(options_key(t), json!(parse_bracketed(&raw).1.join(" ")));
         }
     }
+    if find("cpu.boost").is_some_and(|t| turbo_off_in_firmware(&files(t))) { m.insert(TURBO_OFF.into(), json!(true)); }
     crate::secure_dir("/run/centurion")?;
     crate::write_root_file(DEBUGFS_SNAPSHOT, Value::Object(m).to_string().as_bytes())
 }
@@ -3124,6 +3133,7 @@ fn uncore_files(f: &str) -> Vec<PathBuf> {
     v
 }
 
+const WATCHDOG_CPUMASK: &str = "/proc/sys/kernel/watchdog_cpumask";
 const POWERCAP: &str = "/sys/class/powercap";
 
 /// Package-domain constraint_N_power_limit_uw files whose constraint_N_name is `name`.
@@ -3310,7 +3320,7 @@ pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
     // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
     "net.txrehash", "net.udp_rmem_min", "net.somaxconn", "net.tcp_max_syn_backlog", "net.tcp_synack_retries",
-    "net.tcp_shrink_window", "net.tcp_tw_reuse", "net.tcp_ecn_fallback", "conntrack.tcp_established_s", "conntrack.udp_s",
+    "net.tcp_shrink_window", "net.tcp_tw_reuse", "net.tcp_ecn_fallback", "net.tcp_ecn_option", "conntrack.tcp_established_s", "conntrack.udp_s",
     "conntrack.udp_stream_s", "conntrack.max",
 ];
 pub const HOME_STORAGE: &[&str] = &[
@@ -3332,7 +3342,7 @@ pub const HOME_STORAGE: &[&str] = &[
 pub const HOME_KERNEL: &[&str] = &[
     "vm.overcommit_memory", "vm.overcommit_ratio", "vm.admin_reserve_kbytes", "vm.user_reserve_kbytes",
     "vm.lowmem_reserve_ratio_dma32", "vm.nr_hugepages", "fs.fuse_max_pages_limit", "kernel.watchdog_thresh",
-    "sched.tunable_scaling",
+    "kernel.watchdog_cpumask", "sched.tunable_scaling",
     "vm.numa_stat",
     "vm.min_slab_ratio",
     "vm.min_unmapped_ratio",
@@ -3996,7 +4006,29 @@ fn pcie_cap_ports_in(thermal: &Path, pci: &Path) -> Vec<PcieCapPort> {
     out.sort_by(|a, b| a.port.cmp(&b.port));
     out
 }
-fn pcie_cap_ports() -> Vec<PcieCapPort> { pcie_cap_ports_in(Path::new("/sys/class/thermal"), Path::new("/sys/bus/pci/devices")) }
+fn pcie_cap_ports() -> Vec<PcieCapPort> { pcie_cap_ports_in(Path::new("/sys/class/thermal"), Path::new(PCI_DEVICES)) }
+
+/// "16.0 GT/s PCIe" -> 4.
+fn pcie_generation(speed: &str) -> Option<i64> {
+    ["2.5", "5.0", "8.0", "16.0", "32.0", "64.0"].iter().position(|s| speed.split_whitespace().next() == Some(s)).map(|i| i as i64 + 1)
+}
+
+/// How many generations the fastest function behind the port stays below the port by itself. None: not to be told.
+fn link_cap_offset(state: &Path, pci: &Path) -> Option<i64> {
+    let port = read(&state.with_file_name("type"))?.strip_prefix("PCIe_Port_Link_Speed_")?.to_owned();
+    let top = parse_int(&read(&state.with_file_name("max_state"))?)? + 1;
+    let device = std::fs::read_dir(pci.join(port)).ok()?.flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(':') && e.path().join("class").is_file())
+        .filter_map(|e| pcie_generation(&read(&e.path().join("max_link_speed"))?)).max()?;
+    Some((top - device).max(0))
+}
+
+/// Steps the link runs below what port and device can both do. cur_state alone counts from the port's own highest
+/// speed, so a slower device in a fast port reads like a cap that nobody set.
+fn link_cap(state: &Path, pci: &Path) -> Option<i64> {
+    let own = link_cap_offset(state, pci)?;
+    parse_int(&read(state)?).map(|now| if now <= own { 0 } else { now })
+}
 fn pcie_cap_files(slot: usize) -> Vec<PathBuf> {
     pcie_cap_ports().get(slot).and_then(|p| canonical_in_sysfs(&p.state)).into_iter().collect()
 }
@@ -4511,6 +4543,23 @@ pub fn row_ceiling(t: &Tunable, fs: &[PathBuf]) -> Option<i64> {
     fs.iter().map(|f| file_ceiling(t, f)).collect::<Option<Vec<_>>>()?.into_iter().max()
 }
 
+/// Root's copy of whether the firmware holds turbo off, for callers that may not read the register.
+const TURBO_OFF: &str = "firmware#turbo_off";
+
+/// intel_pstate only: the firmware switched turbo off itself (IA32_MISC_ENABLE bit 38). no_turbo reads 0 all the same.
+fn turbo_off_in_firmware(fs: &[PathBuf]) -> bool {
+    if !fs.iter().any(|f| f.ends_with("intel_pstate/no_turbo")) { return false; }
+    if unsafe { libc::geteuid() } == 0 { return crate::intel_uv::turbo_off_in_firmware() == Some(true); }
+    root_snapshot().is_some_and(|m| m.get(TURBO_OFF) == Some(&Value::Bool(true)))
+}
+
+/// Why the row cannot take `value` whatever is written: something below Linux decides over it. Asking intel_pstate for
+/// turbo while the firmware holds it off fails and sets no_turbo to 1 on top.
+pub fn held_by_firmware(t: &Tunable, value: &str, fs: &[PathBuf]) -> Option<Refusal> {
+    (matches!(t.target, Target::Boost) && value == "1" && turbo_off_in_firmware(fs))
+        .then(|| Refusal::new(Code::HeldBySystem, "the firmware has switched turbo off (MSR 0x1A0 bit 38); Linux cannot switch it on").tried(value).by("firmware"))
+}
+
 /// The device's own limit, read right before the write: an earlier row can have changed the scheduler.
 fn check_device_limit(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal> {
     let Ok(want) = data.parse::<i64>() else { return Ok(()) };
@@ -4562,6 +4611,9 @@ pub fn try_write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), Refusal>
         Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => Ok(try_write_checked(Path::new(ratio), &data[6..])?),
         _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") => Ok(try_write_checked(f, epp_mode(data))?),
         _ => {
+            if data == "0" && f.ends_with("intel_pstate/no_turbo") {
+                if let Some(why) = held_by_firmware(t, "1", &[f.to_owned()]) { return Err(why); }
+            }
             check_device_limit(t, f, data)?;
             Ok(retry_busy(busy_errno(t), || try_write_checked(f, data))?)
         }
@@ -4662,6 +4714,7 @@ fn find_files(t: &Tunable) -> Vec<PathBuf> {
         Target::WqCpumask => if has_domains() {
             existing(PathBuf::from("/sys/devices/virtual/workqueue/cpumask"))
         } else { vec![] },
+        Target::WatchdogCpumask => if has_domains() { existing(PathBuf::from(WATCHDOG_CPUMASK)) } else { vec![] },
         Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => irq_split(t).0,
         Target::WifiPowerSave => wifi_ifaces(),
         Target::EthWol => eth_ifaces(),
@@ -4873,7 +4926,7 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
             if deeper { v.push(("l1ss".to_string(), "l1ss".to_string())); }
             v
         }
-        (Options::Special, Target::WqCpumask | Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_)) => {
+        (Options::Special, Target::WqCpumask | Target::WatchdogCpumask | Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_)) => {
             let mut v = vec![("all".to_string(), "all CPUs (stock)".to_string())];
             v.extend(role_options(&ccx_groups(), false));
             v
@@ -5066,8 +5119,9 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             if count == 0 { return None; }
             return Some(if tuned { "tuned".into() } else { "stock".into() });
         }
-        Target::WqCpumask => {
-            let set = parse_cpumask(&read(&fs[0])?);
+        Target::WqCpumask | Target::WatchdogCpumask => {
+            let raw = read(&fs[0])?;
+            let set = if matches!(t.target, Target::WqCpumask) { parse_cpumask(&raw) } else { cpu_list(&raw) };
             if possible_cpus().iter().all(|c| set.contains(c)) || online_cpus().iter().all(|c| set.contains(c)) {
                 return Some("all".into());
             }
@@ -5129,11 +5183,10 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             let first = c.next()?;
             return Some(if c.all(|v| v == first) { first } else { "mixed".into() });
         }
-        Target::RaplWatts(_) => {
-            let mut w = fs.iter().filter_map(|p| read(p)).filter_map(|r| parse_int(&r)).map(|uw| (uw / 1_000_000).to_string());
-            let first = w.next()?;
-            return Some(if w.all(|v| v == first) { first } else { "mixed".into() });
-        }
+        Target::RaplWatts(_) => return rapl_effective(&rapl_sources(fs)),
+        // no_turbo says what Linux asked for; the firmware's own switch stands above it.
+        Target::Boost if turbo_off_in_firmware(fs) => return Some("0".into()),
+        Target::PcieLinkCap(_) => return link_cap(fs.first()?, Path::new(PCI_DEVICES)).map(|n| n.to_string()),
         _ => {}
     }
     let mut vals = fs.iter().filter_map(|p| read(p).map(|r| (p, r))).map(|(p, raw)| match t.kind {
@@ -5193,7 +5246,7 @@ pub fn accept(t: &Tunable, v: &Value) -> Result<String, Refusal> {
         }
         Kind::Bool => bool_norm(&s).map(str::to_owned).ok_or_else(|| malformed(format!("'{s}' is not 0/1"))),
         Kind::Choice => {
-            let s = if matches!(t.target, Target::WqCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NvmeIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
+            let s = if matches!(t.target, Target::WqCpumask | Target::WatchdogCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NvmeIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
             let opts = options(t);
             let raw = || if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
                 epp_raw_value(&files(t), &s, cpu_vendor() == Vendor::Intel)
@@ -5257,6 +5310,9 @@ pub struct Limits {
     pub by: &'static str,
 }
 
+/// Whether this kernel knows Accurate ECN: net.tcp_ecn takes 3 to 5 only then.
+fn accecn() -> bool { Path::new("/proc/sys/net/ipv4/tcp_ecn_option").is_file() }
+
 /// None for rows that are no number.
 pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
     let Kind::Int { min, max } = t.kind else { return None };
@@ -5274,18 +5330,52 @@ pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
                 below(top, scheduler_key(t));
             },
         Target::PcieLinkCap(_) => if let Some(top) = fs.first().and_then(|f| read(&f.with_file_name("max_state"))).and_then(|r| parse_int(&r)) { below(top, "driver"); },
-        Target::RaplWatts(_) => if let Some(top) = fs.iter().filter_map(|f| rapl_ceiling(f)).min() { below(top / 1_000_000, "driver"); },
+        Target::RaplWatts(name) => if let Some(top) = rapl_ceiling(Path::new(FIRMWARE_ATTRIBUTES), name) { below(top, "firmware"); },
         _ if is_clock_cap(t) => if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max().and_then(|n| i64::try_from(n).ok()) { l.max = top; l.by = "driver"; },
+        _ if t.key == "net.tcp_ecn" && !accecn() => below(2, "kernel"),
         _ if t.key == "net.netdev_budget_usecs" => if let Some(hz) = kernel_hz() { l.min = l.min.max(netdev_budget_min_us(hz)); l.by = "kernel"; },
         _ => {}
     }
     Some(l)
 }
 
-/// The most a RAPL limit file takes, in microwatts, where the constraint names one.
-fn rapl_ceiling(f: &Path) -> Option<i64> {
-    let constraint = f.file_name()?.to_str()?.strip_suffix("_power_limit_uw")?;
-    parse_int(&read(&f.with_file_name(format!("{constraint}_max_power_uw")))?).filter(|m| *m > 0)
+const FIRMWARE_ATTRIBUTES: &str = "/sys/class/firmware-attributes";
+
+/// The most watts the laptop's firmware takes for this limit, where it names a range. Not the constraint's own
+/// max_power_uw: that is the CPU's rated power (TDP), and the kernel takes limits above it.
+fn rapl_ceiling(base: &Path, constraint: &str) -> Option<i64> {
+    let attr = match constraint { "long_term" => "ppt_pl1_spl", "short_term" => "ppt_pl2_sppt", _ => return None };
+    let top = |d: PathBuf| parse_int(&read(&d.join("attributes").join(attr).join("max_value"))?).filter(|w| *w > 0);
+    std::fs::read_dir(base).ok()?.flatten().filter_map(|e| top(e.path())).min()
+}
+
+/// One RAPL interface's say on a package limit.
+struct RaplSource { name: &'static str, package: String, watts: i64, enabled: bool, tdp: Option<i64> }
+
+fn rapl_sources(fs: &[PathBuf]) -> Vec<RaplSource> {
+    fs.iter().filter_map(|f| {
+        let zone = f.parent()?;
+        let (kind, package) = zone.file_name()?.to_str()?.split_once(':')?;
+        let constraint = f.file_name()?.to_str()?.strip_suffix("_power_limit_uw")?;
+        let watts = |f: &Path| Some(parse_int(&read(f)?)? / 1_000_000);
+        Some(RaplSource {
+            name: if kind.ends_with("mmio") { "MMIO" } else { "MSR" }, package: package.to_owned(), watts: watts(f)?,
+            enabled: read(&zone.join("enabled")).as_deref() != Some("0"),
+            tdp: watts(&f.with_file_name(format!("{constraint}_max_power_uw"))).filter(|w| *w > 0),
+        })
+    }).collect()
+}
+
+/// The CPU follows the lower of its two interfaces, so that is the row's value; the higher one is no disagreement.
+fn rapl_effective(sources: &[RaplSource]) -> Option<String> {
+    let mut packages = std::collections::BTreeMap::<&str, i64>::new();
+    let active = sources.iter().any(|s| s.enabled);
+    for s in sources.iter().filter(|s| s.enabled || !active) {
+        packages.entry(&s.package).and_modify(|w| *w = s.watts.min(*w)).or_insert(s.watts);
+    }
+    let mut each = packages.into_values();
+    let first = each.next()?;
+    Some(if each.all(|w| w == first) { first.to_string() } else { "mixed".into() })
 }
 
 /// What to say about a file that was written with `asked` and reads `live`; None where it reads as asked. Both are what
@@ -5396,6 +5486,7 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             let cpus = if value == "all" { possible_cpus() } else { role(value)?.cpus };
             vec![(fs[0].clone(), cpumask_hex(&cpus))]
         }
+        Target::WatchdogCpumask => vec![(fs[0].clone(), fmt_cpu_list(&if value == "all" { possible_cpus() } else { role(value)?.cpus }))],
         Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => {
             let list = fmt_cpu_list(&if value == "all" { online_cpus() } else { role(value)?.cpus });
             fs.into_iter().map(|f| (f, list.clone())).collect()
@@ -5441,6 +5532,9 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             let n: i64 = value.parse().map_err(|_| format!("'{value}' is not a step count"))?;
             let max = read(&fs[0].with_file_name("max_state")).and_then(|r| parse_int(&r)).unwrap_or(0);
             if n > max { return Err(format!("{n} is above this port's {max} steps below its highest speed")); }
+            if let Some(own) = link_cap_offset(&fs[0], Path::new(PCI_DEVICES)).filter(|own| (1..=*own).contains(&n)) {
+                return Err(format!("{n} changes nothing: the device itself is {own} steps slower than this port"));
+            }
             vec![(fs[0].clone(), n.to_string())]
         }
         Target::SchedExt => vec![(fs[0].clone(), crate::scx::plan(value)?)],
@@ -5449,16 +5543,14 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             vec![(fs[0].clone(), crate::scx::plan(&format!("{name}.{value}"))?)]
         },
         Target::WifiPowerSave | Target::EthWol | Target::EthEee => fs.into_iter().map(|f| (f, value.to_owned())).collect(),
-        Target::RaplWatts(_) => {
+        Target::RaplWatts(name) => {
             let w: i64 = value.parse().map_err(|_| format!("'{value}' is not a wattage"))?;
-            let uw = w * 1_000_000;
-            // The kernel does not clamp a limit to the constraint's own maximum: refuse above it.
-            fs.into_iter().map(|f| {
-                match rapl_ceiling(&f) {
-                    Some(m) if uw > m => Err(format!("{w} W is above this package limit's maximum of {} W ({})", m / 1_000_000, f.display())),
-                    _ => Ok((f, uw.to_string())),
-                }
-            }).collect::<Result<Vec<_>, _>>()?
+            // The kernel takes any wattage: refuse what the firmware itself would not take.
+            if let Some(max) = rapl_ceiling(Path::new(FIRMWARE_ATTRIBUTES), name).filter(|max| w > *max) {
+                return Err(format!("{w} W is above the {max} W this laptop's firmware allows"));
+            }
+            let uw = (w * 1_000_000).to_string();
+            fs.into_iter().map(|f| (f, uw.clone())).collect()
         }
         _ if is_clock_cap(t) => fs.into_iter().map(|f| { let v = capped_clock(&f, value); (f, v) }).collect(),
         _ if t.kind == Kind::Bool => fs.into_iter().map(|f| {
@@ -5491,9 +5583,7 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::DiskApm(_) => return apm_get(f),
         Target::ZramMemLimit(_) => return zram_limit(f),
         Target::SchedExt | Target::SchedExtMode => return crate::scx::baseline(),
-        // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed
-        // it idled at: restoring means no cap.
-        Target::PcieLinkCap(_) => return Some("0".into()),
+        Target::PcieLinkCap(_) => return link_cap(f, Path::new(PCI_DEVICES)).map(|n| n.to_string()).or_else(|| read(f)),
         Target::SchedFeature(n) => return read(f).and_then(|raw| sched_feature_state(&raw, n)).map(|v| if v == "1" { n.to_owned() } else { format!("NO_{n}") }),
         Target::DirtyBytes { ratio, .. } if read(f).as_deref() == Some("0") => return read(Path::new(ratio)).map(|r| format!("ratio:{r}")),
         _ => {}
@@ -5509,6 +5599,9 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
 /// with boost off the maximum reads as the nominal clock, and a minimum cannot read above the maximum. Written back
 /// later as it reads, it would stay a cap that nobody set. `baseline_value` stays what the file holds now.
 pub fn original_value(t: &Tunable, f: &Path) -> Option<String> {
+    // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed it ran at then:
+    // going back means no cap.
+    if matches!(t.target, Target::PcieLinkCap(_)) { return Some("0".into()); }
     let live = baseline_value(t, f)?;
     Some(uncapped_request(f, &live).unwrap_or(live))
 }
@@ -5625,7 +5718,7 @@ pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     match t.target {
         Target::SchedExt | Target::SchedExtMode => crate::scx::same(orig, data),
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
-        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) => cpu_list(orig) == cpu_list(data),
+        Target::Irq | Target::DeviceIrq(_) | Target::NvmeIrq(_) | Target::WatchdogCpumask => cpu_list(orig) == cpu_list(data),
         Target::Column(..) => orig.split_whitespace().eq(data.split_whitespace()),
         // The kernel rounds the limit up to whole pages.
         Target::ZramMemLimit(_) => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if a >= b && a - b < 4096 && (a == 0) == (b == 0)),
@@ -5675,6 +5768,7 @@ fn write_checked_inner(f: &Path, data: &str) -> Result<(), WriteError> {
                 Target::File(p) | Target::Column(p, _) => p == s,
                 Target::AnyFile(list) => list.contains(&s.as_ref()),
                 Target::DirtyBytes { bytes, ratio } => bytes == s || ratio == s,
+                Target::WatchdogCpumask => s == WATCHDOG_CPUMASK,
                 _ => false,
             }));
         if !ok { return Err(WriteError::refused(format!("{s}: refused (outside the allowlist)"))); }
@@ -6114,6 +6208,14 @@ pub fn describe_with(light: bool) -> Value {
             describe_rules(t, &fs, limits, &off, &live, &mut row);
             known.describe(t.key, &mut row);
         }
+        if let Target::RaplWatts(_) = t.target {
+            let sources = rapl_sources(&fs);
+            row["rapl"] = json!({"tdp": sources.iter().find_map(|s| s.tdp),
+                "sources": sources.iter().map(|s| json!({"name": s.name, "package": s.package, "watts": s.watts, "enabled": s.enabled})).collect::<Vec<_>>()});
+        }
+        if matches!(t.target, Target::Boost) && turbo_off_in_firmware(&fs) {
+            row["conflict"] = json!("The firmware has switched turbo off, so the CPU stays at its base clock. Linux cannot switch it back on; another power profile or the BIOS setup may.");
+        }
         if is_irq(t) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
         }
@@ -6513,7 +6615,8 @@ mod tests {
         let t = find("pci.link_cap1").unwrap();
         assert_eq!(plan_with(t, "2", vec![root.join("cur_state")]).unwrap(), vec![(root.join("cur_state"), "2".to_owned())]);
         assert!(plan_with(t, "5", vec![root.join("cur_state")]).is_err());
-        assert_eq!(baseline_value(t, &root.join("cur_state")).as_deref(), Some("0"));
+        // The raw state, so that undoing it writes back what was there; the original is no cap at all.
+        assert_eq!(baseline_value(t, &root.join("cur_state")).as_deref(), Some("1"));
         assert!(validate(t, &json!("9")).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -7211,15 +7314,71 @@ mod tests {
         assert_eq!(of("vm.min_free_kbytes", "131072").unwrap().asked, None);
     }
     #[test]
+    fn the_firmware_names_the_ceiling_of_a_power_limit() {
+        let dir = Fixture::new("rapl-ceiling");
+        assert_eq!(rapl_ceiling(&dir.0, "long_term"), None);
+        dir.put("lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value", "130");
+        dir.put("lenovo-wmi-other-0/attributes/ppt_pl2_sppt/max_value", "0");
+        assert_eq!(rapl_ceiling(&dir.0, "long_term"), Some(130));
+        assert_eq!(rapl_ceiling(&dir.0, "short_term"), None, "0 is no range");
+        assert_eq!(rapl_ceiling(&dir.0, "peak_power"), None);
+    }
+    #[test]
+    fn a_power_limit_reads_as_the_lower_of_its_two_interfaces() {
+        let dir = Fixture::new("rapl-sources");
+        let zone = |kind: &str, n: u8, uw: &str, enabled: &str| {
+            let at = format!("{kind}:{n}");
+            dir.put(&format!("{at}/constraint_0_max_power_uw"), "55000000");
+            dir.put(&format!("{at}/enabled"), enabled);
+            dir.put(&format!("{at}/constraint_0_power_limit_uw"), uw)
+        };
+        let (msr, mmio) = (zone("intel-rapl", 0, "200000000", "1"), zone("intel-rapl-mmio", 0, "55000000", "1"));
+        let both = [msr.clone(), mmio];
+        let s = rapl_sources(&both);
+        assert_eq!(s.iter().map(|s| (s.name, s.watts, s.enabled, s.tdp)).collect::<Vec<_>>(), [("MSR", 200, true, Some(55)), ("MMIO", 55, true, Some(55))]);
+        assert_eq!(rapl_effective(&s).as_deref(), Some("55"));
+        // A limit that is switched off holds nothing back.
+        let both = [msr.clone(), zone("intel-rapl-mmio", 0, "55000000", "0")];
+        assert_eq!(rapl_effective(&rapl_sources(&both)).as_deref(), Some("200"));
+        // Two packages of their own do disagree.
+        assert_eq!(rapl_effective(&rapl_sources(&[msr, zone("intel-rapl", 1, "90000000", "1")])).as_deref(), Some("mixed"));
+        assert_eq!(rapl_effective(&[]), None);
+    }
+    #[test]
+    fn a_slow_device_in_a_fast_port_is_no_cap() {
+        let dir = Fixture::new("link-cap");
+        let state = dir.put("cool/cur_state", "1");
+        dir.put("cool/max_state", "4");
+        dir.put("cool/type", "PCIe_Port_Link_Speed_0000:00:06.0");
+        let pci = dir.0.join("pci");
+        assert_eq!(link_cap(&state, &pci), None, "no device to compare with");
+        dir.put("pci/0000:00:06.0/0000:02:00.0/class", "0x010802");
+        dir.put("pci/0000:00:06.0/0000:02:00.0/max_link_speed", "16.0 GT/s PCIe");
+        // A Gen5 port with a Gen4 drive at full speed.
+        assert_eq!((link_cap_offset(&state, &pci), link_cap(&state, &pci)), (Some(1), Some(0)));
+        dir.put("cool/cur_state", "2");
+        assert_eq!(link_cap(&state, &pci), Some(2));
+        dir.put("pci/0000:00:06.0/0000:02:00.0/max_link_speed", "Unknown");
+        assert_eq!(link_cap_offset(&state, &pci), None);
+    }
+    #[test]
+    fn accurate_ecn_values_need_a_kernel_that_knows_them() {
+        let t = find("net.tcp_ecn").unwrap();
+        assert_eq!(limits(t, &[]).map(|l| (l.max, l.by)), Some(if accecn() { (5, "centurion") } else { (2, "kernel") }));
+        assert!(validate(t, &json!("5")).is_ok() && validate(t, &json!("6")).is_err());
+        assert_eq!((home("net.tcp_ecn_option"), home("kernel.watchdog_cpumask")), ("network", "kernel"));
+    }
+    #[test]
     fn a_device_narrows_the_range_and_is_named() {
         let dir = Fixture::new("limits");
         let cap = dir.put("cooling/cur_state", "0");
         dir.put("cooling/max_state", "4");
         assert_eq!(limits(find("pci.link_cap1").unwrap(), std::slice::from_ref(&cap)).map(|l| (l.max, l.by)), Some((4, "driver")));
         assert_eq!(check(find("pci.link_cap1").unwrap(), &json!("5"), &[cap]).unwrap_err().limit, Some((Some(0), Some(4))));
+        // The rated power of the CPU (TDP) is no limit: the kernel takes more, and so do we.
         let rapl = dir.put("rapl/constraint_0_power_limit_uw", "45000000");
-        dir.put("rapl/constraint_0_max_power_uw", "95000000");
-        assert_eq!(limits(find("cpu.rapl_pl1").unwrap(), &[rapl]).map(|l| (l.max, l.by)), Some((95, "driver")));
+        dir.put("rapl/constraint_0_max_power_uw", "55000000");
+        assert_ne!(limits(find("cpu.rapl_pl1").unwrap(), &[rapl]).map(|l| l.max), Some(55));
         // Without a scheduler the drive's queue is the limit; the same request may set one, so it is not held against the value.
         let queue = dir.put("nvme0n1/queue/nr_requests", "1023");
         dir.put("nvme0n1/mq/0/nr_tags", "1023");
@@ -7463,7 +7622,7 @@ mod tests {
         let m = |v: Value| v.as_object().unwrap().clone();
         assert_eq!(shadowed(&m(json!({"kernel.rcu_normal": "1", "kernel.rcu_expedited": "1"}))), [("kernel.rcu_expedited", "kernel.rcu_normal")]);
         assert!(shadowed(&m(json!({"kernel.rcu_normal": "0", "kernel.rcu_expedited": "1"}))).is_empty());
-        assert_eq!(TUNABLES.len(), 592);
+        assert_eq!(TUNABLES.len(), 594);
     }
     #[test]
     fn column_and_nvme_rows_change_only_their_number() {

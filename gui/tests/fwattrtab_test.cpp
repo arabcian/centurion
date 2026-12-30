@@ -68,6 +68,8 @@ int firmwareHelper(char **argv) {
             reply["pl1_tau_s"] = ec.value("pl1_tau");
         }
         if (ec.contains("spl")) values["spl"] = QJsonObject{{"min", 15}, {"max", 120}, {"value", ec.value("spl")}, {"writable", true}};
+        if (ec.contains("cpu_cl")) values["cpu_cl"] = QJsonObject{{"min", 15}, {"max", 110}, {"step", 1}, {"default", 55}, {"value", ec.value("cpu_cl")}, {"writable", true}};
+        if (ec.contains("cpu_temp")) values["cpu_temp"] = QJsonObject{{"min", 85}, {"max", 100}, {"step", 1}, {"default", 97}, {"value", ec.value("cpu_temp")}, {"writable", true}, {"cpu_holds", 90}};
         reply["acpi"] = true;
         reply["values"] = values;
     } else if (op == "check" || op == "apply") {
@@ -239,6 +241,8 @@ static void limits(FwattrTab &f) {
     auto withTau = json("ec.json");
     withTau["pl1_tau"] = 56;
     withTau["spl"] = 72;
+    withTau["cpu_cl"] = 60;
+    withTau["cpu_temp"] = 97;
     put("ec.json", withTau);
     CHECK(!hasTau() && f.tauSlider_);
     f.rebuild();
@@ -257,10 +261,24 @@ static void limits(FwattrTab &f) {
     idle(f);
     CHECK(json("ec.json").value("spl") == 66 && row(f, "ppt_pl1_spl").info.current == 66);
     CHECK(get(attribute("ppt_pl1_spl") + "current_value") == kernelPl1);
+    // The limits no kernel attribute stands for: range and default are the firmware's own, not the ones of the table here.
+    auto &cl = row(f, "ppt_cpu_cl");
+    CHECK(cl.spin->minimum() == 15 && cl.spin->maximum() == 110 && cl.info.current == 60 && cl.info.def == 55 && cl.def->isEnabled());
+    cl.def->click();
+    CHECK(cl.spin->value() == 55);
+    cl.apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("cpu_cl") == 55 && row(f, "ppt_cpu_cl").info.current == 55);
+    // Another page wrote the CPU's temperature register: said, not hidden.
+    CHECK(row(f, "cpu_temp").spin->toolTip().contains("90 °C"));
+    // Not answered: no number, and nothing to write.
+    CHECK(!row(f, "gpu_temp").spin->isEnabled() && !row(f, "gpu_nv_ac_offset").apply->isEnabled());
     fwattrTestMachine = machine;
     withTau = json("ec.json");
     withTau.remove("pl1_tau");
     withTau.remove("spl");
+    withTau.remove("cpu_cl");
+    withTau.remove("cpu_temp");
     put("ec.json", withTau);
     QFile::remove(root + "/list");
     f.rebuild();

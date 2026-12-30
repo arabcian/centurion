@@ -18,8 +18,15 @@ const FLOOR: u32 = 0x020B_0000;
 const TAU: u32 = 0x0107_0000;
 const PL1: u32 = 0x0102_0000;
 const PL2: u32 = 0x0101_0000;
-/// A plain on/off switch (Custom mode in Fn+Q).
+/// CPU power under CPU+GPU load, CPU and GPU temperature limit, CPU+GPU total offset.
+const CPU_CL: u32 = 0x0106_0000;
+const CPU_TEMP: u32 = 0x0104_0000;
+const GPU_TEMP: u32 = 0x0203_0000;
+const AC_OFFSET: u32 = 0x0204_0000;
+/// A plain on/off switch (Custom mode in Fn+Q). This BIOS's method has no such id.
 const SWITCH: u32 = 0x0010_0000;
+/// Another one, which it has (start when the charger is plugged in).
+const BOOT: u32 = 0x0301_0001;
 
 const SETUP: &str = r#"set -e
 for d in /sys /run /var/cache /usr/libexec /opt /proc/driver; do [ ! -d $d ] || mount -t tmpfs -o mode=755 tmpfs $d; done
@@ -38,6 +45,9 @@ block() { mkdir /sys/devices/g/$1; echo $2 > /sys/devices/g/$1/object_id; echo $
 [ -n "$LAB_NO_WMAE" ] || block DC2A8805-3A8C-41BA-A6F7-092E0089CD3B AE 1
 block 92549549-4BDE-4F06-AC04-CE8BF898DBAA AB 1
 block 91433B17-B7B7-4640-BB40-34C67349FBEC A7 22
+[ -n "$LAB_NO_RANGES" ] || block 7A8F5407-CB67-4D6E-B547-39B3BE018154 A5 7
+block 887B54E3-DDDC-4B2C-8B88-68A26A8835D0 AA 1
+if [ -z "$LAB_BATTERY" ]; then ac=/sys/class/power_supply/ACAD; mkdir -p $ac; echo Mains > $ac/type; echo 1 > $ac/online; fi
 gpu=/sys/bus/pci/devices/0000:01:00.0
 if [ -z "$LAB_GPU_OFF" ]; then
     mkdir -p $gpu/driver $gpu/power /proc/driver/nvidia/gpus/0000:01:00.0
@@ -87,8 +97,8 @@ fn isolated(test: &str, parts: &[Part]) {
 
 // ── the firmware ────────────────────────────────────────────────────────────
 
-struct Ec { switch: u32, tau: u32, boost: u32, ctgp: u32, pl1: u32, pl2: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
-static EC: Mutex<Ec> = Mutex::new(Ec { switch: 0, tau: 56, boost: 25, ctgp: 80, pl1: 70, pl2: 119, lost: 0, unreadable: false, writes: Vec::new(),
+struct Ec { cl: u32, cpu_temp: u32, gpu_temp: u32, offset: u32, weak: bool, boot: u32, switch: u32, tau: u32, boost: u32, ctgp: u32, pl1: u32, pl2: u32, lost: u32, unreadable: bool, writes: Vec<(u32, u32)>, fans: [u8; 10], stuck: bool, fan_calls: Vec<String> }
+static EC: Mutex<Ec> = Mutex::new(Ec { cl: 55, cpu_temp: 97, gpu_temp: 87, offset: 80, weak: false, boot: 0, switch: 0, tau: 56, boost: 25, ctgp: 80, pl1: 70, pl2: 119, lost: 0, unreadable: false, writes: Vec::new(),
     fans: [1, 2, 3, 4, 5, 6, 7, 8, 8, 8], stuck: false, fan_calls: Vec::new() });
 fn ec(change: impl FnOnce(&mut Ec)) { change(&mut EC.lock().unwrap()); }
 fn sent() -> Vec<(u32, u32)> { std::mem::take(&mut EC.lock().unwrap().writes) }
@@ -103,6 +113,13 @@ fn listed() -> Vec<(u32, u32)> {
     v
 }
 
+/// WQA5, a part of it: id with the mode byte, flags, default, step, min, max.
+const RANGES: [[u32; 6]; 7] = [
+    [PL1 | 0x0100, 1, 65, 1, 30, 135], [CPU_CL | 0xE000, 1, 60, 1, 15, 110], [CPU_CL | 0xFF00, 7, 55, 1, 15, 110],
+    [CPU_TEMP | 0xFF00, 7, 97, 1, 85, 100], [GPU_TEMP | 0xFF00, 7, 87, 1, 75, 87], [AC_OFFSET | 0xFF00, 7, 80, 1, 10, 110],
+    [0x0108_0100, 16, 0, 0, 0, 0],
+];
+
 fn firmware(call: &str) -> String {
     let mut ec = EC.lock().unwrap();
     let words = |s: &str| -> Vec<u32> {
@@ -115,8 +132,18 @@ fn firmware(call: &str) -> String {
         let bytes: Vec<String> = [id.to_le_bytes(), value.to_le_bytes()].concat().iter().map(|b| format!("0x{b:02X}")).collect();
         return format!("{{{}}}", bytes.join(", "));
     }
+    if let Some(i) = call.strip_prefix("\\_SB.GZFD.WQA5 0x") {
+        let bytes: Vec<String> = RANGES[usize::from_str_radix(i, 16).unwrap()].iter().flat_map(|v| v.to_le_bytes()).map(|b| format!("0x{b:02X}")).collect();
+        return format!("{{{}}}", bytes.join(", "));
+    }
+    // GameZone: smart fan support, "adapter fits" and "charge mode".
+    if let Some(call) = call.strip_prefix("\\_SB.GZFD.WMAA ") {
+        let method = u32::from_str_radix(call.split_whitespace().nth(1).unwrap().trim_start_matches("0x"), 16).unwrap();
+        return match method { 0x2B => "0x6", 0x3E => if ec.weak { "0x0" } else { "0x1" }, 0x2F => if ec.weak { "0x2" } else { "0x1" }, _ => "0x0" }.into();
+    }
     if let Some(id) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x11 ") {
-        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [PL1] => ec.pl1, [PL2] => ec.pl2, [FLOOR] => 0, [SWITCH] => ec.switch, _ => return "Error: AE_NOT_FOUND".into() };
+        let value = match words(id)[..] { [TAU] => ec.tau, [BOOST] => ec.boost, [CTGP] => ec.ctgp, [PL1] => ec.pl1, [PL2] => ec.pl2, [FLOOR] => 0, [SWITCH] => ec.switch, [BOOT] => ec.boot,
+            [CPU_CL] => ec.cl, [CPU_TEMP] => ec.cpu_temp, [GPU_TEMP] => ec.gpu_temp, [AC_OFFSET] => ec.offset, _ => return "Error: AE_NOT_FOUND".into() };
         return if ec.unreadable { "Error: AE_TIME".into() } else { format!("0x{value:x}") };
     }
     if let Some(request) = call.strip_prefix("\\_SB.GZFD.WMAE 0x0 0x12 ") {
@@ -130,6 +157,11 @@ fn firmware(call: &str) -> String {
             PL1 => ec.pl1 = value & 0xFF,
             PL2 => ec.pl2 = value & 0xFF,
             SWITCH => ec.switch = value,
+            BOOT => ec.boot = value,
+            CPU_CL => ec.cl = value & 0xFF,
+            CPU_TEMP => ec.cpu_temp = value & 0xFF,
+            GPU_TEMP => ec.gpu_temp = value & 0xFF,
+            AC_OFFSET => ec.offset = value & 0xFF,
             _ => panic!("a write to an id nobody asked for: {call}"),
         }
         return "0x0".into();
@@ -262,6 +294,78 @@ fn pl1_and_pl2_go_through_the_firmware_method() {
     ]);
 }
 
+/// The limits this kernel has no attribute for: the firmware's own list is the range, Custom the only mode.
+#[test]
+fn limits_without_a_kernel_attribute_follow_the_firmware_list() {
+    fn refused(cases: &[Value]) {
+        for values in cases { assert!(!apply(values.clone()), "{values}"); }
+        assert_eq!(sent(), [], "a refused request writes nothing");
+    }
+    fn all_four() {
+        let status = wmi::status(false);
+        for (key, value, min, max) in [("cpu_cl", 55, 15, 110), ("cpu_temp", 97, 85, 100), ("gpu_temp", 87, 75, 87), ("ac_offset", 80, 10, 110)] {
+            let row = &status["values"][key];
+            assert_eq!([&row["value"], &row["min"], &row["max"], &row["step"], &row["default"], &row["writable"]],
+                [&json!(value), &json!(min), &json!(max), &json!(1), &json!(value), &json!(true)], "{key}: {row}");
+            refused(&[json!({key: min - 1}), json!({key: max + 1}), json!({key: 0}), json!({key: "80"}), json!({key: (1i64 << 32) + value})]);
+        }
+        assert!(apply(json!({"cpu_cl": 90})));
+        assert!(apply(json!({"cpu_temp": 90, "gpu_temp": 80, "ac_offset": 60})));
+        let mut writes = sent();
+        writes.sort_unstable();
+        assert_eq!(writes, [(CPU_TEMP, 90), (CPU_CL, 90), (GPU_TEMP, 80), (AC_OFFSET, 60)]);
+        // One is not taken: the other goes back.
+        ec(|e| e.lost = CPU_CL);
+        assert!(!apply(json!({"cpu_temp": 95, "cpu_cl": 40})));
+        ec(|e| assert_eq!((e.cpu_temp, e.cl), (90, 90)));
+        ec(|e| { e.lost = 0; e.cl = 0; e.writes.clear(); });
+        refused(&[json!({"cpu_cl": 40})]);
+        ec(|e| e.cl = 55);
+        std::fs::write(PROFILE, "balanced").unwrap();
+        refused(&[json!({"cpu_cl": 40}), json!({"cpu_temp": 90}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+    }
+    isolated("limits_without_a_kernel_attribute_follow_the_firmware_list", &[
+        ("KWCN54WW", &[], all_four),
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], all_four),
+        ("no list", &[("LAB_NO_RANGES", "1")], || {
+            refused(&[json!({"cpu_cl": 40}), json!({"cpu_temp": 90}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+            assert!(wmi::status(false)["values"].get("cpu_cl").is_none(), "no row without a range");
+        }),
+        ("GPU off", &[("LAB_GPU_OFF", "1")], || {
+            refused(&[json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+            let status = wmi::status(false);
+            assert!(status["values"]["gpu_temp"].get("value").is_none(), "not read either: {status}");
+            assert!(apply(json!({"cpu_cl": 40})));
+        }),
+        ("on battery", &[("LAB_BATTERY", "1")], || { refused(&[json!({"ac_offset": 60})]); assert!(apply(json!({"cpu_cl": 40, "gpu_temp": 80}))); }),
+        ("weak adapter", &[], || {
+            ec(|e| e.weak = true);
+            refused(&[json!({"ac_offset": 60}), json!({"ac_offset": 60, "cpu_cl": 40})]);
+            assert_eq!(wmi::status(false)["values"]["ac_offset"]["writable"], false);
+        }),
+        // A kernel whose attribute answers is used, and its writes do not reach WMAE; one that reads 0 is not.
+        ("kernel attribute", &[], || {
+            kernel_attribute("cpu_temp", 97, 85, 100);
+            assert_eq!(wmi::gpu_wmae_key("cpu_temp"), None);
+            assert!(apply(json!({"cpu_temp": 90})));
+            assert_eq!(sent(), []);
+            assert_eq!(std::fs::read_to_string("/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/cpu_temp/current_value").unwrap(), "90");
+            kernel_attribute("cpu_temp", 0, 85, 100);
+            assert_eq!(wmi::gpu_wmae_key("cpu_temp"), Some("cpu_temp"));
+            assert!(apply(json!({"cpu_temp": 92})));
+            assert_eq!(sent(), [(CPU_TEMP, 92)]);
+        }),
+        ("unread tables", &[("LAB_BIOS", "KWCN53WW")], || {
+            assert_eq!(wmi::gpu_wmae_key("ppt_cpu_cl"), None);
+            refused(&[json!({"cpu_cl": 40}), json!({"cpu_temp": 90}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+        }),
+        ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
+            assert!(wmi::gpu_wmae_key("gpu_temp").is_none() && wmi::feat("cpu_cl").is_none() && wmi::feat("gpu_temp").unwrap().id == 0);
+            refused(&[json!({"cpu_cl": 40}), json!({"gpu_temp": 80}), json!({"ac_offset": 60})]);
+        }),
+    ]);
+}
+
 #[test]
 fn other_firmware_keeps_its_own_rules() {
     fn untouched() {
@@ -282,10 +386,19 @@ fn other_firmware_keeps_its_own_rules() {
 #[test]
 fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
     fn switch_on() -> Value { wmi::wmae_toggle_set("fnq_custom", true) }
+    fn boot_on() -> Value { wmi::wmae_toggle_set("instant_boot_ac", true) }
+    /// The method has no such id: not offered, and no request reaches it.
+    fn on_this_laptop() {
+        assert_eq!(switch_on()["ok"], false);
+        assert!(wmi::wmae_toggles_get()["toggles"].get("fnq_custom").is_none());
+        assert_eq!(sent(), []);
+        assert_eq!(boot_on()["ok"], true);
+        assert_eq!(sent(), [(BOOT, 1)]);
+    }
     isolated("a_bios_with_unread_tables_is_read_only_beside_the_kernel", &[
         ("KWCN53WW", &[("LAB_BIOS", "KWCN53WW"), ("LAB_WMI_SUFFIX", "-8")], || {
-            assert_eq!(wmi::wmae_toggles_get()["toggles"]["fnq_custom"], false, "still readable");
-            for reply in [switch_on(), wmi::set_igpu_mode(1, true)] { assert!(reply["error"].as_str().unwrap().contains("read-only on BIOS KWCN53WW"), "{reply}"); }
+            assert_eq!(wmi::wmae_toggles_get()["toggles"]["instant_boot_ac"], false, "still readable");
+            for reply in [boot_on(), wmi::set_igpu_mode(1, true)] { assert!(reply["error"].as_str().unwrap().contains("read-only on BIOS KWCN53WW"), "{reply}"); }
             for values in [json!({"ctgp": 100}), json!({"boost_up": 15}), json!({"pl1_tau": 64})] { assert!(!apply(values.clone()), "{values}"); }
 
             assert!(!apply(json!({"spl": 80})), "no kernel attribute, no write");
@@ -301,8 +414,8 @@ fn a_bios_with_unread_tables_is_read_only_beside_the_kernel() {
             assert!(!apply(json!({"spl": 80})));
             assert_eq!(sent(), []);
         }),
-        ("KWCN54WW", &[], || { assert_eq!(switch_on()["ok"], true); assert_eq!(sent(), [(SWITCH, 1)]); }),
-        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], || { assert_eq!(switch_on()["ok"], true); assert_eq!(sent(), [(SWITCH, 1)]); }),
+        ("KWCN54WW", &[], on_this_laptop),
+        ("KWCN47WW", &[("LAB_BIOS", "KWCN47WW"), ("LAB_WMI_SUFFIX", "-8")], on_this_laptop),
         ("other laptop", &[("LAB_TYPE", "83F2"), ("LAB_NAME", "Legion Pro 5 16IRX9"), ("LAB_BIOS", "N0CN30WW")], || {
             assert_eq!(switch_on()["ok"], true, "other models keep their rules");
             assert_eq!(sent(), [(SWITCH, 1)]);

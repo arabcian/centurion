@@ -953,6 +953,10 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             results.push(passed_over(t.key, &Refusal::new(Code::NotHere, "not available")));
             continue;
         }
+        if let Some(why) = tune::held_by_firmware(t, &v, &fs) {
+            results.push(passed_over(t.key, &why));
+            continue;
+        }
         // Label of the CCD being parked, taken while it is still resolvable.
         let park_label = (t.key == "cpu.ccd_park")
         .then(|| tune::options(t).into_iter().find(|(k, _)| *k == v).map(|(_, l)| l)).flatten();

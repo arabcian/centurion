@@ -19,9 +19,12 @@ sürüm aynı kuralları kullanır (`machine::kwcn_firmware`). Başka bir KWCN s
 | CPU PL2 | Açık, 55-190 W, varsayılan 119, yalnız Custom. Aynı yolla | DSDT, `firmware-attributes.txt` | aynı |
 | CPU PL3 | Kapalı: kernel aralığı 0-0 | `firmware-attributes.txt` | aynı |
 | PL1 tau | Açık, BIOS'un listelediği 13 adım (20-160 s), yalnız Custom | DSDT | `legion_wmi.rs`: `allowed_values` |
-| CPU sıcaklık sınırı | Kernel özniteliği yok, aralık alınamıyor. Kapalı | `firmware-attributes.txt` | `legion_wmi.rs`: `FEATURES` |
+| CPU sıcaklık sınırı (`cpu_temp`) | Açık, yalnız Custom. Aralık BIOS'un listesinden (v54: 85-100 °C). `cpu.tcc_offset` ve Intel Undervolt ile aynı yazmaç | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS`, `firmware_range` |
+| CPU ve GPU birlikte yüklüyken CPU sınırı (`ppt_cpu_cl`) | Açık, yalnız Custom. Aralık BIOS'un listesinden (v54: 15-110 W) | DSDT, WQA5 | aynı |
 | cTGP, Dynamic Boost tavanı | Açık, yalnız BIOS'un takılı GPU için listelediği değerler, yalnız Custom | DSDT | `legion_wmi.rs`: `allowed_values`, `power_wmae_access` |
-| Dynamic Boost tabanı, GPU sıcaklık sınırı | Kapalı: BIOS tabanı yazdıktan sonra 0 yapıyor; GPU sıcaklığının kernel özniteliği yok | DSDT | aynı |
+| Dynamic Boost tabanı | Kapalı: BIOS tabanı yazdıktan sonra 0 yapıyor | DSDT | aynı |
+| GPU sıcaklık sınırı (`gpu_temp`) | Açık, yalnız Custom ve GPU açıkken. Aralık BIOS'un listesinden (v54: 75-87 °C) | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS` |
+| Toplam güç payı (`gpu_nv_ac_offset`) | Açık, yalnız Custom, GPU açık ve tam güçlü adaptör takılıyken. Aralık BIOS'un listesinden (v54: 10-110 W) | DSDT, WQA5 | `legion_wmi.rs`: `KWCN_LIMITS`, `needs_full_adapter` |
 | Fan eğrisi | Açık: her KWCN BIOS'unda, yalnız Custom modda, LLT'nin çağrılarıyla | `wmi.txt` (`92549549`), LLT, LenovoLegionLinux | `fan_table.rs`: `write_gate`, `table_bytes`, `write_levels` |
 | Fan hızı | hwmon'da fan yok. Yalnız BIOS'un yetenek listesi izin verirse okunur | `hwmon.txt`, `wmi.txt` | `legion_wmi.rs`: `ec_fans` |
 | Fan tam hız | Açık | DSDT (`0x04020000`) | `legion_wmi.rs`: `fullspeed_probe` |
@@ -70,10 +73,12 @@ değeri geri yazar. Okunan değer 0 ise hiçbir şey yazmaz.
 
 ## Doğrulanamayan noktalar
 
+- Dört yeni sınırın (`ppt_cpu_cl`, `cpu_temp`, `gpu_temp`, `gpu_nv_ac_offset`) numaraları ve aralık listesi KWCN54WW'nin tablolarından okundu. KWCN47WW'de
+  aynı olduğu, iki DSDT'nin karşılaştırmasına dayanır.
 - KWCN47WW'nin fan tablosunu kabul edip fanlara uyguladığı. Geri okuma yalnız tablonun saklandığını gösterir; fanların uyduğunu 7. adım gösterir.
 - Yazılan sınırların CPU ve GPU'ya gerçekten uygulandığı. DSDT değerin EC'ye verildiğini gösterir, EC'nin ne yaptığını göstermez.
 - `performance` profili. Kernel 6.18'in `lenovo-wmi-gamezone` sürücüsü, `balanced-performance` seçeneği varsa `performance`'ı Extreme moduna çevirir;
-  normal Performance modu `balanced-performance`'tır. Centurion ikisini kernelin adlarıyla gösterir. Extreme'in bu modelde güvenli olduğu doğrulanmadı.
+  normal Performance modu `balanced-performance`'tır. Centurion ikisini anlamlarıyla (Extreme ve Performance) gösterir, kernele kernelin adını yazar. Extreme'in bu modelde güvenli olduğu doğrulanmadı.
 
 ## Cihaz testi
 
@@ -89,6 +94,7 @@ Sonra yazma, adaptör takılıyken ve sıcaklığı izleyerek:
 4. `low-power` ile `balanced` arasında geçin, geri okunan profil aynı olmalı.
 5. Custom'a geçin, okunan bütün değerleri not edin.
 6. PL1'i 5 W düşürün, geri okunan değer aynı olmalı; sonra eski değeri yazın. PL2, cTGP ve Dynamic Boost için de birer adım düşürüp geri alın.
+   Yeni dört sınır için: gösterilen aralık yukarıdaki v54 değerlerine benzemeli, sonra her birini bir adım düşürüp geri alın. Toplam güç payını yükseltmeyin.
 7. Fan eğrisi, Custom'da: okunan eğriyi not edin, yalnız son adımı bir seviye yükseltip kaydedin ve yeniden okuyun. Sonra bütün adımları 9 yapın:
    fanlar 30 saniye içinde yaklaşık 4400/4600 RPM'e çıkmalı. Çıkmazsa notunuzdaki eğriyi geri yazın. Fan tam hızı da açıp kapatın.
 8. Şarj türünü Long_Life yapıp Standard'a geri alın.

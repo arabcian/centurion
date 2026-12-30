@@ -589,7 +589,7 @@ void Tray::notifyPowerMode() {
     if (notifyprefs::decide(notifyprefs::load(), notifyprefs::POWER, QString(), scenes::gameSessions() > 0) != notifyprefs::Verdict::Show) return;
     notify(tr("Power mode: %1").arg(HomeTab::profileLabel(now)),
            before.isEmpty() ? QString() : tr("Previously: %1").arg(HomeTab::profileLabel(before)), {},
-           sceneicons::power(now, PICTURE_PX), POWER_TOPIC);
+           sceneicons::power(pp::meaning(now), PICTURE_PX), POWER_TOPIC);
 }
 
 void Tray::gatedNotify(const QString &category, const QString &severity, const QString &t, const QString &m, const QList<NotifyAction> &actions) {
@@ -912,7 +912,7 @@ void Tray::rebuild() {
     const auto current = home->currentProfile();
     if (current) pm->menuAction()->setProperty(TrayMenu::VALUE, HomeTab::profileLabel(*current));
     for (const QString &name : profiles) {
-        QAction *a = pm->addAction(sceneicons::powerIcon(name), HomeTab::profileLabel(name));
+        QAction *a = pm->addAction(sceneicons::powerIcon(pp::meaning(name)), HomeTab::profileLabel(name));
         a->setCheckable(true);
         a->setChecked(current == name);
         markCurrent(a);
