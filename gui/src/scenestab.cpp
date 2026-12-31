@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QDoubleSpinBox>
 #include "presetstorage.h"
+#include "scenechecks.h"
 #include "scenestab.h"
 #include "sceneicons.h"
 #include "scenepolicy.h"
@@ -411,6 +412,16 @@ private:
     const Side sides_[2];
     const QList<QWidget *> first_, last_, both_;
 };
+
+/// Colour and sign of how a step ended.
+const char *ink(sceneapplysummary::Bucket b) {
+    using sceneapplysummary::Bucket;
+    return b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
+}
+QString mark(sceneapplysummary::Bucket b) {
+    using sceneapplysummary::Bucket;
+    return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
+}
 }  // namespace
 
 /// The last apply: a ring with the share of steps that went through, how each kind ended, the names of the steps that
@@ -518,13 +529,6 @@ private:
         l->setWordWrap(true);
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         return l;
-    }
-    static const char *ink(sceneapplysummary::Bucket b) {
-        return b == sceneapplysummary::Bucket::Applied ? theme::OK : b == sceneapplysummary::Bucket::Failed ? theme::DANGER : theme::WARN;
-    }
-    static QString mark(sceneapplysummary::Bucket b) {
-        using sceneapplysummary::Bucket;
-        return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
     }
     dials::Ring *ring_;
     QLabel *head_, *counts_, *fine_, *plain_, *none_;
@@ -2611,14 +2615,12 @@ void ScenesTab::editRules() {
                 warn(tr("Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
                 return;
             }
-            if (std::any_of(a.rules.cbegin(), a.rules.cend(), [&rule](const scenes::Rule &earlier) {
-                    return earlier.gameMode == rule.gameMode && (earlier.process == rule.process || (rule.gameMode && earlier.process.isEmpty()));
-                })) {
+            a.rules << rule;
+            if (scenechecks::coveredBy(a.rules, int(a.rules.size()) - 1) >= 0) {
                 table->setCurrentCell(row, 0);
                 warn(tr("Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.").arg(row + 1));
                 return;
             }
-            a.rules << rule;
         }
         QString err;
         a.onAc = ac;
@@ -2692,13 +2694,10 @@ void SceneTabState::updateLastApply(const QString &scene) {
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
         if (c.state == "not_needed") continue;
-        const char *color = b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
-        const QString mark = b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗")
-                           : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
         const QString full = QString::fromStdString(c.detail), detail = shortened(full);
         steps_.append({scenes::stepLabel(QString::fromStdString(c.step)), QString::fromStdString(c.state), scenes::outcomeLabel(QString::fromStdString(c.state)), full.left(16384)});
         rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
-                    .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
+                    .arg(QLatin1String(ink(b)), mark(b), scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
     }
