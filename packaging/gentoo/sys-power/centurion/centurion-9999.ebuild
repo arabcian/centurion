@@ -318,6 +318,12 @@ pkg_prerm() {
 		printf '%s' '{"op":"restore"}' \
 			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
 			|| ewarn "tune restore failed; some knobs may stay changed until reboot"
+		# Health > Misc settings have a record of their own.
+		if [[ -e ${EPREFIX}/var/lib/centurion/testing-changes.json ]]; then
+			printf '%s' '{"op":"testing_restore","all":true}' \
+				| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
+				|| ewarn "Misc restore failed; some settings may stay changed until reboot"
+		fi
 	fi
 }
 
