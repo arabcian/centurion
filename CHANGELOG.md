@@ -54,6 +54,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 
+### Fixed: music effects that froze before a beat
+- **Lighting, sound effects:** in the last 0.3 seconds before every expected beat the keyboard was sent no frames, so the lights stood still for up to
+  0.3 seconds, in some music longer. The frames between two beats go out again. The pace of the keyboard is unchanged. Measured with a simulated keyboard.
+
 ### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 

@@ -749,7 +749,6 @@ void ReactiveLighting::renderAudio(bool beat) {
     bool hasSignal;
     const unsigned beats = levels_.ear.beat.count;
     lighting::hearAudio(layout_, block, levels_, mode_, rotates(mode_), &hasSignal);
-    awaitBeat();
     if (hasSignal) lastSignal_.start();
     if (hasSignal && levels_.paused && pausedAt_.elapsed() > 2000) levels_.paused = false;  // something else plays
     const bool sounds = lastSignal_.isValid() && lastSignal_.elapsed() < 750;
@@ -760,11 +759,12 @@ void ReactiveLighting::renderAudio(bool beat) {
         status_ = status;
         Q_EMIT changed();
     }
-    if (!sync_ && onBattery() && !lighting::thriftyFrame(levels_, drawnBeats_, undrawn_)) return;
+    if (!sync_ && onBattery() && !lighting::thriftyFrame(levels_, drawnBeats_, undrawn_)) return awaitBeat();
     drawnBeats_ = levels_.beats[0].count;
     auto frame = sync_ ? lighting::syncFrame(layout_, levels_) : lighting::drawSound(layout_, mode_, levels_);
     lighting::limitFlashes(frame, flashes_, std::exchange(undrawn_, 0));
     const bool shown = submitFrame(frame, levels_.ear.beat.count != beats);
+    awaitBeat();  // after the frame: submitFrame sends none while the announcement is still on its way
     if (shown && !flashes_.held && levels_.idle >= 1 && levels_.colorBlend >= 1 && (levels_.paused || levels_.ear.quiet() >= RestAfterSeconds)) rest();
 }
 

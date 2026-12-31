@@ -619,7 +619,8 @@ esac
     auto *rhythm = effects.page->findChild<QLabel *>(QStringLiteral("rhythm"));
     check(sync && rhythm && !sync->isEnabled() && rhythm->text().isEmpty(), "without a sound effect there is nothing to set");
     effects.choose("Bass bloom");
-    // How early the beats go out, in seconds, and how many of them were announced; those of the last `span` seconds.
+    // How early the beats go out, in seconds, how many of them were announced, and the longest time without any frame,
+    // between two beats too; those of the last `span` seconds.
     const auto beats = [](double span) {
         QFile begin(testDirectory + "/clicks-begin"), lines(testDirectory + "/lines");
         check(begin.open(QIODevice::ReadOnly) && lines.open(QIODevice::ReadOnly), "read what the helper was sent");
@@ -629,10 +630,13 @@ esac
             if (const auto space = line.indexOf(' '); space > 0) all.append({line.left(space).toDouble() - start, line.mid(space + 1)});
         QList<double> early;
         int announced = 0;
+        double shown = all.last().first - span, still = 0;
         for (qsizetype i = 0; i < all.size(); ++i) {
             const auto &[at, line] = all[i];
             check(line.startsWith('n') ? line.size() < 5 : line.size() == (line.startsWith('!') ? 7 : 6), "the stream's lines are whole");
-            if (!line.startsWith('!') || at < all.last().first - span) continue;
+            if (line.startsWith('n') || at < all.last().first - span) continue;
+            still = std::max(still, at - std::exchange(shown, at));
+            if (!line.startsWith('!')) continue;
             early << std::round(at / 0.6) * 0.6 - at;
             for (qsizetype k = i - 1; k >= 0 && all[k].first > at - 0.31; --k)
                 if (all[k].second.startsWith('n') && std::abs(all[k].first + all[k].second.mid(1).toInt() / 1000.0 - at) < 0.03) { ++announced; break; }
@@ -640,13 +644,15 @@ esac
         std::sort(early.begin(), early.end());
         if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
             for (double e : early) std::cerr << "a beat " << e << " s early, " << announced << " announced\n";
-        return std::pair{early, announced};
+        if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE")) std::cerr << "without a frame for " << still << " s at most\n";
+        return std::tuple{early, announced, still};
     };
     check(waitFor([&] { return rhythm->text() == "100 BPM · locked"; }, 12000), "the page names the tempo of the click");
     check(sync->isEnabled(), "the running effect can be set against the sound");
     waitFor([] { return false; }, 2600);
-    auto [early, announced] = beats(2.5);
+    auto [early, announced, still] = beats(2.5);
     check(early.size() >= 4 && early.size() <= 5 && announced >= early.size() - 1, "every beat has a frame of its own, announced before");
+    check(still < 0.2, "the frames between two beats go out too");
     // 56 ms for the capture and the 20 ms the helper named; a beat is heard up to a piece of 21 ms late.
     check(early[early.size() / 2] > 0.035 && early[early.size() / 2] < 0.09, "it goes out as early as this keyboard needs it");
 
@@ -658,7 +664,7 @@ esac
     check(waitFor([&] { return dialog->findChild<QLabel *>(QStringLiteral("syncState"))->text() == "The light follows the click."; }, 8000),
           "the light finds the click again");
     waitFor([] { return false; }, 2600);
-    std::tie(early, announced) = beats(1.9);
+    std::tie(early, announced, std::ignore) = beats(1.9);
     check(early.size() >= 3 && early[early.size() / 2] < -0.105 && early[early.size() / 2] > -0.165, "the light comes 200 ms later than before");
     dialog->accept();
     settings.sync();
