@@ -198,7 +198,7 @@ The monitor records fan speeds, CPU temperatures, GPU limiting counters where re
 ## Safety model
 
 - **Validated Rust helpers and model checks:** privileged requests are restricted by supported paths, hardware capabilities, ranges and readback.
-- **Unlock and authorization:** read-only inventory and approved presets are separate from new writes. Many new tuning writes require the GUI's PIN unlock; set/change the PIN and sensitive persistent operations require administrator authorization. Local active `wheel`/`sudo` users may run permitted helpers without a password; other requests follow polkit.
+- **Unlock and authorization:** read-only inventory is separate from writes. New tuning writes, and saved presets and profiles applied by hand, require the GUI's PIN unlock; set/change the PIN and sensitive persistent operations require administrator authorization. Local active `wheel`/`sudo` users may run permitted helpers without a password; other requests follow polkit.
 - **Approval-based automation:** scenes, game hooks and boot presets reuse approved values. Review stale preset approvals after updates. Persistent configuration, boot-preset changes, firmware writes and backups require the administrator password; network guard rule changes also require authorization.
 - **Recovery:** trial apply and rollback for supported curve controls, Boot Guard to pause automatic settings after an early crash, safe-mode reset, pressure guard for tuning and saved configuration backups. Recovery is not a guarantee against firmware or hardware damage.
 - **Auditability:** hardware writes are recorded in `/var/log/centurion/writes.log`; Console and Scene Execution Log expose commands, results and failures.

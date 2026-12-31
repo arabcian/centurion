@@ -1455,6 +1455,10 @@ int sceneEngineTest(int argc, char **argv) {
             "command":"/bin/true c","studio":{"before":"/bin/true b","after":"/bin/true a","exit":"/bin/true x"}})");
         scene("K", R"({"studio":{"parent":"B"}})");  // what a child inherits needs the same approvals
         scene("T", R"({"tuning":{"profile":"Mine"}})");
+        scene("G", R"({"gpu_curve":{"profile":"UV"}})");
+        const auto curve = e.approvalRequests(*scenes::load("G"), {});
+        CHECK(curve.size() == 1 && curve.first().step == "GPU curve"
+              && curve.first().payload == QJsonObject({{"op", "apply_named_profile"}, {"name", "UV"}}));
         const auto needed = e.approvalRequests(*scenes::resolve(*scenes::load("B")), FwattrTab::discover());
         QStringList steps;
         for (const auto &request : needed) steps << request.step;
@@ -1491,6 +1495,20 @@ int sceneEngineTest(int argc, char **argv) {
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":60},"cpu_curve":{"profile":"UV"},"command":"/bin/true c"})");
         const auto changed = find(collect(), Waiting::Scene, "B");
         CHECK(changed.contains("Firmware limits") && !changed.contains("CPU curve") && !changed.contains("Command"));
+        // Locked, the same scene by hand approves nothing, and neither does the GPU curve it leaves waiting.
+        CHECK(find(report, Waiting::Scene, "G").contains("GPU curve"));
+        e.apply("G", "manual");
+        CHECK(e.approveSteps_);
+        idle(e);
+        CHECK(e.gpuDeferApprove_);
+        unlock::Manager::instance().setUnlocked(false);
+        CHECK(!e.gpuDeferApprove_);
+        e.apply("B", "manual");
+        CHECK(!e.approveSteps_);
+        idle(e);
+        CHECK(find(collect(), Waiting::Scene, "B").contains("Firmware limits"));
+        unlock::Manager::instance().unlocked_ = true;
+        unlock::Manager::instance().session_ = 1;
         // The window: opens once, lists the rows and names the page of the chosen one.
         window.showApprovalList();
         window.showApprovalList();

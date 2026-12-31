@@ -609,14 +609,14 @@ void OptimizeTab::buildUi() {
         const QString name = presetCombo_->currentData().toString();
         const auto preset = presetObject(name);
         if (preset.value("values").toObject().isEmpty()) return;
-        if (storeFresh(name, preset)) applyNamedPreset(name);
+        if (storeFresh(name, preset)) unlock::Manager::instance().requestUnlockFor(this, [this, name] { applyNamedPreset(name); });
         else if (unlock::Manager::instance().unlocked()
                  && QMessageBox::question(this, tr("Approve preset"),
                      tr("Approve and apply the saved values of '%1'?").arg(name)) == QMessageBox::Yes
                  && unlock::Manager::instance().unlocked())
             approvePreset(name, preset, [this, name] { applyNamedPreset(name); });
     });
-    applySaved->setToolTip(tr("Apply the selected preset's approved values. Works while the window is locked; "
+    applySaved->setToolTip(tr("Apply the selected preset's approved values. Asks for the unlock PIN while the window is locked; "
                               "a preset that was never approved asks for approval first."));
     pl->addWidget(applySaved, 1, 4);
     pl->addWidget(bSave, 0, 2);
@@ -5347,6 +5347,10 @@ OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool 
         showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
         return NamedApply::Unavailable;
     }
+    if (!unlock::Manager::instance().unlocked()) {
+        showStatus(tr("Unlock the window to apply a preset."), theme::WARN);
+        return NamedApply::Declined;
+    }
     if (studio_) return studio_->applyNamed(name, confirmRisk) ? NamedApply::Started : NamedApply::Declined;
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
@@ -5957,7 +5961,7 @@ void OptimizeTab::refreshEditorLock() {
     refreshPresetApplyLock();
     const bool unlocked = unlock::Manager::instance().unlocked();
     const QString lockedHint = unlocked ? QString()
-        : tr("Locked: unlock to write edited values. An approved preset can still be applied with \"Apply preset\".");
+        : tr("Locked: unlock to write edited values. \"Apply preset\" asks for the PIN.");
     if (presetSave_) presetSave_->setEnabled(unlocked && !busy_);
     if (applyBtn_) { applyBtn_->setEnabled(unlocked && !busy_); applyBtn_->setToolTip(lockedHint); }
     for (QPushButton *button : std::as_const(homeApply_)) { button->setEnabled(unlocked && !busy_); button->setToolTip(lockedHint); }

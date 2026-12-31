@@ -571,6 +571,43 @@ fn presets_from_before_the_record_keep_working_at_boot() {
     });
 }
 
+/// The helper as pkexec starts it for this process, which plays the window.
+fn through_pkexec(request: Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tune-profile-helper")).env("PKEXEC_UID", "1000")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+    serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+#[test]
+fn a_stored_preset_is_applied_by_hand_only_from_the_unlocked_window() {
+    isolated("a_stored_preset_is_applied_by_hand_only_from_the_unlocked_window", || {
+        use std::os::unix::fs::PermissionsExt;
+        let private = |path: &str, body: Value| {
+            std::fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
+            std::fs::write(path, body.to_string()).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        assert_eq!(helper(json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10}}))["ok"], true);
+        std::fs::write("/etc/centurion/tune-boot.json", json!({"preset": "Some", "values": {"vm.swappiness": 10}}).to_string()).unwrap();
+        private("/etc/centurion/pin.json", json!({}));
+        let manual = json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true});
+        let refused = |why: &str| for request in [&manual, &json!({"op": "apply_preset", "preset": "Some"}), &json!({"op": "boot"})] {
+            let reply = through_pkexec(request.clone());
+            assert_eq!((&reply["ok"], &reply["locked"], value(SWAPPINESS).as_str()), (&json!(false), &json!(true), "60"), "{why}: {reply}");
+        };
+        refused("locked");
+        let me = std::process::id();
+        let mut grant = json!({"pid": me, "start": centurion_helpers::proc_start_time(me as i32).unwrap(), "uid": 1000, "scenes_only": true});
+        private("/run/centurion/unlock.json", grant.clone());
+        refused("window closed");
+        grant["scenes_only"] = json!(false);
+        private("/run/centurion/unlock.json", grant);
+        let reply = through_pkexec(manual.clone());
+        assert_eq!((&reply["ok"], value(SWAPPINESS).as_str()), (&json!(true), "10"), "{reply}");
+    });
+}
+
 #[test]
 fn values_can_be_checked_without_writing_them() {
     isolated("values_can_be_checked_without_writing_them", || {

@@ -1508,6 +1508,24 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             CHECK(lock.unlocked() && key("Reset Graph")->isEnabled() && offsets() == before);
             return EXIT_SUCCESS;
         }},
+        {"a saved profile goes to the GPU only after the PIN", [&] {
+            fresh();
+            auto &lock = unlock::Manager::instance();
+            lock.lock(false);
+            if (pendingOp == QStringLiteral("lock")) reply({{"ok", true}, {"locked", true}});
+            QComboBox *saved = nullptr;
+            for (auto *box : window.findChildren<QComboBox *>()) if (box->toolTip() == QStringLiteral("✓ Saved profile")) saved = box;
+            CHECK(saved && !lock.unlocked());
+            saved->addItem("Saved", "Saved");
+            saved->setCurrentIndex(saved->findData("Saved"));
+            helperCalls.clear();
+            key("Apply Profile")->click();
+            CHECK(pendingOp == QStringLiteral("pin_status") && helperCalls.size() == 1);
+            unlockUi(&window);
+            CHECK(lock.unlocked() && waitFor([] { return pendingOp == QStringLiteral("apply_named_profile"); }, 2000));
+            reply({{"ok", false}, {"error", "not here"}});
+            return EXIT_SUCCESS;
+        }},
         {"a curve dragged up is in the frame after the release", [&] {
             fresh();
             curve->selectAll();

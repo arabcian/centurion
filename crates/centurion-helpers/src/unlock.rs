@@ -23,8 +23,10 @@
 //!     user's home, so another program could edit one and wait for it to be applied automatically. Root keeps a
 //!     per-user list of approved payload digests (APPROVED_FILE): a step sent with "approve": true from the
 //!     unlocked window (the GUI does that only for an apply the user started: Scenes tab, tray) adds its digest;
-//!     every other scene step (power source, login, resume, D-Bus, shortcut, or any step while the window is
-//!     closed) is accepted only if its digest is already in the list.
+//!     that needs the unlocked window even for approved values. Every other scene step (power source, login, resume,
+//!     D-Bus, shortcut, or any step while the window is closed) is accepted only if its digest is already in the list.
+//!   * A stored preset or profile applied by hand (tune-helper "apply_preset", nvcurve-root-helper
+//!     "apply_named_profile") is a write like any other: only from the unlocked window.
 //!     "scene_approvals" (tune-profile-helper) tells the user which of their steps are in it, without changing it.
 //!   * Not through pkexec (boot services, the daemon, root-run centurion-calibrate, sudo): nothing to gate.
 
@@ -181,12 +183,11 @@ enum Verdict { Allow, Approve(String) }
 fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u64) -> bool, req: &Value,
           approved: impl Fn(&str) -> bool) -> Result<Verdict, &'static str> {
     if !pin_set { return Err("no unlock PIN is set: set one in Centurion (the lock button), then unlock to write new values"); }
-    // The root-owned approval belongs to the authenticated uid and survives GUI restarts.
-    // A manual apply can request approval too: replay an existing entry before checking the PIN grant.
+    // The root-owned approval belongs to the authenticated uid and survives GUI restarts. It serves automatic steps
+    // only: "approve" marks an apply the user started, and that needs the unlocked window even for approved values.
     let scene_digest = (req["scene"] == true).then(|| payload_digest(req));
     if let Some(digest) = &scene_digest {
-        if approved(digest) { return Ok(Verdict::Allow); }
-        if req["approve"] != true { return Err(APPROVAL_REQUIRED); }
+        if req["approve"] != true { return if approved(digest) { Ok(Verdict::Allow) } else { Err(APPROVAL_REQUIRED) }; }
     }
     let Some(g) = grant else { return Err("Centurion is locked: unlock it with your PIN (the lock button) to write new values") };
     let (Some(gpid), Some(gstart), Some(guid)) = (g["pid"].as_i64(), g["start"].as_u64(), g["uid"].as_u64()) else {
@@ -197,7 +198,7 @@ fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u6
     }
     let window_open = g["scenes_only"] != true;
     if !window_open { return Err("Centurion is locked (the window was closed): unlock it with your PIN to write new values"); }
-    Ok(scene_digest.map_or(Verdict::Allow, Verdict::Approve))
+    Ok(scene_digest.filter(|d| !approved(d)).map_or(Verdict::Allow, Verdict::Approve))
 }
 
 fn approved_list(uid: u32) -> Vec<String> {
@@ -454,7 +455,10 @@ mod tests {
         assert_eq!(decide(true, Some(&closed), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, Some(&open), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &step, known), Ok(Verdict::Allow));
-        assert_eq!(decide(true, None, 1000, gui, &user_started, known), Ok(Verdict::Allow));
+        // Started by the user: approved or not, only while the window is unlocked.
+        assert!(decide(true, None, 1000, gui, &user_started, known).is_err());
+        assert!(decide(true, Some(&closed), 1000, gui, &user_started, known).is_err());
+        assert_eq!(decide(true, Some(&open), 1000, gui, &user_started, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &edited, known), Err(APPROVAL_REQUIRED));
         assert!(decide(true, None, 1001, gui, &step, none).is_err());
         // Someone edited the file: new values, not approved, refused even while the window is open.

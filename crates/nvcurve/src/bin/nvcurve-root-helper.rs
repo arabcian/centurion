@@ -403,9 +403,17 @@ fn dispatch(op: &str) -> Option<fn(&Obj) -> OpResult> {
 }
 
 /// Ops that put a new value on the GPU or change what loads at boot: only from the Centurion window that was
-/// unlocked with the PIN (centurion_helpers::unlock). Reads, resets, stored profiles by name and autoload are not.
-const NEW_VALUE_OPS: &[&str] = &["apply_gpu_offsets", "set_powermizer", "set_vram_memlock", "set_gpu_clocklock",
-                                 "write_nvcurve_profile", "set_default_gpu_profile"];
+/// unlocked with the PIN (centurion_helpers::unlock). Reads and resets are not. A scene or game mode may repeat a stored
+/// profile that was applied from the unlocked window before (`authorization`). The boot service is `nvcurve autoload`.
+const NEW_VALUE_OPS: &[&str] = &["apply_gpu_offsets", "apply_named_profile", "run_gpu_autoload", "set_powermizer", "set_vram_memlock",
+                                 "set_gpu_clocklock", "write_nvcurve_profile", "set_default_gpu_profile"];
+
+/// What the PIN gate is asked about. A stored profile is approved by its name alone (its values change only through the
+/// unlocked window); applying it by hand needs that window and approves it for scenes, like a saved CPU profile.
+fn authorization(op: &str, payload: &Value) -> Value {
+    if op != "apply_named_profile" { return payload.clone(); }
+    json!({"op": op, "name": payload["name"], "scene": true, "approve": payload["scene"] != true || payload["approve"] == true})
+}
 
 /// Ops that change the GPU's live state. While centurion-calibrate holds the machine
 /// (/run/centurion/calibrating.json, centurion_helpers::calibration_hold) they are refused, like the other
@@ -452,7 +460,7 @@ fn run() -> Value {
     };
     let profile_change = matches!(op, "delete_nvcurve_profile" | "write_nvcurve_profile" | "set_default_gpu_profile");
     if !profile_change && NEW_VALUE_OPS.contains(&op) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
+        if let Some(r) = centurion_helpers::unlock::refuse(&authorization(op, &payload)) { return r; }
     }
     if CURVE_WRITES.contains(&op) {
         if let Some(pid) = centurion_helpers::calibration_hold() {
@@ -480,7 +488,7 @@ fn run() -> Value {
     if profile_change {
         if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
     } else if NEW_VALUE_OPS.contains(&op) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
+        if let Some(r) = centurion_helpers::unlock::refuse(&authorization(op, &payload)) { return r; }
     }
     // A calibration may have acquired its hold while this request waited.
     if CURVE_WRITES.contains(&op) {
@@ -537,6 +545,23 @@ fn main() {
 mod tests {
     use super::*;
     fn o(v: Value) -> Obj { v.as_object().unwrap().clone() }
+    #[test]
+    fn stored_profiles_need_the_window_or_an_approval() {
+        assert!(NEW_VALUE_OPS.contains(&"apply_named_profile") && NEW_VALUE_OPS.contains(&"run_gpu_autoload"));
+        assert!(!NEW_VALUE_OPS.iter().any(|op| op.starts_with("reset") || op.starts_with("keep") || op.starts_with("read")));
+        // By hand: needs the unlocked window, whatever else the request says.
+        let by_hand = authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"A","trial":true,"request_id":"x"}));
+        assert_eq!(by_hand, json!({"op":"apply_named_profile","name":"A","scene":true,"approve":true}));
+        // A scene: only a profile that was applied from the unlocked window before.
+        let scene = authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"A","scene":true}));
+        assert_eq!(scene["approve"], false);
+        let digest = centurion_helpers::unlock::payload_digest;
+        assert_eq!(digest(&by_hand), digest(&scene));
+        assert_eq!(digest(&scene), digest(&json!({"op":"apply_named_profile","name":"A"})), "what the window asks scene_approvals about");
+        assert_ne!(digest(&scene), digest(&authorization("apply_named_profile", &json!({"name":"B","scene":true}))));
+        let typed = json!({"op":"set_powermizer","mode":"auto"});
+        assert_eq!(authorization("set_powermizer", &typed), typed);
+    }
     /// Audit NV-43/44: each is refused before anything is written under /etc.
     #[test]
     fn reserved_and_mismatched_profile_names() {

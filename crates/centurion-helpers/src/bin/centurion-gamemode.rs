@@ -7,7 +7,7 @@
 //!   centurion-gamemode POST                     the last POST restores the originals
 //!   centurion-gamemode RUN  [preset] [--] cmd…  nice/autogroup boost + CCD affinity, then exec
 //!   centurion-gamemode WRAP [preset] [--] cmd…  PRE + RUN + POST around one command (Steam: %command%)
-//!   centurion-gamemode APPLY preset             apply as a manual (non-refcounted) change
+//!   centurion-gamemode APPLY preset             apply as a manual (non-refcounted) change; refused outside the unlocked window
 //!   centurion-gamemode UNDERVOLT                apply the "GAMING" CPU/GPU curve presets now
 //!   centurion-gamemode SCENE name               apply a saved scene now (all components)
 //!   centurion-gamemode RESTORE                  restore everything now
@@ -1830,7 +1830,7 @@ fn apply_nvidia_named(name: &str) -> Result<(), String> {
 
 fn apply_nvidia_named_wait(name: &str, wait_for_exit: bool) -> Result<(), String> {
     let v = pkexec_helper_wait(&format!("{HELPER_DIR}/nvcurve-root-helper"),
-        &json!({"op": "apply_named_profile", "name": name}), wait_for_exit)?;
+        &json!({"op": "apply_named_profile", "name": name, "scene": true}), wait_for_exit)?;
     if v["ok"] == true { Ok(()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
 }
 
