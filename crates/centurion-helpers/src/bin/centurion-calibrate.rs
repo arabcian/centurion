@@ -2509,6 +2509,102 @@ fn writable(fs: &[Factor], refused: &[(String, String)]) -> Vec<Factor> {
     }).collect()
 }
 
+/// Whether a batch may leave out candidates by local sensitivity.
+/// No reuse across contexts: require current-protocol, same-source,
+/// clean full evidence in this context and turn screening off on
+/// observed reference/power instability. Normal acquisition remains.
+fn local_screening_ok(d: &Design, cal: &Calibration, rn: &Runner) -> bool {
+    let bv = calib::bench_version(d.phase);
+    matches!(d.phase, Phase::Idle | Phase::Load) && !d.dependency.stale
+        && rn.power_waits == d.q0.power_waits && !rn.shifted
+        && !cal.quality.iter().rev().find(|q| q["sess"] == json!(d.sess) && q["phase"] == d.phase.name()).is_some_and(|q| q.get("baseline_shift").is_some())
+        && cal.rows.iter().filter(|r| r.phase == d.phase && r.cx == rn.c.cx && r.bv == bv
+            && r.src == d.meta.src && r.kernel == d.kernel && !cal.env.is_empty()
+            && cal.sess_env.get(&r.sess) == Some(&cal.env) && !r.field && r.w.is_finite() && r.w >= 0.999
+            && r.y.iter().all(|y| y.is_finite())).take(16).count() == 16
+}
+
+/// Measures an earlier single change once more, against the reference run `before`, to see whether the machine
+/// still answers as it did. Replaces at most one coverage slot, never a doubt-driven pick: the existing
+/// reference cadence, cap, confirmation reserve and per-run gates stay.
+fn place_control(d: &mut Design, cal: &Calibration, rn: &Runner, picks: &mut [Cfg], open: &[Factor], before: usize, reserve: usize) -> Option<(DependencyCandidate, usize)> {
+    let c = dependency_candidate(&d.runs, &d.meta, |cfg| {
+        let (k, v) = &cfg[0];
+        open.iter().any(|f| &f.key == k && &f.reference != v && f.values.contains(v))
+            && !picks.contains(cfg) && !d.dependency.used.iter().any(|c| &c[0].0 == k)
+            && !cal.avoid_cfg(cfg) && !rn.refused(cfg)
+    })?;
+    // Estimate every remaining slot as a full probe, including the
+    // closing reference and the reserve, before replacing a pick.
+    let cool = d.clock.est(true, false);
+    let need = picks[..picks.len()-1].iter().map(|cfg| d.clock.est(true, is_hot(cfg))).sum::<f64>()
+        + (reserve + 2) as f64 * cool;
+    if d.left_s() < need { return None; }
+    let between = dependency_drift(&d.runs[c.after], &d.runs[before], &d.meta);
+    d.dependency.used.push(c.cfg.clone());
+    if !between.is_empty() {
+        d.dependency.stale = true;
+        d.dependency.records.push(json!({"cfg": c.cfg, "state": "reference_shift", "prior": [c.before,c.probe,c.after],
+            "current": [Some(before), None::<usize>, None::<usize>], "between_drift_log": between}));
+        return None;
+    }
+    *picks.last_mut().expect("nonempty coverage batch") = c.cfg.clone();
+    // An interrupted attempt must not look like a completed comparison.
+    d.dependency.records.push(json!({"cfg": c.cfg, "state": "incomplete", "prior": [c.before,c.probe,c.after]}));
+    Some((c, before))
+}
+
+/// Measures what the models believe is best, `reps` times each between references, and notes how the
+/// predictions did.
+fn confirm_optima(d: &mut Design, cal: &mut Calibration, rn: &mut Runner, uniq: &[(Cfg, Vec<(Goal, f64, f64)>)], reps: usize, seed: u64) -> Result<(), PhaseError> {
+    let (phase, name, sess, kernel, n_total, none) = (d.phase, d.phase.name(), d.sess, d.kernel, d.n_total, Cfg::new());
+    eprintln!("\n{name}: confirming {} predicted optimum(s), {reps} run(s) each", uniq.len());
+    let first = d.runs.len();
+    let models: Vec<_> = Goal::ALL.into_iter().filter_map(|g|
+        cal.phase_model(phase, goal_wts(g, phase)).map(|model| (g, model))).collect();
+    // The scale the model was trained on, frozen before the confirmation runs (`Scale`).
+    let scale = row_scale(&d.runs, phase, &d.meta);
+    let oom0 = rn.oom_uncertain.len();
+    d.exec(cal, rn, &none, false)?;
+    let segment = rn.segment;
+    for (r, ord) in confirm_order(uniq.len(), reps, seed).into_iter().enumerate() {
+        for i in ord { d.exec(cal, rn, &uniq[i].0, false)?; }
+        if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none, false)?; }
+    }
+    d.exec(cal, rn, &none, false)?;
+    // Training: every run of the session on its own scale, as before. The check: the
+    // confirmation's runs on the frozen scale, against their own references.
+    let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
+    let held = rows_on(&scale, d.runs.get(first..).unwrap_or_default(), phase, sess, kernel, n_total, &d.meta);
+    // Nor one the panel went off or on in: its references would stand for two zeros.
+    let clean = rn.oom_uncertain.len() == oom0 && rn.segment == segment;
+    let (mut checks, mut surprises) = (0u64, 0u64);
+    for (cfg, gs) in uniq {
+        for (g, mu, sd) in gs {
+            let Some((_, model)) = models.iter().find(|(goal, _)| goal == g) else { continue };
+            let weights = std::array::from_fn(|o| if model.fits[o].is_some() { model.wts[o] } else { 0.0 });
+            // A check only of a complete confirmation (every repeat of the candidate and both
+            // bookend references measured, no OOM observation) of changes the model holds.
+            let modelled = cfg.iter().all(|(k, _)| model.space.has(k));
+            let Some((m, cand, refs)) = confirmation_contrast(&held, cfg, weights).filter(|(_, c, _)| clean && modelled && confirmation_complete(&held, cfg, reps, c.n)) else { continue };
+            let n = cand.n;
+            // A noisy session's runs scatter more than the model's typical ones.
+            let scatter = robust_sd(&rows.iter().filter(|r| r.cfg.is_empty()).map(|r| utility(r, weights)).collect::<Vec<_>>());
+            let sampling_var = model.noise().max(scatter.unwrap_or(0.0)).powi(2) * (1.0 / cand.worth + 1.0 / refs.worth);
+            let tol = 2.0 * (sd * sd + sampling_var).sqrt();
+            checks += 1;
+            if (m - mu).abs() > tol { surprises += 1; }
+            cal.note_predcheck_in(sess, "confirm", name, g.key(), *mu, tol / 2.0, m);
+            eprintln!("  {:<30} {} change(s): predicted {:+.3} ± {:.3}, measured {:+.3} ({} runs) {}", g.label(), cfg.len(), mu, sd, m, n,
+                      if (m - mu).abs() <= tol { "as predicted" } else { "SURPRISE (now part of the data)" });
+        }
+    }
+    // Into the session's quality record: the next progressive sessions read it (`surprise_rate`).
+    d.commit_rows(cal, rn, rows);
+    note_surprises(cal, sess, phase, checks, surprises);
+    Ok(())
+}
+
 fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&Item], budget: f64, dp: &Depth, kernel: &str, seed: u64, explicit_seed: bool, confirm: bool,
                 refs: &BTreeMap<String, String>) -> Result<(), PhaseError> {
     let name = phase.name();
@@ -2602,19 +2698,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let (mut batches, mut exploring) = (0, false);
     let mut last_retune_rows = d.runs.len();
     while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left(rn) >= dp.batch + 1 + reserve {
-        // No reuse across contexts: require current-protocol, same-source,
-        // clean full evidence in this context and turn screening off on
-        // observed reference/power instability. Normal acquisition remains.
-        let local_enabled = ch.local_sensitivity && matches!(phase, Phase::Idle | Phase::Load) && !d.dependency.stale
-            && rn.power_waits == d.q0.power_waits && !rn.shifted
-            && !cal.quality.iter().rev().find(|q| q["sess"] == json!(sess) && q["phase"] == name).is_some_and(|q| q.get("baseline_shift").is_some())
-            && {
-                let bv = calib::bench_version(phase);
-                cal.rows.iter().filter(|r| r.phase == phase && r.cx == rn.c.cx && r.bv == bv
-                    && r.src == d.meta.src && r.kernel == d.kernel && !cal.env.is_empty()
-                    && cal.sess_env.get(&r.sess) == Some(&cal.env) && !r.field && r.w.is_finite() && r.w >= 0.999
-                    && r.y.iter().all(|y| y.is_finite())).take(16).count() == 16
-            };
+        let local_enabled = ch.local_sensitivity && local_screening_ok(&d, cal, rn);
         let batch_choice = Choice { cost: ch.cost, heat: ch.heat, local_sensitivity: local_enabled, at: ch.at, own: ch.own, by: ch.by };
         let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, dp.batch, &mut rng, &rn.c.cx, &rn.bad(cal), &batch_choice) else { break };
         if confirm {
@@ -2645,39 +2729,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`), plus coverage.
             with_coverage(an.picks, dp.batch, &open, &dp.mix, seen, &mut rng)
         };
-        // Replace at most one coverage slot, never a doubt-driven pick. Keep the
-        // existing reference cadence, cap, confirmation reserve and per-run gates.
-        let mut control = None;
-        if let Some(before) = anchor.filter(|_| dependency_due(d.dependency.enabled, d.dependency.stale,
-                d.dependency.used.len(), batches, picks.len() == dp.batch && (coverage_only || dp.batch * 2 / 5 > 0))) {
-            let candidate = dependency_candidate(&d.runs, &d.meta, |cfg| {
-                let (k, v) = &cfg[0];
-                open.iter().any(|f| &f.key == k && &f.reference != v && f.values.contains(v))
-                    && !picks.contains(cfg) && !d.dependency.used.iter().any(|c| &c[0].0 == k)
-                    && !cal.avoid_cfg(cfg) && !rn.refused(cfg)
-            });
-            if let Some(c) = candidate {
-                // Estimate every remaining slot as a full probe, including the
-                // closing reference and the reserve, before replacing a pick.
-                let cool = d.clock.est(true, false);
-                let need = picks[..picks.len()-1].iter().map(|cfg| d.clock.est(true, is_hot(cfg))).sum::<f64>()
-                    + (reserve + 2) as f64 * cool;
-                if d.left_s() >= need {
-                    let between = dependency_drift(&d.runs[c.after], &d.runs[before], &d.meta);
-                    d.dependency.used.push(c.cfg.clone());
-                    if !between.is_empty() {
-                        d.dependency.stale = true;
-                        d.dependency.records.push(json!({"cfg": c.cfg, "state": "reference_shift", "prior": [c.before,c.probe,c.after],
-                            "current": [Some(before), None::<usize>, None::<usize>], "between_drift_log": between}));
-                    } else {
-                        *picks.last_mut().expect("nonempty coverage batch") = c.cfg.clone();
-                        // An interrupted attempt must not look like a completed comparison.
-                        d.dependency.records.push(json!({"cfg": c.cfg, "state": "incomplete", "prior": [c.before,c.probe,c.after]}));
-                        control = Some((c, before));
-                    }
-                }
-            }
-        }
+        let control = anchor.filter(|_| dependency_due(d.dependency.enabled, d.dependency.stale,
+                d.dependency.used.len(), batches, picks.len() == dp.batch && (coverage_only || dp.batch * 2 / 5 > 0)))
+            .and_then(|before| place_control(&mut d, cal, rn, &mut picks, &open, before, reserve));
         let mut control_probe = None;
         let mut attempted = false;
         let power_waits = rn.power_waits;
@@ -2738,50 +2792,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             let remaining = d.left(rn).min(dp.cap.saturating_sub(d.runs.len()));
             let reps = confirmation_reps(uniq.len(), dp.reps, remaining);
             if !uniq.is_empty() && reps > 0 {
-                eprintln!("\n{name}: confirming {} predicted optimum(s), {reps} run(s) each", uniq.len());
-                let first = d.runs.len();
-                let models: Vec<_> = Goal::ALL.into_iter().filter_map(|g|
-                    cal.phase_model(phase, goal_wts(g, phase)).map(|model| (g, model))).collect();
-                // The scale the model was trained on, frozen before the confirmation runs (`Scale`).
-                let scale = row_scale(&d.runs, phase, &d.meta);
-                let oom0 = rn.oom_uncertain.len();
-                d.exec(cal, rn, &none, false)?;
-                let segment = rn.segment;
-                for (r, ord) in confirm_order(uniq.len(), reps, seed).into_iter().enumerate() {
-                    for i in ord { d.exec(cal, rn, &uniq[i].0, false)?; }
-                    if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none, false)?; }
-                }
-                d.exec(cal, rn, &none, false)?;
-                // Training: every run of the session on its own scale, as before. The check: the
-                // confirmation's runs on the frozen scale, against their own references.
-                let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
-                let held = rows_on(&scale, d.runs.get(first..).unwrap_or_default(), phase, sess, kernel, n_total, &d.meta);
-                // Nor one the panel went off or on in: its references would stand for two zeros.
-                let clean = rn.oom_uncertain.len() == oom0 && rn.segment == segment;
-                let (mut checks, mut surprises) = (0u64, 0u64);
-                for (cfg, gs) in &uniq {
-                    for (g, mu, sd) in gs {
-                        let Some((_, model)) = models.iter().find(|(goal, _)| goal == g) else { continue };
-                        let weights = std::array::from_fn(|o| if model.fits[o].is_some() { model.wts[o] } else { 0.0 });
-                        // A check only of a complete confirmation (every repeat of the candidate and both
-                        // bookend references measured, no OOM observation) of changes the model holds.
-                        let modelled = cfg.iter().all(|(k, _)| model.space.has(k));
-                        let Some((m, cand, refs)) = confirmation_contrast(&held, cfg, weights).filter(|(_, c, _)| clean && modelled && confirmation_complete(&held, cfg, reps, c.n)) else { continue };
-                        let n = cand.n;
-                        // A noisy session's runs scatter more than the model's typical ones.
-                        let scatter = robust_sd(&rows.iter().filter(|r| r.cfg.is_empty()).map(|r| utility(r, weights)).collect::<Vec<_>>());
-                        let sampling_var = model.noise().max(scatter.unwrap_or(0.0)).powi(2) * (1.0 / cand.worth + 1.0 / refs.worth);
-                        let tol = 2.0 * (sd * sd + sampling_var).sqrt();
-                        checks += 1;
-                        if (m - mu).abs() > tol { surprises += 1; }
-                        cal.note_predcheck_in(sess, "confirm", name, g.key(), *mu, tol / 2.0, m);
-                        eprintln!("  {:<30} {} change(s): predicted {:+.3} ± {:.3}, measured {:+.3} ({} runs) {}", g.label(), cfg.len(), mu, sd, m, n,
-                                  if (m - mu).abs() <= tol { "as predicted" } else { "SURPRISE (now part of the data)" });
-                    }
-                }
-                // Into the session's quality record: the next progressive sessions read it (`surprise_rate`).
-                d.commit_rows(cal, rn, rows);
-                note_surprises(cal, sess, phase, checks, surprises);
+                confirm_optima(&mut d, cal, rn, &uniq, reps, seed)?;
             }
         }
     }
