@@ -222,11 +222,34 @@ fn unsettled(n: usize, mut confirm: impl FnMut(usize) -> bool, mut pause: impl F
     }
 }
 
-/// What a phase ends with when a value did not read back in `restore_settled`.
-const RESTORE_INCOMPLETE: &str = "calibration restore incomplete; stop measurements";
+/// Why a run or a phase ended, for the callers that go on differently after some reasons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// A value did not read back in `restore_settled`.
+    RestoreIncomplete,
+    /// The page cache could not be dropped: `Runner::run_once` ends the storage phase on it.
+    CacheDrop,
+    /// A stop signal.
+    Interrupted,
+    Other,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PhaseError { why: Ended, text: String }
+
+impl PhaseError {
+    fn interrupted() -> PhaseError { PhaseError { why: Ended::Interrupted, text: "interrupted".into() } }
+    fn restore_incomplete() -> PhaseError { PhaseError { why: Ended::RestoreIncomplete, text: "calibration restore incomplete; stop measurements".into() } }
+}
+impl From<String> for PhaseError { fn from(text: String) -> PhaseError { PhaseError { why: Ended::Other, text } } }
+impl From<&str> for PhaseError { fn from(text: &str) -> PhaseError { text.to_owned().into() } }
+impl std::fmt::Display for PhaseError { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.text) } }
+
 /// The phase errors once the session's last restore confirmed every value: "incomplete" is over by then.
-fn after_final_restore(errors: Vec<String>) -> Vec<String> {
-    errors.into_iter().map(|e| e.replace(RESTORE_INCOMPLETE, "a restored value could not be confirmed at once, so the phase ended early; everything is back now")).collect()
+fn after_final_restore(errors: &[(Phase, PhaseError)]) -> Vec<String> {
+    errors.iter().map(|(phase, e)| match e.why {
+        Ended::RestoreIncomplete => format!("{}: a restored value could not be confirmed at once, so the phase ended early; everything is back now", phase.name()),
+        _ => format!("{}: {e}", phase.name()),
+    }).collect()
 }
 
 impl Journal {
@@ -660,7 +683,7 @@ fn cpu_suite(c: &Ctx, s: &mut Sample, quiet: bool) {
     }
 }
 
-fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
+fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, PhaseError> {
     // Page cache and fragmentation only matter to the heap and I/O probes.
     if b.io || b.cpu_mem || b.settle { bench::settle(); } else { std::thread::sleep(Duration::from_millis(300)); }
     let mut s = Sample::new();
@@ -691,9 +714,9 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
 
 /// One loaded run (memory is compacted once per knob, not per run): the sample or the probe's
 /// error, and what the OOM counter saw (`load_measured`).
-fn run_load(b: Benches, c: &Ctx) -> (Result<Sample, String>, bench::Oom) {
+fn run_load(b: Benches, c: &Ctx) -> (Result<Sample, PhaseError>, bench::Oom) {
     std::thread::sleep(ms(c, 800));  // kswapd settles on the new values
-    load_measured(bench::vm_counters, || -> Result<Sample, String> {
+    load_measured(bench::vm_counters, || -> Result<Sample, PhaseError> {
         let mut s = Sample::new();
         if let Some(w) = bench::wake_p99_us(ms(c, 600)) { s.insert(Metric::WakeP99Us, w); }
         if b.cpu {
@@ -719,7 +742,7 @@ fn run_load(b: Benches, c: &Ctx) -> (Result<Sample, String>, bench::Oom) {
 /// worked and the counter did not go backwards (an unknown is neither 0 nor 2^64 stalls).
 /// `PkgW` is the CPU package's draw: kept in the sample whatever the power source, its row's power
 /// objective takes it only on RAPL (`power_metric_ok`).
-fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>, body: impl FnOnce() -> Result<Sample, String>) -> (Result<Sample, String>, bench::Oom) {
+fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>, body: impl FnOnce() -> Result<Sample, PhaseError>) -> (Result<Sample, PhaseError>, bench::Oom) {
     let (c0, t0) = (counters(), Instant::now());
     let (res, w) = bench::with_pkg_power(body);
     let c1 = counters();
@@ -736,7 +759,7 @@ fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>
 /// One run of the IO phase: page cache dropped (the previous run's file pages must not serve
 /// this one's reads), then the storage suite on the measured disk.
 /// With `b.files` a cold listing comes first, straight after the drop, and the small writes last.
-fn run_io(b: Benches, c: &Ctx) -> Result<Sample, String> {
+fn run_io(b: Benches, c: &Ctx) -> Result<Sample, PhaseError> {
     if b.files { bench::file_tree(&c.dir)?; }
     cold_cache(calib::scoped_io_enabled(), || {
         unsafe { libc::sync(); }
@@ -752,15 +775,12 @@ fn run_io(b: Benches, c: &Ctx) -> Result<Sample, String> {
     Ok(s)
 }
 
-/// What a failed page-cache drop's error starts with: `Runner::run_once` ends the storage phase on it.
-const CACHE_DROP_FAILED: &str = "the page cache could not be dropped";
-
 /// The storage run's cold start. Benchmark 7 (global): the whole page cache is dropped first, and a
 /// drop that fails ends the run with an error - it used to be ignored, and a warm-cache run was
 /// recorded as a benchmark-7 row. Benchmark 8 (scoped, its own version and sessions): no global drop.
-fn cold_cache(scoped: bool, drop_all: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+fn cold_cache(scoped: bool, drop_all: impl FnOnce() -> Result<(), String>) -> Result<(), PhaseError> {
     if scoped { return Ok(()); }
-    drop_all().map_err(|e| format!("{CACHE_DROP_FAILED} ({e}): the global cold-cache storage benchmark cannot run"))?;
+    drop_all().map_err(|e| PhaseError { why: Ended::CacheDrop, text: format!("the page cache could not be dropped ({e}): the global cold-cache storage benchmark cannot run") })?;
     std::thread::sleep(Duration::from_millis(400));
     Ok(())
 }
@@ -771,18 +791,18 @@ fn written_bytes(before: Option<u64>, after: Option<u64>, estimate: u64) -> u64 
 
 /// Settle the write reservation before a restore can fail. A failed global
 /// cache drop stops the storage phase once settings have been restored.
-fn finish_probe<S>(state: &mut S, phase: Phase, error: Option<&str>,
-                   settle: impl FnOnce(&mut S), restore: impl FnOnce(&mut S) -> Result<(), String>) -> Result<Option<String>, String> {
+fn finish_probe<S>(state: &mut S, phase: Phase, error: Option<&PhaseError>,
+                   settle: impl FnOnce(&mut S), restore: impl FnOnce(&mut S) -> Result<(), PhaseError>) -> Result<Option<String>, PhaseError> {
     settle(state);
     restore(state)?;
-    Ok(error.filter(|e| phase == Phase::Io && e.starts_with(CACHE_DROP_FAILED))
+    Ok(error.filter(|e| phase == Phase::Io && e.why == Ended::CacheDrop)
         .map(|e| format!("storage phase stopped: {e}")))
 }
 
 /// One run of the DEV phase (battery): the devices settle into their idle power states, then the
 /// whole machine's idle power over at least ten seconds and four fresh battery readings. The drive's
 /// wake-up reads (`b.io`) come after that window: they would wake what the window measures asleep.
-fn run_dev(b: Benches, c: &Ctx) -> Result<Sample, String> {
+fn run_dev(b: Benches, c: &Ctx) -> Result<Sample, PhaseError> {
     std::thread::sleep(ms(c, 3000));
     let mut s = Sample::new();
     let (e0, t0) = (bench::battery_energy_uwh(), Instant::now());
@@ -1523,7 +1543,7 @@ impl Runner<'_> {
     /// The session's power source must still be there: a charger pulled on AC (or plugged in on
     /// battery) moves the firmware limits, the power reading's source and the context every row is
     /// recorded under. Waits for it to come back (POWER_WAIT, then settles 5 s), else the session ends.
-    fn power_check(&mut self) -> Result<(), String> {
+    fn power_check(&mut self) -> Result<(), PhaseError> {
         let Some(want) = self.ac0 else { return Ok(()) };
         if self.power_lost { return Err("the session's power source is gone: session ended".into()); }
         if centurion_helpers::power::on_ac_settled().map_or(true, |v| v == want) { return Ok(()); }
@@ -1534,7 +1554,7 @@ impl Runner<'_> {
         self.power_waits += 1;
         let t0 = Instant::now();
         while t0.elapsed() < POWER_WAIT {
-            if STOP.load(Ordering::SeqCst) { return Err("interrupted".into()); }
+            if STOP.load(Ordering::SeqCst) { return Err(PhaseError::interrupted()); }
             std::thread::sleep(Duration::from_secs(2));
             if centurion_helpers::power::on_ac_settled() == Some(want) {
                 eprintln!("power source back: settling 5 s, then the session continues");
@@ -1545,7 +1565,7 @@ impl Runner<'_> {
             }
         }
         self.power_lost = true;
-        Err(format!("{what} and it did not come back within {} s: the session ends here (what it measured is kept)", POWER_WAIT.as_secs()))
+        Err(format!("{what} and it did not come back within {} s: the session ends here (what it measured is kept)", POWER_WAIT.as_secs()).into())
     }
     /// Configurations to leave out of this session's designs and picks: the signature's unsafe
     /// sets and the values the kernel refused to take.
@@ -1553,7 +1573,7 @@ impl Runner<'_> {
         cal.unsafe_sets.iter().chain(&cal.soft_unsafe).cloned().chain(self.unwritable.iter().map(|kv| vec![kv.clone()])).collect()
     }
     fn refused(&self, cfg: &[(String, String)]) -> bool { cfg.iter().any(|kv| self.unwritable.contains(kv)) }
-    fn need_ballast(&mut self) -> Result<(), String> {
+    fn need_ballast(&mut self) -> Result<(), PhaseError> {
         let dead = match self.ballast.as_mut() { None => true, Some(b) => !b.alive() };
         if !dead { return Ok(()); }
         if self.ballast.is_some() {
@@ -1601,16 +1621,16 @@ impl Runner<'_> {
     /// the in-flight record goes too. It used to stay until the next run's own record replaced it, so
     /// a hang in between (model fitting, building the ballast, a cool-down gate) was blamed on knobs
     /// that had already been restored and made them a permanent unsafe set. A failed restore keeps it.
-    fn restore_settled(&mut self) -> Result<(), String> {
+    fn restore_settled(&mut self) -> Result<(), PhaseError> {
         let t = Instant::now();
         let errs = self.j.restore();
         self.restore_s += t.elapsed().as_secs_f64();
         for e in &errs { eprintln!("\nrestore: {e}"); }
-        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err(RESTORE_INCOMPLETE.into()) }
+        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err(PhaseError::restore_incomplete()) }
     }
     /// One run of `cfg` (all other knobs at their reference). None = a value could not be written,
     /// or the run was thrown away. `BARREN_MAX` thrown-away runs in a row end the phase (Err).
-    fn run(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, String> {
+    fn run(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, PhaseError> {
         let (dropped, refused) = (self.dropped, self.unwritable.len());
         self.last_oom = bench::Oom::None;
         let r = self.run_once(phase, b, cfg, note);
@@ -1618,7 +1638,7 @@ impl Runner<'_> {
             eprintln!("\nOOM counter {} during a run that gave no measurement: recorded as an uncertain event (not blamed on {})",
                       if self.last_oom == bench::Oom::Killed { "rose" } else { "unreadable" }, if cfg.is_empty() { "the reference".into() } else { format!("{} change(s)", cfg.len()) });
             self.oom_uncertain.push(json!({"t": now(), "phase": phase.name(), "cfg": cfg.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
-                                           "kill": self.last_oom == bench::Oom::Killed, "error": r.as_ref().err()}));
+                                           "kill": self.last_oom == bench::Oom::Killed, "error": r.as_ref().err().map(|e| &e.text)}));
         }
         let r = r?;
         // A value the kernel refuses is not a run thrown away: it leaves the session's designs, and
@@ -1677,16 +1697,16 @@ impl Runner<'_> {
         self.barren = 0;
         Err(format!("{} phase: {BARREN_MAX} runs in a row gave no measurement (each was thrown away, see above): the phase ends here - what it measured is kept", phase.name()))
     }
-    fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, String> {
+    fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, PhaseError> {
         // The last guard of the daily write limit. The design plans within it (`Runner::io_left`) and never gets here.
         let io_est = io_run_bytes(self.c.io_size);
         let day = today();
         let io_today = self.io_written_today();
         if phase == Phase::Io && io_today + io_est > self.c.io_budget {
-            return Err(format!("storage suite stopped: {} written today (--io-budget GiB raises the daily limit; it protects the drive's endurance)", io_used(io_today, self.c.io_budget)));
+            return Err(format!("storage suite stopped: {} written today (--io-budget GiB raises the daily limit; it protects the drive's endurance)", io_used(io_today, self.c.io_budget)).into());
         }
         let written0 = if phase == Phase::Io { self.c.disk.as_deref().and_then(bench::disk_written_bytes) } else { None };
-        if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err("interrupted".into()); }
+        if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err(PhaseError::interrupted()); }
         // Reserved on disk before the run writes anything: a session that dies mid-run still counts it.
         let io_id = (phase == Phase::Io).then(|| format!("{}-{}-{}", std::process::id(), now(), self.io_runs));
         self.power_check()?;
@@ -1738,7 +1758,7 @@ impl Runner<'_> {
         self.gate_s += budget_wait_s;
         let temp = if budget_wait_s>=0.25 && matches!(phase,Phase::Idle|Phase::Load) {bench::cpu_temp_c()} else {temp};
         // Stop during an extra wait must not start a new benchmark.
-        if STOP.load(Ordering::SeqCst) { self.restore_settled()?;return Err("interrupted".into()); }
+        if STOP.load(Ordering::SeqCst) { self.restore_settled()?;return Err(PhaseError::interrupted()); }
         // The thermal gate is a measurement stabilizer, not a hard safety interlock.
         // Storage is different: never start a new intensive IO run at the drive's
         // warning temperature, even when the bounded cool-down gate timed out.
@@ -1807,7 +1827,7 @@ impl Runner<'_> {
             (Phase::Io, Some(d)) => bench::disk_temp_c(d).zip(bench::disk_temp_warn(d)).filter(|(t, w)| t >= w),
             _ => None,
         };
-        let stop = finish_probe(self, phase, r.as_ref().err().map(String::as_str), |rn| {
+        let stop = finish_probe(self, phase, r.as_ref().err(), |rn| {
             if let Some(id) = &io_id {
                 let w1 = rn.c.disk.as_deref().and_then(bench::disk_written_bytes);
                 let wrote = written_bytes(written0, w1, io_est);
@@ -1818,7 +1838,7 @@ impl Runner<'_> {
                 }
             }
         }, Self::restore_settled)?;
-        if let Some(e) = stop { self.dropped += 1; return Err(e); }
+        if let Some(e) = stop { self.dropped += 1; return Err(e.into()); }
         // The power source changed while the run measured: part of it ran in another power context.
         // Thrown away; the next run waits for the source to come back (power_check).
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
@@ -1950,7 +1970,7 @@ impl Runner<'_> {
 /// Whether a run's OOM observation is one no measured run carries: a kill (or an unreadable
 /// counter) in a run that was thrown away or ended in an error. Only a measured run with a kill goes
 /// to the halving search (`oom_cull`), which attributes it by experiment.
-fn uncertain_oom(r: &Result<Option<Done>, String>, seen: bench::Oom) -> bool {
+fn uncertain_oom(r: &Result<Option<Done>, PhaseError>, seen: bench::Oom) -> bool {
     seen != bench::Oom::None && !matches!(r, Ok(Some(Done { oom: true, .. })))
 }
 
@@ -1959,8 +1979,8 @@ fn uncertain_oom(r: &Result<Option<Done>, String>, seen: bench::Oom) -> bool {
 /// a half that ran without an OOM kill is an ordinary measured run and is handed back in `kept` (it
 /// used to be thrown away, its time still charged to the session).
 #[allow(clippy::too_many_arguments)]
-fn oom_cull(cal: &mut Calibration, run: &mut dyn FnMut(&Cfg) -> Result<Option<Done>, String>, phase: Phase, cfg: &Cfg, left: &mut usize,
-            refs: &BTreeMap<String, String>, kernel: &str, kept: &mut Vec<(Cfg, Done)>, tries: &mut usize) -> Result<(), String> {
+fn oom_cull(cal: &mut Calibration, run: &mut dyn FnMut(&Cfg) -> Result<Option<Done>, PhaseError>, phase: Phase, cfg: &Cfg, left: &mut usize,
+            refs: &BTreeMap<String, String>, kernel: &str, kept: &mut Vec<(Cfg, Done)>, tries: &mut usize) -> Result<(), PhaseError> {
     if cfg.len() == 1 {
         let (k, v) = &cfg[0];
         cal.add(k, refs.get(k).map_or("", String::as_str), v, phase, None, ( true, now(), kernel));
@@ -2630,7 +2650,7 @@ impl Design<'_> {
     fn may_start(&self, cfg: &Cfg, full: bool) -> bool {
         self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
-    fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), String> {
+    fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), PhaseError> {
         rn.slept(suspended_s());
         if !cfg.is_empty() && !rn.refused(cfg) && rn.segment_wants_reference() {
             // Asked for once: a reference that could not be measured does not hold the design up.
@@ -2701,7 +2721,7 @@ impl Design<'_> {
     /// budget): the runs measured since the last commit are committed first, when there are enough
     /// to make rows (`compute_rows`: 4). They used to be dropped - most of a session when a key
     /// press stopped a boot calibration in its space-filling stage, which commits only at its end.
-    fn kept_on_error<T>(&self, cal: &mut Calibration, rn: &Runner, r: Result<T, String>) -> Result<T, String> {
+    fn kept_on_error<T>(&self, cal: &mut Calibration, rn: &Runner, r: Result<T, PhaseError>) -> Result<T, PhaseError> {
         if r.is_err() && self.runs.len() >= 4 { self.commit(cal, rn); }
         r
     }
@@ -2788,7 +2808,7 @@ fn writable(fs: &[Factor], refused: &[(String, String)]) -> Vec<Factor> {
 }
 
 fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&Item], budget: f64, dp: &Depth, kernel: &str, seed: u64, explicit_seed: bool, confirm: bool,
-                refs: &BTreeMap<String, String>) -> Result<(), String> {
+                refs: &BTreeMap<String, String>) -> Result<(), PhaseError> {
     let name = phase.name();
     let mut factors = mixed_factors(its);
     let bs = union_benches(phase, its);
@@ -3390,7 +3410,7 @@ const SWITCH_SHARE: f64 = 0.15;
 /// The switches' runs: each value alone, the least measured first, a reference after every third. They stand next to the
 /// space-filling runs and share the session's references. Within `share` of the phase's time, but one at least;
 /// a value with `BASE_RUNS` runs waits until a session has nothing else to measure (`share` 1).
-fn switch_runs(d: &mut Design, cal: &mut Calibration, rn: &mut Runner, its: &[&Item], share: f64) -> Result<(), String> {
+fn switch_runs(d: &mut Design, cal: &mut Calibration, rn: &mut Runner, its: &[&Item], share: f64) -> Result<(), PhaseError> {
     let t = Instant::now();
     let (mut done, mut round) = (0, 0);
     loop {
@@ -3496,7 +3516,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         } else { *dp };
         if let Err(e) = design_phase(cal, &mut rn, *ph, its, secs, &pdp, kernel, seed, explicit_seed, confirm, &refs) {
             eprintln!("\n{e}");
-            phase_errors.push(format!("{}: {e}", ph.name()));
+            phase_errors.push((*ph, e));
             if STOP.load(Ordering::SeqCst) || rn.power_lost || rn.shifted || !rn.j.entries.is_empty() { break; }
         }
         // The write limit ended storage before its time: runs that wrote more than expected.
@@ -3513,9 +3533,9 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     centurion_helpers::caljob::phase("restoring");
     let restore_error = rn.restore_settled().err();
     if let Some(b) = rn.ballast.take() { b.stop(); }
-    if let Some(e) = restore_error { return Err(e); }
-    let phase_errors = after_final_restore(phase_errors);
-    for e in phase_errors.iter().filter(|e| e.contains("everything is back now")) { eprintln!("\n{e}"); }
+    if let Some(e) = restore_error { return Err(e.text); }
+    let ended = after_final_restore(&phase_errors);
+    for (line, _) in ended.iter().zip(&phase_errors).filter(|(_, (_, e))| e.why == Ended::RestoreIncomplete) { eprintln!("\n{line}"); }
     cal.prune_contexts(&ctx.cx);
     if rn.gate_s >= 10.0 { eprintln!("\nwaited {:.0} s in all for the die (and the drive in the IO phase) to cool back to its starting temperature between runs", rn.gate_s); }
     // Everything is restored here: a signature that cannot be stored is a failed session, not a success.
@@ -3544,7 +3564,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     println!("autotune decides all calibrated knobs jointly from it on its next run (GUI Autotune or centurion-autotune <goal>).");
     if rn.power_lost { println!("the session ended early: its power source went away (the measured runs are kept)"); }
     if centurion_helpers::caljob::managed_child() && !rn.power_lost && !STOP.load(Ordering::SeqCst) {
-        incomplete.extend(phase_errors);
+        incomplete.extend(ended);
     }
     Ok(!rn.power_lost)
 }
@@ -4024,7 +4044,7 @@ fn main() {
         ensure_recovery_clear();
         if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) {
             // A saved partial result is retained; a save error is NOT a clean stop.
-            if r.is_ok() || r.as_ref().is_err_and(|e| e.starts_with("interrupted (")) {
+            if r.is_ok() || r.as_ref().is_err_and(|e| e.why == Ended::Interrupted) {
                 std::process::exit(centurion_helpers::caljob::INTERRUPTED);
             }
         }
@@ -4140,7 +4160,7 @@ fn main() {
                 match (r, oom) {
                     (Ok(_), bench::Oom::Killed) => { if *v != it.reference { unsafe_vals.push(v.clone()); } }
                     (Ok(s), bench::Oom::None) => samples.entry(v.clone()).or_default().push(s),
-                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().unwrap_or_default(),
+                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().map_or_else(String::new, |e| e.text),
                                         match o { bench::Oom::Killed => " (OOM counter rose: uncertain event, not blamed on the value)", bench::Oom::Unknown => " (OOM counter unreadable: run not kept)", bench::Oom::None => "" }),
                 }
             }
@@ -4725,7 +4745,7 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
                 let block = if round % 2 == 0 { [&none, cfg, cfg, &none] } else { [cfg, &none, &none, cfg] };
                 for c in block {
                     if STOP.load(Ordering::SeqCst) { return Err("interrupted".into()); }
-                    let done = rn.run(ph, bs, c, "(verify race)")?;
+                    let done = rn.run(ph, bs, c, "(verify race)").map_err(|e| e.text)?;
                     let Some(Done { s, oom: false, w, t, temp, budget }) = done else {
                         return Err("race stopped: dropped, refused or OOM run".into());
                     };
@@ -4770,7 +4790,7 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
     let restoration = rn.restore_settled();
     reset_probe_state();
     if let Some(b) = rn.ballast.take() { b.stop(); }
-    restoration?;
+    restoration.map_err(|e| e.text)?;
     result?;
     if STOP.load(Ordering::SeqCst) { return Err("interrupted".into()); }
     check_context()?;
@@ -4798,7 +4818,7 @@ fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, round
 /// change is a calibrated knob.
 #[allow(clippy::too_many_arguments)]
 fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with_io: bool, goal: Option<String>, overrides: &Value, rate: u64, ram: u64, kernel: &str,
-               load: bool, sequential: bool, require_improvement: bool) -> Result<(), String> {
+               load: bool, sequential: bool, require_improvement: bool) -> Result<(), PhaseError> {
     validate_verify_name(name)?;
     let v: Value = if centurion_helpers::caljob::managed_child() {
         let snapshot = centurion_helpers::caljob::verification_preset(name)?;
@@ -4819,7 +4839,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // the sequential stop and the model check.
     let all_goals = goal.as_deref() == Some("all");
     if let Some(g) = goal.as_deref() {
-        if g != "all" && Goal::parse(g).is_none() { return Err(format!("unknown verification goal {g}")); }
+        if g != "all" && Goal::parse(g).is_none() { return Err(format!("unknown verification goal {g}").into()); }
     }
     let goal = goal.as_deref().and_then(Goal::parse).or_else(|| {
         let n = name.to_lowercase();
@@ -4837,7 +4857,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         probe.io_legacy = cal.io_days.clone();
         let fit = probe.io_left() / 4;
         if fit < rounds.min(SEQ_MIN) {
-            return Err(format!("the daily write limit leaves room for {fit} round(s) with storage runs ({} written today): raise --io-budget, leave out --io, or verify tomorrow", io_used(probe.io_written_today(), ctx.io_budget)));
+            return Err(format!("the daily write limit leaves room for {fit} round(s) with storage runs ({} written today): raise --io-budget, leave out --io, or verify tomorrow", io_used(probe.io_written_today(), ctx.io_budget)).into());
         }
         if fit < rounds { eprintln!("the daily write limit allows {fit} of {rounds} round(s)"); rounds = fit; }
     }
@@ -4878,7 +4898,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // An error that ends the runs (the power source gone, the ballast braked for good, the write
     // budget, runs thrown away in a row): the blocks measured so far are still reported and kept.
     // It used to leave through `?`: twenty minutes of complete ABBA blocks went without a word.
-    let mut ended: Option<String> = None;
+    let mut ended: Option<PhaseError> = None;
     // OOM kills per side [boot state, preset]: the run is not kept (its figures are the kill's), but
     // the kill is evidence - it used to vanish without a word, and the preset could still pass.
     let mut ooms = [0usize; 2];
@@ -4889,7 +4909,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
             for ph in &phases {
                 // Interrupted is interrupted wherever the key press lands: between runs it used to leave
                 // `ended` empty, and a verification stopped there could be recorded as passed.
-                if STOP.load(Ordering::SeqCst) { ended = Some("interrupted".into()); break 'r; }
+                if STOP.load(Ordering::SeqCst) { ended = Some(PhaseError::interrupted()); break 'r; }
                 centurion_helpers::caljob::phase(ph.name());
                 let done = match rn.run(*ph, bs, c, "(verify)") {
                     Ok(d) => d,
@@ -4926,7 +4946,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // the machine was safe-restored above; they invalidate the verification whatever the gain.
     let oom_unknown = rn.oom_uncertain.len();
     let oom_events = ooms[0] + ooms[1] + oom_unknown;
-    if STOP.load(Ordering::SeqCst) { ended = Some("interrupted".into()); }
+    if STOP.load(Ordering::SeqCst) { ended = Some(PhaseError::interrupted()); }
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if restore_errors.is_empty() { centurion_helpers::stability::inflight_clear(); }
     let coverage_confirmed = verification_coverage(&runs, &phases, weights, decided_at.unwrap_or(rounds));
@@ -5033,7 +5053,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
                            "baseline": verification_baseline, "measured_context": measured_context,
                            "boot_id": boot, "kernel": kernel, "planned_rounds": rounds, "restore_confirmed": restore_errors.is_empty(),
                            "skipped": skipped, "complete": complete,
-                           "ended_early": ended,
+                           "ended_early": ended.as_ref().map(|e| &e.text),
                            "decision_ci": if lo.is_finite() && hi.is_finite() { json!([lo, hi]) } else { Value::Null },
                            "passed": complete && verification_passes(blocks, &skipped, lo, oom_events),
                            "oom_kills": {"boot": ooms[0], "preset": ooms[1], "uncertain": oom_unknown},
@@ -5045,12 +5065,12 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     cal.verify.drain(..drop);
     if !cfg!(test) { cal.save()?; cal.keep_system_fits(); }
     // Fail closed, as before: a verification that could not run to its end is not a pass.
-    if let Some(e) = ended { return Err(format!("{e} ({blocks} complete ABBA block(s) reported above and kept)")); }
+    if let Some(e) = ended { return Err(PhaseError { why: e.why, text: format!("{e} ({blocks} complete ABBA block(s) reported above and kept)") }); }
     if centurion_helpers::caljob::managed_child() && !complete {
-        return Err(format!("verification incomplete: {blocks} complete ABBA block(s), coverage {coverage_confirmed}, context {context_confirmed}, {} skipped, {oom_events} OOM event(s); partial history retained", skipped.len()));
+        return Err(format!("verification incomplete: {blocks} complete ABBA block(s), coverage {coverage_confirmed}, context {context_confirmed}, {} skipped, {oom_events} OOM event(s); partial history retained", skipped.len()).into());
     }
     if require_improvement && !(complete && verification_passes(blocks, &skipped, lo, oom_events)) {
-        return Err(format!("ABBA did not verify a positive improvement (metric coverage {coverage_confirmed}, context {context_confirmed}): {blocks} blocks, decision CI [{lo:+.4}, {hi:+.4}], {} skipped, {oom_events} OOM event(s)", skipped.len()));
+        return Err(format!("ABBA did not verify a positive improvement (metric coverage {coverage_confirmed}, context {context_confirmed}): {blocks} blocks, decision CI [{lo:+.4}, {hi:+.4}], {} skipped, {oom_events} OOM event(s)", skipped.len()).into());
     }
     Ok(())
 }
@@ -5684,7 +5704,7 @@ mod tests {
 
     #[test]
     fn a_restore_that_succeeded_in_the_end_is_not_reported_as_incomplete() {
-        let e = after_final_restore(vec![format!("idle: {RESTORE_INCOMPLETE}"), "load: interrupted".into()]);
+        let e = after_final_restore(&[(Phase::Idle, PhaseError::restore_incomplete()), (Phase::Load, PhaseError::interrupted())]);
         assert!(!e[0].contains("incomplete") && e[0].starts_with("idle: ") && e[0].contains("everything is back"), "{}", e[0]);
         assert_eq!(e[1], "load: interrupted");
     }
@@ -5904,7 +5924,7 @@ mod tests {
         let kv = |k: &str| (k.to_string(), "1".to_string());
         let cfg: Cfg = vec![kv("vm.a"), kv("vm.b"), kv("vm.c"), kv("vm.d")];
         let mut seen: Vec<Cfg> = Vec::new();
-        let mut run = |c: &Cfg| -> Result<Option<Done>, String> {
+        let mut run = |c: &Cfg| -> Result<Option<Done>, PhaseError> {
             seen.push(c.clone());
             let oom = c.contains(&kv("vm.a")) && c.contains(&kv("vm.b"));
             Ok(Some(Done { s: [(Metric::WakeP99Us, 100.0)].into_iter().collect(), oom, w: 1.0, t: 1, temp: None, budget: None }))
@@ -7118,7 +7138,7 @@ mod tests {
     #[test]
     fn h08_a_failed_global_cache_drop_ends_the_storage_run() {
         let e = cold_cache(false, || Err("Read-only file system (os error 30)".into())).unwrap_err();
-        assert!(e.starts_with(CACHE_DROP_FAILED), "{e}");
+        assert_eq!(e, PhaseError { why: Ended::CacheDrop, text: "the page cache could not be dropped (Read-only file system (os error 30)): the global cold-cache storage benchmark cannot run".into() });
         let mut called = false;
         assert!(cold_cache(true, || { called = true; Ok(()) }).is_ok());
         assert!(!called, "benchmark 8 never drops the global cache");
@@ -7128,14 +7148,14 @@ mod tests {
     fn cache_drop_error_settles_writes_before_restore_and_stops_only_storage() {
         let error = cold_cache(false, || Err("read-only".into())).unwrap_err();
         for (phase, probe_error, restore_fails, stops) in [
-            (Phase::Io, error.as_str(), false, true),
-            (Phase::Io, error.as_str(), true, false),
-            (Phase::Io, "unrelated error", false, false),
-            (Phase::Idle, error.as_str(), false, false),
+            (Phase::Io, error.clone(), false, true),
+            (Phase::Io, error.clone(), true, false),
+            (Phase::Io, error.text.as_str().into(), false, false), // the same words from elsewhere,
+            (Phase::Idle, error, false, false),
         ] {
             let mut state = (calib::IoLedger::default(), Vec::new());
             state.0.reserve("run", 100, 500);
-            let stopped = finish_probe(&mut state, phase, Some(probe_error), |(ledger, events)| {
+            let stopped = finish_probe(&mut state, phase, Some(&probe_error), |(ledger, events)| {
                 assert!(ledger.settle("run", written_bytes(Some(1000), Some(1128), 500)));
                 events.push("settled");
             }, |(ledger, events)| {
@@ -7145,7 +7165,7 @@ mod tests {
             });
             assert_eq!(state.1, ["settled", "restored"]);
             if restore_fails {
-                assert_eq!(stopped.unwrap_err(), "restore failed");
+                assert_eq!(stopped.unwrap_err().text, "restore failed");
             } else if stops {
                 assert!(stopped.unwrap().unwrap().starts_with("storage phase stopped:"));
             } else {
