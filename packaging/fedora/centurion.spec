@@ -93,7 +93,8 @@ cargo build --release --frozen --offline
 %cmake_build
 
 %check
-cargo test --release --frozen --offline
+# In a folder of their own and without LTO: fat LTO for every test program takes longer than the package itself.
+CARGO_TARGET_DIR=target/tests CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --release --frozen --offline
 desktop-file-validate %{buildroot}%{_datadir}/applications/centurion.desktop
 
 %install

@@ -235,7 +235,10 @@ src_test() {
 			local -x VK_DRIVER_FILES="${VK_DRIVER_FILES:+${VK_DRIVER_FILES}:}${icd}"
 		done
 	fi
-	cargo_src_test
+	# In a folder of their own and without LTO: fat LTO for every test program
+	# takes longer than the package itself.
+	CARGO_TARGET_DIR="${S}/target/tests" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+		cargo_src_test
 	# The GUI tests create a QApplication.
 	local -x QT_QPA_PLATFORM=offscreen
 	cmake_src_test

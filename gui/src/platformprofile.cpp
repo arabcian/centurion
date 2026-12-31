@@ -18,7 +18,7 @@ namespace pp {
 #ifdef CENTURION_HOME_TEST
 QString testClassDir = QStringLiteral("/sys/class/platform-profile");
 static const QString &CLASS_DIR = testClassDir;
-QString testTlpRoot;  // the machine that runs the tests may have TLP
+QString testTlpRoot = QStringLiteral("/nonexistent-centurion-test");  // the machine that runs the tests may have TLP
 #else
 static const QString CLASS_DIR = QStringLiteral("/sys/class/platform-profile");
 #endif
