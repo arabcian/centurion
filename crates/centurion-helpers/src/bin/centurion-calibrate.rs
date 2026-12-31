@@ -1399,30 +1399,8 @@ impl Runner<'_> {
         self.barren = 0;
         Err(format!("{} phase: {BARREN_MAX} runs in a row gave no measurement (each was thrown away, see above): the phase ends here - what it measured is kept", phase.name()))
     }
-    fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, PhaseError> {
-        // The last guard of the daily write limit. The design plans within it (`Runner::io_left`) and never gets here.
-        let io_est = io_run_bytes(self.c.io_size);
-        let day = today();
-        let io_today = self.io_written_today();
-        if phase == Phase::Io && io_today + io_est > self.c.io_budget {
-            return Err(format!("storage suite stopped: {} written today (--io-budget GiB raises the daily limit; it protects the drive's endurance)", io_used(io_today, self.c.io_budget)).into());
-        }
-        let written0 = if phase == Phase::Io { self.c.disk.as_deref().and_then(bench::disk_written_bytes) } else { None };
-        if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err(PhaseError::interrupted()); }
-        // Reserved on disk before the run writes anything: a session that dies mid-run still counts it.
-        let io_id = (phase == Phase::Io).then(|| format!("{}-{}-{}", std::process::id(), now(), self.io_runs));
-        self.power_check()?;
-        // A value the kernel refused earlier in this session is refused again: no point in another try.
-        if self.refused(cfg) { return Ok(None); }
-        if !self.preflight() { return Ok(None); }
-        if phase == Phase::Load { self.need_ballast()?; }
-        // No memory pressure behind the storage suite: the ballast would turn it into a swap test.
-        if phase != Phase::Load { if let Some(b) = self.ballast.take() { b.stop(); } }
-        self.runs += 1;
-        let names: Vec<String> = cfg.iter().take(3).map(|(k, v)| format!("{k}={v}")).collect();
-        eprint!("\r[{:>3} runs {:>4.1} min] {:<4} {:<64}", self.runs, self.t0.elapsed().as_secs_f64() / 60.0, phase.name(),
-                if cfg.is_empty() { format!("reference {note}") } else { format!("{} change(s): {}{}", cfg.len(), names.join(" "), if cfg.len() > 3 { " ..." } else { "" }) });
-        let _ = std::io::stderr().flush();
+    /// Writes the run's values in the order of `write_rank`. False: the kernel refused one, and everything is put back.
+    fn write_knobs(&mut self, phase: Phase, cfg: &Cfg) -> Result<bool, PhaseError> {
         let mut todo: Vec<(String, String)> = self.base.iter().filter(|(k, _)| !cfg.iter().any(|(c, _)| c == k)).cloned().collect();
         // Context pseudo-knobs (the heat state) are conditions of the run, never written.
         let knobs: Vec<(String, String)> = cfg.iter().filter(|(k, _)| !model::is_ctx(k)).cloned().collect();
@@ -1447,9 +1425,78 @@ impl Runner<'_> {
                 // The session's own starting point (the dirty window's reference) cannot be set: runs go on without it.
                 self.base.retain(|(bk, bv)| !(bk == k && bv == v));
                 self.restore_settled()?;
-                return Ok(None);
+                return Ok(false);
             }
         }
+        Ok(true)
+    }
+    /// Whether the storage suite's drive is at its warning temperature, or cannot say how warm it is.
+    fn drive_too_warm(&self) -> bool {
+        let Some(d) = self.c.disk.as_deref() else { return false };
+        match (bench::disk_temp_c(d), bench::disk_temp_warn(d)) {
+            (Some(t), Some(limit)) if t >= limit => eprintln!("\nstorage run skipped: drive at {t:.0} °C (warning {limit:.0} °C)"),
+            (None, _) | (_, None) => eprintln!("\nstorage run skipped: NVMe temperature or warning limit unavailable"),
+            _ => return false,
+        }
+        true
+    }
+    /// How much a run counts, and why less than fully, by what else the machine did meanwhile: `busy` CPUs of
+    /// other programs, outside activity `act`, CPUs the firmware `forced` idle.
+    fn weigh(&mut self, phase: Phase, cfg: &Cfg, busy: f64, act: &bench::Activity, forced: u32) -> (f64, Causes) {
+        // Other programs keeping more than 0.6 CPU busy disturb the figures: such a run counts less.
+        // `why`: every factor below 1 by its cause, kept with the row (their product alone cannot be read back).
+        let mut why = Causes::default();
+        let mut w = why.take("busy", if busy > 0.6 { (0.6 / busy).clamp(0.1, 1.0) } else { 1.0 });
+        if w < 1.0 { self.busy += 1; if self.busy <= 3 || self.busy % 10 == 0 { eprintln!("\nother programs kept {busy:.1} CPU(s) busy: run counted at {:.0} % ({} such run(s))", w * 100.0, self.busy); } }
+        // Outside activity the process count above does not see: interrupt storms, others' disk and
+        // network traffic, a busy GPU. Each kind halves the run's weight.
+        {
+            let refs = &self.irq_ref[phase.idx()];
+            let ref_irq = (refs.len() >= 2).then(|| { let mut v = refs.clone(); calib::median(&mut v) }).flatten();
+            let kinds = bench::disturbances(act, ref_irq, phase != Phase::Io);
+            for k in &kinds {
+                w *= why.take(k, 0.5);
+                let n = self.parasites.entry(k).or_default();
+                *n += 1;
+                if *n <= 2 || *n % 10 == 0 { eprintln!("\noutside activity during the run ({k}: {:.0} irq/s, others' disk {:.1} MB/s, network {:.1} MB/s, GPU {}): run counted at half ({n} such run(s))",
+                    act.irq_per_s, act.disk_mb_s, act.net_mb_s, act.gpu_busy.map_or("-".into(), |g| format!("{g:.0} %"))); }
+            }
+            if cfg.is_empty() && kinds.is_empty() { self.irq_ref[phase.idx()].push(act.irq_per_s); }
+        }
+        // The firmware parked CPUs in forced idle (ACPI processor aggregator) during the run: its
+        // clock and throughput figures are the platform's power capping, not the knobs'.
+        if forced > 0 {
+            w *= why.take("forced-idle", 0.1);
+            self.forced += 1;
+            if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run discarded ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
+        }
+        (w, why)
+    }
+    fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, PhaseError> {
+        // The last guard of the daily write limit. The design plans within it (`Runner::io_left`) and never gets here.
+        let io_est = io_run_bytes(self.c.io_size);
+        let day = today();
+        let io_today = self.io_written_today();
+        if phase == Phase::Io && io_today + io_est > self.c.io_budget {
+            return Err(format!("storage suite stopped: {} written today (--io-budget GiB raises the daily limit; it protects the drive's endurance)", io_used(io_today, self.c.io_budget)).into());
+        }
+        let written0 = if phase == Phase::Io { self.c.disk.as_deref().and_then(bench::disk_written_bytes) } else { None };
+        if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err(PhaseError::interrupted()); }
+        // Reserved on disk before the run writes anything: a session that dies mid-run still counts it.
+        let io_id = (phase == Phase::Io).then(|| format!("{}-{}-{}", std::process::id(), now(), self.io_runs));
+        self.power_check()?;
+        // A value the kernel refused earlier in this session is refused again: no point in another try.
+        if self.refused(cfg) { return Ok(None); }
+        if !self.preflight() { return Ok(None); }
+        if phase == Phase::Load { self.need_ballast()?; }
+        // No memory pressure behind the storage suite: the ballast would turn it into a swap test.
+        if phase != Phase::Load { if let Some(b) = self.ballast.take() { b.stop(); } }
+        self.runs += 1;
+        let names: Vec<String> = cfg.iter().take(3).map(|(k, v)| format!("{k}={v}")).collect();
+        eprint!("\r[{:>3} runs {:>4.1} min] {:<4} {:<64}", self.runs, self.t0.elapsed().as_secs_f64() / 60.0, phase.name(),
+                if cfg.is_empty() { format!("reference {note}") } else { format!("{} change(s): {}{}", cfg.len(), names.join(" "), if cfg.len() > 3 { " ..." } else { "" }) });
+        let _ = std::io::stderr().flush();
+        if !self.write_knobs(phase, cfg)? { return Ok(None); }
         // Sample before thermal conditioning so elapsed cooling contributes to the EWMA.
         let _ = self.budget_meter.sample();
         let temp = self.conditions(phase, is_hot(cfg));
@@ -1464,24 +1511,10 @@ impl Runner<'_> {
         // The thermal gate is a measurement stabilizer, not a hard safety interlock.
         // Storage is different: never start a new intensive IO run at the drive's
         // warning temperature, even when the bounded cool-down gate timed out.
-        if phase == Phase::Io {
-            if let Some(d) = self.c.disk.as_deref() {
-                match (bench::disk_temp_c(d), bench::disk_temp_warn(d)) {
-                    (Some(t), Some(limit)) if t >= limit => {
-                        eprintln!("\nstorage run skipped: drive at {t:.0} °C (warning {limit:.0} °C)");
-                        self.dropped += 1;
-                        self.restore_settled()?;
-                        return Ok(None);
-                    }
-                    (None, _) | (_, None) => {
-                        eprintln!("\nstorage run skipped: NVMe temperature or warning limit unavailable");
-                        self.dropped += 1;
-                        self.restore_settled()?;
-                        return Ok(None);
-                    }
-                    _ => {}
-                }
-            }
+        if phase == Phase::Io && self.drive_too_warm() {
+            self.dropped += 1;
+            self.restore_settled()?;
+            return Ok(None);
         }
         let disp = bench::display_state();
         let disp_w = self.note_display(&disp, cfg.is_empty());
@@ -1558,33 +1591,7 @@ impl Runner<'_> {
             self.braked.push(cfg.clone());
             return Ok(None);
         }
-        // Other programs keeping more than 0.6 CPU busy disturb the figures: such a run counts less.
-        // `why`: every factor below 1 by its cause, kept with the row (their product alone cannot be read back).
-        let mut why = Causes::default();
-        let mut w = why.take("busy", if busy > 0.6 { (0.6 / busy).clamp(0.1, 1.0) } else { 1.0 });
-        if w < 1.0 { self.busy += 1; if self.busy <= 3 || self.busy % 10 == 0 { eprintln!("\nother programs kept {busy:.1} CPU(s) busy: run counted at {:.0} % ({} such run(s))", w * 100.0, self.busy); } }
-        // Outside activity the process count above does not see: interrupt storms, others' disk and
-        // network traffic, a busy GPU. Each kind halves the run's weight.
-        {
-            let refs = &self.irq_ref[phase.idx()];
-            let ref_irq = (refs.len() >= 2).then(|| { let mut v = refs.clone(); calib::median(&mut v) }).flatten();
-            let kinds = bench::disturbances(&act, ref_irq, phase != Phase::Io);
-            for k in &kinds {
-                w *= why.take(k, 0.5);
-                let n = self.parasites.entry(k).or_default();
-                *n += 1;
-                if *n <= 2 || *n % 10 == 0 { eprintln!("\noutside activity during the run ({k}: {:.0} irq/s, others' disk {:.1} MB/s, network {:.1} MB/s, GPU {}): run counted at half ({n} such run(s))",
-                    act.irq_per_s, act.disk_mb_s, act.net_mb_s, act.gpu_busy.map_or("-".into(), |g| format!("{g:.0} %"))); }
-            }
-            if cfg.is_empty() && kinds.is_empty() { self.irq_ref[phase.idx()].push(act.irq_per_s); }
-        }
-        // The firmware parked CPUs in forced idle (ACPI processor aggregator) during the run: its
-        // clock and throughput figures are the platform's power capping, not the knobs'.
-        if forced > 0 {
-            w *= why.take("forced-idle", 0.1);
-            self.forced += 1;
-            if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run discarded ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
-        }
+        let (mut w, mut why) = self.weigh(phase, cfg, busy, &act, forced);
         // Package/thermal limits can confound the CPU results; keep missing data neutral.
         // A budget that was already spent before the run costs no weight: the model has a term for the budget
         // kept with the row, and under load a full one is the normal state.
