@@ -127,7 +127,7 @@ fi
 %udev_rules_update
 if [ $1 -eq 0 ]; then
     cat <<'MSG'
-centurion: Removed. Left in place (delete by hand if you do not want them):
+centurion: Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):
   /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves
   /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,
                                  boot history, kernel logs of crashes, data used per program and day
@@ -146,6 +146,7 @@ fi
 %{_bindir}/nvcurve
 %{_bindir}/centurion-gamemode
 %{_bindir}/centurion-safe-mode
+%{_bindir}/centurion-purge
 %{_bindir}/centurion-collect
 %{_bindir}/centurion-intel-uv
 %{_bindir}/centurion-autotune

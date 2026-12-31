@@ -32,6 +32,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **udev settings:** a new rule cannot open a device to the logged-in user (`TAG+="uaccess"`) or start a systemd unit. Rules a file already has stay.
 - **Game history:** the last 500 sessions are kept, older ones are removed.
 - **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
+- `centurion-purge` and `uninstall.sh --purge` delete stored data by tool or by kind (settings, history, logs, results…). They ask about each group, keep by default and never touch BIOS memory backups or system images.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
