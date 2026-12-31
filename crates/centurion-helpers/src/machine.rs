@@ -4,7 +4,7 @@
 //! ("83RU"), product_version / product_family = the marketing name
 //! ("Legion Pro 7 16AFR10H", "LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6").
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Marketing-name prefixes accepted (case-insensitive, word-anchored).
 pub const FAMILIES: &[&str] = &["Legion", "LOQ", "IdeaPad Gaming"];
@@ -17,6 +17,19 @@ pub const CN_MODELS: &[&str] = &["Y9000", "R9000", "Y7000", "R7000", "G5000"];
 fn names_cn_model(name: &str) -> bool {
     name.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric())
         .any(|w| CN_MODELS.iter().any(|m| w.starts_with(m)))
+}
+
+static DMI_FAKE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Tests only, like legion_wmi::set_acpi_fake: this process runs on the laptop whose DMI fields are in `dir`. Before the
+/// first question about the machine: some answers are kept for the life of the process. No helper ever sets it.
+#[doc(hidden)]
+pub fn set_dmi_fake(dir: &Path) { *DMI_FAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_owned()); }
+
+/// The DMI fields of this machine. The unit tests here have none: their result must not depend on the laptop that builds them.
+fn dmi_dir() -> PathBuf {
+    let real = if cfg!(test) { "/nonexistent-centurion-test" } else { "/sys/class/dmi/id" };
+    DMI_FAKE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| real.into())
 }
 
 fn read(base: &Path, f: &str) -> String {
@@ -134,7 +147,7 @@ pub fn check_at(dmi: &Path) -> Result<String, String> {
 }
 
 pub fn check() -> Result<String, String> {
-    let dmi = Path::new("/sys/class/dmi/id");
+    let dmi = &dmi_dir();
     let model = check_at(dmi)?;
     if !known_at(dmi) { return Err(format!("{model}: discovery only")); }
     Ok(model)
@@ -143,7 +156,7 @@ pub fn check() -> Result<String, String> {
 /// The additional models must expose the actual WMI interface before Legion methods are used.
 pub fn requires_discovered_wmi() -> bool {
     static REQUIRED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *REQUIRED.get_or_init(|| requires_discovered_wmi_at(Path::new("/sys/class/dmi/id")))
+    *REQUIRED.get_or_init(|| requires_discovered_wmi_at(&dmi_dir()))
 }
 
 fn requires_discovered_wmi_at(dmi: &Path) -> bool {
@@ -172,7 +185,7 @@ pub fn parse_bios(raw: &str) -> Bios {
 }
 
 pub fn bios_at(dmi: &Path) -> Bios { parse_bios(&read(dmi, "bios_version")) }
-pub fn bios() -> Bios { bios_at(Path::new("/sys/class/dmi/id")) }
+pub fn bios() -> Bios { bios_at(&dmi_dir()) }
 
 /// Known firmware bugs when switching platform profiles, as worked around by
 /// LenovoLegionToolkit (PowerModeFeature):
@@ -453,7 +466,7 @@ pub fn info_at(dmi: &Path) -> Info {
 
 pub fn info() -> &'static Info {
     static I: std::sync::OnceLock<Info> = std::sync::OnceLock::new();
-    I.get_or_init(|| info_at(Path::new("/sys/class/dmi/id")))
+    I.get_or_init(|| info_at(&dmi_dir()))
 }
 
 /// First-generation Custom mode (2021/22 boards): broken before these BIOS
@@ -501,7 +514,7 @@ pub fn known_at(dmi: &Path) -> bool {
             .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
 }
 
-fn mapped_83ru() -> bool { mapped_83ru_at(Path::new("/sys/class/dmi/id")) }
+fn mapped_83ru() -> bool { mapped_83ru_at(&dmi_dir()) }
 
 fn mapped_83ru_at(dmi: &Path) -> bool { mapped_at(dmi, "83RU", "16AFR10H") }
 
@@ -518,12 +531,12 @@ fn mapped_at(dmi: &Path, machine_type: &str, platform: &str) -> bool {
 }
 
 pub fn verified_firmware()->bool {
-    mapped_83ru() && matches!(read(Path::new("/sys/class/dmi/id"),"bios_version").as_str(),"SMCN19WW"|"SMCN20WW")
+    mapped_83ru() && matches!(read(&dmi_dir(),"bios_version").as_str(),"SMCN19WW"|"SMCN20WW")
 }
 
 /// Legion Pro 5 16IRX8 on a BIOS whose DSDT was read: KWCN54WW, and KWCN47WW with the same `\_SB.GZFD` device. It maps the firmware lights and the GPU
 /// power limits only: nothing else verified_firmware() stands for exists there in the same form.
-pub fn kwcn_firmware()->bool { kwcn_firmware_at(Path::new("/sys/class/dmi/id")) }
+pub fn kwcn_firmware()->bool { kwcn_firmware_at(&dmi_dir()) }
 
 fn kwcn_firmware_at(dmi: &Path) -> bool {
     mapped_at(dmi, "82WK", "16IRX8") && matches!(read(dmi,"bios_version").as_str(), "KWCN47WW" | "KWCN54WW")
@@ -532,7 +545,7 @@ fn kwcn_firmware_at(dmi: &Path) -> bool {
 /// Why nothing may be written through ACPI methods (acpi_call) or to the boot logo here. A 16IRX8 whose BIOS is not
 /// one whose DSDT was read is read-only on those paths: the same WMI blocks do not tell what their methods do. The kernel's own interfaces (profiles, charge type, PL1/PL2 where it reads them) stay open, and
 /// so does the fan curve on every KWCN BIOS (fan_table::write_gate).
-pub fn unread_firmware() -> Option<String> { unread_firmware_at(Path::new("/sys/class/dmi/id")) }
+pub fn unread_firmware() -> Option<String> { unread_firmware_at(&dmi_dir()) }
 
 fn unread_firmware_at(dmi: &Path) -> Option<String> {
     (machine_code(&read(dmi,"product_name")).eq_ignore_ascii_case("82WK") && !kwcn_firmware_at(dmi)).then(||
@@ -541,7 +554,7 @@ fn unread_firmware_at(dmi: &Path) -> Option<String> {
 }
 
 /// A Legion Pro 5 16IRX8 with any BIOS of its family (KWCNnnWW).
-pub fn kwcn_family() -> bool { kwcn_family_at(Path::new("/sys/class/dmi/id")) }
+pub fn kwcn_family() -> bool { kwcn_family_at(&dmi_dir()) }
 
 fn kwcn_family_at(dmi: &Path) -> bool {
     let bios = read(dmi, "bios_version");
@@ -556,7 +569,7 @@ pub fn oc_allowed(key:&str)->bool {
         ("boost_mhz",&["SMCN19WW","SMCN20WW"]),
         ("curve_optimizer",&["SMCN19WW","SMCN20WW"]),
     ];
-    let bios=read(Path::new("/sys/class/dmi/id"),"bios_version");
+    let bios=read(&dmi_dir(),"bios_version");
     mapped_83ru() && OC_BIOS.iter().any(|(k,versions)| *k==key && versions.contains(&bios.as_str()))
 }
 
@@ -584,7 +597,7 @@ fn lighting_hints(info: &Info) -> serde_json::Value {
 }
 
 pub fn policy() -> serde_json::Value {
-    let dmi = Path::new("/sys/class/dmi/id");
+    let dmi = &dmi_dir();
     let info = info_at(dmi);
     let lenovo = read(dmi,"sys_vendor").eq_ignore_ascii_case("LENOVO");
     let known = check_at(dmi).is_ok() && known_at(dmi);

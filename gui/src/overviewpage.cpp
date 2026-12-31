@@ -562,8 +562,8 @@ void OverviewPage::startRefresh() {
         QSettings st = guiSettings();
         QJsonArray dirs;
         // The same folders the Backup page uses; the system image is not read from "/".
-        const QStringList configured{st.value(QStringLiteral("config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString(),
-                                     st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString()};
+        const QStringList configured{st.value(QStringLiteral("backup/config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString(),
+                                     st.value(QStringLiteral("backup/system_dir"), QStringLiteral("/")).toString()};
         for (const QString &d : configured) {
             if (!d.isEmpty() && d != QLatin1String("/")) dirs.append(d);
         }
