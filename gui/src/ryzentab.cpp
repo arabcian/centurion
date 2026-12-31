@@ -174,14 +174,20 @@ private:
 };
 }
 
+/// The keys and parts of the page the constructor lays out; the two looks place them differently.
+struct RyzenTab::Keys {
+    QPushButton *load = nullptr, *save = nullptr, *remove = nullptr, *applySaved = nullptr;     // profile
+    QPushButton *reset = nullptr, *previewAll = nullptr, *applyAll = nullptr, *search = nullptr;  // every core
+    QPushButton *clear = nullptr, *previewCores = nullptr, *applyCores = nullptr;               // per core
+    QGroupBox *allCores = nullptr;
+    QLabel *allHint = nullptr;
+    QWidget *mode = nullptr;  // CCD0 only or all CCDs
+};
+
 RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) {
     ccdCount_ = layout_.ccdCount ? layout_.ccdCount : CCD_FALLBACK;
     if (qEnvironmentVariableIsSet("CENTURION_RYZEN_CCDS")) ccdCount_ = qEnvironmentVariableIntValue("CENTURION_RYZEN_CCDS");  // dev only
     profilesReady_ = QDir().mkpath(ryzen::profilesDir());
-
-    QList<int> mismatch;
-    for (int c = 0; c < ccdCount_; ++c)
-        if (layout_.cores.contains(c) && layout_.cores[c].size() != SLOTS_PER_CCD) mismatch << c;
 
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -209,6 +215,99 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *root = new QVBoxLayout(curveControls_);
     trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
     if (!theme::experimentalEnabled()) root->addWidget(trial_);  // else beside Reset, below
+    auto *smu = addPages(tabs, outer);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(theme::experimentalEnabled() ? theme::GAP_S : 6);
+
+    addNotices(root);
+
+    const bool experimental = theme::experimentalEnabled();
+    Keys keys;
+    addProfileRow(tabs, outer, keys);
+    buildAllCore(keys);
+    if (!experimental) addAllCoreRow(root, keys);
+
+    // Experimental: no card around the two CCD cards.
+    QWidget *coreBox = experimental ? new QWidget : box(tr("Per-Core Offsets  (fixed SMU slot layout)"), "box_green");
+    if (experimental) coreBox->setToolTip(tr("Fixed SMU slot layout: a slot number is the hardware's own, not the OS core number."));
+    navigationtargets::mark(coreBox, QStringLiteral("ryzen.coper"), QStringLiteral("Per-Core Offsets"), QStringLiteral("CCD SMU core çekirdek ofset"));
+    auto *cl = new QVBoxLayout(coreBox);
+    cl->setSpacing(5);
+    if (experimental) cl->setContentsMargins(0, 0, 0, 0);
+    keys.mode = buildModeSelector();
+    coreNote_ = new QLabel;  // updateCoreNote()
+    coreNote_->setProperty("tone", "warn");
+    coreNote_->hide();
+
+    if (experimental) buildReadingTiles(tabs, smu);
+    createMonitorControls();
+    if (experimental) {  // one line under the tiles: headroom, and what holds the clocks
+        monitorDetails_->setAlignment(Qt::AlignCenter);
+        readings_->layout()->addWidget(monitorDetails_);
+    } else {
+        addMonitorBox(root);
+    }
+
+    createCoreKeys(keys);
+    if (experimental) {
+        layOutMiddle(keys);
+    } else {
+        auto *hdr = new QHBoxLayout;
+        hdr->addWidget(keys.mode);
+        hdr->addWidget(coreNote_);
+        hdr->addStretch();
+        hdr->addWidget(keys.clear);
+        hdr->addWidget(keys.previewCores);
+        hdr->addWidget(keys.applyCores);
+        cl->addLayout(hdr);
+    }
+    followLock(keys);
+
+    cl->addWidget(buildCoreGrid(), 1);
+    if (experimental) placeCores();
+    root->addWidget(coreBox, experimental ? 0 : 1);
+
+    auto *logBox = addLog(root);
+    if (experimental) {
+        root->addStretch(0);  // with the log closed the rest stays free
+        logBox_ = logBox;
+        curveControls_->installEventFilter(this);
+        curveScroll->viewport()->installEventFilter(this);
+    }
+
+    monTimer_ = new QTimer(this);
+    refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
+    connect(monTimer_, &QTimer::timeout, this, [this] { if (recording_ || !pause_->skip()) monitorTick(); });
+    pause_ = new onscreen::PollPause(this, [this] {
+        monTimer_->stop();
+        if (smart::silentHelperAccess()) stopMsrStream();
+    }, [this] {
+        if (!monitorShown()) return;
+        monitorTick();
+        monTimer_->start();
+        if (msrOn_->isChecked()) startMsrStream();
+    });
+
+    onscreen::whenShown(curveControls_, [this] { ensureCores(); });
+
+    reloadProfiles();
+    refreshLock_(unlock::Manager::instance().unlocked());
+    for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
+    updateParked();
+
+    logTopology();
+}
+
+/// CCDs that do not have every core.
+QList<int> RyzenTab::partialCcds() const {
+    QList<int> partial;
+    for (int c = 0; c < ccdCount_; ++c)
+        if (layout_.cores.contains(c) && layout_.cores[c].size() != SLOTS_PER_CCD) partial << c;
+    return partial;
+}
+
+/// What stands behind Curve Optimizer: the advanced pages, then the monitoring ones.
+SmuTelemetryTab *RyzenTab::addPages(QTabWidget *tabs, QVBoxLayout *outer) {
     const auto driver = pp::readText(QStringLiteral("/sys/kernel/ryzen_smu_drv/codename")).value_or(QString());
     advanced_ = new RyzenAdvanced(tabs,outer,driver,[this](QJsonObject request,RyzenAdvanced::Reply reply) {
         privileged::runUntilExit(helperPath(),request,advanced_,[reply](const privileged::Result &r) {
@@ -238,9 +337,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     advanced_->setMode(watcher.current().value_or(QString()));
     connect(&watcher,&pp::Watcher::changed,advanced_,&RyzenAdvanced::setMode);
     connect(advanced_,&RyzenAdvanced::activityChanged,this,[]{operations::notifyChanged();});
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(theme::experimentalEnabled() ? theme::GAP_S : 6);
+    return smu;
+}
 
+void RyzenTab::addNotices(QVBoxLayout *root) {
+    const QList<int> mismatch = partialCcds();
     auto *noticeBox = box(tr("Notice"), "box_yellow");
     auto *noticeLayout = new QVBoxLayout(noticeBox);
     if (!mismatch.isEmpty()) {
@@ -263,7 +364,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     liveNote_->setWordWrap(true);
     liveNote_->hide();
     root->addWidget(liveNote_);
+}
 
+void RyzenTab::addProfileRow(QTabWidget *tabs, QVBoxLayout *outer, Keys &keys) {
     const bool experimental = theme::experimentalEnabled();
     // Keep profile management available on every tab, including the monitoring views. Experimental: at both ends
     // of the tab row, choosing and applying at the left, keeping at the right.
@@ -286,7 +389,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     profileCombo_->setToolTip(tr("✓ Saved profile"));
     navigationtargets::mark(profileCombo_, QStringLiteral("ryzen.profile"), QStringLiteral("Curve profile"), QStringLiteral("CO profil"));
     profileCombo_->setMinimumWidth(160);
-    auto *bLoad = new QPushButton(tr("Load")), *bSave = new QPushButton(tr("Save")), *bDel = new QPushButton(tr("Delete"));
+    auto *bLoad = keys.load = new QPushButton(tr("Load")), *bSave = keys.save = new QPushButton(tr("Save")), *bDel = keys.remove = new QPushButton(tr("Delete"));
     bDel->setObjectName("btnDanger");
     connect(bLoad, &QPushButton::clicked, this, [this] { loadProfile(); });
     connect(bSave, &QPushButton::clicked, this, &RyzenTab::saveProfile);
@@ -296,7 +399,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     verified_->setVisible(false);
     pl->addWidget(verified_);
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, &RyzenTab::updateVerified);
-    auto *applySaved = new QPushButton(tr("Apply profile"));
+    auto *applySaved = keys.applySaved = new QPushButton(tr("Apply profile"));
     applySaved->setToolTip(tr("Apply the saved profile. New or changed offsets need a one-time approval while unlocked.\n"
                                "This applies directly: Trial apply is not used."));
     connect(applySaved, &QPushButton::clicked, this, [this] { applyNamedProfile(profileCombo_->currentData().toString()); });
@@ -314,11 +417,16 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     });
     keep->addWidget(compareProfiles);
     if (experimental) keep->addWidget(bDel);
+}
+
+/// One offset for every core: its field and keys, with Refresh and Reset.
+void RyzenTab::buildAllCore(Keys &keys) {
+    const bool experimental = theme::experimentalEnabled();
     liveCoRefresh_ = new QPushButton(tr("Refresh live CO"));
     liveCoRefresh_->setToolTip(tr("Read the active offsets from the processor."));
     connect(liveCoRefresh_, &QPushButton::clicked, this, &RyzenTab::requestLiveOffsets);
 
-    auto *bReset = new QPushButton(tr("Reset Curve Optimizer"));
+    auto *bReset = keys.reset = new QPushButton(tr("Reset Curve Optimizer"));
     bReset->setObjectName("btnDanger");
     bReset->setProperty("coRecovery",true);
     bReset->setToolTip(tr("Send --set-coall=0: clears the all-core offset AND every per-core offset."));
@@ -328,8 +436,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
             applyReset();
     });
-    // All-core
-    auto *acBox = box(experimental ? tr("All-Core Offset") : tr("All-Core Offset  (--set-coall)"), experimental ? "" : "box_yellow");
+    auto *acBox = keys.allCores = box(experimental ? tr("All-Core Offset") : tr("All-Core Offset  (--set-coall)"), experimental ? "" : "box_yellow");
     glyphs::title(acBox, "offset");
     coall_ = new QLineEdit;
     navigationtargets::mark(coall_, QStringLiteral("ryzen.coall"), QStringLiteral("All-Core Offset"), QStringLiteral("curve optimizer undervolt tüm çekirdek ofset"));
@@ -339,9 +446,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     coall_->setValidator(new QIntValidator(CO_MIN, CO_MAX, coall_));
     trackOffsetEdits(coall_);
     connect(coall_, &QLineEdit::returnPressed, this, [this] { applyAllCore(); });
-    auto *acHint = new QLabel(tr("Same offset on every core. Negative = undervolt."));
+    auto *acHint = keys.allHint = new QLabel(tr("Same offset on every core. Negative = undervolt."));
     acHint->setProperty("role", "muted");
-    auto *coSearch = new QPushButton(tr("CO Search…"));
+    auto *coSearch = keys.search = new QPushButton(tr("CO Search…"));
     navigationtargets::mark(coSearch, QStringLiteral("ryzen.search"), QStringLiteral("CO Search"), QStringLiteral("stability kararlılık undervolt arama"));
     coSearch->setToolTip(tr("CO Search (experimental): all-core or per-core offset search with 60-second CPU cycles; "
                             "the curve is reset to stock afterwards and the result saved as a profile."));
@@ -353,40 +460,36 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         connect(dialog, &QDialog::finished, this, [this] { reloadProfiles(); });
         dialog->show();
     });
-    auto *previewAll = new QPushButton(tr("Preview"));
+    auto *previewAll = keys.previewAll = new QPushButton(tr("Preview"));
     previewAll->setToolTip(tr("Check the all-core setting without sending an SMU command."));
     connect(previewAll, &QPushButton::clicked, this, [this] { applyAllCore({}, true); });
-    auto *bAll = new QPushButton(tr("Apply All-Core"));
+    auto *bAll = keys.applyAll = new QPushButton(tr("Apply All-Core"));
     if (!experimental) bAll->setObjectName("btnAccent");  // Experimental: one accent key on the page, Apply Per-Core
     connect(bAll, &QPushButton::clicked, this, [this] { applyAllCore(); });
-    if (!experimental) {
-        auto *resetBox = box(tr("Global"), "box_grey");
-        auto *rl = new QHBoxLayout(resetBox);
-        rl->addWidget(liveCoRefresh_);
-        rl->addWidget(bReset);
-        auto *top = new QHBoxLayout;
-        top->setSpacing(root->spacing());
-        top->addWidget(resetBox);
-        root->addLayout(top);
-        auto *al = new QHBoxLayout(acBox);
-        al->addWidget(new QLabel(tr("Offset:")));
-        al->addWidget(coall_);
-        al->addWidget(acHint);
-        al->addStretch();
-        // The search sits with the all-core controls, as the secondary action.
-        for (QPushButton *button : {coSearch, previewAll, bAll}) al->addWidget(button);
-        root->addWidget(acBox);
-    }
+}
 
-    // Per-core
-    // Experimental: no card around the two CCD cards.
-    QWidget *coreBox = experimental ? new QWidget : box(tr("Per-Core Offsets  (fixed SMU slot layout)"), "box_green");
-    if (experimental) coreBox->setToolTip(tr("Fixed SMU slot layout: a slot number is the hardware's own, not the OS core number."));
-    navigationtargets::mark(coreBox, QStringLiteral("ryzen.coper"), QStringLiteral("Per-Core Offsets"), QStringLiteral("CCD SMU core çekirdek ofset"));
-    auto *cl = new QVBoxLayout(coreBox);
-    cl->setSpacing(5);
-    if (experimental) cl->setContentsMargins(0, 0, 0, 0);
-    auto *hdr = new QHBoxLayout;
+/// Classic: refresh and reset over the all-core offset.
+void RyzenTab::addAllCoreRow(QVBoxLayout *root, const Keys &keys) {
+    auto *resetBox = box(tr("Global"), "box_grey");
+    auto *rl = new QHBoxLayout(resetBox);
+    rl->addWidget(liveCoRefresh_);
+    rl->addWidget(keys.reset);
+    auto *top = new QHBoxLayout;
+    top->setSpacing(root->spacing());
+    top->addWidget(resetBox);
+    root->addLayout(top);
+    auto *al = new QHBoxLayout(keys.allCores);
+    al->addWidget(new QLabel(tr("Offset:")));
+    al->addWidget(coall_);
+    al->addWidget(keys.allHint);
+    al->addStretch();
+    // The search sits with the all-core controls, as the secondary action.
+    for (QPushButton *button : {keys.search, keys.previewAll, keys.applyAll}) al->addWidget(button);
+    root->addWidget(keys.allCores);
+}
+
+QWidget *RyzenTab::buildModeSelector() {
+    const bool experimental = theme::experimentalEnabled();
     QWidget *modeBox = experimental ? new QFrame : new QWidget;
     auto *ml = new QHBoxLayout(modeBox);
     ml->setContentsMargins(0, 0, 0, 0);
@@ -409,67 +512,48 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     ml->addWidget(rAll);
     modeBox->setVisible(ccdCount_ >= 2);
     rPrimary->setToolTip((experimental ? tr("CCD0 only (%1 slots)").arg(SLOTS_PER_CCD) + QLatin1Char('\n') : QString()) + tr("Slots on the other CCDs are not sent; their offsets return to 0."));
-    if (!experimental) hdr->addWidget(modeBox);
-    coreNote_ = new QLabel;  // updateCoreNote()
-    coreNote_->setProperty("tone", "warn");
-    coreNote_->hide();
-    if (!experimental) {
-        hdr->addWidget(coreNote_);
-        hdr->addStretch();
-    }
+    return modeBox;
+}
 
-    if (experimental) {
-        // Eight equal tiles: traces at both ends, the shares of the limits as rings between them.
-        using Series = livetiles::Sparkline::Series;
-        auto *tiles = new pageparts::ReadingTiles;
-        const auto traced = [&](const QString &caption, const QString &tip = {}) {
-            auto *trace = pageparts::ReadingTiles::trace(Series::Cpu);
-            QLabel *value = tiles->add(caption, trace, tip);
-            traces_[value] = trace;
-            return value;
-        };
-        const auto ringed = [&](const QString &key, const QString &caption, const char *const &ink, const QString &tip = {}) {
-            auto *ring = limitRings_[key] = new dials::Ring(ink, 50);
-            QLabel *value = tiles->add(caption, ring, tip);
-            value->setTextFormat(Qt::RichText);
-            return value;
-        };
-        peakClock_ = traced(tr("Peak clock"), tr("Highest effective clock across the displayed cores."));
-        packagePower_ = traced(tr("Package power"), tr("Requires VID + power."));
-        limitReadings_[QStringLiteral("PPT")] = ringed(QStringLiteral("PPT"), QStringLiteral("PPT"), theme::ACCENT);
-        limitReadings_[QStringLiteral("THM")] = ringed(QStringLiteral("THM"), tr("Thermal limit"), theme::WARN);
-        boost_ = ringed(QStringLiteral("Boost"), tr("Boost"), theme::OK);
-        limitReadings_[QStringLiteral("TDC")] = ringed(QStringLiteral("TDC"), QStringLiteral("TDC"), theme::ACCENT);
-        limitReadings_[QStringLiteral("EDC")] = ringed(QStringLiteral("EDC"), QStringLiteral("EDC"), theme::ACCENT);
-        tctl_ = traced(QStringLiteral("Tctl"));
-        readings_ = new PagesHeader(tabs);
-        static_cast<PagesHeader *>(readings_)->setTiles(tiles);
-        auto *strip = new QVBoxLayout(readings_);
-        strip->setContentsMargins(8, 6, 8, 0);
-        strip->setSpacing(theme::GAP_S);
-        strip->addWidget(tiles);
-        // Without the VID + power monitor the SMU pages' own stream still tells the limits.
-        connect(smu, &SmuTelemetryTab::limitsRead, this, [this](const QJsonArray &limits) {
-            if (msrOn_->isChecked()) return;
-            msr_ = limits.isEmpty() ? QJsonObject() : QJsonObject{{"pm", QJsonObject{{"limits", limits}}}};
-            showMsr(msr_);
-        });
-    }
-    auto *monitorBox = experimental ? nullptr : box(tr("Live telemetry"), "box_blue");
-    auto *monitor = experimental ? nullptr : new QVBoxLayout(monitorBox);
-    auto *readings = experimental ? nullptr : new QHBoxLayout;
-    if (!experimental) {
-    monitor->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, theme::GAP_XS);
-    monitor->setSpacing(theme::GAP_XS);
-    readings->setSpacing(theme::GAP_S);
-    tctl_ = telemetryui::addReading(readings, QStringLiteral("Tctl"), {}, nullptr, "temp");
-    boost_ = telemetryui::addReading(readings, tr("Boost"), {}, nullptr, "boost");
-    peakClock_ = telemetryui::addReading(readings, tr("Peak clock"),
-        tr("Highest effective clock across the displayed cores."), nullptr, "clock");
-    packagePower_ = telemetryui::addReading(readings, tr("Package power"),
-        tr("Requires VID + power."), nullptr, "power");
-    }
+/// Experimental. Eight equal tiles: traces at both ends, the shares of the limits as rings between them.
+void RyzenTab::buildReadingTiles(QTabWidget *tabs, SmuTelemetryTab *smu) {
+    using Series = livetiles::Sparkline::Series;
+    auto *tiles = new pageparts::ReadingTiles;
+    const auto traced = [&](const QString &caption, const QString &tip = {}) {
+        auto *trace = pageparts::ReadingTiles::trace(Series::Cpu);
+        QLabel *value = tiles->add(caption, trace, tip);
+        traces_[value] = trace;
+        return value;
+    };
+    const auto ringed = [&](const QString &key, const QString &caption, const char *const &ink, const QString &tip = {}) {
+        auto *ring = limitRings_[key] = new dials::Ring(ink, 50);
+        QLabel *value = tiles->add(caption, ring, tip);
+        value->setTextFormat(Qt::RichText);
+        return value;
+    };
+    peakClock_ = traced(tr("Peak clock"), tr("Highest effective clock across the displayed cores."));
+    packagePower_ = traced(tr("Package power"), tr("Requires VID + power."));
+    limitReadings_[QStringLiteral("PPT")] = ringed(QStringLiteral("PPT"), QStringLiteral("PPT"), theme::ACCENT);
+    limitReadings_[QStringLiteral("THM")] = ringed(QStringLiteral("THM"), tr("Thermal limit"), theme::WARN);
+    boost_ = ringed(QStringLiteral("Boost"), tr("Boost"), theme::OK);
+    limitReadings_[QStringLiteral("TDC")] = ringed(QStringLiteral("TDC"), QStringLiteral("TDC"), theme::ACCENT);
+    limitReadings_[QStringLiteral("EDC")] = ringed(QStringLiteral("EDC"), QStringLiteral("EDC"), theme::ACCENT);
+    tctl_ = traced(QStringLiteral("Tctl"));
+    readings_ = new PagesHeader(tabs);
+    static_cast<PagesHeader *>(readings_)->setTiles(tiles);
+    auto *strip = new QVBoxLayout(readings_);
+    strip->setContentsMargins(8, 6, 8, 0);
+    strip->setSpacing(theme::GAP_S);
+    strip->addWidget(tiles);
+    // Without the VID + power monitor the SMU pages' own stream still tells the limits.
+    connect(smu, &SmuTelemetryTab::limitsRead, this, [this](const QJsonArray &limits) {
+        if (msrOn_->isChecked()) return;
+        msr_ = limits.isEmpty() ? QJsonObject() : QJsonObject{{"pm", QJsonObject{{"limits", limits}}}};
+        showMsr(msr_);
+    });
+}
 
+void RyzenTab::createMonitorControls() {
     msrOn_ = new QCheckBox(tr("VID + power"));
     msrOn_->setToolTip(tr("Per-core VID (MSR 0xC0010293) and RAPL core/package energy (MSR 0xC001029A/B), the same\n"
                           "registers CoreFreq reads, through the stock msr driver: one root helper per session\n"
@@ -482,7 +566,28 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     recordButton_ = new QPushButton(tr("Record telemetry…"));
     recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
     connect(recordButton_, &QPushButton::clicked, this, &RyzenTab::toggleRecording);
-    if (!experimental) {
+    connect(msrOn_, &QCheckBox::toggled, this, &RyzenTab::refreshRecordButton);
+    monitorDetails_ = new QLabel;
+    monitorDetails_->setTextFormat(Qt::RichText);
+    monitorDetails_->setProperty("tone", "dim");
+    monitorDetails_->setWordWrap(true);
+    monitorDetails_->hide();
+}
+
+/// Classic: the live readings in a box of their own.
+void RyzenTab::addMonitorBox(QVBoxLayout *root) {
+    auto *monitorBox = box(tr("Live telemetry"), "box_blue");
+    auto *monitor = new QVBoxLayout(monitorBox);
+    auto *readings = new QHBoxLayout;
+    monitor->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, theme::GAP_XS);
+    monitor->setSpacing(theme::GAP_XS);
+    readings->setSpacing(theme::GAP_S);
+    tctl_ = telemetryui::addReading(readings, QStringLiteral("Tctl"), {}, nullptr, "temp");
+    boost_ = telemetryui::addReading(readings, tr("Boost"), {}, nullptr, "boost");
+    peakClock_ = telemetryui::addReading(readings, tr("Peak clock"),
+        tr("Highest effective clock across the displayed cores."), nullptr, "clock");
+    packagePower_ = telemetryui::addReading(readings, tr("Package power"),
+        tr("Requires VID + power."), nullptr, "power");
     auto *monitorActions = new QVBoxLayout;
     monitorActions->setSpacing(theme::GAP_XS);
     monitorActions->addWidget(msrOn_);
@@ -506,83 +611,73 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     monitorActions->addStretch();
     monitorRow->addLayout(monitorActions);
     monitor->addLayout(monitorRow, 1);
-    }
-    monitorDetails_ = new QLabel;
-    monitorDetails_->setTextFormat(Qt::RichText);
-    monitorDetails_->setProperty("tone", "dim");
-    monitorDetails_->setWordWrap(true);
-    monitorDetails_->hide();
-    if (experimental) {  // one line under the tiles: headroom, and what holds the clocks
-        monitorDetails_->setAlignment(Qt::AlignCenter);
-        readings_->layout()->addWidget(monitorDetails_);
-    } else {
-        monitor->addWidget(monitorDetails_);
-        root->addWidget(monitorBox);
-    }
+    monitor->addWidget(monitorDetails_);
+    root->addWidget(monitorBox);
+}
 
-    connect(msrOn_, &QCheckBox::toggled, this, &RyzenTab::refreshRecordButton);
-    auto *bClear = new QPushButton(tr("Clear"));
+void RyzenTab::createCoreKeys(Keys &keys) {
+    auto *bClear = keys.clear = new QPushButton(tr("Clear"));
     bClear->setToolTip(tr("Empty every per-core field and untick Disable (nothing is sent)"));
-    auto *bCores = new QPushButton(tr("Apply Per-Core"));
+    auto *bCores = keys.applyCores = new QPushButton(tr("Apply Per-Core"));
     bCores->setObjectName("btnAccent");
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
-    auto *previewCores = new QPushButton(tr("Preview"));
+    auto *previewCores = keys.previewCores = new QPushButton(tr("Preview"));
     previewCores->setToolTip(tr("Check the per-core settings without sending an SMU command."));
     connect(previewCores, &QPushButton::clicked, this, [this] { applyPerCore({}, true); });
-    if (experimental) {
-        delete hdr;
-        // The middle of the page: one offset for every core, with the dial over its field.
-        acBox->setTitle(tr("All cores"));
-        acBox->setProperty("tint", "accent");
-        acHint->setWordWrap(true);
-        acHint->setAlignment(Qt::AlignCenter);
-        coreNote_->setWordWrap(true);
-        coreNote_->setAlignment(Qt::AlignCenter);
-        bAll->setText(tr("Apply to all"));
-        bAll->setToolTip(tr("Apply All-Core"));
-        const auto pair = [](QPushButton *a, QPushButton *b) {
-            auto *row = new QHBoxLayout;
-            row->setSpacing(theme::GAP_S);
-            for (QPushButton *button : {a, b}) { button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); row->addWidget(button, 1); }
-            return row;
-        };
-        centre_ = new QBoxLayout(QBoxLayout::TopToBottom, acBox);
-        centre_->setSpacing(theme::GAP_M);
-        auto *dial = new QVBoxLayout;
-        dial->addWidget(new pageparts::FieldDial(coall_, CO_MIN, CO_MAX), 1);
-        centre_->addLayout(dial, 1);
-        auto *controls = new QVBoxLayout;
-        controls->setSpacing(theme::GAP_M);
-        controls->addWidget(acHint);
-        controls->addLayout(pair(previewAll, bAll));
-        controls->addStretch(1);
-        controls->addWidget(coreNote_);
-        controls->addWidget(modeBox, 0, Qt::AlignHCenter);
-        controls->addStretch(1);
-        controls->addLayout(pair(coSearch, liveCoRefresh_));
-        centre_->addLayout(controls, 1);
-        centreBox_ = acBox;
-        auto *foot = new QHBoxLayout;
-        foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, theme::GAP_S);
-        static_cast<QBoxLayout *>(curvePage_->layout())->addLayout(foot);
-        trial_->fitBar();
-        foot->addWidget(new pageparts::ActionBar(pageparts::strip({bReset, msrOn_, recordButton_}, theme::GAP_M),
-                                                                 new pageparts::Keys(bClear, bCores, previewCores), trial_));
-    } else {
-        hdr->addWidget(bClear);
-        hdr->addWidget(previewCores);
-        hdr->addWidget(bCores);
-        cl->addLayout(hdr);
-    }
-    applyButtons_ = {bReset, applySaved, bAll, bCores, previewAll, previewCores, bDel, bLoad, bClear};
+}
+
+/// Experimental. The middle of the page: one offset for every core, with the dial over its field. The other keys go
+/// into the bar under it.
+void RyzenTab::layOutMiddle(const Keys &keys) {
+    keys.allCores->setTitle(tr("All cores"));
+    keys.allCores->setProperty("tint", "accent");
+    keys.allHint->setWordWrap(true);
+    keys.allHint->setAlignment(Qt::AlignCenter);
+    coreNote_->setWordWrap(true);
+    coreNote_->setAlignment(Qt::AlignCenter);
+    keys.applyAll->setText(tr("Apply to all"));
+    keys.applyAll->setToolTip(tr("Apply All-Core"));
+    const auto pair = [](QPushButton *a, QPushButton *b) {
+        auto *row = new QHBoxLayout;
+        row->setSpacing(theme::GAP_S);
+        for (QPushButton *button : {a, b}) { button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); row->addWidget(button, 1); }
+        return row;
+    };
+    centre_ = new QBoxLayout(QBoxLayout::TopToBottom, keys.allCores);
+    centre_->setSpacing(theme::GAP_M);
+    auto *dial = new QVBoxLayout;
+    dial->addWidget(new pageparts::FieldDial(coall_, CO_MIN, CO_MAX), 1);
+    centre_->addLayout(dial, 1);
+    auto *controls = new QVBoxLayout;
+    controls->setSpacing(theme::GAP_M);
+    controls->addWidget(keys.allHint);
+    controls->addLayout(pair(keys.previewAll, keys.applyAll));
+    controls->addStretch(1);
+    controls->addWidget(coreNote_);
+    controls->addWidget(keys.mode, 0, Qt::AlignHCenter);
+    controls->addStretch(1);
+    controls->addLayout(pair(keys.search, liveCoRefresh_));
+    centre_->addLayout(controls, 1);
+    centreBox_ = keys.allCores;
+    auto *foot = new QHBoxLayout;
+    foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, theme::GAP_S);
+    static_cast<QBoxLayout *>(curvePage_->layout())->addLayout(foot);
+    trial_->fitBar();
+    foot->addWidget(new pageparts::ActionBar(pageparts::strip({keys.reset, msrOn_, recordButton_}, theme::GAP_M),
+                                                             new pageparts::Keys(keys.clear, keys.applyCores, keys.previewCores), trial_));
+}
+
+/// What stays usable while writing is locked, a search runs or a write is on its way.
+void RyzenTab::followLock(const Keys &keys) {
+    applyButtons_ = {keys.reset, keys.applySaved, keys.applyAll, keys.applyCores, keys.previewAll, keys.previewCores, keys.remove, keys.load, keys.clear};
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, &RyzenTab::refreshWriteButtons);
-    applySaved->setProperty("savedProfileAction", true);
-    bDel->setProperty("savedProfileAction", true);
-    for (auto *button : {bAll, bCores, coSearch, bDel, previewCores, bClear}) button->setProperty("requiresUnlock", true);
-    for (auto *button : {bCores, previewCores, bClear}) button->setProperty("perCoreAction", true);
-    perCoreApply_ = bCores;
-    refreshLock_ = [this, acBox, modeBox = static_cast<QWidget *>(modeBox), bSave, coSearch, profileCombo = profileCombo_](bool unlocked) {
+    keys.applySaved->setProperty("savedProfileAction", true);
+    keys.remove->setProperty("savedProfileAction", true);
+    for (auto *button : {keys.applyAll, keys.applyCores, keys.search, keys.remove, keys.previewCores, keys.clear}) button->setProperty("requiresUnlock", true);
+    for (auto *button : {keys.applyCores, keys.previewCores, keys.clear}) button->setProperty("perCoreAction", true);
+    perCoreApply_ = keys.applyCores;
+    refreshLock_ = [this, acBox = keys.allCores, modeBox = keys.mode, bSave = keys.save, coSearch = keys.search, profileCombo = profileCombo_](bool unlocked) {
         const bool searching = privileged::coSearchActive();
         acBox->setEnabled(unlocked || searching);
         coall_->setEnabled(unlocked && !searching);
@@ -606,7 +701,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(&operations::events(), &operations::Events::changed, this,
             [this] { refreshLock_(unlock::Manager::instance().unlocked()); });
     refreshLock_(unlock::Manager::instance().unlocked());
+}
 
+QWidget *RyzenTab::buildCoreGrid() {
     auto *cards = coreCards_ = new QGridLayout;
     cards->setSpacing(8);
     // The CCD cards (about 150 widgets with their own style sheets) are made when the Curve Optimizer page is
@@ -627,22 +724,22 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     gridHost->setStyleSheet("#ryzenGrid { background: transparent; }");
     gridHost->setLayout(cards);
     coreGrid_ = gridHost;
-    if (experimental) {
+    if (theme::experimentalEnabled()) {
         cards->setContentsMargins(0, 0, 0, 0);
         cards->setSpacing(theme::GAP_M);
-        cl->addWidget(gridHost, 1);
-        placeCores();
-    } else {
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidget(gridHost);
-        coreScroll_ = scroll;
-        fitCoreScroll();
-        cl->addWidget(scroll, 1);
+        return gridHost;
     }
-    root->addWidget(coreBox, experimental ? 0 : 1);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(gridHost);
+    coreScroll_ = scroll;
+    fitCoreScroll();
+    return scroll;
+}
 
+QWidget *RyzenTab::addLog(QVBoxLayout *root) {
+    const bool experimental = theme::experimentalEnabled();
     auto *logBox = experimental ? new QWidget : box(tr("Output / Log"), "box_grey");
     auto *ll = new QVBoxLayout(logBox);
     if (experimental) ll->setContentsMargins(0, 0, 0, 0);
@@ -659,36 +756,13 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     if (experimental) root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox, true));
     else log_->setMaximumHeight(90);
     root->addWidget(logBox, experimental ? 1 : 0);
-    if (experimental) {
-        root->addStretch(0);  // with the log closed the rest stays free
-        logBox_ = logBox;
-        curveControls_->installEventFilter(this);
-        curveScroll->viewport()->installEventFilter(this);
-    }
+    return logBox;
+}
 
-    monTimer_ = new QTimer(this);
-    refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
-    connect(monTimer_, &QTimer::timeout, this, [this] { if (recording_ || !pause_->skip()) monitorTick(); });
-    pause_ = new onscreen::PollPause(this, [this] {
-        monTimer_->stop();
-        if (smart::silentHelperAccess()) stopMsrStream();
-    }, [this] {
-        if (!monitorShown()) return;
-        monitorTick();
-        monTimer_->start();
-        if (msrOn_->isChecked()) startMsrStream();
-    });
-
-    onscreen::whenShown(curveControls_, [this] { ensureCores(); });
-
-    reloadProfiles();
-    refreshLock_(unlock::Manager::instance().unlocked());
-    for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
-    updateParked();
-
+void RyzenTab::logTopology() {
     log(tr("%1 CCD(s), %2 fixed SMU slots each (%3 total).").arg(ccdCount_).arg(SLOTS_PER_CCD).arg(ccdCount_ * SLOTS_PER_CCD));
     if (!layout_.ccdCount) log(tr("CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.").arg(CCD_FALLBACK), "err");
-    if (!mismatch.isEmpty()) log(tr("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs."), "cmd");
+    if (!partialCcds().isEmpty()) log(tr("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs."), "cmd");
     bool cppc = false;
     for (const auto &l : std::as_const(layout_.cores)) for (const auto &c : l) cppc |= c.highestPerf.has_value();
     for (auto it = layout_.cores.cbegin(); it != layout_.cores.cend(); ++it) {

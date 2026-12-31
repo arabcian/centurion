@@ -26,6 +26,8 @@ class QTabWidget;
 class QPushButton;
 class QFile;
 class QScrollArea;
+class QVBoxLayout;
+class SmuTelemetryTab;
 
 namespace ryzen {
 bool confirmExtreme(QWidget *parent, int mostNegative);
@@ -53,6 +55,25 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
+    // The constructor, part by part.
+    struct Keys;
+    QList<int> partialCcds() const;
+    SmuTelemetryTab *addPages(QTabWidget *tabs, QVBoxLayout *outer);
+    void addNotices(QVBoxLayout *root);
+    void addProfileRow(QTabWidget *tabs, QVBoxLayout *outer, Keys &keys);
+    void buildAllCore(Keys &keys);
+    void addAllCoreRow(QVBoxLayout *root, const Keys &keys);
+    QWidget *buildModeSelector();
+    void buildReadingTiles(QTabWidget *tabs, SmuTelemetryTab *smu);
+    void createMonitorControls();
+    void addMonitorBox(QVBoxLayout *root);
+    void createCoreKeys(Keys &keys);
+    void layOutMiddle(const Keys &keys);
+    void followLock(const Keys &keys);
+    QWidget *buildCoreGrid();
+    QWidget *addLog(QVBoxLayout *root);
+    void logTopology();
+
     onscreen::PollPause *pause_ = nullptr;
     void updateCurveMonitor();
     /// The live readings are on screen. Experimental: they stand over every page, not only the curve's.
