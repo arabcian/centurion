@@ -13,8 +13,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
 
 pub const FILE: &str = "/var/lib/centurion/traffic.json";
 pub const DAYS_KEPT: usize = 90;
@@ -250,18 +248,7 @@ impl Ledger {
     pub fn save(&self, gid: Option<u32>) -> Result<(), String> {
         crate::secure_dir("/var/lib/centurion")?;
         let body = self.to_bytes(MAX_FILE)?;
-        let tmp = format!("{FILE}.{}.tmp", std::process::id());
-        let _ = std::fs::remove_file(&tmp);
-        let mode = if gid.is_some() { 0o640 } else { 0o600 };
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
-        if let Some(g) = gid { unsafe { libc::fchown(f.as_raw_fd(), 0, g); } }
-        let res = f.write_all(&body).and_then(|_| f.sync_all());
-        drop(f);
-        res.and_then(|_| std::fs::rename(&tmp, FILE)).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{FILE}: {e}")
-        })
+        crate::write_root_file_mode(FILE, &body, if gid.is_some() { 0o640 } else { 0o600 }, gid)
     }
 }
 

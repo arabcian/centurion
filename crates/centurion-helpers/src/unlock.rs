@@ -29,8 +29,8 @@
 //!   * Not through pkexec (boot services, the daemon, root-run centurion-calibrate, sudo): nothing to gate.
 
 use serde_json::{json, Value};
-use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 pub const PIN_FILE: &str = "/etc/centurion/pin.json";
 const PIN_DIR: &str = "/etc/centurion";
@@ -82,23 +82,7 @@ fn random(n: usize) -> Result<Vec<u8>, String> {
 }
 
 /// Atomic root-owned write with mode 0600 (write_root_file makes 0644).
-fn write_private(p: &str, body: &[u8]) -> Result<(), String> {
-    let tmp = format!("{p}.{}.tmp", std::process::id());
-    let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
-    let res = f.write_all(body).and_then(|_| f.set_permissions(std::fs::Permissions::from_mode(0o600))).and_then(|_| f.sync_all());
-    drop(f);
-    if let Err(e) = res.and_then(|_| std::fs::rename(&tmp, p)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{p}: {e}"));
-    }
-    // The rename itself survives a power cut only once the directory is synced (as in write_root_file).
-    if let Some(dir) = std::path::Path::new(p).parent() {
-        if let Ok(d) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC).open(dir) { let _ = d.sync_all(); }
-    }
-    Ok(())
-}
+fn write_private(p: &str, body: &[u8]) -> Result<(), String> { crate::write_root_file_mode(p, body, 0o600, None) }
 
 /// Reads a root-owned 0600 file (no symlink).
 fn read_private(p: &str) -> Option<Value> {

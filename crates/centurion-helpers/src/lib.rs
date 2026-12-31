@@ -267,18 +267,22 @@ pub(crate) fn read_root_bytes(p: &str, max: u64) -> Option<Vec<u8>> {
 /// + fsync(dir). A reader (boot service, GUI) sees the old file or the new
 ///
 /// one, never a truncated one — also across a power cut.
-pub fn write_root_file(p: &str, body: &[u8]) -> Result<(), String> {
+pub fn write_root_file(p: &str, body: &[u8]) -> Result<(), String> { write_root_file_mode(p, body, 0o644, None) }
+
+/// The same with another mode, and for the group `gid`.
+pub fn write_root_file_mode(p: &str, body: &[u8], mode: u32, gid: Option<u32>) -> Result<(), String> {
     let path = Path::new(p);
     let dir = path.parent().ok_or_else(|| format!("{p}: no parent directory"))?;
     // Per-process name: two helpers writing the same file at once (state.json from an apply and the
     // detached guard) used to delete each other's half-written tmp file.
     let tmp = format!("{p}.{}.tmp", std::process::id());
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644)
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp)
         .map_err(|e| format!("{tmp}: {e}"))?;
+    if let Some(g) = gid { unsafe { libc::fchown(f.as_raw_fd(), 0, g); } }
     let res = f.write_all(body)
-        .and_then(|_| f.set_permissions(std::fs::Permissions::from_mode(0o644)))
+        .and_then(|_| f.set_permissions(std::fs::Permissions::from_mode(mode)))
         .and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = res {
@@ -580,6 +584,28 @@ mod tests {
         assert!(!modprobe("centurion_no_such_module_xyz"));
         assert!(!modprobe("centurion_no_such_module_xyz"));  // second call: no second spawn
         assert!(!modprobe("-c") && !modprobe("../acpi_call") && !modprobe("acpi call"));
+    }
+    #[test]
+    fn an_atomic_write_sets_its_mode_and_replaces_a_link_and_a_leftover() {
+        let dir = std::env::temp_dir().join(format!("centurion-rootfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let (file, other) = (dir.join("f"), dir.join("other"));
+        let p = file.to_str().unwrap();
+        std::fs::write(&other, "untouched").unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        std::fs::write(format!("{p}.{}.tmp", std::process::id()), "half").unwrap();
+        for (mode, gid) in [(0o600, None), (0o640, Some(unsafe { libc::getegid() })), (0o644, None)] {
+            write_root_file_mode(p, format!("{mode:o}").as_bytes(), mode, gid).unwrap();
+            let m = std::fs::symlink_metadata(&file).unwrap();
+            assert!(m.is_file(), "the link is replaced, not followed");
+            assert_eq!((m.mode() & 0o7777, m.gid()), (mode, unsafe { libc::getegid() }));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{mode:o}"));
+        }
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "untouched");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temporary file is left");
+        assert!(write_root_file(dir.join("missing/f").to_str().unwrap(), b"").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn trusted_bin_takes_the_first_trusted_directory() {
