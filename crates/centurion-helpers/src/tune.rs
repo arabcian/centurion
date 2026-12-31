@@ -3872,11 +3872,7 @@ fn find_files(t: &Tunable) -> Vec<PathBuf> {
         Target::Rfkill(k) => rfkill_files(k),
         Target::ScsiHost(a) => scsi_host_files(a),
         Target::NvmeLatency => nvme_latency_files(),
-        Target::NvmeControllerLatency(slot) => nvme_namespaces().get(slot).map(|(_, d)| {
-            let n = d.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let ctl = n.rsplit_once('n').map(|(c, _)| c).unwrap_or("");
-            Path::new("/sys/class/nvme").join(ctl).join("power/pm_qos_latency_tolerance_us")
-        }).filter(|p| p.is_file()).and_then(|p| canonical_in_sysfs(&p)).into_iter().collect(),
+        Target::NvmeControllerLatency(slot) => nvme_controller(slot).map(|c| c.join("power/pm_qos_latency_tolerance_us")).filter(|p| p.is_file()).and_then(|p| canonical_in_sysfs(&p)).into_iter().collect(),
         Target::NvmeQueue(f, slot) => nvme_slot_path(slot, &format!("queue/{f}")),
         Target::F2fs(f, slot) => f2fs_slot_path(slot, f),
         Target::ZramMemLimit(slot) => zram_slot_path(slot),
