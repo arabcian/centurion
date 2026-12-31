@@ -25,29 +25,32 @@ class Contract(unittest.TestCase):
         self.assertIn('lighting_->hasUnappliedChanges()',s)
         self.assertIn('return discard && activeOperations().isEmpty()',s)
     def test_cached_scan_and_revision(self):
-        s=src('netpage.cpp')
-        view=s.split('auto *channelView =',1)[1].split('vwn->addLayout(rwn);',1)[0]
-        self.assertIn('const QJsonObject snapshot = changed ? QJsonObject{} : wifiScanSnapshot_',view)
+        s=src('wifitab.cpp')
+        view=src('wifichanneldialog.cpp')
+        self.assertIn('wifichanneldialog::show(page_, wifiScanSnapshot_, wifiScanReceived_, wifiScanTick_);',s)
+        self.assertIn('const QJsonObject snapshot = changed ? QJsonObject{} : cached',view)
         self.assertIn('wifiage::age',view)
         self.assertNotIn('runUser(',view)
+        self.assertNotIn('runProgram(',view)
         self.assertNotIn('refreshWifiNets()',view)
-        rescan=s.split('void NetPage::rescanWifi()',1)[1].split('void NetPage::blacklistNetwork',1)[0]
+        rescan=s.split('void WifiTab::rescanWifi()',1)[1]
         self.assertIn('rev != wifiAdapterRevision_ || iface != wifiIface_->currentText()',rescan)
         self.assertIn('rev == wifiAdapterRevision_ && iface == wifiIface_->currentText()',rescan)
-        reset=s.split('void NetPage::resetWifiAdapterView()',1)[1].split('void NetPage::refreshWifi()',1)[0]
+        reset=s.split('void WifiTab::resetWifiAdapterView()',1)[1].split('void WifiTab::refreshWifi()',1)[0]
         self.assertIn('++wifiAdapterRevision_',reset)
         self.assertIn('++wifiScanRevision_',reset)
         self.assertIn('CLOCK_BOOTTIME',src('netparts.h'))
     def test_channel_interval_and_adapter_contract(self):
-        gui=src('netpage.cpp')
+        gui=src('wifitab.cpp')
         helper=(ROOT/'crates/centurion-helpers/src/wifi.rs').read_text()
-        view=gui.split('auto *channelView =',1)[1].split('vwn->addLayout(rwn);',1)[0]
+        view=src('wifichanneldialog.cpp')
         self.assertIn('wifiRange(o)',view)
         self.assertIn('wifiage::overlaps(*a,*b)',view)
         self.assertIn('if (range->second) addSegment(*range->second)',view)
         self.assertIn('seen_boottime_ms',view)
         self.assertIn('dump_completed_boottime_ms',view)
         self.assertNotIn('runUser(',view)
+        self.assertNotIn('runProgram(',view)
         self.assertIn('adapter_stamp(&iface).as_deref() != Some(before.as_str())',helper)
         self.assertIn('iface.as_deref() != Some(requested)',helper)
         self.assertIn('let iface = match scan_iface(req)',helper)

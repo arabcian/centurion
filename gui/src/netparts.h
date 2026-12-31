@@ -22,6 +22,7 @@
 namespace netparts {
 
 enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole, ArrivalRole };
+inline constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
 inline QString helper() { return privileged::helperPath(QStringLiteral("netguard-helper")); }
 inline QString str(const QJsonObject &o, const char *k) { return o.value(QLatin1String(k)).toString(); }
 
