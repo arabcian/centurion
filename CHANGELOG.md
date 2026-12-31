@@ -27,6 +27,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
   the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
 
+#### Firmware parameter inspector
+- "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
+
 #### Optimize and Autotune
 - **A new kernel costs less of the old measurements.** A run from another kernel version counts 0.9 instead of 0.8, and old runs now cover up to 5 of
   the 6 runs a value needs (before: 3), so a new kernel tries every value once and then goes on to pairs and doubts.
