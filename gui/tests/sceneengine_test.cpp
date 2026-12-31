@@ -38,7 +38,7 @@
 #include <unistd.h>
 
 namespace sysinfo { extern QString testPower; }
-namespace pp { extern QString testClassDir; }
+namespace pp { extern QString testClassDir, testTlpRoot; }
 extern QString fwattrTestWmiDevices, fwattrTestMachine;
 extern QString ryzenTestDriver;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
@@ -196,6 +196,7 @@ int sceneEngineTest(int argc, char **argv) {
     QFile::setPermissions(root + "/run", QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     qputenv("CENTURION_SCENE_TEST_ROOT", root.toUtf8());
     pp::testClassDir = root + "/platform-profile";
+    pp::testTlpRoot = root;  // no TLP there
     qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
     for (const auto &[var, sub] : {std::pair{"XDG_RUNTIME_DIR", "/run"}, {"XDG_CONFIG_HOME", "/config"}, {"XDG_STATE_HOME", "/state"},
                                    {"XDG_CACHE_HOME", "/cache"}, {"XDG_DATA_HOME", "/data"}, {"HOME", "/home"}})
@@ -509,7 +510,12 @@ int sceneEngineTest(int argc, char **argv) {
         idle(e);
         CHECK(e.active() == "RENDER" && e.stack_.isEmpty() && e.workloadBase_ == "DAILY" && e.policyTimer_->isActive());
         e.acceptMetrics(e.activeGeneration_, -1, -1, 80, 0, false);  // a GPU that fell asleep counts as 0 % (scenepolicy::gpuLoad)
-        CHECK(e.dwellKey_ == "workload restoreDAILY");
+        CHECK(e.dwell_.isValid() && e.dwellKey_ == "workload restoreDAILY");
+        // TLP that sets the power profile stops the policy: both would write it in turn.
+        put(root + "/etc/tlp.conf", "PLATFORM_PROFILE_ON_AC=performance\n");
+        e.acceptMetrics(e.activeGeneration_, -1, -1, 80, 0, false);
+        CHECK(!e.dwell_.isValid());
+        CHECK(QFile::remove(root + "/etc/tlp.conf"));
         automatic("DAILY", "workload restore");
         CHECK(e.workloadBase_.isEmpty());
         // A failed automatic return with a manual history: Return goes where the message says, then on to the manual one.

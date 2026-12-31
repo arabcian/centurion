@@ -18,6 +18,7 @@ namespace pp {
 #ifdef CENTURION_HOME_TEST
 QString testClassDir = QStringLiteral("/sys/class/platform-profile");
 static const QString &CLASS_DIR = testClassDir;
+QString testTlpRoot;  // the machine that runs the tests may have TLP
 #else
 static const QString CLASS_DIR = QStringLiteral("/sys/class/platform-profile");
 #endif
@@ -62,7 +63,12 @@ std::optional<QString> readText(const QString &path) {
 
 QString Handler::path() const { return CLASS_DIR + '/' + node + QStringLiteral("/profile"); }
 
-bool tlpManagesProfile(const QString &root) {
+bool tlpManagesProfile(const QString &prefix) {
+#ifdef CENTURION_HOME_TEST
+    const QString root = prefix.isEmpty() ? testTlpRoot : prefix;
+#else
+    const QString &root = prefix;
+#endif
     const QString etc = root + QStringLiteral("/etc"), share = root + QStringLiteral("/usr/share/tlp");
     if (!QFile::exists(share + QStringLiteral("/defaults.conf")) && !QFile::exists(etc + QStringLiteral("/tlp.conf"))) return false;
     QStringList files{share + QStringLiteral("/defaults.conf"), etc + QStringLiteral("/tlp.conf")};
