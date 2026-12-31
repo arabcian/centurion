@@ -4431,11 +4431,10 @@ fn field_import(cal: &mut Calibration, files: &[String], game: Option<String>) -
     // Never use root's game-session log as the user's log.
     let uid = std::env::var("PKEXEC_UID").ok().and_then(|s| s.parse::<u32>().ok());
     let user = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root");
-    let (home, caller_uid) = std::fs::read_to_string("/etc/passwd").ok().and_then(|p| p.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
+    let (home, caller_uid) = centurion_helpers::calctx::passwd_find(|f| {
         let id = if f.len() >= 6 { f[2].parse::<u32>().ok()? } else { return None };
         ((uid == Some(id) || user.as_deref() == Some(f[0])) && id != 0).then(|| (f[5].to_owned(), id))
-    })).ok_or("run from the account that plays the games (pkexec or sudo)")?;
+    }).ok_or("run from the account that plays the games (pkexec or sudo)")?;
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let session_path = field::session_log(std::path::Path::new(&home));
