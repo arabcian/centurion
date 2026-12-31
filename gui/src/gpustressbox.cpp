@@ -39,12 +39,6 @@ constexpr int SETTLE_MS = 3000;     // kernel events reach onFault ~1.5 s after 
 // tr()'s plural count is an int; a broken VRAM run can have more wrong words than that.
 int plural(qint64 n) { return int(qMin<qint64>(n, INT_MAX)); }
 
-QString findTool(const QString &name) {
-    QString p = QStandardPaths::findExecutable(name);
-    if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-    return p;
-}
-
 } // namespace
 
 /// Reads the GPU under test once a second. NVML can block for a while, so it never runs in the window's thread. The
@@ -93,7 +87,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
-    program_ = findTool(QStringLiteral("centurion-gpustress"));
+    program_ = testcard::findTool(QStringLiteral("centurion-gpustress"));
     if (program_.isEmpty()) {
         auto *hint = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
             tr("Checks a GPU curve or memory offset with Vulkan compute work. Needs centurion-gpustress, which is "

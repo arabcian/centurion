@@ -41,12 +41,6 @@ const char *const CO_PRESET = "CO validation";
 
 int plural(qint64 n) { return int(qMin<qint64>(n, INT_MAX)); }
 
-QString findTool(const QString &name) {
-    QString p = QStandardPaths::findExecutable(name);
-    if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-    return p;
-}
-
 /// The Curve Optimizer profile file behind a "profile:NAME" curve state, or "" (Intel undervolt, all-core, stock).
 QString profileFile(const QString &curve) {
     if (!sysinfo::isAmd() || !curve.startsWith(QLatin1String("profile:"))) return {};
@@ -66,7 +60,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
-    program_ = findTool(QStringLiteral("centurion-cpustress"));
+    program_ = testcard::findTool(QStringLiteral("centurion-cpustress"));
     if (program_.isEmpty()) {
         auto *hint = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
             tr("Checks a Curve Optimizer offset or an undervolt core by core. Needs centurion-cpustress, which is "

@@ -33,12 +33,6 @@ namespace {
 constexpr int STUCK_GRACE_S = 120;  // stressapptest ends itself; one still running this long after is killed
 constexpr int SETTLE_MS = 3000;     // kernel events reach onFault ~1.5 s after they are logged (HealthTab debounce): wait for them
 
-QString findTool(const QString &name) {
-    QString p = QStandardPaths::findExecutable(name);
-    if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/sbin"), QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-    return p;
-}
-
 qint64 memlockBytes() {
     rlimit r{};
     if (getrlimit(RLIMIT_MEMLOCK, &r) != 0 || r.rlim_cur == RLIM_INFINITY) return -1;
@@ -59,7 +53,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(frame);
 
     for (const auto t : {memtest::Tool::Stressapptest, memtest::Tool::Builtin, memtest::Tool::Memtester}) {
-        program_ = findTool(memtest::toolName(t));
+        program_ = testcard::findTool(memtest::toolName(t), {QStringLiteral("/usr/sbin")});
         if (!program_.isEmpty()) { tool_ = t; break; }
     }
     if (tool_ == memtest::Tool::None) {
