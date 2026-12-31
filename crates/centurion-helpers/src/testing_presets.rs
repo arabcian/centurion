@@ -9,8 +9,8 @@
 //!   written only to that hardware, under its new address if it moved.
 //! * What a preset writes is recorded in the journal like any other change, so "restore" undoes it.
 
-use crate::testing_journal::{self as journal, Change, Hardware, Journal};
-use crate::testing_knobs::{self as knobs, LOCK};
+use crate::testing_journal::{self as journal, Change, Hardware, Journal, LOCK};
+use crate::testing_knobs as knobs;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};

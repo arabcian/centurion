@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use std::io;
 
 const FILE: &str = "/var/lib/centurion/testing-changes.json";
+/// Held by everything that writes a Testing setting or the journal.
+pub(crate) const LOCK: &str = "testing-knobs";
 pub const TRIAL_MS: i64 = 15_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,7 +182,7 @@ pub fn worker(id: &str, hw: &dyn Hardware) -> Result<(), String> {
     let mut tries = 0;
     loop {
         // Waits here while the write itself is still running.
-        let Ok(lock) = crate::helper_lock(super::testing_knobs::LOCK) else {
+        let Ok(lock) = crate::helper_lock(LOCK) else {
             tries += 1;
             if tries > 5 { return Err("The rollback timer could not take the Testing lock".into()); }
             std::thread::sleep(std::time::Duration::from_millis(500));
