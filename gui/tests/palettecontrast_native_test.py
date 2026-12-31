@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Exercise production palette correction without Qt, using all real presets."""
 from pathlib import Path
-import re, subprocess, tempfile
+import re
+
+from native_runner import run
+
 root = Path(__file__).resolve().parents[1]
 source = (root/'src/theme.cpp').read_text().split('const Palette PALETTES[] = {',1)[1].split('\n};',1)[0]
 rows = re.findall(r'\{"([^"\n]+)",\s*"[^"\n]+",\s*\{([^}]+)\}\}',source)
@@ -60,9 +63,4 @@ int main() {
     std::cout<<"PASS: COUNT real palettes; 400 custom palettes; impossible mixed surfaces; idempotence, minimum displacement and no input mutation\n";
 }
 '''.replace('PRESETS',',\n'.join(palettes)).replace('COUNT',str(len(palettes)))
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        binary=Path(tmp)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True)
+run(code)

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Real preview math shared by Zone4 and Spectrum; no device calls."""
-from pathlib import Path
-import tempfile, subprocess
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "lightingpreview.h"
 #include <cassert>
@@ -41,8 +40,4 @@ int main(){
  std::puts("PASS: 100000 preview frames and zoom/pan inverse mappings, static/pulse/direction/nonfinite guards");
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
- p=Path(tmp)/'test.cpp';p.write_text(code);exe=Path(tmp)/'test'
- for flags in [['-O2'],['-O2','-flto'],['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-  subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-  subprocess.run([str(exe)],check=True)
+run(code, [['-O2'], ['-O2', '-flto'], ['-O1', *SANITIZE]])

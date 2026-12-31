@@ -11,6 +11,7 @@
 #include "smudrift.h"
 #include "scenes.h"
 #include "theme.h"
+#include "userhelper.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -77,9 +78,9 @@ void DriftWatch::run(bool snapshot) {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, snapshot](int, QProcess::ExitStatus) {
         busy_ = false;  // onDescribe() holds it again while it asks for the SMU limits
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (d.value("ok").toBool()) onDescribe(d, snapshot);
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { busy_ = false; p->deleteLater(); } });

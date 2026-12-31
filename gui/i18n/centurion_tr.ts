@@ -2405,6 +2405,38 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
             <translation>Bildirimler…</translation>
         </message>
         <message>
+            <source>Background Record…</source>
+            <translation>Arka plan kaydı…</translation>
+        </message>
+        <message>
+            <source>Background Record</source>
+            <translation>Arka plan kaydı</translation>
+        </message>
+        <message>
+            <source>While you are logged in, a small program records the largest processes, power limit changes and audio errors, also while this window is closed. The record stays on this computer.</source>
+            <translation>Oturumunuz açıkken küçük bir program en çok bellek kullanan süreçleri, güç limiti değişikliklerini ve ses hatalarını kaydeder; bu pencere kapalıyken de. Kayıt bu bilgisayarda kalır.</translation>
+        </message>
+        <message>
+            <source>Keep the record while the window is closed</source>
+            <translation>Pencere kapalıyken kaydı sürdür</translation>
+        </message>
+        <message>
+            <source>Could not save the setting.</source>
+            <translation>Ayar kaydedilemedi.</translation>
+        </message>
+        <message>
+            <source>Delete the record…</source>
+            <translation>Kaydı sil…</translation>
+        </message>
+        <message>
+            <source>Delete the recorded processes, power limit changes and audio errors? The memory leak, power limit and audio checks start again from nothing.</source>
+            <translation>Kaydedilen süreçler, güç limiti değişiklikleri ve ses hataları silinsin mi? Bellek sızıntısı, güç limiti ve ses denetimleri sıfırdan başlar.</translation>
+        </message>
+        <message>
+            <source>Could not delete %1</source>
+            <translation>%1 silinemedi</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/healthtab.cpp" line="219"/>
             <source>Which alerts reach the desktop, and whether they wait for the end of a game.</source>
             <translation>Hangi uyarıların masaüstüne geleceği ve bir oyun bitene kadar bekleyip beklemeyeceği.</translation>
@@ -6086,6 +6118,10 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>CO Arama</translation>
         </message>
         <message>
+            <source>Firmware update</source>
+            <translation>Aygıt yazılımı güncellemesi</translation>
+        </message>
+        <message>
             <source>Reported by existing GUI operation states; background or external jobs may not appear here.</source>
             <translation>Mevcut arayüz işlem durumları gösterilir; arka plan veya harici işlemler burada görünmeyebilir.</translation>
         </message>
@@ -6698,6 +6734,18 @@ Daemon çalışıyor olmalı; açmak conntrack bayt sayaçlarını da açar.</tr
             <location filename="../src/netpage.cpp" line="353"/>
             <source>Per day</source>
             <translation>Günlük</translation>
+        </message>
+        <message>
+            <source>Delete totals…</source>
+            <translation>Toplamları sil…</translation>
+        </message>
+        <message>
+            <source>Delete traffic totals</source>
+            <translation>Trafik toplamlarını sil</translation>
+        </message>
+        <message>
+            <source>Delete the saved traffic totals of every program and day?</source>
+            <translation>Bütün programların ve günlerin kayıtlı trafik toplamları silinsin mi?</translation>
         </message>
         <message>
             <location filename="../src/netpage.cpp" line="354"/>
@@ -8919,7 +8967,6 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
         <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
         <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
-        <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
         <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
         <message><source>Locked</source><translation>Kilitli</translation></message>
         <message><source>scene(s)</source><translation>sahne</translation></message>
@@ -9059,7 +9106,6 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Firmware limits need the Custom power profile: choose Custom above. Otherwise this step fails unless Custom is already active.</source><translation>Donanım yazılımı sınırları Özel güç profilini gerektirir: yukarıdan Özel'i seçin. Aksi hâlde Özel zaten etkin değilse bu adım başarısız olur.</translation></message>
         <message><source>Import and turn on</source><translation>İçe aktar ve aç</translation></message>
         <message><source>Import switched off</source><translation>Kapalı olarak içe aktar</translation></message>
-        <message><source>Not available here: no GPU on this machine reports its load through gpu_busy_percent (NVIDIA GPUs do not).</source><translation>Burada kullanılamıyor: bu makinede yükünü gpu_busy_percent ile bildiren bir GPU yok (NVIDIA GPU'lar bildirmez).</translation></message>
         <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
         <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
         <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
@@ -9098,25 +9144,17 @@ Klavye Copilot tuşunu Meta+Shift olarak gönderir, bu yüzden alanda Meta+Shift
         <message><source>On AC power, the first matching rule temporarily switches the power profile. When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptör takılıyken ilk eşleşen kural güç profilini geçici olarak değiştirir. Eşleşme kalmayınca Centurion adaptör sahnesine döner. Uyumlu sahneler yalnızca standart bir güç profilini değiştirir. GameMode, Feral GameMode isteyen oyunları algılar. Bir kuralı taşımak veya kaldırmak için satır numarasına tıklayın.</translation></message>
         <message><source>Enable automatic switching with the power source</source><translation>Güç kaynağına göre otomatik geçişi etkinleştir</translation></message>
         <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
-        <message><source>Activate the AC scene now</source><translation>Adaptör sahnesini şimdi etkinleştir</translation></message>
-        <message><source>Applies the selected AC scene using the normal automatic switching checks.</source><translation>Seçili adaptör sahnesini otomatik geçiş kontrollerini kullanarak uygular.</translation></message>
         <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
         <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
         <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
-        <message><source>%1 (unavailable for rules)</source><translation>%1 (kurallarda kullanılamıyor)</translation></message>
-        <message><source>When</source><translation>Tetikleyici</translation></message>
-        <message><source>Process</source><translation>Süreç</translation></message>
-        <message><source>Use this scene</source><translation>Uygulanacak sahne</translation></message>
         <message><source>Any GameMode game</source><translation>Herhangi bir GameMode oyunu</translation></message>
         <message><source>An app is running</source><translation>Bir uygulama çalışıyor</translation></message>
         <message><source>A specific GameMode game</source><translation>Belirli bir GameMode oyunu</translation></message>
-        <message><source>Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes).</source><translation>Çalışan bir süreç seçin veya Linux süreç adını tam olarak yazın (en fazla 15 UTF-8 baytı).</translation></message>
         <message><source>Add rule</source><translation>Kural ekle</translation></message>
         <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
         <message><source>Move up</source><translation>Yukarı taşı</translation></message>
         <message><source>Move down</source><translation>Aşağı taşı</translation></message>
         <message><source>Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>%1. kural için uyumlu bir sahne ve gerekirse en fazla 15 UTF-8 baytlık tam süreç adı gerekli.</translation></message>
-        <message><source>Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.</source><translation>%1. kuralı daha önceki bir kural kapsıyor. Genel kuralın üstüne taşıyın veya yinelenen kuralı kaldırın.</translation></message>
         <message><source>Choose a compatible AC scene so Centurion can restore your power profile when the rule ends.</source><translation>Kural sona erdiğinde Centurion güç profilini geri yükleyebilsin diye uyumlu bir adaptör sahnesi seçin.</translation></message>
         <message><source>Switch power profiles while an app or GameMode game runs.</source><translation>Bir uygulama veya GameMode oyunu çalışırken güç profilini değiştir.</translation></message>
         <message><source>Paused</source><translation>Duraklatıldı</translation></message>
@@ -9774,52 +9812,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Kart</translation>
         </message>
         <message>
-            <source>Drag cards in the list to change their order. The overlay appears after desktop scene switches.</source>
-            <translation>Sırasını değiştirmek için listedeki kartları sürükleyin. Kaplama, masaüstü sahne geçişlerinden sonra görünür.</translation>
-        </message>
-        <message>
-            <source>Icon</source>
-            <translation>Simge</translation>
-        </message>
-        <message>
-            <source>Accent</source>
-            <translation>Vurgu</translation>
-        </message>
-        <message>
-            <source>Pick a color…</source>
-            <translation>Bir renk seç…</translation>
-        </message>
-        <message>
-            <source>Show scene overlay</source>
-            <translation>Sahne kaplamasını göster</translation>
-        </message>
-        <message>
             <source>Overlay duration (s)</source>
             <translation>Kaplama süresi (sn)</translation>
         </message>
         <message>
-            <source>Apply parent first, then layers in order. Local choices win. Unchanged inherits. Commands, shortcuts and rules stay local.</source>
-            <translation>Önce üst sahne, ardından katmanlar sırayla uygulanır. Yerel seçimler önceliklidir. Değiştirilmeyenler devralınır. Komutlar, kısayollar ve kurallar yerel kalır.</translation>
-        </message>
-        <message>
-            <source>Parent</source>
-            <translation>Üst sahne</translation>
-        </message>
-        <message>
-            <source>Scene names separated by commas</source>
-            <translation>Virgülle ayrılmış sahne adları</translation>
-        </message>
-        <message>
-            <source>Append layer…</source>
-            <translation>Katman ekle…</translation>
-        </message>
-        <message>
             <source>Devices</source>
             <translation>Aygıtlar</translation>
-        </message>
-        <message>
-            <source>AMD GPU requires manual Apply and confirmation on the AMD GPU page. Live effects use stream authorization. Keyboard brightness scales the live effect only. Mode overrides refresh rate.</source>
-            <translation>AMD GPU, AMD GPU sayfasında elle Uygula ve onay gerektirir. Canlı efektler akış yetkilendirmesini kullanır. Klavye parlaklığı yalnızca canlı efekti ölçekler. Mod, yenileme hızını geçersiz kılar.</translation>
         </message>
         <message>
             <source>AMD GPU trial</source>
@@ -9846,64 +9844,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Eylemler</translation>
         </message>
         <message>
-            <source>Launch as your user without a shell. Launch order does not imply completion. Exit requires prior approval. Restore runs after a stack or workload return. Deferred GPU changes are separate.</source>
-            <translation>Kabuk olmadan kendi kullanıcınız olarak başlatılır. Başlatma sırası tamamlanma anlamına gelmez. Çıkış için önceden onay gerekir. Geri yükleme, bir yığın veya iş yükü dönüşünden sonra çalışır. Ertelenmiş GPU değişiklikleri ayrıdır.</translation>
-        </message>
-        <message>
-            <source>Before apply</source>
-            <translation>Uygulamadan önce</translation>
-        </message>
-        <message>
             <source>After success</source>
             <translation>Başarıdan sonra</translation>
         </message>
         <message>
-            <source>On failure</source>
-            <translation>Başarısızlıkta</translation>
-        </message>
-        <message>
-            <source>On exit</source>
-            <translation>Çıkışta</translation>
-        </message>
-        <message>
-            <source>On restore</source>
-            <translation>Geri yüklemede</translation>
-        </message>
-        <message>
-            <source>Restore power profile and screen brightness on failure (except lighting errors)</source>
-            <translation>Başarısızlıkta güç profilini ve ekran parlaklığını geri yükle (aydınlatma hataları hariç)</translation>
-        </message>
-        <message>
-            <source>On AC, step from %1 or %2 to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.</source>
-            <translation>Şarjdayken, iki limitten biri 6 sn aşılırsa %1 veya %2 profilinden Dengeli'ye düşülür. Her iki limitin de 6 °C altında 60 sn geçince geri yüklenir. Sahneleri duraklatmak bu kuralları da duraklatır.</translation>
-        </message>
-        <message>
-            <source>Enable temperature control</source>
-            <translation>Sıcaklık denetimini etkinleştir</translation>
-        </message>
-        <message>
-            <source>CPU limit (°C)</source>
-            <translation>CPU limiti (°C)</translation>
-        </message>
-        <message>
-            <source>GPU limit (°C)</source>
-            <translation>GPU limiti (°C)</translation>
-        </message>
-        <message>
-            <source>Optional workload rule on AC with battery above 20%. Enter after 15 s above 65% GPU load. Return after 60 s below 20% load or at low battery. Requires an active DRM GPU with gpu_busy_percent and explicit power profiles.</source>
-            <translation>Şarjdayken ve pil yüzde 20'nin üzerindeyken isteğe bağlı iş yükü kuralı. GPU yükü yüzde 65'in üzerinde 15 sn kalırsa girilir. Yük yüzde 20'nin altında 60 sn kalırsa veya pil azalırsa geri dönülür. gpu_busy_percent bulunan etkin bir DRM GPU'su ve açık güç profilleri gerekir.</translation>
-        </message>
-        <message>
             <source>High load scene</source>
             <translation>Yüksek yük sahnesi</translation>
-        </message>
-        <message>
-            <source>Choose a valid accent color.</source>
-            <translation>Geçerli bir vurgu rengi seçin.</translation>
-        </message>
-        <message>
-            <source>Minimum scale is 0.5.</source>
-            <translation>En düşük ölçek 0,5'tir.</translation>
         </message>
         <message>
             <source>Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.</source>
@@ -10010,16 +9956,29 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
         <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
         <message><source>On AC power, applies a scene while an app or game runs and the scene before it when the app closes.</source><translation>Adaptördeyken bir uygulama ya da oyun çalışınca bir sahne uygular, kapanınca önceki sahneye döner.</translation></message>
-        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır. GameMode, Feral GameMode isteyen oyunlarla eşleşir. Bir satırı taşımak ya da kaldırmak için numarasından seçin.</translation></message>
         <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
-        <message><source>%1 (%2, not available here)</source><translation>%1 (%2, burada yok)</translation></message>
-        <message><source>Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>Kural %1 için kayıtlı bir sahne ve gerekiyorsa en çok 15 UTF-8 baytlık tam bir işlem adı gerekir.</translation></message>
         <message><source>cooling: %1 for now</source><translation>soğutma: şimdilik %1</translation></message>
         <message><source>Apply a scene while an app or game runs.</source><translation>Bir uygulama ya da oyun çalışırken sahne uygulayın.</translation></message>
         <message><source>Rule %1 · %2</source><translation>Kural %1 · %2</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
+        <message>
+            <source> (offered: %1)</source>
+            <translation> (sunulanlar: %1)</translation>
+        </message>
+        <message>
+            <source>since boot: %1 suspends, &lt;span style='color:%2'&gt;%3 failed&lt;/span&gt;</source>
+            <translation>açılıştan beri: %1 askıya alma, &lt;span style='color:%2'&gt;%3 başarısız&lt;/span&gt;</translation>
+        </message>
+        <message>
+            <source>last failure: %1</source>
+            <translation>son hata: %1</translation>
+        </message>
+        <message>
+            <source>hardware sleep since boot: %1 h (longest %2 h)</source>
+            <translation>açılıştan beri donanım uykusu: %1 sa (en uzunu %2 sa)</translation>
+        </message>
         <message><source>Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. Keep the lid (LID*) and the power button enabled.</source><translation>Bir aygıtın makineyi uyandırmasını önlemek için işaretini kaldırın (ör. çantadaki dizüstünü faresiyle uyandıran bir USB denetleyicisi ya da uykuyu hemen bitiren bir PCIe bağlantı noktası). Seçim hatırlanır ve açılışta centurion-tune hizmetiyle geri yüklenir. Kapağı (LID*) ve güç düğmesini etkin bırakın.</translation></message>
         <message>
             <source>%1 records in selected mode; unavailable measurements are omitted.</source>
@@ -10813,31 +10772,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
 Health → dGPU power for details.</source>
             <translation>
 Ayrıntılar için Sağlık → dGPU gücü.</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Check for updates…</source>
-            <translation>Güncellemeleri denetle…</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Check for updates</source>
-            <translation>Güncelleme denetimi</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Could not read the latest release: %1</source>
-            <translation>Son sürüm okunamadı: %1</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Centurion %1 is available (installed: %2). Open the release page?</source>
-            <translation>Centurion %1 yayımlandı (kurulu: %2). Sürüm sayfası açılsın mı?</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Centurion %1 is the latest release.</source>
-            <translation>Centurion %1 en son sürüm.</translation>
         </message>
         <message>
             <source>Safe mode: done</source>
@@ -11914,6 +11848,10 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <translation>doğrulama BAŞARISIZ %1: %2</translation>
         </message>
         <message>
+            <source>FAILED verification: do not rely on this image</source>
+            <translation>doğrulama BAŞARISIZ: bu imaja güvenmeyin</translation>
+        </message>
+        <message>
             <source>System Image</source>
             <translation>Sistem imajı</translation>
         </message>
@@ -11946,6 +11884,38 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
         <message>
             <source>Image cancelled.</source>
             <translation>İmaj iptal edildi.</translation>
+        </message>
+        <message>
+            <source>Image not owned by root</source>
+            <translation>İmaj root&apos;a ait değil</translation>
+        </message>
+        <message>
+            <source>Another program or user could have changed this image since it was made: it does not belong to root. That is also the case for a copy you made yourself, and on disks that do not keep file owners.
+
+%1
+
+Restore it only if you know where it comes from. Restore it?</source>
+            <translation>Bu imaj root&apos;a ait değil; oluşturulduktan sonra başka bir program veya kullanıcı onu değiştirmiş olabilir. Kendi yaptığınız bir kopyada ve dosya sahibini tutmayan disklerde de durum böyledir.
+
+%1
+
+Yalnızca nereden geldiğini biliyorsanız geri yükleyin. Geri yüklensin mi?</translation>
+        </message>
+        <message>
+            <source>Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system.</source>
+            <translation>Şifrelenmemiş: imajı ele geçiren herkes /etc/shadow dosyasını ve bu sistemdeki bütün özel anahtarları okuyabilir.</translation>
+        </message>
+        <message>
+            <source>Image readable by others</source>
+            <translation>İmajı başkaları okuyabilir</translation>
+        </message>
+        <message>
+            <source>The filesystem of this folder does not keep file permissions, so other users of this computer may be able to read the image. It is not encrypted and holds /etc/shadow and every private key.
+
+Make it anyway?</source>
+            <translation>Bu klasörün dosya sistemi dosya izinlerini tutmuyor; bu bilgisayarın diğer kullanıcıları imajı okuyabilir. İmaj şifreli değil ve /etc/shadow ile bütün özel anahtarları içeriyor.
+
+Yine de oluşturulsun mu?</translation>
         </message>
         <message>
             <source>Encrypted with a passphrase: without it the image cannot be read. Centurion does not keep it.</source>
@@ -12867,6 +12837,10 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
             <translation>“%1” sahnesinin Komut adımı ve Studio eylemleri geri yüklenmedi. Bunları sahne düzenleyicisinde yeniden girin.</translation>
         </message>
         <message>
+            <source>scene &quot;%1&quot; was not restored: its file is damaged</source>
+            <translation>&quot;%1&quot; sahnesi geri yüklenmedi: dosyası bozuk</translation>
+        </message>
+        <message>
             <source>Restored %1 user and %2 system file(s).</source>
             <translation>%1 kullanıcı dosyası ve %2 sistem dosyası geri yüklendi.</translation>
         </message>
@@ -12881,6 +12855,22 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
         <message>
             <source>Nothing was restored: </source>
             <translation>Hiçbir dosya geri yüklenmedi: </translation>
+        </message>
+        <message>
+            <source>not restored: </source>
+            <translation>geri yüklenmedi: </translation>
+        </message>
+        <message>
+            <source>%1 file(s) could not be restored; they are listed below.</source>
+            <translation>%1 dosya geri yüklenemedi; aşağıda listelendi.</translation>
+        </message>
+        <message>
+            <source>already replaced: </source>
+            <translation>zaten değiştirildi: </translation>
+        </message>
+        <message>
+            <source>The restore stopped halfway; %1 system file(s) were already replaced (listed below): </source>
+            <translation>Geri yükleme yarıda kaldı; %1 sistem dosyası zaten değiştirilmişti (aşağıda listelendi): </translation>
         </message>
         <message>
             <source>not restored (fails the check its save would run): </source>
@@ -13194,6 +13184,22 @@ Devam etmek için RESTORE yazın:</translation>
         <message>
             <source>incomplete</source>
             <translation>tamamlanmadı</translation>
+        </message>
+        <message>
+            <source>machine went down</source>
+            <translation>makine kapandı</translation>
+        </message>
+        <message>
+            <source>running</source>
+            <translation>sürüyor</translation>
+        </message>
+        <message>
+            <source>The machine went down during the memory test (%1). Do not trust these memory timings until a full test passes.</source>
+            <translation>Makine bellek testi sırasında kapandı (%1). Tam bir test geçene kadar bu bellek zamanlamalarına güvenmeyin.</translation>
+        </message>
+        <message>
+            <source>Memory test: the machine went down</source>
+            <translation>Bellek testi: makine kapandı</translation>
         </message>
         <message>
             <source>%1 MiB</source>
@@ -16127,6 +16133,34 @@ Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her s
         <message><source>Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured</source><translation>Etkiler: %1 belirsiz · %2 ölçüldü, görülemeyecek kadar küçük · %3 ölçüldü, henüz karar verilemedi · %4 hiç ölçülmedi</translation></message>
         <message><source>Frame times of the next A/B launches are recorded.</source><translation>Sonraki A/B başlatmalarının kare süreleri kaydedilecek.</translation></message>
         <message><source>Frame-time recording off.</source><translation>Kare süresi kaydı kapalı.</translation></message>
+        <message>
+            <source>Delete game history…</source>
+            <translation>Oyun geçmişini sil…</translation>
+        </message>
+        <message>
+            <source>Centurion notes which game started and ended when (game-sessions.jsonl), for the A/B comparison.</source>
+            <translation>Centurion, A/B karşılaştırması için hangi oyunun ne zaman başlayıp bittiğini kaydeder (game-sessions.jsonl).</translation>
+        </message>
+        <message>
+            <source>There is no game history.</source>
+            <translation>Oyun geçmişi yok.</translation>
+        </message>
+        <message>
+            <source>Delete game history</source>
+            <translation>Oyun geçmişini sil</translation>
+        </message>
+        <message>
+            <source>Delete the record of which games were played when? The A/B comparison can then no longer use earlier launches.</source>
+            <translation>Hangi oyunun ne zaman oynandığının kaydı silinsin mi? A/B karşılaştırması bundan sonra önceki oturumları kullanamaz.</translation>
+        </message>
+        <message>
+            <source>Game history deleted.</source>
+            <translation>Oyun geçmişi silindi.</translation>
+        </message>
+        <message>
+            <source>Could not delete %1: %2</source>
+            <translation>%1 silinemedi: %2</translation>
+        </message>
         <message><source>MangoHud is not installed.</source><translation>MangoHud kurulu değil.</translation></message>
         <message><source>MangoHud logs every frame of an A/B launch for ten minutes, from 30 seconds after the start. Your MangoHud settings stay as they are; the overlay is not shown unless you use it already. Vulkan games need nothing else; OpenGL games need mangohud in their launch options. Import the logs with &quot;Import game telemetry&quot;.</source><translation>MangoHud, A/B başlatmasının her karesini başlangıçtan 30 saniye sonra başlayarak on dakika kaydeder. MangoHud ayarlarınız olduğu gibi kalır; katmanı zaten kullanmıyorsanız ekranda gösterilmez. Vulkan oyunları için başka bir şey gerekmez; OpenGL oyunlarının başlatma seçeneklerinde mangohud bulunmalıdır. Günlükleri &quot;Oyun telemetrisini içe aktar&quot; ile alın.</translation></message>
         <message><source>Median reduction (95% interval)</source><translation>Medyan azalması (yüzde 95 aralığı)</translation></message>
@@ -18226,20 +18260,6 @@ Oyun L3 önbellek grubu: %1 iş parçacığı</translation></message>
         <message><source>No boot preset</source><translation>Açılış ön ayarı yok</translation></message>
         <message><source>⏻ Boot: "%1" · %2 setting(s)</source><translation>⏻ Açılış: "%1" · %2 ayar</translation></message>
         <message><source>unnamed</source><translation>adsız</translation></message>
-        <message><source>the approved copies of: %1</source><translation>şunların onaylı kopyaları: %1</translation></message>
-        <message><source>the boot preset "%1"</source><translation>açılış ön ayarı "%1"</translation></message>
-        <message><source>Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken before the radios are switched on — so these presets turned Wi-Fi off at every scene change.
-
-Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.
-
-Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, and the game preset and boot preset keep the old values until you save them again.)</source><translation>Önceki sürümler bir ön ayarın Wi-Fi / Bluetooth radyo satırlarını açılış koruyucusunun anlık görüntüsünden dolduruyordu; bu görüntü radyolar açılmadan önce alınır — bu yüzden bu ön ayarlar her sahne değişiminde Wi-Fi'yi kapatıyordu.
-
-Ön ayar dosyalarınız onarıldı (radyo satırları şimdiki hâlleriyle bırakıldı). Eski değerleri hâlâ taşıyanlar: %1.
-
-Onarılmış sürümler şimdi onaylansın mı? (Yönetici parolası, bir kez. Aksi hâlde Sahneler bir sonraki geçişte sorar; oyun ön ayarı ve açılış ön ayarı siz yeniden kaydedene kadar eski değerleri korur.)</translation></message>
-        <message><source>Presets switched Wi-Fi off</source><translation>Ön ayarlar Wi-Fi'yi kapatıyordu</translation></message>
-        <message><source>Repaired presets approved; Wi-Fi is no longer switched off by them.</source><translation>Onarılmış ön ayarlar onaylandı; artık Wi-Fi'yi kapatmıyorlar.</translation></message>
-        <message><source>Approve repaired presets</source><translation>Onarılmış ön ayarları onayla</translation></message>
         <message><source>%1 from the preset, %2 at the boot-guard default</source><translation>%1 ön ayardan, %2 açılış koruyucusu varsayılanında</translation></message>
         <message><source>, %1 at the live value (no boot-guard default)</source><translation>, %1 geçerli değerde (açılış koruyucusu varsayılanı yok)</translation></message>
         <message><source>, %1 left unchecked (no trustworthy default)</source><translation>, %1 işaretsiz bırakıldı (güvenilir varsayılan yok)</translation></message>
@@ -19896,6 +19916,54 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
     <context>
         <name>SmartPage</name>
         <message>
+            <source>Disk</source>
+            <translation>Disk</translation>
+        </message>
+        <message>
+            <source>Model</source>
+            <translation>Model</translation>
+        </message>
+        <message>
+            <source>Temp</source>
+            <translation>Sıcaklık</translation>
+        </message>
+        <message>
+            <source>Life Used</source>
+            <translation>Kullanılan ömür</translation>
+        </message>
+        <message>
+            <source>Spare</source>
+            <translation>Yedek</translation>
+        </message>
+        <message>
+            <source>Media, 30 days</source>
+            <translation>Ortam, 30 gün</translation>
+        </message>
+        <message>
+            <source>Written</source>
+            <translation>Yazılan</translation>
+        </message>
+        <message>
+            <source>Critical</source>
+            <translation>Kritik</translation>
+        </message>
+        <message>
+            <source>Self-test</source>
+            <translation>Kendi kendine test</translation>
+        </message>
+        <message>
+            <source> (min %1)</source>
+            <translation> (en az %1)</translation>
+        </message>
+        <message>
+            <source>PASSED</source>
+            <translation>GEÇTİ</translation>
+        </message>
+        <message>
+            <source>FAILED</source>
+            <translation>KALDI</translation>
+        </message>
+        <message>
             <location filename="../src/smartpage.cpp" line="37"/>
             <source>Storage health · Device status, temperature and drive wear. Run a check to update the readings.</source>
             <translation>Depolama sağlığı · Aygıt durumu, sıcaklık ve disk aşınması. Ölçümleri yenilemek için denetim yapın.</translation>
@@ -20742,8 +20810,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Çekirdek watchdog'unun hard-lockup bölümüdür: CPU başına performans sayacı, CPU watchdog süresince zamanlayıcı kesmesi almazsa NMI üretir; kesmeler kapalıyken kilitlenmiş CPU'nun bile yığın izi günlüğe böyle alınır. 0 yalnızca bu bölümü kapatır (üst satırın soft-lockup algılayıcısı çalışmaya devam eder): CPU başına bir donanım sayacı boşalır, NMI'lar durur; küçük boşta güç kazancı vardır ve TLP/powertop varsayılanı böyledir. Bedeli: hard lockup olduğunda günlükte iz kalmaz. Donma, Curve Optimizer veya undervolt ofseti incelerken açık tutun; centurion-calibrate bu makinedeki boşta tüketimini ölçer.</translation>
         </message>
         <message>
-            <source>Background NUMA balancing periodically unmaps and re-faults pages to measure and improve node locality. On a single-node system (this laptop) there is no second node to migrate toward, so this is pure page-fault sampling overhead with zero possible benefit - 0 is correct here and in every preset. Only meaningful to leave non-zero on an actual multi-socket/multi-node machine.</source>
-            <translation>Arka planda NUMA dengelemesi, bellek sayfalarının konumunu ölçüp düğüm yakınlığını iyileştirmek için sayfaları düzenli olarak eşlemeden çıkarır ve tekrar sayfa hatası oluşturur. Tek düğümlü sistemde (bu dizüstü) taşınacak ikinci düğüm yoktur; olası hiçbir yarar olmadan yalnızca sayfa hatası örnekleme yükü yaratır. Burada ve bütün profillerde 0 doğrudur. Gerçek çok soketli/çok düğümlü makinelerde sıfırdan farklı değer anlamlıdır.</translation>
+            <source>Background NUMA balancing periodically unmaps and re-faults pages to measure and improve node locality. On a single-node system (almost every laptop and desktop) there is no second node to migrate toward, so this is pure page-fault sampling overhead with zero possible benefit - 0 is correct there and in every preset. Only meaningful to leave non-zero on an actual multi-socket/multi-node machine.</source>
+            <translation>Arka planda NUMA dengelemesi, bellek sayfalarının konumunu ölçüp düğüm yakınlığını iyileştirmek için sayfaları düzenli olarak eşlemeden çıkarır ve tekrar sayfa hatası oluşturur. Tek düğümlü sistemde (dizüstü ve masaüstlerinin neredeyse hepsi) taşınacak ikinci düğüm yoktur; olası hiçbir yarar olmadan yalnızca sayfa hatası örnekleme yükü yaratır. Orada ve bütün profillerde 0 doğrudur. Gerçek çok soketli/çok düğümlü makinelerde sıfırdan farklı değer anlamlıdır.</translation>
         </message>
         <message>
             <source>1 (default) lets the kernel migrate a timer from an idle CPU to one already awake, so the idle CPU can stay in a deep sleep state instead of waking to fire it - good for battery life. 0 keeps every timer on the CPU that armed it: more predictable latency for that timer, which matters chasing worst-case jitter on a latency-critical thread. For gaming the effect is usually too small to matter either way; battery-focused presets should leave this at 1.</source>
@@ -20954,32 +21022,32 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Önbellek farkındalıklı zamanlama: bir sürecin tercih edilen LLC atamasını, önbellek kullanımı artık oraya işaret etmediğinde bırakılabilmeden önce kaç dönem koruduğu (standart 5). Büyük değer bir oyunun iş parçacıklarını tek CCD'de daha yapışkan tutar, küçük değer daha çabuk bırakır. Çekirdek kaynağında bu konuda az açıklama var. CONFIG_SCHED_CACHE gerekir.</translation>
         </message>
         <message>
-            <source>NUMA balancing, How much address space (MB) one NUMA-balancing scan pass unmaps to sample page locality. Larger samples faster but costs more page faults. This machine has one NUMA node and kernel.numa_balancing is 0, so the value changes nothing here; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
-            <translation>NUMA dengeleme, Bir NUMA dengeleme taramasının sayfa yerelliğini örneklemek için kaç MB adres alanını eşlemeden çıkardığı. Büyük değer daha hızlı örnekler ama daha çok sayfa hatası getirir. Bu makinede tek NUMA düğümü var ve kernel.numa_balancing 0, bu yüzden değer burada hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
+            <source>NUMA balancing, How much address space (MB) one NUMA-balancing scan pass unmaps to sample page locality. Larger samples faster but costs more page faults. With one NUMA node, or with kernel.numa_balancing at 0, the value changes nothing; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
+            <translation>NUMA dengeleme, Bir NUMA dengeleme taramasının sayfa yerelliğini örneklemek için kaç MB adres alanını eşlemeden çıkardığı. Büyük değer daha hızlı örnekler ama daha çok sayfa hatası getirir. Tek NUMA düğümü varsa ya da kernel.numa_balancing 0 ise değer hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
-            <source>NUMA balancing, Shortest interval (ms) between scans of one task; the scanner speeds up towards it while the task keeps faulting remote pages. This machine has one NUMA node and kernel.numa_balancing is 0, so the value changes nothing here; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
-            <translation>NUMA dengeleme, Bir görevin taramaları arasındaki en kısa süre (ms); görev uzak sayfalara hata vermeyi sürdürdükçe tarayıcı buna doğru hızlanır. Bu makinede tek NUMA düğümü var ve kernel.numa_balancing 0, bu yüzden değer burada hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
+            <source>NUMA balancing, Shortest interval (ms) between scans of one task; the scanner speeds up towards it while the task keeps faulting remote pages. With one NUMA node, or with kernel.numa_balancing at 0, the value changes nothing; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
+            <translation>NUMA dengeleme, Bir görevin taramaları arasındaki en kısa süre (ms); görev uzak sayfalara hata vermeyi sürdürdükçe tarayıcı buna doğru hızlanır. Tek NUMA düğümü varsa ya da kernel.numa_balancing 0 ise değer hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
-            <source>NUMA balancing, Longest interval (ms) between scans of one task; the scanner slows down towards it once the task's pages are local. This machine has one NUMA node and kernel.numa_balancing is 0, so the value changes nothing here; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
-            <translation>NUMA dengeleme, Bir görevin taramaları arasındaki en uzun süre (ms); görevin sayfaları yerel olunca tarayıcı buna doğru yavaşlar. Bu makinede tek NUMA düğümü var ve kernel.numa_balancing 0, bu yüzden değer burada hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
+            <source>NUMA balancing, Longest interval (ms) between scans of one task; the scanner slows down towards it once the task's pages are local. With one NUMA node, or with kernel.numa_balancing at 0, the value changes nothing; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
+            <translation>NUMA dengeleme, Bir görevin taramaları arasındaki en uzun süre (ms); görevin sayfaları yerel olunca tarayıcı buna doğru yavaşlar. Tek NUMA düğümü varsa ya da kernel.numa_balancing 0 ise değer hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
-            <source>NUMA balancing, How long (ms) a new task runs before its first scan. This machine has one NUMA node and kernel.numa_balancing is 0, so the value changes nothing here; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
-            <translation>NUMA dengeleme, Yeni bir görevin ilk taramadan önce ne kadar (ms) çalıştığı. Bu makinede tek NUMA düğümü var ve kernel.numa_balancing 0, bu yüzden değer burada hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
+            <source>NUMA balancing, How long (ms) a new task runs before its first scan. With one NUMA node, or with kernel.numa_balancing at 0, the value changes nothing; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
+            <translation>NUMA dengeleme, Yeni bir görevin ilk taramadan önce ne kadar (ms) çalıştığı. Tek NUMA düğümü varsa ya da kernel.numa_balancing 0 ise değer hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
-            <source>NUMA balancing, Memory tiering only: a page counts as hot when it faults again within this many ms, which makes it a candidate for promotion to the fast tier. This machine has one NUMA node and kernel.numa_balancing is 0, so the value changes nothing here; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
-            <translation>NUMA dengeleme, Yalnız bellek katmanlama: bir sayfa bu kadar ms içinde yeniden hata verirse sıcak sayılır ve hızlı katmana yükseltme adayı olur. Bu makinede tek NUMA düğümü var ve kernel.numa_balancing 0, bu yüzden değer burada hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
+            <source>NUMA balancing, Memory tiering only: a page counts as hot when it faults again within this many ms, which makes it a candidate for promotion to the fast tier. With one NUMA node, or with kernel.numa_balancing at 0, the value changes nothing; the row exists so the whole scheduler is visible. Never part of a calibration.</source>
+            <translation>NUMA dengeleme, Yalnız bellek katmanlama: bir sayfa bu kadar ms içinde yeniden hata verirse sıcak sayılır ve hızlı katmana yükseltme adayı olur. Tek NUMA düğümü varsa ya da kernel.numa_balancing 0 ise değer hiçbir şeyi değiştirmez; satır, zamanlayıcının tamamı görünsün diye var. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
             <source>Upper bound (ns) of the time-slice extension a user thread may request through rseq: a thread inside a short critical section can ask to finish it before being preempted. Stock 5000. 0 effectively refuses the request. Only matters for programs that use the extension; the kernel clamps what it accepts, so a rejected value is reported by the write.</source>
             <translation>Bir kullanıcı iş parçacığının rseq ile isteyebileceği zaman dilimi uzatmasının üst sınırı (ns): kısa bir kritik bölümdeki iş parçacığı, kesilmeden önce onu bitirmeyi isteyebilir. Standart 5000. 0 isteği fiilen reddeder. Yalnız uzatmayı kullanan programlar için anlamlı; çekirdek kabul ettiğini sınırlar, reddedilen değeri yazma bildirir.</translation>
         </message>
         <message>
-            <source>How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle (what this system has). Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.</source>
-            <translation>Gerçek zamanlı görevlerin (SCHED_FIFO/RR), normal görevler aç kalmasın diye kısıtlanmadan önce sched_rt_period_us başına kaç mikrosaniye çalışabildiği. -1 veya periyoda eşit değer = kısıt yok (bu sistemde böyle). Düşürmek kaçak bir gerçek zamanlı iş parçacığına karşı masaüstünü korur, karşılığında gerçek zamanlı ses ve girdi iş parçacıklarını sınırlar. Kalibrasyon yalnızca stok sınırı sınırsız durumla karşılaştırır, o da yalnızca normal görevlere kendiliğinden süre ayıran bir çekirdekte; sonucu sizin yerinize hiçbir şey ayarlamaz.</translation>
+            <source>How many microseconds per sched_rt_period_us real-time tasks (SCHED_FIFO/RR) may run before being throttled so normal tasks cannot starve. -1 or a value equal to the period = no throttle. Lowering it protects the desktop from a runaway real-time thread, at the cost of capping real-time audio and input threads. A calibration only compares the stock limit with no limit, and only on a kernel that keeps time for ordinary tasks by itself; nothing sets the result for you.</source>
+            <translation>Gerçek zamanlı görevlerin (SCHED_FIFO/RR), normal görevler aç kalmasın diye kısıtlanmadan önce sched_rt_period_us başına kaç mikrosaniye çalışabildiği. -1 veya periyoda eşit değer = kısıt yok. Düşürmek kaçak bir gerçek zamanlı iş parçacığına karşı masaüstünü korur, karşılığında gerçek zamanlı ses ve girdi iş parçacıklarını sınırlar. Kalibrasyon yalnızca stok sınırı sınırsız durumla karşılaştırır, o da yalnızca normal görevlere kendiliğinden süre ayıran bir çekirdekte; sonucu sizin yerinize hiçbir şey ayarlamaz.</translation>
         </message>
         <message>
             <source>Time slice (ms) of SCHED_RR real-time tasks of equal priority before the next one runs. Stock 100. Only affects programs that run threads in SCHED_RR; ordinary and SCHED_FIFO tasks ignore it.</source>
@@ -20994,8 +21062,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>x86 TLB boşaltma ilkesi: aralık bu sayıda sayfadan büyük değilse çekirdek sayfaları tek tek geçersiz kılar, üstündeyse tüm TLB'yi boşaltır (standart 33). Yüksek değer büyük aralıklarda ilgisiz çevirileri önbellekte tutar ama her boşaltmada daha çok komut harcar; düşük değer her şeyi daha erken boşaltır. Etkisi küçüktür, çoğunlukla yoğun munmap veya mprotect yükünde görünür.</translation>
         </message>
         <message>
-            <source>Linux 7.0 and later ignore this value. Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.</source>
-            <translation>Linux 7.0 ve sonrası bu değeri yok sayar. Dizüstü modu disk yazmalarını gruplar: sıfırdan farklıyken çekirdek geri yazmayı geciktirir ve bir okuma diski zaten döndürmüşse her şeyi tek seferde boşaltır (değer kirli verinin saniye cinsinden ne kadar bekleyebileceğidir; 0 = kapalı). Dönen diskler için tasarlandı; SSD'de yalnızca geri yazmayı dalgalı yapar. vm.dirty_writeback_centisecs ve vm.dirty_expire_centisecs ile etkileşir. Bu sistemde 2.</translation>
+            <source>Linux 7.0 and later ignore this value. Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs.</source>
+            <translation>Linux 7.0 ve sonrası bu değeri yok sayar. Dizüstü modu disk yazmalarını gruplar: sıfırdan farklıyken çekirdek geri yazmayı geciktirir ve bir okuma diski zaten döndürmüşse her şeyi tek seferde boşaltır (değer kirli verinin saniye cinsinden ne kadar bekleyebileceğidir; 0 = kapalı). Dönen diskler için tasarlandı; SSD'de yalnızca geri yazmayı dalgalı yapar. vm.dirty_writeback_centisecs ve vm.dirty_expire_centisecs ile etkileşir.</translation>
         </message>
         <message>
             <source>How many inotify instances (file-change watchers) one user may hold open. Stock 128 is low for a desktop: every IDE, Steam, Syncthing, file manager, browser and Electron app takes several, and once the limit is reached new watchers fail (Too many open files / inotify instance limit reached) - a file manager stops refreshing or an editor stops noticing changes. 1024 is the common distribution value (Fedora, Arch). Each instance costs a little kernel memory only while it is in use.</source>
@@ -21018,8 +21086,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Kernel Samepage Merging: açıkken tarayıcı, defalarca birleştiremediği sayfaları atlar ve pages_to_scan bütçesini hâlâ birleşebilecek sayfalara harcar. KSM kapalıyken (mm.ksm_run = 0, burada olduğu gibi) etkisi yoktur. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
-            <source>Memory tiering only: the most MB per second NUMA balancing may promote from the slow memory tier to the fast one (stock 65536). Without a second memory tier, as on this laptop, nothing is promoted and the value changes nothing. Never part of a calibration.</source>
-            <translation>Yalnız bellek katmanlama: NUMA dengelemenin yavaş bellek katmanından hızlıya saniyede en çok kaç MB yükseltebileceği (standart 65536). Bu dizüstü gibi ikinci bir bellek katmanı olmayan sistemde hiçbir şey yükseltilmez ve değer hiçbir şeyi değiştirmez. Kalibrasyona hiç girmez.</translation>
+            <source>Memory tiering only: the most MB per second NUMA balancing may promote from the slow memory tier to the fast one (stock 65536). Without a second memory tier nothing is promoted and the value changes nothing. Never part of a calibration.</source>
+            <translation>Yalnız bellek katmanlama: NUMA dengelemenin yavaş bellek katmanından hızlıya saniyede en çok kaç MB yükseltebileceği (standart 65536). İkinci bir bellek katmanı olmayan sistemde hiçbir şey yükseltilmez ve değer hiçbir şeyi değiştirmez. Kalibrasyona hiç girmez.</translation>
         </message>
         <message>
             <source>mac80211's Airtime Queue Limit caps how much transmit airtime one station may have queued in the driver, so a slow client cannot fill the queue and add latency for all others. 1 = on (stock), 0 = off, only useful to compare against. Present only while a mac80211 Wi-Fi driver such as mt76 is loaded.</source>
@@ -35770,6 +35838,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         <message>
             <source>Neither gentoo-pipewire-launcher nor systemctl was found: restart the sound servers with the session.</source>
             <translation>Ne gentoo-pipewire-launcher ne de systemctl bulundu: ses sunucularını oturumla birlikte yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>systemctl could not be started: %1</source>
+            <translation>systemctl başlatılamadı: %1</translation>
         </message>
         <message>
             <source>PipeWire, pipewire-pulse and WirePlumber restarted.</source>

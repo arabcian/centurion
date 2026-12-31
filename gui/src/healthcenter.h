@@ -106,6 +106,14 @@ QJsonArray samplesBetween(const QJsonObject &ring, qint64 from, qint64 to);
 
 // ── Samplers (healthsampler.cpp calls these; pure over `root`) ─────────────────────────────────────────────
 
+/// Whether centurion-health-collector samples (gui.ini, health/collect_in_background; on unless turned off). The
+/// window samples in any case while it runs.
+bool collectInBackground();
+/// False when the setting could not be saved.
+bool setCollectInBackground(bool on);
+/// Deletes the records the collector keeps (rss-history, power-limits, audio-errors); returns the files that stayed.
+QStringList deleteCollected();
+
 /// Samples the user's PipeWire graph and keeps counter increases in audio-errors (a bounded local record) under a
 /// lock shared by the window and centurion-health-collector. Skipped (false) when PipeWire is not reachable, the
 /// record is locked or unreadable, or the same graph was sampled less than AUDIO_SAMPLE_SPACING_S seconds ago.

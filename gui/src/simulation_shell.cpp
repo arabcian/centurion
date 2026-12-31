@@ -1,4 +1,5 @@
 #include "simulation_shell.h"
+#include "guisettings.h"
 #include "simulationguard.h"
 #include "mainwindow.h"
 #include "healthtab.h"
@@ -27,7 +28,7 @@ namespace simulation {
 int runRealShell(QApplication &app) {
     if (!simulationguard::active.load()) return 2;
     app.setFont(QFont(QStringLiteral("DejaVu Sans"), 9));
-    QSettings privateSettings(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui"));
+    QSettings privateSettings = guisettings::open();
     privateSettings.setValue(QStringLiteral("first_run/done"),true);
     privateSettings.sync();
     if (privateSettings.status()!=QSettings::NoError || !theme::saveTheme(qEnvironmentVariable("CENTURION_FIXTURE_THEME"))) return 3;

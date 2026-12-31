@@ -1,8 +1,8 @@
 #include "curvehistory.h"
+#include "diagsources.h"
 
 #include <QDateTime>
 #include <QCryptographicHash>
-#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -44,11 +44,6 @@ struct Interval { QString group, boot8, key; qint64 from, to; };
 
 } // namespace
 
-QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
-}
-
 std::optional<QByteArray> gpuJournalToken(const Sources &from, bool *complete) {
     if (complete) *complete = false;
     QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -73,7 +68,7 @@ std::optional<QByteArray> gpuJournalToken(const Sources &from, bool *complete) {
 }
 
 QJsonObject current(const QString &group, const Sources &from) {
-    const QString boot = bootId();
+    const QString boot = diagsrc::bootId();
     QJsonObject out{{"state", QStringLiteral("stock")}};
     for (const Rec &r : journal(from.journal)) if (r.boot == boot && r.group == group) {
         out = QJsonObject{{"state", r.state}, {"kind", r.kind}};
@@ -90,7 +85,7 @@ bool suspect(const Stat &curve, const Stat &stock) {
 
 QMap<QString, Stat> stats(int *unmatched, const Sources &from) {
     const QList<Rec> recs = journal(from.journal);
-    const QString cur = bootId();
+    const QString cur = diagsrc::bootId();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     // Boots: centurion-boot-guard's record, completed by the journal for boots it did not see.
     QMap<QString, Boot> boots;
@@ -145,12 +140,7 @@ QMap<QString, Stat> stats(int *unmatched, const Sources &from) {
     }
 
     // Errors from the saved kernel-error log (Monitor page).
-    QString dir = from.logDir;
-    if (dir.isEmpty()) {
-        dir = qEnvironmentVariable("XDG_STATE_HOME");
-        if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-        dir += QStringLiteral("/centurion");
-    }
+    const QString dir = from.logDir.isEmpty() ? diagsrc::stateDir() : from.logDir;
     static const QRegularExpression re(QStringLiteral("^(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)\\s+boot=(\\S+) seq=\\d+\\s+\\S+\\s+(\\S+)\\s+(.*?)\\s+\\|"));
     for (const QString &name : {QStringLiteral("health.log.1"), QStringLiteral("health.log")}) {
         QFile f(dir + QLatin1Char('/') + name);

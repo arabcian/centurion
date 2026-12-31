@@ -107,11 +107,8 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
 /// Shared one-shot profile operation used by GUI, CLI and autoload.
 /// The caller holds the cross-process GPU lock. No separate reset, no blind
 /// retry, and rollback is delegated to the transaction that knows which
-/// NVML changes were attempted. `max_retries` is accepted for old callers but
-/// deliberately ignored: reapplying OC after an Xid can wedge the driver.
-pub fn apply_profile_verified(gpu_index: usize, name: &str, cfg: &Config, _max_retries: u32)
-    -> Result<String, String>
-{
+/// NVML changes were attempted. Reapplying OC after an Xid can wedge the driver.
+pub fn apply_profile_verified(gpu_index: usize, name: &str, cfg: &Config) -> Result<String, String> {
     let out = apply_profile(gpu_index, name, cfg)?;
     if !out.errors.is_empty() { return Err(out.errors.join("; ")); }
     let mut msg = format!("Profile '{name}' applied and verified.");

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Compile the actual interval/age code used by Channel View, no Qt required."""
-from pathlib import Path
-import subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code=r'''
 #include "wifiage.h"
 #include <cassert>
@@ -52,9 +51,4 @@ int main() {
  std::cout << "PASS: timestamp fallback, range boundary and overlap cases + 100000 random fixtures\n";
 }
 '''
-with tempfile.TemporaryDirectory() as td:
-    src=Path(td)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(td)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code)

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Pure C++ checks of the actual presentation protocols (no Qt or host devices)."""
-from pathlib import Path
-import tempfile,subprocess
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "diagnosticprotocols.h"
 #include "acpinetlink.h"
@@ -49,8 +48,4 @@ int main(){
  std::puts("PASS: fixed/battery/PPS PDO, reciprocal cache declarations, byte-accurate memory and modinfo, ACPI wire validation, 30000 malformed inputs");
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    p=Path(tmp)/'test.cpp';p.write_text(code);exe=Path(tmp)/'test'
-    for flags in [['-O2'],['-O2','-flto'],['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [['-O2'], ['-O2', '-flto'], ['-O1', *SANITIZE]])

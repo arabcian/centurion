@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Run production directory-incarnation and runtime gate on a real fake sysfs tree."""
-from pathlib import Path
-import subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code=r'''
 #include "deviceidentity.h"
 #include <cassert>
@@ -29,8 +28,4 @@ int main(int argc,char **argv) {
     std::cout<<"PASS: sysfs incarnation, detached/replaced/duplicate aliases, boundary escape, cycles, runtime gate\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    t=Path(tmp);src=t/'test.cpp';src.write_text(code)
-    for i,flags in enumerate([[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]):
-        binary=t/'test';subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary),str(t/f'fixture{i}')],check=True)
+run(code)

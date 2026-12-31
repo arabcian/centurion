@@ -18,9 +18,7 @@
 namespace {
 constexpr int MAX_DAYS = 730;
 QString historyFile() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/smart.json");
+    return diagsrc::stateDir() + QStringLiteral("/smart.json");
 }
 
 QString todayIso() { return QDate::currentDate().toString(Qt::ISODate); }

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise strict cpulist/SMT and DPM parsing, independent of Qt and hardware."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "topologyfields.h"
 #include <cassert>
@@ -29,9 +28,4 @@ int main() {
     std::cout << "PASS: 30000 random parser inputs + cpulist, SMT, DPM fixtures\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        binary=Path(tmp)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True)
+run(code)

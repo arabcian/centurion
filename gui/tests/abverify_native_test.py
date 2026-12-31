@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Compile the presentation-only ABBA evidence classifier without Qt."""
-from pathlib import Path
-import os, subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "abverify.h"
 #include <cassert>
@@ -25,8 +24,5 @@ int main() {
     e.schema=false; assert(status(e)==Status::Unknown);
 }
 '''
-with tempfile.TemporaryDirectory() as d:
-    p=Path(d)/'test.cpp'; p.write_text(code)
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror','-O2','-I',str(root/'src'),str(p),'-o',str(Path(d)/'test')],check=True)
-    subprocess.run([str(Path(d)/'test')],check=True)
+run(code, [['-O2']])
 print('PASS ABBA evidence status and malformed/partial outcomes')

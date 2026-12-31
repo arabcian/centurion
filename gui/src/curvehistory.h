@@ -16,7 +16,6 @@ struct Sources {
     QString logDir;  ///< of health.log; empty: $XDG_STATE_HOME/centurion
 };
 
-QString bootId();
 /// Digest of all GPU events in the journal, to see whether one was added; nullopt when it cannot be read.
 /// complete: false for a missing journal or a possibly in-flight trailing record; digest compatibility is unchanged.
 std::optional<QByteArray> gpuJournalToken(const Sources &from = {}, bool *complete = nullptr);

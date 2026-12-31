@@ -1,4 +1,6 @@
 #include "operationevents.h"
+#include "diagsources.h"
+#include "guisettings.h"
 #include "tablefit.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -62,7 +64,6 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSaveFile>
-#include <QXmlStreamWriter>
 #include <QScopeGuard>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -77,14 +78,10 @@
 
 using namespace cosearch;
 
-static QString stateDir() {
-    return (qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + "/.local/state"
-                                                           : qEnvironmentVariable("XDG_STATE_HOME")) + "/centurion";
-}
 /// Written before every trial, removed when the search ends: still there at the next start = it was interrupted.
-static QString journalPath() { return stateDir() + "/co-search-session.json"; }
-static QString crashGuardPath() { return stateDir() + "/co-search-crash-guards.json"; }
-static QString allCoreGuardPath() { return stateDir() + "/co-search-allcore-guard.json"; }
+static QString journalPath() { return diagsrc::stateDir() + "/co-search-session.json"; }
+static QString crashGuardPath() { return diagsrc::stateDir() + "/co-search-crash-guards.json"; }
+static QString allCoreGuardPath() { return diagsrc::stateDir() + "/co-search-allcore-guard.json"; }
 static QString settingsPath() { return QFileInfo(scenes::dir()).path() + "/co-search.json"; }
 /// BIOS version the firmware reports; CO behaviour changes with the AGESA a BIOS update brings.
 static QString biosVersion() {
@@ -95,10 +92,6 @@ static QString biosVersion() {
 static int ratedMhz(int cpu) {
     QFile f(QStringLiteral("/sys/devices/system/cpu/cpu%1/cpufreq/cpuinfo_max_freq").arg(cpu));
     return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.read(32)).trimmed().toInt() / 1000 : 0;
-}
-static QString readBootId() {
-    QFile boot(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return boot.open(QIODevice::ReadOnly) ? QString::fromUtf8(boot.readAll()).trimmed() : QString();
 }
 
 // The in-flight trial is written AFTER Search::next(), not reconstructed from a pre-trial
@@ -242,7 +235,7 @@ static void showEvidence(QWidget *parent, const QJsonObject &record) {
         detail->setPlainText(row>=0?profilediff::display(attempts.at(first+row)):QString());
     });
     QObject::connect(filter,&QLineEdit::textChanged,&dlg,[=](const QString &q){
-        for(int r=0;r<events->rowCount();++r){bool match=q.trimmed().isEmpty();for(int c=0;c<events->columnCount();++c)match|=events->item(r,c)->text().contains(q.trimmed(),Qt::CaseInsensitive);events->setRowHidden(r,!match);}
+        TableFit::filter(events, q.trimmed());
         if(events->currentRow()>=0&&events->isRowHidden(events->currentRow())){events->setCurrentItem(nullptr);detail->clear();}
     });
     if(events->rowCount()) events->selectRow(events->rowCount()-1);
@@ -268,7 +261,7 @@ static bool saveCrashGuard(const Search &s, const Trial &t) {
         if (!old) return false;
         const int failed = old->isEmpty() ? *t.allCore : std::max(*t.allCore, old->value("failed").toInt());
         if (failed >= 0) return true;
-        QDir().mkpath(stateDir());
+        QDir().mkpath(diagsrc::stateDir());
         QSaveFile f(allCoreGuardPath());
         const QByteArray data = QJsonDocument(QJsonObject{{"version", 1}, {"failed", failed}, {"bios", biosVersion()}}).toJson();
         return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit();
@@ -376,6 +369,15 @@ static void refreshCoreColors(QTableWidget *table) {
 }
 
 
+/// What buildForm() made and the experimental appearance puts elsewhere; the fields themselves are members.
+struct CoSearchDialog::Form {
+    QVBoxLayout *v;
+    QFormLayout *form;
+    QHBoxLayout *row, *actions;
+    QPushButton *readme, *mapToggle, *history, *archive;
+    QSplitter *split;
+};
+
 CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new Notifier(this)) {
     connect(&operations::events(), &operations::Events::helperChanged, this, [this] {
         if (!pendingStockReset_) return;
@@ -395,39 +397,24 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     connect(&operations::events(), &operations::Events::changed, this,
             [this] { setEnabled(unlock::Manager::instance().unlocked() || cpuLease_); });
     syncLock(unlock::Manager::instance().unlocked());
-    auto *v = new QVBoxLayout(this);
-    auto *form = new QFormLayout;
-    auto *row1 = new QHBoxLayout;
-    mode_ = new QComboBox;
-    mode_->addItem(tr("All-core"), int(Mode::AllCore));
-    mode_->addItem(tr("Per-core"), int(Mode::PerCore));
-    mode_->setCurrentIndex(mode_->findData(int(Mode::PerCore)));  // new installs prefer direct isolated searches
-    level_ = new QComboBox;
-    level_->addItem(tr("Fast"), name(Level::Fast));
-    level_->addItem(tr("Medium"), name(Level::Medium));
-    level_->addItem(tr("Long"), name(Level::Long));
-    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the "
-                          "verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.\n"
-                          "Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.\n"
-                          "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
-                          "and 1 / 2 / 5 all-core cycles, or the test preset."));
-    limit_ = new QSpinBox;
-    limit_->setRange(ryzen::coFloor(), -5);
-    limit_->setValue(-30);
-    limit_->setToolTip(tr("Most negative offset to try. The CPU's own allowed range (ryzen-co-helper) still applies."));
-    row1->addWidget(mode_);
-    row1->addWidget(new QLabel(tr("Level:")));
-    row1->addWidget(level_);
-    row1->addWidget(new QLabel(tr("Limit:")));
-    row1->addWidget(limit_);
-    allStart_ = new QSpinBox;
-    allStart_->setRange(ryzen::coFloor(), -1);
-    allStart_->setValue(-5);
-    allStart_->setToolTip(tr("All-core starts here. Enable Refine by 1 to choose the initial step. "
-                             "Per-core uses each core's own Start in the table instead."));
-    row1->addWidget(new QLabel(tr("All-core start:")));
-    row1->addWidget(allStart_);
-    row1->addStretch();
+    const Form form = buildForm();
+    if (theme::experimentalEnabled()) arrangeExperimental(form);
+    loadSettings();
+    connectFields();
+    updateEstimate();
+    refreshTable();
+    startWatches();
+    connect(saveResult_, &QPushButton::clicked, this, &CoSearchDialog::saveResultAs);
+    connect(loadResult_, &QPushButton::clicked, this, &CoSearchDialog::loadResultIntoStarts);
+    updateResultButtons();
+    connect(go_, &QPushButton::clicked, this, &CoSearchDialog::start);
+    connect(verifyBtn_, &QPushButton::clicked, this, &CoSearchDialog::verifyProfile);
+    connect(guardsBtn_, &QPushButton::clicked, this, &CoSearchDialog::manageCrashGuards);
+    connect(stop_, &QPushButton::clicked, this, &CoSearchDialog::cancel);
+    QTimer::singleShot(0, this, &CoSearchDialog::offerResume);
+}
+
+QPushButton *CoSearchDialog::readmeButton() {
     auto *readme = new QPushButton(QStringLiteral("README"));
     readme->setAutoDefault(false);
     readme->setToolTip(tr("Read how CO Search works"));
@@ -465,6 +452,44 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         layout->addWidget(buttons);
         dialog->show();
     });
+    return readme;
+}
+
+CoSearchDialog::Form CoSearchDialog::buildForm() {
+    auto *v = new QVBoxLayout(this);
+    auto *form = new QFormLayout;
+    auto *row1 = new QHBoxLayout;
+    mode_ = new QComboBox;
+    mode_->addItem(tr("All-core"), int(Mode::AllCore));
+    mode_->addItem(tr("Per-core"), int(Mode::PerCore));
+    mode_->setCurrentIndex(mode_->findData(int(Mode::PerCore)));  // new installs prefer direct isolated searches
+    level_ = new QComboBox;
+    level_->addItem(tr("Fast"), name(Level::Fast));
+    level_->addItem(tr("Medium"), name(Level::Medium));
+    level_->addItem(tr("Long"), name(Level::Long));
+    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the "
+                          "verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.\n"
+                          "Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.\n"
+                          "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
+                          "and 1 / 2 / 5 all-core cycles, or the test preset."));
+    limit_ = new QSpinBox;
+    limit_->setRange(ryzen::coFloor(), -5);
+    limit_->setValue(-30);
+    limit_->setToolTip(tr("Most negative offset to try. The CPU's own allowed range (ryzen-co-helper) still applies."));
+    row1->addWidget(mode_);
+    row1->addWidget(new QLabel(tr("Level:")));
+    row1->addWidget(level_);
+    row1->addWidget(new QLabel(tr("Limit:")));
+    row1->addWidget(limit_);
+    allStart_ = new QSpinBox;
+    allStart_->setRange(ryzen::coFloor(), -1);
+    allStart_->setValue(-5);
+    allStart_->setToolTip(tr("All-core starts here. Enable Refine by 1 to choose the initial step. "
+                             "Per-core uses each core's own Start in the table instead."));
+    row1->addWidget(new QLabel(tr("All-core start:")));
+    row1->addWidget(allStart_);
+    row1->addStretch();
+    auto *readme = readmeButton();
     row1->addWidget(readme);
     form->addRow(tr("Search:"), row1);
     auto *tuningRow = new QHBoxLayout;
@@ -603,88 +628,93 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     const QString splitterKey = QStringLiteral("ui/co_search_splitter");
-    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings prefs = guisettings::open();
     split->restoreState(prefs.value(splitterKey).toByteArray());
     connect(split, &QSplitter::splitterMoved, split, [split, splitterKey] {
-        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(splitterKey, split->saveState());
+        guisettings::open().setValue(splitterKey, split->saveState());
     });
     v->addWidget(split, 1);
-    if (theme::experimentalEnabled()) {
-        // Three equal cards of settings, the state, the cores beside the log, and the bar with the one primary action.
-        using namespace pageparts;
-        resize(1240, 800);
-        v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
-        v->setSpacing(theme::GAP_S);
-        const auto card = [](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
-            auto *box = new QGroupBox(title);
-            glyphs::title(box, glyph);
-            auto *grid = new QGridLayout(box);
-            grid->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_L, theme::GAP_M);
-            grid->setHorizontalSpacing(theme::GAP_M);
-            grid->setVerticalSpacing(theme::GAP_S);
-            grid->setColumnStretch(1, 1);
-            int line = 0;
-            for (const auto &[name, field] : fields) {
-                if (name.isEmpty()) grid->addWidget(field, line, 0, 1, 2);
-                else {
-                    auto *label = new QLabel(QString(name).remove(QLatin1Char(':')));
-                    label->setBuddy(field);
-                    grid->addWidget(label, line, 0);
-                    grid->addWidget(field, line, 1);
-                }
-                grid->setRowMinimumHeight(line, HEAD_ROW - 4);
-                ++line;
-            }
-            grid->setRowStretch(line, 1);
-            return box;
-        };
-        auto *step = new QWidget;
-        auto *stepRow = new QHBoxLayout(step);
-        stepRow->setContentsMargins(0, 0, 0, 0);
-        stepRow->addWidget(step_, 1);
-        stepRow->addWidget(refine_);
-        ownCommand_->setAccessibleName(tr("Own test:"));
-        table_->setShowGrid(false);
-        table_->setAlternatingRowColors(true);
-        log_->setPlaceholderText(tr("What the search does is listed here."));
-        for (QComboBox *choice : {preset_, scene_, testPreset_}) {
-            choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-            choice->setMinimumContentsLength(12);
-        }
-        // The label's own words go into the tooltip; the row has room for the short form.
-        continuous_->setAccessibleName(continuous_->text());
-        continuous_->setToolTip(continuous_->text() + QLatin1Char('\n') + continuous_->toolTip());
-        continuous_->setText(tr("Repeat confirmation until unchecked"));
-        auto *cards = new Triptych(
-            card(tr("Search"), "lens", {{tr("Mode"), mode_}, {tr("Level:"), level_}, {tr("Limit:"), limit_}, {tr("All-core start:"), allStart_}}),
-            card(tr("Search Controls"), "sliders", {{tr("Preset:"), preset_}, {tr("Step:"), step}, {tr("Verification:"), testPreset_}, {QString(), applyTuning_}}),
-            card(tr("Conditions"), "load", {{tr("CO search scene:"), scene_}, {tr("Own test:"), ownMinutes_}, {QString(), ownCommand_}, {QString(), continuous_}}));
-        glyphs::button(go_, "play");
-        glyphs::button(resume_, "play");
-        glyphs::button(stop_, "stop");
-        glyphs::button(saveResult_, "save");
-        glyphs::button(loadResult_, "copy");
-        glyphs::button(verifyBtn_, "shield");
-        glyphs::button(guardsBtn_, "missing");
-        glyphs::button(history, "history");
-        glyphs::button(archive, "archive");
-        glyphs::button(mapToggle, "cores");
-        glyphs::button(readme, "note");
-        centred({status_, estimate_});
-        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) old->setEnabled(false);
-        const auto labels = findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
-        for (QLabel *label : labels) if (label != status_ && label != estimate_) label->hide();  // the form's; the cards name the fields
-        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) delete old;
-        v->insertWidget(0, cards);
-        v->insertWidget(1, status_);
-        v->insertWidget(2, coreProgress_);
-        v->insertWidget(3, (new ActionBar(strip({mapToggle, history, archive}), nullptr, strip({guardsBtn_, readme})))->bare(HEAD_ROW));
-        v->addWidget(estimate_);
-        v->addWidget(new ActionBar(strip({stop_, resume_}), new Keys(verifyBtn_, primary(go_), loadResult_), saveResult_));
-        split->setHandleWidth(theme::GAP_M);
-    }
+    return {v, form, row, actions, readme, mapToggle, history, archive, split};
+}
 
-    loadSettings();
+/// Three equal cards of settings, the state, the cores beside the log, and the bar with the one primary action.
+void CoSearchDialog::arrangeExperimental(const Form &f) {
+    const auto &[v, form, row, actions, readme, mapToggle, history, archive, split] = f;
+    using namespace pageparts;
+    resize(1240, 800);
+    v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+    v->setSpacing(theme::GAP_S);
+    const auto card = [](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
+        auto *box = new QGroupBox(title);
+        glyphs::title(box, glyph);
+        auto *grid = new QGridLayout(box);
+        grid->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_L, theme::GAP_M);
+        grid->setHorizontalSpacing(theme::GAP_M);
+        grid->setVerticalSpacing(theme::GAP_S);
+        grid->setColumnStretch(1, 1);
+        int line = 0;
+        for (const auto &[name, field] : fields) {
+            if (name.isEmpty()) grid->addWidget(field, line, 0, 1, 2);
+            else {
+                auto *label = new QLabel(QString(name).remove(QLatin1Char(':')));
+                label->setBuddy(field);
+                grid->addWidget(label, line, 0);
+                grid->addWidget(field, line, 1);
+            }
+            grid->setRowMinimumHeight(line, HEAD_ROW - 4);
+            ++line;
+        }
+        grid->setRowStretch(line, 1);
+        return box;
+    };
+    auto *step = new QWidget;
+    auto *stepRow = new QHBoxLayout(step);
+    stepRow->setContentsMargins(0, 0, 0, 0);
+    stepRow->addWidget(step_, 1);
+    stepRow->addWidget(refine_);
+    ownCommand_->setAccessibleName(tr("Own test:"));
+    table_->setShowGrid(false);
+    table_->setAlternatingRowColors(true);
+    log_->setPlaceholderText(tr("What the search does is listed here."));
+    for (QComboBox *choice : {preset_, scene_, testPreset_}) {
+        choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        choice->setMinimumContentsLength(12);
+    }
+    // The label's own words go into the tooltip; the row has room for the short form.
+    continuous_->setAccessibleName(continuous_->text());
+    continuous_->setToolTip(continuous_->text() + QLatin1Char('\n') + continuous_->toolTip());
+    continuous_->setText(tr("Repeat confirmation until unchecked"));
+    auto *cards = new Triptych(
+        card(tr("Search"), "lens", {{tr("Mode"), mode_}, {tr("Level:"), level_}, {tr("Limit:"), limit_}, {tr("All-core start:"), allStart_}}),
+        card(tr("Search Controls"), "sliders", {{tr("Preset:"), preset_}, {tr("Step:"), step}, {tr("Verification:"), testPreset_}, {QString(), applyTuning_}}),
+        card(tr("Conditions"), "load", {{tr("CO search scene:"), scene_}, {tr("Own test:"), ownMinutes_}, {QString(), ownCommand_}, {QString(), continuous_}}));
+    glyphs::button(go_, "play");
+    glyphs::button(resume_, "play");
+    glyphs::button(stop_, "stop");
+    glyphs::button(saveResult_, "save");
+    glyphs::button(loadResult_, "copy");
+    glyphs::button(verifyBtn_, "shield");
+    glyphs::button(guardsBtn_, "missing");
+    glyphs::button(history, "history");
+    glyphs::button(archive, "archive");
+    glyphs::button(mapToggle, "cores");
+    glyphs::button(readme, "note");
+    centred({status_, estimate_});
+    for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) old->setEnabled(false);
+    const auto labels = findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+    for (QLabel *label : labels) if (label != status_ && label != estimate_) label->hide();  // the form's; the cards name the fields
+    for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) delete old;
+    v->insertWidget(0, cards);
+    v->insertWidget(1, status_);
+    v->insertWidget(2, coreProgress_);
+    v->insertWidget(3, (new ActionBar(strip({mapToggle, history, archive}), nullptr, strip({guardsBtn_, readme})))->bare(HEAD_ROW));
+    v->addWidget(estimate_);
+    v->addWidget(new ActionBar(strip({stop_, resume_}), new Keys(verifyBtn_, primary(go_), loadResult_), saveResult_));
+    split->setHandleWidth(theme::GAP_M);
+}
+
+/// Every setting updates the estimate; the preset and the ticks of the cores also act on the table.
+void CoSearchDialog::connectFields() {
     connect(refine_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     connect(continuous_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     connect(ownCommand_, &QLineEdit::textChanged, this, &CoSearchDialog::updateEstimate);
@@ -707,9 +737,10 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         saveSettings();
         updateEstimate();
     });
-    updateEstimate();
-    refreshTable();
+}
 
+/// The two timers of a running search: the guard over who owns the CPU, and the sensors.
+void CoSearchDialog::startWatches() {
     guard_ = new QTimer(this);
     guard_->setInterval(1000);
     connect(guard_, &QTimer::timeout, this, [this] {
@@ -732,14 +763,6 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     watch_ = new QTimer(this);
     watch_->setInterval(3000);
     connect(watch_, &QTimer::timeout, this, &CoSearchDialog::watchTick);
-    connect(saveResult_, &QPushButton::clicked, this, &CoSearchDialog::saveResultAs);
-    connect(loadResult_, &QPushButton::clicked, this, &CoSearchDialog::loadResultIntoStarts);
-    updateResultButtons();
-    connect(go_, &QPushButton::clicked, this, &CoSearchDialog::start);
-    connect(verifyBtn_, &QPushButton::clicked, this, &CoSearchDialog::verifyProfile);
-    connect(guardsBtn_, &QPushButton::clicked, this, &CoSearchDialog::manageCrashGuards);
-    connect(stop_, &QPushButton::clicked, this, &CoSearchDialog::cancel);
-    QTimer::singleShot(0, this, &CoSearchDialog::offerResume);
 }
 
 /// Live AMD MCA threshold counters (machinecheckN/<bank>/<block>/error_count, mode 0444): the kernel
@@ -1069,7 +1092,7 @@ void CoSearchDialog::saveSettings() const {
 
 bool CoSearchDialog::writeJournal() {
     if (!search_ || bootId_.isEmpty()) return false;
-    QDir().mkpath(stateDir());
+    QDir().mkpath(diagsrc::stateDir());
     // v3 stores the ALREADY selected candidate and whether it is still pending. On reboot,
     // report(false) updates exactly that candidate. A resolved journal must NOT replay it.
     QJsonObject peaks;
@@ -1198,13 +1221,7 @@ void CoSearchDialog::showAttemptHistory() {
         history->item(i, 3)->setForeground(QColor(a.value("pass").toBool() ? theme::OK : theme::DANGER));
     }
     for (int c = 0; c < 4; ++c) history->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
-    connect(filter, &QLineEdit::textChanged, history, [history](const QString &q) {
-        for (int r = 0; r < history->rowCount(); ++r) {
-            bool match = q.trimmed().isEmpty();
-            for (int c = 0; c < history->columnCount(); ++c) match |= history->item(r, c)->text().contains(q.trimmed(), Qt::CaseInsensitive);
-            history->setRowHidden(r, !match);
-        }
-    });
+    connect(filter, &QLineEdit::textChanged, history, [history](const QString &q) { TableFit::filter(history, q.trimmed()); });
     layout->addWidget(history, 1);
     auto *evidenceBtn = new QPushButton(tr("CCD Evidence and Decision Timeline")); layout->addWidget(evidenceBtn);
     QJsonArray topology;
@@ -1224,7 +1241,7 @@ void CoSearchDialog::showAttemptHistory() {
 }
 
 void CoSearchDialog::showSessionArchive() {
-    const QString archivePath = stateDir() + QStringLiteral("/co-search-runs.json");
+    const QString archivePath = diagsrc::stateDir() + QStringLiteral("/co-search-runs.json");
     auto entries = coarchive::read(archivePath);
     if (!entries) { QMessageBox::warning(this, tr("Session archive"), tr("The archive is unreadable, oversized or incompatible.")); return; }
     QDialog dlg(this); dlg.setObjectName(QStringLiteral("coSessionArchive")); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
@@ -1288,82 +1305,17 @@ void CoSearchDialog::showSessionArchive() {
         if (!QStringList{"json","xml","md"}.contains(QFileInfo(path).suffix().toLower()))
             path+=filter.contains("*.xml")?QStringLiteral(".xml"):filter.contains("*.md")?QStringLiteral(".md"):QStringLiteral(".json");
         // Never let an export overwrite recovery state (including aliases or links).
-        const auto target=QFileInfo(path); const auto state=QFileInfo(stateDir()).canonicalFilePath();
+        const auto target=QFileInfo(path); const auto state=QFileInfo(diagsrc::stateDir()).canonicalFilePath();
         const auto parent=QFileInfo(target.absolutePath()).canonicalFilePath();
         if (state.isEmpty() || parent.isEmpty() || parent==state || parent.startsWith(state+QLatin1Char('/')) || target.isSymLink() || target.exists()) {
             QMessageBox::warning(&dlg,tr("Session archive"),tr("Choose a new export file outside Centurion state.")); return;
         }
         QByteArray bytes;
-        if (path.endsWith(".md",Qt::CaseInsensitive)) {
-            // Export fixed labels and numeric fields only. Do not render archive text as markup.
-            QString md=QStringLiteral("# Centurion CO Search\n\n");
-            md+=tr("Unexpected reboots: %1").arg(record.value("reboots").toInt());
-            md+=QStringLiteral("\n\n")+tr("Verification passed: %1").arg(record.value("verification_passed").toBool()?tr("Yes"):tr("No"));
-            md+=QStringLiteral("\n\n")+tr("Stock reset confirmed: %1").arg(record.value("reset_ok").toBool()?tr("Yes"):tr("No"));
-            md+=QStringLiteral("\n\n| # | Core index | CO | Planned seconds | Result |\n|---:|---:|---:|---:|---|\n");
-            int number=0;
-            for (const auto &v:record.value("attempts").toArray()) {
-                const auto a=v.toObject();
-                auto cell=[&](const char *key) {
-                    return a.value(key).isDouble()?QString::number(a.value(key).toInt()):QStringLiteral("—");
-                };
-                const auto result=a.value("observed_result").toString();
-                const QString status=result=="interrupted"?tr("Interrupted"):
-                    !a.value("pass").isBool()?tr("Unknown"):a.value("pass").toBool()?tr("Pass"):tr("Fail");
-                md+=QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n")
-                    .arg(++number).arg(cell("core"),cell("value"),cell("planned_seconds"),status);
-            }
-            bytes=md.toUtf8();
-        } else if (path.endsWith(".xml", Qt::CaseInsensitive)) {
-            QXmlStreamWriter xml(&bytes);
-            xml.setAutoFormatting(true);
-            xml.writeStartDocument();
-            xml.writeStartElement("PhoronixTestSuite");
-            xml.writeStartElement("Generated");
-            xml.writeTextElement("Title", "Centurion CO Search");
-            xml.writeTextElement("Description", record.value("id").toString());
-            xml.writeEndElement();
-            xml.writeStartElement("System");
-            xml.writeTextElement("Identifier", record.value("id").toString());
-            xml.writeTextElement("Hardware", record.value("cpu_model").toString());
-            xml.writeTextElement("Software", record.value("bios").toString());
-            xml.writeEndElement();
-            xml.writeStartElement("Result");
-            xml.writeTextElement("Identifier","local/centurion-co-1.0.0");
-            xml.writeTextElement("Title","CO search attempts");
-            xml.writeTextElement("Scale","Attempts");
-            xml.writeTextElement("DisplayFormat","BAR_GRAPH");
-            xml.writeStartElement("Data");
-            xml.writeStartElement("Entry");
-            xml.writeTextElement("Identifier",record.value("id").toString());
-            xml.writeTextElement("Value",QString::number(record.value("attempts").toArray().size()));
-            xml.writeEndElement(); xml.writeEndElement(); xml.writeEndElement();
-            auto metric=[&](const QString &title,const QString &scale,int value) {
-                xml.writeStartElement("Result");
-                xml.writeTextElement("Identifier","local/centurion-co-1.0.0");
-                xml.writeTextElement("Title",title);
-                xml.writeTextElement("Scale",scale);
-                xml.writeTextElement("DisplayFormat","BAR_GRAPH");
-                xml.writeStartElement("Data");
-                xml.writeStartElement("Entry");
-                xml.writeTextElement("Identifier",record.value("id").toString());
-                xml.writeTextElement("Value",QString::number(value));
-                xml.writeEndElement(); xml.writeEndElement(); xml.writeEndElement();
-            };
-            metric("Unexpected reboots","Reboots",record.value("reboots").toInt());
-            metric("Verification passed","Boolean",int(record.value("verification_passed").toBool()));
-            if (record.value("verification_passed").toBool() && record.value("reset_ok").toBool())
-                for (const auto &v:record.value("topology").toArray()) {
-                    const auto core=v.toObject();
-                    if (!core.value("excluded").toBool() && core.value("value").isDouble())
-                        metric(QStringLiteral("CCD %1 slot %2").arg(core.value("ccd").toInt()).arg(core.value("slot").toInt()),
-                               "CO points",core.value("value").toInt());
-                }
-            const auto stock=record.value("initial_stock_chunks").toObject();
-            for (auto it=stock.constBegin();it!=stock.constEnd();++it)
-                metric(QStringLiteral("Stock CPU %1").arg(it.key()),"Chunks per 5 s",it.value().toInt());
-            xml.writeEndDocument();
-            if (xml.hasError()) { QMessageBox::warning(&dlg,tr("Session archive"),tr("XML export failed.")); return; }
+        if (path.endsWith(".md",Qt::CaseInsensitive)) bytes=coarchive::exportMarkdown(record);
+        else if (path.endsWith(".xml", Qt::CaseInsensitive)) {
+            const auto xml=coarchive::exportXml(record);
+            if (!xml) { QMessageBox::warning(&dlg,tr("Session archive"),tr("XML export failed.")); return; }
+            bytes=*xml;
         } else bytes=coarchive::encode(QJsonArray{record});
         QFile out(path);
         if (!out.open(QIODevice::WriteOnly|QIODevice::NewOnly) || !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || out.write(bytes)!=bytes.size() || !out.flush())
@@ -2053,7 +2005,7 @@ void CoSearchDialog::offerResume() {
         return;
     }
     const auto j = snapshot ? QJsonDocument::fromJson(*snapshot).object() : QJsonObject{};
-    const QString currentBoot = readBootId();
+    const QString currentBoot = diagsrc::bootId();
     const bool sameBoot = corecovery::sameBoot(currentBoot, j);
     auto removeJournal = [this, snapshot, reviewed]() {
         if (corecovery::remove(journalPath(), snapshot, reviewed)) return true;
@@ -2249,7 +2201,7 @@ void CoSearchDialog::offerResume() {
         // Capability probing was asynchronous: the reviewed journal, guards,
         // boot and topology must still be the same before any recovery write.
         if (corecovery::readJournal(journalPath()) != snapshot
-            || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard || readBootId()!=currentBoot
+            || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard || diagsrc::bootId()!=currentBoot
             || topology(s->cores()) != topology(coresOf(ryzen::detect()))) {
             QMessageBox::warning(this,tr("Resume CO search"),tr("Recovery journal or crash guards changed during review. Reopen the preview.")); return;
         }
@@ -2428,7 +2380,7 @@ void CoSearchDialog::launch() {
         replay_.reset();
         QMessageBox::warning(this, tr("Search locked"), tr("Wait for active tuning, CPU tests, cooling tests, firmware updates and backups to finish before starting CO Search.")); return;
     }
-    bootId_ = readBootId();
+    bootId_ = diagsrc::bootId();
     if (QUuid(bootId_).isNull()) { replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
     auto inhibit = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
         QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("Inhibit"));
@@ -3200,8 +3152,8 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
     guard_->stop();
     watch_->stop();
     // Persist a bounded evidence record. "passed" means only the tests run here, not curve stability.
-    QDir().mkpath(stateDir());
-    const QString path = stateDir() + "/co-search-runs.json";
+    QDir().mkpath(diagsrc::stateDir());
+    const QString path = diagsrc::stateDir() + "/co-search-runs.json";
     QJsonArray values, topology;
     if (search_) {
         for (int x : search_->values()) values << x;

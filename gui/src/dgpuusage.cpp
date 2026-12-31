@@ -1,8 +1,8 @@
 #include "dgpuusage.h"
+#include "diagsources.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -30,9 +30,7 @@ static QString rd(const QString &p) {
 }
 
 QString DgpuUsage::file() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/dgpu.json");
+    return diagsrc::stateDir() + QStringLiteral("/dgpu.json");
 }
 
 DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)> holders, QObject *parent)

@@ -913,7 +913,7 @@ mod tests {
 
     #[test]
     fn gui_co_floor_matches_specs() {
-        // gui/src/ryzentab.h coFloorFor(): -30 for family 0x19 models 80/64/68, -50 otherwise. Keep both in step.
+        // gui/src/ryzentopology.h coFloorFor(): -30 for family 0x19 models 80/64/68, -50 otherwise. Keep both in step.
         let gui = |family: u32, model: u32| if family == 0x19 && matches!(model, 80 | 64 | 68) { -30 } else { -50 };
         for family in [0x19, 0x1A] {
             for model in 0..256 {
@@ -922,7 +922,7 @@ mod tests {
                 }
             }
         }
-        let header = include_str!("../../../gui/src/ryzentab.h");
+        let header = include_str!("../../../gui/src/ryzentopology.h");
         assert!(header.contains("family == 0x19 && (model == 80 || model == 64 || model == 68) ? -30 : -50"));
     }
 

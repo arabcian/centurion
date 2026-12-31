@@ -16,9 +16,6 @@ pub mod fid {
     pub const GET_CLOCK_BOOST_MASK: u32 = 0x507B_4B59;
     pub const GET_CLOCK_BOOST_TABLE: u32 = 0x23F1_B133;
     pub const GET_CURRENT_VOLTAGE: u32 = 0x465F_9BCF;
-    pub const GET_CLOCK_BOOST_RANGES: u32 = 0x64B4_3A6A;
-    pub const GET_PERF_LIMITS: u32 = 0xE440_B867;
-    pub const GET_VOLT_BOOST_PERCENT: u32 = 0x9DF2_3CA1;
     pub const SET_CLOCK_BOOST_TABLE: u32 = 0x0733_E009;
     pub const THERM_CHANNEL_GET_STATUS: u32 = 0x65FE_3AAD;
     pub const REGISTER_OP: u32 = 0x2EB3_C140;
@@ -38,9 +35,6 @@ pub const CT_POINTS: usize = (CT_SIZE - CT_BASE) / CT_STRIDE;
 
 pub const MASK_SIZE: usize = 0x182C;
 pub const VOLT_SIZE: usize = 0x004C;
-pub const RANGES_SIZE: usize = 0x0928;
-pub const PERF_SIZE: usize = 0x030C;
-pub const VBOOST_SIZE: usize = 0x0028;
 
 /// Upward cap: +1000 MHz (Blackwell driver limit for positive offsets).
 pub const MAX_DELTA_KHZ: i64 = 1_000_000;

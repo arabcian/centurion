@@ -885,9 +885,30 @@ fn verified(old: &Observed, target: &Spec, actual: &Observed) -> bool {
         && actual.loader == old.loader
         && old.kernel.seq.checked_add(u64::from(target.name != "none")) == Some(actual.kernel.seq)
 }
+/// What a transition that failed left running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Retained,
+    Restored,
+    Unknown,
+}
+#[derive(Debug)]
+struct Failed {
+    message: String,
+    left: Left,
+}
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Failed { message, left: Left::Unknown }
+    }
+}
+/// The outcome is certain, so the recovery record has done its work.
+fn settled(result: &Result<Option<Observed>, Failed>) -> bool {
+    !matches!(result, Err(Failed { left: Left::Unknown, .. }))
+}
 /// `Ok(Some(actual))` is a verified change; `Ok(None)` means the target was
 /// already in place and nothing was commanded.
-fn transition(e: &impl Engine, target: &Spec) -> Result<Option<Observed>, String> {
+fn transition(e: &impl Engine, target: &Spec) -> Result<Option<Observed>, Failed> {
     let old = e.observe()?;
     e.preflight(&old, target)?;
     if old.spec == *target {
@@ -909,15 +930,13 @@ fn transition(e: &impl Engine, target: &Spec) -> Result<Option<Observed>, String
         .map(String::as_str)
         .unwrap_or("scheduler readback mismatch");
     if old.spec.backend == Backend::Loader && command.is_err() {
-        return Err(format!(
-            "{detail}; loader outcome unknown, recovery pending"
-        ));
+        return Err(format!("{detail}; loader outcome unknown, recovery pending").into());
     }
     let actual = e
         .observe()
         .map_err(|_| format!("{detail}; scheduler ownership unknown, recovery pending"))?;
     if actual == old {
-        return Err(format!("{detail}; previous scheduler retained"));
+        return Err(Failed { message: format!("{detail}; previous scheduler retained"), left: Left::Retained });
     }
     if actual.loader == old.loader
         && actual.spec == Spec::none(old.spec.backend)
@@ -927,11 +946,9 @@ fn transition(e: &impl Engine, target: &Spec) -> Result<Option<Observed>, String
         && e.wait(&old.spec, &old.loader)
             .is_ok_and(|o| verified(&actual, &old.spec, &o))
     {
-        return Err(format!("{detail}; previous scheduler and mode restored"));
+        return Err(Failed { message: format!("{detail}; previous scheduler and mode restored"), left: Left::Restored });
     }
-    Err(format!(
-        "{detail}; previous scheduler not verified, recovery pending"
-    ))
+    Err(format!("{detail}; previous scheduler not verified, recovery pending").into())
 }
 pub fn baseline() -> Option<String> {
     recovery_gate().ok()?;
@@ -1007,18 +1024,11 @@ pub fn write(value: &str) -> Result<(), String> {
             let _ = std::fs::remove_file(LOADER_RECORD);
         }
     }
-    let result = result.map(|_| ());
-    if recovery_pending()
-        && (result.is_ok()
-            || result.as_ref().is_err_and(|e| {
-                e.ends_with("previous scheduler retained")
-                    || e.ends_with("previous scheduler and mode restored")
-            }))
-    {
+    if recovery_pending() && settled(&result) {
         std::fs::remove_file(RECOVERY)
             .map_err(|e| format!("sched_ext recovery receipt removal: {e}"))?;
     }
-    result
+    result.map(|_| ()).map_err(|e| e.message)
 }
 pub fn same(orig: &str, data: &str) -> bool {
     if orig == data {
@@ -1160,6 +1170,7 @@ mod tests {
         reject: Cell<bool>,
         fail: Cell<bool>,
         foreign: Cell<bool>,
+        ignored: Cell<bool>,
     }
     impl Engine for Fake {
         fn observe(&self) -> Result<Observed, String> {
@@ -1174,6 +1185,9 @@ mod tests {
         }
         fn change(&self, at: &Observed, t: &Spec) -> Result<(), String> {
             self.calls.borrow_mut().push(t.clone());
+            if self.ignored.get() {
+                return Err("not taken".into());
+            }
             if self.fail.replace(false) {
                 let s = if self.foreign.get() {
                     spec(at.spec.backend, "rusty", "auto")
@@ -1202,7 +1216,30 @@ mod tests {
             reject: Cell::new(false),
             fail: Cell::new(false),
             foreign: Cell::new(false),
+            ignored: Cell::new(false),
         }
+    }
+    #[test]
+    fn only_a_certain_outcome_ends_the_recovery_record() {
+        let run = |b, set: fn(&Fake)| {
+            let f = fake(b);
+            set(&f);
+            transition(&f, &spec(b, "bpfland", "auto"))
+        };
+        for (backend, set, left, end) in [
+            (Backend::Direct, (|f| f.ignored.set(true)) as fn(&Fake), Left::Retained, "previous scheduler retained"),
+            (Backend::Direct, |f| f.fail.set(true), Left::Restored, "previous scheduler and mode restored"),
+            (Backend::Direct, |f| { f.fail.set(true); f.foreign.set(true); }, Left::Unknown, "previous scheduler not verified, recovery pending"),
+            (Backend::Loader, |f| f.fail.set(true), Left::Unknown, "loader outcome unknown, recovery pending"),
+            (Backend::Direct, |f| f.reject.set(true), Left::Unknown, "refused"),
+        ] {
+            let r = run(backend, set);
+            assert_eq!(settled(&r), left != Left::Unknown, "{end}");
+            let e = r.unwrap_err();
+            assert!(e.message.ends_with(end), "{}", e.message);
+            assert_eq!(e.left, left, "{end}");
+        }
+        assert!(settled(&run(Backend::Direct, |_| {})));
     }
     #[test]
     fn exact_scheduler_and_mode_roundtrip() {
@@ -1245,6 +1282,7 @@ mod tests {
         f.fail.set(true);
         assert!(transition(&f, &spec(Backend::Direct, "bpfland", "gaming"))
             .unwrap_err()
+            .message
             .contains("restored"));
         assert_eq!(f.observe().unwrap().spec.name, "lavd");
         assert_eq!(f.calls.borrow().len(), 2);

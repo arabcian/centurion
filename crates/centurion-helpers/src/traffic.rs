@@ -9,12 +9,11 @@
 //! Totals: /var/lib/centurion/traffic.json, 90 days, 256 programs per day (the rest under "(other)").
 //! 0640 root:wheel like connections.log: the program names are personal data.
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
 
 pub const FILE: &str = "/var/lib/centurion/traffic.json";
 pub const DAYS_KEPT: usize = 90;
@@ -61,7 +60,7 @@ pub struct CtEvent {
 }
 
 /// Netlink attributes of a payload: (type without the nested/byte-order flags, data).
-fn attrs(mut b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+pub(crate) fn attrs(mut b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
     std::iter::from_fn(move || {
         if b.len() < 4 { return None; }
         let len = u16::from_ne_bytes([b[0], b[1]]) as usize;
@@ -164,11 +163,11 @@ pub fn local_day(secs: u64) -> String {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Tot {
-    pub tx: u64,
-    pub rx: u64,
     pub conns: u64,
+    pub rx: u64,
+    pub tx: u64,
 }
 
 /// day → program → totals.
@@ -206,7 +205,7 @@ impl Ledger {
     /// (no intermediate Value tree) and abandoned as soon as it would exceed `limit` bytes.
     pub fn to_bytes(&self, limit: u64) -> Result<Vec<u8>, String> {
         let mut out = Capped { buf: Vec::new(), limit };
-        serde_json::to_writer(&mut out, &FileView(self)).map_err(|_| "traffic totals exceed the size limit".to_string())?;
+        serde_json::to_writer(&mut out, &FileView { days: &self.days, version: 1 }).map_err(|_| "traffic totals exceed the size limit".to_string())?;
         Ok(out.buf)
     }
 
@@ -235,69 +234,29 @@ impl Ledger {
         l
     }
 
-    /// The saved totals; a missing or unreadable file starts an empty ledger.
-    pub fn load() -> Ledger {
-        crate::read_root_file(FILE, MAX_FILE).map(|s| Ledger::from_json(&s)).unwrap_or_default()
+    /// The saved totals, for the daemon that saves them again. A missing file starts an empty ledger; one that
+    /// cannot be read is set aside first (`crate::set_aside`).
+    pub fn load(path: &str) -> Ledger {
+        let text = crate::read_root_file(path, MAX_FILE)
+            .filter(|s| serde_json::from_str::<Value>(s).is_ok_and(|v| v["days"].is_object()));
+        match text {
+            Some(s) => Ledger::from_json(&s),
+            None => { crate::set_aside(path); Ledger::default() }
+        }
     }
 
     /// Writes the file 0640 root:`gid` (0600 when there is no such group), atomically.
     pub fn save(&self, gid: Option<u32>) -> Result<(), String> {
         crate::secure_dir("/var/lib/centurion")?;
         let body = self.to_bytes(MAX_FILE)?;
-        let tmp = format!("{FILE}.{}.tmp", std::process::id());
-        let _ = std::fs::remove_file(&tmp);
-        let mode = if gid.is_some() { 0o640 } else { 0o600 };
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
-        if let Some(g) = gid { unsafe { libc::fchown(f.as_raw_fd(), 0, g); } }
-        let res = f.write_all(&body).and_then(|_| f.sync_all());
-        drop(f);
-        res.and_then(|_| std::fs::rename(&tmp, FILE)).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{FILE}: {e}")
-        })
+        crate::write_root_file_mode(FILE, &body, if gid.is_some() { 0o640 } else { 0o600 }, gid)
     }
 }
 
-/// Version 1 of the file, borrowed from a ledger: {"days":{day:{program:{"conns","rx","tx"}}},"version":1}.
-/// Keys in the order serde_json's default (sorted) map gives `to_json`, so the bytes are the same.
-struct FileView<'a>(&'a Ledger);
-struct DayView<'a>(&'a BTreeMap<String, Tot>);
-
-impl serde::Serialize for FileView<'_> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        struct Days<'a>(&'a BTreeMap<String, BTreeMap<String, Tot>>);
-        impl serde::Serialize for Days<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                s.collect_map(self.0.iter().map(|(day, progs)| (day, DayView(progs))))
-            }
-        }
-        let mut m = s.serialize_map(Some(2))?;
-        m.serialize_entry("days", &Days(&self.0.days))?;
-        m.serialize_entry("version", &1)?;
-        m.end()
-    }
-}
-
-impl serde::Serialize for DayView<'_> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        struct Totals<'a>(&'a Tot);
-        impl serde::Serialize for Totals<'_> {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                let mut m = s.serialize_map(Some(3))?;
-                m.serialize_entry("conns", &self.0.conns)?;
-                m.serialize_entry("rx", &self.0.rx)?;
-                m.serialize_entry("tx", &self.0.tx)?;
-                m.end()
-            }
-        }
-        let mut m = s.serialize_map(Some(self.0.len()))?;
-        for (name, t) in self.0 { m.serialize_entry(name, &Totals(t))?; }
-        m.end()
-    }
-}
+/// Version 1 of the file, borrowed from a ledger. Its fields and those of `Tot` stand in the order serde_json's
+/// default (sorted) map gives `to_json`, so the bytes are the same.
+#[derive(Serialize)]
+struct FileView<'a> { days: &'a BTreeMap<String, BTreeMap<String, Tot>>, version: u8 }
 
 /// A Vec<u8> writer that fails once more than `limit` bytes were written.
 struct Capped { buf: Vec<u8>, limit: u64 }
@@ -426,6 +385,18 @@ mod tests {
         }
         assert!(l.to_json().to_string().len() as u64 > MAX_FILE);
         assert!(l.to_bytes(MAX_FILE).is_err());
+    }
+
+    #[test]
+    fn unreadable_totals_are_set_aside() {
+        let p = std::env::temp_dir().join(format!("centurion-traffic-{}", std::process::id()));
+        let (path, aside) = (p.to_str().unwrap(), format!("{}.unreadable", p.display()));
+        assert_eq!(Ledger::load(path), Ledger::default());
+        assert!(!std::path::Path::new(&aside).exists(), "no file is not a failure");
+        std::fs::write(&p, r#"{"days": {"2026-01-01": {"cur"#).unwrap();
+        assert_eq!(Ledger::load(path), Ledger::default());
+        assert!(!p.exists() && std::fs::read(&aside).unwrap().ends_with(b"cur"));
+        std::fs::remove_file(&aside).unwrap();
     }
 
     #[test]

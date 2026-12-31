@@ -2,10 +2,11 @@
 from pathlib import Path
 import unittest
 import re
+from sourcebody import whole
 root=Path(__file__).resolve().parents[1]
 class ViewerContract(unittest.TestCase):
     def test_snapshot_only(self):
-        s=(root/'src/optimizetab.cpp').read_text(); s=s[s.index('const auto viewCalibration'):s.index('auto *presetDiff')]
+        s=(root/'src/calibrationdatadialog.cpp').read_text()
         self.assertIn('QIODevice::ReadOnly',s)
         self.assertIn('f.read((8LL<<20)+1)',s)
         self.assertIn('size()>20000',s)
@@ -26,9 +27,10 @@ class ViewerContract(unittest.TestCase):
         self.assertIsNotNone(viewer)
         self.assertEqual(writer.group(1),viewer.group(1))
     def test_prediction_and_weight_guards(self):
-        s=(root/'src/optimizetab.cpp').read_text()
+        s=(root/'src/calibrationdatadialog.cpp').read_text()
         self.assertIn('calibrationmath::prediction(mu.toDouble(),sd.toDouble(),obs.toDouble())',s)
         self.assertIn('gap || group!=previousGroup',s)
+        s=whole(root/'src/optimizetab.cpp')
         self.assertIn('effectiveKnown.at(i)',s)
         self.assertIn('values.constBegin()',s)
         self.assertIn('values.constEnd()',s)

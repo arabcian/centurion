@@ -76,6 +76,7 @@ int main(int argc, char **argv) {
         QFile saved(DgpuUsage::file());
         CHECK(saved.open(QIODevice::ReadOnly));
         if (saved.isOpen()) CHECK(saved.readAll().contains("\"asleep_ms\":11000"));
+        CHECK((saved.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther)) == 0);  // it names processes
     }
     CHECK(QDir().mkpath(parent));
     for (const QByteArray &bytes : {QByteArray("{"), QByteArray("[]"), QByteArray("{\"days\":[]}"),

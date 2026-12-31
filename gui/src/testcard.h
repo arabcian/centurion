@@ -7,9 +7,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 
 namespace testcard {
+/// The program of a test: in PATH, else in `first`, /usr/local/bin and /usr/bin.
+inline QString findTool(const QString &name, const QStringList &first = {}) {
+    const QString p = QStandardPaths::findExecutable(name);
+    return p.isEmpty() ? QStandardPaths::findExecutable(name, first + QStringList{QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")}) : p;
+}
+
 /// A picture and one short sentence; the full text of `intro` moves to its tooltip.
 inline void head(QVBoxLayout *root, const QString &area, QLabel *intro, const QString &brief) {
     intro->setToolTip(intro->text());

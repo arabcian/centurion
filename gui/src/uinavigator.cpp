@@ -1,4 +1,5 @@
 #include "uinavigator.h"
+#include "guisettings.h"
 #include "navigationtargets.h"
 #include <QMessageBox>
 #include "experimentalui.h"
@@ -261,7 +262,7 @@ void open(QTabWidget *tabs, QWidget *parent) {
     destinations.erase(std::remove_if(destinations.begin(), destinations.end(), [&](const Destination &d) {
         return !d.stableTarget.isEmpty() && stableCounts.value(d.stableTarget) != 1;
     }), destinations.end());
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings settings = guisettings::open();
     const QString favoriteKey = QStringLiteral("ui/navigation_favorites_v1");
     const auto selectedFavorite = [&]() -> QString {
         const auto *item = results->currentItem();

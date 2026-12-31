@@ -376,7 +376,7 @@ fn vr_read(m: &Msr, cmd: u64) -> io::Result<u64> {
     // Never overwrite a command another agent (BIOS/SMM, other tool) still has in flight.
     m.wait_idle(MSR_VR_MAILBOX_IF, VR_RUN)?;
     m.write(MSR_VR_MAILBOX_IF, cmd | VR_RUN)?;
-    m.wait_idle(MSR_VR_MAILBOX_IF, VR_RUN)?;
+    m.wait_done(MSR_VR_MAILBOX_IF, VR_RUN)?;
     m.read(MSR_VR_MAILBOX_DATA)
 }
 
@@ -485,7 +485,13 @@ impl Msr {
             if v & busy == 0 { return Ok(v); }
             if i < 100 { std::hint::spin_loop(); } else { std::thread::sleep(std::time::Duration::from_micros(10)); }
         }
-        Err(io::Error::new(io::ErrorKind::TimedOut, "mailbox stays busy (bit 63) — command not sent"))
+        Err(io::Error::new(io::ErrorKind::TimedOut, format!("mailbox stays busy (bit {}) — command not sent", busy.trailing_zeros())))
+    }
+    /// `wait_idle` for a command that is already sent: a timeout now must not read as "nothing written".
+    fn wait_done(&self, reg: u64, busy: u64) -> io::Result<u64> {
+        self.wait_idle(reg, busy).map_err(|e| if e.kind() == io::ErrorKind::TimedOut {
+            io::Error::new(io::ErrorKind::TimedOut, format!("mailbox did not complete the command (bit {} stays set) — result unknown", busy.trailing_zeros()))
+        } else { e })
     }
     /// One OC-mailbox transaction with the run/busy protocol (bit 63) the kernel's
     /// intel_turbo_max_3 driver uses: wait idle → write → wait for completion → response.
@@ -494,10 +500,7 @@ impl Msr {
     fn oc_cmd(&self, cmd: u64) -> io::Result<u64> {
         self.wait_idle(MSR_OC_MAILBOX, 1 << 63)?;
         self.write(MSR_OC_MAILBOX, cmd)?;
-        // The command is already sent here: a timeout now must not read as "nothing written".
-        self.wait_idle(MSR_OC_MAILBOX, 1 << 63).map_err(|e| if e.kind() == io::ErrorKind::TimedOut {
-            io::Error::new(io::ErrorKind::TimedOut, "mailbox did not complete the command (bit 63 stays set) — result unknown")
-        } else { e })
+        self.wait_done(MSR_OC_MAILBOX, 1 << 63)
     }
     /// One OC-mailbox round trip, atomic against every other user of this
     /// lock (GUI helper, daemon, CLI).

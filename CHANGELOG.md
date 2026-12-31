@@ -12,6 +12,34 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **After this update, apply each NVIDIA profile you use once from the unlocked window**: the ones in scenes, and "GAMING" for game mode. *Waiting for
   approval…* lists both, and its count in Optimizations → Presets includes them. Apply Profile asks for the PIN when the profile is not approved.
 
+### Fixed: findings of the December security, privacy and stability audit
+- **System backup:** an image that fails its verification is marked. No increment continues it, and "keep the newest" removes it before any good image.
+- **OpenRC modules file:** added lines may only set module names and plain module arguments; a command hidden in the quotes was accepted before.
+- **modprobe settings:** a backslash can no longer hide an `install` command from the check.
+- **sysctl and udev settings:** `fs.binfmt_misc` keys are refused; they can register an interpreter that setuid programs run through.
+- **Configuration restore:** a scene file that cannot be read is left out and named, instead of being restored with the program it may start.
+- **Configuration restore:** files that could not be restored are shown, a restore that stops halfway names the system files it already replaced, and a crash can no longer leave a user file half-written.
+- **Crash and boot history:** the record is kept under its size limit by dropping the oldest boots, and a file that cannot be read is set aside. It was replaced by an empty one before.
+- **Firmware updates (fwupd):** Quit in the tray and a logout wait while an update is written; Centurion could close and end it before.
+- **System backup:** the page warns when the image is not encrypted, and asks first when the folder's filesystem cannot keep it from other users.
+- **Crash records:** the archive of kernel crash logs (`/var/lib/centurion/pstore`) is readable by root only; existing files are tightened too.
+- **Game history:** `game-sessions.jsonl` is readable by you only, and Optimizations → Game launch has a button to delete it.
+- **Uninstalling:** the list of data that stays is complete, and the Arch, Debian, Fedora and Gentoo packages show it too.
+- **Traffic per program:** the Traffic tab can delete the saved totals, also while counting is on.
+- **`centurion-sysdump.py`:** MAC addresses, disk ids, UUIDs, asset tags and the host name are left out or replaced, and the file is for root only.
+- **System restore:** asks first when an image does not belong to root, because somebody else may have changed it.
+- **Calibration with `--dir`:** the test files in a folder of yours can no longer be redirected to another place through a link.
+- The memory test puts a record on file when it starts, so a machine that goes down during the test shows as such afterwards.
+- A record that is there but cannot be read (data used per program, tuning outcomes, memory and CPU test history) is no longer replaced by an empty one: the helpers set it aside as `.unreadable`, the tests leave it and say the result was not saved.
+- The diagnostics report also hides the user name in `/run/media` and `/media` paths, unlabelled UUIDs and the host name in systemd's boot message; WMI GUIDs stay readable.
+- **Health Center:** Background Record… turns off the sampling done while the window is closed, and deletes that record. It stays on by default.
+- The dGPU wake and battery histories and the exported kernel log and connection lists are readable by you only.
+- **System restore:** a restore that stops halfway leaves `CENTURION-RESTORE-INCOMPLETE` in the target and says so; it is removed when the restore finishes.
+- **Start at login:** Centurion asks its helper a second time, with more patience, before it takes a slow answer for an unsupported machine and closes.
+- **Game history:** the last 500 sessions are kept, older ones are removed.
+- **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
+- `centurion-purge` and `uninstall.sh --purge` delete stored data by tool or by kind (settings, history, logs, results…). They ask about each group, keep by default and never touch BIOS memory backups or system images.
+
 ### Fixed: tests that failed while a package was being built
 - The tests that run during the build no longer depend on the laptop that builds. They read its model name, its power limits, its TLP settings and its
   default font, so a Legion Pro 5 16IRX8 with TLP failed tests that pass elsewhere. A slow or busy processor now gets more time in the GPU stress tool's

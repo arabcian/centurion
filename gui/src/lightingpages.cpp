@@ -1,4 +1,5 @@
 #include "lightingpages.h"
+#include "guisettings.h"
 #include "pageparts.h"
 #include "theme.h"
 
@@ -17,7 +18,7 @@ namespace {
 constexpr auto PageKey = "lighting/page";
 
 QSettings guiSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 QColor themed(const char *hex) { return QColor(QString::fromLatin1(hex)); }

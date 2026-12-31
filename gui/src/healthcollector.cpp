@@ -8,7 +8,8 @@
 // two.
 //
 //   centurion-health-collector          sample now, then every five minutes (a process sample needs 9 minutes'
-//                                       spacing, a PipeWire sample 4.5 minutes)
+//                                       spacing, a PipeWire sample 4.5 minutes); nothing while
+//                                       gui.ini has health/collect_in_background=false
 //   centurion-health-collector --once   one sample, then exit
 #include "diagsources.h"
 #include "healthcenter.h"
@@ -47,8 +48,10 @@ int main(int argc, char **argv) {
     }
     QTimer timer;
     timer.setTimerType(Qt::VeryCoarseTimer);
-    QObject::connect(&timer, &QTimer::timeout, sample);
+    // The setting is read each time: Health Center → Background Record… takes effect without a new login.
+    const auto sampleIfOn = [&sample] { if (healthcenter::collectInBackground()) sample(); };
+    QObject::connect(&timer, &QTimer::timeout, sampleIfOn);
     timer.start(5 * 60 * 1000);
-    QTimer::singleShot(0, sample);
+    QTimer::singleShot(0, sampleIfOn);
     return app.exec();
 }

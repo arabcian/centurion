@@ -19,6 +19,7 @@
 #include "tuneissues.h"
 #include <unistd.h>
 #include "unlock.h"
+#include "userhelper.h"
 
 #include <QCheckBox>
 #include <QClipboard>
@@ -1009,10 +1010,10 @@ void Page::checkNow() {
     checking_ = p;
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { checking_ = nullptr; p->deleteLater(); } });
     connect(p, &QProcess::finished, this, [this, p] {
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         checking_ = nullptr;
         p->deleteLater();
-        showChecked(QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object());
+        showChecked(userhelper::lastJsonLine(out));
     });
     QTimer::singleShot(CHECK_LIMIT_MS, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     p->start(program, {});
@@ -1490,10 +1491,10 @@ void Page::forecastNow() {
         updateBars();
     });
     connect(p, &QProcess::finished, this, [this, p, key, table](int code, QProcess::ExitStatus status) {
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         asking_ = nullptr;
         p->deleteLater();
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (status != QProcess::NormalExit || code != 0 || !d.value("ok").toBool()) {
             forecast_.state = Forecast::Failed;
             failedKey_ = key + table;

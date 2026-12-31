@@ -22,6 +22,7 @@ class QJsonObject;
 class QLabel;
 class QPushButton;
 class QTreeWidget;
+namespace sleepadvice { struct Sleep; }
 
 class SleepPage : public QWidget {
     Q_OBJECT
@@ -37,7 +38,7 @@ private:
     void historyWorkspace();
     QList<QJsonObject> historyRows_;
     void fillWake();
-    void fillAdvice(const QList<QJsonObject> &rowsOldestFirst);
+    void fillAdvice(const QList<sleepadvice::Sleep> &oldestFirst);
     void setWake(const QString &dev, bool on);
     void diagnose();
     void showDiagnosis(const QJsonObject &r);

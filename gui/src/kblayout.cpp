@@ -1,5 +1,6 @@
 #include "kblayout.h"
 #include "consolelog.h"
+#include "guisettings.h"
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDir>
@@ -208,7 +209,7 @@ QList<Key> forUsages(const QSet<int> &usages) {
 namespace {
 
 QSettings guiSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 constexpr auto LegendsKey = "lighting/key_legends";
 

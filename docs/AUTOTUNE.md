@@ -516,7 +516,7 @@ Run the ordinary `--verify` separately for the selected preset. No IO/device cha
 
 ## Field evidence: real games (A/B)
 
-Centurion records game launches in `~/.local/state/centurion/game-sessions.jsonl`. Enable
+Centurion records the last 500 game launches in `~/.local/state/centurion/game-sessions.jsonl`. Enable
 *A/B field comparison* under Optimizations → Game launch to alternate between skipping
 the game preset (A) and applying it (B). Set `CENTURION_GAME_WORKLOAD` in the launcher to
 the same label when repeating the same game build, test route, resolution and graphics
@@ -1337,7 +1337,6 @@ sudo centurion-calibrate --budget 30 --only @thp   # the THP family only (also @
 sudo centurion-calibrate --only @io --dir /mnt/games   # storage only, measured on the games disk
 sudo centurion-calibrate --budget 30 --phase load  # load phase only
 sudo centurion-calibrate --seed 7 --no-confirm     # other random design; skip the confirmation runs
-sudo centurion-calibrate --oat                     # legacy one-knob-at-a-time flow
 centurion-calibrate --parked --verdicts            # settings left out of calibration, and what the data say about the others
 sudo centurion-calibrate --park KEY                # leave a setting out; --unpark KEY measures it again
 centurion-calibrate --show                         # effects per value (n = evidence), pair/triple interactions, model quality
@@ -1354,12 +1353,11 @@ All options:
 | `--phase idle,load,io,dev\|both` | only these phases (default `both` = all) |
 | `--only K1,K2,…` | only these keys; group aliases `@thp` (thp group, defrag, shmem, mTHP sizes), `@mem` (Memory), `@cpu` (CPU), `@sched` (Scheduler), `@io` (Storage rows + dirty window) |
 | `--groups G1,G2,…` | only these groups of knobs: `cpu`, `idle` (sleep and wake-ups), `sched` (timing), `balance` (core placement), `bore`, `memory`, `thp`, `storage`, `devices`. Every tested knob is in exactly one |
-| `--thorough` | every measurement window ×1.6 and a 512 MiB I/O file (less noise, slower runs; `--oat`: two rounds per knob) |
+| `--thorough` | every measurement window ×1.6 and a 512 MiB I/O file (less noise, slower runs) |
 | `--dir PATH` | directory for the storage suite's temporary files, on the disk to measure (default: first of `/var/tmp`, `/var/cache`, `/home`, `/` on a local disk) |
 | `--seed N` | another random design (default fixed, so a session is reproducible) |
 | `--goal G --own-weights JSON` | plan the runs for these Autotune weights too, besides the four goals (*Calibrate now* offers it when the goal's weights are changed) |
 | `--no-confirm` | skip the confirmation runs of the predicted optima |
-| `--oat` | legacy one-knob-at-a-time flow (no interactions, no IO phase) |
 | `--list` | the plan: knobs and values, excluded keys and why, depth or progressive stage per phase, runs and time, rows logged (no root needed) |
 | `--list --json [--need]` | the same as data, with the state of every group: coverage, minutes the first look still takes, knobs still open. `--need` also fits the model and ranks the groups by the expected loss of deciding with today's knowledge |
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
