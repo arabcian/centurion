@@ -615,14 +615,15 @@ static QString firmwarePresent(const QString &root, const QString &file) {
 }
 
 /// "Direct firmware load for X failed with error -2" (and "firmware: failed to load X"), newest last.
-static QMap<QString, QString> missingFirmware(const QList<diagsrc::LogLine> &kernel) {
+struct FirmwareMiss { QString driver, boot; };
+static QMap<QString, FirmwareMiss> missingFirmware(const QList<diagsrc::LogLine> &kernel) {
     static const QRegularExpression direct(QStringLiteral(R"(Direct firmware load for (\S+) failed with error (-?\d+))"));
     static const QRegularExpression failed(QStringLiteral(R"(firmware: failed to load (\S+) \((-?\d+)\))"));
-    QMap<QString, QString> out;  // file → "driver message"
+    QMap<QString, FirmwareMiss> out;  // by file
     for (const diagsrc::LogLine &l : kernel) {
         auto m = direct.match(l.text);
         if (!m.hasMatch()) m = failed.match(l.text);
-        if (m.hasMatch()) out.insert(m.captured(1), l.text.section(QLatin1Char(' '), 0, 1));
+        if (m.hasMatch()) out.insert(m.captured(1), {l.text.section(QLatin1Char(' '), 0, 1), l.boot});
     }
     return out;
 }
@@ -670,18 +671,18 @@ Report radios(const QList<diagsrc::LogLine> &kernel, const QString &root) {
     }
     if (!k.rows.isEmpty()) r.tables << k;
     // Missing firmware (any driver: the same evidence matters for GPU and audio firmware too).
-    const QMap<QString, QString> miss = missingFirmware(kernel);
+    const auto miss = missingFirmware(kernel);
     if (!miss.isEmpty()) {
         Table f;
         f.title = tr("Firmware the Kernel Could Not Load (Saved Kernel Log)");
         f.headers = {tr("File"), tr("Requested by"), tr("On disk now")};
         for (auto it = miss.cbegin(); it != miss.cend(); ++it) {
             const QString found = firmwarePresent(root, it.key());
-            f.add({it.key(), it.value(), found.isEmpty() ? tr("missing") : found}, found.isEmpty() ? Level::Review : Level::Info);
+            f.add({it.key(), it.value().driver, found.isEmpty() ? tr("missing") : found}, found.isEmpty() ? Level::Review : Level::Info);
             if (found.isEmpty() && (it.key().contains(QStringLiteral("mediatek")) || it.key().contains(QStringLiteral("iwlwifi")) || it.key().contains(QStringLiteral("rtw")) ||
                                     it.key().contains(QStringLiteral("ath")) || it.key().contains(QStringLiteral("brcm")) || it.key().contains(QStringLiteral("BT_RAM"))))
                 r.add(Level::Attention, tr("Radio firmware %1 is missing").arg(it.key()),
-                      tr("%1 asked for it and the file is not installed. Drivers sometimes try several versions; it matters if the adapter does not work.").arg(it.value()),
+                      tr("%1 asked for it and the file is not installed. Drivers sometimes try several versions; it matters if the adapter does not work.").arg(it.value().driver),
                       tr("Install / update the firmware package (Gentoo: sys-kernel/linux-firmware; check its USE / savedconfig selection)."));
         }
         f.note = tr("Some drivers ask for optional or newer files first and fall back quietly; a missing file matters when its device does not work.");
@@ -1839,10 +1840,7 @@ Report kernelDeps(const QString &config, const QList<diagsrc::LogLine> &kernel, 
                   tr("%1+ .xz files and CONFIG_FW_LOADER_COMPRESS_XZ is not set.").arg(xz), tr("Enable CONFIG_FW_LOADER_COMPRESS_XZ, or install the firmware uncompressed."));
     }
     // Firmware the kernel asked for and did not get.
-    static const QRegularExpression direct(QStringLiteral(R"(Direct firmware load for (\S+) failed with error (-?\d+))"));
-    QMap<QString, QPair<QString, QString>> miss;
-    for (const diagsrc::LogLine &l : kernel)
-        if (const auto m = direct.match(l.text); m.hasMatch()) miss.insert(m.captured(1), {l.text.section(QLatin1Char(' '), 0, 1), l.boot});
+    const auto miss = missingFirmware(kernel);
     if (!miss.isEmpty()) {
         Table f;
         f.title = tr("Firmware Files the Kernel Could Not Load");
@@ -1851,7 +1849,7 @@ Report kernelDeps(const QString &config, const QList<diagsrc::LogLine> &kernel, 
         for (auto m = miss.cbegin(); m != miss.cend(); ++m) {
             const QString found = firmwarePresent(root, m.key());
             if (found.isEmpty()) ++still;
-            f.add({m.key(), m.value().first, m.value().second, found.isEmpty() ? tr("missing") : found}, found.isEmpty() ? Level::Review : Level::Info);
+            f.add({m.key(), m.value().driver, m.value().boot, found.isEmpty() ? tr("missing") : found}, found.isEmpty() ? Level::Review : Level::Info);
         }
         f.note = tr("Drivers often try newer or optional files first and fall back without a word; a missing file matters when its device misbehaves.");
         r.tables << f;

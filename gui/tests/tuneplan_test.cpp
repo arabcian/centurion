@@ -185,6 +185,9 @@ static void catalogue() {
     CHECK(!found("takılma").isEmpty() && found("takılma") == found("takilma") && found("takılma") == found("stutter"));
     CHECK(found("ses çıtırtısı").isEmpty() == false && found("ses çıtırtısı").contains("snd.hda_power_save"));
     CHECK(found("vm.swappiness") == QStringList{"vm.swappiness"} && found("swappiness zram").contains("vm.swappiness") && found("xyzzy").isEmpty() && found("  ").isEmpty());
+    // Lower case i written as i and a combining dot is another letter to a search.
+    for (const Entry &e : ENTRIES) CHECK(!QString::fromUtf8(e.words).contains(QChar(0x0307)));
+    CHECK(found("izin").contains("net.tcp_max_reordering") && found("ilk").contains("net.tcp_base_mss"));
     CHECK(rank(Searchable::of("vm.swappiness", "Swap tendency", "", "", ""), "swap") > rank(Searchable::of("vm.page_cluster", "Read-ahead", "", "", ""), "swap"));
 }
 

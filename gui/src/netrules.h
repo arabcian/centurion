@@ -10,6 +10,8 @@
 QList<int> expandPorts(const QString &text, int max);
 /// A port list for a firewall rule (any size of range); empty text is valid and means every port.
 bool validPortList(const QString &text);
+/// What netguard's parse_nets accepts: an address, a CIDR block (not /0), or "a - b" / "a-b" of one family.
+bool validNetEntry(const QString &text);
 /// A firewall rule's remote side: empty, "lan", or addresses, CIDR blocks and "a - b" ranges separated by commas.
 bool validRemote(const QString &text);
 /// A network interface name, optionally ending in * ("wg*"), 15 characters in all; empty is valid.
