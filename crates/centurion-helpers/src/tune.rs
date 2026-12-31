@@ -2739,32 +2739,26 @@ pub fn online_cpus() -> Vec<usize> { read(&Path::new(CPU_DIR).join("online")).ma
 
 pub const POWERD_MARK: &str = "/run/centurion/tune/powerd-paused.json";
 
-fn powerd_pids() -> Vec<i32> {
-    std::fs::read_dir("/proc").into_iter().flatten().flatten()
+/// Pids whose comm is `comm` under a /proc-like `root`.
+fn pids_by_comm(root: &Path, comm: &str) -> Vec<i32> {
+    std::fs::read_dir(root).into_iter().flatten().flatten()
         .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| read(Path::new(&format!("/proc/{pid}/comm"))).as_deref() == Some("nvidia-powerd"))
+        .filter(|pid| read(&root.join(pid.to_string()).join("comm")).as_deref() == Some(comm))
         .collect()
 }
 
-fn powerd_wait(running: bool, ms: u64) -> bool {
+/// Polls `done` for up to `ms`.
+fn wait_until(ms: u64, done: impl Fn() -> bool) -> bool {
     let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
     loop {
-        if powerd_pids().is_empty() != running { return true; }
+        if done() { return true; }
         if std::time::Instant::now() >= end { return false; }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
-/// `systemctl <action> nvidia-powerd` / `rc-service nvidia-powerd <action>`.
-fn powerd_service(action: &str) -> bool {
-    let bin = |c: &[&str]| c.iter().map(PathBuf::from).find(|p| crate::trusted_path(p));
-    let (bin, args) = if Path::new("/run/systemd/system").is_dir() {
-        (bin(&["/usr/bin/systemctl", "/bin/systemctl"]), [action, "nvidia-powerd.service"])
-    } else if Path::new("/run/openrc").is_dir() {
-        (bin(&["/sbin/rc-service", "/usr/sbin/rc-service", "/bin/rc-service", "/usr/bin/rc-service"]), ["nvidia-powerd", action])
-    } else { return false };
-    bin.and_then(|b| run_tool(&b, &args, std::time::Duration::from_secs(15))).is_some_and(|(ok, _)| ok)
-}
+fn powerd_pids() -> Vec<i32> { pids_by_comm(Path::new("/proc"), "nvidia-powerd") }
+fn powerd_wait(running: bool, ms: u64) -> bool { wait_until(ms, || powerd_pids().is_empty() != running) }
 
 // ── irqbalance ─────────────────────────────────────────────────────────────
 // A running irqbalance daemon rewrites smp_affinity_list every few seconds and quietly undoes
@@ -2773,23 +2767,8 @@ fn powerd_service(action: &str) -> bool {
 
 pub const IRQBALANCE_MARK: &str = "/run/centurion/tune/irqbalance-paused.json";
 
-/// Pids whose comm is "irqbalance" under a /proc-like `root`.
-pub fn irqbalance_pids_in(root: &Path) -> Vec<i32> {
-    std::fs::read_dir(root).into_iter().flatten().flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| read(&root.join(pid.to_string()).join("comm")).as_deref() == Some("irqbalance"))
-        .collect()
-}
-pub fn irqbalance_running() -> bool { !irqbalance_pids_in(Path::new("/proc")).is_empty() }
-
-fn irqbalance_wait(running: bool, ms: u64) -> bool {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-    loop {
-        if irqbalance_running() == running { return true; }
-        if std::time::Instant::now() >= end { return false; }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-}
+pub fn irqbalance_running() -> bool { !pids_by_comm(Path::new("/proc"), "irqbalance").is_empty() }
+fn irqbalance_wait(running: bool, ms: u64) -> bool { wait_until(ms, || irqbalance_running() == running) }
 
 /// Before an IRQ affinity write. Ok(true): it ran and is stopped now (marked); Ok(false): it was not
 /// running (no mark: restore will not start it). Err: still running.
@@ -2820,7 +2799,6 @@ fn resume_marked(running: impl Fn() -> bool, start: impl FnOnce() -> Result<(), 
     Ok(true)
 }
 
-/// `systemctl <action> <name>.service` / `rc-service <name> <action>` (name must be a plain daemon name).
 // ── per-task EEVDF slice ────────────────────────────────────────────────
 // Since 6.12 sched_setattr()'s sched_runtime is a slice request for a normal (fair) task, clamped by the
 // kernel to 100 µs..100 ms; 0 = back to the default slice. Inherited by new threads, fork and exec.
@@ -2899,6 +2877,7 @@ pub fn zram_action(action: &str) -> Result<usize, String> {
     if errs.len() == devs.len() { Err(errs.join("; ")) } else { Ok(devs.len() - errs.len()) }
 }
 
+/// `systemctl <action> <name>.service` / `rc-service <name> <action>` (name must be a plain daemon name).
 pub fn service_ctl(name: &str, action: &str) -> bool {
     if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !matches!(action, "start" | "stop") { return false; }
     let bin = |c: &[&str]| c.iter().map(PathBuf::from).find(|p| crate::trusted_path(p));
@@ -2958,7 +2937,7 @@ pub fn powerd_pause() -> Result<bool, String> {
     // Marked before it is touched: a powerd stopped without a mark would never come back.
     powerd_mark(&exe, "exe", &offline)?;
     // Service first, so a supervisor does not respawn it; plain signals otherwise.
-    if powerd_service("stop") && powerd_wait(false, 3000) {
+    if service_ctl("nvidia-powerd", "stop") && powerd_wait(false, 3000) {
         powerd_mark(&exe, "service", &offline)?;
         return Ok(true);
     }
@@ -2979,7 +2958,7 @@ pub fn powerd_resume() -> Result<bool, String> {
     let clear = || { let _ = std::fs::remove_file(POWERD_MARK); };
     if v["via"] == "service" {
         return resume_marked(|| !powerd_pids().is_empty(),
-            || if powerd_service("start") && powerd_wait(true, 3000) { Ok(()) } else { Err("nvidia-powerd service did not start again".into()) },
+            || if service_ctl("nvidia-powerd", "start") && powerd_wait(true, 3000) { Ok(()) } else { Err("nvidia-powerd service did not start again".into()) },
             clear);
     }
     // Not started by a service manager we know: relaunch the same binary, detached.
@@ -6783,9 +6762,9 @@ mod tests {
             std::fs::create_dir_all(root.join(pid)).unwrap();
             std::fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
         }
-        assert_eq!(irqbalance_pids_in(&root), vec![812]);
+        assert_eq!(pids_by_comm(&root, "irqbalance"), vec![812]);
         let _ = std::fs::remove_dir_all(root.join("812"));
-        assert!(irqbalance_pids_in(&root).is_empty());
+        assert!(pids_by_comm(&root, "irqbalance").is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
