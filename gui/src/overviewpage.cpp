@@ -785,100 +785,96 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
     std::stable_sort(sorted.begin(), sorted.end(), [priority](const auto &a, const auto &b) {
         return priority(a) > priority(b);
     });
-    for (const QJsonObject &c : sorted) {
-        const QString id = c.value(QStringLiteral("id")).toString();
-        const int level = c.value(QStringLiteral("level")).toInt(kNoData);
-        auto *card = new QFrame;
-        card->setObjectName(QStringLiteral("healthCard"));
-        theme::setLiveSheet(card, [] {
-            return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
-                                  "QFrame#healthCard QLabel{border:none;background:transparent}")
-                .arg(theme::BG2, theme::BORDER);
-        });
-        auto *col = new QVBoxLayout(card);
-        col->setContentsMargins(12, 8, 12, 8);
-        col->setSpacing(6);
-        auto *head = new QHBoxLayout;
-        auto *title = new QLabel(overviewcards::title(id));
-        QFont titleFont = title->font();
-        titleFont.setBold(true);
-        title->setFont(titleFont);
-        title->setWordWrap(true);
-        title->setTextFormat(Qt::PlainText);
-        head->addWidget(title, 1);
-        const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
-        auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level))
-                              : acknowledged ? tr("Reviewed") : levelWord(level));
-        theme::setLiveSheet(tag, [level] { return QStringLiteral("color:%1;font-weight:600").arg(levelColor(level)); });
-        tag->setWordWrap(true);
-        head->addWidget(tag);
-        col->addLayout(head);
-        if (stale_ && !checkedAt_.isEmpty()) {
-            // The last reading failed: the summary says so, and so does every card, open or closed.
-            auto *old = new QLabel(tr("Not updated · result from %1").arg(checkedAt_));
-            old->setObjectName(QStringLiteral("healthCardStale"));
-            old->setWordWrap(true);
-            theme::setLiveSheet(old, [] { return QStringLiteral("color:%1").arg(theme::WARN); });
-            col->addWidget(old);
-        }
-        auto *detail = new QWidget;
-        auto *detailLayout = new QVBoxLayout(detail);
-        detailLayout->setContentsMargins(0, 0, 0, 0);
-        col->addWidget(detail);
-        // Keep actionable findings open. The other rows still show their state in words.
-        if (acknowledged || level <= kOk) {
-            auto *toggle = new QToolButton;
-            toggle->setAutoRaise(true);
-            toggle->setCheckable(true);
-            toggle->setAccessibleName(tr("Details for %1").arg(overviewcards::title(id)));
-            toggle->setToolTip(toggle->accessibleName());
-            head->addWidget(toggle);
-            connect(toggle, &QToolButton::toggled, detail, [this, id, detail, toggle](bool open) {
-                if (open) expanded_.insert(id);
-                else expanded_.remove(id);
-                detail->setVisible(open);
-                toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-            });
-            toggle->setArrowType(Qt::RightArrow);
-            detail->hide();
-            toggle->setChecked(expanded_.contains(id));
-        }
-        auto *body = new QLabel(overviewcards::body(c));
-        body->setObjectName(QStringLiteral("healthCardBody"));
-        body->setWordWrap(true);
-        body->setTextFormat(Qt::PlainText);
-        body->setProperty("tone", "dim");
-        detailLayout->addWidget(body);
-        auto *buttons = new QHBoxLayout;
-        buttons->addStretch(1);
-        if (level > kOk && !acknowledged) {
-            auto *reviewed = new QPushButton(tr("Mark reviewed"));
-            glyphs::button(reviewed, "ok");
-            reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
-            if (id == QLatin1String("unclean") && !uncleanReviewTime(c)) {
-                const QString text = tr("A valid shutdown event time is required to mark this warning as reviewed.");
-                auto *reason = new QLabel(text);
-                reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
-                reason->setWordWrap(true);
-                reason->setProperty("tone", "muted");
-                detailLayout->addWidget(reason);
-                reviewed->setAccessibleDescription(text);
-                reviewed->setEnabled(false);
-            }
-            connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
-            buttons->addWidget(reviewed);
-        }
-        if (canReopen(c)) buttons->addWidget(reopenButton(id));
-        auto *show = new QPushButton(tr("View details"));
-        glyphs::button(show, "list");
-        const QString target = overviewcards::target(id);
-        connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
-        buttons->addWidget(show);
-        detailLayout->addLayout(buttons);
-        cards_.append(card);
-    }
+    for (const QJsonObject &c : std::as_const(sorted)) cards_.append(classicCard(c));
     layoutCards();
     scheduleCardLayout();
+}
+
+QFrame *OverviewPage::classicCard(const QJsonObject &c) {
+    const QString id = c.value(QStringLiteral("id")).toString();
+    const int level = c.value(QStringLiteral("level")).toInt(kNoData);
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("healthCard"));
+    theme::setLiveSheet(card, [] {
+        return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
+                              "QFrame#healthCard QLabel{border:none;background:transparent}")
+            .arg(theme::BG2, theme::BORDER);
+    });
+    auto *col = new QVBoxLayout(card);
+    col->setContentsMargins(12, 8, 12, 8);
+    col->setSpacing(6);
+    auto *head = new QHBoxLayout;
+    auto *title = new QLabel(overviewcards::title(id));
+    QFont titleFont = title->font();
+    titleFont.setBold(true);
+    title->setFont(titleFont);
+    title->setWordWrap(true);
+    title->setTextFormat(Qt::PlainText);
+    head->addWidget(title, 1);
+    const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
+    auto *tag = new QLabel(stateWord(c));
+    theme::setLiveSheet(tag, [level] { return QStringLiteral("color:%1;font-weight:600").arg(levelColor(level)); });
+    tag->setWordWrap(true);
+    head->addWidget(tag);
+    col->addLayout(head);
+    if (stale_ && !checkedAt_.isEmpty()) {
+        // The last reading failed: the summary says so, and so does every card, open or closed.
+        auto *old = new QLabel(tr("Not updated · result from %1").arg(checkedAt_));
+        old->setObjectName(QStringLiteral("healthCardStale"));
+        old->setWordWrap(true);
+        theme::setLiveSheet(old, [] { return QStringLiteral("color:%1").arg(theme::WARN); });
+        col->addWidget(old);
+    }
+    auto *detail = new QWidget;
+    auto *detailLayout = new QVBoxLayout(detail);
+    detailLayout->setContentsMargins(0, 0, 0, 0);
+    col->addWidget(detail);
+    // Keep actionable findings open. The other rows still show their state in words.
+    if (acknowledged || level <= kOk) {
+        auto *toggle = new QToolButton;
+        toggle->setAutoRaise(true);
+        toggle->setCheckable(true);
+        toggle->setAccessibleName(tr("Details for %1").arg(overviewcards::title(id)));
+        toggle->setToolTip(toggle->accessibleName());
+        head->addWidget(toggle);
+        connect(toggle, &QToolButton::toggled, detail, [this, id, detail, toggle](bool open) {
+            if (open) expanded_.insert(id);
+            else expanded_.remove(id);
+            detail->setVisible(open);
+            toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        });
+        toggle->setArrowType(Qt::RightArrow);
+        detail->hide();
+        toggle->setChecked(expanded_.contains(id));
+    }
+    auto *body = new QLabel(overviewcards::body(c));
+    body->setObjectName(QStringLiteral("healthCardBody"));
+    body->setWordWrap(true);
+    body->setTextFormat(Qt::PlainText);
+    body->setProperty("tone", "dim");
+    detailLayout->addWidget(body);
+    auto *buttons = new QHBoxLayout;
+    buttons->addStretch(1);
+    if (level > kOk && !acknowledged) {
+        auto *reviewed = reviewButton(c);
+        glyphs::button(reviewed, "ok");
+        if (!reviewed->isEnabled()) {
+            auto *reason = new QLabel(reviewed->accessibleDescription());
+            reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
+            reason->setWordWrap(true);
+            reason->setProperty("tone", "muted");
+            detailLayout->addWidget(reason);
+        }
+        buttons->addWidget(reviewed);
+    }
+    if (canReopen(c)) buttons->addWidget(reopenButton(id));
+    auto *show = new QPushButton(tr("View details"));
+    glyphs::button(show, "list");
+    const QString target = overviewcards::target(id);
+    connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
+    buttons->addWidget(show);
+    detailLayout->addLayout(buttons);
+    return card;
 }
 
 // ── Experimental ──
@@ -1045,7 +1041,7 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
     figure->setProperty("role", "tileValue");
     // A longer figure is set smaller, so that it stays on one line in the reference window.
     if (figure->text().size() > 18) figure->setStyleSheet(QStringLiteral("font-size: 13pt;"));
-    auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level)) : acknowledged ? tr("Reviewed") : levelWord(level));
+    auto *tag = new QLabel(stateWord(c));
     tag->setObjectName(QStringLiteral("healthPill"));
     tag->setProperty("state", level == kAttention ? "problem" : level == kWatch ? "watch" : level == kOk ? "fine" : "none");
     col->addWidget(tag, 0, Qt::AlignHCenter);
@@ -1085,16 +1081,12 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
     }
     col->addSpacing(theme::GAP_XS);
     if (level > kOk && !acknowledged) {
-        auto *reviewed = new QPushButton(tr("Mark reviewed"));
-        reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
-        if (id == QLatin1String("unclean") && !uncleanReviewTime(c)) {
-            auto *reason = centred(tr("A valid shutdown event time is required to mark this warning as reviewed."));
+        auto *reviewed = reviewButton(c);
+        if (!reviewed->isEnabled()) {
+            auto *reason = centred(reviewed->accessibleDescription());
             reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
             reason->setProperty("tone", "muted");
-            reviewed->setAccessibleDescription(reason->text());
-            reviewed->setEnabled(false);
         }
-        connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
         col->addWidget(reviewed);
     }
     if (canReopen(c)) col->addWidget(reopenButton(id));
@@ -1103,6 +1095,18 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
     connect(show, &QPushButton::clicked, this, [this, target = overviewcards::target(id)] { Q_EMIT openPage(target); });
     col->addWidget(show);
     return card;
+}
+
+/// "Mark reviewed" of a card, off with the reason as its description where the finding cannot be reviewed.
+QPushButton *OverviewPage::reviewButton(const QJsonObject &card) {
+    auto *button = new QPushButton(tr("Mark reviewed"));
+    button->setObjectName(QStringLiteral("healthMarkReviewed"));
+    if (card.value(QStringLiteral("id")).toString() == QLatin1String("unclean") && !uncleanReviewTime(card)) {
+        button->setAccessibleDescription(tr("A valid shutdown event time is required to mark this warning as reviewed."));
+        button->setEnabled(false);
+    }
+    connect(button, &QPushButton::clicked, this, [this, card] { markReviewed(card); });
+    return button;
 }
 
 bool OverviewPage::canReopen(const QJsonObject &card) {
@@ -1251,4 +1255,10 @@ QString OverviewPage::levelWord(int level) {
     if (level == kWatch) return tr("Review");
     if (level == kOk) return tr("Normal");
     return tr("Not checked");
+}
+
+QString OverviewPage::stateWord(const QJsonObject &card) {
+    const int level = card.value(QStringLiteral("level")).toInt(kNoData);
+    if (!card.value(QStringLiteral("acknowledged")).toBool()) return levelWord(level);
+    return level > kOk ? tr("Reviewed · %1").arg(levelWord(level)) : tr("Reviewed");
 }

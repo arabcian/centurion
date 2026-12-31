@@ -69,6 +69,7 @@ private:
     void markReviewed(QJsonObject card);
     /// The finding was marked reviewed on its card, and can be opened again there.
     static bool canReopen(const QJsonObject &card);
+    QPushButton *reviewButton(const QJsonObject &card);
     QPushButton *reopenButton(const QString &id);
     void undoReview(const QString &id);
     void rebuildCards(const QJsonArray &cards);
@@ -77,10 +78,12 @@ private:
     void scheduleCardLayout();
     void showRecommendation(const QJsonArray &cards);
     void buildStudio(QVBoxLayout *root);          // Experimental: emblem, mirrored cards, what was checked
+    QFrame *classicCard(const QJsonObject &card);
     QFrame *studioCard(const QJsonObject &card);  // Experimental: one area
     void placeStudio();
     void syncSeal();
     static QString levelWord(int level);
+    static QString stateWord(const QJsonObject &card);  // the level, or that it was reviewed
 
     QGridLayout *grid_;
     QComboBox *areaFilter_;
