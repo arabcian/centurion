@@ -219,6 +219,32 @@ private:
     QWidget *buildAutotune();
     void fillGoals();
     void fillReport();
+    /// The report, weighed against what this computer has now.
+    struct Proposal {
+        Shown all;
+        QJsonObject values;
+        QJsonArray excluded;
+        QHash<QString, QString> source;  ///< by key: what decided it
+        QStringList placed;              ///< right already
+        int byMeasurement = 0, byEstimate = 0, proposed = 0;
+        QHash<QString, QJsonObject> decided, unneeded;
+        bool measured(const QString &key) const { const QString s = source.value(key); return s == QLatin1String("measured") || s == QLatin1String("joint"); }
+        bool estimated(const QString &key) const { return source.value(key) == QLatin1String("researched"); }
+    };
+    Proposal proposal() const;
+    QString proposalPrint(const Proposal &p) const;
+    void tellWeights();
+    void tellProposal(const Proposal &p);
+    void reportTouched();
+    knobs::ChangeRow *changeRow(const Proposal &p, const tuneplan::Change &c);
+    knobs::ChangeRow *offered(const Proposal &p, const Row &r, const QString &to, const QString &why, const QJsonObject &effects);
+    QWidget *passage(const QString &id, const QStringList &lines);
+    bool part(QList<QWidget *> &order, const QString &id, const QString &name, int count, bool Page::*flag);
+    QString settingLine(const QString &key, const QString &value, const QString &why) const;
+    void addDetails(QList<QWidget *> &order, const Proposal &p);
+    QSet<QString> addByHand(QList<QWidget *> &order, const Proposal &p);
+    QSet<QString> addUnneeded(QList<QWidget *> &order, const Proposal &p, const QSet<QString> &advised);
+    void addWeighed(QList<QWidget *> &order, const Proposal &p, const QSet<QString> &told);
     void aboutReport();
     QString flip(const QString &key, const QString &said) const;
     QString launchBoost() const;
