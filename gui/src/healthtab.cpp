@@ -275,6 +275,13 @@ static QString pageAbout(const QString &key) {
     return it == ABOUT.constEnd() ? QString() : HealthTab::tr(it.value());
 }
 
+/// The group's heading with its arrow. The manual expansion state is kept while a search temporarily reveals matches.
+static void syncHeading(QTreeWidgetItem *group) {
+    if (group->parent()) return;
+    group->setText(0, (group->isExpanded() ? QStringLiteral("▾  ") : QStringLiteral("▸  "))
+                      + group->data(0, Qt::UserRole + 1).toString());
+}
+
 HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     perfprobe::HealthSpan samplerPerf("health_sampler_ctor");
     sampler_ = new HealthSampler(this);
@@ -287,6 +294,152 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *split = new QSplitter(Qt::Horizontal, this);
     split->setChildrenCollapsible(false);
     outer->addWidget(split);
+    auto *rail = buildRail();
+    split->addWidget(rail);
+    split->addWidget(buildPageArea());
+    split->setStretchFactor(1, 1);
+    split->setSizes({theme::experimentalEnabled() ? 236 : 202, 1290});
+    workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(), QStringLiteral("health/navigation")));
+
+    connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
+    connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
+    auto *general = addGroup(tr("Start"), QStringLiteral("start"));
+    auto *hardware = addGroup(tr("Hardware"), QStringLiteral("hardware"));
+    auto *maintenance = addGroup(tr("Maintenance"), QStringLiteral("maintenance"));
+    auto *advanced = addGroup(tr("Advanced"), QStringLiteral("advanced"));
+
+    overview_ = new OverviewPage(nullptr, rail);
+    connect(overview_, &OverviewPage::worstChanged, this, &HealthTab::levelChanged);
+    addPage(general, overview_, tr("System Overview"), QStringLiteral("overview"));
+    addPage(general, new LazyWidget([this] {
+        auto *page = new SystemInfoPage([this](const QString &target) { return targetLabel(target); });
+        connect(page, &SystemInfoPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
+        return page;
+    }), tr("System Information"), QStringLiteral("sysinfo"));
+    auto *monitor = new QWidget;
+    diagnostics_ = new DiagnosticsPage([this](const QString &target) { return targetLabel(target); });
+    addPage(general, diagnostics_, tr("Diagnostics"), QStringLiteral("diagnostics"));
+    addPage(general, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
+    monitorItem_ = pageItems_.value(monitor);
+    connect(diagnostics_, &DiagnosticsPage::sectionChanged, this, [this](const QString &key) {
+        if (pages_->currentWidget() != diagnostics_) return;
+        record(QStringLiteral("page:") + key);
+        updateRelated(key);
+    });
+    connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
+    connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
+        showDiagnostics(DiagnosticsPage::Findings);
+        diagnostics_->startTriage(category);
+    });
+    addPage(advanced, new LazyWidget([] { return insights::capabilityPage(); }), tr("Feature support"), QStringLiteral("capabilities"));
+
+    auto *curves = new CurvePage;
+    curves_ = curves;
+    connect(curves, &CurvePage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::CURVE, QString(), t, m); });
+    connect(curves, &CurvePage::curveReset, this, &HealthTab::curveReset);
+    connect(this, &HealthTab::fault, curves, &CurvePage::onFault);
+    addPage(advanced, curves, tr("Curve Stability"), QStringLiteral("curves"));
+    klog_ = new KlogPage;
+    addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
+    addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));
+    addPage(advanced, new LazyWidget([] { return new ConsolePage; }), tr("Console"), QStringLiteral("console"));
+    addPage(hardware, new LazyWidget([] { return new SleepPage; }), tr("Sleep & Wake"), QStringLiteral("sleep"));
+    if (BatteryPage::present()) {
+        auto *battery = new BatteryPage;
+        connect(battery, &BatteryPage::dgpuAwake, this, &HealthTab::dgpuAwake);
+        addPage(hardware, battery, tr("Battery Use"), QStringLiteral("battery"));
+    }
+    if (DgpuPage::present()) addPage(hardware, new LazyWidget([] { return new DgpuPage; }), tr("dGPU Power"), QStringLiteral("dgpu"));
+    cooling_ = new CoolingPage;
+    addPage(hardware, cooling_, tr("Cooling"), QStringLiteral("cooling"));
+
+    buildToolDirectory();
+    addPage(general, toolDirectory_, tr("System Tools"), QStringLiteral("tools"));
+
+    QWidget *smartTool = addSystemTools();
+    if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
+    catalogTimer_ = new QTimer(this);
+    catalogTimer_->setSingleShot(true);
+    connect(catalogTimer_, &QTimer::timeout, this, &HealthTab::rebuildToolCatalog);
+    connect(toolSearch_, &QLineEdit::textChanged, this, [this] {
+        toolScroll_->verticalScrollBar()->setValue(0);
+        catalogTimer_->start(120);
+    });
+    // The block log is watched from start-up (tray alerts); the page itself is built when first opened.
+    auto *blockLog = new BlockLog(this);
+    connect(blockLog, &BlockLog::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::NETWORK, QString(), t, m); });
+    addPage(maintenance, new LazyWidget([blockLog] { return new NetPage(blockLog); }), tr("Network Protection"), QStringLiteral("network"));
+    backup_ = new BackupPage;
+    connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
+    addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));
+    addPage(advanced, new LazyWidget([this] {
+        auto *page = new TestingPage;
+        connect(page, &TestingPage::openAdapterHistory, this, [this] {
+            showDiagnostics(DiagnosticsPage::Findings);
+            diagnostics_->showAdapterStability();
+        });
+        return page;
+    }), tr("Misc"), QStringLiteral("testing"));
+    addShortcuts();
+    connectNavigation();
+    // The Health Center always opens on System Overview; the last page is not remembered.
+    QTreeWidgetItem *initial = pageItems_.value(overview_);
+    general->setExpanded(true);
+    initial->parent()->setExpanded(true);
+    navigation_->setCurrentItem(initial);
+    // currentItemChanged selects the page synchronously; no tool is run in the background. System tools
+    // opens on its catalog: the last tool is not reopened (it could run a command or wake the dGPU).
+    rebuildToolCatalog();
+    connect(&operations::events(), &operations::Events::changed, this, &HealthTab::refreshCoSearchLock);
+    connect(pages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    connect(toolMode_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    connect(toolMode_, &QStackedWidget::currentChanged, this, [this] {
+        if (pages_->currentWidget() == toolDirectory_) updateRelated(QStringLiteral("tools"));
+    });
+    connect(toolPages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    refreshCoSearchLock();
+
+    connect(overview_, &OverviewPage::openPage, this, [this](const QString &target) {
+        followNavigationTarget(QStringLiteral("page:") + target);
+    });
+    buildEvents(monitor);
+
+    uiPerf.finish();
+    perfprobe::HealthSpan monitorPerf("health_monitor_setup");
+    debounce_ = new QTimer(this);
+    debounce_->setSingleShot(true);
+    debounce_->setInterval(DEBOUNCE_MS);
+    connect(debounce_, &QTimer::timeout, this, &HealthTab::scan);
+    pendingTimer_ = new QTimer(this);
+    pendingTimer_->setSingleShot(true);
+    connect(pendingTimer_, &QTimer::timeout, this, &HealthTab::flushPendingAlerts);
+    timer_ = new QTimer(this);
+    timer_->setTimerType(Qt::VeryCoarseTimer);
+    connect(timer_, &QTimer::timeout, this, &HealthTab::scan);
+
+    watchKernelLog();
+    // Resume point: highest seq of the current boot already in the file, so a
+    // restart does not write this boot's history twice.
+    {
+        savedBoot_ = QString::fromStdString(diagnostichistory::fullBoot(diagsrc::bootId().toStdString()));
+        if (!savedBoot_.isEmpty()) {
+            const auto tail = diagsrc::savedLog(diagsrc::SavedLog::Health, 10000, TAIL_BYTES);
+            for (const auto &record : tail.lines)
+                if (record.boot == savedBoot_) savedSeq_ = std::max(savedSeq_, record.seq);
+        }
+    }
+    updateLogInfo();
+    QTimer::singleShot(3000, this, &HealthTab::scan);
+    // Overview: a first reading once the window is up; later ones on show, on faults and on Refresh.
+    QTimer::singleShot(8000, overview_, [o = overview_] { if (o->cards().isEmpty()) o->refresh(); });
+    QTimer::singleShot(3500, this, &HealthTab::refreshDays);
+    updateSummary();
+}
+
+// ── The parts of the page, in the order the constructor builds them ────────────
+
+/// Back, forward, the search and the list of pages.
+QWidget *HealthTab::buildRail() {
     const bool studio = theme::experimentalEnabled();
     QWidget *rail = studio ? new QFrame : new QWidget;
     if (studio) rail->setObjectName(QStringLiteral("healthRail"));
@@ -352,7 +505,12 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     railLayout->addWidget(navigation_, 1);
     navSearch->installEventFilter(this);
     connect(navSearch, &QLineEdit::returnPressed, this, &HealthTab::openBestMatch);
-    split->addWidget(rail);
+    return rail;
+}
+
+/// The open page, with the links to related tools above it.
+QWidget *HealthTab::buildPageArea() {
+    const bool studio = theme::experimentalEnabled();
     auto *pageArea = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageArea);
     pageLayout->setContentsMargins(studio ? 4 : 0, 0, 0, 0);
@@ -369,105 +527,53 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     pageLayout->addWidget(relatedBar_);
     pages_ = new QStackedWidget;
     pageLayout->addWidget(pages_, 1);
-    split->addWidget(pageArea);
-    split->setStretchFactor(1, 1);
-    split->setSizes({studio ? 236 : 202, 1290});
-    workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(), QStringLiteral("health/navigation")));
+    return pageArea;
+}
 
-    // Remember the manual expansion state while search temporarily reveals matches.
-    auto syncHeading = [](QTreeWidgetItem *group) {
-        if (group->parent()) return;
-        group->setText(0, (group->isExpanded() ? QStringLiteral("▾  ") : QStringLiteral("▸  "))
-                          + group->data(0, Qt::UserRole + 1).toString());
-    };
-    connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
-    connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
+QTreeWidgetItem *HealthTab::addGroup(const QString &label, const QString &id) {
+    const bool studio = theme::experimentalEnabled();
     // Which groups the user folded is kept; a search or an opened page unfolds a group only for now.
     const QStringList folded = guiSettings().value(QStringLiteral("health/nav_folded"), QStringList{QStringLiteral("advanced")}).toStringList();
-    auto addGroup = [this, syncHeading, studio, folded](const QString &label, const QString &id) {
-        // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
-        const QString heading = studio ? label : QLocale(i18n::effective()).toUpper(label);
-        auto *group = new QTreeWidgetItem(navigation_, {heading});
-        group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
-        QFont font = group->font(0);
-        font.setBold(true);
-        if (!studio) font.setPointSize(std::max(8, font.pointSize() - 1));
-        group->setFont(0, font);
-        group->setData(0, Qt::UserRole + 1, heading);
-        group->setData(0, GROUP_ID, id);
-        group->setExpanded(!folded.contains(id));
-        syncHeading(group);
-        return group;
-    };
-    auto addPage = [this](QTreeWidgetItem *group, QWidget *page, const QString &label, const QString &key) {
-        pages_->addWidget(page);
-        auto *item = new QTreeWidgetItem(group, {label});
-        item->setData(0, Qt::UserRole, key);
-        item->setData(0, PAGE_NAME, label);
-        item->setToolTip(0, pageAbout(key));
-        glyphs::cell(item, 0, pageGlyph(key));
-        pageItems_.insert(page, item);
-    };
-    auto *general = addGroup(tr("Start"), QStringLiteral("start"));
-    auto *hardware = addGroup(tr("Hardware"), QStringLiteral("hardware"));
-    auto *maintenance = addGroup(tr("Maintenance"), QStringLiteral("maintenance"));
-    auto *advanced = addGroup(tr("Advanced"), QStringLiteral("advanced"));
+    // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
+    const QString heading = studio ? label : QLocale(i18n::effective()).toUpper(label);
+    auto *group = new QTreeWidgetItem(navigation_, {heading});
+    group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
+    QFont font = group->font(0);
+    font.setBold(true);
+    if (!studio) font.setPointSize(std::max(8, font.pointSize() - 1));
+    group->setFont(0, font);
+    group->setData(0, Qt::UserRole + 1, heading);
+    group->setData(0, GROUP_ID, id);
+    group->setExpanded(!folded.contains(id));
+    syncHeading(group);
+    return group;
+}
 
-    overview_ = new OverviewPage(nullptr, rail);
-    connect(overview_, &OverviewPage::worstChanged, this, &HealthTab::levelChanged);
-    addPage(general, overview_, tr("System Overview"), QStringLiteral("overview"));
-    addPage(general, new LazyWidget([this] {
-        auto *page = new SystemInfoPage([this](const QString &target) { return targetLabel(target); });
-        connect(page, &SystemInfoPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
-        return page;
-    }), tr("System Information"), QStringLiteral("sysinfo"));
-    auto *monitor = new QWidget;
-    diagnostics_ = new DiagnosticsPage([this](const QString &target) { return targetLabel(target); });
-    addPage(general, diagnostics_, tr("Diagnostics"), QStringLiteral("diagnostics"));
-    addPage(general, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
-    monitorItem_ = pageItems_.value(monitor);
-    connect(diagnostics_, &DiagnosticsPage::sectionChanged, this, [this](const QString &key) {
-        if (pages_->currentWidget() != diagnostics_) return;
-        record(QStringLiteral("page:") + key);
-        updateRelated(key);
-    });
-    connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
-    connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
-        showDiagnostics(DiagnosticsPage::Findings);
-        diagnostics_->startTriage(category);
-    });
-    addPage(advanced, new LazyWidget([] { return insights::capabilityPage(); }), tr("Feature support"), QStringLiteral("capabilities"));
+void HealthTab::addPage(QTreeWidgetItem *group, QWidget *page, const QString &label, const QString &key) {
+    pages_->addWidget(page);
+    auto *item = new QTreeWidgetItem(group, {label});
+    item->setData(0, Qt::UserRole, key);
+    item->setData(0, PAGE_NAME, label);
+    item->setToolTip(0, pageAbout(key));
+    glyphs::cell(item, 0, pageGlyph(key));
+    pageItems_.insert(page, item);
+}
 
-    auto *curves = new CurvePage;
-    curves_ = curves;
-    connect(curves, &CurvePage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::CURVE, QString(), t, m); });
-    connect(curves, &CurvePage::curveReset, this, &HealthTab::curveReset);
-    connect(this, &HealthTab::fault, curves, &CurvePage::onFault);
-    addPage(advanced, curves, tr("Curve Stability"), QStringLiteral("curves"));
-    klog_ = new KlogPage;
-    addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
-    addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));
-    addPage(advanced, new LazyWidget([] { return new ConsolePage; }), tr("Console"), QStringLiteral("console"));
-    addPage(hardware, new LazyWidget([] { return new SleepPage; }), tr("Sleep & Wake"), QStringLiteral("sleep"));
-    if (BatteryPage::present()) {
-        auto *battery = new BatteryPage;
-        connect(battery, &BatteryPage::dgpuAwake, this, &HealthTab::dgpuAwake);
-        addPage(hardware, battery, tr("Battery Use"), QStringLiteral("battery"));
-    }
-    if (DgpuPage::present()) addPage(hardware, new LazyWidget([] { return new DgpuPage; }), tr("dGPU Power"), QStringLiteral("dgpu"));
-    cooling_ = new CoolingPage;
-    addPage(hardware, cooling_, tr("Cooling"), QStringLiteral("cooling"));
-
-    // System tools: a catalog (search, pinned, recent, tools by area) and a tool view with a path back.
-    // No second navigation tree: the rail stays the only list, and tools keep their LazyWidget (nothing runs
-    // until a tool is opened by the user).
+// System tools: a catalog (search, pinned, recent, tools by area) and a tool view with a path back.
+// No second navigation tree: the rail stays the only list, and tools keep their LazyWidget (nothing runs
+// until a tool is opened by the user).
+void HealthTab::buildToolDirectory() {
     toolDirectory_ = new QWidget;
     auto *directoryLayout = new QVBoxLayout(toolDirectory_);
     directoryLayout->setContentsMargins(10, 9, 10, 9);
     directoryLayout->setSpacing(7);
     toolMode_ = new QStackedWidget;
     directoryLayout->addWidget(toolMode_, 1);
+    toolMode_->addWidget(buildToolCatalog());
+    toolMode_->addWidget(buildToolView());
+}
 
+QWidget *HealthTab::buildToolCatalog() {
     auto *catalogView = new QWidget;
     auto *catalogLayout = new QVBoxLayout(catalogView);
     catalogLayout->setContentsMargins(0, 0, 0, 0);
@@ -580,8 +686,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     new PageRefresh(toolScroll_->viewport(), this, [this] { rebuildToolCatalog(); });
     catalogLayout->addWidget(toolScroll_, 1);
     if (theme::experimentalEnabled()) catalogLayout->addWidget(directoryHint);
-    toolMode_->addWidget(catalogView);
+    return catalogView;
+}
 
+/// The open tool: its name and marks, the way back, and the star.
+QWidget *HealthTab::buildToolView() {
     auto *toolView = new QWidget;
     auto *toolLayout = new QVBoxLayout(toolView);
     toolLayout->setContentsMargins(0, 0, 0, 0);
@@ -636,9 +745,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     toolLayout->addLayout(toolBar);
     toolPages_ = new QStackedWidget;
     toolLayout->addWidget(toolPages_, 1);
-    toolMode_->addWidget(toolView);
-    addPage(general, toolDirectory_, tr("System Tools"), QStringLiteral("tools"));
+    return toolView;
+}
 
+/// Every tool of the catalog. Returns the drive summary, which gets a page of its own.
+QWidget *HealthTab::addSystemTools() {
     QTabWidget toolsRegistry;
     systools::addPages(&toolsRegistry);
     QWidget *smartTool = nullptr;
@@ -652,30 +763,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         if (key == QLatin1String("SMART")) { smartTool = page; continue; }
         addTool(page, label, key);
     }
-    if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
-    catalogTimer_ = new QTimer(this);
-    catalogTimer_->setSingleShot(true);
-    connect(catalogTimer_, &QTimer::timeout, this, &HealthTab::rebuildToolCatalog);
-    connect(toolSearch_, &QLineEdit::textChanged, this, [this] {
-        toolScroll_->verticalScrollBar()->setValue(0);
-        catalogTimer_->start(120);
-    });
-    // The block log is watched from start-up (tray alerts); the page itself is built when first opened.
-    auto *blockLog = new BlockLog(this);
-    connect(blockLog, &BlockLog::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::NETWORK, QString(), t, m); });
-    addPage(maintenance, new LazyWidget([blockLog] { return new NetPage(blockLog); }), tr("Network Protection"), QStringLiteral("network"));
-    backup_ = new BackupPage;
-    connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
-    addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));
-    addPage(advanced, new LazyWidget([this] {
-        auto *page = new TestingPage;
-        connect(page, &TestingPage::openAdapterHistory, this, [this] {
-            showDiagnostics(DiagnosticsPage::Findings);
-            diagnostics_->showAdapterStability();
-        });
-        return page;
-    }), tr("Misc"), QStringLiteral("testing"));
-    // Search-only shortcuts to individual Diagnostics sections and system tools.
+    return smartTool;
+}
+
+/// Search-only shortcuts to individual Diagnostics sections and system tools.
+void HealthTab::addShortcuts() {
     toolResults_ = addGroup(tr("Shortcuts"), QStringLiteral("shortcuts"));
     for (const QString &key : {QStringLiteral("investigations"), QStringLiteral("evidence"),
                                QStringLiteral("runtimehealth"), QStringLiteral("boot")}) {
@@ -697,6 +789,9 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         glyphs::cell(item, 0, toolGlyph(t.key));
         item->setHidden(true);
     }
+}
+
+void HealthTab::connectNavigation() {
     connect(navigation_, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *item, QTreeWidgetItem *) {
         if (!item || !item->parent()) return;
@@ -725,52 +820,16 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         } else if (item == pageItems_.value(toolDirectory_) && toolMode_->currentIndex() != 0)
             showToolCatalog();  // clicking the currently selected rail item is also a navigation action
     });
-    connect(navSearch, &QLineEdit::textChanged, this, &HealthTab::filterNavigation);
-    // The Health Center always opens on System Overview; the last page is not remembered.
-    QTreeWidgetItem *initial = pageItems_.value(overview_);
-    general->setExpanded(true);
-    initial->parent()->setExpanded(true);
-    navigation_->setCurrentItem(initial);
-    // currentItemChanged selects the page synchronously; no tool is run in the background. System tools
-    // opens on its catalog: the last tool is not reopened (it could run a command or wake the dGPU).
-    rebuildToolCatalog();
-    connect(&operations::events(), &operations::Events::changed, this, &HealthTab::refreshCoSearchLock);
-    connect(pages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
-    connect(toolMode_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
-    connect(toolMode_, &QStackedWidget::currentChanged, this, [this] {
-        if (pages_->currentWidget() == toolDirectory_) updateRelated(QStringLiteral("tools"));
-    });
-    connect(toolPages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
-    refreshCoSearchLock();
+    connect(navSearch_, &QLineEdit::textChanged, this, &HealthTab::filterNavigation);
+}
 
-    connect(overview_, &OverviewPage::openPage, this, [this](const QString &target) {
-        followNavigationTarget(QStringLiteral("page:") + target);
-    });
+/// Events & Alerts: the summary, the last 30 days, the list with what each event means, and the saved log.
+void HealthTab::buildEvents(QWidget *monitor) {
     auto *root = new QVBoxLayout(monitor);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
 
-    // The previous boot never closed (crash, hang, power cut): one band, dismissible per boot.
-    band_ = new QFrame;
-    band_->setVisible(false);
-    theme::setLiveSheet(band_, [] { return QStringLiteral("QFrame{background:%1;border:1px solid %2;border-radius:6px}QLabel{border:none}").arg(theme::BG2, theme::DANGER_SOFT); });
-    auto *bandRow = new QHBoxLayout(band_);
-    bandRow->setContentsMargins(8, 4, 8, 4);
-    bandText_ = new QLabel;
-    bandText_->setWordWrap(true);
-    bandRow->addWidget(bandText_, 1);
-    auto *bBandShow = new QPushButton(tr("Show"));
-    glyphs::button(bBandShow, "history");
-    connect(bBandShow, &QPushButton::clicked, this, [this] { showDiagnostics(DiagnosticsPage::Boots); });
-    bandRow->addWidget(bBandShow);
-    auto *bBandHide = new QPushButton(tr("Dismiss"));
-    glyphs::button(bBandHide, "off");
-    connect(bBandHide, &QPushButton::clicked, this, [this] {
-        guiSettings().setValue(QStringLiteral("health/dismissed_unclean"), bandBoot_);
-        band_->setVisible(false);
-    });
-    bandRow->addWidget(bBandHide);
-    root->addWidget(band_);
+    root->addWidget(buildUncleanBand());
     connect(diagnostics_, &DiagnosticsPage::previousUnclean, this, [this](const QString &id, qint64 end) {
         bandBoot_ = id;
         const bool show = !id.isEmpty() && guiSettings().value(QStringLiteral("health/dismissed_unclean")).toString() != id;
@@ -806,27 +865,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     bNotify->setToolTip(tr("Which alerts reach the desktop, and whether they wait for the end of a game."));
     connect(bNotify, &QPushButton::clicked, this, [this] { NotifyDialog(this).exec(); });
     top->addWidget(bNotify);
-    auto *bRecord = new QPushButton(tr("Background Record…"));
-    glyphs::button(bRecord, "clock");
-    bRecord->setObjectName(QStringLiteral("healthBackgroundRecord"));
-    bRecord->setToolTip(tr("While you are logged in, a small program records the largest processes, power limit changes and audio errors, also "
-                           "while this window is closed. The record stays on this computer."));
-    auto *recordMenu = new QMenu(bRecord);
-    auto *keep = recordMenu->addAction(tr("Keep the record while the window is closed"));
-    keep->setCheckable(true);
-    connect(recordMenu, &QMenu::aboutToShow, keep, [keep] { keep->setChecked(healthcenter::collectInBackground()); });
-    connect(keep, &QAction::triggered, this, [this](bool on) {
-        if (!healthcenter::setCollectInBackground(on))
-            QMessageBox::warning(this, tr("Background Record"), tr("Could not save the setting."));
-    });
-    recordMenu->addAction(tr("Delete the record…"), this, [this] {
-        if (QMessageBox::question(this, tr("Background Record"),
-                tr("Delete the recorded processes, power limit changes and audio errors? The memory leak, power limit and audio checks start again from nothing.")) != QMessageBox::Yes) return;
-        const QStringList stayed = healthcenter::deleteCollected();
-        if (!stayed.isEmpty()) QMessageBox::warning(this, tr("Background Record"), tr("Could not delete %1").arg(stayed.join(QStringLiteral(", "))));
-    });
-    bRecord->setMenu(recordMenu);
-    top->addWidget(bRecord);
+    top->addWidget(backgroundRecordButton());
     root->addLayout(top);
 
     scanWarning_ = new QLabel;
@@ -975,7 +1014,67 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     root->addWidget(aer_);
     aer_->setVisible(false);
 
-    // Persistent log: every event, across boots, until cleared.
+    auto *technicalPanel = buildSavedLogPanel();
+    root->addWidget(technicalPanel);
+    technicalPanel->setVisible(false);
+    connect(technicalEvents_, &QCheckBox::toggled, technicalPanel, &QWidget::setVisible);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        eventSplit->setMinimumHeight(210);
+        finish(root, new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
+    }
+}
+
+/// The previous boot never closed (crash, hang, power cut): one band, dismissible per boot.
+QWidget *HealthTab::buildUncleanBand() {
+    band_ = new QFrame;
+    band_->setVisible(false);
+    theme::setLiveSheet(band_, [] { return QStringLiteral("QFrame{background:%1;border:1px solid %2;border-radius:6px}QLabel{border:none}").arg(theme::BG2, theme::DANGER_SOFT); });
+    auto *bandRow = new QHBoxLayout(band_);
+    bandRow->setContentsMargins(8, 4, 8, 4);
+    bandText_ = new QLabel;
+    bandText_->setWordWrap(true);
+    bandRow->addWidget(bandText_, 1);
+    auto *bBandShow = new QPushButton(tr("Show"));
+    glyphs::button(bBandShow, "history");
+    connect(bBandShow, &QPushButton::clicked, this, [this] { showDiagnostics(DiagnosticsPage::Boots); });
+    bandRow->addWidget(bBandShow);
+    auto *bBandHide = new QPushButton(tr("Dismiss"));
+    glyphs::button(bBandHide, "off");
+    connect(bBandHide, &QPushButton::clicked, this, [this] {
+        guiSettings().setValue(QStringLiteral("health/dismissed_unclean"), bandBoot_);
+        band_->setVisible(false);
+    });
+    bandRow->addWidget(bBandHide);
+    return band_;
+}
+
+QPushButton *HealthTab::backgroundRecordButton() {
+    auto *bRecord = new QPushButton(tr("Background Record…"));
+    glyphs::button(bRecord, "clock");
+    bRecord->setObjectName(QStringLiteral("healthBackgroundRecord"));
+    bRecord->setToolTip(tr("While you are logged in, a small program records the largest processes, power limit changes and audio errors, also "
+                           "while this window is closed. The record stays on this computer."));
+    auto *recordMenu = new QMenu(bRecord);
+    auto *keep = recordMenu->addAction(tr("Keep the record while the window is closed"));
+    keep->setCheckable(true);
+    connect(recordMenu, &QMenu::aboutToShow, keep, [keep] { keep->setChecked(healthcenter::collectInBackground()); });
+    connect(keep, &QAction::triggered, this, [this](bool on) {
+        if (!healthcenter::setCollectInBackground(on))
+            QMessageBox::warning(this, tr("Background Record"), tr("Could not save the setting."));
+    });
+    recordMenu->addAction(tr("Delete the record…"), this, [this] {
+        if (QMessageBox::question(this, tr("Background Record"),
+                tr("Delete the recorded processes, power limit changes and audio errors? The memory leak, power limit and audio checks start again from nothing.")) != QMessageBox::Yes) return;
+        const QStringList stayed = healthcenter::deleteCollected();
+        if (!stayed.isEmpty()) QMessageBox::warning(this, tr("Background Record"), tr("Could not delete %1").arg(stayed.join(QStringLiteral(", "))));
+    });
+    bRecord->setMenu(recordMenu);
+    return bRecord;
+}
+
+/// Persistent log: every event, across boots, until cleared.
+QWidget *HealthTab::buildSavedLogPanel() {
     auto *technicalPanel = new QWidget;
     auto *technicalLayout = new QVBoxLayout(technicalPanel);
     technicalLayout->setContentsMargins(0, 0, 0, 0);
@@ -1012,30 +1111,12 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     technicalLayout->addWidget(hint);
-    root->addWidget(technicalPanel);
-    technicalPanel->setVisible(false);
-    connect(technicalEvents_, &QCheckBox::toggled, technicalPanel, &QWidget::setVisible);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        eventSplit->setMinimumHeight(210);
-        finish(root, new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
-    }
+    return technicalPanel;
+}
 
-    uiPerf.finish();
-    perfprobe::HealthSpan monitorPerf("health_monitor_setup");
-    debounce_ = new QTimer(this);
-    debounce_->setSingleShot(true);
-    debounce_->setInterval(DEBOUNCE_MS);
-    connect(debounce_, &QTimer::timeout, this, &HealthTab::scan);
-    pendingTimer_ = new QTimer(this);
-    pendingTimer_->setSingleShot(true);
-    connect(pendingTimer_, &QTimer::timeout, this, &HealthTab::flushPendingAlerts);
-    timer_ = new QTimer(this);
-    timer_->setTimerType(Qt::VeryCoarseTimer);
-    connect(timer_, &QTimer::timeout, this, &HealthTab::scan);
-
-    // Wake only when the kernel logs something. SEEK_END: the start-up scan
-    // below covers the history; the notifier only sees new records.
+/// Wake only when the kernel logs something. SEEK_END: the start-up scan
+/// below covers the history; the notifier only sees new records.
+void HealthTab::watchKernelLog() {
     kmsgFd_ = ::open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kmsgFd_ >= 0) {
         ::lseek(kmsgFd_, 0, SEEK_END);
@@ -1056,22 +1137,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         curves_->setKernelLog(false);
         timer_->start(POLL_ROOT_MS);
     }
-    // Resume point: highest seq of the current boot already in the file, so a
-    // restart does not write this boot's history twice.
-    {
-        savedBoot_ = QString::fromStdString(diagnostichistory::fullBoot(diagsrc::bootId().toStdString()));
-        if (!savedBoot_.isEmpty()) {
-            const auto tail = diagsrc::savedLog(diagsrc::SavedLog::Health, 10000, TAIL_BYTES);
-            for (const auto &record : tail.lines)
-                if (record.boot == savedBoot_) savedSeq_ = std::max(savedSeq_, record.seq);
-        }
-    }
-    updateLogInfo();
-    QTimer::singleShot(3000, this, &HealthTab::scan);
-    // Overview: a first reading once the window is up; later ones on show, on faults and on Refresh.
-    QTimer::singleShot(8000, overview_, [o = overview_] { if (o->cards().isEmpty()) o->refresh(); });
-    QTimer::singleShot(3500, this, &HealthTab::refreshDays);
-    updateSummary();
 }
 
 HealthTab::~HealthTab() { if (kmsgFd_ >= 0) ::close(kmsgFd_); }
