@@ -60,6 +60,13 @@ protected:
 
 private:
     onscreen::PollPause *pause_ = nullptr;
+    // The tabs, built in this order by the constructor.
+    QWidget *connectionsTab();
+    QWidget *blockedTab();
+    QWidget *logTab();
+    QWidget *rulesTab();
+    QWidget *trafficTab();
+    QWidget *portsTab();
     void runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs = 10000);
     void runRoot(const QJsonObject &req, bool isStatus = true);
     void applyStatus(const QJsonObject &s);

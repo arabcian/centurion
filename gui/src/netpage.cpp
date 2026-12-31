@@ -114,80 +114,29 @@ static QString connectionKey(const QJsonObject &c) {
     return QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact));
 }
 
-NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
-    // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
-    stack_ = new QStackedLayout(this);
-    stack_->setContentsMargins(0, 0, 0, 0);
-    auto *content = new QWidget;
-    auto *lockedView = new QWidget;
-    auto *lockedBox = new QVBoxLayout(lockedView);
-    lockedBox->addStretch(1);
-    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
-    auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
-    lockedText->setAlignment(Qt::AlignCenter);
-    lockedBox->addWidget(lockedText);
-    auto *unlockBtn = new QPushButton(tr("Unlock…"));
-    glyphs::button(unlockBtn, "lock");
-    connect(unlockBtn, &QPushButton::clicked, this, [this] { unlock::Manager::instance().requestUnlock(this); });
-    lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
-    lockedBox->addStretch(1);
-    stack_->addWidget(lockedView);  // 0
-    if (theme::experimentalEnabled()) {
-        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        content->setMinimumWidth(1);
-        scroll->setWidget(content);
-        stack_->addWidget(scroll);
-    } else
-    stack_->addWidget(content);     // 1
-    auto *v = new QVBoxLayout(content);
-    v->setContentsMargins(8, 6, 8, 6);
-    v->setSpacing(6);
+static const char *const IP_INFO_TIP = "Reverse DNS and whois record (owner, network, country) of the remote address.";
+static const char *const DETAILS_TIP = "Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.";
 
-    auto *top = new QHBoxLayout;
-    status_ = new QLabel(QStringLiteral("…"));
-    status_->setTextFormat(Qt::RichText);
-    status_->setWordWrap(true);
-    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(status_);
-    guard_ = new QCheckBox(tr("Block non-whitelisted Wine / .exe programs"));
-    guard_->setToolTip("A Windows program (Wine, Proton, any runner) that is not on the whitelist and opens an\n"
-                       "internet connection is cut off at its first packet and written to the Blocked log.");
-    lan_ = new QCheckBox(tr("LAN exempt"));
-    lan_->setToolTip("Private, link-local and multicast addresses (router DNS, LAN play) are not guarded.");
-    logConns_ = new QCheckBox(tr("Log connections"));
-    logConns_->setToolTip("While on, the daemon writes every new connection this machine opens and every new connection\n"
-                          "made to it (TCP/UDP, loopback excluded) to the Log tab, with the program behind it.\n"
-                          "The same program ↔ address ↔ port is written once a minute.");
-    top->addWidget(guard_);
-    top->addWidget(lan_);
-    top->addWidget(logConns_);
-    accounting_ = new QCheckBox(tr("Traffic accounting"));
-    accounting_->setToolTip(tr("Counts the bytes each program sends and receives, per day (Traffic tab).\n"
-                               "A connection is counted when it closes. Totals are kept for 90 days.\n"
-                               "Needs the daemon running; switching it on turns on conntrack byte counters."));
-    top->addWidget(accounting_);
-    if (theme::experimentalEnabled()) {
-        status_->setAlignment(Qt::AlignCenter);
-        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
-    }
-    v->addLayout(top);
+static QPushButton *button(const char *text, QBoxLayout *l, bool danger = false) {
+    auto *b = new QPushButton(NetPage::tr(text));
+    if (danger) b->setObjectName(QStringLiteral("btnDanger"));
+    l->addWidget(b);
+    return b;
+}
 
-    tabs_ = new QTabWidget;
-    v->addWidget(tabs_, 1);
-    if (theme::experimentalEnabled()) {
-        tabs_->setMinimumHeight(380);
-        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
-    }
-    auto button = [](const char *text, QBoxLayout *l, bool danger = false) {
-        auto *b = new QPushButton(tr(text));
-        if (danger) b->setObjectName(QStringLiteral("btnDanger"));
-        l->addWidget(b);
-        return b;
-    };
+// Right-click menus. Everything an action needs is copied when the menu opens: the lists refresh under it.
+static void menuFor(QTreeWidget *t, std::function<void(QMenu &, QTreeWidgetItem *)> build) {
+    QObject::connect(t, &QWidget::customContextMenuRequested, t, [t, build](const QPoint &pos) {
+        QTreeWidgetItem *it = t->itemAt(pos);
+        if (!it) return;
+        QMenu m(t);
+        build(m, it);
+        if (!m.isEmpty()) m.exec(t->viewport()->mapToGlobal(pos));
+    });
+}
 
-    // ── Connections ──
+// ── Connections ──
+QWidget *NetPage::connectionsTab() {
     auto *pc = new QWidget;
     auto *vc = new QVBoxLayout(pc);
     vc->setContentsMargins(6, 6, 6, 6);
@@ -209,10 +158,10 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     bAll->setToolTip("One snapshot through pkexec: also names the processes of other users (system daemons).");
     auto *bInfoC = button(QT_TR_NOOP("IP info"), rc);
     glyphs::button(bInfoC, "globe");
-    bInfoC->setToolTip("Reverse DNS and whois record (owner, network, country) of the remote address.");
+    bInfoC->setToolTip(IP_INFO_TIP);
     auto *bDetC = button(QT_TR_NOOP("Details"), rc);
     glyphs::button(bDetC, "note");
-    bDetC->setToolTip("Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.");
+    bDetC->setToolTip(DETAILS_TIP);
     auto *connectionActions = new QHBoxLayout;
     auto *bWlC = button(QT_TR_NOOP("Whitelist program"), connectionActions);
     glyphs::button(bWlC, "ok");
@@ -240,9 +189,74 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         filter_->setProperty("pill", true);
         tablePage(vc, (new ActionBar(listening_, filter_, bAll))->bare(HEAD_ROW), {connInfo_}, new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
     }
-    tabs_->addTab(pc, tr("Connections"));
 
-    // ── Blocked ──
+    auto detConn = [this](const QJsonObject &c) {
+        connDetails(str(c, "remote"), c.value(QLatin1String("pid")).toInt(), str(c, "exe"), c.value(QLatin1String("uid")).toInteger(-1), str(c, "state"), c);
+    };
+    connect(bDetC, &QPushButton::clicked, this, [this, detConn] { detConn(curConn()); });
+    connect(conns_, &QTreeWidget::itemDoubleClicked, this, [this, detConn] { detConn(curConn()); });
+    connect(bInfoC, &QPushButton::clicked, this, [this] { ipInfo(str(curConn(), "remote")); });
+    connect(bExpC, &QPushButton::clicked, this, [this] { exportTree(conns_, QStringLiteral("connections")); });
+    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
+    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
+    connect(bAll, &QPushButton::clicked, this, [this] {
+        const auto generation = connViewGeneration_, request = ++connRootGeneration_;
+        const auto started = bootTick();
+        privileged::run(helper(), QJsonObject{{"op", "list"}}, this, [this, generation, request, started](const privileged::Result &r) {
+            if (generation != connViewGeneration_ || request != connRootGeneration_ || !isVisible()) return;
+            if (!r.ok() || !r.json.value(QLatin1String("conns")).isArray()) { connSnapshotError_ = tr("Helper failed"); showConns(); QMessageBox::warning(this, "Network", r.message()); return; }
+            viaRoot_ = true;  // kept until the page is hidden; the 3 s refresh would drop the names again
+            connSnapshotTime_ = QDateTime::currentDateTime();
+            connSnapshotTick_ = started;
+            connSnapshotError_.clear();
+            connData_ = r.json.value(QLatin1String("conns")).toArray();
+            showConns();
+        });
+    });
+    auto wlConn = [this](const QJsonObject &c) {
+        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
+        int matches = 0;
+        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
+        if (matches != 1) return;
+        if (!c.value(QLatin1String("wine")).toBool()) { QMessageBox::information(this, "Network", "Select a connection of a Wine / .exe program (shown in purple)."); return; }
+        changeList("whitelist", "add", str(c, "exe"));
+    };
+    auto killConn = [this](const QJsonObject &c) {
+        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
+        int matches = 0;
+        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
+        if (matches != 1) return;
+        if (str(c, "remote").isEmpty()) return;
+        runRoot({{"op", "kill"}, {"proto", c.value(QLatin1String("proto"))}, {"lport", c.value(QLatin1String("lport"))},
+                 {"remote", c.value(QLatin1String("remote"))}, {"rport", c.value(QLatin1String("rport"))}}, false);
+    };
+    connect(bWlC, &QPushButton::clicked, this, [this, wlConn] { wlConn(curConn()); });
+    connect(bBlC, &QPushButton::clicked, this, [this] { changeList("blacklist", "add", str(curConn(), "remote")); });
+    connect(bKill, &QPushButton::clicked, this, [this, killConn] { killConn(curConn()); });
+    menuFor(conns_, [this, wlConn, killConn, detConn](QMenu &m, QTreeWidgetItem *it) {
+        const int idx = it->data(0, IdxRole).toInt();
+        if (idx < 0 || idx >= connData_.size()) return;
+        const QJsonObject c = connData_.at(idx).toObject();
+        if (it->data(0, KeyRole).toString() != connectionKey(c)) return;
+        const bool wine = c.value(QLatin1String("wine")).toBool();
+        if (!str(c, "remote").isEmpty()) {
+            m.addAction(QStringLiteral("Details…"), this, [detConn, c] { detConn(c); });
+            m.addAction(tr("Preview saved firewall rules…"), this, [this, c] { firewall_->previewConnection(c); });
+            addIpActions(m, str(c, "remote"));
+            m.addSeparator();
+            m.addAction(QStringLiteral("Kill connection"), this, [killConn, c] { killConn(c); });
+        }
+        if (wine) m.addAction(QStringLiteral("Whitelist program"), this, [wlConn, c] { wlConn(c); });
+        // A native program: keep it off the internet (its executable, as the kernel reports it).
+        else if (str(c, "exe").startsWith(QLatin1Char('/')))
+            m.addAction(tr("Block this program online"), this, [this, exe = str(c, "exe")] { changeList("block_apps", "add", exe); });
+    });
+    rememberColumns(conns_, QStringLiteral("connections"));
+    return pc;
+}
+
+// ── Blocked ──
+QWidget *NetPage::blockedTab() {
     auto *pb = new QWidget;
     auto *vb = new QVBoxLayout(pb);
     vb->setContentsMargins(6, 6, 6, 6);
@@ -272,13 +286,54 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         using namespace pageparts;
         auto *bInfoB = new QPushButton(tr("IP info"));
         glyphs::button(bInfoB, "globe");
-        bInfoB->setToolTip(bInfoC->toolTip());
+        bInfoB->setToolTip(IP_INFO_TIP);
         connect(bInfoB, &QPushButton::clicked, this, [this] { if (auto *it = blocked_->currentItem()) ipInfo(it->data(0, IpRole).toString()); });
         tablePage(vb, about, {}, new ActionBar(strip({bBlB, bClear}), new Keys(bInfoB, bWlB, bWlDir), bExpB));
     }
-    tabs_->addTab(pb, tr("Blocked"));
 
-    // ── Log ──
+    connect(bExpB, &QPushButton::clicked, this, [this] { exportTree(blocked_, QStringLiteral("blocked")); });
+    menuFor(blocked_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString exe = it->data(0, ExeRole).toString();
+        addIpActions(m, it->data(0, IpRole).toString());
+        m.addSeparator();
+        bool listed = false;  // cut off by the program block list, not the Wine guard
+        for (int i = 0; i < apps_->count(); ++i) {
+            const QString e = apps_->item(i)->text();
+            listed = listed || e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
+                     || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0);
+        }
+        if (listed) {
+            m.addAction(tr("Remove from blocked Linux programs"), this, [this, exe] {
+                QJsonArray rm;
+                for (int i = 0; i < apps_->count(); ++i) {
+                    const QString e = apps_->item(i)->text();
+                    if (e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
+                        || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0)) rm.append(e);
+                }
+                runRoot({{"op", "block_apps"}, {"remove", rm}});
+            });
+            return;
+        }
+        m.addAction(QStringLiteral("Whitelist program"), this, [this, exe] { changeList("whitelist", "add", exe); });
+        if (exe.startsWith(QLatin1Char('/')))
+            m.addAction(QStringLiteral("Whitelist folder"), this, [this, exe] { changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1)); });
+    });
+    auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
+    connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
+    connect(bWlDir, &QPushButton::clicked, this, [this, blockedData] {
+        const QString exe = blockedData(ExeRole);
+        if (exe.startsWith(QLatin1Char('/'))) changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1));
+    });
+    connect(bBlB, &QPushButton::clicked, this, [this, blockedData] { changeList("blacklist", "add", blockedData(IpRole)); });
+    connect(bClear, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, "Clear log", "Delete the log of blocked connections?") == QMessageBox::Yes) runRoot({{"op", "clear_log"}}, false);
+    });
+    rememberColumns(blocked_, QStringLiteral("blocked"));
+    return pb;
+}
+
+// ── Log ──
+QWidget *NetPage::logTab() {
     auto *pl = new QWidget;
     auto *vl = new QVBoxLayout(pl);
     vl->setContentsMargins(6, 6, 6, 6);
@@ -293,10 +348,10 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     rlog->addWidget(logInfo_, 1);
     auto *bDetL = button(QT_TR_NOOP("Details"), rlog);
     glyphs::button(bDetL, "note");
-    bDetL->setToolTip(bDetC->toolTip());
+    bDetL->setToolTip(DETAILS_TIP);
     auto *bInfoL = button(QT_TR_NOOP("IP info"), rlog);
     glyphs::button(bInfoL, "globe");
-    bInfoL->setToolTip(bInfoC->toolTip());
+    bInfoL->setToolTip(IP_INFO_TIP);
     auto *bBlL = button(QT_TR_NOOP("Blacklist IP"), rlog, true);
     glyphs::button(bBlL, "missing");
     auto *bExpL = button(QT_TR_NOOP("Export…"), rlog);
@@ -321,9 +376,35 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         tablePage(vl, (new ActionBar(nullptr, logFilter_, nullptr))->bare(HEAD_ROW), {logInfo_},
                   new ActionBar(strip({bBlL, bClearL}), strip({bInfoL, bDetL}), bExpL));
     }
-    tabs_->addTab(pl, tr("Log"));
 
-    // ── Rules ──
+    connect(logFilter_, &QLineEdit::textChanged, this, &NetPage::filterConnLog);
+    auto logIp = [this] { auto *it = connLog_->currentItem(); return it ? it->data(0, IpRole).toString() : QString(); };
+    auto detLog = [this](QTreeWidgetItem *it) {
+        if (it) connDetails(it->data(0, IpRole).toString(), it->data(0, PidRole).toInt(), it->data(0, ExeRole).toString(), it->data(0, UidRole).toLongLong(), QString());
+    };
+    connect(bDetL, &QPushButton::clicked, this, [this, detLog] { detLog(connLog_->currentItem()); });
+    connect(bInfoL, &QPushButton::clicked, this, [this, logIp] { ipInfo(logIp()); });
+    connect(connLog_, &QTreeWidget::itemDoubleClicked, this, [detLog](QTreeWidgetItem *it) { detLog(it); });
+    connect(bBlL, &QPushButton::clicked, this, [this, logIp] { changeList("blacklist", "add", logIp()); });
+    connect(bExpL, &QPushButton::clicked, this, [this] { exportTree(connLog_, QStringLiteral("connection-log")); });
+    connect(bClearL, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
+    });
+    menuFor(connLog_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString ip = it->data(0, IpRole).toString(), exe = it->data(0, ExeRole).toString();
+        const int pid = it->data(0, PidRole).toInt();
+        const qint64 uid = it->data(0, UidRole).toLongLong();
+        m.addAction(QStringLiteral("Details…"), this, [=, this] { connDetails(ip, pid, exe, uid, QString()); });
+        addIpActions(m, ip);
+        const auto recorded = it->data(0, RecordedConnectionRole).toJsonObject();
+        if (!recorded.isEmpty()) m.addAction(tr("Preview saved firewall rules…"), this, [this, recorded] { firewall_->previewConnection(recorded); });
+    });
+    rememberColumns(connLog_, QStringLiteral("log"));
+    return pl;
+}
+
+// ── Rules ──
+QWidget *NetPage::rulesTab() {
     auto *pr = new QWidget;
     auto *hr = new QHBoxLayout(pr);
     hr->setContentsMargins(6, 6, 6, 6);
@@ -413,17 +494,55 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         vr->addWidget(lists, 1);
         pageparts::tablePage(vr, nullptr, {}, new pageparts::ActionBar(nullptr, pageparts::strip({bRulesOut, bRulesIn}), pageparts::strip({bSubs})));
     }
-    tabs_->addTab(pr, tr("Rules"));
 
-    // ── Wi-Fi ── (hidden until the status says this machine has a wireless interface)
-    wifi_ = new WifiTab(this, [this](bool present) { tabs_->setTabVisible(wifiTab_, present); });
-    const auto addWifiTab = [this] {
-        wifiTab_ = tabs_->addTab(wifi_, tr("Wi-Fi"));
-        tabs_->setTabVisible(wifiTab_, false);
-    };
-    if (!theme::experimentalEnabled()) addWifiTab();  // Experimental: the last tab, see below
+    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex it = bl_->indexAt(pos);
+        if (!it.isValid()) return;
+        QMenu m(bl_);
+        const QString entry = it.data(BlacklistModel::EntryRole).toString();
+        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
+                    this, [this] { removeBlacklisted(false); });
+        if (!entry.isEmpty()) {
+            if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
+            m.addAction(QStringLiteral("Copy"), this, [entry] { QGuiApplication::clipboard()->setText(entry); });
+        }
+        m.addSeparator();
+        m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
+        m.exec(bl_->viewport()->mapToGlobal(pos));
+    });
+    auto addFrom = [this](const char *op, QLineEdit *e) { changeList(op, "add", e->text().trimmed()); e->clear(); };
+    connect(bWlAdd, &QPushButton::clicked, this, [=, this] { addFrom("whitelist", wlEdit_); });
+    connect(wlEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("whitelist", wlEdit_); });
+    connect(bBlAdd, &QPushButton::clicked, this, [=, this] { addFrom("blacklist", blEdit_); });
+    connect(blEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("blacklist", blEdit_); });
+    connect(bWlBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, "Windows program", QDir::homePath(), "Windows programs (*.exe *.EXE);;All files (*)");
+        if (!f.isEmpty()) changeList("whitelist", "add", f);
+    });
+    connect(bAppAdd, &QPushButton::clicked, this, [=, this] { addFrom("block_apps", appEdit_); });
+    connect(appEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("block_apps", appEdit_); });
+    connect(bAppBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Program to keep offline"), QStringLiteral("/usr/bin"));
+        if (!f.isEmpty()) changeList("block_apps", "add", QFileInfo(f).canonicalFilePath().isEmpty() ? f : QFileInfo(f).canonicalFilePath());
+    });
+    connect(bAppDel, &QPushButton::clicked, this, [this] {
+        QJsonArray a;
+        for (const QListWidgetItem *it : apps_->selectedItems()) a.append(it->text());
+        if (!a.isEmpty()) runRoot({{"op", "block_apps"}, {"remove", a}});
+    });
+    connect(bWlDel, &QPushButton::clicked, this, [this] {
+        QJsonArray a;
+        for (const QListWidgetItem *it : wl_->selectedItems()) a.append(it->text());
+        if (!a.isEmpty()) runRoot({{"op", "whitelist"}, {"remove", a}});
+    });
+    connect(bBlDel, &QPushButton::clicked, this, [this] { removeBlacklisted(false); });
+    connect(bBlMany, &QPushButton::clicked, this, &NetPage::bulkBlacklist);
+    connect(bSubs, &QPushButton::clicked, this, &NetPage::subscriptions);
+    return pr;
+}
 
-    // ── Traffic ── bytes per program per day (the netguard ledger; see traffic.rs)
+// ── Traffic ── bytes per program per day (the netguard ledger; see traffic.rs)
+QWidget *NetPage::trafficTab() {
     auto *pt = new QWidget;
     auto *vt = new QVBoxLayout(pt);
     vt->setContentsMargins(6, 6, 6, 6);
@@ -456,15 +575,18 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     if (theme::experimentalEnabled())
         pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
                              new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), pageparts::strip({bClearT, bExpT})));
-    trafficTab_ = tabs_->addTab(pt, tr("Traffic"));
     connect(trafficMode_, &QComboBox::currentIndexChanged, this, [this] { trafficSeen_ = QDateTime(); trafficTree_->clear(); fillTraffic(); });
     connect(bExpT, &QPushButton::clicked, this, [this] { exportTree(trafficTree_, QStringLiteral("traffic")); });
     connect(bClearT, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Delete traffic totals"), tr("Delete the saved traffic totals of every program and day?")) == QMessageBox::Yes)
             runRoot({{"op", "clear_traffic"}}, false);
     });
+    rememberColumns(trafficTree_, QStringLiteral("traffic"));
+    return pt;
+}
 
-    // ── Open ports ── what this machine offers to the network (listening sockets of the last snapshot)
+// ── Open ports ── what this machine offers to the network (listening sockets of the last snapshot)
+QWidget *NetPage::portsTab() {
     auto *pp = new QWidget;
     auto *vp = new QVBoxLayout(pp);
     vp->setContentsMargins(6, 6, 6, 6);
@@ -505,12 +627,105 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     vp->addWidget(portsNote);
     if (theme::experimentalEnabled())
         pageparts::tablePage(vp, portsInfo_, {portsNote}, new pageparts::ActionBar(bPortClose, new pageparts::Keys(bPortLan, bPortOpen, bPortDefault), bExpP));
-    portsTab_ = tabs_->addTab(pp, tr("Open Ports"));
     connect(bExpP, &QPushButton::clicked, this, [this] { exportTree(ports_, QStringLiteral("open-ports")); });
     connect(bPortOpen, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("open")); });
     connect(bPortLan, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("lan")); });
     connect(bPortClose, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("closed")); });
     connect(bPortDefault, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("default")); });
+
+    menuFor(ports_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString key = it->data(0, KeyRole).toString();
+        if (key.isEmpty()) return;
+        m.addAction(tr("Open"), this, [this, key] { setPortState(QStringLiteral("open"), key); });
+        m.addAction(tr("LAN only"), this, [this, key] { setPortState(QStringLiteral("lan"), key); });
+        m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
+        m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
+    });
+    rememberColumns(ports_, QStringLiteral("ports"));
+    return pp;
+}
+
+NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
+    // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
+    stack_ = new QStackedLayout(this);
+    stack_->setContentsMargins(0, 0, 0, 0);
+    auto *content = new QWidget;
+    auto *lockedView = new QWidget;
+    auto *lockedBox = new QVBoxLayout(lockedView);
+    lockedBox->addStretch(1);
+    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
+    auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
+    lockedText->setAlignment(Qt::AlignCenter);
+    lockedBox->addWidget(lockedText);
+    auto *unlockBtn = new QPushButton(tr("Unlock…"));
+    glyphs::button(unlockBtn, "lock");
+    connect(unlockBtn, &QPushButton::clicked, this, [this] { unlock::Manager::instance().requestUnlock(this); });
+    lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
+    lockedBox->addStretch(1);
+    stack_->addWidget(lockedView);  // 0
+    if (theme::experimentalEnabled()) {
+        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        content->setMinimumWidth(1);
+        scroll->setWidget(content);
+        stack_->addWidget(scroll);
+    } else
+    stack_->addWidget(content);     // 1
+    auto *v = new QVBoxLayout(content);
+    v->setContentsMargins(8, 6, 8, 6);
+    v->setSpacing(6);
+
+    auto *top = new QHBoxLayout;
+    status_ = new QLabel(QStringLiteral("…"));
+    status_->setTextFormat(Qt::RichText);
+    status_->setWordWrap(true);
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(status_);
+    guard_ = new QCheckBox(tr("Block non-whitelisted Wine / .exe programs"));
+    guard_->setToolTip("A Windows program (Wine, Proton, any runner) that is not on the whitelist and opens an\n"
+                       "internet connection is cut off at its first packet and written to the Blocked log.");
+    lan_ = new QCheckBox(tr("LAN exempt"));
+    lan_->setToolTip("Private, link-local and multicast addresses (router DNS, LAN play) are not guarded.");
+    logConns_ = new QCheckBox(tr("Log connections"));
+    logConns_->setToolTip("While on, the daemon writes every new connection this machine opens and every new connection\n"
+                          "made to it (TCP/UDP, loopback excluded) to the Log tab, with the program behind it.\n"
+                          "The same program ↔ address ↔ port is written once a minute.");
+    top->addWidget(guard_);
+    top->addWidget(lan_);
+    top->addWidget(logConns_);
+    accounting_ = new QCheckBox(tr("Traffic accounting"));
+    accounting_->setToolTip(tr("Counts the bytes each program sends and receives, per day (Traffic tab).\n"
+                               "A connection is counted when it closes. Totals are kept for 90 days.\n"
+                               "Needs the daemon running; switching it on turns on conntrack byte counters."));
+    top->addWidget(accounting_);
+    if (theme::experimentalEnabled()) {
+        status_->setAlignment(Qt::AlignCenter);
+        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
+    }
+    v->addLayout(top);
+
+    tabs_ = new QTabWidget;
+    v->addWidget(tabs_, 1);
+    if (theme::experimentalEnabled()) {
+        tabs_->setMinimumHeight(380);
+        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
+    }
+    tabs_->addTab(connectionsTab(), tr("Connections"));
+    tabs_->addTab(blockedTab(), tr("Blocked"));
+    tabs_->addTab(logTab(), tr("Log"));
+    tabs_->addTab(rulesTab(), tr("Rules"));
+
+    // ── Wi-Fi ── (hidden until the status says this machine has a wireless interface)
+    wifi_ = new WifiTab(this, [this](bool present) { tabs_->setTabVisible(wifiTab_, present); });
+    const auto addWifiTab = [this] {
+        wifiTab_ = tabs_->addTab(wifi_, tr("Wi-Fi"));
+        tabs_->setTabVisible(wifiTab_, false);
+    };
+    if (!theme::experimentalEnabled()) addWifiTab();  // Experimental: the last tab, see below
+
+    trafficTab_ = tabs_->addTab(trafficTab(), tr("Traffic"));
+    portsTab_ = tabs_->addTab(portsTab(), tr("Open Ports"));
 
     // ── Firewall ── default policies and port rules (firewall.rs)
     firewall_ = new FirewallTab;
@@ -527,204 +742,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     if (theme::experimentalEnabled()) addWifiTab();
     glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "pulse", "plug", "shield", "lens", "wifi"});
 
-    rememberColumns(conns_, QStringLiteral("connections"));
-    rememberColumns(blocked_, QStringLiteral("blocked"));
-    rememberColumns(connLog_, QStringLiteral("log"));
-    rememberColumns(trafficTree_, QStringLiteral("traffic"));
-    rememberColumns(ports_, QStringLiteral("ports"));
-
-    // ── wiring ──
     connect(guard_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"guard", on}}); });
     connect(lan_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"allow_lan", on}}); });
     connect(logConns_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"log_conns", on}}); });
     connect(accounting_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"traffic", on}}); });
-    connect(logFilter_, &QLineEdit::textChanged, this, &NetPage::filterConnLog);
-    auto logIp = [this] { auto *it = connLog_->currentItem(); return it ? it->data(0, IpRole).toString() : QString(); };
-    auto detConn = [this](const QJsonObject &c) {
-        connDetails(str(c, "remote"), c.value(QLatin1String("pid")).toInt(), str(c, "exe"), c.value(QLatin1String("uid")).toInteger(-1), str(c, "state"), c);
-    };
-    auto detLog = [this](QTreeWidgetItem *it) {
-        if (it) connDetails(it->data(0, IpRole).toString(), it->data(0, PidRole).toInt(), it->data(0, ExeRole).toString(), it->data(0, UidRole).toLongLong(), QString());
-    };
-    connect(bDetC, &QPushButton::clicked, this, [this, detConn] { detConn(curConn()); });
-    connect(bDetL, &QPushButton::clicked, this, [this, detLog] { detLog(connLog_->currentItem()); });
-    connect(conns_, &QTreeWidget::itemDoubleClicked, this, [this, detConn] { detConn(curConn()); });
-    connect(bInfoC, &QPushButton::clicked, this, [this] { ipInfo(str(curConn(), "remote")); });
-    connect(bInfoL, &QPushButton::clicked, this, [this, logIp] { ipInfo(logIp()); });
-    connect(connLog_, &QTreeWidget::itemDoubleClicked, this, [detLog](QTreeWidgetItem *it) { detLog(it); });
-    connect(bBlL, &QPushButton::clicked, this, [this, logIp] { changeList("blacklist", "add", logIp()); });
-    connect(bExpC, &QPushButton::clicked, this, [this] { exportTree(conns_, QStringLiteral("connections")); });
-    connect(bExpB, &QPushButton::clicked, this, [this] { exportTree(blocked_, QStringLiteral("blocked")); });
-    connect(bExpL, &QPushButton::clicked, this, [this] { exportTree(connLog_, QStringLiteral("connection-log")); });
-    connect(bClearL, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
-    });
-    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
-    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         drawConns();  // what was received already, before the next answer
         showPorts();
         poll();
     });
-    connect(bAll, &QPushButton::clicked, this, [this] {
-        const auto generation = connViewGeneration_, request = ++connRootGeneration_;
-        const auto started = bootTick();
-        privileged::run(helper(), QJsonObject{{"op", "list"}}, this, [this, generation, request, started](const privileged::Result &r) {
-            if (generation != connViewGeneration_ || request != connRootGeneration_ || !isVisible()) return;
-            if (!r.ok() || !r.json.value(QLatin1String("conns")).isArray()) { connSnapshotError_ = tr("Helper failed"); showConns(); QMessageBox::warning(this, "Network", r.message()); return; }
-            viaRoot_ = true;  // kept until the page is hidden; the 3 s refresh would drop the names again
-            connSnapshotTime_ = QDateTime::currentDateTime();
-            connSnapshotTick_ = started;
-            connSnapshotError_.clear();
-            connData_ = r.json.value(QLatin1String("conns")).toArray();
-            showConns();
-        });
-    });
-    auto wlConn = [this](const QJsonObject &c) {
-        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
-        int matches = 0;
-        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
-        if (matches != 1) return;
-        if (!c.value(QLatin1String("wine")).toBool()) { QMessageBox::information(this, "Network", "Select a connection of a Wine / .exe program (shown in purple)."); return; }
-        changeList("whitelist", "add", str(c, "exe"));
-    };
-    auto killConn = [this](const QJsonObject &c) {
-        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
-        int matches = 0;
-        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
-        if (matches != 1) return;
-        if (str(c, "remote").isEmpty()) return;
-        runRoot({{"op", "kill"}, {"proto", c.value(QLatin1String("proto"))}, {"lport", c.value(QLatin1String("lport"))},
-                 {"remote", c.value(QLatin1String("remote"))}, {"rport", c.value(QLatin1String("rport"))}}, false);
-    };
-    connect(bWlC, &QPushButton::clicked, this, [this, wlConn] { wlConn(curConn()); });
-    connect(bBlC, &QPushButton::clicked, this, [this] { changeList("blacklist", "add", str(curConn(), "remote")); });
-    connect(bKill, &QPushButton::clicked, this, [this, killConn] { killConn(curConn()); });
-
-    // Right-click menus. Everything an action needs is copied when the menu opens: the lists refresh under it.
-    auto menuFor = [this](QTreeWidget *t, std::function<void(QMenu &, QTreeWidgetItem *)> build) {
-        connect(t, &QWidget::customContextMenuRequested, this, [t, build](const QPoint &pos) {
-            QTreeWidgetItem *it = t->itemAt(pos);
-            if (!it) return;
-            QMenu m(t);
-            build(m, it);
-            if (!m.isEmpty()) m.exec(t->viewport()->mapToGlobal(pos));
-        });
-    };
-    menuFor(conns_, [this, wlConn, killConn, detConn](QMenu &m, QTreeWidgetItem *it) {
-        const int idx = it->data(0, IdxRole).toInt();
-        if (idx < 0 || idx >= connData_.size()) return;
-        const QJsonObject c = connData_.at(idx).toObject();
-        if (it->data(0, KeyRole).toString() != connectionKey(c)) return;
-        const bool wine = c.value(QLatin1String("wine")).toBool();
-        if (!str(c, "remote").isEmpty()) {
-            m.addAction(QStringLiteral("Details…"), this, [detConn, c] { detConn(c); });
-            m.addAction(tr("Preview saved firewall rules…"), this, [this, c] { firewall_->previewConnection(c); });
-            addIpActions(m, str(c, "remote"));
-            m.addSeparator();
-            m.addAction(QStringLiteral("Kill connection"), this, [killConn, c] { killConn(c); });
-        }
-        if (wine) m.addAction(QStringLiteral("Whitelist program"), this, [wlConn, c] { wlConn(c); });
-        // A native program: keep it off the internet (its executable, as the kernel reports it).
-        else if (str(c, "exe").startsWith(QLatin1Char('/')))
-            m.addAction(tr("Block this program online"), this, [this, exe = str(c, "exe")] { changeList("block_apps", "add", exe); });
-    });
-    menuFor(blocked_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString exe = it->data(0, ExeRole).toString();
-        addIpActions(m, it->data(0, IpRole).toString());
-        m.addSeparator();
-        bool listed = false;  // cut off by the program block list, not the Wine guard
-        for (int i = 0; i < apps_->count(); ++i) {
-            const QString e = apps_->item(i)->text();
-            listed = listed || e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
-                     || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0);
-        }
-        if (listed) {
-            m.addAction(tr("Remove from blocked Linux programs"), this, [this, exe] {
-                QJsonArray rm;
-                for (int i = 0; i < apps_->count(); ++i) {
-                    const QString e = apps_->item(i)->text();
-                    if (e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
-                        || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0)) rm.append(e);
-                }
-                runRoot({{"op", "block_apps"}, {"remove", rm}});
-            });
-            return;
-        }
-        m.addAction(QStringLiteral("Whitelist program"), this, [this, exe] { changeList("whitelist", "add", exe); });
-        if (exe.startsWith(QLatin1Char('/')))
-            m.addAction(QStringLiteral("Whitelist folder"), this, [this, exe] { changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1)); });
-    });
-    menuFor(connLog_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString ip = it->data(0, IpRole).toString(), exe = it->data(0, ExeRole).toString();
-        const int pid = it->data(0, PidRole).toInt();
-        const qint64 uid = it->data(0, UidRole).toLongLong();
-        m.addAction(QStringLiteral("Details…"), this, [=, this] { connDetails(ip, pid, exe, uid, QString()); });
-        addIpActions(m, ip);
-        const auto recorded = it->data(0, RecordedConnectionRole).toJsonObject();
-        if (!recorded.isEmpty()) m.addAction(tr("Preview saved firewall rules…"), this, [this, recorded] { firewall_->previewConnection(recorded); });
-    });
-    menuFor(ports_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString key = it->data(0, KeyRole).toString();
-        if (key.isEmpty()) return;
-        m.addAction(tr("Open"), this, [this, key] { setPortState(QStringLiteral("open"), key); });
-        m.addAction(tr("LAN only"), this, [this, key] { setPortState(QStringLiteral("lan"), key); });
-        m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
-        m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
-    });
-    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        const QModelIndex it = bl_->indexAt(pos);
-        if (!it.isValid()) return;
-        QMenu m(bl_);
-        const QString entry = it.data(BlacklistModel::EntryRole).toString();
-        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
-                    this, [this] { removeBlacklisted(false); });
-        if (!entry.isEmpty()) {
-            if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
-            m.addAction(QStringLiteral("Copy"), this, [entry] { QGuiApplication::clipboard()->setText(entry); });
-        }
-        m.addSeparator();
-        m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
-        m.exec(bl_->viewport()->mapToGlobal(pos));
-    });
-    auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
-    connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
-    connect(bWlDir, &QPushButton::clicked, this, [this, blockedData] {
-        const QString exe = blockedData(ExeRole);
-        if (exe.startsWith(QLatin1Char('/'))) changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1));
-    });
-    connect(bBlB, &QPushButton::clicked, this, [this, blockedData] { changeList("blacklist", "add", blockedData(IpRole)); });
-    connect(bClear, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Clear log", "Delete the log of blocked connections?") == QMessageBox::Yes) runRoot({{"op", "clear_log"}}, false);
-    });
-    auto addFrom = [this](const char *op, QLineEdit *e) { changeList(op, "add", e->text().trimmed()); e->clear(); };
-    connect(bWlAdd, &QPushButton::clicked, this, [=, this] { addFrom("whitelist", wlEdit_); });
-    connect(wlEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("whitelist", wlEdit_); });
-    connect(bBlAdd, &QPushButton::clicked, this, [=, this] { addFrom("blacklist", blEdit_); });
-    connect(blEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("blacklist", blEdit_); });
-    connect(bWlBrowse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, "Windows program", QDir::homePath(), "Windows programs (*.exe *.EXE);;All files (*)");
-        if (!f.isEmpty()) changeList("whitelist", "add", f);
-    });
-    connect(bAppAdd, &QPushButton::clicked, this, [=, this] { addFrom("block_apps", appEdit_); });
-    connect(appEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("block_apps", appEdit_); });
-    connect(bAppBrowse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, tr("Program to keep offline"), QStringLiteral("/usr/bin"));
-        if (!f.isEmpty()) changeList("block_apps", "add", QFileInfo(f).canonicalFilePath().isEmpty() ? f : QFileInfo(f).canonicalFilePath());
-    });
-    connect(bAppDel, &QPushButton::clicked, this, [this] {
-        QJsonArray a;
-        for (const QListWidgetItem *it : apps_->selectedItems()) a.append(it->text());
-        if (!a.isEmpty()) runRoot({{"op", "block_apps"}, {"remove", a}});
-    });
-    connect(bWlDel, &QPushButton::clicked, this, [this] {
-        QJsonArray a;
-        for (const QListWidgetItem *it : wl_->selectedItems()) a.append(it->text());
-        if (!a.isEmpty()) runRoot({{"op", "whitelist"}, {"remove", a}});
-    });
-    connect(bBlDel, &QPushButton::clicked, this, [this] { removeBlacklisted(false); });
-    connect(bBlMany, &QPushButton::clicked, this, &NetPage::bulkBlacklist);
-    connect(bSubs, &QPushButton::clicked, this, &NetPage::subscriptions);
 
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);
