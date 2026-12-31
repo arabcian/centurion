@@ -74,7 +74,7 @@ set(CENTURION_GUI_SOURCES
     src/cotestpresetpage.cpp src/cotestpresetpage.h
     src/coevidence.cpp src/coevidence.h
     src/coinsights.cpp src/coinsights.h
-    src/inteltab.cpp     src/inteltab.h
+    src/inteltab.cpp     src/inteltab.h src/throttlestop.h
     src/vfcurvewidget.cpp src/vfcurvewidget.h
     src/nvidiatab.cpp    src/nvidiatab.h src/nvidiastatus.cpp src/nvidiastatus.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
@@ -863,7 +863,7 @@ if(CENTURION_BUILD_TESTS)
         SOURCES tests/cpuinventory_test.cpp)
     centurion_add_test(centurion-cpustress-test TEST cpustress LIBS Qt6::Core
         SOURCES tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h src/diagsources.cpp)
-    foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues vflive vfshape)
+    foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues throttlestop vflive vfshape)
         centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
             SOURCES tests/${test}_test.cpp)
     endforeach()

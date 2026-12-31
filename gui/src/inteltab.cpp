@@ -21,6 +21,7 @@
 #include "privileged.h"
 #include "glyphs.h"
 #include "theme.h"
+#include "throttlestop.h"
 #include "experimentalui.h"
 
 #include <QCheckBox>
@@ -1189,39 +1190,19 @@ void IntelTab::importThrottleStop() {
 void IntelTab::importThrottleStopFile(const QString &path, int idx) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) { log(tr("Cannot read %1").arg(path), "err"); return; }
-    // Same parse as intel_uv::parse_throttlestop / undervolt.py: [ThrottleStop] FIVRVoltage{plane}{profile}=hex.
-    const QStringList keys{"core", "gpu", "cache", "uncore", "analogio"};  // plane index order
     const bool wasLinked = link_->isChecked();
     link_->setChecked(false);  // both planes verbatim, then re-link
-    bool inSec = false;
-    int n = 0;
-    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
-        const QString l = raw.trimmed();
-        if (l.startsWith('[')) { inSec = l.compare("[ThrottleStop]", Qt::CaseInsensitive) == 0; continue; }
-        const int eq = l.indexOf('=');
-        if (!inSec || eq < 0) continue;
-        const QString k = l.left(eq).trimmed();
-        for (int plane = 0; plane < keys.size(); ++plane) {
-            if (k.compare(QStringLiteral("FIVRVoltage%1%2").arg(plane).arg(idx), Qt::CaseInsensitive) != 0) continue;
-            QString hex = l.mid(eq + 1).trimmed();
-            if (hex.startsWith("0x", Qt::CaseInsensitive)) hex = hex.mid(2);
-            bool okh = false;
-            const quint64 v = hex.toULongLong(&okh, 16);
-            if (!okh || v == 0) continue;
-            int t = int(((v & 0xFFFFFFFFull) >> 21) & 0x7FF);
-            if (t >= 0x400) t -= 0x800;
-            const double mv = qRound(t / 1.024 * 10.0) / 10.0;
-            double set = mv;
-            for (Row &r : volt_) if (r.key == keys[plane]) { setPresent(r, true); r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
-            if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(keys[plane]).arg(mv, 0, 'f', 1));
-            else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(keys[plane])
-                         .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
-            ++n;
-        }
+    const auto offsets = throttlestop::parse(QString::fromUtf8(f.readAll()), idx);
+    for (const auto &[plane, mv] : offsets) {
+        double set = mv;
+        for (Row &r : volt_) if (r.key == plane) { setPresent(r, true); r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
+        if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(plane).arg(mv, 0, 'f', 1));
+        else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(plane)
+                     .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
     }
     link_->setChecked(wasLinked && volt_[0].on->isChecked() == volt_[1].on->isChecked() && volt_[0].val->value() == volt_[1].val->value());
-    if (n && !status_.isEmpty()) renderStatus();
-    if (!n) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
+    if (!offsets.isEmpty() && !status_.isEmpty()) renderStatus();
+    if (offsets.isEmpty()) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
     else log(tr("Imported — review the values, then Apply."), "ok");
 }
 
