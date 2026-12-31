@@ -73,7 +73,8 @@ class Invariants(unittest.TestCase):
         self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg, 1)',cli)
         self.assertIn('let out = apply_profile(gpu_index, name, cfg)?;',ops)
         self.assertIn('match crate::ops::apply_profile_verified(gpu_index, name, cfg, 1)',app)
-        self.assertEqual(root.count('apply_profile_checked(0'),2)  # the drawn curve and a stored profile
+        self.assertEqual(root.count('apply_profile_checked(0'),1)
+        self.assertEqual(root.count('apply_with_trial(p, &profile'),2)  # the drawn curve and a stored profile
         self.assertNotIn('vfcurve::reset_all_offsets(g, false);\n    if rc != 0 { return Err(format!("Reset failed',ops)
         self.assertNotIn('std::thread::sleep(',app)
 

@@ -10,7 +10,7 @@
 use nvcurve::atomicio::{ensure_dir, write_bytes, write_json};
 use nvcurve::config::{Config, PERSISTENT_CONFIG_FILE};
 use nvcurve::hal::limits;
-use nvcurve::profiles::apply::run_autoload;
+use nvcurve::profiles::apply::{apply_profile_checked, run_autoload, ApplyOutcome};
 use nvcurve::profiles::native::{is_canonical_profile_name, ProfileData};
 use nvcurve::{logging, ops, trial};
 use serde_json::{json, Map, Value};
@@ -163,6 +163,16 @@ fn check_expected_curve(p: &Obj, observed: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Applies the profile inside the trial the request asks for, if any. The rollback is derived from the same parsed data.
+fn apply_with_trial(p: &Obj, profile: &ProfileData, expected: Option<(&str, &Value, &Value)>) -> Result<ApplyOutcome, String> {
+    let trial_id = trial::arm(p, profile)?;
+    let applied = apply_profile_checked(0, profile, &config(), expected)
+        .and_then(|out| if out.errors.is_empty() { Ok(out) } else { Err(out.errors.join("; ")) });
+    let out = applied.map_err(|e| { trial::failed(trial_id.as_deref(), &e); e })?;
+    trial::finish(trial_id.as_deref()).map_err(|e| format!("GPU apply succeeded but trial verification failed: {e}"))?;
+    Ok(out)
+}
+
 fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let name = name_param(p, "profile_name")?;
     let data = p.get("profile_data").and_then(Value::as_object).ok_or("profile_data must be an object")?;
@@ -182,12 +192,7 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     if &observed["device_identity"] != expected_device { return Err("GPU device identity changed; read curve again".into()); }
     let profile = ProfileData::from_value(Value::Object(data.clone()), name)?;
     profile.validate_structure()?;
-    let trial_id = trial::arm(p, &profile)?;
-    let mut out = match nvcurve::profiles::apply::apply_profile_checked(0,&profile,&config(),Some((expected_gpu,expected_points,expected_device))) {
-        Ok(out) => out, Err(e) => { trial::failed(trial_id.as_deref(), &e); return Err(e); }
-    };
-    if !out.errors.is_empty() { let e=out.errors.join("; "); trial::failed(trial_id.as_deref(), &e); return Err(e); }
-    trial::finish(trial_id.as_deref()).map_err(|e| format!("GPU apply succeeded but trial verification failed: {e}"))?;
+    let mut out = apply_with_trial(p, &profile, Some((expected_gpu, expected_points, expected_device)))?;
     // Stored only now: a refused or rolled back draft must not replace the last one that was applied.
     if let Err(e) = ensure_dir(Path::new(PROFILES_DIR), 0o755).and_then(|()| write_bytes(&profile_file(name), text.as_bytes(), 0o644)) {
         out.warnings.push(format!("the applied curve could not be stored as {name}: {e}"));
@@ -208,13 +213,7 @@ fn op_apply_named_profile(p: &Obj) -> OpResult {
     if name=="_live" { return Err("Reserved internal profile name".into()); }
     if !profile_file(name).is_file() { return Err(format!("Profile not found: {name}")); }
     let profile = nvcurve::profiles::native::load_profile(&profile_file(name))?;
-    let trial_id = trial::arm(p, &profile)?;
-    // Apply the same parsed data used to derive the scoped rollback.
-    let out = match nvcurve::profiles::apply::apply_profile_checked(0, &profile, &config(), None) {
-        Ok(out) => out, Err(e) => { trial::failed(trial_id.as_deref(), &e); return Err(e); }
-    };
-    if !out.errors.is_empty() { let e=out.errors.join("; "); trial::failed(trial_id.as_deref(), &e); return Err(e); }
-    trial::finish(trial_id.as_deref()).map_err(|e| format!("GPU apply succeeded but trial verification failed: {e}"))?;
+    let out = apply_with_trial(p, &profile, None)?;
     let mut msg = format!("Profile '{name}' applied and verified.");
     for warning in out.warnings { msg.push('\n'); msg.push_str(&warning); }
     if let Ok(v) = ops::read_curve_retry(0, 2) {
