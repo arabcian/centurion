@@ -9,10 +9,8 @@ never an unstable value and is within one step of the threshold (exact with a st
 """
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tempfile
 
+from native_runner import run
 from sourcebody import body
 
 root = Path(__file__).resolve().parents[1]
@@ -26,11 +24,6 @@ assert tuning and walk, 'native test could not locate current search implementat
 # The simulation below sets a walk up like setStart() and the constructor; fail if they change.
 for fragment in ['per_[i].start = std::clamp(value, limit_, 0);', 'all_.floor = std::clamp(limit_, -50, -1) - 1;', 'per_.append(Walk{0, all_.floor, true, false, false});']:
     assert fragment in source, f'costrategy.cpp changed: {fragment!r}'
-compiler = shutil.which('g++')
-if compiler is None:
-    print('SKIP: g++ not installed')
-    raise SystemExit(0)
-
 code = '#include <algorithm>\n#include <cassert>\n#include <cstdio>\n#include <set>\n' + tuning.group() + '''
 struct Search {
 ''' + walk.group() + '''
@@ -94,9 +87,4 @@ int main() {
     std::printf("PASS: %ld native per-core walks, %ld probes, max %d probes/core\n", cases, probes, maxProbes);
 }
 '''
-with tempfile.TemporaryDirectory(prefix='centurion-co-walk-') as tmp:
-    src = Path(tmp) / 'test.cpp'
-    exe = Path(tmp) / 'test'
-    src.write_text(code)
-    subprocess.run([compiler, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+run(code, [['-O2']])

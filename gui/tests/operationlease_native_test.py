@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Actual GUI registry, independent of Qt and hardware."""
-from pathlib import Path
-import os, subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import CHOSEN, run
+
 code = r'''
 #include "operationregistry.h"
 #include <cassert>
@@ -66,8 +65,5 @@ int main() {
     assert(r.tryBegin("new unowned",w));
 }
 '''
-with tempfile.TemporaryDirectory() as d:
-    p=Path(d)/'test.cpp'; p.write_text(code); exe=Path(d)/'test'
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*os.environ.get('CENTURION_TEST_CXXFLAGS','-O2').split(),'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+run(code, [CHOSEN])
 print('PASS: scoped lease, timeout, emergency override, restoration and owner destruction')

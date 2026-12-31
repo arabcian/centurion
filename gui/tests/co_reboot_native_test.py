@@ -7,10 +7,8 @@ after the reboot, with the tuning changed), and not in a NEW search with any sta
 """
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tempfile
 
+from native_runner import run
 from sourcebody import body
 
 root = Path(__file__).resolve().parents[1]
@@ -21,10 +19,6 @@ functions = '\n'.join(body(source, signature) for signature in (
 tuning = re.search(r'struct Tuning \{.*?\n\};', header, re.S)
 walk = re.search(r'    struct Walk \{.*?\n    \};', header, re.S)
 assert tuning and walk, 'native test could not locate current search implementation'
-compiler = shutil.which('g++')
-if compiler is None:
-    print('SKIP: g++ not installed')
-    raise SystemExit(0)
 code = '#include <algorithm>\n#include <cassert>\n#include <cstdio>\n#include <set>\n' + tuning.group() + '''
 struct Search {
 ''' + walk.group() + '''
@@ -83,9 +77,4 @@ int main() {
     std::printf("PASS: %ld crash scenarios + %ld clean scenarios; guard survives manual tuning and new searches\n", crashes, clean);
 }
 '''
-with tempfile.TemporaryDirectory(prefix='centurion-co-crash-tuning-') as tmp:
-    src = Path(tmp) / 'test.cpp'
-    exe = Path(tmp) / 'test'
-    src.write_text(code)
-    subprocess.run([compiler, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+run(code, [['-O2']])

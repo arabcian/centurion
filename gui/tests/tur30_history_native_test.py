@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Native pure C++ reconciliation and boot provenance; no Qt or host reads."""
-from pathlib import Path
-import tempfile, subprocess
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "incrementalrows.h"
 #include "diagnostichistory.h"
@@ -35,8 +34,4 @@ int main() {
     std::cout<<"PASS: 20000 structural reconciliations, 10k stable keys, invalid identities and full boot UUIDs\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    p=Path(tmp)/'test.cpp';p.write_text(code);exe=Path(tmp)/'test'
-    for flags in [['-O2'],['-O2','-flto'],['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [['-O2'], ['-O2', '-flto'], ['-O1', *SANITIZE]])
