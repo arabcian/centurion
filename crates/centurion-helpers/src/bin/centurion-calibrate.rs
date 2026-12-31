@@ -3389,26 +3389,251 @@ fn calibration_lock() -> Result<std::fs::File, String> {
     Ok(lock)
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    // Disposable children: no machine checks, just measure / hold memory.
+/// Disposable children: no machine checks, just measure / hold memory. False: this is no such child.
+fn child_main(args: &[String]) -> bool {
     if args.first().map(String::as_str) == Some("__probe") {
         println!("{}", bench::probe_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(512)));
-        return;
+        return true;
     }
     if args.first().map(String::as_str) == Some("__collapse") {
         println!("{}", bench::collapse_main());
-        return;
+        return true;
     }
     if args.first().map(String::as_str) == Some("__job") {
         bench::job_main(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1_000_000));
-        return;
+        return true;
     }
-    if args.first().map(String::as_str) == Some("__guard") { guard_main(); return; }
+    if args.first().map(String::as_str) == Some("__guard") { guard_main(); return true; }
     if args.first().map(String::as_str) == Some("__ballast") {
         let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
         bench::ballast_main(n(1, 0) as usize, n(2, 1) as usize, n(3, 1024), n(4, 0) == 1);
     }
+    false
+}
+
+/// `--status`.
+fn print_status() {
+    let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
+        .unwrap_or_else(|| json!({"state": "none"}));
+    status["immediate"] = centurion_helpers::caljob::status();
+    status["masked_battery_power_rows"] = json!(Calibration::load().map_or(0, |c| c.masked_battery_power_rows));
+    println!("{status}");
+}
+
+/// `--list`: what would be measured, and what not and why.
+fn print_plan(cal: &Calibration, items: &[Item], skipped: &[(String, String)], scale: f64, budget: f64, dp: &Depth, progressive: bool, oat: bool, dir: &str, disk: &Result<String, String>) {
+    for i in items {
+        println!("  {:<5} {:<30} ref {:<20} try {:<40} ~{:>4.0} s  measured {:.1}x", i.phase.name(),
+                 i.key, i.reference, i.values.join(","), i.secs, cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)));
+    }
+    if oat {
+        println!("\n{} measurements, ~{:.0} min in total; not tested:", items.len(), items.iter().map(|i| i.secs).sum::<f64>() / 60.0);
+    } else {
+        println!();
+        if progressive {
+            for (ph, its, _) in split(items, scale, budget) {
+                let p = progress(cal, ph, &mixed_factors(&its));
+                let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
+                println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
+            }
+            println!("  (lean sessions build on each other; --depth lean runs the fixed lean shape)");
+        }
+        if !progressive { println!("depth {}: space-filling {:.0} % of the runs ({:.0} % inside one cluster, {}-{} changes elsewhere{}), batches of {}, {} confirmation run(s) per optimum{}{}",
+                 dp.name, dp.init * 100.0, dp.mix.cluster * 100.0, dp.mix.spread_k.0, dp.mix.spread_k.1,
+                 if dp.mix.crowd > 0.0 { format!(", {:.0} % crowded with {}-{}", dp.mix.crowd * 100.0, dp.mix.crowd_k.0, dp.mix.crowd_k.1) } else { String::new() },
+                 dp.batch, dp.reps, if dp.pairs > 0 { format!(", up to {} doubtful interactions chased", dp.pairs) } else { String::new() },
+                 if dp.ladder > 0 { format!(", up to {} dose refinements", dp.ladder) } else { String::new() }); }
+        for (ph, its, secs) in split(items, scale, budget) {
+            let cost = est_secs(ph, union_benches(ph, &its), scale).max(1.0);
+            let logged = cal.rows.iter().filter(|r| r.phase == ph).count();
+            println!("  {:<5} {} knob(s), ~{:.0} s per run, up to {} runs in {:.0} min ({} logged; interactions: all pairs, all triples from {} runs)", ph.name(), its.len(), cost,
+                     ((secs / cost) as usize).clamp(12, dp.cap), secs.min(1e6) / 60.0, logged,
+                     150.max(4 * its.len()));
+        }
+        match disk { Ok(d) => println!("storage suite on {dir} ({d}); --dir PATH measures another disk"), Err(e) => println!("storage suite off: {e}") }
+        println!("sequential design: every run changes several knobs; the runs stop early once the decisions are settled. Not tested:");
+    }
+    for (k, w) in skipped { println!("  {k:<32} {w}"); }
+}
+
+/// `--restore`: puts back what an interrupted run left changed. `drop` gives up the values that cannot be.
+fn restore_main(drop: bool) -> Result<(), String> {
+    if centurion_helpers::calibration_hold().is_some() { return Err("live calibration hold: stop it before manual recovery".into()); }
+    let mut j = Journal::load()?;
+    let (n, wifi) = (j.entries.len(), centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL));
+    let errs = restore_all(&mut j);
+    let left = j.entries.len();
+    println!("restored {} of {n} file(s)", n - left);
+    if left > 0 && drop {
+        std::fs::remove_file(JOURNAL).map_err(|e| format!("journal: {e}"))?;
+        println!("{left} original(s) explicitly dropped; live values may remain changed");
+    } else if left > 0 { eprintln!("{left} original(s) retained; run --restore again"); }
+    if wifi && !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { println!("the interrupted Wi-Fi probe is cleaned up"); }
+    else if wifi && drop {
+        std::fs::remove_file(WIFI_JOURNAL).map_err(|e| format!("Wi-Fi journal: {e}"))?;
+        println!("the Wi-Fi adapter's record explicitly dropped; Wi-Fi may stay off until the next start of the computer");
+    }
+    if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
+    centurion_helpers::stability::inflight_clear();
+    if centurion_helpers::calibration_hold().is_none() { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); centurion_helpers::stability::record_calibration(false); }
+    Ok(())
+}
+
+/// Whether an Optimizations preset or a game session holds settings away from the boot state.
+fn preset_active() -> Result<bool, String> {
+    match centurion_helpers::read_root_file(TUNE_STATE, 8 << 20) {
+        Some(text) => {
+            let v: Value = serde_json::from_str(&text).map_err(|_| "optimization state invalid; restore originals first")?;
+            if !v["baseline"].is_array() || v.get("version").is_some_and(|x| x.as_u64() != Some(2)) { return Err("optimization state schema invalid".into()); }
+            Ok(preset_baseline(&v) || !v["game"].is_null() || v["sessions"].as_array().is_some_and(|a| !a.is_empty())
+                || v["refcount"].as_u64().unwrap_or(0) > 0)
+        }
+        None => match std::fs::symlink_metadata(TUNE_STATE) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            _ => Err("optimization state unreadable; restore originals first".into()),
+        },
+    }
+}
+
+/// Puts the machine in a scene's power context for the measurement. `boot`: the one stored with the schedule.
+fn enter_scene(td: &mut Teardown, sc: &str, boot: bool) -> Result<(), String> {
+    // Boot run: the power part stored root-side when the calibration was scheduled.
+    let v = if centurion_helpers::caljob::managed_child() {
+        centurion_helpers::caljob::scene(sc)
+    } else if boot {
+        centurion_helpers::read_root_file(BOOT_TAKEN, centurion_helpers::calctx::BOOT_FLAG_MAX)
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(|t| t["scene"].as_str() == Some(sc) && t["scene_power"].is_object())
+            .map(|t| t["scene_power"].clone())
+            .ok_or_else(|| "the scheduled scene's stored power context is missing (schedule the calibration again)".to_string())
+    } else {
+        std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root")
+            .ok_or_else(|| "--scene needs the scene owner's account: run it with sudo from that account".to_string())
+            .and_then(|u| centurion_helpers::calctx::read_scene_for(&u, sc))
+    }.map_err(|e| format!("--scene: {e}"))?;
+    td.scene = true;
+    let errs = centurion_helpers::calctx::apply_scene_power(&v);
+    if !errs.is_empty() { return Err(format!("scene {sc}: {}", errs.join("; "))); }
+    eprintln!("measuring in scene \"{sc}\"'s power context (its Optimizations preset is not applied: those knobs are what is measured)");
+    std::thread::sleep(Duration::from_secs(3));
+    Ok(())
+}
+
+fn print_conditions(cal: &Calibration, ctx: &Ctx, disk: &Result<String, String>) {
+    // Fixed work of the game loop and the short jobs, sized once, before any knob is touched.
+    eprintln!("work unit: {} k iterations/ms at full clock (game loop: 4.8 ms main thread + 3 x 2.4 ms jobs per 8 ms frame)", bench::unit() / 1000);
+    eprintln!("cache unit: {} k dependent loads/ms over a {} MiB shared set, half the largest L3 (cache-bound loop: 2.4 ms main thread + 3 x 1.2 ms jobs where the set is cached)",
+              bench::cache_unit() / 1000, bench::cache_set_bytes() >> 20);
+    if cal.migrated { eprintln!("note: the stored idle/load measurements came from an older benchmark set that could not see most CPU and scheduler knobs; those phases start over (storage rows and unsafe values are kept)"); }
+    if !ctx.battery { eprintln!("note: on AC — power is RAPL (CPU package) only; device power states (the DEV phase) and whole-machine power need a session on battery"); }
+    match &ctx.disk {
+        Some(d) => eprintln!("storage suite: {} on {d} ({} MiB written per IO run, unlinked temp files){}", ctx.dir, (ctx.io_size * 3 / 2) >> 20,
+                             match (bench::disk_temp_c(d), bench::disk_temp_warn(d)) {
+                                 (Some(t), Some(w)) => format!("; drive at {t:.0} °C, warning temperature {w:.0} °C: IO runs wait for it to cool"),
+                                 _ => "; no drive temperature sensor".to_owned(),
+                             }),
+        None => eprintln!("storage suite off: {}", disk.as_ref().err().map_or("", String::as_str)),
+    }
+    // Disturbances the run meter cannot see: kernel-side samplers, firmware idle injection.
+    for s in bench::kernel_samplers() { eprintln!("note: {s}: it wakes every CPU from kernel timers, which no run meter sees - idle power and wake-up figures are disturbed"); }
+    if let Some(n) = bench::forced_idle_cpus().filter(|n| *n > 0) {
+        eprintln!("note: the firmware is forcing {n} CPU(s) idle right now (ACPI processor aggregator): runs measured while it does are discarded");
+    }
+}
+
+/// `--oat`: one setting at a time, the least measured first until the time is used.
+fn oat_main(cal: &mut Calibration, ctx: &Ctx, items: Vec<Item>, rounds: usize, budget: f64, total_secs: f64, rate: u64, ram: u64, kernel: &str, ev0: &centurion_helpers::autotune::Evidence) -> Result<(), String> {
+    let mut chosen = Vec::new();
+    let mut spent = 0.0;
+    for i in items {
+        // The legacy flow keeps idle/load records only; storage is calibrated by the design.
+        if matches!(i.phase, Phase::Io | Phase::Dev) { continue; }
+        if spent > 0.0 && spent + i.secs > budget { continue; }
+        spent += i.secs;
+        chosen.push(i);
+    }
+    let runs: usize = chosen.iter().map(|i| runs_for(i.values.len(), rounds)).sum();
+    eprintln!("{} measurement(s), {runs} runs, ~{:.0} of ~{:.0} min for the full signature · Ctrl-C restores and stops",
+              chosen.len(), spent / 60.0, total_secs / 60.0);
+
+    let mut j = Journal::default();
+    let mut done = 0usize;
+    let mut ballast: Option<Ballast> = None;
+    let mut restarts = 0;
+    let t_start = Instant::now();
+    'items: for it in chosen {
+        if it.phase == Phase::Load && ballast.is_none() {
+            eprintln!("\nphase 2: building memory pressure ...");
+            match Ballast::start(&ctx.exe) {
+                Ok(b) => { eprintln!("ballast holds {} MiB; {} MiB left available", b.held_mib, bench::meminfo_kb("MemAvailable:").unwrap_or(0) / 1024); ballast = Some(b); }
+                Err(e) => { eprintln!("load phase skipped: {e}"); break; }
+            }
+        }
+        let mut samples: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+        let mut unsafe_vals: Vec<String> = Vec::new();
+        if it.phase == Phase::Load { let _ = std::fs::write("/proc/sys/vm/compact_memory", "1"); }
+        {
+            for v in &order(&it.reference, &it.values, rounds) {
+                if STOP.load(Ordering::SeqCst) { break 'items; }
+                if let Some(b) = ballast.as_mut() {
+                    if !b.alive() {
+                        restarts += 1;
+                        if !j.restore().is_empty() { break 'items; }
+                        if restarts > 2 { eprintln!("\nballast stopped by the brakes repeatedly: load phase ends here"); break 'items; }
+                        match Ballast::start(&ctx.exe) { Ok(nb) => *b = nb, Err(e) => { eprintln!("\n{e}"); break 'items; } }
+                    }
+                }
+                done += 1;
+                eprint!("\r[{done}/{runs} {:>3.0} min] {:<4} {:<30} = {v:<20}", t_start.elapsed().as_secs_f64() / 60.0,
+                        if it.phase == Phase::Idle { "idle" } else { "load" }, it.key);
+                let _ = std::io::stderr().flush();
+                if let Err(e) = apply(&mut j, &it.key, v, rate, ram) {
+                    eprintln!("\n{}: {v}: {e} — value skipped", it.key);
+                    if !j.restore().is_empty() { break 'items; }
+                    continue;
+                }
+                let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, ctx), bench::Oom::None), Phase::Load => run_load(it.benches, ctx),
+                                                Phase::Io => (run_io(it.benches, ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, ctx), bench::Oom::None) };
+                // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
+                // run that measured is laid on the value it changed; the others are reported, not pinned.
+                match (r, oom) {
+                    (Ok(_), bench::Oom::Killed) => { if *v != it.reference { unsafe_vals.push(v.clone()); } }
+                    (Ok(s), bench::Oom::None) => samples.entry(v.clone()).or_default().push(s),
+                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().map_or_else(String::new, |e| e.text),
+                                        match o { bench::Oom::Killed => " (OOM counter rose: uncertain event, not blamed on the value)", bench::Oom::Unknown => " (OOM counter unreadable: run not kept)", bench::Oom::None => "" }),
+                }
+            }
+        }
+        let errs = j.restore();
+        if !errs.is_empty() { eprintln!("restore: {}", errs.join("; ")); break 'items; }
+        let refs = samples.remove(&it.reference).unwrap_or_default();
+        let t = now();
+        for v in &unsafe_vals { cal.add(&it.key, &it.reference, v, it.phase, None, ( true, t, kernel)); }
+        if refs.len() < 2 { continue; }
+        for (v, s) in &samples {
+            let m = calib::fold(&calib::metric_effects(&refs, s));
+            cal.add(&it.key, &it.reference, v, it.phase, Some(m), ( false, t, kernel));
+        }
+        // Saved after every knob: an interrupted run keeps what it measured.
+        let _ = cal.save();
+    }
+    let restore_errors = j.restore();
+    if let Some(b) = ballast { b.stop(); }
+    centurion_helpers::autotune::evidence_taint(ev0);
+    eprintln!();
+    cal.save().map_err(|e| format!("save: {e}"))?;
+    if !restore_errors.is_empty() { return Err(format!("restoration incomplete: {}", restore_errors.join("; "))); }
+    if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
+    Ok(())
+}
+
+/// Ends with an error once the session's conditions are set: die() skips destructors, so the teardown
+/// (fan lock, scene power context, hold) runs first.
+fn fail(td: Teardown, msg: &str) -> ! { drop(td); die(msg) }
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if child_main(&args) { return; }
     // A managed Stop can arrive during initialization, before the normal
     // signal setup; install handlers before any hardware change.
     if centurion_helpers::caljob::managed_child() {
@@ -3438,11 +3663,7 @@ fn main() {
     }
     if flag("--verify-history") && !flag("--json") { die("--verify-history requires --json"); }
     if flag("--status") {
-        let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
-            .unwrap_or_else(|| json!({"state": "none"}));
-        status["immediate"] = centurion_helpers::caljob::status();
-        status["masked_battery_power_rows"] = json!(Calibration::load().map_or(0, |c| c.masked_battery_power_rows));
-        println!("{status}");
+        print_status();
         return;
     }
     // The signature must be loaded AFTER acquiring the lock, not before. Read-only
@@ -3546,60 +3767,12 @@ fn main() {
             println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,flag("--oat"),&dir,&disk,signature_status,flag("--need")));
             return;
         }
-        for i in &items {
-            println!("  {:<5} {:<30} ref {:<20} try {:<40} ~{:>4.0} s  measured {:.1}x", i.phase.name(),
-                     i.key, i.reference, i.values.join(","), i.secs, cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)));
-        }
-        if flag("--oat") {
-            println!("\n{} measurements, ~{:.0} min in total; not tested:", items.len(), total_secs / 60.0);
-        } else {
-            println!();
-            if progressive {
-                for (ph, its, _) in split(&items, scale, budget) {
-                    let p = progress(&cal, ph, &mixed_factors(&its));
-                    let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(&cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
-                    println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
-                }
-                println!("  (lean sessions build on each other; --depth lean runs the fixed lean shape)");
-            }
-            if !progressive { println!("depth {}: space-filling {:.0} % of the runs ({:.0} % inside one cluster, {}-{} changes elsewhere{}), batches of {}, {} confirmation run(s) per optimum{}{}",
-                     dp.name, dp.init * 100.0, dp.mix.cluster * 100.0, dp.mix.spread_k.0, dp.mix.spread_k.1,
-                     if dp.mix.crowd > 0.0 { format!(", {:.0} % crowded with {}-{}", dp.mix.crowd * 100.0, dp.mix.crowd_k.0, dp.mix.crowd_k.1) } else { String::new() },
-                     dp.batch, dp.reps, if dp.pairs > 0 { format!(", up to {} doubtful interactions chased", dp.pairs) } else { String::new() },
-                     if dp.ladder > 0 { format!(", up to {} dose refinements", dp.ladder) } else { String::new() }); }
-            for (ph, its, secs) in split(&items, scale, budget) {
-                let cost = est_secs(ph, union_benches(ph, &its), scale).max(1.0);
-                let logged = cal.rows.iter().filter(|r| r.phase == ph).count();
-                println!("  {:<5} {} knob(s), ~{:.0} s per run, up to {} runs in {:.0} min ({} logged; interactions: all pairs, all triples from {} runs)", ph.name(), its.len(), cost,
-                         ((secs / cost) as usize).clamp(12, dp.cap), secs.min(1e6) / 60.0, logged,
-                         150.max(4 * its.len()));
-            }
-            match &disk { Ok(d) => println!("storage suite on {dir} ({d}); --dir PATH measures another disk"), Err(e) => println!("storage suite off: {e}") }
-            println!("sequential design: every run changes several knobs; the runs stop early once the decisions are settled. Not tested:");
-        }
-        for (k, w) in &skipped { println!("  {k:<32} {w}"); }
+        print_plan(&cal, &items, &skipped, scale, budget, &dp, progressive, flag("--oat"), &dir, &disk);
         return;
     }
     if unsafe { libc::geteuid() } != 0 { die("needs root (sudo centurion-calibrate)"); }
     if flag("--restore") {
-        if centurion_helpers::calibration_hold().is_some() { die("live calibration hold: stop it before manual recovery"); }
-        let mut j = Journal::load().unwrap_or_else(|e| die(&e));
-        let (n, wifi) = (j.entries.len(), centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL));
-        let errs = restore_all(&mut j);
-        let left = j.entries.len();
-        println!("restored {} of {n} file(s)", n - left);
-        if left > 0 && flag("--drop") {
-            std::fs::remove_file(JOURNAL).unwrap_or_else(|e| die(&format!("journal: {e}")));
-            println!("{left} original(s) explicitly dropped; live values may remain changed");
-        } else if left > 0 { eprintln!("{left} original(s) retained; run --restore again"); }
-        if wifi && !centurion_helpers::calctx::recovery_exists(WIFI_JOURNAL) { println!("the interrupted Wi-Fi probe is cleaned up"); }
-        else if wifi && flag("--drop") {
-            std::fs::remove_file(WIFI_JOURNAL).unwrap_or_else(|e| die(&format!("Wi-Fi journal: {e}")));
-            println!("the Wi-Fi adapter's record explicitly dropped; Wi-Fi may stay off until the next start of the computer");
-        }
-        if !errs.is_empty() { die(&format!("restoration incomplete: {}", errs.join("; "))); }
-        centurion_helpers::stability::inflight_clear();
-        if centurion_helpers::calibration_hold().is_none() { let _ = std::fs::remove_file(centurion_helpers::CALIBRATION_HOLD); centurion_helpers::stability::record_calibration(false); }
+        restore_main(flag("--drop")).unwrap_or_else(|e| die(&e));
         return;
     }
     if flag("--schedule-boot") || flag("--cancel-boot") {
@@ -3631,19 +3804,7 @@ fn main() {
         match field_import(&mut cal, &files, opt("--game")) { Ok(m) => println!("{m}"), Err(e) => die(&e) }
         return;
     }
-    let state_active = match centurion_helpers::read_root_file(TUNE_STATE, 8 << 20) {
-        Some(text) => {
-            let v: Value = serde_json::from_str(&text).unwrap_or_else(|_| die("optimization state invalid; restore originals first"));
-            if !v["baseline"].is_array() || v.get("version").is_some_and(|x| x.as_u64() != Some(2)) { die("optimization state schema invalid"); }
-            preset_baseline(&v) || !v["game"].is_null() || v["sessions"].as_array().is_some_and(|a| !a.is_empty())
-                || v["refcount"].as_u64().unwrap_or(0) > 0
-        }
-        None => match std::fs::symlink_metadata(TUNE_STATE) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            _ => die("optimization state unreadable; restore originals first"),
-        },
-    };
-    if state_active { die("an Optimizations preset is active: Restore originals first, so every knob is measured from the boot state"); }
+    if preset_active().unwrap_or_else(|e| die(&e)) { die("an Optimizations preset is active: Restore originals first, so every knob is measured from the boot state"); }
     catch_stop_signals();
     restore_on_panic();
     start_guard().unwrap_or_else(|e| die(&e));
@@ -3658,34 +3819,11 @@ fn main() {
     td.exposure = true;
     let scene = opt("--scene");
     if let Some(sc) = &scene {
-        // Boot run: the power part stored root-side when the calibration was scheduled.
-        let v = if centurion_helpers::caljob::managed_child() {
-            centurion_helpers::caljob::scene(sc)
-        } else if flag("--boot-scene") {
-            centurion_helpers::read_root_file(BOOT_TAKEN, centurion_helpers::calctx::BOOT_FLAG_MAX)
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .filter(|t| t["scene"].as_str() == Some(sc.as_str()) && t["scene_power"].is_object())
-                .map(|t| t["scene_power"].clone())
-                .ok_or_else(|| "the scheduled scene's stored power context is missing (schedule the calibration again)".to_string())
-        } else {
-            std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root")
-                .ok_or_else(|| "--scene needs the scene owner's account: run it with sudo from that account".to_string())
-                .and_then(|u| centurion_helpers::calctx::read_scene_for(&u, sc))
-        };
-        match v {
-            Ok(v) => {
-                td.scene = true;
-                let errs = centurion_helpers::calctx::apply_scene_power(&v);
-                if !errs.is_empty() { drop(td); die(&format!("scene {sc}: {}", errs.join("; "))); }
-                eprintln!("measuring in scene \"{sc}\"'s power context (its Optimizations preset is not applied: those knobs are what is measured)");
-                std::thread::sleep(Duration::from_secs(3));
-            }
-            Err(e) => { drop(td); die(&format!("--scene: {e}")); }
-        }
+        if let Err(e) = enter_scene(&mut td, sc, flag("--boot-scene")) { fail(td, &e); }
     }
     let src = bench::power_source();
     if src != "battery" && flag("--fan-max") {
-        match fan_lock() { Ok(fan) => td.fan = fan, Err(e) => { drop(td); die(&e); } }
+        match fan_lock() { Ok(fan) => td.fan = fan, Err(e) => fail(td, &e) }
     }
     let bat_period = if src == "battery" {
         eprint!("battery: measuring how often the discharge reading updates ... ");
@@ -3723,25 +3861,7 @@ fn main() {
     // From here on the reclaim / stall / pressure counters are this calibration's doing, not the
     // machine's use: the difference is recorded when the session ends, so autotune leaves it out.
     let ev0 = centurion_helpers::autotune::Evidence::live();
-    // Fixed work of the game loop and the short jobs, sized once, before any knob is touched.
-    eprintln!("work unit: {} k iterations/ms at full clock (game loop: 4.8 ms main thread + 3 x 2.4 ms jobs per 8 ms frame)", bench::unit() / 1000);
-    eprintln!("cache unit: {} k dependent loads/ms over a {} MiB shared set, half the largest L3 (cache-bound loop: 2.4 ms main thread + 3 x 1.2 ms jobs where the set is cached)",
-              bench::cache_unit() / 1000, bench::cache_set_bytes() >> 20);
-    if cal.migrated { eprintln!("note: the stored idle/load measurements came from an older benchmark set that could not see most CPU and scheduler knobs; those phases start over (storage rows and unsafe values are kept)"); }
-    if src != "battery" { eprintln!("note: on AC — power is RAPL (CPU package) only; device power states (the DEV phase) and whole-machine power need a session on battery"); }
-    match &ctx.disk {
-        Some(d) => eprintln!("storage suite: {} on {d} ({} MiB written per IO run, unlinked temp files){}", ctx.dir, (ctx.io_size * 3 / 2) >> 20,
-                             match (bench::disk_temp_c(d), bench::disk_temp_warn(d)) {
-                                 (Some(t), Some(w)) => format!("; drive at {t:.0} °C, warning temperature {w:.0} °C: IO runs wait for it to cool"),
-                                 _ => "; no drive temperature sensor".to_owned(),
-                             }),
-        None => eprintln!("storage suite off: {}", disk.as_ref().err().map_or("", String::as_str)),
-    }
-    // Disturbances the run meter cannot see: kernel-side samplers, firmware idle injection.
-    for s in bench::kernel_samplers() { eprintln!("note: {s}: it wakes every CPU from kernel timers, which no run meter sees - idle power and wake-up figures are disturbed"); }
-    if let Some(n) = bench::forced_idle_cpus().filter(|n| *n > 0) {
-        eprintln!("note: the firmware is forcing {n} CPU(s) idle right now (ACPI processor aggregator): runs measured while it does are discarded");
-    }
+    print_conditions(&cal, &ctx, &disk);
     // The probe measures no phase: the power source on record stays that of the calibration.
     if !flag("--wifi-probe") { cal.on_battery = src == "battery"; }
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
@@ -3772,14 +3892,14 @@ fn main() {
         return;
     }
     if flag("--gpu-coupling") {
-        if let Err(e) = coupling_main(&mut cal, secs.unwrap_or(120)) { drop(td); die(&format!("--gpu-coupling: {e}")); }
+        if let Err(e) = coupling_main(&mut cal, secs.unwrap_or(120)) { fail(td, &format!("--gpu-coupling: {e}")); }
         drop(td); ensure_recovery_clear();
         return;
     }
 
     if flag("--wifi-probe") {
         let key = opt("--only");
-        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180), key.as_deref().unwrap_or(WIFI_PS)) { drop(td); die(&format!("--wifi-probe: {e}")); }
+        if let Err(e) = wifi_main(&mut cal, secs.unwrap_or(180), key.as_deref().unwrap_or(WIFI_PS)) { fail(td, &format!("--wifi-probe: {e}")); }
         drop(td); ensure_recovery_clear();
         return;
     }
@@ -3797,7 +3917,7 @@ fn main() {
             if n > 1 { eprintln!("\n══ session {} of {n} ══", i + 1); }
             power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm"), &mut incomplete) {
                 Ok(ok) => ok,
-                Err(e) => { drop(td); die(&e); }
+                Err(e) => fail(td, &e),
             };
             if !power_ok { break; }
         }
@@ -3823,89 +3943,7 @@ fn main() {
         if !incomplete.is_empty() { die(&format!("calibration phase incomplete: {}", incomplete.join("; "))); }
         return;
     }
-    // Budget: least-measured first until the time is used.
-    let mut chosen = Vec::new();
-    let mut spent = 0.0;
-    for i in items {
-        // The legacy flow keeps idle/load records only; storage is calibrated by the design.
-        if matches!(i.phase, Phase::Io | Phase::Dev) { continue; }
-        if spent > 0.0 && spent + i.secs > budget { continue; }
-        spent += i.secs;
-        chosen.push(i);
-    }
-    let runs: usize = chosen.iter().map(|i| runs_for(i.values.len(), rounds)).sum();
-    eprintln!("{} measurement(s), {runs} runs, ~{:.0} of ~{:.0} min for the full signature · Ctrl-C restores and stops",
-              chosen.len(), spent / 60.0, total_secs / 60.0);
-
-    let mut j = Journal::default();
-    let mut done = 0usize;
-    let mut ballast: Option<Ballast> = None;
-    let mut restarts = 0;
-    let t_start = Instant::now();
-    'items: for it in chosen {
-        if it.phase == Phase::Load && ballast.is_none() {
-            eprintln!("\nphase 2: building memory pressure ...");
-            match Ballast::start(&ctx.exe) {
-                Ok(b) => { eprintln!("ballast holds {} MiB; {} MiB left available", b.held_mib, bench::meminfo_kb("MemAvailable:").unwrap_or(0) / 1024); ballast = Some(b); }
-                Err(e) => { eprintln!("load phase skipped: {e}"); break; }
-            }
-        }
-        let mut samples: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
-        let mut unsafe_vals: Vec<String> = Vec::new();
-        if it.phase == Phase::Load { let _ = std::fs::write("/proc/sys/vm/compact_memory", "1"); }
-        {
-            for v in &order(&it.reference, &it.values, rounds) {
-                if STOP.load(Ordering::SeqCst) { break 'items; }
-                if let Some(b) = ballast.as_mut() {
-                    if !b.alive() {
-                        restarts += 1;
-                        if !j.restore().is_empty() { break 'items; }
-                        if restarts > 2 { eprintln!("\nballast stopped by the brakes repeatedly: load phase ends here"); break 'items; }
-                        match Ballast::start(&ctx.exe) { Ok(nb) => *b = nb, Err(e) => { eprintln!("\n{e}"); break 'items; } }
-                    }
-                }
-                done += 1;
-                eprint!("\r[{done}/{runs} {:>3.0} min] {:<4} {:<30} = {v:<20}", t_start.elapsed().as_secs_f64() / 60.0,
-                        if it.phase == Phase::Idle { "idle" } else { "load" }, it.key);
-                let _ = std::io::stderr().flush();
-                if let Err(e) = apply(&mut j, &it.key, v, rate, ram) {
-                    eprintln!("\n{}: {v}: {e} — value skipped", it.key);
-                    if !j.restore().is_empty() { break 'items; }
-                    continue;
-                }
-                let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, &ctx), bench::Oom::None), Phase::Load => run_load(it.benches, &ctx),
-                                                Phase::Io => (run_io(it.benches, &ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, &ctx), bench::Oom::None) };
-                // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
-                // run that measured is laid on the value it changed; the others are reported, not pinned.
-                match (r, oom) {
-                    (Ok(_), bench::Oom::Killed) => { if *v != it.reference { unsafe_vals.push(v.clone()); } }
-                    (Ok(s), bench::Oom::None) => samples.entry(v.clone()).or_default().push(s),
-                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().map_or_else(String::new, |e| e.text),
-                                        match o { bench::Oom::Killed => " (OOM counter rose: uncertain event, not blamed on the value)", bench::Oom::Unknown => " (OOM counter unreadable: run not kept)", bench::Oom::None => "" }),
-                }
-            }
-        }
-        let errs = j.restore();
-        if !errs.is_empty() { eprintln!("restore: {}", errs.join("; ")); break 'items; }
-        let refs = samples.remove(&it.reference).unwrap_or_default();
-        let t = now();
-        for v in &unsafe_vals { cal.add(&it.key, &it.reference, v, it.phase, None, ( true, t, &kernel)); }
-        if refs.len() < 2 { continue; }
-        for (v, s) in &samples {
-            let m = calib::fold(&calib::metric_effects(&refs, s));
-            cal.add(&it.key, &it.reference, v, it.phase, Some(m), ( false, t, &kernel));
-        }
-        // Saved after every knob: an interrupted run keeps what it measured.
-        let _ = cal.save();
-    }
-    let restore_errors = j.restore();
-    if let Some(b) = ballast { b.stop(); }
-    centurion_helpers::autotune::evidence_taint(&ev0);
-    eprintln!();
-    // die() skips destructors: the teardown (fan lock, scene power context, hold) runs first.
-    if let Err(e) = cal.save() { drop(td); die(&format!("save: {e}")); }
-    if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
-    if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
+    if let Err(e) = oat_main(&mut cal, &ctx, items, rounds, budget, total_secs, rate, ram, &kernel, &ev0) { fail(td, &e); }
     let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
     let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0.0).count();
     println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
