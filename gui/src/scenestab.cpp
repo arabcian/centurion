@@ -31,6 +31,7 @@
 #include "ryzenadvanced.h"
 #include "shortcuts.h"
 #include "theme.h"
+#include "userhelper.h"
 #include "experimentalui.h"
 #include "pageparts.h"
 #include "sceneflow.h"
@@ -1815,17 +1816,8 @@ void ScenesTab::fillRefresh(double keep) {
 void ScenesTab::queryRates() {
     if (ratesAsked_) { ratesRefreshPending_ = true; return; }
     ratesAsked_ = true;
-    auto *p = new QProcess(this);
-    consolelog::watch(p);
-    const auto complete = [this, p] {
-        ratesAsked_ = false;
-        p->deleteLater();
-        if (std::exchange(ratesRefreshPending_, false) && isVisible())
-            QTimer::singleShot(0, this, &ScenesTab::queryRates);
-    };
-    connect(p, &QProcess::finished, this, [this, p, complete](int code, QProcess::ExitStatus exit) {
-        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
-        if (exit == QProcess::NormalExit && code == 0 && o.value("ok").toBool()) {
+    userhelper::runProgram(scenes::displayTool(), {QStringLiteral("list")}, {}, this, [this](const QJsonObject &o) {
+        if (o.value("ok").toBool()) {
             display_ = o;
             rates_.clear();
             for (const QJsonValue &v : o.value("rates").toArray()) {
@@ -1836,13 +1828,10 @@ void ScenesTab::queryRates() {
             fillRefresh(keep);
             updateDirty();
         }
-        complete();  // retry on a later visit or display change, including after failure
-    });
-    connect(p, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart) complete();
-    });
-    QTimer::singleShot(10000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
-    p->start(scenes::displayTool(), {QStringLiteral("list")});
+        ratesAsked_ = false;  // retry on a later visit or display change, including after failure
+        if (std::exchange(ratesRefreshPending_, false) && isVisible())
+            QTimer::singleShot(0, this, &ScenesTab::queryRates);
+    }, 10000);
 }
 
 void ScenesTab::syncExtraRows() {
@@ -2710,3 +2699,4 @@ void SceneTabState::updateLastApply(const QString &scene) {
 }
 
 #include "scenestudioeditor.inc"
+#include "userhelper.h"
