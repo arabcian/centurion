@@ -9952,6 +9952,22 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
     </context>
     <context>
         <name>SleepPage</name>
+        <message>
+            <source> (offered: %1)</source>
+            <translation> (sunulanlar: %1)</translation>
+        </message>
+        <message>
+            <source>since boot: %1 suspends, &lt;span style='color:%2'&gt;%3 failed&lt;/span&gt;</source>
+            <translation>açılıştan beri: %1 askıya alma, &lt;span style='color:%2'&gt;%3 başarısız&lt;/span&gt;</translation>
+        </message>
+        <message>
+            <source>last failure: %1</source>
+            <translation>son hata: %1</translation>
+        </message>
+        <message>
+            <source>hardware sleep since boot: %1 h (longest %2 h)</source>
+            <translation>açılıştan beri donanım uykusu: %1 sa (en uzunu %2 sa)</translation>
+        </message>
         <message><source>Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. Keep the lid (LID*) and the power button enabled.</source><translation>Bir aygıtın makineyi uyandırmasını önlemek için işaretini kaldırın (ör. çantadaki dizüstünü faresiyle uyandıran bir USB denetleyicisi ya da uykuyu hemen bitiren bir PCIe bağlantı noktası). Seçim hatırlanır ve açılışta centurion-tune hizmetiyle geri yüklenir. Kapağı (LID*) ve güç düğmesini etkin bırakın.</translation></message>
         <message>
             <source>%1 records in selected mode; unavailable measurements are omitted.</source>
@@ -19888,6 +19904,54 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
     </context>
     <context>
         <name>SmartPage</name>
+        <message>
+            <source>Disk</source>
+            <translation>Disk</translation>
+        </message>
+        <message>
+            <source>Model</source>
+            <translation>Model</translation>
+        </message>
+        <message>
+            <source>Temp</source>
+            <translation>Sıcaklık</translation>
+        </message>
+        <message>
+            <source>Life Used</source>
+            <translation>Kullanılan ömür</translation>
+        </message>
+        <message>
+            <source>Spare</source>
+            <translation>Yedek</translation>
+        </message>
+        <message>
+            <source>Media, 30 days</source>
+            <translation>Ortam, 30 gün</translation>
+        </message>
+        <message>
+            <source>Written</source>
+            <translation>Yazılan</translation>
+        </message>
+        <message>
+            <source>Critical</source>
+            <translation>Kritik</translation>
+        </message>
+        <message>
+            <source>Self-test</source>
+            <translation>Kendi kendine test</translation>
+        </message>
+        <message>
+            <source> (min %1)</source>
+            <translation> (en az %1)</translation>
+        </message>
+        <message>
+            <source>PASSED</source>
+            <translation>GEÇTİ</translation>
+        </message>
+        <message>
+            <source>FAILED</source>
+            <translation>KALDI</translation>
+        </message>
         <message>
             <location filename="../src/smartpage.cpp" line="37"/>
             <source>Storage health · Device status, temperature and drive wear. Run a check to update the readings.</source>

@@ -320,17 +320,17 @@ void SleepPage::refresh() {
     }
     if (!mode.isEmpty())
         p << tr("Suspend mode: <b>%1</b>%2").arg(mode == QLatin1String("s2idle") ? tr("s2idle (modern standby)") : mode == QLatin1String("deep") ? tr("deep (S3)") : mode,
-                                                           modes.split(' ').size() > 1 ? QStringLiteral(" (offered: %1)").arg(QString(modes).remove('[').remove(']')) : QString());
+                                                           modes.split(' ').size() > 1 ? tr(" (offered: %1)").arg(QString(modes).remove('[').remove(']')) : QString());
     if (const QString ok = rd(s + "success"); !ok.isEmpty())
-        p << QStringLiteral("since boot: %1 suspends, <span style='color:%2'>%3 failed</span>").arg(ok, rd(s + "fail").toInt() ? theme::DANGER : theme::OK, rd(s + "fail"));
+        p << tr("since boot: %1 suspends, <span style='color:%2'>%3 failed</span>").arg(ok, rd(s + "fail").toInt() ? theme::DANGER : theme::OK, rd(s + "fail"));
     if (const int fails = rd(s + "fail").toInt(); fails > 0) {
         QString last = rd(s + "last_failed_dev");
         if (const QString step = rd(s + "last_failed_step"); !step.isEmpty()) last += (last.isEmpty() ? QString() : QStringLiteral(" · ")) + step;
         if (const QString err = rd(s + "last_failed_errno"); !err.isEmpty() && err != QLatin1String("0")) last += QStringLiteral(" · errno ") + err;
-        if (!last.isEmpty()) p << QStringLiteral("last failure: ") + last.toHtmlEscaped();
+        if (!last.isEmpty()) p << tr("last failure: %1").arg(last.toHtmlEscaped());
     }
     if (const QString hw = rd(s + "total_hw_sleep"); !hw.isEmpty())
-        p << QStringLiteral("hardware sleep since boot: %1 h (longest %2 h)").arg(hw.toDouble() / 3.6e9, 0, 'f', 1).arg(rd(s + "max_hw_sleep").toDouble() / 3.6e9, 0, 'f', 1);
+        p << tr("hardware sleep since boot: %1 h (longest %2 h)").arg(hw.toDouble() / 3.6e9, 0, 'f', 1).arg(rd(s + "max_hw_sleep").toDouble() / 3.6e9, 0, 'f', 1);
     summary_->setText(p.isEmpty() ? tr("This kernel reports no suspend statistics.") : p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
     fillSleeps();
     fillWake();
