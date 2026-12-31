@@ -908,77 +908,161 @@ enum Rule<'a> {
 /// `game`: the writes belong to the game layer (see GameLayer); any other apply made while a game runs
 /// takes the files it writes out of that layer, so the game's end leaves them alone.
 fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
-    let mut results = Vec::new();
-    let mut all_ok = true;
-    let replacement = match rule { Rule::Whole(s) => Some(s), _ => None };
     let start = matches!(rule, Rule::Each).then(|| st.clone());
-    // (key, file, value right before the write) of everything that was tried, for Rule::Each.
-    let mut tried: Vec<(String, PathBuf, String)> = Vec::new();
-    let mut tried_stamps = StorageStamps::new();
-    // Files with a recorded original: IRQ and PCI rows look up hundreds of them under the tune lock.
-    let mut recorded: std::collections::HashSet<PathBuf> = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
-    // Recorded path -> the file it names, each looked up once per request.
-    let mut real: std::collections::HashMap<PathBuf, Option<PathBuf>> = std::collections::HashMap::new();
-    // (result index, tunable, file, value it should hold): read back once all rows are written.
-    let mut verify = Vec::new();
-    let mut fresh_latency = std::collections::HashSet::new();
     arrange(&mut rows, &live_number);
+    let mut b = Batch::new(st, game, rule, approved_storage);
     let mut first = true;
     for planned in &rows {
-        let t = planned.t;
-        let v = planned.value.clone();
-        if centurion_helpers::scx::fair_key(t.key) && centurion_helpers::scx::active() {
-            results.push(planned.refuse(Refusal::new(Code::Conflict, "fair-class setting refused while sched_ext is active or unknown").by("sched.ext")).to_row(t.key));
-            all_ok = false;
-            continue;
-        }
-        // The scheduler or governor it needs was refused a moment ago.
-        if let Some(need) = tunerisk::unmet(t.key, &|_| None, &|k| tune::find(k).and_then(tune::current)) {
-            results.push(waits_for(t.key, need));
+        if let Err(row) = b.still_possible(planned) {
+            b.all_ok &= !failed(&row);
+            b.results.push(row);
             continue;
         }
         if !std::mem::take(&mut first) { std::thread::sleep(tune::KNOB_GAP); }
+        match b.target(planned) {
+            Ok(target) => b.write_row(planned, target),
+            Err(row) => { b.all_ok &= !failed(&row); b.results.push(row); }
+        }
+    }
+    b.read_back();
+    let Batch { mut results, all_ok, tried, tried_stamps, .. } = b;
+    if let (Some(start), false) = (start, all_ok) { take_back(st, &start, &tried, &tried_stamps, &mut results); }
+    (results, all_ok)
+}
+
+/// One run of `write_rows`. Each row goes through the same stages: what it is to be written to (`target`), its
+/// originals saved (`record`), the daemons in the way stopped (`pause_daemons`), the writes (`write`), and what
+/// follows from them (`write_row`). `read_back` judges all rows together at the end.
+struct Batch<'a> {
+    st: &'a mut State,
+    game: bool,
+    rule: Rule<'a>,
+    approved_storage: &'a StorageStamps,
+    results: Vec<Value>,
+    all_ok: bool,
+    /// (key, file, value right before the write) of everything that was tried, for Rule::Each.
+    tried: Vec<(String, PathBuf, String)>,
+    tried_stamps: StorageStamps,
+    /// Files with a recorded original: IRQ and PCI rows look up hundreds of them under the tune lock.
+    recorded: std::collections::HashSet<PathBuf>,
+    /// Recorded path -> the file it names, each looked up once per request.
+    real: std::collections::HashMap<PathBuf, Option<PathBuf>>,
+    /// Read back once all rows are written.
+    verify: Vec<Readback>,
+    fresh_latency: std::collections::HashSet<PathBuf>,
+}
+
+/// Where a row is to be written.
+struct Target {
+    plan: Vec<(PathBuf, String)>,
+    before: Option<String>,
+    /// Label of the CCD being parked, taken while it is still resolvable.
+    park_label: Option<String>,
+}
+
+/// A row on its way through the stages.
+#[derive(Default)]
+struct Progress {
+    /// (file, value, its original was recorded for this row).
+    todo: Vec<(PathBuf, String, bool)>,
+    /// Files this row should hold its value in afterwards: written ones and those already at it.
+    checks: Vec<(PathBuf, String)>,
+    stamps: StorageStamps,
+    written: usize,
+    refused: usize,
+    errs: Vec<Refusal>,
+    /// Fresh files the row did not change after all: their record goes.
+    unchanged: std::collections::HashSet<PathBuf>,
+    /// IRQs the kernel places itself.
+    held: Vec<PathBuf>,
+    fw_owned: bool,
+    powerd_note: Option<&'static str>,
+    irq_note: Option<String>,
+    irq_paused: bool,
+}
+
+impl<'a> Batch<'a> {
+    fn new(st: &'a mut State, game: bool, rule: Rule<'a>, approved_storage: &'a StorageStamps) -> Self {
+        let recorded = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
+        Batch { st, game, rule, approved_storage, results: Vec::new(), all_ok: true, tried: Vec::new(), tried_stamps: StorageStamps::new(),
+                recorded, real: Default::default(), verify: Vec::new(), fresh_latency: Default::default() }
+    }
+
+    fn replacement(&self) -> Option<&'a ReplaceSnapshot> { match self.rule { Rule::Whole(s) => Some(s), _ => None } }
+
+    /// What an earlier row of this run can have changed for this one. Err: its reply row.
+    fn still_possible(&self, planned: &Planned) -> Result<(), Value> {
+        let key = planned.t.key;
+        if centurion_helpers::scx::fair_key(key) && centurion_helpers::scx::active() {
+            return Err(planned.refuse(Refusal::new(Code::Conflict, "fair-class setting refused while sched_ext is active or unknown").by("sched.ext")).to_row(key));
+        }
+        // The scheduler or governor it needs was refused a moment ago.
+        match tunerisk::unmet(key, &|_| None, &|k| tune::find(k).and_then(tune::current)) {
+            Some(need) => Err(waits_for(key, need)),
+            None => Ok(()),
+        }
+    }
+
+    /// The files of a row and what goes into each, as they are now. Err: its reply row.
+    fn target(&self, planned: &Planned) -> Result<Target, Value> {
+        let (t, v) = (planned.t, &planned.value);
         let (fs, before) = { let _pass = tune::read_pass(); (tune::files(t), tune::reading(t)) };
-        if let Some(snapshot) = replacement.filter(|_| tune::scoped_storage(t)) {
+        if let Some(snapshot) = self.replacement().filter(|_| tune::scoped_storage(t)) {
             let expected = snapshot.targets.get(t.key);
             let actual = fs.iter().collect::<std::collections::BTreeSet<_>>();
             if !actual.into_iter().eq(expected.into_iter().flatten()) {
-                results.push(planned.refuse("storage target set changed since replacement preflight".into()).to_row(t.key));
-                all_ok = false;
-                continue;
+                return Err(planned.refuse("storage target set changed since replacement preflight".into()).to_row(t.key));
             }
         }
-        if fs.is_empty() {
-            // Went away since it was checked (a CPU taken offline by an earlier row).
-            results.push(passed_over(t.key, &Refusal::new(Code::NotHere, "not available")));
-            continue;
-        }
-        if let Some(why) = tune::held_by_firmware(t, &v, &fs) {
-            results.push(passed_over(t.key, &why));
-            continue;
-        }
-        // Label of the CCD being parked, taken while it is still resolvable.
+        // Went away since it was checked (a CPU taken offline by an earlier row).
+        if fs.is_empty() { return Err(passed_over(t.key, &Refusal::new(Code::NotHere, "not available"))); }
+        if let Some(why) = tune::held_by_firmware(t, v, &fs) { return Err(passed_over(t.key, &why)); }
         let park_label = (t.key == "cpu.ccd_park")
-        .then(|| tune::options(t).into_iter().find(|(k, _)| *k == v).map(|(_, l)| l)).flatten();
-        let plan = match tune::plan_with(t, &v, fs) {
-            Ok(p) => p,
-            Err(e) => { results.push(planned.refuse(Refusal::new(Code::Refused, e).by("centurion")).to_row(t.key)); all_ok = false; continue; }
-        };
+            .then(|| tune::options(t).into_iter().find(|(k, _)| k == v).map(|(_, l)| l)).flatten();
+        let plan = tune::plan_with(t, v, fs)
+            .map_err(|e| planned.refuse(Refusal::new(Code::Refused, e).by("centurion")).to_row(t.key))?;
+        Ok(Target { plan, before, park_label })
+    }
+
+    fn write_row(&mut self, planned: &Planned, target: Target) {
+        let (t, v) = (planned.t, &planned.value);
+        let Target { plan, before, park_label } = target;
         let park_cpus: Vec<usize> = plan.iter().filter(|(_, d)| d == "0")
-        .filter_map(|(f, _)| f.parent()?.file_name()?.to_str()?.strip_prefix("cpu")?.parse().ok()).collect();
-        let (mut written, mut refused) = (0, 0);
-        let mut errs: Vec<Refusal> = Vec::new();
-        // Pass 1: read every original, record the fresh ones. They are
-        // persisted in ONE state save *before* any write, so a crash or kill
-        // mid-batch still leaves every touched file restorable — without
-        // re-serialising the whole state once per file (IRQ affinity and the
-        // PCI latency row touch 100+ files each).
-        let mut todo: Vec<(PathBuf, String, bool)> = Vec::new();
+            .filter_map(|(f, _)| f.parent()?.file_name()?.to_str()?.strip_prefix("cpu")?.parse().ok()).collect();
+        let mut row = Progress::default();
+        let tried_n = self.tried.len();
+        self.record(t, plan, &mut row, tried_n);
+        self.pause_daemons(t, v, &mut row, tried_n);
+        self.write(t, &mut row);
+        self.forget_untouched(t, &mut row);
+        if t.key == "cpu.ccd_park" && row.errs.is_empty() {
+            if let Err(e) = tune::record_ccd_park(v, park_label.as_deref(), &park_cpus) { row.errs.push(format!("park record: {e}").into()); }
+        }
+        if tune::is_hotplug(t.key) {
+            // Unpark / SMT on, or an offline write that failed: bring powerd back.
+            match tune::powerd_resume() {
+                Ok(true) => row.powerd_note = Some("nvidia-powerd restarted"),
+                Ok(false) => {}
+                Err(e) => row.errs.push(e.into()),
+            }
+        }
+        if row.fw_owned && row.errs.is_empty() && row.written == 0 {
+            // Not changeable on this machine: same as an absent feature, not a failure.
+            self.results.push(passed_over(t.key, &Refusal::new(Code::NotHere, "firmware owns PCIe ASPM (FADT / _OSC); the policy cannot be changed from Linux")));
+            return;
+        }
+        let written = row.written;
+        self.reply(planned, before, row);
+        if tune::is_hotplug(t.key) && written > 0 { std::thread::sleep(tune::HOTPLUG_SETTLE); tune::invalidate_topology(); }
+    }
+
+    /// Pass 1: read every original, record the fresh ones. They are
+    /// persisted in ONE state save *before* any write, so a crash or kill
+    /// mid-batch still leaves every touched file restorable — without
+    /// re-serialising the whole state once per file (IRQ affinity and the
+    /// PCI latency row touch 100+ files each).
+    fn record(&mut self, t: &'static tune::Tunable, plan: Vec<(PathBuf, String)>, row: &mut Progress, tried_n: usize) {
         let mut prev_n = 0;
-        let tried_n = tried.len();
-        // Files this row should hold its value in afterwards: written ones and those already at it.
-        let mut checks: Vec<(PathBuf, String)> = Vec::new();
-        let mut row_stamps = StorageStamps::new();
         // Recorded paths that are aliases (not canonical) and the canonical file they name. Rows recorded in this loop are
         // canonical already.
         let mut aliases: Option<std::collections::HashSet<PathBuf>> = None;
@@ -986,163 +1070,159 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
         let pass = (!tune::scoped_storage(t)).then(tune::read_pass);
         for (f, data) in plan {
             if tune::scoped_storage(t) {
-                let Some(stamp) = tune::storage_stamp(t, &f) else { errs.push("storage target identity unavailable".into()); continue };
-                if tune::bound_storage(t) && approved_storage.get(&f) != Some(&stamp) {
-                    errs.push("storage target changed after approval".into()); continue;
+                match self.check_storage(t, &f, &mut aliases) {
+                    Ok(stamp) => { row.stamps.insert(f.clone(), stamp); }
+                    Err(e) => { row.errs.push(e.into()); continue; }
                 }
-                if let Some(snapshot) = replacement {
-                    if snapshot.stamps.get(&f) != Some(&stamp) || !snapshot.targets.get(t.key).is_some_and(|paths| paths.contains(&f)) {
-                        errs.push("replacement storage target differs from preflight".into()); continue;
-                    }
-                }
-                let aliases = aliases.get_or_insert_with(|| st.baseline.iter()
-                    .filter_map(|(_, p, _)| real.entry(p.clone()).or_insert_with(|| p.canonicalize().ok()).clone().filter(|c| c != p)).collect());
-                if aliases.contains(&f) {
-                    errs.push("legacy alias overlaps a current storage target; original preserved".into()); continue;
-                }
-                if recorded.contains(&f) && st.storage_stamps.get(&f) != Some(&stamp) {
-                    errs.push("saved storage identity does not match; original preserved".into()); continue;
-                }
-                row_stamps.insert(f.clone(), stamp);
             }
             let Some(orig) = tune::baseline_value(t, &f) else {
-                if tune::best_effort(t) { refused += 1; } else { errs.push(format!("{}: unreadable", f.display()).into()); }
+                if tune::best_effort(t) { row.refused += 1; } else { row.errs.push(format!("{}: unreadable", f.display()).into()); }
                 continue;
             };
-            if tune::scoped_storage(t) && tune::storage_stamp(t, &f).as_ref() != row_stamps.get(&f) {
-                errs.push("storage identity changed during original read".into()); continue;
+            if tune::scoped_storage(t) && tune::storage_stamp(t, &f).as_ref() != row.stamps.get(&f) {
+                row.errs.push("storage identity changed during original read".into()); continue;
             }
             if tune::same_value(t, &orig, &data) {
-                if !game && recorded.contains(&f) { st.wrote(&f, t.key, &data); }
-                checks.push((f, data)); continue;
+                if !self.game && self.recorded.contains(&f) { self.st.wrote(&f, t.key, &data); }
+                row.checks.push((f, data)); continue;
             }
             // The live value decided whether to write; the record holds what to go back to.
             let orig = if tune::scoped_storage(t) { orig } else { tune::original_value(t, &f).unwrap_or(orig) };
-            if start.is_some() { tried.push((t.key.to_owned(), f.clone(), orig.clone())); }
-            let fresh = !recorded.contains(&f);
+            if matches!(self.rule, Rule::Each) { self.tried.push((t.key.to_owned(), f.clone(), orig.clone())); }
+            let fresh = !self.recorded.contains(&f);
             if fresh {
-                if st.baseline.len() >= MAX_BASELINE { errs.push("baseline full".into()); break; }
-                recorded.insert(f.clone());
-                st.baseline.push((t.key.to_owned(), f.clone(), orig));
-                if let Some(stamp) = row_stamps.get(&f) { st.storage_stamps.insert(f.clone(), stamp.clone()); }
-                st.origins.entry(t.key.to_owned()).or_insert_with(|| origin_of(t.key).to_owned());
-                if let (true, Some(g)) = (game, st.game.as_mut()) { g.fresh.insert(f.clone()); }
-            } else if let (true, Some(g)) = (game, st.game.as_mut()) {
+                if self.st.baseline.len() >= MAX_BASELINE { row.errs.push("baseline full".into()); break; }
+                self.recorded.insert(f.clone());
+                self.st.baseline.push((t.key.to_owned(), f.clone(), orig));
+                if let Some(stamp) = row.stamps.get(&f) { self.st.storage_stamps.insert(f.clone(), stamp.clone()); }
+                self.st.origins.entry(t.key.to_owned()).or_insert_with(|| origin_of(t.key).to_owned());
+                if let (true, Some(g)) = (self.game, self.st.game.as_mut()) { g.fresh.insert(f.clone()); }
+            } else if let (true, Some(g)) = (self.game, self.st.game.as_mut()) {
                 // Changed by an earlier layer: remember what it held, the game's end writes that back.
                 if !g.fresh.contains(&f) && !g.prev.iter().any(|(_, q, _)| *q == f) {
                     g.prev.push((t.key.to_owned(), f.clone(), orig));
                     prev_n += 1;
                 }
             }
-            todo.push((f, data, fresh));
+            row.todo.push((f, data, fresh));
         }
         drop(pass);
-        let fresh_n = todo.iter().filter(|x| x.2).count();
-        if fresh_n > 0 || prev_n > 0 {
-            if let Err(e) = st.save() {
-                st.baseline.truncate(st.baseline.len() - fresh_n);
-                for (f, _, fresh) in &todo { if *fresh { recorded.remove(f); } }
-                if let Some(g) = st.game.as_mut() {
-                    for (f, _, fresh) in &todo { if *fresh { g.fresh.remove(f); } }
-                    g.prev.truncate(g.prev.len() - prev_n);
-                }
-                errs.push(Refusal::new(Code::Refused, format!("state not saved, writes skipped: {e}")).by("centurion"));
-                todo.clear();
-                tried.truncate(tried_n);
+        let fresh_n = row.todo.iter().filter(|x| x.2).count();
+        if fresh_n == 0 && prev_n == 0 { return; }
+        if let Err(e) = self.st.save() {
+            self.st.baseline.truncate(self.st.baseline.len() - fresh_n);
+            for (f, _, fresh) in &row.todo { if *fresh { self.recorded.remove(f); } }
+            if let Some(g) = self.st.game.as_mut() {
+                for (f, _, fresh) in &row.todo { if *fresh { g.fresh.remove(f); } }
+                g.prev.truncate(g.prev.len() - prev_n);
+            }
+            row.errs.push(Refusal::new(Code::Refused, format!("state not saved, writes skipped: {e}")).by("centurion"));
+            row.todo.clear();
+            self.tried.truncate(tried_n);
+        }
+    }
+
+    /// The identity of a storage file, when it is still the one that was approved, checked and recorded.
+    fn check_storage(&mut self, t: &tune::Tunable, f: &Path, aliases: &mut Option<std::collections::HashSet<PathBuf>>) -> Result<Value, &'static str> {
+        let stamp = tune::storage_stamp(t, f).ok_or("storage target identity unavailable")?;
+        if tune::bound_storage(t) && self.approved_storage.get(f) != Some(&stamp) { return Err("storage target changed after approval"); }
+        if let Some(snapshot) = self.replacement() {
+            if snapshot.stamps.get(f) != Some(&stamp) || !snapshot.targets.get(t.key).is_some_and(|paths| paths.contains(f)) {
+                return Err("replacement storage target differs from preflight");
             }
         }
-        // Pass 2: write. Failure (including timeout) does not establish that
-        // the kernel left the original untouched. Keep those originals for recovery.
-        let mut unchanged: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-        let mut fw_owned = false;
-        let mut held: Vec<PathBuf> = Vec::new();  // IRQs the kernel places itself
+        let aliases = aliases.get_or_insert_with(|| self.st.baseline.iter()
+            .filter_map(|(_, p, _)| self.real.entry(p.clone()).or_insert_with(|| p.canonicalize().ok()).clone().filter(|c| c != p)).collect());
+        if aliases.contains(f) { return Err("legacy alias overlaps a current storage target; original preserved"); }
+        if self.recorded.contains(f) && self.st.storage_stamps.get(f) != Some(&stamp) {
+            return Err("saved storage identity does not match; original preserved");
+        }
+        Ok(stamp)
+    }
+
+    fn pause_daemons(&mut self, t: &tune::Tunable, v: &str, row: &mut Progress, tried_n: usize) {
         // nvidia-powerd must be gone before any CPU goes offline (see tune::powerd_pause).
-        let mut powerd_note = None;
-        if todo.iter().any(|(_, d, _)| tune::offlines_cpus(t.key, d)) {
+        if row.todo.iter().any(|(_, d, _)| tune::offlines_cpus(t.key, d)) {
             match tune::powerd_pause() {
-                Ok(true) => powerd_note = Some("nvidia-powerd stopped while CPUs are offline"),
+                Ok(true) => row.powerd_note = Some("nvidia-powerd stopped while CPUs are offline"),
                 Ok(false) => {}
                 Err(e) => {
-                    errs.push(format!("{e}; CPUs left online").into());
-                    unchanged.extend(todo.drain(..).filter(|x| x.2).map(|x| x.0));
-                    tried.truncate(tried_n);
+                    row.errs.push(format!("{e}; CPUs left online").into());
+                    row.unchanged.extend(row.todo.drain(..).filter(|x| x.2).map(|x| x.0));
+                    self.tried.truncate(tried_n);
                 }
             }
         }
-        // irqbalance would rewrite the affinity within seconds (see tune::irqbalance_pause).
-        let mut irq_note: Option<String> = None;
-        let mut irq_paused = false;
-        if (t.key == "irq.affinity" || t.key.starts_with("irq.")) && !todo.is_empty() {
-            if v == "all" {
-                // Do not restart irqbalance while other per-device IRQ pins might still be active.
-            } else {
-                match tune::irqbalance_pause() {
-                    Ok(true) => {
-                        irq_paused = true;
-                        irq_note = Some("irqbalance stopped (it would undo this); restore starts it again".into());
-                    }
-                    Ok(false) => {}
-                    Err(e) => irq_note = Some(e),
+        // irqbalance would rewrite the affinity within seconds (see tune::irqbalance_pause). It is not started
+        // again for "all": other per-device IRQ pins might still be active.
+        if (t.key == "irq.affinity" || t.key.starts_with("irq.")) && !row.todo.is_empty() && v != "all" {
+            match tune::irqbalance_pause() {
+                Ok(true) => {
+                    row.irq_paused = true;
+                    row.irq_note = Some("irqbalance stopped (it would undo this); restore starts it again".into());
                 }
+                Ok(false) => {}
+                Err(e) => row.irq_note = Some(e),
             }
         }
-        for (f, data, fresh) in todo {
+    }
+
+    /// Pass 2: write. Failure (including timeout) does not establish that
+    /// the kernel left the original untouched. Keep those originals for recovery.
+    fn write(&mut self, t: &'static tune::Tunable, row: &mut Progress) {
+        for (f, data, fresh) in std::mem::take(&mut row.todo) {
             let result = if tune::scoped_storage(t) {
                 // A dynamic slot may have moved since planning. Never silently
                 // follow its new device or apply to a target no longer in the row.
                 if !tune::files(t).contains(&f) { Err("storage slot changed before write".into()) }
-                else { row_stamps.get(&f).ok_or_else(|| Refusal::from("storage stamp missing"))
+                else { row.stamps.get(&f).ok_or_else(|| Refusal::from("storage stamp missing"))
                     .and_then(|stamp| tune::try_write_scoped_storage(t, &f, &data, stamp)) }
             } else { tune::try_write_value(t, &f, &data) };
             match result {
                 Ok(()) => {
-                    written += 1;
-                    if fresh && !game && t.key == "pci.latency_timer" { fresh_latency.insert(f.clone()); }
-                    checks.push((f.clone(), data.clone()));
-                    if !game { st.wrote(&f, t.key, &data); }
-                    if !game { if let Some(g) = st.game.as_mut() { g.fresh.remove(&f); g.prev.retain(|(_, q, _)| *q != f); } }
+                    row.written += 1;
+                    if fresh && !self.game && t.key == "pci.latency_timer" { self.fresh_latency.insert(f.clone()); }
+                    row.checks.push((f.clone(), data.clone()));
+                    if !self.game {
+                        self.st.wrote(&f, t.key, &data);
+                        if let Some(g) = self.st.game.as_mut() { g.fresh.remove(&f); g.prev.retain(|(_, q, _)| *q != f); }
+                    }
                 }
                 Err(e) => {
                     // A timed-out or rejected operation can have side effects.
                     // Do not remove the saved original on an ambiguous failure.
-                    if tune::firmware_owned(t, &e.error) { fw_owned = true; }
+                    if tune::firmware_owned(t, &e.error) { row.fw_owned = true; }
                     else if tune::irq_held(&f, &e.error) {
-                        if fresh { unchanged.insert(f.clone()); }
-                        held.push(f);
+                        if fresh { row.unchanged.insert(f.clone()); }
+                        row.held.push(f);
                     }
-                    else if tune::best_effort(t) { refused += 1; } else { errs.push(e); }
+                    else if tune::best_effort(t) { row.refused += 1; } else { row.errs.push(e); }
                 }
             }
         }
-        if !unchanged.is_empty() {
-            st.baseline.retain(|(k, q, _)| !(k == t.key && unchanged.contains(q)));
-            if let Some(g) = st.game.as_mut() { for f in &unchanged { g.fresh.remove(f); } }
-            for f in &unchanged { recorded.remove(f); }
+    }
+
+    /// Drops the records of files that were not changed after all, and starts irqbalance again when nothing is left to undo.
+    fn forget_untouched(&mut self, t: &tune::Tunable, row: &mut Progress) {
+        if !row.unchanged.is_empty() {
+            self.st.baseline.retain(|(k, q, _)| !(k == t.key && row.unchanged.contains(q)));
+            if let Some(g) = self.st.game.as_mut() { for f in &row.unchanged { g.fresh.remove(f); } }
+            for f in &row.unchanged { self.recorded.remove(f); }
         }
-        if !held.is_empty() { tune::remember_held_irqs(&held); }
+        if !row.held.is_empty() { tune::remember_held_irqs(&row.held); }
         // Nothing was changed after all: no restore will ever start irqbalance again.
-        if irq_paused && !st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) {
-            irq_note = Some(match tune::irqbalance_resume() {
+        if row.irq_paused && !self.st.baseline.iter().any(|(k, _, _)| k.starts_with("irq.")) {
+            row.irq_note = Some(match tune::irqbalance_resume() {
                 Ok(_) => "no IRQ could be changed; irqbalance started again".into(),
                 Err(e) => e,
             });
         }
-        if t.key == "cpu.ccd_park" && errs.is_empty() {
-            if let Err(e) = tune::record_ccd_park(&v, park_label.as_deref(), &park_cpus) { errs.push(format!("park record: {e}").into()); }
-        }
-        if tune::is_hotplug(t.key) {
-            // Unpark / SMT on, or an offline write that failed: bring powerd back.
-            match tune::powerd_resume() {
-                Ok(true) => powerd_note = Some("nvidia-powerd restarted"),
-                Ok(false) => {}
-                Err(e) => errs.push(e.into()),
-            }
-        }
-        if fw_owned && errs.is_empty() && written == 0 {
-            // Not changeable on this machine: same as an absent feature, not a failure.
-            results.push(passed_over(t.key, &Refusal::new(Code::NotHere, "firmware owns PCIe ASPM (FADT / _OSC); the policy cannot be changed from Linux")));
-            continue;
-        }
+    }
+
+    /// The reply row, and what is to be read back for it.
+    fn reply(&mut self, planned: &Planned, before: Option<String>, row: Progress) {
+        let (t, v) = (planned.t, &planned.value);
+        let Progress { checks, mut stamps, written, refused, mut errs, held, powerd_note, irq_note, .. } = row;
         let mut r = json!({"key": t.key, "value": v, "written": written, "before": before, "old": before, "ok": true});
         if refused > 0 { r["refused"] = json!(refused); }
         if !held.is_empty() { r["kept_by_kernel"] = json!(held.len()); }
@@ -1152,7 +1232,7 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             explain(&mut r, &Refusal::new(Code::Rounded, "").tried(asked.as_str()).now(Some(v.clone())));
         }
         if !errs.is_empty() {
-            all_ok = false;
+            self.all_ok = false;
             let text = errs.iter().take(4).map(|e| e.error.as_str()).collect::<Vec<_>>().join("; ");
             let mut why = planned.refuse(errs.swap_remove(0));
             why.error = text;
@@ -1164,65 +1244,38 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             r["readback_matched"] = json!(0);
             r["readback_missing"] = json!(0);
             r["mismatch_count"] = json!(0);
-            verify.extend(checks.into_iter().map(|(f, d)| {
-                let stamp = row_stamps.get(&f).cloned();
-                Readback { row: results.len(), tunable: t, path: f, expected: d, stamp }
+            self.verify.extend(checks.into_iter().map(|(f, d)| {
+                let stamp = stamps.get(&f).cloned();
+                Readback { row: self.results.len(), tunable: t, path: f, expected: d, stamp }
             }));
         }
-        tried_stamps.append(&mut row_stamps);
-        results.push(r);
-        if tune::is_hotplug(t.key) && written > 0 { std::thread::sleep(tune::HOTPLUG_SETTLE); tune::invalidate_topology(); }
+        self.tried_stamps.append(&mut stamps);
+        self.results.push(r);
     }
-    // A successful write() is not proof the value is in effect: the kernel may clamp it, and firmware or
-    // another tool may change it right after (the EC re-programs limits on a power-profile write). Read every
-    // file back once, after a short settle.
-    // A later row may deliberately overwrite a file an earlier one wrote (per-CCD rows follow the global
-    // row): only the last row to write a file is judged by what it reads back.
-    let verify = last_writes(&verify, &mut results);
-    if !verify.is_empty() || !fresh_latency.is_empty() {
+
+    /// A successful write() is not proof the value is in effect: the kernel may clamp it, and firmware or
+    /// another tool may change it right after (the EC re-programs limits on a power-profile write). Read every
+    /// file back once, after a short settle.
+    /// A later row may deliberately overwrite a file an earlier one wrote (per-CCD rows follow the global
+    /// row): only the last row to write a file is judged by what it reads back.
+    fn read_back(&mut self) {
+        let Batch { st, rule, results, all_ok, verify, fresh_latency, .. } = self;
+        let verify = last_writes(verify, results);
+        if verify.is_empty() && fresh_latency.is_empty() { return; }
         std::thread::sleep(VERIFY_SETTLE);
         if !fresh_latency.is_empty() {
             if let Some(t) = tune::find("pci.latency_timer") {
-                forget_unchanged_latency(st, &fresh_latency, |p| tune::baseline_value(t, p));
+                forget_unchanged_latency(st, fresh_latency, |p| tune::baseline_value(t, p));
             }
         }
         let mut bad: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
         let mut pass = None;
-        for Readback { row: i, tunable: t, path: f, expected: data, stamp } in verify {
+        for check in verify {
             // The identity of a storage target is looked up afresh for every file.
-            pass = if tune::scoped_storage(t) { None } else { pass.or_else(|| Some(tune::read_pass())) };
-            let r = &mut results[*i];
-            let strict = tune::scoped_storage(t) || t.key == "sched.ext";
-            let Some(live) = checked_readback(t, f, stamp.as_ref()) else {
-                r["readback_missing"] = json!(r["readback_missing"].as_u64().unwrap_or(0) + 1);
-                // A CPU that a later row took offline took its files along.
-                let gone = matches!(rule, Rule::Each) && !f.exists();
-                if strict || !matches!(rule, Rule::Stay) && !gone {
-                    all_ok = false;
-                    if r["ok"] == true { explain(r, &Refusal::new(Code::NotKept, format!("{}: could not be read back", f.display())).tried(r["value"].as_str().unwrap_or(""))); }
-                }
-                continue;
-            };
-            let capped = t.key == "cpu.min_freq" && tune::nonlinear_capped(f, data, &live);
-            if capped { r["capped_policies"] = json!(r["capped_policies"].as_u64().unwrap_or(0) + 1); }
-            let says = if capped || tune::boost_capped(f, data, &live) { None } else { tune::outcome(t, data, &live) };
-            match says {
-                Some(mut why) if !why.code.stands() => {
-                    bad.entry(*i).or_default().push(format!("{}: set {data}, reads {live}", f.display()));
-                    if strict || !matches!(rule, Rule::Stay) {
-                        all_ok = false;
-                        // In the row's own terms, which are not always the file's.
-                        why.tried = r["value"].as_str().map(str::to_owned);
-                        why.now = tune::reading(t).or(why.now.take());
-                        if r["ok"] == true { explain(r, &why); }
-                    }
-                }
-                says => {
-                    r["readback_matched"] = json!(r["readback_matched"].as_u64().unwrap_or(0) + 1);
-                    // The number as it was typed is already there when the rounding was known before.
-                    if let Some(why) = says.filter(|_| r["ok"] == true && r.get("code").is_none()) { explain(r, &why); }
-                }
-            }
+            pass = if tune::scoped_storage(check.tunable) { None } else { pass.or_else(|| Some(tune::read_pass())) };
+            let (holds, mismatch) = judge(check, &mut results[check.row], *rule);
+            *all_ok &= holds;
+            if let Some(m) = mismatch { bad.entry(check.row).or_default().push(m); }
         }
         for (i, mut m) in bad {
             results[i]["mismatch_count"] = json!(m.len());
@@ -1230,8 +1283,44 @@ fn write_rows(st: &mut State, mut rows: Vec<Planned>, game: bool, rule: Rule, ap
             results[i]["mismatch"] = json!(m);
         }
     }
-    if let (Some(start), false) = (start, all_ok) { take_back(st, &start, &tried, &tried_stamps, &mut results); }
-    (results, all_ok)
+}
+
+/// Compares one file with what was written to it and says so in its reply row `r`. Returns whether the run may
+/// still count as whole, and the text of a mismatch.
+fn judge(check: &Readback, r: &mut Value, rule: Rule) -> (bool, Option<String>) {
+    let Readback { tunable: t, path: f, expected: data, stamp, .. } = check;
+    let strict = tune::scoped_storage(t) || t.key == "sched.ext";
+    let Some(live) = checked_readback(t, f, stamp.as_ref()) else {
+        r["readback_missing"] = json!(r["readback_missing"].as_u64().unwrap_or(0) + 1);
+        // A CPU that a later row took offline took its files along.
+        let gone = matches!(rule, Rule::Each) && !f.exists();
+        let fails = strict || !matches!(rule, Rule::Stay) && !gone;
+        if fails && r["ok"] == true {
+            explain(r, &Refusal::new(Code::NotKept, format!("{}: could not be read back", f.display())).tried(r["value"].as_str().unwrap_or("")));
+        }
+        return (!fails, None);
+    };
+    let capped = t.key == "cpu.min_freq" && tune::nonlinear_capped(f, data, &live);
+    if capped { r["capped_policies"] = json!(r["capped_policies"].as_u64().unwrap_or(0) + 1); }
+    let says = if capped || tune::boost_capped(f, data, &live) { None } else { tune::outcome(t, data, &live) };
+    match says {
+        Some(mut why) if !why.code.stands() => {
+            let fails = strict || !matches!(rule, Rule::Stay);
+            if fails {
+                // In the row's own terms, which are not always the file's.
+                why.tried = r["value"].as_str().map(str::to_owned);
+                why.now = tune::reading(t).or(why.now.take());
+                if r["ok"] == true { explain(r, &why); }
+            }
+            (!fails, Some(format!("{}: set {data}, reads {live}", f.display())))
+        }
+        says => {
+            r["readback_matched"] = json!(r["readback_matched"].as_u64().unwrap_or(0) + 1);
+            // The number as it was typed is already there when the rounding was known before.
+            if let Some(why) = says.filter(|_| r["ok"] == true && r.get("code").is_none()) { explain(r, &why); }
+            (true, None)
+        }
+    }
 }
 
 /// Adds the outcome to a reply row that has more to say than the outcome alone.
