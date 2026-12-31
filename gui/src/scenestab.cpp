@@ -146,7 +146,7 @@ static QString shortened(const QString &detail) { return detail.size() > 160 ? d
 
 SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
     connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
-        history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
+        history_.append(sceneevents::Event{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
                                   detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
         if (history_.size() > 200) history_.removeFirst();
         // Only the last apply: lastComponents() hold its steps, not those of an older transaction.
