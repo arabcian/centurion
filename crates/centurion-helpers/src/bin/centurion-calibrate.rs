@@ -2023,11 +2023,15 @@ fn goal_models(space: &Arc<model::Space>, fits: &[Option<Arc<model::Fit>>; 4], p
     Goal::ALL.iter().filter_map(|&g| Model::new(space.clone(), fits.clone(), goal_wts(g, phase)).map(|m| (g, m))).collect()
 }
 
-/// One phase's model on its own, read in the context `cx` (`Calibration::ctx_cfg`).
-fn phase_joint(phase: Phase, m: Model, cx: Cfg) -> Joint {
-    let mut j = Joint { idle: None, load: None, io: None, dev: None, share: 0.5, ctxs: if cx.is_empty() { Vec::new() } else { vec![(1.0, cx)] } };
+/// One phase's model on its own, read in the weighted contexts `ctxs`.
+fn joint_in(phase: Phase, m: Model, ctxs: Vec<(f64, Cfg)>) -> Joint {
+    let mut j = Joint { ctxs, ..Joint::new(None, None, None, 0.5) };
     match phase { Phase::Idle => j.idle = Some(m), Phase::Load => j.load = Some(m), Phase::Io => j.io = Some(m), Phase::Dev => j.dev = Some(m) }
     j
+}
+/// One phase's model on its own, read in the context `cx` (`Calibration::ctx_cfg`).
+fn phase_joint(phase: Phase, m: Model, cx: Cfg) -> Joint {
+    joint_in(phase, m, if cx.is_empty() { Vec::new() } else { vec![(1.0, cx)] })
 }
 
 /// How one candidate run is chosen: its expected cost in seconds (`cost`), and whether the design varies
@@ -2104,11 +2108,7 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
     let (r2, cover) = (models.first()?.1.r2(), models.first()?.1.cover90());
     let (margin, modesty) = ch.at;
     let heat_cfg: Cfg = base.iter().cloned().chain(std::iter::once(("ctx.heat".to_owned(), "hot".to_owned()))).collect();
-    let single = |m: Model, ctxs: Vec<(f64, Cfg)>| {
-        let (mut idle, mut load, mut io, mut dev) = (None, None, None, None);
-        match phase { Phase::Idle => idle = Some(m), Phase::Load => load = Some(m), Phase::Io => io = Some(m), Phase::Dev => dev = Some(m) }
-        Joint { idle, load, io, dev, share: 0.5, ctxs }
-    };
+
     // Decisions are judged in the session's context, as a mixture of cool and heat-soaked running by
     // the goal's heat share once the log holds hot runs; the optima are reported (and confirmed) cool.
     let reported = models.len();
@@ -2120,7 +2120,7 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
         let h = if m.space.has("ctx.heat") { heat } else { 0.0 };
         let cool: Vec<(f64, Cfg)> = if base.is_empty() { Vec::new() } else { vec![(1.0, base.clone())] };
         let mix = if h > 0.0 { vec![(1.0 - h, base.clone()), (h, heat_cfg.clone())] } else { cool.clone() };
-        (g, single(m.clone(), mix), single(m, cool))
+        (g, joint_in(phase, m.clone(), mix), joint_in(phase, m, cool))
     }).collect();
     let keys: Vec<String> = factors.iter().filter(|f| !model::is_ctx(&f.key)).map(|f| f.key.clone()).collect();
     // Every value of every knob refused by the kernel this session: nothing left to decide or to try.

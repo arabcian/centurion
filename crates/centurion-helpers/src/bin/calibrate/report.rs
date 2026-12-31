@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const OBJECTIVES: [&str; 4] = ["latency", "throughput", "power", "memory"];
+
 const HISTORY_LIMIT: usize = 100;
 const EFFECT_LIMIT: usize = 2000;
 const Z90: f64 = 1.644_853_626_951_472_2;
@@ -88,7 +88,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
     if !factors.is_empty() {
         result["progress"] = progress_data(&progress_for(c, ph, &factors, active));
     }
-    let fits: Vec<_>=pf.fits.iter().zip(OBJECTIVES).map(|(f,name)| f.as_ref().map_or(json!({"objective":name,"available":false}),|f|
+    let fits: Vec<_>=pf.fits.iter().zip(calib::OBJECTIVES).map(|(f,name)| f.as_ref().map_or(json!({"objective":name,"available":false}),|f|
         json!({"objective":name,"available":true,"nobs":f.nobs,"loo_r2":finite(f.loo_r2),"loo_rmse":finite(f.loo_rmse),
                "cover90":finite(f.cover90),"loso_r2":finite(f.loso_r2),"loso_cover90":finite(f.loso_cover),
                "variance_scale":finite(f.var_scale),"sd_multiplier":finite(f.var_scale.sqrt())}))).collect();
@@ -97,13 +97,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
                             "reference_context":"phase_reference", "interval":"posterior_90", "units":"model_log_ratio"});
     // Apply the same conditional contrast test as autotune, to this single
     // phase at its reference context. No goal or historical hysteresis is implied.
-    let mut joint = Joint::new(None, None, None, 0.5);
-    match ph {
-        Phase::Idle => joint.idle = Some(m.clone()),
-        Phase::Load => joint.load = Some(m.clone()),
-        Phase::Io => joint.io = Some(m.clone()),
-        Phase::Dev => joint.dev = Some(m.clone()),
-    }
+    let joint = phase_joint(ph, m.clone(), Cfg::new());
     let mut effects = Vec::new();
     let mut total = 0usize;
     for f in &factors {
