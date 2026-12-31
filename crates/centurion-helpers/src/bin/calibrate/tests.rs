@@ -586,9 +586,6 @@ fn refused_values_leave_the_design_and_quality_reads_back() {
 }
 #[test]
 fn schedule() {
-    let c: Vec<String> = ["a", "b", "c"].iter().map(|x| x.to_string()).collect();
-    assert_eq!(order("r", &c, 1), vec!["r", "a", "b", "c", "r"]);
-    assert_eq!(order("r", &c, 2), vec!["r", "a", "b", "c", "r", "b", "c", "a", "r"]);
     assert_eq!(runs_for(3, 1), 5);
     assert_eq!(runs_for(3, 2), 9);
     let cpu = Benches { cpu: true, idle: true, ..Default::default() };

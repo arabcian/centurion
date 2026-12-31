@@ -121,6 +121,44 @@ fn fingerprint_ram_tolerance_has_no_signed_overflow() {
     assert!(!mk(0).matches(&mk(u64::MAX)));
 }
 
+// What a pair of samples says per metric and per objective: the tests below check the scales of the metrics with it.
+/// Median absolute deviation relative to the median (noise level, 0..).
+fn rel_mad(v: &[f64]) -> f64 {
+    let mut a = v.to_vec();
+    let Some(m) = median(&mut a) else { return 0.0 };
+    if m == 0.0 { return 0.0; }
+    let mut d: Vec<f64> = v.iter().map(|x| (x - m).abs()).collect();
+    median(&mut d).unwrap_or(0.0) / m.abs()
+}
+
+/// Relative change per metric (+ = better), None where unmeasured,
+/// 0 where the difference is within the reference's noise.
+fn metric_effects(refs: &[Sample], cands: &[Sample]) -> BTreeMap<Metric, f64> {
+    let mut out = BTreeMap::new();
+    for m in Metric::ALL {
+        let r: Vec<f64> = refs.iter().filter_map(|s| s.get(&m).copied()).collect();
+        let c: Vec<f64> = cands.iter().filter_map(|s| s.get(&m).copied()).collect();
+        let (Some(mr), Some(mc)) = (median(&mut r.clone()), median(&mut c.clone())) else { continue };
+        if mr <= 0.0 || !mr.is_finite() || !mc.is_finite() { continue; }
+        // On the scale of `Metric::eps`, like the design's log-ratios.
+        let scale = mr / (mr + m.eps());
+        let raw = (mc / mr - 1.0) * scale;
+        let delta = if m.higher_better() { raw } else { -raw };
+        let noise = (2.0 * scale * rel_mad(&r).max(rel_mad(&c))).max(m.noise_floor());
+        out.insert(m, if delta.abs() <= noise { 0.0 } else { delta.clamp(-1.0, 1.0) });
+    }
+    out
+}
+
+fn fold(effects: &BTreeMap<Metric, f64>) -> Measured {
+    let mean = |o: Objective| {
+        let mut fam: BTreeMap<&str, (f64, f64)> = BTreeMap::new();
+        for (m, e) in effects.iter().filter(|(m, _)| m.objective() == o) { let a = fam.entry(m.family()).or_default(); a.0 += e; a.1 += 1.0; }
+        (!fam.is_empty()).then(|| fam.values().map(|(s, n)| s / n).sum::<f64>() / fam.len() as f64 * objective_gain(fam.len()))
+    };
+    Measured { lat: mean(Objective::Lat), thr: mean(Objective::Thr), pwr: mean(Objective::Pwr), mem: mean(Objective::Mem), n: 1.0, ns: [1.0; 4] }
+}
+
 #[test]
 fn effects_sign_noise_and_fold() {
     let refs = vec![s(&[(Metric::MemBwGbs, 50.0), (Metric::WakeP99Us, 100.0)]), s(&[(Metric::MemBwGbs, 51.0), (Metric::WakeP99Us, 102.0)]),

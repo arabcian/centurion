@@ -185,7 +185,6 @@ pub(super) fn plan_data(
     budget: f64,
     dp: &Depth,
     progressive: bool,
-    oat: bool,
     dir: &str,
     disk: &Result<String, String>,
     status: &str,
@@ -204,9 +203,8 @@ pub(super) fn plan_data(
     if models { c.use_fit_store(); }
     let (groups,judged)=need::groups(c,items,&cx,models,scale);
     if models { c.save_fit_store(); }
-    json!({"schema":1,"kind":"calibration_plan","groups":groups,"groups_by":if judged {"model"} else {"coverage"},"power":power,"signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
-           "budget_seconds":finite(budget),"estimated_oat_seconds":items.iter().map(|i|i.secs).sum::<f64>(),
-           "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
+    json!({"schema":1,"kind":"calibration_plan","groups":groups,"groups_by":if judged {"model"} else {"coverage"},"power":power,"signature_status":status,"progressive":progressive,"depth":dp.name,
+           "budget_seconds":finite(budget),"items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
              "estimated_seconds":i.secs,"coverage":(c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))*10.0).round()/10.0})).collect::<Vec<_>>(),
            "phases":phases,"skipped":skipped.iter().map(|(key,reason)|json!({"key":key,"reason":reason})).collect::<Vec<_>>(),
            "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err(),
@@ -341,7 +339,6 @@ mod tests {
             1.0,
             900.0,
             &d,
-            true,
             true,
             "/var/tmp",
             &Err("off".into()),

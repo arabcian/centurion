@@ -9,7 +9,6 @@
 //!                           [--goal G --own-weights JSON]  plan the runs for these autotune weights too, not only the four goals
 //!                      [--groups cpu,idle,sched,balance,bore,memory,thp,storage,devices]   only these groups of knobs
 //!                      [--only KEY|@thp|@mem|@cpu|@sched|@io,..] [--sessions N] [--thorough] [--dir PATH] [--seed N] [--no-confirm]
-//!   sudo centurion-calibrate --oat [...]        legacy: one knob at a time (ref, every candidate, ref)
 //!   centurion-calibrate --list [--json [--need]] the plan: keys, values, depth, estimated time, coverage; --need: which
 //!                                               groups lack data most, judged by the model (calibrate/need.rs)
 //!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
@@ -535,20 +534,6 @@ fn est_secs(ph: Phase, b: Benches, scale: f64) -> f64 {
 /// Runs for one knob: the reference opens and closes each round (drift shows
 /// up as reference noise), every candidate once per round.
 fn runs_for(values: usize, rounds: usize) -> usize { rounds * (values + 1) + 1 }
-
-/// Run order: [ref, c1..cn, ref] per round, candidates rotated between rounds.
-fn order(reference: &str, cands: &[String], rounds: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for r in 0..rounds {
-        out.push(reference.to_owned());
-        let mut c = cands.to_vec();
-        let n = c.len();
-        if n > 0 { c.rotate_left(r % n); }
-        out.extend(c);
-    }
-    out.push(reference.to_owned());
-    out
-}
 
 /// One planned measurement: a key in one phase.
 struct Item { key: String, phase: Phase, benches: Benches, reference: String, values: Vec<String>, secs: f64 }
@@ -3421,38 +3406,34 @@ fn print_status() {
 }
 
 /// `--list`: what would be measured, and what not and why.
-fn print_plan(cal: &Calibration, items: &[Item], skipped: &[(String, String)], scale: f64, budget: f64, dp: &Depth, progressive: bool, oat: bool, dir: &str, disk: &Result<String, String>) {
+fn print_plan(cal: &Calibration, items: &[Item], skipped: &[(String, String)], scale: f64, budget: f64, dp: &Depth, progressive: bool, dir: &str, disk: &Result<String, String>) {
     for i in items {
         println!("  {:<5} {:<30} ref {:<20} try {:<40} ~{:>4.0} s  measured {:.1}x", i.phase.name(),
                  i.key, i.reference, i.values.join(","), i.secs, cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)));
     }
-    if oat {
-        println!("\n{} measurements, ~{:.0} min in total; not tested:", items.len(), items.iter().map(|i| i.secs).sum::<f64>() / 60.0);
-    } else {
-        println!();
-        if progressive {
-            for (ph, its, _) in split(items, scale, budget) {
-                let p = progress(cal, ph, &mixed_factors(&its));
-                let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
-                println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
-            }
-            println!("  (lean sessions build on each other; --depth lean runs the fixed lean shape)");
+    println!();
+    if progressive {
+        for (ph, its, _) in split(items, scale, budget) {
+            let p = progress(cal, ph, &mixed_factors(&its));
+            let d = Depth::progressive(p.stage(), its.len(), p.polish, surprise_rate(cal, ph).is_some_and(|r| r > SURPRISE_HIGH));
+            println!("  {:<5} progressive stage {:?} ({}): {}\n        log: {}", ph.name(), p.stage(), d.name, p.stage().what(), p.line());
         }
-        if !progressive { println!("depth {}: space-filling {:.0} % of the runs ({:.0} % inside one cluster, {}-{} changes elsewhere{}), batches of {}, {} confirmation run(s) per optimum{}{}",
-                 dp.name, dp.init * 100.0, dp.mix.cluster * 100.0, dp.mix.spread_k.0, dp.mix.spread_k.1,
-                 if dp.mix.crowd > 0.0 { format!(", {:.0} % crowded with {}-{}", dp.mix.crowd * 100.0, dp.mix.crowd_k.0, dp.mix.crowd_k.1) } else { String::new() },
-                 dp.batch, dp.reps, if dp.pairs > 0 { format!(", up to {} doubtful interactions chased", dp.pairs) } else { String::new() },
-                 if dp.ladder > 0 { format!(", up to {} dose refinements", dp.ladder) } else { String::new() }); }
-        for (ph, its, secs) in split(items, scale, budget) {
-            let cost = est_secs(ph, union_benches(ph, &its), scale).max(1.0);
-            let logged = cal.rows.iter().filter(|r| r.phase == ph).count();
-            println!("  {:<5} {} knob(s), ~{:.0} s per run, up to {} runs in {:.0} min ({} logged; interactions: all pairs, all triples from {} runs)", ph.name(), its.len(), cost,
-                     ((secs / cost) as usize).clamp(12, dp.cap), secs.min(1e6) / 60.0, logged,
-                     150.max(4 * its.len()));
-        }
-        match disk { Ok(d) => println!("storage suite on {dir} ({d}); --dir PATH measures another disk"), Err(e) => println!("storage suite off: {e}") }
-        println!("sequential design: every run changes several knobs; the runs stop early once the decisions are settled. Not tested:");
+        println!("  (lean sessions build on each other; --depth lean runs the fixed lean shape)");
     }
+    if !progressive { println!("depth {}: space-filling {:.0} % of the runs ({:.0} % inside one cluster, {}-{} changes elsewhere{}), batches of {}, {} confirmation run(s) per optimum{}{}",
+             dp.name, dp.init * 100.0, dp.mix.cluster * 100.0, dp.mix.spread_k.0, dp.mix.spread_k.1,
+             if dp.mix.crowd > 0.0 { format!(", {:.0} % crowded with {}-{}", dp.mix.crowd * 100.0, dp.mix.crowd_k.0, dp.mix.crowd_k.1) } else { String::new() },
+             dp.batch, dp.reps, if dp.pairs > 0 { format!(", up to {} doubtful interactions chased", dp.pairs) } else { String::new() },
+             if dp.ladder > 0 { format!(", up to {} dose refinements", dp.ladder) } else { String::new() }); }
+    for (ph, its, secs) in split(items, scale, budget) {
+        let cost = est_secs(ph, union_benches(ph, &its), scale).max(1.0);
+        let logged = cal.rows.iter().filter(|r| r.phase == ph).count();
+        println!("  {:<5} {} knob(s), ~{:.0} s per run, up to {} runs in {:.0} min ({} logged; interactions: all pairs, all triples from {} runs)", ph.name(), its.len(), cost,
+                 ((secs / cost) as usize).clamp(12, dp.cap), secs.min(1e6) / 60.0, logged,
+                 150.max(4 * its.len()));
+    }
+    match disk { Ok(d) => println!("storage suite on {dir} ({d}); --dir PATH measures another disk"), Err(e) => println!("storage suite off: {e}") }
+    println!("sequential design: every run changes several knobs; the runs stop early once the decisions are settled. Not tested:");
     for (k, w) in skipped { println!("  {k:<32} {w}"); }
 }
 
@@ -3541,92 +3522,6 @@ fn print_conditions(cal: &Calibration, ctx: &Ctx, disk: &Result<String, String>)
     }
 }
 
-/// `--oat`: one setting at a time, the least measured first until the time is used.
-fn oat_main(cal: &mut Calibration, ctx: &Ctx, items: Vec<Item>, rounds: usize, budget: f64, total_secs: f64, rate: u64, ram: u64, kernel: &str, ev0: &centurion_helpers::autotune::Evidence) -> Result<(), String> {
-    let mut chosen = Vec::new();
-    let mut spent = 0.0;
-    for i in items {
-        // The legacy flow keeps idle/load records only; storage is calibrated by the design.
-        if matches!(i.phase, Phase::Io | Phase::Dev) { continue; }
-        if spent > 0.0 && spent + i.secs > budget { continue; }
-        spent += i.secs;
-        chosen.push(i);
-    }
-    let runs: usize = chosen.iter().map(|i| runs_for(i.values.len(), rounds)).sum();
-    eprintln!("{} measurement(s), {runs} runs, ~{:.0} of ~{:.0} min for the full signature · Ctrl-C restores and stops",
-              chosen.len(), spent / 60.0, total_secs / 60.0);
-
-    let mut j = Journal::default();
-    let mut done = 0usize;
-    let mut ballast: Option<Ballast> = None;
-    let mut restarts = 0;
-    let t_start = Instant::now();
-    'items: for it in chosen {
-        if it.phase == Phase::Load && ballast.is_none() {
-            eprintln!("\nphase 2: building memory pressure ...");
-            match Ballast::start(&ctx.exe) {
-                Ok(b) => { eprintln!("ballast holds {} MiB; {} MiB left available", b.held_mib, bench::meminfo_kb("MemAvailable:").unwrap_or(0) / 1024); ballast = Some(b); }
-                Err(e) => { eprintln!("load phase skipped: {e}"); break; }
-            }
-        }
-        let mut samples: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
-        let mut unsafe_vals: Vec<String> = Vec::new();
-        if it.phase == Phase::Load { let _ = std::fs::write("/proc/sys/vm/compact_memory", "1"); }
-        {
-            for v in &order(&it.reference, &it.values, rounds) {
-                if STOP.load(Ordering::SeqCst) { break 'items; }
-                if let Some(b) = ballast.as_mut() {
-                    if !b.alive() {
-                        restarts += 1;
-                        if !j.restore().is_empty() { break 'items; }
-                        if restarts > 2 { eprintln!("\nballast stopped by the brakes repeatedly: load phase ends here"); break 'items; }
-                        match Ballast::start(&ctx.exe) { Ok(nb) => *b = nb, Err(e) => { eprintln!("\n{e}"); break 'items; } }
-                    }
-                }
-                done += 1;
-                eprint!("\r[{done}/{runs} {:>3.0} min] {:<4} {:<30} = {v:<20}", t_start.elapsed().as_secs_f64() / 60.0,
-                        if it.phase == Phase::Idle { "idle" } else { "load" }, it.key);
-                let _ = std::io::stderr().flush();
-                if let Err(e) = apply(&mut j, &it.key, v, rate, ram) {
-                    eprintln!("\n{}: {v}: {e} — value skipped", it.key);
-                    if !j.restore().is_empty() { break 'items; }
-                    continue;
-                }
-                let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, ctx), bench::Oom::None), Phase::Load => run_load(it.benches, ctx),
-                                                Phase::Io => (run_io(it.benches, ctx), bench::Oom::None), Phase::Dev => (run_dev(it.benches, ctx), bench::Oom::None) };
-                // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
-                // run that measured is laid on the value it changed; the others are reported, not pinned.
-                match (r, oom) {
-                    (Ok(_), bench::Oom::Killed) => { if *v != it.reference { unsafe_vals.push(v.clone()); } }
-                    (Ok(s), bench::Oom::None) => samples.entry(v.clone()).or_default().push(s),
-                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().map_or_else(String::new, |e| e.text),
-                                        match o { bench::Oom::Killed => " (OOM counter rose: uncertain event, not blamed on the value)", bench::Oom::Unknown => " (OOM counter unreadable: run not kept)", bench::Oom::None => "" }),
-                }
-            }
-        }
-        let errs = j.restore();
-        if !errs.is_empty() { eprintln!("restore: {}", errs.join("; ")); break 'items; }
-        let refs = samples.remove(&it.reference).unwrap_or_default();
-        let t = now();
-        for v in &unsafe_vals { cal.add(&it.key, &it.reference, v, it.phase, None, ( true, t, kernel)); }
-        if refs.len() < 2 { continue; }
-        for (v, s) in &samples {
-            let m = calib::fold(&calib::metric_effects(&refs, s));
-            cal.add(&it.key, &it.reference, v, it.phase, Some(m), ( false, t, kernel));
-        }
-        // Saved after every knob: an interrupted run keeps what it measured.
-        let _ = cal.save();
-    }
-    let restore_errors = j.restore();
-    if let Some(b) = ballast { b.stop(); }
-    centurion_helpers::autotune::evidence_taint(ev0);
-    eprintln!();
-    cal.save().map_err(|e| format!("save: {e}"))?;
-    if !restore_errors.is_empty() { return Err(format!("restoration incomplete: {}", restore_errors.join("; "))); }
-    if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
-    Ok(())
-}
-
 /// Ends with an error once the session's conditions are set: die() skips destructors, so the teardown
 /// (fan lock, scene power context, hold) runs first.
 fn fail(td: Teardown, msg: &str) -> ! { drop(td); die(msg) }
@@ -3661,6 +3556,7 @@ fn main() {
     if flag("--json") && ["--show", "--list", "--verify-history", "--parked"].iter().filter(|f| flag(f)).count() != 1 {
         die("--json requires exactly one read-only command: --show, --list, --parked or --verify-history");
     }
+    if flag("--oat") { die("--oat (one setting at a time) was removed; leave it out to run the normal calibration"); }
     if flag("--verify-history") && !flag("--json") { die("--verify-history requires --json"); }
     if flag("--status") {
         print_status();
@@ -3755,7 +3651,6 @@ fn main() {
         park::print(&park::data(&cal, signature_status, None, margin));
         return;
     }
-    let total_secs: f64 = items.iter().map(|i| i.secs).sum();
     let depth_opt = opt("--depth");
     if let Some(d) = &depth_opt { if !["lean", "deep", "max"].contains(&d.as_str()) { die("--depth: lean, deep or max"); } }
     let nf = Phase::ALL.iter().map(|ph| items.iter().filter(|i| i.phase == *ph).count()).max().unwrap_or(0);
@@ -3764,10 +3659,10 @@ fn main() {
     let progressive = depth_opt.is_none() && dp.name == "lean";
     if flag("--list") {
         if flag("--json") {
-            println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,flag("--oat"),&dir,&disk,signature_status,flag("--need")));
+            println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,&dir,&disk,signature_status,flag("--need")));
             return;
         }
-        print_plan(&cal, &items, &skipped, scale, budget, &dp, progressive, flag("--oat"), &dir, &disk);
+        print_plan(&cal, &items, &skipped, scale, budget, &dp, progressive, &dir, &disk);
         return;
     }
     if unsafe { libc::geteuid() } != 0 { die("needs root (sudo centurion-calibrate)"); }
@@ -3904,52 +3799,42 @@ fn main() {
         return;
     }
 
-    if !flag("--oat") {
-        let explicit_seed = seed.is_some();
-        let seed = seed.unwrap_or(0x1B_5EED);
-        // --sessions N: N sessions back to back (walk away; progressive ones build on each other).
-        let n = sessions.unwrap_or(1).clamp(1, 48);
-        let mut power_ok = true;
-        let mut incomplete = Vec::new();
-        for i in 0..n {
-            if STOP.load(Ordering::SeqCst) { break; }
-            centurion_helpers::caljob::session(i + 1);
-            if n > 1 { eprintln!("\n══ session {} of {n} ══", i + 1); }
-            power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm"), &mut incomplete) {
-                Ok(ok) => ok,
-                Err(e) => fail(td, &e),
-            };
-            if !power_ok { break; }
-        }
-        centurion_helpers::autotune::evidence_taint(&ev0);
-        // EX_TEMPFAIL: the boot calibration takes it as "try again once the machine is back on AC".
-        // The teardown runs first (process::exit skips destructors).
-        centurion_helpers::caljob::phase("restoring");
-        drop(td); ensure_recovery_clear();
-        // Everything is measured, stored and put back: what the data show to have no effect is left out from
-        // the next session on. The whole plan is judged, whatever this session was told to measure.
-        if power_ok && !STOP.load(Ordering::SeqCst) {
-            let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
-            let judged = park::judge(&cal, &all, &ctx.cx, own_weights, margin);
-            let out = park::apply(&mut cal, &judged, now(), margin);
-            if !out.is_empty() {
-                if let Err(e) = save(&cal) { die(&e); }
-                println!("no effect found, left out of the next calibrations: {} (centurion-calibrate --parked shows why, --unpark KEY takes one back)", out.join(", "));
-            }
-        }
-        if !power_ok { std::process::exit(EXIT_POWER); }
-        if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
-        // Told at the end, after every session had its turn.
-        if !incomplete.is_empty() { die(&format!("calibration phase incomplete: {}", incomplete.join("; "))); }
-        return;
+    let explicit_seed = seed.is_some();
+    let seed = seed.unwrap_or(0x1B_5EED);
+    // --sessions N: N sessions back to back (walk away; progressive ones build on each other).
+    let n = sessions.unwrap_or(1).clamp(1, 48);
+    let mut power_ok = true;
+    let mut incomplete = Vec::new();
+    for i in 0..n {
+        if STOP.load(Ordering::SeqCst) { break; }
+        centurion_helpers::caljob::session(i + 1);
+        if n > 1 { eprintln!("\n══ session {} of {n} ══", i + 1); }
+        power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm"), &mut incomplete) {
+            Ok(ok) => ok,
+            Err(e) => fail(td, &e),
+        };
+        if !power_ok { break; }
     }
-    if let Err(e) = oat_main(&mut cal, &ctx, items, rounds, budget, total_secs, rate, ram, &kernel, &ev0) { fail(td, &e); }
-    let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
-    let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0.0).count();
-    println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
-             cal.keys.len());
-    println!("autotune uses it on its next run (GUI Autotune or centurion-autotune <goal>).");
+    centurion_helpers::autotune::evidence_taint(&ev0);
+    // EX_TEMPFAIL: the boot calibration takes it as "try again once the machine is back on AC".
+    // The teardown runs first (process::exit skips destructors).
+    centurion_helpers::caljob::phase("restoring");
     drop(td); ensure_recovery_clear();
+    // Everything is measured, stored and put back: what the data show to have no effect is left out from
+    // the next session on. The whole plan is judged, whatever this session was told to measure.
+    if power_ok && !STOP.load(Ordering::SeqCst) {
+        let (all, _) = plan(rounds, scale, ram, &None, "both", &cal, &dir, &disk, battery_now, margin);
+        let judged = park::judge(&cal, &all, &ctx.cx, own_weights, margin);
+        let out = park::apply(&mut cal, &judged, now(), margin);
+        if !out.is_empty() {
+            if let Err(e) = save(&cal) { die(&e); }
+            println!("no effect found, left out of the next calibrations: {} (centurion-calibrate --parked shows why, --unpark KEY takes one back)", out.join(", "));
+        }
+    }
+    if !power_ok { std::process::exit(EXIT_POWER); }
+    if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
+    // Told at the end, after every session had its turn.
+    if !incomplete.is_empty() { die(&format!("calibration phase incomplete: {}", incomplete.join("; "))); }
 }
 
 // ── session conditions ───────────────────────────────────────────────────────
