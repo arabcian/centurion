@@ -307,6 +307,169 @@ static int pcieGen(double gts) { return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 1
 
 // ── S04 PCIe Link Negotiation Lab ─────────────────────────────────────────────
 
+static bool isPciAddress(const QString &name) {
+    static const QRegularExpression pciAddress(QStringLiteral(R"(^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$)"));
+    return pciAddress.match(name).hasMatch();
+}
+
+/// The cooling state of the ports that have one, by PCI address.
+static QHash<QString, QString> portCooling(const QString &root) {
+    QHash<QString, QString> cooling;
+    const QString prefix = QStringLiteral("PCIe_Port_Link_Speed_");
+    for (const QString &entry : ls(root, QStringLiteral("/sys/class/thermal"), {QStringLiteral("cooling_device*")})) {
+        const QString base = QStringLiteral("/sys/class/thermal/") + entry;
+        const QString type = rd(root, base + QStringLiteral("/type"));
+        if (!type.startsWith(prefix)) continue;
+        bool currentOk = false, maxOk = false;
+        const int current = rd(root, base + QStringLiteral("/cur_state")).toInt(&currentOk);
+        const int max = rd(root, base + QStringLiteral("/max_state")).toInt(&maxOk);
+        if (currentOk && maxOk && current >= 0 && current <= max)
+            cooling.insert(type.mid(prefix.size()), QStringLiteral("%1 / %2").arg(current).arg(max));
+    }
+    return cooling;
+}
+
+/// The PCIe device of each NVMe controller and the path of the controller.
+static QMap<QString, QString> nvmeControllers(const QString &root) {
+    QMap<QString, QString> found;
+    const QString nvmeBase = QStringLiteral("/sys/class/nvme/");
+    for (const auto &name : ls(root, nvmeBase)) {
+        const QString base = nvmeBase + name;
+        const auto device = devicePath(root, base);
+        const auto directory = QFileInfo(device).path();
+        if (device.isEmpty() || QFileInfo(directory).fileName() != QLatin1String("nvme") ||
+            rd(root, base + QStringLiteral("/transport")) != QLatin1String("pcie")) continue;
+        const auto pci = QFileInfo(directory).path();
+        if (isPciAddress(QFileInfo(pci).fileName()) && !found.contains(pci))
+            found.insert(pci, device);
+    }
+    return found;
+}
+
+/// The power management settings of a device, with its error counters, as long as it stayed the same meanwhile.
+static void addPowerSettings(QJsonObject &powerSettings, const QString &root, const QString &base, const QString &target,
+                             const QString &cls, const QString &identity, const QString &power, const QString &controller, const QString &boot) {
+    const bool bridge = cls.startsWith(QStringLiteral("0x0604"));
+    const QString parentPath = QFileInfo(target).path();
+    const QString parent = QFileInfo(parentPath).fileName();
+    const QString parentBase = QStringLiteral("/sys/bus/pci/devices/") + parent;
+    const QString parentKey = isPciAddress(parent) && devicePath(root, parentBase) == parentPath
+        ? deviceKey(root, parentBase, QStringLiteral("PCI"), boot) : QString();
+    QJsonObject settings;
+    const auto addSetting = [&](const QString &key, const QString &path, const QStringList &allowed) {
+        const QString file = target + QLatin1Char('/') + path;
+        if (!QFileInfo::exists(file)) return;
+        const QString value = diagsrc::read(file);
+        settings.insert(key, allowed.contains(value) ? value : QString());
+    };
+    for (const QString &name : {QStringLiteral("l1_aspm"), QStringLiteral("l1_1_aspm"), QStringLiteral("l1_2_aspm"),
+                                QStringLiteral("l1_1_pcipm"), QStringLiteral("l1_2_pcipm"),
+                                QStringLiteral("l0s_aspm"), QStringLiteral("clkpm")})
+        addSetting(name, QStringLiteral("link/") + name, {QStringLiteral("0"), QStringLiteral("1")});
+    if (cls == QLatin1String("0x010802") || cls.startsWith(QLatin1String("0x02"))) {
+        addSetting(QStringLiteral("runtime_pm"), QStringLiteral("power/control"), {QStringLiteral("auto"), QStringLiteral("on")});
+        const auto delay = diagsrc::read(target + QStringLiteral("/power/autosuspend_delay_ms"));
+        bool valid = false;
+        delay.toInt(&valid);
+        if (valid) settings.insert(QStringLiteral("autosuspend_delay_ms"), delay);
+    }
+    QString controllerIdentity;
+    if (!controller.isEmpty()) {
+        const auto qos = diagsrc::read(controller + QStringLiteral("/power/pm_qos_latency_tolerance_us"));
+        bool valid = false;
+        const int tolerance = qos.toInt(&valid);
+        struct stat declared{};
+        if ((qos == QLatin1String("auto") || qos == QLatin1String("any") || (valid && tolerance >= 0)) &&
+            ::stat(QFile::encodeName(controller).constData(), &declared) == 0) {
+            settings.insert(QStringLiteral("apst_latency_us"), qos);
+            controllerIdentity = QStringLiteral("%1/%2/%3").arg(controller)
+                .arg(qulonglong(declared.st_dev)).arg(qulonglong(declared.st_ino));
+        }
+    }
+    addSetting(QStringLiteral("d3cold_allowed"), QStringLiteral("d3cold_allowed"), {QStringLiteral("0"), QStringLiteral("1")});
+    bool aerMeasured = false;
+    const bool rootPort = bridge && QFileInfo::exists(target + QStringLiteral("/aer_rootport_total_err_cor"));
+    QJsonObject aerDetails;
+    const QString aerValue = treeAer(target, rootPort, aerMeasured, &aerDetails);
+    if (rootPort) {
+        bool deviceAerMeasured = false;
+        treeAer(target, false, deviceAerMeasured, &aerDetails);
+    }
+    const auto activeTime = diagsrc::read(target + QStringLiteral("/power/runtime_active_time"));
+    const auto suspendedTime = diagsrc::read(target + QStringLiteral("/power/runtime_suspended_time"));
+    const QString state = diagsrc::read(target + QStringLiteral("/power_state"));
+    const QString runtime = diagsrc::read(target + QStringLiteral("/power/runtime_status"));
+    if (devicePath(root, base) == target && !identity.isEmpty() &&
+        deviceKey(root, base, QStringLiteral("PCI"), boot) == identity) {
+        powerSettings.insert(QFileInfo(base).fileName(), QJsonObject{{"identity", identity}, {"settings", settings},
+            {"port", parentKey.isEmpty() ? QString() : parent}, {"port_identity", parentKey},
+            {"runtime_status", runtime}, {"power_state", power == runtime ? state : QString()},
+            {"aer", aerMeasured ? aerValue : QString()}, {"root_aer", rootPort}, {"aer_details", aerDetails},
+            {"apst_identity", controllerIdentity}, {"active_ms", activeTime}, {"suspended_ms", suspendedTime}});
+    }
+}
+
+/// The port above a device; its readings are 0 unless it is active.
+struct UpstreamPort {
+    QString path, address, identity, power;
+    bool known = false, active = false;
+    double max = 0, current = 0;  // GT/s
+    int width = 0, currentWidth = 0;
+};
+static UpstreamPort upstreamPort(const QString &root, const QString &target, const QString &boot) {
+    UpstreamPort p;
+    p.path = QFileInfo(target).path();
+    p.address = QFileInfo(p.path).fileName();
+    const QString sysfs = QStringLiteral("/sys/bus/pci/devices/") + p.address;
+    p.known = isPciAddress(p.address) && devicePath(root, sysfs) == p.path;
+    if (!p.known) return p;
+    p.identity = deviceKey(root, sysfs, QStringLiteral("PCI"), boot);
+    p.power = diagsrc::read(p.path + QStringLiteral("/power/runtime_status"));
+    p.active = !p.identity.isEmpty() && deviceidentity::mayReadLink(p.power.toStdString());
+    if (!p.active) return p;
+    p.max = linkSpeed(diagsrc::read(p.path + QStringLiteral("/max_link_speed")));
+    p.width = diagsrc::read(p.path + QStringLiteral("/max_link_width")).toInt();
+    p.current = linkSpeed(diagsrc::read(p.path + QStringLiteral("/current_link_speed")));
+    p.currentWidth = diagsrc::read(p.path + QStringLiteral("/current_link_width")).toInt();
+    return p;
+}
+/// Still the same port in the same state.
+static bool unchanged(const UpstreamPort &p, const QString &root, const QString &boot) {
+    const QString sysfs = QStringLiteral("/sys/bus/pci/devices/") + p.address;
+    return p.known && !p.identity.isEmpty() && devicePath(root, sysfs) == p.path &&
+        deviceKey(root, sysfs, QStringLiteral("PCI"), boot) == p.identity &&
+        diagsrc::read(p.path + QStringLiteral("/power/runtime_status")) == p.power;
+}
+
+/// The target link speed the root helper read from `port`, if it is still that port.
+static QString recordedTargetSpeed(const QJsonObject &targetSpeeds, const UpstreamPort &port) {
+    const auto recorded = targetSpeeds.value(port.address).toObject();
+    if (recorded.value(QStringLiteral("path")).toString() != port.path) return {};
+    const int code = recorded.value(QStringLiteral("code")).toInt();
+    static constexpr double rates[] = {0, 2.5, 5, 8, 16, 32, 64, 128};
+    struct stat identity{};
+    if (code > 0 && code < int(std::size(rates)) && ::stat(QFile::encodeName(port.path).constData(), &identity) == 0
+        && recorded.value(QStringLiteral("dev")).toString() == QString::number(qulonglong(identity.st_dev))
+        && recorded.value(QStringLiteral("ino")).toString() == QString::number(qulonglong(identity.st_ino)))
+        return QStringLiteral("%1 GT/s").arg(rates[code]);
+    return {};
+}
+
+/// One endpoint against the previous scan of this boot; `old` and `now` are its entries in the samples.
+static void addLinkChange(Table &linkDelta, const QString &id, const QJsonObject &old, const QJsonObject &now, bool sameBoot) {
+    const auto text = [&now](const char *key) { return now.value(QLatin1String(key)).toString(); };
+    const QString vendor = text("vendor"), device = text("device"), identityKey = text("identity"), current = text("link");
+    if (!old.isEmpty()) {
+        const QString oldLink = old.value(QStringLiteral("link")).toString();
+        const bool identity = !vendor.isEmpty() && !device.isEmpty() && !identityKey.isEmpty() &&
+            old.value(QStringLiteral("vendor")).toString() == vendor && old.value(QStringLiteral("device")).toString() == device &&
+            old.value(QStringLiteral("identity")).toString() == identityKey;
+        if (!identity) linkDelta.add({id, oldLink, current, tr("Endpoint identity changed at this PCI address or is unverified")}, Level::Unknown);
+        else if (oldLink.isEmpty() || oldLink == QStringLiteral("—") || current == QStringLiteral("—")) linkDelta.add({id, oldLink, current, tr("Not readable in this scan")}, Level::Unknown);
+        else if (oldLink != current) linkDelta.add({id, oldLink, current, tr("Link reading changed; power state may differ")});
+    } else if (sameBoot) linkDelta.add({id, QStringLiteral("—"), current, tr("Newly readable or added endpoint")}, Level::Info);
+}
+
 Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *sample,
                  const QJsonObject &targetSpeeds, bool capturePowerSettings) {
     const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
@@ -333,33 +496,8 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
     topology.headers = {tr("Device"), tr("Upstream PCI address"), tr("Device maximum"), tr("Upstream maximum"), tr("Upstream current link"), tr("Target link speed"), tr("Cooling state (current / max)"), tr("Upstream runtime state"), tr("Capture (UTC)")};
     topology.note = tr("Parent relationships require a resolved PCI device path and a stable boot-scoped identity. Upstream link reads require active runtime state; unknown parents are not inferred.");
     topology.note += QLatin1Char('\n') + tr("A cooling state is derived from the current link speed. It does not identify the cause of a slower link.");
-    QHash<QString, QString> cooling;
-    const QString prefix = QStringLiteral("PCIe_Port_Link_Speed_");
-    for (const QString &entry : ls(root, QStringLiteral("/sys/class/thermal"), {QStringLiteral("cooling_device*")})) {
-        const QString base = QStringLiteral("/sys/class/thermal/") + entry;
-        const QString type = rd(root, base + QStringLiteral("/type"));
-        if (!type.startsWith(prefix)) continue;
-        bool currentOk = false, maxOk = false;
-        const int current = rd(root, base + QStringLiteral("/cur_state")).toInt(&currentOk);
-        const int max = rd(root, base + QStringLiteral("/max_state")).toInt(&maxOk);
-        if (currentOk && maxOk && current >= 0 && current <= max)
-            cooling.insert(type.mid(prefix.size()), QStringLiteral("%1 / %2").arg(current).arg(max));
-    }
-    static const QRegularExpression pciAddress(QStringLiteral(R"(^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$)"));
-    QMap<QString, QString> nvmeControllers;
-    if (capturePowerSettings) {
-        const QString nvmeBase = QStringLiteral("/sys/class/nvme/");
-        for (const auto &name : ls(root, nvmeBase)) {
-            const QString base = nvmeBase + name;
-            const auto device = devicePath(root, base);
-            const auto directory = QFileInfo(device).path();
-            if (device.isEmpty() || QFileInfo(directory).fileName() != QLatin1String("nvme") ||
-                rd(root, base + QStringLiteral("/transport")) != QLatin1String("pcie")) continue;
-            const auto pci = QFileInfo(directory).path();
-            if (pciAddress.match(QFileInfo(pci).fileName()).hasMatch() && !nvmeControllers.contains(pci))
-                nvmeControllers.insert(pci, device);
-        }
-    }
+    const QHash<QString, QString> cooling = portCooling(root);
+    const QMap<QString, QString> controllers = capturePowerSettings ? nvmeControllers(root) : QMap<QString, QString>{};
     int bridges = 0;
     for (const QString &id : ls(root, QStringLiteral("/sys/bus/pci/devices"))) {
         const QString base = QStringLiteral("/sys/bus/pci/devices/") + id;
@@ -371,66 +509,7 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
         if (bridge && !capturePowerSettings) continue;
         const QString identityKey = deviceKey(root, base, QStringLiteral("PCI"), boot);
         const QString power = rd(root, base + QStringLiteral("/power/runtime_status"));
-        if (capturePowerSettings) {
-            const QString parentPath = QFileInfo(target).path();
-            const QString parent = QFileInfo(parentPath).fileName();
-            const QString parentBase = QStringLiteral("/sys/bus/pci/devices/") + parent;
-            const QString parentKey = pciAddress.match(parent).hasMatch() && devicePath(root, parentBase) == parentPath
-                ? deviceKey(root, parentBase, QStringLiteral("PCI"), boot) : QString();
-            QJsonObject settings;
-            const auto addSetting = [&](const QString &key, const QString &path, const QStringList &allowed) {
-                const QString file = target + QLatin1Char('/') + path;
-                if (!QFileInfo::exists(file)) return;
-                const QString value = diagsrc::read(file);
-                settings.insert(key, allowed.contains(value) ? value : QString());
-            };
-            for (const QString &name : {QStringLiteral("l1_aspm"), QStringLiteral("l1_1_aspm"), QStringLiteral("l1_2_aspm"),
-                                        QStringLiteral("l1_1_pcipm"), QStringLiteral("l1_2_pcipm"),
-                                        QStringLiteral("l0s_aspm"), QStringLiteral("clkpm")})
-                addSetting(name, QStringLiteral("link/") + name, {QStringLiteral("0"), QStringLiteral("1")});
-            if (cls == QLatin1String("0x010802") || cls.startsWith(QLatin1String("0x02"))) {
-                addSetting(QStringLiteral("runtime_pm"), QStringLiteral("power/control"), {QStringLiteral("auto"), QStringLiteral("on")});
-                const auto delay = diagsrc::read(target + QStringLiteral("/power/autosuspend_delay_ms"));
-                bool valid = false;
-                delay.toInt(&valid);
-                if (valid) settings.insert(QStringLiteral("autosuspend_delay_ms"), delay);
-            }
-            const auto controller = nvmeControllers.value(target);
-            QString controllerIdentity;
-            if (!controller.isEmpty()) {
-                const auto qos = diagsrc::read(controller + QStringLiteral("/power/pm_qos_latency_tolerance_us"));
-                bool valid = false;
-                const int tolerance = qos.toInt(&valid);
-                struct stat declared{};
-                if ((qos == QLatin1String("auto") || qos == QLatin1String("any") || (valid && tolerance >= 0)) &&
-                    ::stat(QFile::encodeName(controller).constData(), &declared) == 0) {
-                    settings.insert(QStringLiteral("apst_latency_us"), qos);
-                    controllerIdentity = QStringLiteral("%1/%2/%3").arg(controller)
-                        .arg(qulonglong(declared.st_dev)).arg(qulonglong(declared.st_ino));
-                }
-            }
-            addSetting(QStringLiteral("d3cold_allowed"), QStringLiteral("d3cold_allowed"), {QStringLiteral("0"), QStringLiteral("1")});
-            bool aerMeasured = false;
-            const bool rootPort = bridge && QFileInfo::exists(target + QStringLiteral("/aer_rootport_total_err_cor"));
-            QJsonObject aerDetails;
-            const QString aerValue = treeAer(target, rootPort, aerMeasured, &aerDetails);
-            if (rootPort) {
-                bool deviceAerMeasured = false;
-                treeAer(target, false, deviceAerMeasured, &aerDetails);
-            }
-            const auto activeTime = diagsrc::read(target + QStringLiteral("/power/runtime_active_time"));
-            const auto suspendedTime = diagsrc::read(target + QStringLiteral("/power/runtime_suspended_time"));
-            const QString state = diagsrc::read(target + QStringLiteral("/power_state"));
-            const QString runtime = diagsrc::read(target + QStringLiteral("/power/runtime_status"));
-            if (devicePath(root, base) == target && !identityKey.isEmpty() &&
-                deviceKey(root, base, QStringLiteral("PCI"), boot) == identityKey) {
-                powerSettings.insert(id, QJsonObject{{"identity", identityKey}, {"settings", settings},
-                    {"port", parentKey.isEmpty() ? QString() : parent}, {"port_identity", parentKey},
-                    {"runtime_status", runtime}, {"power_state", power == runtime ? state : QString()},
-                    {"aer", aerMeasured ? aerValue : QString()}, {"root_aer", rootPort}, {"aer_details", aerDetails},
-                    {"apst_identity", controllerIdentity}, {"active_ms", activeTime}, {"suspended_ms", suspendedTime}});
-            }
-        }
+        if (capturePowerSettings) addPowerSettings(powerSettings, root, base, target, cls, identityKey, power, controllers.value(target), boot);
         if (bridge) continue; // Link readings for ports are listed beside their endpoints.
         if (!deviceidentity::mayReadLink(power.toStdString())) {
             t.add({id, driverOf(root, base), QStringLiteral("—"), QStringLiteral("—"), known(power), QStringLiteral("—"), tr("Link not probed (runtime state)")}, Level::Unknown);
@@ -444,17 +523,7 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
         }
         const int w = rd(root, base + QStringLiteral("/current_link_width")).toInt(), mw = rd(root, base + QStringLiteral("/max_link_width")).toInt();
         // The link can only be as fast / wide as the port above it.
-        const QString up = QFileInfo(target).path();
-        const QString parent = QFileInfo(up).fileName();
-        const QString parentPath = QStringLiteral("/sys/bus/pci/devices/") + parent;
-        const bool parentKnown = pciAddress.match(parent).hasMatch() && devicePath(root, parentPath) == up;
-        const QString parentIdentity = parentKnown ? deviceKey(root, parentPath, QStringLiteral("PCI"), boot) : QString();
-        const QString parentPower = parentKnown ? diagsrc::read(up + QStringLiteral("/power/runtime_status")) : QString();
-        const bool portActive = parentKnown && !parentIdentity.isEmpty() && deviceidentity::mayReadLink(parentPower.toStdString());
-        const double portMax = portActive ? linkSpeed(diagsrc::read(up + QStringLiteral("/max_link_speed"))) : 0;
-        const int portW = portActive ? diagsrc::read(up + QStringLiteral("/max_link_width")).toInt() : 0;
-        const double portCurrent = portActive ? linkSpeed(diagsrc::read(up + QStringLiteral("/current_link_speed"))) : 0;
-        const int portCurrentWidth = portActive ? diagsrc::read(up + QStringLiteral("/current_link_width")).toInt() : 0;
+        const UpstreamPort port = upstreamPort(root, target, boot);
         auto link = [](double rate, int width) {
             return rate > 0 && width > 0 ? QStringLiteral("%1 GT/s ×%2").arg(rate).arg(width) : QStringLiteral("—");
         };
@@ -472,39 +541,18 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
             r.add(Level::Unknown, tr("%1: device or runtime state changed during capture").arg(id));
             continue;
         }
-        const bool parentStable = parentKnown && !parentIdentity.isEmpty() && devicePath(root, parentPath) == up &&
-            deviceKey(root, parentPath, QStringLiteral("PCI"), boot) == parentIdentity &&
-            diagsrc::read(up + QStringLiteral("/power/runtime_status")) == parentPower;
-        const double ms = std::min(linkSpeed(max), parentStable && portMax > 0 ? portMax : 1e9);
-        const int mw2 = parentStable && portW > 0 ? std::min(mw, portW) : mw;
+        const bool parentStable = unchanged(port, root, boot);
+        const double ms = std::min(linkSpeed(max), parentStable && port.max > 0 ? port.max : 1e9);
+        const int mw2 = parentStable && port.width > 0 ? std::min(mw, port.width) : mw;
         const QString captureTime = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-        QString targetSpeed;
-        const auto recorded = targetSpeeds.value(parent).toObject();
-        if (parentStable && portActive && recorded.value(QStringLiteral("path")).toString() == up) {
-            const int code = recorded.value(QStringLiteral("code")).toInt();
-            static constexpr double rates[] = {0, 2.5, 5, 8, 16, 32, 64, 128};
-            struct stat identity{};
-            if (code > 0 && code < int(std::size(rates)) && ::stat(QFile::encodeName(up).constData(), &identity) == 0
-                && recorded.value(QStringLiteral("dev")).toString() == QString::number(qulonglong(identity.st_dev))
-                && recorded.value(QStringLiteral("ino")).toString() == QString::number(qulonglong(identity.st_ino)))
-                targetSpeed = QStringLiteral("%1 GT/s").arg(rates[code]);
-        }
-        topology.add({id, parentStable ? parent : QStringLiteral("—"), link(linkSpeed(max), mw),
-                      parentStable ? link(portMax, portW) : QStringLiteral("—"),
-                      parentStable ? link(portCurrent, portCurrentWidth) : QStringLiteral("—"),
-                      known(targetSpeed), parentStable && portActive ? known(cooling.value(parent)) : tr("unknown"),
-                      parentStable ? known(parentPower) : tr("unknown"), captureTime}, parentKnown && !parentStable ? Level::Unknown : Level::Info);
-        captured.insert(id, QJsonObject{{"identity", identityKey}, {"capturedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}, {"vendor", vendor}, {"device", device}, {"link", current}, {"maximum", link(linkSpeed(max), mw)}, {"target_speed", targetSpeed}, {"port", parentStable ? parent : QString()}, {"aer", hasAer ? aer.join(QStringLiteral(" / ")) : QString()}});
-        const QJsonObject old = before.value(id).toObject();
-        if (!old.isEmpty()) {
-            const QString oldLink = old.value(QStringLiteral("link")).toString();
-            const bool identity = !vendor.isEmpty() && !device.isEmpty() && !identityKey.isEmpty() &&
-                old.value(QStringLiteral("vendor")).toString() == vendor && old.value(QStringLiteral("device")).toString() == device &&
-                old.value(QStringLiteral("identity")).toString() == identityKey;
-            if (!identity) linkDelta.add({id, oldLink, current, tr("Endpoint identity changed at this PCI address or is unverified")}, Level::Unknown);
-            else if (oldLink.isEmpty() || oldLink == QStringLiteral("—") || current == QStringLiteral("—")) linkDelta.add({id, oldLink, current, tr("Not readable in this scan")}, Level::Unknown);
-            else if (oldLink != current) linkDelta.add({id, oldLink, current, tr("Link reading changed; power state may differ")});
-        } else if (sameBoot) linkDelta.add({id, QStringLiteral("—"), current, tr("Newly readable or added endpoint")}, Level::Info);
+        const QString targetSpeed = parentStable && port.active ? recordedTargetSpeed(targetSpeeds, port) : QString();
+        topology.add({id, parentStable ? port.address : QStringLiteral("—"), link(linkSpeed(max), mw),
+                      parentStable ? link(port.max, port.width) : QStringLiteral("—"),
+                      parentStable ? link(port.current, port.currentWidth) : QStringLiteral("—"),
+                      known(targetSpeed), parentStable && port.active ? known(cooling.value(port.address)) : tr("unknown"),
+                      parentStable ? known(port.power) : tr("unknown"), captureTime}, port.known && !parentStable ? Level::Unknown : Level::Info);
+        captured.insert(id, QJsonObject{{"identity", identityKey}, {"capturedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}, {"vendor", vendor}, {"device", device}, {"link", current}, {"maximum", link(linkSpeed(max), mw)}, {"target_speed", targetSpeed}, {"port", parentStable ? port.address : QString()}, {"aer", hasAer ? aer.join(QStringLiteral(" / ")) : QString()}});
+        addLinkChange(linkDelta, id, before.value(id).toObject(), captured.value(id).toObject(), sameBoot);
         Level l = Level::Ok;
         QString status = tr("full link");
         if (mw2 > 0 && w > 0 && w < mw2) {
