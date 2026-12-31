@@ -370,6 +370,7 @@ mod tests {
 
     #[test]
     fn legacy_zero_range_requests_use_wmae_and_keep_path_order() {
+        centurion_helpers::machine::set_dmi_fake(Path::new("/nonexistent-centurion-test"));  // the 16IRX8 routes PL1 here too
         let a = "/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ppab/current_value";
         let b = "/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/gpu_nv_ctgp/current_value";
         let route = |item: &Value| legion_wmi::gpu_wmae_key(attr_of(item["path"].as_str()?));

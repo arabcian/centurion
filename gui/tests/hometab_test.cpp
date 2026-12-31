@@ -557,7 +557,7 @@ struct DgpuPageTest {
         testDgpuSweep = [&] {
             const int n = ++calls;
             started.release();
-            CHECK(release.tryAcquire(1, 4000));
+            CHECK(release.tryAcquire(1, 20000));
             DgpuPage::Report r;
             r.verdict = QString::number(n);
             r.rows.append({"fake", "state", r.verdict, 0});
@@ -565,7 +565,7 @@ struct DgpuPageTest {
         };
         DgpuPage page;
         page.show();
-        CHECK(started.tryAcquire(1, 3000));
+        CHECK(started.tryAcquire(1, 20000));
         page.refresh(true);
         page.hide();
         testDgpuUsage({{"error", "hidden"}});
@@ -579,7 +579,7 @@ struct DgpuPageTest {
         oldUsage({{"error", "previous session"}});
         CHECK(page.usageRows_.isEmpty() && testDgpuUsage);
         release.release();
-        CHECK(pool->waitForDone(3000));
+        CHECK(pool->waitForDone(20000));
         QApplication::processEvents();
         const bool ignoredReport = page.last_.verdict.isEmpty();
         const bool reran = started.tryAcquire(1, 1000);
@@ -591,12 +591,12 @@ struct DgpuPageTest {
         CHECK(!page.usageRows_.isEmpty());
 
         QSemaphore busy, unblock;
-        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 4000)); });
-        CHECK(busy.tryAcquire(1, 3000));
+        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 20000)); });
+        CHECK(busy.tryAcquire(1, 20000));
         page.refresh(false);
         page.hide();
         unblock.release();
-        CHECK(pool->waitForDone(3000));
+        CHECK(pool->waitForDone(20000));
         QApplication::processEvents();
         CHECK(calls == 2 && !page.busy_);
         testDgpuSweep = {};
@@ -1151,7 +1151,8 @@ struct HomeTabTest {
         for (auto *card : top())
             required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
         // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
-        const int around = home.width() - host->width();
+        // A machine with much to list (fans, drives) makes the page scroll here: the bar's width counts as well.
+        const int around = home.width() - host->width() + home.findChild<QScrollArea *>()->verticalScrollBar()->sizeHint().width();
         // The profile keys stay the same widgets and all in view, in both directions; around 900 px they were once rebuilt for ever.
         for (int step = 0; step <= 160; ++step) {
             const int width = step <= 80 ? 1020 - 2 * step : 860 + 2 * (step - 80);

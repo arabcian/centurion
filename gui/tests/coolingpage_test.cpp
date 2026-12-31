@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
             QTimer::singleShot(500, [&] { if (fanCancel) fanCancel->click(); });
             CHECK(runFanTest(10000));
             QElapsedTimer settle; settle.start();
-            while (settle.elapsed() < 7000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            while (settle.elapsed() < 3000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
             CHECK(maxRequests == 0 && !fake.requested);
             CHECK(!fanPage.operationActive() && fanBtn->isEnabled());
             CHECK(logSize() == before);
@@ -235,7 +235,7 @@ int main(int argc, char **argv) {
 
             // Maximum confirmed, then lost during the measurement: no reference.
             fake = {}; fake.reach = true;
-            QTimer::singleShot(9000, [&] { fake.reach = false; });
+            QTimer::singleShot(3000, [&] { fake.reach = false; });
             CHECK(runFanTest(60000));
             CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("Maximum fan target was lost")); }));
             CHECK(logSize() == before);

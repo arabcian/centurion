@@ -2501,7 +2501,8 @@ mod tests {
     #[test]
     fn game_loop_contention_and_jobs_produce_metrics() {
         assert!(unit() >= 50_000 && unit() == unit(), "measured once");
-        let g = game_loop(Duration::from_millis(240)).expect("frames");
+        // On a busy machine (a package build) a short window can hold too few frames: a longer one then.
+        let g = [240, 960, 3840].into_iter().find_map(|ms| game_loop(Duration::from_millis(ms))).expect("frames");
         let (med, tl) = (g.med_ms, g.tail_ms);
         assert!(g.jitter_us >= 1.0 && g.jitter_us.is_finite());
         assert!(med > 0.0);
@@ -2522,7 +2523,7 @@ mod tests {
         assert_ne!(c.walk(5, c.lines as u64 / 2), 5);
         assert!((8 * MIB..=64 * MIB).contains(&cache_set_bytes()) && cache_set_bytes() % MIB == 0);
         assert!(cache_unit() >= 1000 && cache_unit() == cache_unit(), "measured once");
-        let (med, tl) = cache_loop(Duration::from_millis(300)).expect("frames");
+        let (med, tl) = [300, 1200, 4800].into_iter().find_map(|ms| cache_loop(Duration::from_millis(ms))).expect("frames");
         assert!(med > 0.0);
         if let Some(tl) = tl { assert!(tl >= med); }
         assert_eq!(pacing_us(&[vec![1.0, 1.5, 1.0], vec![2.0]]), Some(500.0));
