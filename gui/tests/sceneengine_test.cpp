@@ -833,13 +833,19 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(!bundle::exportTo(file, &error).isEmpty());
         CHECK(get(file).contains("\"A\"") && !get(file).contains("Game (1)"));  // the list never shows that name
         put(root + "/import.json", get(file).replace("\"B\"", "\"v1.2\""));
+        // What a game start does on its own is asked too, and stays off by default.
+        auto bundled = QJsonDocument::fromJson(get(root + "/import.json")).object();
+        bundled["game_launch"] = QJsonObject{{"game_scene", "A"}, {"undervolt_cpu", true}, {"undervolt_gpu", true}, {"game_preset", "Kept"}};
+        put(root + "/import.json", QJsonDocument(bundled).toJson());
+        QFile::remove(OptimizeTab::configFile());
         CHECK(QFile::remove(scenes::dir() + "/A.json") && QFile::remove(automation));
-        bool asked = false;
+        bool asked = false, askedGame = false;
         QTimer answer;
         QObject::connect(&answer, &QTimer::timeout, [&] {
             auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             if (!box) return;
             asked |= box->text().contains("switches scenes automatically");
+            askedGame |= box->text().contains("when a game starts");
             QPushButton *button = box->defaultButton();
             for (auto *b : box->buttons())
                 if (!button && box->buttonRole(b) != QMessageBox::RejectRole) button = qobject_cast<QPushButton *>(b);
@@ -855,6 +861,9 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(asked && QFile::exists(scenes::dir() + "/A.json") && !QFile::exists(scenes::dir() + "/v1.2.json"));
         const auto imported = QJsonDocument::fromJson(get(automation)).object();
         CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool() && imported.value("rules_on") == false);
+        const auto game = QJsonDocument::fromJson(get(OptimizeTab::configFile())).object();
+        CHECK(askedGame && game.value("undervolt_cpu") == false && game.value("undervolt_gpu") == false && !game.contains("game_scene")
+              && game.value("game_preset") == "Kept");
     } else if (test == "regression") {  // SC-35–38, SC-41–43
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();

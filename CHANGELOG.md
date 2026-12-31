@@ -11,6 +11,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 
+### Fixed: power limits and imported game settings
+- **Optimize, RAPL PL1/PL2:** where the laptop's firmware names no range, a value up to 250 W was accepted. The CPU's rated power or the value at
+  startup, whichever is higher, is the most now. Where neither is known, nothing is written. Laptops whose firmware names a range are unchanged.
+- **Scenes, Import:** a bundle that changes settings when a game starts (game scene, CPU or GPU curve) asks first and is imported switched off unless
+  you turn it on.
+
+### Fixed: udev rules, uninstall and the write log
+- **Health, configuration files:** a new udev rule can no longer start a systemd unit (`TAG+="systemd"`, `ENV{SYSTEMD_WANTS}`, `IMPORT{file}`) or open a
+  device to the logged-in user (`TAG+="uaccess"`, `SECLABEL`). Rules a file already has stay as they are.
+- **Uninstall:** Health → Misc settings go back to their earlier values too, not only Optimize.
+- **Write log:** `writes.log`, which every user can read, no longer names the directory of a backup or a restore.
+
 ### Fixed: ways back that could be lost
 - **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
   previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
