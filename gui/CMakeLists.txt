@@ -88,7 +88,7 @@ set(CENTURION_GUI_SOURCES
     src/scenestab.cpp    src/scenestab.h
     src/scenechecks.cpp  src/scenechecks.h
     src/scenerulesdialog.cpp src/scenerulesdialog.h
-    src/sceneoptionsdialog.cpp src/sceneoptionsdialog.h
+    src/sceneoptionsdialog.cpp src/sceneoptionsdialog.h src/sceneparts.h
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h

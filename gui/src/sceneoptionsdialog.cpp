@@ -8,6 +8,7 @@
 #include "reactivelighting.h"
 #include "scenechecks.h"
 #include "sceneicons.h"
+#include "sceneparts.h"
 #include "scenepolicy.h"
 #include "theme.h"
 #include "tray.h"
@@ -34,6 +35,9 @@
 #include <QTreeWidget>
 #include <algorithm>
 
+using sceneparts::QuietBox;
+using sceneparts::signKey;
+
 namespace {
 
 constexpr int LABEL_W = 150;  // the column of the labels, on every tab
@@ -44,14 +48,9 @@ const QStringList KEYS[] = {{"icon", "color", "exactColor", "osd", "seconds"},
                             {"before", "after", "failure", "exit", "restore", "recover"},
                             {"adaptive", "cpuLimit", "gpuLimit", "workload"}};
 
-class QuietBox final : public pageparts::Choice {
-protected:
-    void wheelEvent(QWheelEvent *e) override { e->ignore(); }  // the page scrolls; an option does not change by it
-};
-
 class QuietSpin final : public QSpinBox {
 protected:
-    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
+    void wheelEvent(QWheelEvent *e) override { e->ignore(); }  // the page scrolls; an option does not change by it
 };
 
 /// The dot before a tab's name. Always there, so the names keep their places.
@@ -81,16 +80,6 @@ QToolButton *pictureKey(const QString &name) {
     b->setFixedSize(42, 42);
     b->setToolTip(name);
     b->setAccessibleName(name);
-    return b;
-}
-
-QToolButton *signKey(const char *sign, const QString &name) {
-    auto *b = new QToolButton;
-    b->setText(QString::fromUtf8(sign));
-    b->setToolTip(name);
-    b->setAccessibleName(name);
-    b->setAutoRaise(true);
-    b->setFixedSize(24, theme::CONTROL_H);
     return b;
 }
 
