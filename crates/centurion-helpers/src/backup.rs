@@ -67,14 +67,30 @@ pub(crate) const MOUNT_POINTS: &[(&str, u32)] = &[("proc", 0o755), ("sys", 0o755
 pub const CONFIG_FORMAT: &str = "centurion-config-backup";
 const MANIFEST: &str = "Centurion-BACKUP.json";
 /// Root-owned Centurion state saved in a configuration backup (relative to /).
-const SYS_CENTURION: &[&str] = &["etc/centurion", "etc/nvcurve", "var/lib/centurion",
-    "etc/modprobe.d/zz-centurion-nvidia.conf"];
+const SYS_CENTURION: &[&str] = &["etc/centurion", NVCURVE, "var/lib/centurion", NVIDIA_CONF];
 const SYS_CENTURION_LOGS: &[&str] = &["var/log/centurion"];
-/// /var/lib/centurion files worth restoring; the rest (boot guard
-/// state, boot-default snapshot, pending GPU mode) belongs to the boot it was made in.
 /// /etc/centurion files a restore may write (everything the helpers keep there); anything else in an archive is skipped.
 pub(crate) const ETC_RESTORE: &[&str] = &["tune-boot.json", "intel-uv-boot.json", "netguard.json", "wakeup.json", "dgpu-awake", "wireless-pm-lock"];
+/// /var/lib/centurion files worth restoring; the rest (boot guard
+/// state, boot-default snapshot, pending GPU mode) belongs to the boot it was made in.
 pub(crate) const VARLIB_RESTORE: &[&str] = &["signature.json", "calibration.json", "outcomes.json", "io-probe.json", "wmae-verified.json"];
+/// The directories whose files a root restore installs, in this order, relative to /: these names, or with None any
+/// file with a safe name.
+const ROOT_RESTORE: &[(&str, Option<&[&str]>)] = &[("etc/centurion", Some(ETC_RESTORE)), ("etc/centurion/presets", None),
+    (NVCURVE, Some(&["config.json"])), ("etc/nvcurve/profiles", None), ("var/lib/centurion", Some(VARLIB_RESTORE))];
+const NVCURVE: &str = "etc/nvcurve";
+/// Read for its managed options, never copied.
+const NVIDIA_CONF: &str = "etc/modprobe.d/zz-centurion-nvidia.conf";
+
+/// Whether config_restore_root takes this file of the archive's system section (path relative to /).
+fn restorable(path: &str) -> bool {
+    path == NVIDIA_CONF || ROOT_RESTORE.iter().any(|(dir, only)| {
+        path.strip_prefix(dir).and_then(|p| p.strip_prefix('/')).is_some_and(|name| match only {
+            Some(names) => names.contains(&name),
+            None => !name.contains('/') && safe_name(std::ffi::OsStr::new(name)).is_some(),
+        })
+    })
+}
 // "System profile": how this installation is put together, reference only — `distro::PROFILE_COMMON` plus
 // `distro::profile_paths(family)`. Left out: `distro::PROFILE_SKIP` (Portage's / pacman's GnuPG homes, which
 // hold private keys and agent sockets, and repository credentials).
@@ -111,21 +127,28 @@ fn tool(name: &str) -> Option<PathBuf> {
         .find(|p| if is_root() { crate::trusted_path(p) } else { p.is_file() })
 }
 
-fn command(path: &Path, low_priority: bool) -> Command {
+/// The name and environment every child gets.
+fn bare_command(path: &Path) -> Command {
     let mut c = Command::new(path);
     // argv[0] = bare name: tar prefixes its messages with it ("tar: …"), which is
     // how the readers tell messages from member names.
     if let Some(n) = path.file_name() { c.arg0(n); }
-    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C").process_group(0);
-    if low_priority {
-        unsafe {
-            c.pre_exec(|| {
-                libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
-                libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);  // best-effort, lowest level
-                Ok(())
-            });
-        }
+    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C");
+    c
+}
+
+/// Runs in the child between fork and exec: system calls only.
+fn lower_priority() {
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
+        libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);  // best-effort, lowest level
     }
+}
+
+fn command(path: &Path, low_priority: bool) -> Command {
+    let mut c = bare_command(path);
+    c.process_group(0);
+    if low_priority { unsafe { c.pre_exec(|| { lower_priority(); Ok(()) }); } }
     c
 }
 
@@ -473,16 +496,11 @@ fn age_command(age: &Path, low: bool, decrypt: bool, recipient: Option<&str>, ke
 /// Like `command`, but the child gets a session of its own with `tty` as its controlling terminal — age opens
 /// /dev/tty for the passphrase. setsid also makes it a process group leader, so the cancel still reaches it.
 fn command_tty(path: &Path, low_priority: bool, tty: RawFd) -> Command {
-    let mut c = Command::new(path);
-    if let Some(n) = path.file_name() { c.arg0(n); }
-    c.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C");
+    let mut c = bare_command(path);
     unsafe {
         c.pre_exec(move || {
             if libc::setsid() < 0 || libc::ioctl(tty, libc::TIOCSCTTY as _, 0) < 0 { return Err(std::io::Error::last_os_error()); }
-            if low_priority {
-                libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
-                libc::syscall(libc::SYS_ioprio_set, 1, 0, (2 << 13) | 7);
-            }
+            if low_priority { lower_priority(); }
             Ok(())
         });
     }
@@ -864,7 +882,8 @@ fn open_root_snar(path: &Path) -> std::io::Result<File> {
 
 fn sidecar(archive: &Path) -> String { format!("{}.info.json", archive.display()) }
 
-/// The info sidecar of an image. As root a root-owned, non-symlink sidecar only (see `verify`).
+/// The info sidecar of an image. As root only a root-owned, non-symlink sidecar counts (the archive's directory may
+/// be the user's: a link there must not make root read, and then copy, another root file).
 fn read_info(archive: &Path) -> Option<Value> {
     let side = sidecar(archive);
     let text = if is_root() { crate::read_root_file(&side, 1 << 20) } else { fs::read_to_string(&side).ok() };
@@ -1339,10 +1358,7 @@ fn verify_one(archive_v: &Value, key: Option<&Key>, low: bool) -> Value {
         }
     };
     let side = sidecar(&archive);
-    // As root only a root-owned, non-symlink sidecar counts (the archive's directory may be the
-    // user's: a link there must not make root read, and then copy, another root file).
-    let text = if is_root() { crate::read_root_file(&side, 1 << 20) } else { fs::read_to_string(&side).ok() };
-    let mut info = text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object);
+    let mut info = read_info(&archive);
     if let Some(expect) = info.as_ref().and_then(|i| i["files"].as_u64()) {
         if expect != r.files {
             if let Some(i) = info.as_mut().filter(|_| is_root()) { mark_bad(&side, i); }
@@ -1874,9 +1890,7 @@ pub fn config_preview(req: &Value) -> Value {
             let scope=if let Some(p)=m.path.strip_prefix("user/config/"){
                 if !private_user_file(p)&&USER_CONFIG_DIRS.iter().any(|d|p.strip_prefix(*d).is_some_and(|rest|rest.starts_with('/'))){"user_candidate"}else{"not_restored"}
             }else if let Some(p)=m.path.strip_prefix("system/"){
-                let direct=|prefix:&str,names:&[&str]|p.strip_prefix(prefix).is_some_and(|n|names.contains(&n));
-                let child=|prefix:&str|p.strip_prefix(prefix).is_some_and(|n|!n.is_empty()&&!n.contains('/')&&safe_name(std::ffi::OsStr::new(n)).is_some());
-                if direct("etc/centurion/",ETC_RESTORE)||direct("var/lib/centurion/",VARLIB_RESTORE)||p=="etc/nvcurve/config.json"||p=="etc/modprobe.d/zz-centurion-nvidia.conf"||child("etc/centurion/presets/")||child("etc/nvcurve/profiles/"){"system_candidate"}else{"not_restored"}
+                if restorable(p){"system_candidate"}else{"not_restored"}
             }else{"not_restored"};
             json!({"path":m.path,"kind":kind,"bytes":m.size,"archive_mode":format!("{:04o}",m.mode&0o7777),"scope":if regular{scope}else{"not_restored"}})
         }).collect();
@@ -2121,17 +2135,13 @@ pub fn config_restore_root(req: &Value) -> Value {
         };
         let s = stage.0.join("system");
         crate::secure_dir("/etc/centurion")?;
-        install_dir(&s.join("etc/centurion"), "/etc/centurion", Some(ETC_RESTORE), &mut done, &mut refused)?;
-        install_dir(&s.join("etc/centurion/presets"), "/etc/centurion/presets", None, &mut done, &mut refused)?;
-        if s.join("etc/nvcurve").is_dir() {
-            crate::secure_dir("/etc/nvcurve")?;
-            install_dir(&s.join("etc/nvcurve"), "/etc/nvcurve", Some(&["config.json"]), &mut done, &mut refused)?;
-            install_dir(&s.join("etc/nvcurve/profiles"), "/etc/nvcurve/profiles", None, &mut done, &mut refused)?;
+        for (dir, only) in ROOT_RESTORE {
+            if *dir == NVCURVE && s.join(dir).is_dir() { crate::secure_dir("/etc/nvcurve")?; }
+            install_dir(&s.join(dir), &format!("/{dir}"), *only, &mut done, &mut refused)?;
         }
-        install_dir(&s.join("var/lib/centurion"), "/var/lib/centurion", Some(VARLIB_RESTORE), &mut done, &mut refused)?;
         // modprobe.d is executable configuration (an `install` line runs a command as root at module load):
         // the saved file is never copied. Its managed options are validated and the file is written anew.
-        let conf = s.join("etc/modprobe.d/zz-centurion-nvidia.conf");
+        let conf = s.join(NVIDIA_CONF);
         if fs::symlink_metadata(&conf).is_ok_and(|m| m.is_file()) {
             let text = String::from_utf8_lossy(&read_nofollow(&conf)?).into_owned();
             if crate::nvreg::restore_from(&text)? > 0 { done.push(crate::nvreg::CENTURION_FILE.to_owned()); }
@@ -2153,6 +2163,15 @@ pub use config_diff::config_diff;
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn only_listed_system_files_are_restorable() {
+        for p in ["etc/centurion/wakeup.json", "etc/centurion/presets/a b.json", "etc/nvcurve/config.json", "etc/nvcurve/profiles/p.json",
+                  "var/lib/centurion/signature.json", "etc/modprobe.d/zz-centurion-nvidia.conf"] { assert!(restorable(p), "{p}"); }
+        for p in ["etc/centurion/other.json", "etc/centurion/presets", "etc/centurion/presets/", "etc/centurion/presets/d/e.json",
+                  "etc/centurion/presets/.x", "etc/centurionx/wakeup.json", "etc/nvcurve/x.json", "var/lib/centurion/config.json",
+                  "etc/modprobe.d/x.conf", "etc/shadow"] { assert!(!restorable(p), "{p}"); }
+    }
 
     #[test]
     fn restored_boot_files_pass_the_save_checks() {
