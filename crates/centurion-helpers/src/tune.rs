@@ -3040,8 +3040,9 @@ fn pci_devices() -> Vec<PathBuf> {
 /// device through ACPI and the writing process can sit in D state for good.
 fn gpu_tree() -> Vec<PathBuf> { resolved(|r| r.gpu_tree.clone(), |r, v| r.gpu_tree = Some(v), find_gpu_tree) }
 
-fn find_gpu_tree() -> Vec<PathBuf> {
-    let devs = pci_devices();
+fn find_gpu_tree() -> Vec<PathBuf> { gpu_tree_of(&pci_devices()) }
+
+fn gpu_tree_of(devs: &[PathBuf]) -> Vec<PathBuf> {
     let display: Vec<&PathBuf> = devs.iter().filter(|d| read(&d.join("class")).is_some_and(|c| c.starts_with("0x03"))).collect();
     let slot = |d: &Path| d.file_name().map(|n| n.to_string_lossy().rsplit_once('.').map_or(String::new(), |x| x.0.to_owned()));
     let slots: Vec<Option<String>> = display.iter().map(|d| slot(d)).collect();
@@ -3845,26 +3846,20 @@ fn driver_name(dev: &Path) -> Option<String> {
     std::fs::read_link(dev.join("driver")).ok()?.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
-/// PCI power/control files the runtime-PM row may touch. Display devices,
-/// the other functions of their slot (HDA / USB-C on the dGPU) and every
-/// bridge above them are excluded: their D3cold is the GPU driver's business.
-fn pci_runtime_files() -> Vec<PathBuf> {
-    let devs = pci_devices();
-    let class = |d: &Path| read(&d.join("class")).unwrap_or_default();
-    let display: Vec<&PathBuf> = devs.iter().filter(|d| class(d).starts_with("0x03")).collect();
-    let slot = |d: &Path| d.file_name().map(|n| n.to_string_lossy().rsplit_once('.').map_or(String::new(), |x| x.0.to_owned()));
-    let display_slots: Vec<Option<String>> = display.iter().map(|d| slot(d)).collect();
+/// PCI power/control files the runtime-PM row may touch. The GPU tree is
+/// excluded: its D3cold is the GPU driver's business.
+fn pci_runtime_files() -> Vec<PathBuf> { without_wireless(pci_runtime_files_of(&pci_devices(), &gpu_tree())) }
+
+fn pci_runtime_files_of(devs: &[PathBuf], gpu_tree: &[PathBuf]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = devs.iter()
-        .filter(|d| !class(d).starts_with("0x03"))
-        .filter(|d| !display_slots.contains(&slot(d)))
-        .filter(|d| !display.iter().any(|g| g.starts_with(d.as_path())))
+        .filter(|d| !gpu_tree.contains(d))
         .filter(|d| driver_name(d).map_or(true, |n| !RPM_DRIVER_DENY.contains(&n.as_str())))
         .map(|d| d.join("power/control"))
         .filter(|p| p.is_file())
         .collect();
     v.sort();
     v.dedup();
-    without_wireless(v)
+    v
 }
 
 /// USB devices (not interfaces) without a HID (03) or audio (01) interface.
@@ -6754,6 +6749,30 @@ mod tests {
         let names: Vec<&str> = d.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(names, ["kernel.sched_burst_exclude_kthreads", "kernel.sched_burst_fork_atavistic", "sched feature SOME_NEW_BIT", "sched feature LATENCY_WARN"]);
         assert_eq!(d[2].1, "0");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn runtime_pm_leaves_the_whole_gpu_tree_alone() {
+        let root = std::env::temp_dir().join(format!("centurion-gpu-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dev = |path: &str, class: &str, driver: &str| {
+            let d = root.join(path);
+            std::fs::create_dir_all(d.join("power")).unwrap();
+            std::fs::write(d.join("class"), format!("{class}\n")).unwrap();
+            std::fs::write(d.join("power/control"), "on\n").unwrap();
+            if !driver.is_empty() { std::os::unix::fs::symlink(format!("/x/{driver}"), d.join("driver")).unwrap(); }
+            d
+        };
+        let bridge = dev("0000:00:01.0", "0x060400", "pcieport");
+        let gpu = dev("0000:00:01.0/0000:01:00.0", "0x030000", "nvidia");
+        let hda = dev("0000:00:01.0/0000:01:00.1", "0x040300", "snd_hda_intel");
+        let other_bridge = dev("0000:00:02.0", "0x060400", "pcieport");
+        let nvme = dev("0000:00:02.0/0000:02:00.0", "0x010802", "nvme");
+        let me = dev("0000:00:16.0", "0x078000", "mei_me");
+        let devs = [bridge.clone(), gpu.clone(), hda.clone(), other_bridge.clone(), nvme.clone(), me];
+        let tree = gpu_tree_of(&devs);
+        assert_eq!(tree, [bridge, gpu, hda]);
+        assert_eq!(pci_runtime_files_of(&devs, &tree), [nvme.join("power/control"), other_bridge.join("power/control")]);
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]
