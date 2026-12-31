@@ -664,14 +664,14 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
     band_ = false;
     pressAt_ = e->position();
     moved_ = false;
-    if (hit >= 0 && shift && e->button() == Qt::LeftButton) {
+    if (hit >= 0 && shift) {
         // Shift+click: every point from the anchor to this one (Ctrl+Shift adds to the selection).
         if (!ctrl) sel_.clear();
         const int a = std::clamp(anchor_, 0, int(pts_.size()) - 1);
         for (int i = std::min(a, hit); i <= std::max(a, hit); ++i) sel_.insert(i);
         cur_ = hit;
         Q_EMIT selectionChanged();
-    } else if (hit >= 0 && ctrl && e->button() == Qt::LeftButton) {
+    } else if (hit >= 0 && ctrl) {
         // Ctrl+click toggles one point.
         if (sel_.contains(hit)) sel_.remove(hit); else sel_.insert(hit);
         cur_ = anchor_ = hit;
@@ -692,7 +692,7 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
         // Also for another point of the same selection: the readout names the one that was pressed.
         cur_ = anchor_ = hit;
         Q_EMIT selectionChanged();
-    } else if ((ctrl || shift) && e->button() == Qt::LeftButton && !pts_.isEmpty()) {
+    } else if ((ctrl || shift) && !pts_.isEmpty()) {
         // Ctrl/Shift + drag on empty space: rubber band, added to the current selection.
         band_ = true;
         bandStart_ = bandEnd_ = e->position();
