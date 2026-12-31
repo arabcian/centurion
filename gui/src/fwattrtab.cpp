@@ -109,7 +109,12 @@ static QString pendingNextBootReport(const QJsonObject &tunes) {
 }
 
 static const QString BASE = qEnvironmentVariableIsSet("CENTURION_FWATTR_BASE")
-    ? qEnvironmentVariable("CENTURION_FWATTR_BASE") : QStringLiteral("/sys/class/firmware-attributes");
+    ? qEnvironmentVariable("CENTURION_FWATTR_BASE")
+#ifdef CENTURION_HOME_TEST  // never the limits of the machine that builds
+    : QStringLiteral("/nonexistent-centurion-test");
+#else
+    : QStringLiteral("/sys/class/firmware-attributes");
+#endif
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("fwattr-helper")); }
 static QString gpuHelperPath() { return privileged::helperPath(QStringLiteral("legion-gpu-helper")); }

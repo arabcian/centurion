@@ -1019,48 +1019,6 @@ void Scenario::regression() {
 void Scenario::rules() {
     ScenesTab tab(&window, new SceneTabState(&e));
     tab.show();
-    const auto edit = [&](auto fill) {
-        int warnings = 0;
-        withDialog([&] { tab.editRules(); }, [&](QWidget *w) {
-            if (auto *box = qobject_cast<QMessageBox *>(w)) { ++warnings; box->accept(); return; }
-            if (w->objectName() != "sceneAppRules") return;
-            if (warnings) { static_cast<QDialog *>(w)->reject(); return; }
-            fill(w);
-            w->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-        });
-        return warnings;
-    };
-    const auto baseline = [](QWidget *w) {
-        for (auto *combo : w->findChildren<QComboBox *>()) if (!w->findChild<QTableWidget *>()->isAncestorOf(combo)) return combo;
-        return static_cast<QComboBox *>(nullptr);
-    };
-    // The window opens with one empty rule row; it neither blocks Save nor becomes a rule.
-    CHECK(e.autoConfig().onAc.isEmpty());
-    CHECK(edit([&](QWidget *w) {
-        CHECK(w->findChild<QTableWidget *>()->rowCount() == 1);
-        baseline(w)->setCurrentIndex(baseline(w)->findData("B"));
-    }) == 0);
-    CHECK(e.autoConfig().onAc == "B" && e.autoConfig().rules.isEmpty() && scenes::loadAuto().onAc == "B");
-    // A row that was started is still checked.
-    CHECK(edit([&](QWidget *w) {
-        baseline(w)->setCurrentIndex(baseline(w)->findData("A"));
-        auto *table = w->findChild<QTableWidget *>();
-        static_cast<QComboBox *>(table->cellWidget(0, 0))->setCurrentIndex(1);
-        static_cast<QComboBox *>(table->cellWidget(0, 1))->setEditText("game");
-    }) == 1);
-    CHECK(e.autoConfig().onAc == "B");
-    // Every saved scene can be chosen, no AC scene is needed, and a blank behind the name is dropped.
-    scene("FULL", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55},"studio":{"parent":"A"}})");
-    CHECK(edit([&](QWidget *w) {
-        baseline(w)->setCurrentIndex(0);
-        auto *table = w->findChild<QTableWidget *>();
-        static_cast<QComboBox *>(table->cellWidget(0, 0))->setCurrentIndex(1);
-        static_cast<QComboBox *>(table->cellWidget(0, 1))->setEditText("firefox ");
-        auto *target = static_cast<QComboBox *>(table->cellWidget(0, 2));
-        CHECK(target->findData("FULL") > 0);
-        target->setCurrentIndex(target->findData("FULL"));
-    }) == 0);
-    CHECK(e.autoConfig().rules == QList<scenes::Rule>({{"firefox", "FULL", false}}) && e.autoConfig().onAc.isEmpty());
     // The Custom profile firmware limits need may come from the parent scene.
     scene("P", R"({"platform_profile":"custom"})");
     scene("K", R"({"firmware":{"ppt_pl1_spl":55},"studio":{"parent":"P"}})");
@@ -1072,7 +1030,6 @@ void Scenario::rules() {
     CHECK(!tab.status_->text().contains("need the Custom power profile"));
 }
 
-/// the same rules in the Experimental window
 void Scenario::ruleswindow() {
     scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80}})");
     scene("GAME", R"({"display":{"brightness":90,"refresh":165},"studio":{"parent":"DAILY","after":"/bin/true"}})");
@@ -1694,29 +1651,6 @@ void Scenario::optionswindow() {
 
 /// SC-22, SC-31, K-02
 void Scenario::options() {
-    ScenesTab tab(&window, new SceneTabState(&e));
-    tab.show();
-    tab.setEditor(*scenes::load("A"));
-    int warnings = 0;
-    withDialog([&] { tab.editStudio(); }, [&](QWidget *w) {
-        if (auto *box = qobject_cast<QMessageBox *>(w)) { ++warnings; box->accept(); return; }
-        auto *dialog = static_cast<QDialog *>(w);
-        if (warnings) { CHECK(dialog->isVisible()); dialog->reject(); return; }  // still open after the message
-        QWidget *workload = nullptr;
-        for (auto *form : dialog->findChildren<QFormLayout *>())
-            for (int row = 0; row < form->rowCount(); ++row) {
-                auto *label = form->itemAt(row, QFormLayout::LabelRole);
-                if (label && qobject_cast<QLabel *>(label->widget()) && static_cast<QLabel *>(label->widget())->text() == "High load scene")
-                    workload = form->itemAt(row, QFormLayout::FieldRole)->widget();
-            }
-        CHECK(workload && workload->isEnabledTo(dialog) == scenes::gpuLoadReadable());
-        bool explained = false;
-        for (auto *label : dialog->findChildren<QLabel *>()) explained |= label->text().startsWith("Not available here");
-        CHECK(explained != scenes::gpuLoadReadable());
-        tab.setEditor(*scenes::load("B"));
-        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
-    });
-    CHECK(warnings == 1);
     // The game scene's note names what the launcher leaves out: the inherited effect, but never the parent's command.
     scene("P", R"({"platform_profile":"performance","studio":{"before":"/bin/true","effect":"fire"}})");
     scene("K", R"({"studio":{"parent":"P","after":"/bin/true","adaptive":true}})");
@@ -1733,6 +1667,14 @@ void Scenario::options() {
     };
     CHECK(choose("K").contains("window: live lighting effect, command after success.") && !optimize->gameSceneNote_->isHidden());
     CHECK(choose("A").isEmpty() && optimize->gameSceneNote_->isHidden());
+    // A switch of the page leaves a tune.json it cannot read alone.
+    const QString config = root + "/config/centurion/tune.json";
+    for (const QByteArray &broken : {QByteArray("{broken"), QByteArray("[]")}) {
+        put(config, broken);
+        CHECK(!optimize->setConfigFlag("ntsync", true) && get(config) == broken);
+    }
+    put(config, "{\"extra\":1}");
+    CHECK(optimize->setConfigFlag("ntsync", true) && get(config).contains("\"extra\"") && get(config).contains("\"ntsync\""));
 }
 
 /// SC-33, K-03
@@ -2104,14 +2046,7 @@ void Scenario::grid() {
             CHECK(dialog->icons_.size() == all.size() && dialog->icons_.at(all.indexOf("🎮"))->isChecked());
             dialog->icons_.at(all.indexOf("search"))->click();
             dialog->ok_->click();
-            return;
         }
-        for (auto *box : w->findChildren<QComboBox *>()) {
-            if (box->currentData().toString() != "🎮") continue;
-            CHECK(box->currentText() == "Gamepad" && box->count() == sceneicons::icons().size() + 1 && !box->itemIcon(1).isNull());
-            box->setCurrentIndex(box->findData("search"));
-        }
-        w->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
     CHECK(tab.fromEditor().studio.value("icon").toString() == "search");
 }

@@ -30,6 +30,7 @@ const SWITCH: u32 = 0x0010_0000;
 const BOOT: u32 = 0x0301_0001;
 
 const SETUP: &str = r#"set -e
+umask 022  # a user's 0002 makes group-writable what the helpers only trust as root's own
 for d in /sys /run /var/cache /usr/libexec /opt /proc/driver; do [ ! -d $d ] || mount -t tmpfs -o mode=755 tmpfs $d; done
 dmi=/sys/class/dmi/id; mkdir -p $dmi
 echo LENOVO > $dmi/sys_vendor
@@ -62,7 +63,13 @@ for h in fwattr-helper legion-gpu-helper; do
     printf '#!/bin/sh\necho "%s $(cat)" >> /run/requests\necho "{\\"ok\\": true}"\n' $h > /usr/libexec/centurion/$h
 done
 chmod 755 /opt/bin/nvidia-smi /usr/libexec/centurion/*
-exec "$@"
+# An ordinary user's namespace shows the real / and /usr as nobody's, and a tool counts only where every directory above it is root's.
+new=/run/newroot; mkdir $new; mount -t tmpfs -o mode=755 tmpfs $new; mkdir $new/usr
+for e in /* /usr/*; do
+    [ $e != /usr ] || continue
+    if [ -L $e ]; then cp -P $e $new$e; elif [ -d $e ]; then mkdir $new$e; mount --rbind $e $new$e; fi
+done
+exec chroot $new "$@"
 "#;
 
 /// Runs the parts on the made-up laptop, each in a process of its own: what the firmware lists is read once per process.

@@ -41,12 +41,8 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
-#include <QDesktopServices>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QVersionNumber>
 #include <QSettings>
 #include <QPainter>
 #include <QPixmap>
@@ -833,37 +829,6 @@ void Tray::addLightingMenu() {
                       [this] { win_->showTab(QStringLiteral("Lighting")); })->setProperty(TrayMenu::CLOSES, true);
 }
 
-/// Only when the user asks: one GET of the latest GitHub release, nothing sent but the request itself.
-[[maybe_unused]] static void checkForUpdates() {
-    static const QString releases = QStringLiteral("https://github.com/arabcian/centurion/releases");
-    auto *nam = new QNetworkAccessManager(qApp);
-    QNetworkRequest rq(QUrl(QStringLiteral("https://api.github.com/repos/arabcian/centurion/releases/latest")));
-    rq.setTransferTimeout(15000);
-    QNetworkReply *reply = nam->get(rq);
-    QObject::connect(reply, &QNetworkReply::finished, nam, [nam, reply] {
-        nam->deleteLater();
-        const QJsonObject o = QJsonDocument::fromJson(reply->readAll()).object();
-        const QString tag = o.value(QStringLiteral("tag_name")).toString();
-        QUrl page(o.value(QStringLiteral("html_url")).toString());
-        if (page.scheme() != QLatin1String("https") || page.host() != QLatin1String("github.com")) page = QUrl(releases);
-        const QVersionNumber latest = QVersionNumber::fromString(tag.startsWith(u'v') ? tag.mid(1) : tag);
-        const QVersionNumber current = QVersionNumber::fromString(QStringLiteral(CENTURION_VERSION));
-        if (reply->error() != QNetworkReply::NoError || latest.isNull()) {
-            QMessageBox::warning(nullptr, Tray::tr("Check for updates"),
-                                 Tray::tr("Could not read the latest release: %1").arg(reply->errorString()));
-        } else if (latest > current) {
-            if (QMessageBox::question(nullptr, Tray::tr("Check for updates"),
-                                      Tray::tr("Centurion %1 is available (installed: %2). Open the release page?")
-                                          .arg(latest.toString(), current.toString())) == QMessageBox::Yes)
-                QDesktopServices::openUrl(page);
-        } else {
-            QMessageBox::information(nullptr, Tray::tr("Check for updates"),
-                                     Tray::tr("Centurion %1 is the latest release.").arg(current.toString()));
-        }
-        reply->deleteLater();
-    });
-}
-
 /// Classic marks a saved entry with a tick. Beside a drawn icon it reads as the current choice.
 static QString savedName(const QString &name) { return theme::experimentalEnabled() ? name : presetstorage::label(name); }
 
@@ -1111,7 +1076,6 @@ void Tray::addHealthEntry() {
 
 /// Safe mode, and the window itself.
 void Tray::addWindowEntries() {
-    // "Check for updates…" (checkForUpdates) is hidden for now; safe mode takes its place, in red.
     QAction *safe = menu_->addAction(glyphIcon(glyph::SAFE, theme::DANGER), tr("Emergency safe mode…"));
     safe->setProperty(TrayMenu::CLOSES, true);
     connect(safe, &QAction::triggered, this, [this] {

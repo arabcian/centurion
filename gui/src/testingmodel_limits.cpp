@@ -110,12 +110,6 @@ QString limitValue(const QString &key, double v) {
     return (celsius ? Text::tr("%1 °C") : Text::tr("%1 W")).arg(v, 0, 'f', 0);
 }
 
-std::optional<double> median(QList<double> v) {
-    if (v.isEmpty()) return {};
-    std::sort(v.begin(), v.end());
-    return (v.at(v.size() / 2) + v.at((v.size() - 1) / 2)) / 2;
-}
-
 QString conditionLabel(const QString &key) {
     static const QMap<QString, const char *> labels{
         {QStringLiteral("scene"), QT_TRANSLATE_NOOP("HealthTesting", "Scene")},

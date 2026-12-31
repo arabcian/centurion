@@ -266,18 +266,13 @@ private:
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
     /// value while Centurion has not changed it (*live = true). Empty: nothing trustworthy.
     QString bootValueFor(const Row &r, const QJsonObject &defs, bool *live = nullptr) const;
+    /// Every change of tune.json: a file that cannot be read is left as it is, and `error` says so.
+    static bool editConfig(const std::function<void(QJsonObject &)> &edit, QString *error);
     /// Writes an on / off setting of the game start (absent = off); a failure is shown, and false comes back.
     bool setConfigFlag(const QString &key, bool on);
     /// The "values" object of the boot-guard snapshot ({} when it was never captured), without the
     /// radio switches (snapshots from older versions hold rf.wlan = 0, captured before the Wi-Fi was up).
     static QJsonObject bootDefaults();
-    /// One-time repair of presets saved while the fill still took the radio switches from the boot
-    /// snapshot (it turned Wi-Fi off at every scene change). Returns the presets it rewrote.
-    static QStringList repairRadioFill();
-    /// Offers (once) to re-approve the root-owned copies of the repaired presets and the boot preset.
-    void offerRadioRepairApproval();
-    QStringList radioRepaired_;
-    bool radioRepairOffered_ = false;
     QString fillSummary(const Fill &f) const;
     bool writeUserPreset(const QString &name, const QJsonObject &p, QString *err = nullptr);
 

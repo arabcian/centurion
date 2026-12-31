@@ -2,6 +2,7 @@
 
 #include "coevidence.h"
 #include "eventinfo.h"
+#include "healthcenter_p.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -616,11 +617,11 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
     for (const diagsrc::LogLine &l : history) {
         if ((l.kind != QStringLiteral("f2fs") && l.kind != QStringLiteral("fs")) || seen.contains(l.text)) continue;
         const eventinfo::FsRef fs = eventinfo::fsOfMessage(l.text);
-        const bool thisBoot = !boot.isEmpty() && l.boot == boot;
+        const bool thisBoot = healthcenter::sameBoot(l.boot, boot);
         e.add({l.boot, l.time, fs.fstype.isEmpty() ? QStringLiteral("—") : fs.fstype, fs.dev.isEmpty() ? QStringLiteral("—") : fs.dev, l.text},
               thisBoot ? Level::Attention : Level::Review);
         if (thisBoot) addCurrent(fs);
-        else earlier.insert(l.boot);
+        else earlier.insert(l.boot.left(8));  // one boot in its 8-digit and its full form
     }
     if (!e.rows.isEmpty()) {
         r.tables << e;
@@ -653,7 +654,7 @@ Report radioLedger(const QJsonObject &scan, const QList<diagsrc::LogLine> &histo
     QMap<QString, G> by;
     auto classify = [&by](const QString &device, const QString &kind, const QString &title, const QString &boot) {
         G &g = by[kind + QLatin1Char('|') + device];
-        g.device = device; g.kind = kind; g.boots.insert(boot);
+        g.device = device; g.kind = kind; g.boots.insert(boot.left(8));
         const QString t = title.toLower();
         if (t.contains(QStringLiteral("load"))) ++g.load;
         else if (t.contains(QStringLiteral("timeout"))) ++g.timeout;
@@ -674,7 +675,7 @@ Report radioLedger(const QJsonObject &scan, const QList<diagsrc::LogLine> &histo
         classify(dev, kind, e.value(QStringLiteral("title")).toString(), boot);
     }
     for (const diagsrc::LogLine &l : history) {
-        if ((l.kind != QStringLiteral("wifi") && l.kind != QStringLiteral("bluetooth")) || l.boot == boot) continue;
+        if ((l.kind != QStringLiteral("wifi") && l.kind != QStringLiteral("bluetooth")) || healthcenter::sameBoot(l.boot, boot)) continue;
         QString dev = l.text.section(QLatin1Char(' '), 0, 1).remove(QLatin1Char(':'));
         if (l.kind == QStringLiteral("bluetooth")) {
             const auto m = adapter.match(l.text);
