@@ -6,7 +6,7 @@
 
 use centurion_helpers::flight::{self, Recorder, Sensors};
 use centurion_helpers::smu::{mailbox, Mbox, Smn, SmuError};
-use centurion_helpers::{boothist, health, legion_wmi};
+use centurion_helpers::{boothist, health, legion_wmi, machine};
 use serde_json::{json, Value};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -265,6 +265,7 @@ fn fake_firmware(expr: &str) -> String {
 /// One test for everything behind the fake: it replaces acpi_call for the whole process.
 #[test]
 fn wmi_ec_scenarios() {
+    machine::set_dmi_fake(&lab("dmi"));  // no model: the real one has rules of its own for these methods
     legion_wmi::set_acpi_fake(Some(fake_ec));
     let mode = |m: usize| EC_MODE.store(m, Ordering::SeqCst);
     mode(0); assert_eq!(legion_wmi::ec_gpu_temp(), Ok(Some(65)));

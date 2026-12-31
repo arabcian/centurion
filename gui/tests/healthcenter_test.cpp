@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QTemporaryDir>
+#include <QTranslator>
 
 #include <algorithm>
 #include <cstring>
@@ -1128,6 +1129,48 @@ int main(int argc, char **argv) {
                                 && v.toObject().value(QStringLiteral("driver")).toString() == QStringLiteral("nvidia"));
         CHECK(nvidia);
         QFile::remove(hc::storePath(QStringLiteral("driver-bindings")));
+    }
+
+    // A PCIe error counts as the GPU's by the address the GPU has here, not by the usual 01:00.
+    {
+        hc::Sources s = empty;
+        s.root = tmp.filePath(QStringLiteral("gpu-slot"));
+        const auto aer = [&](const QString &device) {
+            s.events = {line(now - 60, bootA, 1, QStringLiteral("critical"), QStringLiteral("aer"), QStringLiteral("PCIe uncorrectable error"),
+                             QStringLiteral("pcieport 0000:00:01.0: AER: Uncorrectable (Fatal) error message received from %1").arg(device))};
+            return has(hc::report(QStringLiteral("HC12"), s), Level::Review, QStringLiteral("1 GPU recovery episode"));
+        };
+        CHECK(aer(QStringLiteral("0000:01:00.0")) && !aer(QStringLiteral("0000:64:00.0")));  // no GPU listed: the usual slot
+        put(s.root, QStringLiteral("/sys/bus/pci/devices/0000:64:00.0/vendor"), "0x10de\n");
+        put(s.root, QStringLiteral("/sys/bus/pci/devices/0000:64:00.0/class"), "0x030000\n");
+        put(s.root, QStringLiteral("/sys/bus/pci/devices/0000:01:00.0/vendor"), "0x144d\n");
+        put(s.root, QStringLiteral("/sys/bus/pci/devices/0000:01:00.0/class"), "0x010802\n");
+        CHECK(aer(QStringLiteral("0000:64:00.0")) && !aer(QStringLiteral("0000:01:00.0")));
+    }
+
+    // What a check decides does not depend on the language: here no translation starts like a shorter one.
+    {
+        struct Marker : QTranslator {
+            QString translate(const char *context, const char *source, const char *, int) const override {
+                return qstrcmp(context, "healthcenter") ? QString() : QLatin1Char('<') + QString::fromUtf8(source) + QLatin1Char('>');
+            }
+            bool isEmpty() const override { return false; }
+        } marker;
+        hc::Sources s = empty;
+        s.kernel << line(now - 100, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=/,mems_allowed=0,oom_memcg=/app.slice,task_memcg=/app.slice,task=node,pid=777,uid=1000"))
+                 << line(now - 100, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("Out of memory: Killed process 777 (node) total-vm:100kB, anon-rss:512000kB, file-rss:0kB"));
+        s.root = tmp.filePath(QStringLiteral("driver-versions"));
+        put(s.root, QStringLiteral("/sys/module/nvidia/version"), "580.95.05\n");
+        put(s.root, QStringLiteral("/usr/share/vulkan/icd.d/nvidia_icd.json"), R"({"ICD": {"library_path": "libGLX_nvidia.so.0"}})");
+        const auto levels = [&s](const QString &code) { return hc::report(code, s).tables.first().levels; };
+        const auto oom = levels(QStringLiteral("HC21")), driver = levels(QStringLiteral("HC19"));
+        CHECK(oom == QList<Level>{Level::Info} && !driver.contains(Level::Attention));
+        QCoreApplication::installTranslator(&marker);
+        const auto oomMarked = levels(QStringLiteral("HC21")), driverMarked = levels(QStringLiteral("HC19"));
+        QCoreApplication::removeTranslator(&marker);
+        CHECK(oomMarked == oom && driverMarked == driver);
     }
 
     qInfo() << "healthcenter: all checks passed";

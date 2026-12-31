@@ -19,6 +19,9 @@ int main() {
 
     for (const char *ok : {"", "lan", "203.0.113.7", "198.51.100.0/24, 2001:db8::/32", "192.0.2.1 - 192.0.2.9"}) CHECK(validRemote(s(ok)));
     for (const char *bad : {"example.com", "0.0.0.0/0", "1.2.3.4 - ::1", "1.2.3.4 } accept"}) CHECK(!validRemote(s(bad)));
+    // One entry, also the rule for a line of an imported file: the helper refuses /0.
+    for (const char *ok : {"203.0.113.7", "2001:db8::1", "198.51.100.0/24", "192.0.2.1-192.0.2.9", "192.0.2.1 - 192.0.2.9"}) CHECK(validNetEntry(s(ok)));
+    for (const char *bad : {"", "lan", "0.0.0.0/0", "::/0", "198.51.100.0/33", "1.2.3.4 - ::1", "example.com", "192.0.2.1,192.0.2.2"}) CHECK(!validNetEntry(s(bad)));
 
     CHECK(validInterface(QString()) && validInterface(s("wlan0")) && validInterface(s("wg*")));
     CHECK(!validInterface(s("lo")) && !validInterface(s("a b")) && !validInterface(s("eth0\"")) && !validInterface(s("0123456789abcdef")));

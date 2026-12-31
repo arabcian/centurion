@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
     if (argc == 2) {
         // A root-like process still alive after the GUI timeout. The runner
         // intentionally cannot kill this child in the fixture-only build.
-        const int delay = !std::strcmp(argv[1], "ryzen-co-helper") ? 60000 : 100;
+        const int delay = !std::strcmp(argv[1], "ryzen-co-helper") ? 6000 : 100;
         QTimer::singleShot(delay, &app, [&app] {
             std::puts("{\"ok\":true,\"helper_version\":\"fixture\"}"); std::fflush(stdout); app.quit();
         });
@@ -66,11 +66,11 @@ int main(int argc, char **argv) {
     if (!lease) return 1;
     QObject::connect(&heartbeat, &QTimer::timeout, &loop, [&] { ++ticks; });
     heartbeat.start(100);
-    QTimer::singleShot(70000, &loop, [&] { watchdog=true; loop.quit(); });
+    QTimer::singleShot(20000, &loop, [&] { watchdog=true; loop.quit(); });
     privileged::runUntilExit(QStringLiteral("ryzen-co-helper"), QJsonObject{{"op","set_coall"}}, &owner,
         [&](const privileged::Result &r) {
             ++callbacks;
-            bad |= r.ok() || notices!=1 || ticks<400 || privileged::resourceActive(QStringLiteral("ryzen-co-helper"));
+            bad |= r.ok() || notices!=1 || ticks<40 || privileged::resourceActive(QStringLiteral("ryzen-co-helper"));
             bad |= !privileged::releaseCpuCurveLease(lease);
             loop.quit();
         }, 50, [&] {
