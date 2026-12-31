@@ -54,7 +54,7 @@ set(CENTURION_GUI_SOURCES
     src/panelcontrols.cpp src/panelcontrols.h
     src/platformprofile.cpp src/platformprofile.h
     src/sysinfo.cpp      src/sysinfo.h
-    src/hometab.cpp      src/hometab.h src/appearancedialogs.cpp src/appearancedialogs.h src/onscreen.h src/themepicker.h
+    src/hometab.cpp      src/hometab.h src/appearancedialogs.cpp src/appearancedialogs.h src/temperaturemonitor.cpp src/temperaturemonitor.h src/onscreen.h src/themepicker.h
     src/fancurvedialog.cpp src/fancurvedialog.h
     src/memorydialog.cpp src/memorydialog.h
     src/bootlogodialog.cpp src/bootlogodialog.h

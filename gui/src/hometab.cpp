@@ -28,6 +28,7 @@
 #include "privileged.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
+#include "temperaturemonitor.h"
 #include "theme.h"
 #include "themepicker.h"
 #include "experimentalui.h"
@@ -793,92 +794,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                     [detailTabs, hardware](bool visible) { detailTabs->setTabVisible(detailTabs->indexOf(hardware), visible); });
             }
             // Keep the historical chart available on demand, outside the dashboard.
-            panelMenu->addAction(tr("Monitoring"), this, [this, plotPanel = QPointer<QDialog>()]() mutable {
-                if (!plotPanel) {
-                    plotPanel = new QDialog(this);
-                    plotPanel->setObjectName(QStringLiteral("temperatureMonitor"));
-                    plotPanel->setWindowTitle(tr("Monitoring"));
-                    plotPanel->resize(820, 480);
-                    onscreen::whenShown(plotPanel, [this] {
-                        if (!liveContext_) liveContext_ = std::make_shared<QObject>();
-                        if (monitorTimer_) monitorTimer_->start();
-                        refreshLive();
-                    });
-                    auto *chartLayout = new QVBoxLayout(plotPanel);
-                    chartLayout->setSpacing(theme::GAP_M);
-                    QSettings prefs = guisettings::open();
-                    const int wanted = prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt();
-                    if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
-                    temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, temperatureLog_);
-                    auto *tiles = new pageparts::ReadingTiles;
-                    QLabel *numbers[4];
-                    const auto spanTip = tr("Lowest, mean and highest reading of the shown range.");
-                    numbers[0] = tiles->add(tr("CPU now"));
-                    numbers[1] = tiles->add(tr("CPU low · mean · high"), nullptr, spanTip);
-                    numbers[2] = tiles->add(tr("GPU low · mean · high"), nullptr, spanTip);
-                    numbers[3] = tiles->add(tr("GPU now"), nullptr, tr("The EC's reading while the graphics processor is awake. It is not woken for this chart."));
-                    temperatureSummary_ = [this, a = numbers[0], b = numbers[1], c = numbers[2], d = numbers[3]] {
-                        const auto now = [this](bool cpu) {
-                            const auto value = temperaturePlot_->latest(cpu);
-                            return value ? pageparts::figure(QStringLiteral("%1 °C").arg(qRound(*value))) : QStringLiteral("—");
-                        };
-                        const auto span = [this](bool cpu) {
-                            const auto s = temperaturePlot_->span(cpu);
-                            return s ? QStringLiteral("%1 · %2 · %3°").arg(qRound(s->low)).arg(qRound(s->mean)).arg(qRound(s->high)) : QStringLiteral("—");
-                        };
-                        a->setText(now(true)); b->setText(span(true)); c->setText(span(false)); d->setText(now(false));
-                    };
-                    chartLayout->addWidget(tiles);
-                    auto *card = new QGroupBox(tr("Temperatures"));
-                    glyphs::title(card, "temp");
-                    auto *inside = new QVBoxLayout(card);
-                    inside->addWidget(temperaturePlot_, 1);
-                    chartLayout->addWidget(card, 1);
-                    // The range in the middle under the chart, as one choice.
-                    auto *range = pageparts::rail({});
-                    range->setAccessibleName(tr("Monitoring time range"));
-                    auto *choice = new QButtonGroup(range);
-                    for (const int minutes : {1, 5, 15, 30, 60}) {
-                        auto *key = new QPushButton(tr("%1 min").arg(minutes));
-                        key->setObjectName(QStringLiteral("segmentKey"));
-                        key->setCheckable(true);
-                        key->setAutoDefault(false);
-                        choice->addButton(key, minutes);
-                        range->layout()->addWidget(key);
-                    }
-                    (choice->button(wanted) ? choice->button(wanted) : choice->button(5))->setChecked(true);
-                    temperaturePlot_->setRangeMinutes(choice->checkedId());
-                    connect(choice, &QButtonGroup::idClicked, this, [this](int minutes) {
-                        temperaturePlot_->setRangeMinutes(minutes);
-                        temperatureSummary_();
-                        guisettings::open().setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
-                    });
-                    chartLayout->addWidget(range, 0, Qt::AlignHCenter);
-                }
-                temperatureSummary_();
-                plotPanel->show();  // beside Home, not in front of it: the pages stay usable while it runs
-                plotPanel->raise();
-                plotPanel->activateWindow();
-                if (!monitorTimer_) {
-                    monitorTimer_ = new QTimer(this);
-                    refreshrate::follow(monitorTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
-                    connect(monitorTimer_, &QTimer::timeout, this, [this] {
-                        if (!monitorVisible()) {
-                            monitorTimer_->stop();
-                            if (!onscreen::visible(this)) {
-                                liveContext_.reset();
-                                if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
-                                if (!keepEcStream()) stopEcStream();
-                            }
-                            return;
-                        }
-                        if (!onscreen::visible(this)) refreshLive();
-                    });
-                }
-                if (!liveContext_) liveContext_ = std::make_shared<QObject>();
-                monitorTimer_->start();
-                refreshLive();
-            });
+            panelMenu->addAction(tr("Monitoring"), this, &HomeTab::showMonitor);
         }
         auto *reorder=panelMenu->addAction(tr("Reorder panels…"));
         connect(reorder,&QAction::triggered,this,[this,order,panels,scroll,arrange,orderKey,defaultOrder] {
@@ -1342,6 +1258,43 @@ QGroupBox *HomeTab::buildLiveBox() {
 static QHash<QString, int> firmwareLimits();
 // The targets are read again after 15 s. Shown a little longer, so that they do not blink until the next sweep has them.
 static constexpr qint64 FW_LIMITS_VALID_MS = 30000;
+
+void HomeTab::showMonitor() {
+    if (!monitor_) {
+        if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
+        monitor_ = new TemperatureMonitor(this, temperatureLog_);
+        onscreen::whenShown(monitor_, [this] {
+            if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+            if (monitorTimer_) monitorTimer_->start();
+            refreshLive();
+        });
+        temperaturePlot_ = monitor_->plot();
+        temperatureSummary_ = [this] { monitor_->summarise(); };
+    }
+    temperatureSummary_();
+    monitor_->show();  // beside Home, not in front of it: the pages stay usable while it runs
+    monitor_->raise();
+    monitor_->activateWindow();
+    if (!monitorTimer_) {
+        monitorTimer_ = new QTimer(this);
+        refreshrate::follow(monitorTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
+        connect(monitorTimer_, &QTimer::timeout, this, [this] {
+            if (!monitorVisible()) {
+                monitorTimer_->stop();
+                if (!onscreen::visible(this)) {
+                    liveContext_.reset();
+                    if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
+                    if (!keepEcStream()) stopEcStream();
+                }
+                return;
+            }
+            if (!onscreen::visible(this)) refreshLive();
+        });
+    }
+    if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+    monitorTimer_->start();
+    refreshLive();
+}
 
 bool HomeTab::monitorVisible() const {
     return temperaturePlot_ && onscreen::visible(temperaturePlot_);
