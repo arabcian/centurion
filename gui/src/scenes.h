@@ -231,9 +231,8 @@ public:
     QString ruleStatusText() const;
     /// The platform profile temperature control lowered the active scene to; empty = not lowered.
     QString coolingProfile() const { return adaptiveProfile_; }
-    /// Persists settings and applies the matching scene when enabled. The rule
-    /// editor can also request application of the current AC scene.
-    bool setAuto(const scenes::Auto &a, QString *err = nullptr, bool applyAcBaseline = false);
+    /// Persists settings and applies the matching scene when they are switched on.
+    bool setAuto(const scenes::Auto &a, QString *err = nullptr);
     bool paused() const { return auto_.paused; }
     bool setPaused(bool on, QString *err = nullptr);
     std::optional<bool> powerSource() const { return ac_; }
@@ -289,6 +288,31 @@ private:
 
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});
     void start(const scenes::Scene &s, const QString &expectedGeneration = {});
+    // start() in parts: each adds one step of the scene, in the order start() calls them.
+    void waitForLock(const scenes::Scene &s, const QString &expectedGeneration);
+    void rejectStart(const scenes::Scene &s, const QString &expectedGeneration);
+    void addBrightnessCapture();
+    void addHookApprovals(const scenes::Scene &s);
+    void addFanBoost(const scenes::Scene &s);
+    void addPowerProfile(const scenes::Scene &s);
+    void addFanBoostCheck(const scenes::Scene &s);
+    void addFirmwareLimits(const scenes::Scene &s);
+    void addRyzenCurve(const scenes::Scene &s);
+    void addIntelUndervolt(const scenes::Scene &s);
+    void skipCpuTuning();
+    void addGpuCurve(const scenes::Scene &s, bool cpuStep);
+    void addOptimizations(const scenes::Scene &s);
+    void addFanCurve(const scenes::Scene &s);
+    void addSpectrumLighting(const scenes::Scene &s);
+    void addZone4Lighting(const scenes::Scene &s);
+    void addKeyboardLight(const scenes::Scene &s);
+    void addPanelOverDrive(const scenes::Scene &s);
+    void runDisplay(const QStringList &args, Done done);
+    void addAmdGpu(const scenes::Scene &s);
+    void addLiveEffect(const scenes::Scene &s);
+    void addDisplaySteps(const scenes::Scene &s);
+    void addCommand(const scenes::Scene &s);
+    void addScreenBrightness(const scenes::Scene &s);
     void addStep(const QString &what, Step step);
     void addSoftStep(const QString &what, Step step);
     void emitStep(const QString &step, const QString &state, const QString &detail = {});

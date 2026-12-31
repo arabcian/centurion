@@ -757,6 +757,10 @@ static void kernelDependencies() {
     CHECK(has(k, Level::Attention, QStringLiteral("zstd")));
     CHECK(has(k, Level::Review, QStringLiteral("CONFIG_PSTORE")));
     CHECK(has(k, Level::Review, QStringLiteral("not installed")));
+    // The other wording of the same failure counts too, as in the Wi-Fi & Bluetooth check.
+    auto both = klog;
+    both << diagsrc::LogLine{"t", "b2", "warn", {}, {}, "iwlwifi 0000:04:00.0: firmware: failed to load iwlwifi-x.ucode (-2)", 6};
+    CHECK(has(systemdiagnostics::kernelDeps(config, both, root), Level::Review, QStringLiteral("2 firmware file(s)")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Unknown, QStringLiteral("not readable")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Review, QStringLiteral("no driver")));  // the fake GPU above
 }

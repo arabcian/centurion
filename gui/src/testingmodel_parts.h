@@ -28,6 +28,13 @@ inline std::optional<double> number(const QJsonValue &v) {
     return v.toDouble();
 }
 
+/// The middle of the values, or the mean of the two middle ones; empty without values.
+inline std::optional<double> median(QList<double> v) {
+    if (v.isEmpty()) return {};
+    std::sort(v.begin(), v.end());
+    return (v.at(v.size() / 2) + v.at((v.size() - 1) / 2)) / 2;
+}
+
 /// How much a counter grew, with its `unit` ("%1 s") when there is one.
 inline QString countDelta(const QJsonValue &before, const QJsonValue &after, const QString &unit = {}) {
     const auto a = number(before), b = number(after);

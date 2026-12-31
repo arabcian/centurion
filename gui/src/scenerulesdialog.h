@@ -1,6 +1,5 @@
 #pragma once
-// "Automatic app and game rules" of the Experimental interface: one card per rule, the apps to pick from as they run,
-// and what each rule does right now. Classic keeps the table in ScenesTab::editRules().
+// "Automatic app and game rules": one card per rule, the apps to pick from as they run, and what each rule does right now.
 #include "scenechecks.h"
 
 #include <QDialog>

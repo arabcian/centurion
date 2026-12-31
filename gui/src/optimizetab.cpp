@@ -272,8 +272,6 @@ private:
 };
 
 OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
-    // Before anything (a login scene) applies a preset by name.
-    radioRepaired_ = repairRadioFill();
     buildUi();
     reloadPresets();
     poll_ = new QTimer(this);
@@ -1009,9 +1007,8 @@ OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
     return {cfg.value("game_scene").toString(), cfg.value("detect_launchers").toBool()};
 }
 
-// Merge only the wizard's edits. Never replace a broken or unreadable tune.json
-// with an empty configuration, or change preset, undervolt or A/B preferences.
-bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+// Every change of tune.json. Never replace a broken or unreadable file with an empty configuration.
+bool OptimizeTab::editConfig(const std::function<void(QJsonObject &)> &edit, QString *error) {
     QJsonObject cfg;
     QFile file(configFile());
     if (file.exists()) {
@@ -1024,15 +1021,23 @@ bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &aft
         }
         cfg = doc.object();
     }
-    if (before.scene != after.scene) {
-        if (after.scene.isEmpty()) cfg.remove("game_scene");
-        else cfg["game_scene"] = after.scene;
-    }
-    if (before.detectLaunchers != after.detectLaunchers) {
-        if (after.detectLaunchers) cfg["detect_launchers"] = true;
-        else cfg.remove("detect_launchers");
-    }
-    if (!writeJsonFile(configFile(), cfg, error)) return false;
+    edit(cfg);
+    return writeJsonFile(configFile(), cfg, error);
+}
+
+// Merge only the wizard's edits: preset, undervolt and A/B preferences stay.
+bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+    const auto merge = [&](QJsonObject &cfg) {
+        if (before.scene != after.scene) {
+            if (after.scene.isEmpty()) cfg.remove("game_scene");
+            else cfg["game_scene"] = after.scene;
+        }
+        if (before.detectLaunchers != after.detectLaunchers) {
+            if (after.detectLaunchers) cfg["detect_launchers"] = true;
+            else cfg.remove("detect_launchers");
+        }
+    };
+    if (!editConfig(merge, error)) return false;
     fillGameScenes();
     updateLaunchPreview();
     if (before.detectLaunchers != after.detectLaunchers) {
@@ -1058,33 +1063,30 @@ void OptimizeTab::fillGameScenes() {
 }
 
 bool OptimizeTab::setConfigFlag(const QString &key, bool on) {
-    QJsonObject cfg = readJsonFile(configFile());
-    if (on) cfg[key] = true; else cfg.remove(key);
     QString err;
-    if (writeJsonFile(configFile(), cfg, &err)) return true;
+    if (editConfig([&](QJsonObject &cfg) { if (on) cfg[key] = true; else cfg.remove(key); }, &err)) return true;
     showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
     return false;
 }
 
 void OptimizeTab::forgetGameScene(const QString &name) {
-    QJsonObject cfg = readJsonFile(configFile());
-    if (name.isEmpty() || cfg.value("game_scene").toString() != name) return;
-    cfg.remove("game_scene");
+    if (name.isEmpty() || readJsonFile(configFile()).value("game_scene").toString() != name) return;
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
+    if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_scene"); }, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
     fillGameScenes();
     updateLaunchPreview();
 }
 
 void OptimizeTab::saveUndervolt() {
     if (!uvCpu_) return;
-    QJsonObject cfg = readJsonFile(configFile());
-    cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
-    cfg["undervolt_gpu"] = uvGpu_->isChecked();
     const QString scene = gameScene_ ? gameScene_->currentData().toString() : QString();
-    if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    const auto edit = [&](QJsonObject &cfg) {
+        cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
+        cfg["undervolt_gpu"] = uvGpu_->isChecked();
+        if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    };
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
+    if (!editConfig(edit, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
     updateLaunchPreview();
     QStringList on;
     if (uvCpu_->isChecked()) on << "CPU";
@@ -1385,8 +1387,6 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
         const QString shown = presetCombo_->currentData().toString();
         if (shown.isEmpty() || shown == before) presetCombo_->setCurrentIndex(active.isEmpty() ? -1 : presetCombo_->findData(active));
     }
-    // Out of the describe callback: it may open a question.
-    if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
 
 bool OptimizeTab::focusSettingKey(const QString &key) {
@@ -2634,105 +2634,17 @@ QJsonObject OptimizeTab::collectRun() const {
     return run;
 }
 
-/// The values centurion-boot-guard captured at the start of this boot, as they are in its file.
-static QJsonObject bootSnapshotValues() {
+/// What centurion-boot-guard captured at the start of this boot, as it is in its file.
+static QJsonObject bootSnapshot() {
     QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
     if (f.size() > 512 * 1024 || !f.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
+    return QJsonDocument::fromJson(f.readAll()).object();
 }
 
 QJsonObject OptimizeTab::bootDefaults() {
-    QJsonObject v = bootSnapshotValues();
+    QJsonObject v = bootSnapshot().value("values").toObject();
     for (const QString &k : v.keys()) if (isRadioSwitch(k)) v.remove(k);
     return v;
-}
-
-static const QString RADIO_REPAIR_DONE = QStringLiteral("migrations/radioFill1");
-static const QString RADIO_REPAIR_PENDING = QStringLiteral("migrations/radioFill1Pending");
-
-QStringList OptimizeTab::repairRadioFill() {
-    QSettings st;
-    if (st.value(RADIO_REPAIR_DONE).toBool()) return {};
-    // The raw snapshot, radio rows included (older captures stored them): a radio value equal to it in a
-    // preset is what the fill put there.
-    const QJsonObject raw = bootSnapshotValues();
-    QStringList fixed;
-    const QDir dir(presetsDir());
-    for (const QString &fn : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
-        const QString path = dir.filePath(fn);
-        QJsonObject p = readJsonFile(path);
-        QJsonObject values = p.value("values").toObject();
-        // Autotune never decides a radio: in an autotuned preset every radio row came from the fill.
-        const bool autotuned = p.value("autotune").isObject();
-        bool changed = false;
-        for (const QString &k : values.keys()) {
-            if (!isRadioSwitch(k)) continue;
-            const QJsonValue snap = raw.value(k);
-            if (autotuned || (!snap.isUndefined() && jsonText(snap) == jsonText(values.value(k)))) { values.remove(k); changed = true; }
-        }
-        if (!changed) continue;
-        p["values"] = values;
-        if (writeJsonFile(path, p, nullptr)) fixed << QFileInfo(fn).completeBaseName();
-    }
-    st.setValue(RADIO_REPAIR_DONE, true);
-    if (!fixed.isEmpty()) {
-        QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-        for (const QString &n : fixed) if (!pending.contains(n)) pending << n;
-        st.setValue(RADIO_REPAIR_PENDING, pending);
-    }
-    return fixed;
-}
-
-void OptimizeTab::offerRadioRepairApproval() {
-    if (radioRepairOffered_ || busy_ || !isVisible()) return;
-    radioRepairOffered_ = true;
-    QSettings st;
-    const QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-    if (pending.isEmpty()) return;
-    // Root-owned copies (scenes, centurion-gamemode) that still hold the radio rows.
-    QJsonObject presets, targets;
-    for (const QString &n : pending) {
-        const auto preset = presetObject(n);
-        const auto values = preset.value("values").toObject();
-        if (!values.isEmpty() && storeHas(n) && !storeFresh(n, preset)) {
-            presets[n] = values;
-            targets[n] = preset.value("storage_targets").toObject();
-        }
-    }
-    // The boot preset, when it was stored from one of the repaired presets.
-    QJsonObject bootValues = boot_.value("values").toObject();
-    const auto bootTargets = boot_.value("storage_targets");
-    const QString bootName = boot_.value("preset").toString();
-    bool bootFix = false;
-    if (pending.contains(bootName))
-        for (const QString &k : bootValues.keys()) if (isRadioSwitch(k)) { bootValues.remove(k); bootFix = true; }
-    if (presets.isEmpty() && !bootFix) { st.remove(RADIO_REPAIR_PENDING); return; }
-    QStringList what;
-    if (!presets.isEmpty()) what << tr("the approved copies of: %1").arg(presets.keys().join(QStringLiteral(", ")));
-    if (bootFix) what << tr("the boot preset \"%1\"").arg(bootName);
-    const QString msg = tr(
-        "Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken "
-        "before the radios are switched on — so these presets turned Wi-Fi off at every scene change.\n\n"
-        "Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.\n\n"
-        "Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, "
-        "and the game preset and boot preset keep the old values until you save them again.)").arg(what.join(QStringLiteral("; ")));
-    if (QMessageBox::question(this, tr("Presets switched Wi-Fi off"), msg) != QMessageBox::Yes) { st.remove(RADIO_REPAIR_PENDING); return; }
-    auto fixBoot = [this, bootFix, bootValues, bootName, bootTargets] {
-        if (!bootFix) { QSettings().remove(RADIO_REPAIR_PENDING); return; }
-        runOp({{"op", "set_boot"}, {"values", bootValues}, {"preset", bootName}, {"storage_targets", bootTargets}}, tr("Boot preset"), [this](const QJsonObject &res) {
-            if (!res.value("ok").toBool()) return;
-            QSettings().remove(RADIO_REPAIR_PENDING);
-            showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        });
-    };
-    if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}, {"preset_storage_targets", targets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
-        if (!res.value("ok").toBool()) return;
-        Q_EMIT presetApprovalCheckRequested();
-        showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        // runOp has cleared busy_ before calling back: the boot preset can follow right away.
-        fixBoot();
-    });
 }
 
 QString OptimizeTab::bootValueFor(const Row &r, const QJsonObject &defs, bool *live) const {
@@ -2990,9 +2902,8 @@ void OptimizeTab::deleteSelected() {
         return;
     }
     if (gamePreset() == name && !builtin(name)) {
-        QJsonObject cfg = readJsonFile(configFile());
-        cfg.remove("game_preset");
-        writeJsonFile(configFile(), cfg, nullptr);
+        QString err;
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
     }
     reloadPresets();
     updateLaunchPreview();
@@ -3004,10 +2915,8 @@ void OptimizeTab::useForGames() {
     const QString name = presetCombo_->currentData().toString();
     if (name.isEmpty()) return;
     QString err;
-    QJsonObject cfg = readJsonFile(configFile());
-    if (cfg.value("game_preset").toString() == name) {
-        cfg.remove("game_preset");
-        if (!writeJsonFile(configFile(), cfg, &err)) {
+    if (readJsonFile(configFile()).value("game_preset").toString() == name) {
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) {
             QMessageBox::critical(this, tr("★ Clear game preset"), err);
             return;
         }
@@ -3032,10 +2941,8 @@ void OptimizeTab::useForGames() {
             showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
             return;
         }
-        auto config = readJsonFile(configFile());
-        config["game_preset"] = name;
         QString error;
-        if (!writeJsonFile(configFile(), config, &error)) {
+        if (!editConfig([&](QJsonObject &cfg) { cfg["game_preset"] = name; }, &error)) {
             QMessageBox::critical(this, tr("Use for games"), error);
             return;
         }
@@ -3927,8 +3834,7 @@ void OptimizeTab::restoreAll(bool confirm) {
 void OptimizeTab::returnToBootDefaults() {
     if (busy_) return;
     const QString title = tr("Return to boot-guard defaults");
-    QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
-    const QJsonObject snap = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    const QJsonObject snap = bootSnapshot();
     if (snap.value("values").toObject().isEmpty()) {
         QMessageBox::warning(this, title, tr("centurion-boot-guard has not captured boot defaults yet. Enable the centurion-boot-guard service and reboot once."));
         return;
