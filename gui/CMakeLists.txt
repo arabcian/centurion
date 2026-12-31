@@ -146,7 +146,7 @@ set(CENTURION_GUI_SOURCES
     src/batteryadvice.cpp src/batteryadvice.h
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
-    src/netpage.cpp      src/netpage.h src/netparts.h src/blacklistmodel.h
+    src/netpage.cpp      src/netpage.h src/netparts.h src/trafficchartdialog.cpp src/trafficchartdialog.h src/blacklistmodel.h
     src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h
     src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h
@@ -897,7 +897,7 @@ if(CENTURION_BUILD_TESTS)
         src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
         src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
-        src/privileged.cpp src/operationevents.h src/traffic.cpp
+        src/privileged.cpp src/operationevents.h src/traffic.cpp src/trafficchartdialog.cpp
         DEFINITIONS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
         CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     centurion_add_test(centurion-wifichannels-test TEST wifichannels TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
