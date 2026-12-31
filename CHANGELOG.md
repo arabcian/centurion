@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Security: a locked window applies approved NVIDIA profiles only
+- **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
+  applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for
+  the page, the tray, scenes and game mode. A profile saved with other values waits for approval again.
+- **After this update, apply each NVIDIA profile you use once from the unlocked window**: the ones in scenes, and "GAMING" for game mode. *Waiting for
+  approval…* lists both, and its count in Optimizations → Presets includes them. Apply Profile asks for the PIN when the profile is not approved.
+
 ### Fixed: findings of the December security, privacy and stability audit
 - **System backup:** an image that fails its verification is marked. No increment continues it, and "keep the newest" removes it before any good image.
 - **OpenRC modules file:** added lines may only set module names and plain module arguments; a command hidden in the quotes was accepted before.
@@ -29,12 +36,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - The dGPU wake and battery histories and the exported kernel log and connection lists are readable by you only.
 - **System restore:** a restore that stops halfway leaves `CENTURION-RESTORE-INCOMPLETE` in the target and says so; it is removed when the restore finishes.
 - **Start at login:** Centurion asks its helper a second time, with more patience, before it takes a slow answer for an unsupported machine and closes.
+- **Game history:** the last 500 sessions are kept, older ones are removed.
+- **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
+- `centurion-purge` and `uninstall.sh --purge` delete stored data by tool or by kind (settings, history, logs, results…). They ask about each group, keep by default and never touch BIOS memory backups or system images.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 
 ### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
+### Fixed: power limits and imported game settings
+- **Optimize, RAPL PL1/PL2:** where the laptop's firmware names no range, a value up to 250 W was accepted. The CPU's rated power or the value at
+  startup, whichever is higher, is the most now. Where neither is known, nothing is written. Laptops whose firmware names a range are unchanged.
+- **Scenes, Import:** a bundle that changes settings when a game starts (game scene, CPU or GPU curve) asks first and is imported switched off unless
+  you turn it on.
+
+### Fixed: udev rules, uninstall and the write log
+- **Health, configuration files:** a new udev rule can no longer start a systemd unit (`TAG+="systemd"`, `ENV{SYSTEMD_WANTS}`, `IMPORT{file}`) or open a
+  device to the logged-in user (`TAG+="uaccess"`, `SECLABEL`). Rules a file already has stay as they are.
+- **Uninstall:** Health → Misc settings go back to their earlier values too, not only Optimize.
+- **Write log:** `writes.log`, which every user can read, no longer names the directory of a backup or a restore.
 
 ### Fixed: ways back that could be lost
 - **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the

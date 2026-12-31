@@ -261,7 +261,7 @@ src_install() {
 	dobin "${r}"/{nvcurve,centurion-gamemode,centurion-intel-uv,centurion-autotune,centurion-calibrate,centurion-display,centurion-export,centurion-cooltest,centurion-gpustress,centurion-cpustress}
 	use netguard && dobin "${r}"/centurion-netguard
 	_centurion_subst packaging/centurion-safe-mode "${T}"/centurion-safe-mode
-	dobin "${T}"/centurion-safe-mode
+	dobin "${T}"/centurion-safe-mode packaging/centurion-purge
 	# Hardware report: the script and the monitor it starts stay side by side.
 	exeinto /usr/libexec/centurion/collect
 	doexe lpm-collect.sh centurion-monitor.py
@@ -320,6 +320,12 @@ pkg_prerm() {
 		printf '%s' '{"op":"restore"}' \
 			| "${EPREFIX}"/usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
 			|| ewarn "tune restore failed; some knobs may stay changed until reboot"
+		# Health > Misc settings have a record of their own.
+		if [[ -e ${EPREFIX}/var/lib/centurion/testing-changes.json ]]; then
+			printf '%s' '{"op":"testing_restore","all":true}' \
+				| "${EPREFIX}"/usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
+				|| ewarn "Misc restore failed; some settings may stay changed until reboot"
+		fi
 	fi
 }
 
@@ -368,7 +374,7 @@ pkg_postrm() {
 	udev_reload
 
 	if [[ -z ${REPLACED_BY_VERSION} ]]; then
-		elog "Removed. Left in place (delete by hand if you do not want them):"
+		elog "Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):"
 		elog "  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves"
 		elog "  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,"
 		elog "                                 boot history, kernel logs of crashes, data used per program and day"
