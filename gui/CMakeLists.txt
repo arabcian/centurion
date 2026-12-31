@@ -74,7 +74,7 @@ set(CENTURION_GUI_SOURCES
     src/coinsights.cpp src/coinsights.h
     src/inteltab.cpp     src/inteltab.h
     src/vfcurvewidget.cpp src/vfcurvewidget.h
-    src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
+    src/nvidiatab.cpp    src/nvidiatab.h src/nvidiastatus.cpp src/nvidiastatus.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
     src/effectwords.h src/weightgraph.h src/effectadvice.h src/workloadnote.h src/tuneplan.h src/tunehistory.h src/tunerefusal.h src/knobcatalog.h
     src/optimizetab.cpp  src/optimizetab_builtins.cpp src/optimizetab_builtins.h src/optimizetab_dialogs.cpp src/optimizetab_report.cpp src/optimizetab_weights.cpp src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationdatadialog.cpp src/calibrationdatadialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
@@ -796,7 +796,7 @@ if(CENTURION_BUILD_TESTS)
                           LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake-cuda)
     centurion_add_test(centurion-gpucurve-test LIBS Qt6::Widgets ${CMAKE_DL_LIBS}
         SOURCES tests/gpucurve_test.cpp
-        src/nvidiatab.cpp src/nvidiatab.h src/vfcurvewidget.cpp src/vfcurvewidget.h src/vfshape.h src/vflive.h
+        src/nvidiatab.cpp src/nvidiatab.h src/nvidiastatus.cpp src/nvidiastatus.h src/vfcurvewidget.cpp src/vfcurvewidget.h src/vfshape.h src/vflive.h
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h

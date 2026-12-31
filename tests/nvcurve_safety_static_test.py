@@ -152,7 +152,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('trial::stop()',root)
 
     def test_gui_profile_offset_parsing(self):
-        s=src('gui/src/nvidiatab.cpp')
+        s=src('gui/src/nvidiatab.cpp')+src('gui/src/nvidiastatus.cpp')
         self.assertIn('khz = value.toString().toLongLong(&valid)',s)
         self.assertIn('std::isfinite(raw)',s)
         self.assertIn('std::trunc(raw) != raw',s)
