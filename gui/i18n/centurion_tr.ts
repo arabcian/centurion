@@ -10852,31 +10852,6 @@ Health → dGPU power for details.</source>
 Ayrıntılar için Sağlık → dGPU gücü.</translation>
         </message>
         <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Check for updates…</source>
-            <translation>Güncellemeleri denetle…</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Check for updates</source>
-            <translation>Güncelleme denetimi</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Could not read the latest release: %1</source>
-            <translation>Son sürüm okunamadı: %1</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Centurion %1 is available (installed: %2). Open the release page?</source>
-            <translation>Centurion %1 yayımlandı (kurulu: %2). Sürüm sayfası açılsın mı?</translation>
-        </message>
-        <message>
-            <location filename="../src/tray.cpp"/>
-            <source>Centurion %1 is the latest release.</source>
-            <translation>Centurion %1 en son sürüm.</translation>
-        </message>
-        <message>
             <source>Safe mode: done</source>
             <translation>Güvenli mod: tamamlandı</translation>
         </message>
