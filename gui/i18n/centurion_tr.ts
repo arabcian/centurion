@@ -8959,7 +8959,6 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
         <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
         <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
-        <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
         <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
         <message><source>Locked</source><translation>Kilitli</translation></message>
         <message><source>scene(s)</source><translation>sahne</translation></message>
@@ -9099,7 +9098,6 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Firmware limits need the Custom power profile: choose Custom above. Otherwise this step fails unless Custom is already active.</source><translation>Donanım yazılımı sınırları Özel güç profilini gerektirir: yukarıdan Özel'i seçin. Aksi hâlde Özel zaten etkin değilse bu adım başarısız olur.</translation></message>
         <message><source>Import and turn on</source><translation>İçe aktar ve aç</translation></message>
         <message><source>Import switched off</source><translation>Kapalı olarak içe aktar</translation></message>
-        <message><source>Not available here: no GPU on this machine reports its load through gpu_busy_percent (NVIDIA GPUs do not).</source><translation>Burada kullanılamıyor: bu makinede yükünü gpu_busy_percent ile bildiren bir GPU yok (NVIDIA GPU'lar bildirmez).</translation></message>
         <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
         <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
         <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
@@ -9135,25 +9133,17 @@ Klavye Copilot tuşunu Meta+Shift olarak gönderir, bu yüzden alanda Meta+Shift
         <message><source>On AC power, the first matching rule temporarily switches the power profile. When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptör takılıyken ilk eşleşen kural güç profilini geçici olarak değiştirir. Eşleşme kalmayınca Centurion adaptör sahnesine döner. Uyumlu sahneler yalnızca standart bir güç profilini değiştirir. GameMode, Feral GameMode isteyen oyunları algılar. Bir kuralı taşımak veya kaldırmak için satır numarasına tıklayın.</translation></message>
         <message><source>Enable automatic switching with the power source</source><translation>Güç kaynağına göre otomatik geçişi etkinleştir</translation></message>
         <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
-        <message><source>Activate the AC scene now</source><translation>Adaptör sahnesini şimdi etkinleştir</translation></message>
-        <message><source>Applies the selected AC scene using the normal automatic switching checks.</source><translation>Seçili adaptör sahnesini otomatik geçiş kontrollerini kullanarak uygular.</translation></message>
         <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
         <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
         <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
-        <message><source>%1 (unavailable for rules)</source><translation>%1 (kurallarda kullanılamıyor)</translation></message>
-        <message><source>When</source><translation>Tetikleyici</translation></message>
-        <message><source>Process</source><translation>Süreç</translation></message>
-        <message><source>Use this scene</source><translation>Uygulanacak sahne</translation></message>
         <message><source>Any GameMode game</source><translation>Herhangi bir GameMode oyunu</translation></message>
         <message><source>An app is running</source><translation>Bir uygulama çalışıyor</translation></message>
         <message><source>A specific GameMode game</source><translation>Belirli bir GameMode oyunu</translation></message>
-        <message><source>Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes).</source><translation>Çalışan bir süreç seçin veya Linux süreç adını tam olarak yazın (en fazla 15 UTF-8 baytı).</translation></message>
         <message><source>Add rule</source><translation>Kural ekle</translation></message>
         <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
         <message><source>Move up</source><translation>Yukarı taşı</translation></message>
         <message><source>Move down</source><translation>Aşağı taşı</translation></message>
         <message><source>Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>%1. kural için uyumlu bir sahne ve gerekirse en fazla 15 UTF-8 baytlık tam süreç adı gerekli.</translation></message>
-        <message><source>Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.</source><translation>%1. kuralı daha önceki bir kural kapsıyor. Genel kuralın üstüne taşıyın veya yinelenen kuralı kaldırın.</translation></message>
         <message><source>Choose a compatible AC scene so Centurion can restore your power profile when the rule ends.</source><translation>Kural sona erdiğinde Centurion güç profilini geri yükleyebilsin diye uyumlu bir adaptör sahnesi seçin.</translation></message>
         <message><source>Switch power profiles while an app or GameMode game runs.</source><translation>Bir uygulama veya GameMode oyunu çalışırken güç profilini değiştir.</translation></message>
         <message><source>Paused</source><translation>Duraklatıldı</translation></message>
@@ -9811,52 +9801,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Kart</translation>
         </message>
         <message>
-            <source>Drag cards in the list to change their order. The overlay appears after desktop scene switches.</source>
-            <translation>Sırasını değiştirmek için listedeki kartları sürükleyin. Kaplama, masaüstü sahne geçişlerinden sonra görünür.</translation>
-        </message>
-        <message>
-            <source>Icon</source>
-            <translation>Simge</translation>
-        </message>
-        <message>
-            <source>Accent</source>
-            <translation>Vurgu</translation>
-        </message>
-        <message>
-            <source>Pick a color…</source>
-            <translation>Bir renk seç…</translation>
-        </message>
-        <message>
-            <source>Show scene overlay</source>
-            <translation>Sahne kaplamasını göster</translation>
-        </message>
-        <message>
             <source>Overlay duration (s)</source>
             <translation>Kaplama süresi (sn)</translation>
         </message>
         <message>
-            <source>Apply parent first, then layers in order. Local choices win. Unchanged inherits. Commands, shortcuts and rules stay local.</source>
-            <translation>Önce üst sahne, ardından katmanlar sırayla uygulanır. Yerel seçimler önceliklidir. Değiştirilmeyenler devralınır. Komutlar, kısayollar ve kurallar yerel kalır.</translation>
-        </message>
-        <message>
-            <source>Parent</source>
-            <translation>Üst sahne</translation>
-        </message>
-        <message>
-            <source>Scene names separated by commas</source>
-            <translation>Virgülle ayrılmış sahne adları</translation>
-        </message>
-        <message>
-            <source>Append layer…</source>
-            <translation>Katman ekle…</translation>
-        </message>
-        <message>
             <source>Devices</source>
             <translation>Aygıtlar</translation>
-        </message>
-        <message>
-            <source>AMD GPU requires manual Apply and confirmation on the AMD GPU page. Live effects use stream authorization. Keyboard brightness scales the live effect only. Mode overrides refresh rate.</source>
-            <translation>AMD GPU, AMD GPU sayfasında elle Uygula ve onay gerektirir. Canlı efektler akış yetkilendirmesini kullanır. Klavye parlaklığı yalnızca canlı efekti ölçekler. Mod, yenileme hızını geçersiz kılar.</translation>
         </message>
         <message>
             <source>AMD GPU trial</source>
@@ -9883,64 +9833,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Eylemler</translation>
         </message>
         <message>
-            <source>Launch as your user without a shell. Launch order does not imply completion. Exit requires prior approval. Restore runs after a stack or workload return. Deferred GPU changes are separate.</source>
-            <translation>Kabuk olmadan kendi kullanıcınız olarak başlatılır. Başlatma sırası tamamlanma anlamına gelmez. Çıkış için önceden onay gerekir. Geri yükleme, bir yığın veya iş yükü dönüşünden sonra çalışır. Ertelenmiş GPU değişiklikleri ayrıdır.</translation>
-        </message>
-        <message>
-            <source>Before apply</source>
-            <translation>Uygulamadan önce</translation>
-        </message>
-        <message>
             <source>After success</source>
             <translation>Başarıdan sonra</translation>
         </message>
         <message>
-            <source>On failure</source>
-            <translation>Başarısızlıkta</translation>
-        </message>
-        <message>
-            <source>On exit</source>
-            <translation>Çıkışta</translation>
-        </message>
-        <message>
-            <source>On restore</source>
-            <translation>Geri yüklemede</translation>
-        </message>
-        <message>
-            <source>Restore power profile and screen brightness on failure (except lighting errors)</source>
-            <translation>Başarısızlıkta güç profilini ve ekran parlaklığını geri yükle (aydınlatma hataları hariç)</translation>
-        </message>
-        <message>
-            <source>On AC, step from %1 or %2 to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.</source>
-            <translation>Şarjdayken, iki limitten biri 6 sn aşılırsa %1 veya %2 profilinden Dengeli'ye düşülür. Her iki limitin de 6 °C altında 60 sn geçince geri yüklenir. Sahneleri duraklatmak bu kuralları da duraklatır.</translation>
-        </message>
-        <message>
-            <source>Enable temperature control</source>
-            <translation>Sıcaklık denetimini etkinleştir</translation>
-        </message>
-        <message>
-            <source>CPU limit (°C)</source>
-            <translation>CPU limiti (°C)</translation>
-        </message>
-        <message>
-            <source>GPU limit (°C)</source>
-            <translation>GPU limiti (°C)</translation>
-        </message>
-        <message>
-            <source>Optional workload rule on AC with battery above 20%. Enter after 15 s above 65% GPU load. Return after 60 s below 20% load or at low battery. Requires an active DRM GPU with gpu_busy_percent and explicit power profiles.</source>
-            <translation>Şarjdayken ve pil yüzde 20'nin üzerindeyken isteğe bağlı iş yükü kuralı. GPU yükü yüzde 65'in üzerinde 15 sn kalırsa girilir. Yük yüzde 20'nin altında 60 sn kalırsa veya pil azalırsa geri dönülür. gpu_busy_percent bulunan etkin bir DRM GPU'su ve açık güç profilleri gerekir.</translation>
-        </message>
-        <message>
             <source>High load scene</source>
             <translation>Yüksek yük sahnesi</translation>
-        </message>
-        <message>
-            <source>Choose a valid accent color.</source>
-            <translation>Geçerli bir vurgu rengi seçin.</translation>
-        </message>
-        <message>
-            <source>Minimum scale is 0.5.</source>
-            <translation>En düşük ölçek 0,5'tir.</translation>
         </message>
         <message>
             <source>Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.</source>
@@ -10047,10 +9945,7 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
         <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
         <message><source>On AC power, applies a scene while an app or game runs and the scene before it when the app closes.</source><translation>Adaptördeyken bir uygulama ya da oyun çalışınca bir sahne uygular, kapanınca önceki sahneye döner.</translation></message>
-        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır. GameMode, Feral GameMode isteyen oyunlarla eşleşir. Bir satırı taşımak ya da kaldırmak için numarasından seçin.</translation></message>
         <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
-        <message><source>%1 (%2, not available here)</source><translation>%1 (%2, burada yok)</translation></message>
-        <message><source>Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>Kural %1 için kayıtlı bir sahne ve gerekiyorsa en çok 15 UTF-8 baytlık tam bir işlem adı gerekir.</translation></message>
         <message><source>cooling: %1 for now</source><translation>soğutma: şimdilik %1</translation></message>
         <message><source>Apply a scene while an app or game runs.</source><translation>Bir uygulama ya da oyun çalışırken sahne uygulayın.</translation></message>
         <message><source>Rule %1 · %2</source><translation>Kural %1 · %2</translation></message>

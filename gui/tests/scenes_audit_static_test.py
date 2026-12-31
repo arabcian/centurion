@@ -40,7 +40,8 @@ def sc21_lighting_failure_keeps_the_profile_check():
 
 def sc22_workload_rule_says_when_it_cannot_run():
     assert 'gpu_busy_percent' in body(studio, 'bool scenes::gpuLoadReadable()')
-    assert 'if (!scenes::gpuLoadReadable())' in editor
+    options = whole(src / 'sceneoptionsdialog.cpp')
+    assert 'say(note, scenes::gpuLoadReadable()' in options and 'Has no effect here: no GPU' in options
 
 
 def sc23_preview_shows_read_only_limits_and_recovery():

@@ -3,10 +3,7 @@
 #include "amdgputab.h"
 #include "reactivelighting.h"
 #include "platformprofile.h"
-#include <QFormLayout>
-#include <QColorDialog>
 #include <QPainter>
-#include <QDoubleSpinBox>
 #include "presetstorage.h"
 #include "scenechecks.h"
 #include "scenestab.h"
@@ -71,7 +68,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
-#include <QSet>
 #include <QListWidget>
 #include <QMenu>
 #include <QToolButton>
@@ -2066,7 +2062,7 @@ void ScenesTab::storeAuto() {
 }
 
 /// Saves rules whose scenes may be "profile:<power profile>": a plain scene is made for each of those.
-bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
+bool ScenesTab::storeRules(scenes::Auto a, QString *err) {
     QHash<QString, QString> created;
     const auto resolve = [&](const QString &value) -> QString {
         if (!value.startsWith(QLatin1String("profile:"))) return value;
@@ -2081,203 +2077,18 @@ bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
         created.insert(value, scene.name);
         return scene.name;
     };
-    a.onAc = resolve(a.onAc);
     for (auto &rule : a.rules) {
         if (!err->isEmpty()) break;
         rule.scene = resolve(rule.scene);
     }
-    if (err->isEmpty() && eng_->setAuto(a, err, applyAc)) return true;
+    if (err->isEmpty() && eng_->setAuto(a, err)) return true;
     for (const auto &name : std::as_const(created)) scenes::remove(name);
     return false;
 }
 
 void ScenesTab::editRules() {
-    const auto original = eng_->autoConfig();
-    if (theme::experimentalEnabled()) {
-        const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, false, err); };
-        if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
-        return;
-    }
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("sceneAppRules"));
-    dlg.setWindowTitle(tr("Automatic app and game rules"));
-    dlg.resize(790, 440);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *about = muted(tr("On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. "
-                           "GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it."));
-    about->setWordWrap(true);
-    layout->addWidget(about);
-    auto *enable = new QCheckBox(tr("Use these rules"));
-    enable->setChecked(original.rulesEnabled);
-    layout->addWidget(enable);
-    auto *acRow = new QHBoxLayout;
-    auto *baseline = new QComboBox;
-    acRow->addWidget(new QLabel(tr("AC scene")));
-    acRow->addWidget(baseline, 1);
-    auto *applyAc = new QCheckBox(tr("Activate the AC scene now"));
-    applyAc->setToolTip(tr("Applies the selected AC scene using the normal automatic switching checks."));
-    acRow->addWidget(applyAc);
-    layout->addLayout(acRow);
-    const auto updateApply = [this, on = original.enabled, applyAc] {
-        const bool eligible = on && eng_->powerSource().value_or(false) && !eng_->paused();
-        applyAc->setEnabled(eligible);
-        if (!eligible) applyAc->setChecked(false);
-    };
-    connect(eng_, &SceneEngine::pausedChanged, &dlg, updateApply);
-    connect(eng_, &SceneEngine::powerSourceChanged, &dlg, updateApply);
-    updateApply();
-
-    QStringList offered = win_->home()->offeredProfiles();
-    const QStringList known = offered;
-    offered.removeAll(QStringLiteral("custom"));
-    const QStringList names = scenes::names();
-    QList<QPair<QString, QString>> choices;
-    QSet<QString> availableProfiles;
-    for (const auto &name : names) {
-        const auto draft = scenes::load(name);
-        const auto scene = draft ? scenes::resolve(*draft) : std::nullopt;
-        if (!scene) continue;
-        const QString &profile = scene->platformProfile;
-        choices.append({profile.isEmpty() ? name : !known.contains(profile) ? tr("%1 (%2, not available here)").arg(name, HomeTab::profileLabel(profile))
-                                                                            : tr("%1 (%2)").arg(name, HomeTab::profileLabel(profile)), name});
-        availableProfiles.insert(profile);
-    }
-    for (const auto &profile : offered)
-        if (!availableProfiles.contains(profile))
-            choices.append({tr("Create a %1 scene").arg(HomeTab::profileLabel(profile)), QStringLiteral("profile:") + profile});
-    const auto fillScenes = [&](QComboBox *combo, const QString &selected) {
-        combo->addItem(tr("Choose a scene…"), QString());
-        for (const auto &[label, value] : choices) combo->addItem(label, value);
-        if (!selected.isEmpty() && combo->findData(selected) < 0)
-            combo->addItem(tr("%1 (unavailable for rules)").arg(selected), selected);
-        combo->setCurrentIndex(std::max(0, combo->findData(selected)));
-    };
-    fillScenes(baseline, original.onAc);
-
-    auto *table = new QTableWidget(0, 3);
-    table->setHorizontalHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    layout->addWidget(table, 1);
-    const auto processes = std::make_shared<QStringList>();
-    const auto append = [&](const scenes::Rule &rule, int kind = -1) {
-        const int row = table->rowCount();
-        table->insertRow(row);
-        auto *when = new QComboBox;
-        when->addItems({tr("Any GameMode game"), tr("An app is running"), tr("A specific GameMode game")});
-        auto *process = new QComboBox;
-        process->setEditable(true);
-        process->setInsertPolicy(QComboBox::NoInsert);
-        process->setToolTip(tr("Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes)."));
-        process->addItems(*processes);
-        process->setEditText(rule.process);
-        auto *target = new QComboBox;
-        fillScenes(target, rule.scene);
-        when->setCurrentIndex(kind >= 0 ? kind : rule.gameMode ? (rule.process.isEmpty() ? 0 : 2) : 1);
-        process->setEnabled(when->currentIndex() != 0);
-        connect(when, &QComboBox::currentIndexChanged, process, [process](int i) { process->setEnabled(i != 0); });
-        table->setCellWidget(row, 0, when);
-        table->setCellWidget(row, 1, process);
-        table->setCellWidget(row, 2, target);
-    };
-    const auto read = [table](int row) {
-        const int kind = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
-        return scenes::Rule{kind == 0 ? QString() : static_cast<QComboBox *>(table->cellWidget(row, 1))->currentText().trimmed(),
-                            static_cast<QComboBox *>(table->cellWidget(row, 2))->currentData().toString(), kind != 1};
-    };
-    for (const auto &rule : original.rules) append(rule);
-    if (original.rules.isEmpty()) append({{}, {}, true});
-    table->setCurrentCell(0, 0);
-
-    const QPointer<QDialog> dialog(&dlg);
-    QThreadPool::globalInstance()->start([dialog, table, processes] {
-        auto names = scenes::runningRuleProcesses();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [dialog, table, processes, names = std::move(names)]() mutable {
-            if (!dialog) return;
-            *processes = std::move(names);
-            for (int row = 0; row < table->rowCount(); ++row) {
-                auto *combo = static_cast<QComboBox *>(table->cellWidget(row, 1));
-                const QString value = combo->currentText();
-                combo->addItems(*processes);
-                combo->setEditText(value);
-            }
-        }, Qt::QueuedConnection);
-    });
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    auto *add = buttons->addButton(tr("Add rule"), QDialogButtonBox::ActionRole);
-    auto *remove = buttons->addButton(tr("Remove rule"), QDialogButtonBox::ActionRole);
-    auto *up = buttons->addButton(tr("Move up"), QDialogButtonBox::ActionRole);
-    auto *down = buttons->addButton(tr("Move down"), QDialogButtonBox::ActionRole);
-    const auto updateButtons = [=] {
-        const int row = table->currentRow();
-        add->setEnabled(table->rowCount() < 32);
-        remove->setEnabled(row >= 0);
-        up->setEnabled(row > 0);
-        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
-    };
-    connect(table, &QTableWidget::currentCellChanged, &dlg, updateButtons);
-    connect(add, &QPushButton::clicked, &dlg, [&] {
-        append({{}, {}, true});
-        table->selectRow(table->rowCount() - 1);
-        updateButtons();
-    });
-    connect(remove, &QPushButton::clicked, &dlg, [&] { table->removeRow(table->currentRow()); updateButtons(); });
-    const auto move = [&](int offset) {
-        const int from = table->currentRow(), to = from + offset;
-        if (from < 0 || to < 0 || to >= table->rowCount()) return;
-        QList<QPair<scenes::Rule, int>> draft;
-        for (int row = 0; row < table->rowCount(); ++row)
-            draft.append({read(row), static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex()});
-        draft.move(from, to);
-        table->setRowCount(0);
-        for (const auto &[rule, kind] : draft) append(rule, kind);
-        table->setCurrentCell(to, 0);
-    };
-    connect(up, &QPushButton::clicked, &dlg, [&] { move(-1); });
-    connect(down, &QPushButton::clicked, &dlg, [&] { move(1); });
-    updateButtons();
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
-        auto a = eng_->autoConfig();
-        a.rulesEnabled = enable->isChecked();
-        a.rules.clear();
-        const QString ac = baseline->currentData().toString();
-        const auto usable = [&](const QString &value) {
-            if (value.startsWith(QLatin1String("profile:"))) return offered.contains(value.mid(8));
-            const auto scene = scenes::load(value);
-            return scene && scenes::resolve(*scene).has_value();
-        };
-        const auto warn = [&](const QString &text) { QMessageBox::warning(&dlg, tr("Automatic app and game rules"), text); };
-        for (int row = 0; row < table->rowCount(); ++row) {
-            const auto rule = read(row);
-            const auto when = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
-            if (rule.scene.isEmpty() && rule.process.trimmed().isEmpty()) continue;  // never filled in
-            if ((when != 0 && rule.process.trimmed().isEmpty()) || rule.process.toUtf8().size() > 15 ||
-                rule.process.contains(QLatin1Char('\n')) || !usable(rule.scene)) {
-                table->selectRow(row);
-                warn(tr("Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
-                return;
-            }
-            a.rules << rule;
-            if (scenechecks::coveredBy(a.rules, int(a.rules.size()) - 1) >= 0) {
-                table->setCurrentCell(row, 0);
-                warn(tr("Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.").arg(row + 1));
-                return;
-            }
-        }
-        QString err;
-        a.onAc = ac;
-        if (storeRules(a, applyAc->isChecked(), &err)) {
-            dlg.accept();
-            return;
-        }
-        warn(tr("Could not save rules: %1").arg(err));
-    });
-    if (dlg.exec() == QDialog::Accepted) rulesSaved();
+    const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, err); };
+    if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
 }
 
 void ScenesTab::rulesSaved() {

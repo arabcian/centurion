@@ -72,7 +72,7 @@ private:
     void reloadAuto();
     void storeAuto();
     void editRules();
-    bool storeRules(scenes::Auto a, bool applyAc, QString *err);
+    bool storeRules(scenes::Auto a, QString *err);
     void rulesSaved();
     bool saveCurrent();
     void applyCurrent();

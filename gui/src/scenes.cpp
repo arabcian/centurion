@@ -605,7 +605,7 @@ void SceneEngine::clearLoginGuard(const QString &attempt) {
         writeObject(file, {{"state", "ok"}, {"boot_id", cur}}, nullptr);
 }
 
-bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
+bool SceneEngine::setAuto(const Auto &a, QString *err) {
     if (privileged::coSearchActive()) { if (err) *err = privileged::coSearchUnavailable(); return false; }
     const bool wasOn = auto_.enabled, wasPaused = auto_.paused;
     if (!saveAuto(a, err)) return false;
@@ -617,7 +617,6 @@ bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
     retuneRules();
     retuneResume();
     if (a.enabled && !wasOn && ac_) applyForSource(*ac_, QStringLiteral("auto-switch enabled"));
-    else if (a.enabled && applyAcBaseline && ac_.value_or(false)) applyForSource(true, QStringLiteral("automatic rule baseline"));
     return true;
 }
 

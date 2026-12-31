@@ -229,9 +229,8 @@ public:
     QString ruleStatusText() const;
     /// The platform profile temperature control lowered the active scene to; empty = not lowered.
     QString coolingProfile() const { return adaptiveProfile_; }
-    /// Persists settings and applies the matching scene when enabled. The rule
-    /// editor can also request application of the current AC scene.
-    bool setAuto(const scenes::Auto &a, QString *err = nullptr, bool applyAcBaseline = false);
+    /// Persists settings and applies the matching scene when they are switched on.
+    bool setAuto(const scenes::Auto &a, QString *err = nullptr);
     bool paused() const { return auto_.paused; }
     bool setPaused(bool on, QString *err = nullptr);
     std::optional<bool> powerSource() const { return ac_; }

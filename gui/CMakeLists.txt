@@ -487,11 +487,12 @@ if(CENTURION_BUILD_TESTS)
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui};CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/firmware-${scenario}-${ui}")
         endforeach()
     endforeach()
-    # Both looks of the scene windows, whatever the user's own setting.
-    set_property(TEST scenes-rules APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
     set_property(TEST scenes-options APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
+    # Both looks of the scene windows, whatever the user's own setting.
     foreach(window ruleswindow optionswindow)
         set_property(TEST scenes-${window} APPEND PROPERTY ENVIRONMENT "CENTURION_UI=experimental")
+        add_test(NAME scenes-${window}-classic COMMAND centurion-hometab-test --scenes ${window})
+        set_tests_properties(scenes-${window}-classic PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=classic")
     endforeach()
     # Read once at start-up by fwattrtab.cpp, so the test cannot set it itself.
     set_property(TEST scenes-limits APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/scenes-fwattr")
