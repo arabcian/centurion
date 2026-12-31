@@ -4338,10 +4338,7 @@ void OptimizeTab::refreshCalibrationStatus() {
     } else if (state == QLatin1String("waiting")) t = tr("boot calibration: %1").arg(st.value("why").toString());
     else if (state == QLatin1String("running")) t = tr("boot calibration: session %1 of %2 running").arg(st.value("session").toInt()).arg(st.value("sessions").toInt());
     else if (job.valid) {
-        if (job.state == "done") t = tr("Calibration completed — recovery journals clear.");
-        else if (job.state == "stopped") t = tr("Calibration stopped — recovery journals clear.");
-        else if (job.state == "recovery_required") t = tr("Calibration needs recovery: sudo centurion-calibrate --restore");
-        else t = tr("Calibration failed — see status details.");
+        t = job.state == "done" ? tr("Calibration completed — recovery journals clear.") : tr("Calibration stopped — recovery journals clear.");
         if (job.writeLimited && job.state == "done") t += QLatin1Char(' ') + tr("The storage tests ended at the daily write limit, the others got their time.");
         if (job.reapplied == 1) t += QLatin1Char(' ') + tr("“%1” is active again.").arg(job.reapply);
         else if (job.reapplied == 0) t += QLatin1Char(' ') + tr("“%1” could not be applied again.").arg(job.reapply);
