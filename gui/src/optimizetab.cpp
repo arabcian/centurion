@@ -266,8 +266,6 @@ private:
 };
 
 OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
-    // Before anything (a login scene) applies a preset by name.
-    radioRepaired_ = repairRadioFill();
     buildUi();
     reloadPresets();
     poll_ = new QTimer(this);
@@ -1383,8 +1381,6 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
         const QString shown = presetCombo_->currentData().toString();
         if (shown.isEmpty() || shown == before) presetCombo_->setCurrentIndex(active.isEmpty() ? -1 : presetCombo_->findData(active));
     }
-    // Out of the describe callback: it may open a question.
-    if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
 
 bool OptimizeTab::focusSettingKey(const QString &key) {
@@ -2633,94 +2629,6 @@ QJsonObject OptimizeTab::bootDefaults() {
     QJsonObject v = bootSnapshot().value("values").toObject();
     for (const QString &k : v.keys()) if (isRadioSwitch(k)) v.remove(k);
     return v;
-}
-
-static const QString RADIO_REPAIR_DONE = QStringLiteral("migrations/radioFill1");
-static const QString RADIO_REPAIR_PENDING = QStringLiteral("migrations/radioFill1Pending");
-
-QStringList OptimizeTab::repairRadioFill() {
-    QSettings st;
-    if (st.value(RADIO_REPAIR_DONE).toBool()) return {};
-    // The raw snapshot, radio rows included (older captures stored them): a radio value equal to it in a
-    // preset is what the fill put there.
-    const QJsonObject raw = bootSnapshot().value("values").toObject();
-    QStringList fixed;
-    const QDir dir(presetsDir());
-    for (const QString &fn : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
-        const QString path = dir.filePath(fn);
-        QJsonObject p = readJsonFile(path);
-        QJsonObject values = p.value("values").toObject();
-        // Autotune never decides a radio: in an autotuned preset every radio row came from the fill.
-        const bool autotuned = p.value("autotune").isObject();
-        bool changed = false;
-        for (const QString &k : values.keys()) {
-            if (!isRadioSwitch(k)) continue;
-            const QJsonValue snap = raw.value(k);
-            if (autotuned || (!snap.isUndefined() && jsonText(snap) == jsonText(values.value(k)))) { values.remove(k); changed = true; }
-        }
-        if (!changed) continue;
-        p["values"] = values;
-        if (writeJsonFile(path, p, nullptr)) fixed << QFileInfo(fn).completeBaseName();
-    }
-    st.setValue(RADIO_REPAIR_DONE, true);
-    if (!fixed.isEmpty()) {
-        QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-        for (const QString &n : fixed) if (!pending.contains(n)) pending << n;
-        st.setValue(RADIO_REPAIR_PENDING, pending);
-    }
-    return fixed;
-}
-
-void OptimizeTab::offerRadioRepairApproval() {
-    if (radioRepairOffered_ || busy_ || !isVisible()) return;
-    radioRepairOffered_ = true;
-    QSettings st;
-    const QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-    if (pending.isEmpty()) return;
-    // Root-owned copies (scenes, centurion-gamemode) that still hold the radio rows.
-    QJsonObject presets, targets;
-    for (const QString &n : pending) {
-        const auto preset = presetObject(n);
-        const auto values = preset.value("values").toObject();
-        if (!values.isEmpty() && storeHas(n) && !storeFresh(n, preset)) {
-            presets[n] = values;
-            targets[n] = preset.value("storage_targets").toObject();
-        }
-    }
-    // The boot preset, when it was stored from one of the repaired presets.
-    QJsonObject bootValues = boot_.value("values").toObject();
-    const auto bootTargets = boot_.value("storage_targets");
-    const QString bootName = boot_.value("preset").toString();
-    bool bootFix = false;
-    if (pending.contains(bootName))
-        for (const QString &k : bootValues.keys()) if (isRadioSwitch(k)) { bootValues.remove(k); bootFix = true; }
-    if (presets.isEmpty() && !bootFix) { st.remove(RADIO_REPAIR_PENDING); return; }
-    QStringList what;
-    if (!presets.isEmpty()) what << tr("the approved copies of: %1").arg(presets.keys().join(QStringLiteral(", ")));
-    if (bootFix) what << tr("the boot preset \"%1\"").arg(bootName);
-    const QString msg = tr(
-        "Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken "
-        "before the radios are switched on — so these presets turned Wi-Fi off at every scene change.\n\n"
-        "Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.\n\n"
-        "Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, "
-        "and the game preset and boot preset keep the old values until you save them again.)").arg(what.join(QStringLiteral("; ")));
-    if (QMessageBox::question(this, tr("Presets switched Wi-Fi off"), msg) != QMessageBox::Yes) { st.remove(RADIO_REPAIR_PENDING); return; }
-    auto fixBoot = [this, bootFix, bootValues, bootName, bootTargets] {
-        if (!bootFix) { QSettings().remove(RADIO_REPAIR_PENDING); return; }
-        runOp({{"op", "set_boot"}, {"values", bootValues}, {"preset", bootName}, {"storage_targets", bootTargets}}, tr("Boot preset"), [this](const QJsonObject &res) {
-            if (!res.value("ok").toBool()) return;
-            QSettings().remove(RADIO_REPAIR_PENDING);
-            showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        });
-    };
-    if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}, {"preset_storage_targets", targets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
-        if (!res.value("ok").toBool()) return;
-        Q_EMIT presetApprovalCheckRequested();
-        showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        // runOp has cleared busy_ before calling back: the boot preset can follow right away.
-        fixBoot();
-    });
 }
 
 QString OptimizeTab::bootValueFor(const Row &r, const QJsonObject &defs, bool *live) const {

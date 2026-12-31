@@ -267,13 +267,6 @@ private:
     /// The "values" object of the boot-guard snapshot ({} when it was never captured), without the
     /// radio switches (snapshots from older versions hold rf.wlan = 0, captured before the Wi-Fi was up).
     static QJsonObject bootDefaults();
-    /// One-time repair of presets saved while the fill still took the radio switches from the boot
-    /// snapshot (it turned Wi-Fi off at every scene change). Returns the presets it rewrote.
-    static QStringList repairRadioFill();
-    /// Offers (once) to re-approve the root-owned copies of the repaired presets and the boot preset.
-    void offerRadioRepairApproval();
-    QStringList radioRepaired_;
-    bool radioRepairOffered_ = false;
     QString fillSummary(const Fill &f) const;
     bool writeUserPreset(const QString &name, const QJsonObject &p, QString *err = nullptr);
 

@@ -18363,20 +18363,6 @@ Oyun L3 önbellek grubu: %1 iş parçacığı</translation></message>
         <message><source>No boot preset</source><translation>Açılış ön ayarı yok</translation></message>
         <message><source>⏻ Boot: "%1" · %2 setting(s)</source><translation>⏻ Açılış: "%1" · %2 ayar</translation></message>
         <message><source>unnamed</source><translation>adsız</translation></message>
-        <message><source>the approved copies of: %1</source><translation>şunların onaylı kopyaları: %1</translation></message>
-        <message><source>the boot preset "%1"</source><translation>açılış ön ayarı "%1"</translation></message>
-        <message><source>Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken before the radios are switched on — so these presets turned Wi-Fi off at every scene change.
-
-Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.
-
-Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, and the game preset and boot preset keep the old values until you save them again.)</source><translation>Önceki sürümler bir ön ayarın Wi-Fi / Bluetooth radyo satırlarını açılış koruyucusunun anlık görüntüsünden dolduruyordu; bu görüntü radyolar açılmadan önce alınır — bu yüzden bu ön ayarlar her sahne değişiminde Wi-Fi'yi kapatıyordu.
-
-Ön ayar dosyalarınız onarıldı (radyo satırları şimdiki hâlleriyle bırakıldı). Eski değerleri hâlâ taşıyanlar: %1.
-
-Onarılmış sürümler şimdi onaylansın mı? (Yönetici parolası, bir kez. Aksi hâlde Sahneler bir sonraki geçişte sorar; oyun ön ayarı ve açılış ön ayarı siz yeniden kaydedene kadar eski değerleri korur.)</translation></message>
-        <message><source>Presets switched Wi-Fi off</source><translation>Ön ayarlar Wi-Fi'yi kapatıyordu</translation></message>
-        <message><source>Repaired presets approved; Wi-Fi is no longer switched off by them.</source><translation>Onarılmış ön ayarlar onaylandı; artık Wi-Fi'yi kapatmıyorlar.</translation></message>
-        <message><source>Approve repaired presets</source><translation>Onarılmış ön ayarları onayla</translation></message>
         <message><source>%1 from the preset, %2 at the boot-guard default</source><translation>%1 ön ayardan, %2 açılış koruyucusu varsayılanında</translation></message>
         <message><source>, %1 at the live value (no boot-guard default)</source><translation>, %1 geçerli değerde (açılış koruyucusu varsayılanı yok)</translation></message>
         <message><source>, %1 left unchecked (no trustworthy default)</source><translation>, %1 işaretsiz bırakıldı (güvenilir varsayılan yok)</translation></message>
