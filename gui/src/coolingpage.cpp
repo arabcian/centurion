@@ -1,5 +1,6 @@
 #include "pageparts.h"
 #include "diagsources.h"
+#include "guisettings.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -69,7 +70,7 @@ QString storePath() {
 }
 
 QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 qint64 lastCleanRun(const QByteArray &store) {

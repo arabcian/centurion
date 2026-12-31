@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "guisettings.h"
 #include "palettecontrast.h"
 #include "dither.h"
 #include "dials.h"
@@ -213,7 +214,7 @@ Typography g_typography;
 QString g_numericFamily;
 std::function<bool()> g_restartGuard;
 QSettings settings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 bool plasmaSession() {

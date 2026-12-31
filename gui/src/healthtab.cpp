@@ -2,6 +2,7 @@
 #include "experimentalui.h"
 #include "dials.h"
 #include "glyphs.h"
+#include "guisettings.h"
 #include "insights.h"
 #include "healthtab.h"
 #include "uinavigator.h"
@@ -137,7 +138,7 @@ static QString levelGlyph(const QString &l) {
 }
 
 static QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 // Collapsed System Tools groups live only for the running session: every start begins with all

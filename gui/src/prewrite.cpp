@@ -1,6 +1,7 @@
 #include "prewrite.h"
 #include "consolelog.h"
 
+#include "guisettings.h"
 #include "notify.h"
 #include "privileged.h"
 
@@ -20,7 +21,7 @@ namespace {
 constexpr int COPY_TIMEOUT_MS = 120000;
 
 QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 // The write goes on whatever happens here; this only tells the user that the copy is missing.

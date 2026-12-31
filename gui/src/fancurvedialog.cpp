@@ -1,5 +1,6 @@
 #include "fancurvedialog.h"
 #include "dither.h"
+#include "guisettings.h"
 #include "onscreen.h"
 #include "refreshrate.h"
 #include "fanassist.h"
@@ -750,7 +751,7 @@ void FanCurveDialog::openAssistant() {
 
 // ── curves under a name (gui.ini, fan_curves/<name>) ────────────────────────
 
-static QSettings curveStore() { return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")); }
+static QSettings curveStore() { return guisettings::open(); }
 
 static QString curveText(const QVector<int> &levels) {
     QStringList l;

@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "guisettings.h"
 #include "klogpage.h"
 #include "glyphs.h"
 #include "monitorstatus.h"
@@ -90,7 +91,7 @@ static const char *const LEVELS[] = {"EMERG", "ALERT", "CRIT", "ERR", "WARN"};
 static constexpr int LEVEL_MAX[] = {4, 3, 2, 1, 0};
 
 static QString guiIniPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {

@@ -1,4 +1,5 @@
 #include "lidwatch.h"
+#include "guisettings.h"
 
 #include <QDBusConnection>
 #include <QDBusInterface>
@@ -14,7 +15,7 @@ namespace {
 
 // gui.ini, where the Sleep page keeps the limit.
 QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 constexpr char UPOWER[] = "org.freedesktop.UPower";

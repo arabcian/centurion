@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "guisettings.h"
 #include "sleeppage.h"
 #include "glyphs.h"
 #include "sysadmin.h"
@@ -41,7 +42,7 @@ static constexpr int MAX_ROWS = 200;
 
 // gui.ini, where the bag warning's limit is kept (LidWatch reads it).
 static QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 static QString rd(const QString &p, qint64 max = 4096) {

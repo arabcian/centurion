@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "consolelog.h"
+#include "guisettings.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
@@ -457,7 +458,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     themeBox->completer()->setCaseSensitivity(Qt::CaseInsensitive);
     themeBox->completer()->setFilterMode(Qt::MatchContains);
     themeBox->setMaxVisibleItems(16);
-    const QSettings uiSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    const QSettings uiSettings = guisettings::open();
     // Show the running palette, not a pending or invalid preference.
     const auto syncThemePicker = [themeBox] {
         const QSignalBlocker blocker(themeBox);
@@ -970,8 +971,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
             detailTabs->setCurrentWidget(hardware);
         connect(detailTabs, &QTabWidget::currentChanged, this, [detailTabs, hardware](int) {
-            QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
+            guisettings::open().setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
         if (sceneStatus_) sceneStatus_->setProperty("tone", "warn");
         panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
@@ -1069,8 +1069,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             setVisible(action->isChecked());
             QObject::connect(action, &QAction::toggled, panelMenu, [=](bool visible) {
                 setVisible(visible);
-                QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                    .setValue(key, visible);
+                guisettings::open().setValue(key, visible);
                 arrange(scroll->viewport()->width());
             });
             return action;
@@ -1104,7 +1103,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                     });
                     auto *chartLayout = new QVBoxLayout(plotPanel);
                     chartLayout->setSpacing(theme::GAP_M);
-                    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+                    QSettings prefs = guisettings::open();
                     const int wanted = prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt();
                     if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
                     temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, temperatureLog_);
@@ -1149,8 +1148,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                     connect(choice, &QButtonGroup::idClicked, this, [this](int minutes) {
                         temperaturePlot_->setRangeMinutes(minutes);
                         temperatureSummary_();
-                        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                            .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
+                        guisettings::open().setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
                     });
                     chartLayout->addWidget(range, 0, Qt::AlignHCenter);
                 }
@@ -1196,14 +1194,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
             if(dialog.exec()!=QDialog::Accepted)return;
             order->clear(); for(int i=0;i<list->count();++i) order->append(list->item(i)->data(Qt::UserRole).toString());
-            QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); for (const auto &id : defaultOrder) if (!order->contains(id)) order->append(id);
+            QSettings s = guisettings::open(); for (const auto &id : defaultOrder) if (!order->contains(id)) order->append(id);
             s.setValue(orderKey,*order);
             arrange(scroll->viewport()->width());
         });
         auto *reset=panelMenu->addAction(tr("Reset dashboard layout"));
         connect(reset,&QAction::triggered,this,[=] {
             *order=defaultOrder;
-            QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); s.remove(orderKey);
+            QSettings s = guisettings::open(); s.remove(orderKey);
             liveAction->setChecked(true);
             if (hardwareAction) hardwareAction->setChecked(true);
             if (detailTabs) detailTabs->setCurrentIndex(0);
@@ -2393,10 +2391,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 metrics.horizontalAdvance(tr("Camera blocked")), metrics.horizontalAdvance(tr("Camera unblocked"))}));
             cameraSwitch_->setToolTip(tr("The status appears after Linux reports a physical switch change."));
             cameraNotify_ = new QCheckBox(tr("Notify on change"));
-            QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+            QSettings settings = guisettings::open();
             cameraNotify_->setChecked(settings.value(QStringLiteral("home/camera_switch_notifications"), false).toBool());
             connect(cameraNotify_, &QCheckBox::toggled, this, [this](bool enabled) {
-                QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+                QSettings settings = guisettings::open();
                 settings.setValue(QStringLiteral("home/camera_switch_notifications"), enabled);
                 if (enabled && onscreen::visible(this)) startCameraStream();
                 updateCameraDemand();

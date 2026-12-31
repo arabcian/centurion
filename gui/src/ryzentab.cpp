@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "diagsources.h"
+#include "guisettings.h"
 #include "smartwatch.h"
 #include "presetstorage.h"
 #include "consolelog.h"
@@ -713,11 +714,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     msrOn_->setToolTip(tr("Per-core VID (MSR 0xC0010293) and RAPL core/package energy (MSR 0xC001029A/B), the same\n"
                           "registers CoreFreq reads, through the stock msr driver: one root helper per session\n"
                           "(ryzen-co-helper monitor_stream), only while this tab is visible. No CoreFreq module."));
-    msrOn_->setChecked(QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
-                                 QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat).value("ryzen/msr_monitor", false).toBool());
+    msrOn_->setChecked(QSettings(guisettings::file(), QSettings::IniFormat).value("ryzen/msr_monitor", false).toBool());
     connect(msrOn_, &QCheckBox::toggled, this, [this](bool on) {
-        QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                  QSettings::IniFormat).setValue("ryzen/msr_monitor", on);
+        QSettings(guisettings::file(), QSettings::IniFormat).setValue("ryzen/msr_monitor", on);
         if (on && monitorShown()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     recordButton_ = new QPushButton(tr("Record telemetry…"));
@@ -2180,7 +2179,7 @@ QString RyzenTab::ccdName(int ccd) const {
 // firmware update or another CPU can re-rank the cores. Slot keys ("ccd.slot") survive SMT
 // on/off and CPU renumbering.
 static QString guiIni() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 static QString cppcBaseKey() {
     static const QString key = [] {

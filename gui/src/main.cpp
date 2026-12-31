@@ -10,6 +10,7 @@
 // ask the running copy to show its window. A second launch with --window
 // raises the running one, without it exits quietly; if the lock cannot be
 // taken for any other reason the program refuses to start.
+#include "guisettings.h"
 #include "operationevents.h"
 #include "perfprobe.h"
 #include "quickpanel.h"
@@ -270,8 +271,7 @@ static void warnUnknownModel() {
                               .value_or(sysinfo::dmiClean(QStringLiteral("product_family"))
                                             .value_or(sysinfo::dmiClean(QStringLiteral("product_name")).value_or(QStringLiteral("unknown"))));
     std::fprintf(stderr, "centurion: model %s is not in the supported-model list; please report it on GitHub\n", qPrintable(model));
-    QSettings st(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                 QSettings::IniFormat);
+    QSettings st(guisettings::file(), QSettings::IniFormat);
     if (st.value(QStringLiteral("unknown_model/dismissed")).toString() == model) return;
 
     const QString info = sysinfo::reportInfo();

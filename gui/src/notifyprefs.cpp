@@ -1,4 +1,5 @@
 #include "notifyprefs.h"
+#include "guisettings.h"
 
 #include <QSettings>
 #include <QStandardPaths>
@@ -7,8 +8,7 @@
 namespace notifyprefs {
 
 static QSettings guiIni() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                     QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 Prefs load() {

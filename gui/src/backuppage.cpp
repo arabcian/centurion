@@ -1,5 +1,6 @@
 #include "pageparts.h"
 #include "diagsources.h"
+#include "guisettings.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "backuppage.h"
@@ -81,7 +82,7 @@ const Comp COMPS[] = {
 
 QString helper() { return privileged::helperPath(QStringLiteral("backup-helper")); }
 QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 QString human(qint64 bytes) { return QLocale::c().formattedDataSize(bytes, 1, QLocale::DataSizeIecFormat); }
 QString clock(qint64 s) {

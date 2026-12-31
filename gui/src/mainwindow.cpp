@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "consolelog.h"
+#include "guisettings.h"
 #include "privileged.h"
 #include "mainwindow.h"
 #include <QFile>
@@ -427,7 +428,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // Keep startup history independent across the two shells. Migrate the old
     // Experimental preference without changing Classic's previous Home default.
     const QString workspace = theme::experimentalEnabled() ? QStringLiteral("ui/experimental/") : QStringLiteral("ui/classic/");
-    QSettings startupSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings startupSettings = guisettings::open();
     const QString defaultMode = theme::experimentalEnabled() && startupSettings.value(QStringLiteral("ui/restore_last_page"), true).toBool()
         ? QStringLiteral("last") : QStringLiteral("Home");
     const QString mode = startupSettings.value(workspace + QStringLiteral("startup"), defaultMode).toString();
@@ -441,7 +442,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         if (i < 0 || i >= tabs_->count()) return;
         crashlog::setPage(tabs_->tabBar()->tabData(i).toString());
         syncExperimentalNavigation();
-        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+        QSettings settings = guisettings::open();
         settings.setValue(workspace + QStringLiteral("last_page"), tabs_->tabBar()->tabData(i).toString());
     });
     auto *navigationPreferences = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")), this);
@@ -449,7 +450,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(navigationPreferences, &QShortcut::activated, this, &MainWindow::showNavigationPreferences);
     tabs_->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tabs_->tabBar(), &QWidget::customContextMenuRequested, this, [this] { showNavigationPreferences(); });
-    QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings windowSettings = guisettings::open();
     restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
     connect(&operations::events(), &operations::Events::helperChanged, this, &MainWindow::operationHistoryChanged);
@@ -495,8 +496,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) { prepareForSessionEnd(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
         if (isVisible() && !isMinimized())
-            QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+            guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     });
 }
 
@@ -688,8 +688,7 @@ void MainWindow::installExperimentalShell() {
         });
     }
     // A narrow window drops the names by itself; this is the user's own choice.
-    expNamesHidden_ = QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-        .value(QStringLiteral("ui/rail_collapsed"), false).toBool();
+    expNamesHidden_ = guisettings::open().value(QStringLiteral("ui/rail_collapsed"), false).toBool();
     expBar_->setNamesWanted(!expNamesHidden_);
     rebuildExperimentalNavigation();
     syncStatusChips();
@@ -759,8 +758,7 @@ void MainWindow::setNavigationNamesHidden(bool hidden) {
     if (!expBar_ || hidden == expNamesHidden_) return;
     expNamesHidden_ = hidden;
     expBar_->setNamesWanted(!hidden);
-    QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-        .setValue(QStringLiteral("ui/rail_collapsed"), hidden);
+    guisettings::open().setValue(QStringLiteral("ui/rail_collapsed"), hidden);
 }
 
 void MainWindow::showNavigationPreferences() {
@@ -781,7 +779,7 @@ void MainWindow::showNavigationPreferences() {
             }
         }
     }
-    QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings st = guisettings::open();
     const QString key = QStringLiteral("ui/navigation_favorites_v1");
     QStringList favorites = st.value(key).toStringList();
     favorites.removeDuplicates();
@@ -1392,7 +1390,7 @@ void MainWindow::reveal() {
 }
 
 void MainWindow::hideEvent(QHideEvent *e) {
-    if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+    if (!isMinimized()) guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (!isMinimized()) {
         unlock::Manager::instance().lock(true);
         if (lightingAccess_) lightingAccess_->release();
@@ -1402,7 +1400,7 @@ void MainWindow::hideEvent(QHideEvent *e) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
-    if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
+    if (!isMinimized()) guisettings::open().setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (hideOnClose_ && !forceQuit_) {
         if (!confirmStopMeasurements()) { e->ignore(); return; }
         unlock::Manager::instance().lock(true);

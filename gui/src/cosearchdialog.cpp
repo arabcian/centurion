@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "diagsources.h"
+#include "guisettings.h"
 #include "tablefit.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -596,10 +597,10 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     const QString splitterKey = QStringLiteral("ui/co_search_splitter");
-    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings prefs = guisettings::open();
     split->restoreState(prefs.value(splitterKey).toByteArray());
     connect(split, &QSplitter::splitterMoved, split, [split, splitterKey] {
-        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(splitterKey, split->saveState());
+        guisettings::open().setValue(splitterKey, split->saveState());
     });
     v->addWidget(split, 1);
     if (theme::experimentalEnabled()) {

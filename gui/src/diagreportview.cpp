@@ -2,6 +2,7 @@
 #include "edidfields.h"
 #include "glyphs.h"
 #include "acpievents.h"
+#include "guisettings.h"
 #include "hierarchyviewmodel.h"
 #include <QTreeView>
 #include <QSortFilterProxyModel>
@@ -81,7 +82,7 @@ using diag::Level;
 namespace {
 
 QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 const char *color(Level l) {

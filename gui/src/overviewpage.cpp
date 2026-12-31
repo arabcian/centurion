@@ -1,4 +1,5 @@
 #include "overviewpage.h"
+#include "guisettings.h"
 #include "onscreen.h"
 #include "glyphs.h"
 
@@ -91,7 +92,7 @@ struct OverviewInputs {
 };
 
 QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 QString reviewKey(const QString &id) {

@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "guisettings.h"
 #include "pageparts.h"
 #include "glyphs.h"
 #include "onscreen.h"
@@ -187,7 +188,7 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::DnaHelix, "dna-helix"}, {lighting::LiveMode::Glitch, "glitch"}};
 
 QSettings guiSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 QRgb savedColor(const char *key, QRgb fallback) {

@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "guisettings.h"
 #include "onscreen.h"
 #include "glyphs.h"
 #include "lightingtab.h"
@@ -1002,7 +1003,7 @@ void LightingTab::buildUi() {
         if (c.isValid()) { paint_ = c; updatePaintIcon(); }
     });
     connect(savedColors,&QPushButton::clicked,this,[this,savedColors,updatePaintIcon] {
-        QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui"));
+        QSettings s = guisettings::open();
         const QString key=QStringLiteral("lighting/paintPalette");
         QStringList palette;
         static const QRegularExpression rgb(QStringLiteral("^#[0-9a-fA-F]{6}$"));
@@ -1036,7 +1037,7 @@ void LightingTab::buildUi() {
         else { const QColor color(chosen->data().toString()); if(color.isValid()) { paint_=color; updatePaintIcon(); } }
     });
     connect(groupsBtn, &QPushButton::clicked, this, [this, groupsBtn] {
-        QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+        QSettings st = guisettings::open();
         const QString key = QStringLiteral("lighting/keyGroups");
         auto groups = keygroups::parse(st.value(key).toString());
         const auto store = [&] {
