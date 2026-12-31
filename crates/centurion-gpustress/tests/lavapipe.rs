@@ -31,8 +31,22 @@ fn cpu_device() -> Option<Device> {
     pci.map(|pci| Device(pci, guard))
 }
 
-/// stdout lines (parsed), exit code, stderr.
+/// stdout lines (parsed), exit code, stderr. This "GPU" is the processor: a pass can take longer than the test's seconds on
+/// a slow one, or on one that a package build keeps busy. That is no answer about the tool, so it gets more time then.
 fn run(args: &[&str]) -> (Vec<Value>, i32, String) {
+    let late = |lines: &[Value]| lines.last().is_some_and(|l| matches!(l["reason"].as_str(), Some("too_slow" | "timeout"))
+        || l["msg"].as_str().is_some_and(|m| m.starts_with("time expired before")));
+    let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    let mut out = run_once(&args);
+    for _ in 0..2 {
+        if !late(&out.0) { break; }
+        if let Some(i) = args.iter().position(|a| a == "--seconds") { args[i + 1] = (args[i + 1].parse::<u64>().unwrap() * 3).to_string(); }
+        out = run_once(&args);
+    }
+    out
+}
+
+fn run_once(args: &[String]) -> (Vec<Value>, i32, String) {
     let out = Command::new(BIN).args(args).output().unwrap();
     let lines = String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).expect("one JSON object per line")).collect();
     (lines, out.status.code().unwrap(), String::from_utf8(out.stderr).unwrap())

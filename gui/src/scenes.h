@@ -86,6 +86,8 @@ struct ApprovalRequest {
     QJsonObject payload;   // without the routing flags ("scene", "approve", "hold")
     bool tested = false;   // approved by keeping a trial on the CPU page, not by applying the scene
 };
+/// Applies a saved NVIDIA profile; also what game mode sends without a scene.
+QJsonObject gpuCurveRequest(const QString &name);
 
 QString dir();
 bool locked(const QString &name);
@@ -395,6 +397,7 @@ private:
     QString gpuDeferBlocker_;                                   // first unsafe prerequisite, not every partial component
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
+    bool gpuDeferApprove_ = false;  // approveSteps_ of that apply
     int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0, gpuDeferSleepWaits_ = 0;
     qint64 gpuDeferSince_ = 0;  // TrialBar::nowMs() when the curve was put off
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending

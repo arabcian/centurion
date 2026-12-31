@@ -71,7 +71,8 @@ build() {
 
 check() {
   cd "$_source_dir"
-  cargo test --frozen --release
+  # In a folder of their own and without LTO: fat LTO for every test program takes longer than the package itself.
+  CARGO_TARGET_DIR=target/tests CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --frozen --release
 }
 
 package() {

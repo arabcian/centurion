@@ -93,7 +93,8 @@ cargo build --release --frozen --offline
 %cmake_build
 
 %check
-cargo test --release --frozen --offline
+# In a folder of their own and without LTO: fat LTO for every test program takes longer than the package itself.
+CARGO_TARGET_DIR=target/tests CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --release --frozen --offline
 desktop-file-validate %{buildroot}%{_datadir}/applications/centurion.desktop
 
 %install
@@ -117,6 +118,11 @@ rm -r %{buildroot}%{_sysconfdir}/init.d
 if [ $1 -eq 0 ]; then
     printf '%s' '{"op":"restore"}' | %{_libexecdir}/centurion/tune-helper >/dev/null 2>&1 \
         || echo "centurion: warning: tune restore failed; some knobs may stay changed until reboot" >&2
+    # Health > Misc settings have a record of their own.
+    if [ -e /var/lib/centurion/testing-changes.json ]; then
+        printf '%s' '{"op":"testing_restore","all":true}' | %{_libexecdir}/centurion/tune-helper >/dev/null 2>&1 \
+            || echo "centurion: warning: Misc restore failed; some settings may stay changed until reboot" >&2
+    fi
 fi
 
 %postun

@@ -2340,13 +2340,14 @@ QString keyboardBacklight(const QString &root) { return rd(root, QStringLiteral(
 
 QMap<uint, QStringList> wmiInventory(const QString &root) {
     const QString base = QStringLiteral("/sys/bus/wmi/devices/");
-    const QRegularExpression guid(QStringLiteral(R"(^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$)"));
+    const QRegularExpression guid(QStringLiteral(R"(^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?=$|-[0-9]+$))"));  // newer kernels number every device
     QMap<uint, QStringList> out;
     for (const auto &device : diagsrc::dir(root + base, {QStringLiteral("*")}, 256)) {
-        if (!guid.match(device).hasMatch()) continue;
+        const auto name = guid.match(device);
+        if (!name.hasMatch()) continue;
         bool ok = false;
         const uint code = rd(root, base + device + QStringLiteral("/notify_id")).toUInt(&ok, 16);
-        if (ok && code <= 255) out[code] << device;
+        if (ok && code <= 255 && !out[code].contains(name.captured())) out[code] << name.captured();
     }
     return out;
 }

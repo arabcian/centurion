@@ -1,8 +1,19 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 30 Aralık 2026 güncellemesi
+
+Toplam 594 ayar tanımı var. Bu sürümde eklenen iki satır elle seçilir; yerleşik profiller, kalibrasyon ve Autotune bunları seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez.
+
+| Sayfa | Anahtar | Kapsam ve sınırlar |
+|---|---|---|
+| Kernel Tuning | `kernel.watchdog_cpumask` | Kilitlenme algılayıcısının izlediği işlemciler: hepsi, bir CCD ya da P / E çekirdekleri. Dışarıda kalan işlemcideki takılma bildirilmez. |
+| Network Tuning | `net.tcp_ecn_option` | 0–2. Yalnız `net.tcp_ecn` 3, 4 veya 5 iken etkilidir. |
+
+Değişen satırlar: `net.tcp_ecn` Accurate ECN olan çekirdekte 5'e kadar gider, ötekilerde sınır 2'dir. `cpu.rapl_pl1` ve `cpu.rapl_pl2` satırlarının üst sınırı donanım yazılımının `ppt_pl1_spl` / `ppt_pl2_sppt` aralığından gelir; aralık yoksa sınır, işlemcinin anma gücü (TDP) ile açılıştaki değerin büyüğüdür, ikisi de bilinmiyorsa yazılmaz. Bu iki satır MSR ve MMIO değerlerinden düşük olanını gösterir. `pci.link_cap*` satırları, bağlantı noktasından yavaş bir aygıtı sınırlama saymaz.
+
 ## 26 Aralık 2026 güncellemesi
 
-Toplam 592 ayar tanımı var; 223 satır ikinci turda eklendi, listesi [en sonda](#elle-ayarlanan-satırlar-223). Bu bölüm ilk turu (362) anlatır. Değerler çekirdek kaynağından ve belgelerinden seçildi; etkileri henüz bir makinede ölçülmedi.
+Toplam 592 ayar tanımı vardı; 223 satır ikinci turda eklendi, listesi [en sonda](#elle-ayarlanan-satırlar-223). Bu bölüm ilk turu (362) anlatır. Değerler çekirdek kaynağından ve belgelerinden seçildi; etkileri henüz bir makinede ölçülmedi.
 
 | Sayfa | Anahtar | Kapsam ve sınırlar |
 |---|---|---|

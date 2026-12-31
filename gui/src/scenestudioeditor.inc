@@ -169,7 +169,8 @@ void ScenesTab::editStudio() {
     field(actions,"exit",tr("On exit"));
     field(actions,"restore",tr("On restore"));
     check(actions,"recover",tr("Restore power profile and screen brightness on failure (except lighting errors)"));
-    auto *rules = page(tr("Adaptive"),tr("On AC, step from Performance or Balanced Performance to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules."));
+    auto *rules = page(tr("Adaptive"),tr("On AC, step from %1 or %2 to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.")
+        .arg(HomeTab::profileLabel(QStringLiteral("performance")),HomeTab::profileLabel(QStringLiteral("balanced-performance"))));
     check(rules,"adaptive",tr("Enable temperature control"));
     number(rules,"cpuLimit",tr("CPU limit (°C)"),50,100,85);
     number(rules,"gpuLimit",tr("GPU limit (°C)"),45,95,78);
@@ -247,10 +248,11 @@ void ScenesTab::healthReport() {
         }
         if (!s.platformProfile.isEmpty() && !win_->home()->offeredProfiles().contains(s.platformProfile))
             warn(tr("Unavailable power profile · %1").arg(s.platformProfile));
+        if (changesMeaning(s.platformProfile)) warn(meaningNote());
         if (s.studio.contains("mode") && s.refresh>0) warn(tr("Display mode overrides refresh rate"));
         if (s.studio.contains("effect") && (s.lightProfile>=0 || !s.zone4.isEmpty())) warn(tr("Live effect follows static lighting"));
         if (s.studio.contains("adaptive") && s.platformProfile!="performance" && s.platformProfile!="balanced-performance")
-            warn(tr("Adaptive control needs Performance or Balanced Performance"));
+            warn(tr("Adaptive control needs %1 or %2").arg(HomeTab::profileLabel(QStringLiteral("performance")),HomeTab::profileLabel(QStringLiteral("balanced-performance"))));
         if (s.studio.contains("workload")) {
             const auto other = scenes::load(s.studio.value("workload").toString());
             const auto target = other ? scenes::resolve(*other) : std::nullopt;

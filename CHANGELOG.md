@@ -7,6 +7,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Backported from experimental
 
+#### Security: a locked window applies approved NVIDIA profiles only
+- **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
+  applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for
+  the page, the tray, scenes and game mode. A profile saved with other values waits for approval again.
+- **After this update, apply each NVIDIA profile you use once from the unlocked window**: the ones in scenes, and "GAMING" for game mode. *Waiting for
+  approval…* lists both, and its count in Optimizations → Presets includes them. Apply Profile asks for the PIN when the profile is not approved.
+
+#### Fixed: udev rules, uninstall and the write log
+- **Health, configuration files:** a new udev rule can no longer start a systemd unit (`TAG+="systemd"`, `ENV{SYSTEMD_WANTS}`, `IMPORT{file}`) or open a
+  device to the logged-in user (`TAG+="uaccess"`, `SECLABEL`). Rules a file already has stay as they are.
+- **Uninstall:** Health → Misc settings go back to their earlier values too, not only Optimize.
+- **Write log:** `writes.log`, which every user can read, no longer names the directory of a backup or a restore.
+
+#### Fixed: power limits and imported game settings
+- **Optimize, RAPL PL1/PL2:** where the laptop's firmware names no range, a value up to 250 W was accepted. The CPU's rated power or the value at
+  startup, whichever is higher, is the most now. Where neither is known, nothing is written. Laptops whose firmware names a range are unchanged.
+- **Scenes, Import:** a bundle that changes settings when a game starts (game scene, CPU or GPU curve) asks first and is imported switched off unless
+  you turn it on.
+
+#### Fixed: tests that failed while a package was being built
+- The tests that run during the build no longer depend on the laptop that builds. They read its model name, its power limits and its default font, so a
+  Legion Pro 5 16IRX8 failed tests that pass elsewhere. A slow or busy processor now gets more time in the GPU stress tool's software test.
+
+#### Fixed: Health Center, Throttling reasons
+- A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
+
 #### Fixed: ways back that could be lost
 - **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
   previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
@@ -19,6 +45,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   commands. New: an index of `docs/`, CONTRIBUTING and SECURITY.
 
 #### Lenovo firmware
+- **Lenovo's firmware interfaces are found again on kernels that number every WMI device** (`CONFIG_ACPI_WMI_LEGACY_DEVICE_NAMES` off, as in Gentoo's
+  distribution kernel 6.18). The fan curve, fan speeds, firmware switches, lights, GPU limits and the capability list were reported as missing there, on
+  every model. The list of WMI notifications in Health was empty for the same reason.
+- **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN47WW is supported like KWCN54WW.** The ACPI tables in Lenovo's two BIOS packages hold the same Lenovo
+  firmware methods, line for line. Full Speed, iGPU mode, Over Drive, cTGP, the Dynamic Boost ceiling, PL1 tau, the firmware switches and lights follow
+  the rules KWCN54WW has. The GPU mode (MUX) switch stays off: this BIOS answers the support question with 2, and what 2 means is not known.
+  Not yet tried on a laptop.
+- **On any other BIOS this laptop is read-only on the firmware's own methods**, because those ACPI tables were not read. Values are shown; power profiles,
+  Custom mode and the charge type work through the kernel's own interfaces.
+- **PL1 and PL2 of the Legion Pro 5 16IRX8 (KWCN47WW and KWCN54WW) are read and written with the firmware's own method**, within the kernel's range. The
+  kernel (seen in Linux 6.18) asks this BIOS with an id it does not know, so it showed 0 and its writes were lost without an error. Mapped from the
+  BIOS's ACPI tables, not yet tried on a laptop.
+- **The fan curve of the Legion Pro 5 16IRX8 can be written on every KWCN BIOS**, in the Custom profile only. The
+  calls are those of Lenovo Legion Toolkit, which has no BIOS limit for this model, and the table is read back twice. A table the firmware has not
+  filled yet is explained instead of being called unsupported. Not yet tried by Centurion on this laptop.
+- **Four more limits on the Legion Pro 5 16IRX8 (KWCN47WW and KWCN54WW), in Custom only:** the CPU limit while CPU and GPU are both loaded, the CPU and
+  the GPU temperature limit, and the extra total power on the full-power adapter. Range, step and default come from the BIOS's own list, a limit it does
+  not list is not written, and every value is read back. The CPU temperature limit shares a register with *TCC offset* and Intel Undervolt; the
+  page says so when they differ. Mapped from KWCN54WW's ACPI tables, not yet tried on a laptop.
+- **The "Custom in Fn+Q" switch is shown on this laptop only if the BIOS lists it.**
+- **The profile the kernel calls `performance` is named Extreme where it is Extreme.** Kernels before Linux 7.0 use that word for Lenovo's Extreme mode
+  and `balanced-performance` for Performance, when both are offered. Home, tray, scenes and the game overlay now say what the profile does; what is
+  written stays the same. A scene that uses `performance` there warns that the word changes its meaning with Linux 7.0.
+- A limit the kernel lists without a range (0 to 0) says "Not supported by this BIOS".
 - **Legion Pro 5 16IRX8 (82WK) with BIOS KWCN54WW: lid logo light, white keyboard backlight level, GPU power limits and PL1 tau.** Mapped from that BIOS's
   ACPI tables and not yet tried on a laptop. cTGP and the Dynamic Boost ceiling take only the values the BIOS lists for the installed GPU (RTX 4070:
   115 W + 25 W = 140 W), PL1 tau only its 13 time steps from 20 to 160 s. These three need no kernel attribute, so they also work before Linux 7.1. The
@@ -26,6 +76,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   A value outside those lists is refused even if the kernel reports a wider range, and nothing is written while the present value is implausible.
 - **Lights the laptop does not have are no longer shown.** The white backlight level and the logo switch follow the firmware's own list of lights, and
   the white backlight level is never shown on a Legion Pro 7, whose keyboards are all RGB.
+
+#### Intel
+- **Turbo switched off by the firmware is recognised** (MSR 0x1A0 bit 38). Optimize, Undervolt and Health Center say so, and Optimize no longer
+  tries to switch on what Linux cannot.
+- **PL4 is found where only the MMIO copy of the limits has it**, as on Raptor Lake HX. The stock value remembers its interface; the two are never mixed.
+- **PL1 and PL2 in Optimize:** the CPU's rated power (TDP) is no longer taken for the highest value allowed. The ceiling is the one the laptop's firmware
+  names. The row shows the lower of the MSR and MMIO limits, the one the CPU follows, and lists both.
+
+#### Optimize
+- **New: Lockup watchdog CPUs** (`kernel.watchdog_cpumask`, Kernel Tuning) keeps the lock-up detector's timer off the game's cores, and **AccECN counters
+  in the TCP header** (`net.tcp_ecn_option`, Network Tuning). TCP ECN takes 3, 4 and 5 where the kernel has Accurate ECN. No preset sets any of them.
+- **PCIe link speed cap:** a device that is slower than its port no longer reads as a cap that somebody set.
+
+#### Health and hardware report
+- An NVMe drive that reports 0 °C counts as having no sensor, and a trip point of 0 °C is ignored.
+- `lpm-collect.sh` collects the size of HID feature reports, and disassembles the ACPI tables one by one when they cannot be read together.
 
 #### Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

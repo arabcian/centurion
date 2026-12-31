@@ -354,6 +354,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(home_, &HomeTab::whatsNewRequested, this, [this] { showWhatsNew(false); });
     connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
     connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, &MainWindow::showApprovalList);
+    connect(optimize_, &OptimizeTab::approvalCountRequested, this, [this] { collectApprovals([](const presetapprovals::Report &) {}); });
     connect(optimize_, &OptimizeTab::settingRequested, this, &MainWindow::openSetting);
     connect(optimize_, &OptimizeTab::attentionRequested, this, [this] { showTab(QStringLiteral("Optimizations")); });
     connect(optimize_, &OptimizeTab::sceneRequested, this, [this](const QString &name) {
@@ -945,7 +946,7 @@ void MainWindow::syncStatusChips() {
 void MainWindow::refreshStatusChipTheme() {
     if (!expProfileChip_) return;
     const QString profile = expProfileChip_->property("profileId").toString();
-    if (!profile.isEmpty()) expProfileChip_->setIcon(experimentalui::dotIcon(QColor(theme::profileAccent(profile))));
+    if (!profile.isEmpty()) expProfileChip_->setIcon(experimentalui::dotIcon(QColor(theme::profileAccent(pp::meaning(profile)))));
 }
 
 QStringList MainWindow::activeOperations() const {
@@ -1218,7 +1219,7 @@ void MainWindow::collectApprovals(std::function<void(const presetapprovals::Repo
         if (!approvalsChecking_) optimize_->setPresetApprovalCheck(false, result == presetapprovals::CheckResult::Complete);
         if (result == presetapprovals::CheckResult::Failed)
             report.notes << tr("The approved copies of the presets could not be checked.");
-        struct Asked { QString scene; scenes::ApprovalRequest request; };
+        struct Asked { QString scene; scenes::ApprovalRequest request; bool game = false; };
         QList<Asked> asked;
         QJsonArray payloads;
         QMap<QString, QStringList> sceneUse;
@@ -1233,12 +1234,17 @@ void MainWindow::collectApprovals(std::function<void(const presetapprovals::Repo
                 payloads.append(request.payload);
             }
         }
+        if (const auto name = OptimizeTab::gameGpuProfile(); !name.isEmpty()) {
+            asked.append({name, {QStringLiteral("GPU curve"), scenes::gpuCurveRequest(name)}, true});
+            payloads.append(asked.last().request.payload);
+        }
         report.waiting = optimize_->waitingApprovals(sceneUse);
-        if (asked.isEmpty()) { done(report); return; }
+        const auto presets = report.waiting.size();
+        if (asked.isEmpty()) { optimize_->setOtherApprovals(0); done(report); return; }
         // Root keeps these approvals as digests only it can read: it answers yes or no for each exact request.
         privileged::run(privileged::helperPath(QStringLiteral("tune-profile-helper")),
                         QJsonObject{{"op", "scene_approvals"}, {"payloads", payloads}}, this,
-                        [report, asked, done](const privileged::Result &r) mutable {
+                        [this, report, asked, presets, done](const privileged::Result &r) mutable {
             const auto approved = r.json.value("approved").toArray();
             if (!r.ok() || approved.size() != asked.size()) {
                 report.notes << tr("The approvals of the scenes could not be checked: %1").arg(r.message());
@@ -1246,13 +1252,17 @@ void MainWindow::collectApprovals(std::function<void(const presetapprovals::Repo
                 return;
             }
             if (!r.json.value("pin_set").toBool()) report.notes << tr("No unlock PIN is set yet. Set one with the lock button at the top first.");
-            // One row per scene, and one for each trial, which is approved elsewhere.
+            // One row per scene, and one for each trial and the games' GPU profile, which are approved elsewhere.
             QStringList order;
             QMap<QString, QStringList> steps;
             QList<Waiting> trials;
             for (qsizetype i = 0; i < asked.size(); ++i) {
                 if (approved.at(i).toBool()) continue;
-                const auto &[scene, request] = asked.at(i);
+                const auto &[scene, request, game] = asked.at(i);
+                if (game) {
+                    trials.append({Waiting::GameGpu, scene, tr("Not applied with these values from the unlocked window"), tr("Game launches")});
+                    continue;
+                }
                 if (request.tested) {
                     const auto params = request.payload.value("params").toObject();
                     trials.append({Waiting::CpuTrial, scene, tr("Not tested and approved for the power mode %1: %2")
@@ -1267,6 +1277,7 @@ void MainWindow::collectApprovals(std::function<void(const presetapprovals::Repo
             for (const auto &scene : order)
                 report.waiting.append({Waiting::Scene, scene, tr("Not approved with these values: %1").arg(steps.value(scene).join(QStringLiteral(", "))), {}});
             report.waiting += trials;
+            optimize_->setOtherApprovals(int(report.waiting.size() - presets));
             done(report);
         });
     });

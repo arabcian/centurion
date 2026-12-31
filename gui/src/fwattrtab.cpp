@@ -113,7 +113,12 @@ static QString pendingNextBootReport(const QJsonObject &tunes) {
 }
 
 static const QString BASE = qEnvironmentVariableIsSet("CENTURION_FWATTR_BASE")
-    ? qEnvironmentVariable("CENTURION_FWATTR_BASE") : QStringLiteral("/sys/class/firmware-attributes");
+    ? qEnvironmentVariable("CENTURION_FWATTR_BASE")
+#ifdef CENTURION_HOME_TEST  // never the limits of the machine that builds
+    : QStringLiteral("/nonexistent-centurion-test");
+#else
+    : QStringLiteral("/sys/class/firmware-attributes");
+#endif
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("fwattr-helper")); }
 static QString gpuHelperPath() { return privileged::helperPath(QStringLiteral("legion-gpu-helper")); }
@@ -131,7 +136,16 @@ static const WmiKnob WMI_KNOBS[] = {
     {"gpu_nv_ppab", "boost_up", 1, 25},
     {"gpu_nv_cpu_boost", "boost_down", 1, 25},
     {"ppt_pl1_tau", "pl1_tau", 20, 160},
+    // legion_wmi::KWCN_LIMITS. These bounds only hold until the helper has read the firmware's own list.
+    {"ppt_cpu_cl", "cpu_cl", 5, 200}, {"cpu_temp", "cpu_temp", 60, 105}, {"gpu_temp", "gpu_temp", 60, 95}, {"gpu_nv_ac_offset", "ac_offset", 1, 150},
 };
+/// The knobs that exist only on the 16IRX8.
+static bool kwcnKnob(const QString &attr) {
+    return attr == QLatin1String("ppt_pl1_tau") || attr == QLatin1String("ppt_cpu_cl") || attr == QLatin1String("cpu_temp")
+        || attr == QLatin1String("gpu_temp") || attr == QLatin1String("gpu_nv_ac_offset");
+}
+/// The three GPU limits the kernel lists without a range, on every model that has them.
+static bool zeroRangeKnob(const QString &attr) { return attr.startsWith(QLatin1String("gpu_nv_")) && !kwcnKnob(attr); }
 // Shown, never written (not even by a scene): dgpu_enable is the same firmware call as
 // GameZone NotifyDGPUStatus — a write runs \_SB.GZFD.HTPL, which ejects the dGPU from the
 // bus or bus-checks it back (a hot-unplug, not a setting); dgpu_didvid is an identifier;
@@ -164,10 +178,17 @@ static QString rangeCacheMachine() {
     const auto id = [](const char *f) { return sysinfo::dmi(QString::fromLatin1(f)).value_or(QString()).trimmed(); };
     return id("product_name") + QLatin1Char('|') + id("bios_version");
 }
-/// PL1 tau is written only on the BIOS whose tables list its values (legion_wmi::allowed_values): 16IRX8, KWCN54WW.
-static bool knobHere(const WmiKnob &k) {
+/// 16IRX8 with a BIOS whose tables were read (machine::kwcn_firmware).
+static bool kwcnFirmware() {
     const QString machine = rangeCacheMachine();
-    return k.key != QLatin1String("pl1_tau") || (machine.startsWith(QLatin1String("82WK")) && machine.endsWith(QLatin1String("|KWCN54WW")));
+    return machine.startsWith(QLatin1String("82WK")) && (machine.endsWith(QLatin1String("|KWCN47WW")) || machine.endsWith(QLatin1String("|KWCN54WW")));
+}
+/// PL1 tau and the four limits after it are written only on the BIOS whose tables list their values
+/// (legion_wmi::allowed_values, firmware_range).
+static bool knobHere(const WmiKnob &k) { return !kwcnKnob(QString::fromLatin1(k.attr)) || kwcnFirmware(); }
+/// PL1 and PL2 there: the kernel's current_value is not the firmware's (legion_wmi::kernel_id_misses).
+static bool kernelIdMisses(const QString &attr) {
+    return (attr == QLatin1String("ppt_pl1_spl") || attr == QLatin1String("ppt_pl2_sppt")) && kwcnFirmware();
 }
 static QJsonObject readRangeCache() {
     QFile f(rangeCacheFile());
@@ -226,7 +247,10 @@ QList<FwAttr> FwattrTab::discover() {
             // even if a future driver supplies a nonzero scalar increment.
             f.ranged = !(*mn == 0 && *mx == 0);
             if (readOnlyAttr(name)) { f.readOnly = true; f.ranged = false; out.append(f); continue; }
-            if (!f.ranged)
+            if (f.ranged && kernelIdMisses(name)) {
+                f.wmiKey = name == QLatin1String("ppt_pl1_spl") ? QStringLiteral("spl") : QStringLiteral("sppt");
+                f.wmiMin = f.min; f.wmiMax = f.max;
+            } else if (!f.ranged || ((f.current < f.min || f.current > f.max) && kwcnKnob(name) && name != QLatin1String("ppt_pl1_tau")))
                 for (const WmiKnob &k : WMI_KNOBS)
                     if (name == QLatin1String(k.attr) && knobHere(k)) { f.wmiKey = QString::fromLatin1(k.key); f.wmiMin = k.lo; f.wmiMax = k.hi; }
             out.append(f);
@@ -259,6 +283,17 @@ QList<FwAttr> FwattrTab::discover() {
         out.append(f);
     }
     return out;
+}
+
+/// What the row of the 16IRX8's own limits says. From the ACPI tables of its BIOS; none of it was measured.
+static QString kwcnTip(const QString &attr) {
+    const QString about = attr == QLatin1String("ppt_cpu_cl") ? FwattrTab::tr("CPU power limit the firmware applies instead of PL1 while CPU and GPU are both loaded, as in games.")
+        : attr == QLatin1String("cpu_temp") ? FwattrTab::tr("CPU temperature limit. The firmware writes it into the same CPU register as Optimizations (cpu.tcc_offset) and "
+                                                            "Intel Undervolt: the last write counts, so set it in one place only.")
+        : attr == QLatin1String("gpu_temp") ? FwattrTab::tr("Temperature at which the NVIDIA GPU slows down. Needs the GPU to be on.")
+        : FwattrTab::tr("Power CPU and GPU may draw together beyond the base budget. Only with the full-power adapter: a higher value can drain the "
+                        "battery while plugged in.");
+    return about + QLatin1Char('\n') + FwattrTab::tr("Written through Lenovo WMI (acpi_call) in Custom only and read back; range and default come from this BIOS's own list.");
 }
 
 static QString category(const QString &n) {
@@ -858,9 +893,12 @@ void FwattrTab::rebuild() {
                 auto *label = new QLabel(board ? look.title : a.displayName);
                 QString tip = QStringLiteral("%1\nmin=%2  max=%3  step=%4  default=%5")
                                   .arg(a.name).arg(a.min).arg(a.max).arg(a.step).arg(a.def);
-                if (a.viaWmi()) tip += QStringLiteral("\n⚙ no firmware range — written via Lenovo WMI (acpi_call), range %1–%2").arg(a.wmiMin).arg(a.wmiMax);
+                if (a.viaWmi() && kwcnKnob(a.name) && a.name != QLatin1String("ppt_pl1_tau")) tip = a.name + QLatin1Char('\n') + kwcnTip(a.name);
+                else if (a.viaWmi() && a.ranged) tip += QStringLiteral("\n⚙ read and written via Lenovo WMI (acpi_call): the kernel's value is not this BIOS's");
+                else if (a.viaWmi()) tip += QStringLiteral("\n⚙ no firmware range — written via Lenovo WMI (acpi_call), range %1–%2").arg(a.wmiMin).arg(a.wmiMax);
                 else if (a.readOnly) tip += QStringLiteral("\n🔒 read-only here: a status value, or a write that is a hardware action (dgpu_enable hot-unplugs the GPU)");
-                else if (!a.ranged) tip += QStringLiteral("\n⚠ firmware reports no valid range for this attribute");
+                else if (!a.ranged) tip += a.max == 0 && a.current == 0 && a.def == 0 ? QStringLiteral("\nthe firmware reports 0 for the value, the range and the default: this BIOS does not use the limit")
+                                                                       : QStringLiteral("\n⚠ firmware reports no valid range for this attribute");
                 label->setToolTip(board ? a.displayName + QLatin1Char('\n') + tip : tip);
                 if (!board) g->addWidget(label, r, 0);
 
@@ -877,8 +915,11 @@ void FwattrTab::rebuild() {
                                                                          "QSlider::sub-page:horizontal:disabled { background: %2; }").arg(theme::PURPLE, theme::BG4); });
                     if (!board) g->addWidget(slider, r, 1);
                 } else {
-                    noRange = new QLabel(tr("⚠ no range"));
-                    noRange->setProperty("tone", "warn");
+                    // All zero: the firmware lists the limit and does nothing with it (PL3 on the 16IRX8), which is no fault.
+                    const bool absent = !a.readOnly && a.current == 0 && a.def == 0 && a.min == 0 && a.max == 0;
+                    noRange = new QLabel(absent ? tr("Not supported by this BIOS") : tr("⚠ no range"));
+                    if (absent) noRange->setProperty("role", "muted");
+                    else noRange->setProperty("tone", "warn");
                     if (!board) g->addWidget(noRange, r, 1);
                 }
                 auto *spin = new QSpinBox;
@@ -900,7 +941,7 @@ void FwattrTab::rebuild() {
                 auto *def = board ? new limitui::GlyphKey(QStringLiteral("undo"), a.def >= lo ? tr("Back to the default, %1").arg(a.def) : tr("Default"))
                                    : new QPushButton(tr("Default"));
                 if (!board) def->setMinimumWidth(std::max(72, def->sizeHint().width()));
-                connect(def, &QPushButton::clicked, spin, [spin, d = a.def] { spin->setValue(d); });
+                connect(def, &QPushButton::clicked, spin, [this, index, spin] { spin->setValue(rows_.at(index).info.def); });
                 if (!board) g->addWidget(def, r, 4);
                 // No authoritative range → nothing safe to offer: whole row disabled.
                 if (!a.ranged && !a.viaWmi()) { spin->setEnabled(false); apply->setEnabled(false); }
@@ -991,7 +1032,7 @@ void FwattrTab::rebuild() {
             }
             // Explain the WMI rows right under the box that contains them.
             bool anyWmi = false;
-            for (const FwAttr &a : items) anyWmi |= a.viaWmi() && !isTau(a);  // the note is about the GPU limits
+            for (const FwAttr &a : items) anyWmi |= a.viaWmi() && !a.ranged && zeroRangeKnob(a.name);  // the note is about the GPU limits
             if (anyWmi) {
                 auto *note = new QLabel(tr("<span style='color:%1'>⚙</span> <b>cTGP</b>, <b>power performance aware boost</b> and <b>GPU to CPU dynamic "
                     "boost</b> are reported by the firmware without a valid range (min = max = 0), so the kernel refuses "
@@ -1425,7 +1466,8 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                 for (const auto &a : allowed) row.info.wmiAllowed << a.toInt();
                 int step = 0;  // the largest one that reaches every listed value
                 for (const int a : std::as_const(row.info.wmiAllowed)) step = std::gcd(step, a - row.info.wmiAllowed.first());
-                row.spin->setSingleStep(std::max(1, step));
+                row.spin->setSingleStep(std::max({1, step, o.value("step").toInt()}));
+                if (row.info.def <= 0) row.info.def = o.value("default").toInt();  // from the firmware's list; 0 = unknown
                 row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
             }
             row.spin->setEnabled(row.wmiWritable);
@@ -1433,6 +1475,12 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
             if (row.apply) row.apply->setEnabled(row.wmiWritable);
             refreshDefault(row, row.wmiWritable);
             row.spin->setToolTip(row.wmiWritable ? QString() : why);
+            if (const int holds = o.value("cpu_holds").toInt(); have && holds > 0) {
+                const QString conflict = tr("The CPU itself limits at %1 °C now: Optimizations (cpu.tcc_offset) or Intel Undervolt wrote the same register. "
+                                            "The last write counts, so set the temperature limit in one place only.").arg(holds);
+                row.spin->setToolTip(conflict);
+                showStatus(conflict, 10000);
+            }
         }
         refreshDrafts();
         if (!wmiReady_ && r.reached) showStatus("acpi_call not loaded — the three WMI-handled GPU attributes are read-only (modprobe acpi_call).", 8000);

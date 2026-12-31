@@ -690,6 +690,14 @@ void Page::about() {
     if (!stock.isEmpty()) fact(about_, tr("Stock"), shown(*r, stock));
     if (!r->current.isEmpty()) fact(about_, tr("Now"), shown(*r, r->current));
     else if (r->debugfs && r->available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }
+    // A power limit stands in two places, and the CPU follows the lower one; its rated power is no limit.
+    const QJsonObject rapl = r->last.value("rapl").toObject();
+    for (const auto &s : rapl.value("sources").toArray()) {
+        const QJsonObject source = s.toObject();
+        const QString watts = tr("%1 W").arg(source.value("watts").toInteger());
+        fact(about_, source.value("name").toString(), source.value("enabled").toBool(true) ? watts : tr("%1, switched off").arg(watts));
+    }
+    if (const qint64 tdp = rapl.value("tdp").toInteger(); tdp > 0) fact(about_, tr("Rated power (TDP)"), tr("%1 W").arg(tdp));
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
     if (tab_->ownStock(*r)) fact(about_, tr("Stock"), tr("each device its own"));
@@ -700,6 +708,7 @@ void Page::about() {
         const QString by = r->limits.value("by").toString();
         QStringList more;
         if (!by.isEmpty()) more << (by == QLatin1String("kernel") ? tunerefusal::tr("The limit comes from the kernel.") : by == QLatin1String("driver") ? tunerefusal::tr("The limit comes from the driver.")
+                                    : by == QLatin1String("firmware") ? tunerefusal::tr("The limit comes from the firmware.")
                                     : by == QLatin1String("centurion") ? tr("The limit is the safety check of Centurion.") : tunerefusal::tr("The limit comes from “%1”.").arg(titleOf(by)));
         if (r->step.isString()) more << tr("The kernel takes powers of two.");
         else if (r->step.toInteger() > 1) more << tr("In steps of %1.").arg(r->step.toInteger());
@@ -1794,7 +1803,7 @@ void Page::fillPresets() {
     }
     QMap<QString, QStringList> used;
     for (const QString &scene : scenes::names()) if (const auto s = scenes::load(scene); s && s->tuning.kind == scenes::Choice::Profile) used[s->tuning.name] << scene;
-    const int waiting = int(tab_->waitingApprovals(used).size());
+    const int waiting = int(tab_->waitingApprovals(used).size()) + tab_->otherApprovals();
     const auto entry = [&](const QString &name) {
         tunerail::Entry e{name, tr("%n setting(s)", nullptr, int(tab_->presetObject(name).value("values").toObject().size())), {}, name == active ? tr("active") : QString(), {}};
         if (used.contains(name)) e.marks << QStringLiteral("overview");

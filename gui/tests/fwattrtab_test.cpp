@@ -67,6 +67,9 @@ int firmwareHelper(char **argv) {
             values["pl1_tau"] = QJsonObject{{"min", 20}, {"max", 160}, {"value", ec.value("pl1_tau")}, {"writable", true}, {"allowed", QJsonArray{20, 24, 28, 32, 40, 48, 56, 160}}};
             reply["pl1_tau_s"] = ec.value("pl1_tau");
         }
+        if (ec.contains("spl")) values["spl"] = QJsonObject{{"min", 15}, {"max", 120}, {"value", ec.value("spl")}, {"writable", true}};
+        if (ec.contains("cpu_cl")) values["cpu_cl"] = QJsonObject{{"min", 15}, {"max", 110}, {"step", 1}, {"default", 55}, {"value", ec.value("cpu_cl")}, {"writable", true}};
+        if (ec.contains("cpu_temp")) values["cpu_temp"] = QJsonObject{{"min", 85}, {"max", 100}, {"step", 1}, {"default", 97}, {"value", ec.value("cpu_temp")}, {"writable", true}, {"cpu_holds", 90}};
         reply["acpi"] = true;
         reply["values"] = values;
     } else if (op == "check" || op == "apply") {
@@ -234,9 +237,12 @@ static void limits(FwattrTab &f) {
     CHECK(json("ec.json").value("ctgp") == 120 && row(f, "gpu_nv_ctgp").info.current == 120);
     // PL1 tau: a row of its own on the 16IRX8's BIOS only, instead of the read-only one.
     const auto hasTau = [&] { return std::any_of(f.rows_.cbegin(), f.rows_.cend(), [](const auto &r) { return r.info.name == QLatin1String("ppt_pl1_tau"); }); };
-    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN54WW"));
+    const QString machine = std::exchange(fwattrTestMachine, QStringLiteral("82WK|KWCN47WW"));
     auto withTau = json("ec.json");
     withTau["pl1_tau"] = 56;
+    withTau["spl"] = 72;
+    withTau["cpu_cl"] = 60;
+    withTau["cpu_temp"] = 97;
     put("ec.json", withTau);
     CHECK(!hasTau() && f.tauSlider_);
     f.rebuild();
@@ -246,9 +252,33 @@ static void limits(FwattrTab &f) {
     row(f, "ppt_pl1_tau").apply->click();
     idle(f);
     CHECK(json("ec.json").value("pl1_tau") == 40 && row(f, "ppt_pl1_tau").info.current == 40 && f.status_->text().contains("ppt_pl1_tau = 40 (readback matches)"));
+    // There the kernel's PL1 value is not the firmware's: the row reads and writes the firmware's own, in the kernel's range.
+    const QByteArray kernelPl1 = get(attribute("ppt_pl1_spl") + "current_value");
+    CHECK(kernelPl1 != "72" && row(f, "ppt_pl1_spl").info.current == 72);
+    CHECK(row(f, "ppt_pl1_spl").spin->minimum() == 15 && row(f, "ppt_pl1_spl").spin->maximum() == 120);
+    row(f, "ppt_pl1_spl").spin->setValue(66);
+    row(f, "ppt_pl1_spl").apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("spl") == 66 && row(f, "ppt_pl1_spl").info.current == 66);
+    CHECK(get(attribute("ppt_pl1_spl") + "current_value") == kernelPl1);
+    // The limits no kernel attribute stands for: range and default are the firmware's own, not the ones of the table here.
+    auto &cl = row(f, "ppt_cpu_cl");
+    CHECK(cl.spin->minimum() == 15 && cl.spin->maximum() == 110 && cl.info.current == 60 && cl.info.def == 55 && cl.def->isEnabled());
+    cl.def->click();
+    CHECK(cl.spin->value() == 55);
+    cl.apply->click();
+    idle(f);
+    CHECK(json("ec.json").value("cpu_cl") == 55 && row(f, "ppt_cpu_cl").info.current == 55);
+    // Another page wrote the CPU's temperature register: said, not hidden.
+    CHECK(row(f, "cpu_temp").spin->toolTip().contains("90 °C"));
+    // Not answered: no number, and nothing to write.
+    CHECK(!row(f, "gpu_temp").spin->isEnabled() && !row(f, "gpu_nv_ac_offset").apply->isEnabled());
     fwattrTestMachine = machine;
     withTau = json("ec.json");
     withTau.remove("pl1_tau");
+    withTau.remove("spl");
+    withTau.remove("cpu_cl");
+    withTau.remove("cpu_temp");
     put("ec.json", withTau);
     QFile::remove(root + "/list");
     f.rebuild();

@@ -20,6 +20,10 @@
 //! re-reads with no /dev/mem and no daemon. Effective only in the Custom
 //! platform profile (ODV1==3); other profiles let SGPS overwrite them.
 //!
+//! On the 16IRX8 (machine::kwcn_firmware) four more limits go through WMAE where the kernel has no working
+//! attribute (KWCN_LIMITS): the CPU limit under CPU+GPU load, the CPU and GPU temperature limits and the
+//! CPU+GPU total offset. Their ranges are the firmware's own LENOVO_CAPABILITY_DATA_01 list.
+//!
 //! Reads always come back through the same channel that owns the knob (sysfs
 //! for ranged, WMAE-get for unranged), so the tab shows the true value even
 //! when the sysfs current_value of an unranged attribute is stale.
@@ -128,19 +132,59 @@ pub const FEATURES: &[Feat] = &[
     Feat { key: "cpu_temp",   attr: "cpu_temp",         id: 0x0104_0000, label: "CPU temperature limit",     unit: "°C", via_acpi: false, lo: 60, hi: 105 },
 ];
 
-pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key == key) }
+/// The 16IRX8's own rows, in place of the FEATURES of the same key: WMAE ids from its DSDT. lo..hi only says which
+/// value is plausible enough to go back to; what may be written is firmware_range().
+const KWCN_LIMITS: &[Feat] = &[
+    Feat { key: "cpu_cl",     attr: "ppt_cpu_cl",       id: 0x0106_0000, label: "CPU power under CPU+GPU load", unit: "W", via_acpi: false, lo: 5, hi: 200 },
+    Feat { key: "cpu_temp",   attr: "cpu_temp",         id: 0x0104_0000, label: "CPU temperature limit", unit: "°C", via_acpi: false, lo: 60, hi: 105 },
+    Feat { key: "gpu_temp",   attr: "gpu_temp",         id: 0x0203_0000, label: "GPU temp target",       unit: "°C", via_acpi: false, lo: 60, hi: 95 },
+    Feat { key: "ac_offset",  attr: "gpu_nv_ac_offset", id: 0x0204_0000, label: "CPU+GPU total offset",  unit: "W",  via_acpi: false, lo: 1,  hi: 150 },
+];
+
+fn kwcn_limit(attr: &str) -> Option<&'static Feat> {
+    KWCN_LIMITS.iter().find(|f| f.attr == attr).filter(|_| crate::machine::kwcn_firmware())
+}
+
+pub fn feat(key: &str) -> Option<&'static Feat> {
+    KWCN_LIMITS.iter().find(|f| f.key == key).filter(|_| crate::machine::kwcn_firmware())
+        .or_else(|| FEATURES.iter().find(|f| f.key == key))
+}
+
+/// Every knob of this machine.
+fn features() -> Vec<&'static Feat> {
+    let mut all: Vec<&'static Feat> = FEATURES.iter().filter_map(|f| feat(f.key)).collect();
+    if crate::machine::kwcn_firmware() { all.extend(KWCN_LIMITS.iter().filter(|k| !FEATURES.iter().any(|f| f.key == k.key))); }
+    all
+}
+
+/// The knobs of device 2: a caller must leave them alone while the dGPU is not usable.
+pub fn is_gpu_key(key: &str) -> bool { feat(key).is_some_and(|f| is_gpu(f) || f.attr.starts_with("gpu_")) }
 
 /// Device 2 of the WMAE feature ids: only touched while the dGPU is usable.
 fn is_gpu(f: &Feat) -> bool { f.id >> 24 == 2 }
 
-/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1 tau on KWCN54WW.
-/// A missing kernel range must never make an arbitrary attribute writable.
-pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
-    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| f.via_acpi).map(|f| f.key)
+/// PL1 and PL2 on the 16IRX8 (machine::kwcn_firmware) go through WMAE even where the kernel has the attribute: lenovo-wmi-other (Linux 6.18) puts
+/// the thermal mode in the id, its DSDT compares the whole id with mode 0. Its reads give 0 and its writes get lost
+/// without an error. The kernel's range is right and stays the rule.
+///
+/// KWCN_LIMITS there: the kernel's attribute is used once it has a range and a value inside it (Linux 7.1 finds this
+/// BIOS's entries); until then it is missing or answers 0, and WMAE has the limit.
+pub fn kernel_id_misses(attr: &str) -> bool {
+    if kwcn_limit(attr).is_some() { return !sysfs_read(attr).is_some_and(|r| r.ranged && (r.min..=r.max).contains(&r.cur)); }
+    matches!(attr, "ppt_pl1_spl" | "ppt_pl2_sppt") && crate::machine::kwcn_firmware()
 }
 
-/// The knob behind a kernel attribute. PL1 tau is one only on KWCN54WW: elsewhere the kernel's range is the whole rule.
+fn owned_by_wmae(f: &Feat) -> bool { f.via_acpi || kernel_id_misses(f.attr) }
+
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE, and PL1, PL2, PL1 tau and KWCN_LIMITS on the 16IRX8.
+/// A missing kernel range must never make an arbitrary attribute writable.
+pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
+    power_feat(attr, crate::machine::kwcn_firmware()).filter(|f| owned_by_wmae(f)).map(|f| f.key)
+}
+
+/// The knob behind a kernel attribute. PL1 tau is one only on machine::kwcn_firmware: elsewhere the kernel's range is the whole rule.
 fn power_feat(attr: &str, kwcn: bool) -> Option<&'static Feat> {
+    if let Some(f) = kwcn.then(|| KWCN_LIMITS.iter().find(|f| f.attr == attr)).flatten() { return Some(f); }
     FEATURES.iter().find(|f| f.attr == attr && (kwcn || !f.via_acpi || is_gpu(f)))
 }
 
@@ -153,7 +197,7 @@ pub fn unranged_gpu_path(path: &Path, attr: &str) -> Option<&'static str> {
     let dir = attr_dir(attr)?;
     let real = crate::canonical_in_sysfs(&dir.join("current_value"))?;
     if crate::canonical_in_sysfs(path)? != real { return None; }
-    if !zero_firmware_range(read_i64(&dir.join("min_value"))?, read_i64(&dir.join("max_value"))?) { return None; }
+    if !kernel_id_misses(attr) && !zero_firmware_range(read_i64(&dir.join("min_value"))?, read_i64(&dir.join("max_value"))?) { return None; }
     Some(key)
 }
 
@@ -219,7 +263,7 @@ fn acpi_available() -> bool { acpi_fake().is_some() || Path::new(ACPI_CALL).exis
 /// Stand-in for /proc/acpi/call: (expression) -> the module's raw reply.
 pub type AcpiFake = fn(&str) -> String;
 static ACPI_FAKE: std::sync::Mutex<Option<AcpiFake>> = std::sync::Mutex::new(None);
-fn acpi_fake() -> Option<AcpiFake> { *ACPI_FAKE.lock().unwrap_or_else(|e| e.into_inner()) }
+pub(crate) fn acpi_fake() -> Option<AcpiFake> { *ACPI_FAKE.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// Virtual hardware test lab only (tests/virtual_lab.rs): every acpi_call of this process goes to
 /// `f` instead of the kernel module (None = back to the module). No helper ever sets it.
@@ -234,6 +278,15 @@ fn modprobe_acpi_call() { crate::modprobe("acpi_call"); }
 /// therefore done under an exclusive flock on the proc file, and the reply
 /// is bounded (the module's buffer is small; a runaway read never grows).
 pub(crate) fn acpi_raw(expr: &str) -> Result<String, String> {
+    // Every write through ACPI passes here (the lighting ones too), but for the fan table's.
+    if !acpi_is_read(expr) {
+        if let Some(why) = crate::machine::unread_firmware() { return Err(why); }
+    }
+    acpi_raw_fan_table(expr)
+}
+
+/// Without the check above: for Fan_Set_Table only, which has its own (fan_table::write_gate).
+pub(crate) fn acpi_raw_fan_table(expr: &str) -> Result<String, String> {
     let r = acpi_raw_inner(expr);
     if !acpi_is_read(expr) {
         crate::wlog::log("acpi", &format!("{expr} -> {}", match &r { Ok(o) => format!("ok {}", o.chars().take(40).collect::<String>()), Err(e) => format!("err {e}") }));
@@ -664,7 +717,7 @@ fn record_verified(id: u32) {
         .and_then(|_| crate::write_root_file(VERIFIED_FILE, rec.to_string().as_bytes()));
 }
 
-fn use_wmae(f: &Feat) -> bool { f.via_acpi || (f.id != 0 && sysfs_read(f.attr).is_none()) }
+fn use_wmae(f: &Feat) -> bool { owned_by_wmae(f) || (f.id != 0 && sysfs_read(f.attr).is_none()) }
 
 fn read_value(f: &Feat) -> Result<i64, String> {
     if use_wmae(f) { wmae_get(f.id) } else {
@@ -818,12 +871,68 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     }).as_deref()
 }
 
-/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS (KWCN54WW) sets
+/// The only values a GPU limit or PL1 tau may take on the 16IRX8. Not boost_down: that BIOS sets
 /// EC0.G1PL back to 0 right after writing it.
 fn allowed_values(f: &Feat) -> Option<Vec<i64>> {
     if !f.via_acpi || f.key == "boost_down" || !crate::machine::kwcn_firmware() { return None; }
     allowed_in(discrete_values()?, f.id)
 }
+
+/// LENOVO_CAPABILITY_DATA_01: the range of every limit per thermal mode, six u32 per instance: id (mode in the second
+/// byte, 0xFF = Custom), flags (1 supported, 2 readable, 4 writable), default, step, min, max.
+const RANGE_GUID: &str = "7A8F5407-CB67-4D6E-B547-39B3BE018154";
+const RANGE_CACHE: &str = "/run/centurion/limit-ranges.json";
+type RangeRow = [u32; 6];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FwRange { def: i64, step: i64, min: i64, max: i64 }
+
+fn parse_range(reply: &str) -> Option<RangeRow> {
+    let b = parse_buf(reply.trim());
+    if b.len() < 24 { return None; }
+    Some(std::array::from_fn(|i| u32::from_le_bytes([b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]])))
+}
+
+/// The Custom-mode range of one id. None when it is not listed, not writable, or has no usable bounds.
+fn range_in(list: &[RangeRow], id: u32) -> Option<FwRange> {
+    let &[_, flags, def, step, min, max] = list.iter().find(|r| r[0] == id | 0xFF00)?;
+    let r = FwRange { def: def.into(), step: i64::from(step).max(1), min: min.into(), max: max.into() };
+    (flags & 7 == 7 && r.min > 0 && r.max > r.min).then_some(r)
+}
+
+/// Read once per boot, like discrete_values(): the list depends on the GPU fitted, so no number of it stands in the code.
+fn range_list() -> Option<&'static [RangeRow]> {
+    static R: std::sync::OnceLock<Option<Vec<RangeRow>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        let cached = crate::read_root_file(RANGE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<RangeRow>>(&t).ok());
+        if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
+        let (path, n) = crate::fan_table::wmi_query_path(RANGE_GUID).ok()?;
+        if !acpi_available() { modprobe_acpi_call(); }
+        if !acpi_available() || n == 0 || n > 256 { return None; }
+        // One unreadable entry voids the list, as in read_capdata00().
+        let list = (0..n).map(|i| parse_range(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)).collect::<Option<Vec<_>>>()?;
+        let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(RANGE_CACHE, json!(list).to_string().as_bytes()));
+        Some(list)
+    }).as_deref()
+}
+
+/// The firmware's own range of a KWCN_LIMITS row. Without one it is never written through WMAE.
+fn firmware_range(f: &Feat) -> Option<FwRange> {
+    kwcn_limit(f.attr)?;
+    range_in(range_list()?, f.id)
+}
+
+fn refuse_off_range(f: &Feat, value: i64, range: Option<FwRange>) -> Result<(), String> {
+    let r = range.ok_or_else(|| format!("{}: the firmware gives no range for it", f.key))?;
+    if !(r.min..=r.max).contains(&value) || (value - r.min) % r.step != 0 {
+        return Err(format!("{}: the firmware accepts {}..{} {} in steps of {}", f.key, r.min, r.max, f.unit, r.step));
+    }
+    Ok(())
+}
+
+/// The total offset raises what the adapter has to deliver: only while the firmware calls the adapter full power.
+const WEAK_ADAPTER: &str = "only with the full-power adapter connected (the firmware does not confirm one)";
+fn needs_full_adapter(f: &Feat) -> bool { kwcn_limit(f.attr).is_some() && f.key == "ac_offset" }
 
 /// A value the firmware does not list is never sent, whatever range the kernel reports.
 fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), String> {
@@ -834,6 +943,14 @@ fn refuse_unlisted(f: &Feat, value: i64, list: Option<&[i64]>) -> Result<(), Str
 }
 
 fn power_wmae_access(f: &Feat) -> bool {
+    if kwcn_limit(f.attr).is_some() {
+        return firmware_range(f).is_some() && (!is_gpu(f) || crate::dgpu_usable()) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+            && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+    }
+    if kernel_id_misses(f.attr) {
+        return sysfs_read(f.attr).is_some_and(|r| r.ranged) && wmi().has_other && wmi().other == "\\_SB.GZFD.WMAE"
+            && wmae_get(f.id).is_ok_and(|v| (f.lo..=f.hi).contains(&v));
+    }
     let caps = capabilities();
     if f.via_acpi {
         // Do not touch WMI merely to check a capability explicitly listed in
@@ -842,7 +959,7 @@ fn power_wmae_access(f: &Feat) -> bool {
         if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
             return power_capability(caps, f.id, false);
         }
-        // KWCN54WW: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
+        // 16IRX8: its DSDT handles these ids and it lists their values. No kernel attribute is asked for:
         // lenovo-wmi-other before Linux 7.1 does not find this BIOS's entries. An implausible live value
         // is no baseline to roll back to.
         if allowed_values(f).is_some() {
@@ -869,22 +986,24 @@ pub fn status(want_envelope: bool) -> Value {
     // GPU knobs only while the dGPU is usable (see read_feature): in iGPU-only mode a WMI GPU call
     // can hang in the kernel, and the Firmware tab asks for this status every time it is shown.
     let gpu_ok = crate::dgpu_usable();
-    for f in FEATURES {
+    for f in features() {
         if f.key == "pl1_tau" && allowed_values(f).is_none() { continue; }  // shown read-only below
+        if f.key == "cpu_cl" && firmware_range(f).is_none() && attr_dir(f.attr).is_none() { continue; }
         let gpu_ok = gpu_ok || !is_gpu(f);
         let sys = sysfs_read(f.attr);
-        let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": f.via_acpi, "attr": f.attr,
+        let via_acpi = owned_by_wmae(f);
+        let mut o = json!({"label": f.label, "unit": f.unit, "via_acpi": via_acpi, "attr": f.attr,
                            "present": sys.is_some(), "wmae_fallback": f.id != 0 && sys.is_none()});
         // Cross-check for the GUI: WMAE read-back of a sysfs-backed limit.
-        if !f.via_acpi && f.id != 0 && sys.is_some() && acpi_available() {
+        if !via_acpi && f.id != 0 && sys.is_some() && gpu_ok && acpi_available() {
             if let Ok(w) = wmae_get(f.id) {
                 o["wmae"] = json!(w);
                 if sys.as_ref().map(|r| r.cur) == Some(w) { record_verified(f.id); }
             }
         }
         // Same channel rule as read_value(), reusing the sysfs read above.
-        let value = if f.via_acpi && !gpu_ok { Err(GPU_OFF.to_owned()) }
-            else if f.via_acpi || (f.id != 0 && sys.is_none()) { wmae_get(f.id) } else {
+        let value = if via_acpi && !gpu_ok { Err(GPU_OFF.to_owned()) }
+            else if via_acpi || (f.id != 0 && sys.is_none()) { wmae_get(f.id) } else {
             sys.as_ref().map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))
         };
         match value {
@@ -893,21 +1012,23 @@ pub fn status(want_envelope: bool) -> Value {
         }
         // A default, stale sysfs value or NVIDIA's aggregate power limit
         // cannot establish the rollback value of an individual WMAE limit.
-        let wmae_channel = f.via_acpi || (f.id != 0 && sys.is_none());
+        let wmae_channel = via_acpi || (f.id != 0 && sys.is_none());
         let baseline_issue = power_baseline_issue(o["value"].as_i64());
-        if wmae_channel && acpi_available() && (!f.via_acpi || gpu_ok) {
+        if wmae_channel && acpi_available() && (!via_acpi || gpu_ok) {
             if let Some(issue) = baseline_issue {
                 o["baseline_issue"] = json!(issue);
                 o["writable"] = json!(false);
             }
         }
         let gpu_cap = if f.key == "ctgp" && gpu_ok { ctgp_cap() } else { None };
-        if f.via_acpi {
+        if via_acpi {
             let within_budget = f.key != "ctgp" || gpu_cap.is_some_and(|cap| cap >= CTGP_MIN);
-            let writable = gpu_ok && within_budget && baseline_issue.is_none() && power_wmae_access(f);
+            let unread = crate::machine::unread_firmware();
+            let adapter = !needs_full_adapter(f) || charger_weak() == Some(false);
+            let writable = gpu_ok && within_budget && adapter && baseline_issue.is_none() && unread.is_none() && power_wmae_access(f);
             o["writable"] = json!(writable);
             if !writable && o.get("error").is_none() {
-                o["error"] = json!(if within_budget { "Firmware write capability or recoverable baseline unavailable" }
+                o["error"] = json!(if let Some(why) = &unread { why.as_str() } else if !adapter { WEAK_ADAPTER } else if within_budget { "Firmware write capability or recoverable baseline unavailable" }
                                   else { "Cannot verify live GPU power limit and no usable matching cache" });
             }
         }
@@ -915,6 +1036,14 @@ pub fn status(want_envelope: bool) -> Value {
         if let Some(s) = &sys {
             if s.ranged { o["min"] = json!(s.min); o["max"] = json!(s.max); o["step"] = json!(s.step.max(1)); o["ranged"] = json!(true); }
             if let Some(d) = s.def { o["default"] = json!(d); }
+        }
+        // Without the kernel's attribute, and never wider than the firmware's own list where that is the one written to.
+        if let Some(r) = firmware_range(f).filter(|_| via_acpi) {
+            o["min"] = json!(r.min); o["max"] = json!(r.max); o["step"] = json!(r.step); o["default"] = json!(r.def); o["ranged"] = json!(true);
+        }
+        if f.key == "cpu_temp" && crate::machine::kwcn_firmware() {
+            // The firmware puts this limit into MSR 0x1A2, which cpu.tcc_offset and Intel Undervolt write as well.
+            if let Some(t) = crate::intel_uv::tcc_target().filter(|t| o["value"].as_i64().is_some_and(|v| v != *t)) { o["cpu_holds"] = json!(t); }
         }
         if o.get("ranged").is_none() {
             let hi = if f.key == "ctgp" { gpu_cap.unwrap_or(CTGP_FALLBACK_MAX) } else { f.hi };
@@ -980,12 +1109,14 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
             let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
             let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
             if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
-            if f.via_acpi && is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
+            if is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
+            if needs_full_adapter(f) && charger_weak() != Some(false) { return Err(format!("{}: {WEAK_ADAPTER}", f.label)); }
             // One sysfs read decides the channel (as use_wmae does) and gives the range: every
             // current_value read of a firmware attribute is a WMI call into the EC.
-            let sys = if f.via_acpi { None } else { sysfs_read(f.attr) };
-            let wmae = f.via_acpi || (f.id != 0 && sys.is_none());
-            if !f.via_acpi && wmae && !verified_ids().contains(&f.id) {
+            let via_acpi = owned_by_wmae(f);
+            let sys = if via_acpi { None } else { sysfs_read(f.attr) };
+            let wmae = via_acpi || (f.id != 0 && sys.is_none());
+            if !via_acpi && wmae && !verified_ids().contains(&f.id) {
                 return Err(format!("{}: sysfs attribute missing and the WMAE fallback was never verified \
                     against it on this machine/BIOS; refusing", f.label));
             }
@@ -993,14 +1124,16 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 if !power_wmae_access(f) {
                     return Err(format!("{key}: firmware write capability unavailable"));
                 }
-                if f.via_acpi {
+                if via_acpi {
                     let list = allowed_values(f);
                     refuse_unlisted(f, v, list.as_deref())?;
+                    let own = kwcn_limit(f.attr).is_some();
+                    if own { refuse_off_range(f, v, firmware_range(f))?; }
                     if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
                         if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
                             return Err(format!("{key}: outside firmware range or step"));
                         }
-                    } else if list.is_none() && !crate::machine::verified_firmware() {
+                    } else if !own && list.is_none() && !crate::machine::verified_firmware() {
                         return Err(format!("{key}: model-specific power range unavailable"));
                     }
                 }
@@ -1201,6 +1334,8 @@ pub fn notify_dgpu(in_use: bool) -> Result<(), String> {
 
 pub fn set_igpu_mode(mode: u64, force: bool) -> Value {
     if mode > 2 { return json!({"ok": false, "error": "mode must be 0 (default), 1 (iGPU only) or 2 (auto)"}); }
+    // Before the NVIDIA driver is released for a write that acpi_raw() would then refuse.
+    if let Some(why) = crate::machine::unread_firmware() { return json!({"ok": false, "error": why}); }
     // iGPU-only cuts the dGPU off. In dGPU (MUX direct) mode the panel hangs on
     // the dGPU, and without amdgpu nothing can drive it: a black screen either
     // way. Same guard as set_gpu_mode, overridable with force.
@@ -1531,7 +1666,9 @@ fn record_unsupported(key: &str) {
 }
 
 fn wmae_toggle_offered(t: &WmaeToggle) -> bool {
-    (t.verified && !crate::machine::requires_discovered_wmi()) || cap_usable(t.id, CAP_GET | CAP_SET)
+    // The 16IRX8's WMAE has no 0x00100000: a set there is accepted and lost, so its own capability list decides.
+    let absent = t.key == "fnq_custom" && crate::machine::kwcn_family();
+    (t.verified && !absent && !crate::machine::requires_discovered_wmi()) || cap_usable(t.id, CAP_GET | CAP_SET)
 }
 
 // VPC2004 --------------------------------------------------------------------
@@ -2084,6 +2221,7 @@ pub fn device_report() -> Value {
     if let Some(min) = crate::machine::custom_mode_needs_bios(&mi.bios) {
         out["note"] = json!(format!("Custom mode needs BIOS {}{min} or newer on this board", mi.bios.prefix));
     }
+    if let Some(why) = crate::machine::unread_firmware() { out["note"] = json!(why); }
     if let Some(why) = crate::machine::rgb_firmware_controlled(mi) {
         out["lighting_note"] = json!(why);
     }
@@ -2127,6 +2265,19 @@ pub fn device_report() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_counts_only_where_the_firmware_lets_it_be_written() {
+        let row = |id: u32, flags: u32, def: u32, step: u32, min: u32, max: u32| [id, flags, def, step, min, max];
+        let id = 0x0104_0000;
+        let of = |r: RangeRow| range_in(&[r], id).map(|r| (r.min, r.max, r.step, r.def));
+        assert_eq!(of(row(id | 0xFF00, 7, 100, 1, 85, 100)), Some((85, 100, 1, 100)));
+        assert_eq!(of(row(id | 0xFF00, 7, 100, 0, 85, 100)), Some((85, 100, 1, 100)), "no step is a step of one");
+        assert_eq!(of(row(id | 0x0200, 7, 100, 1, 85, 100)), None, "another profile's row");
+        assert_eq!(of(row(id | 0xFF00, 3, 100, 1, 85, 100)), None, "read only");
+        assert_eq!(of(row(id | 0xFF00, 7, 0, 0, 0, 0)), None);
+        assert_eq!(parse_range("{0x00, 0xff}"), None);
+    }
 
     #[test]
     fn power_baseline_refuses_the_entire_batch_if_any_original_is_unusable() {

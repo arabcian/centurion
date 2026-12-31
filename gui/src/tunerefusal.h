@@ -72,6 +72,7 @@ inline QString allowed(const QJsonObject &row, const Words &words) {
     if (!out.isEmpty()) {
         if (by == QLatin1String("kernel")) out << tr("The limit comes from the kernel.");
         else if (by == QLatin1String("driver")) out << tr("The limit comes from the driver.");
+        else if (by == QLatin1String("firmware")) out << tr("The limit comes from the firmware.");
         else if (const QString other = partner(row); !other.isEmpty()) out << tr("The limit comes from “%1”.").arg(words.title(other));
     }
     QStringList near;

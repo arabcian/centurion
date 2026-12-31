@@ -151,19 +151,39 @@ fn udev_keys(rule: &str) -> Option<Vec<(&str, &str, &str)>> {
     }).collect()
 }
 
-/// Refuses a udev rule that starts a program, opens a device node to others, or writes a denied sysctl key.
+/// A tag a rule may add: plain text, so an escape or a substitution cannot build one of the refused names.
+/// "systemd" lets a device start units; "uaccess" (and the "xaccess-…" family) opens its node to the logged-in user.
+fn udev_tag_ok(tag: &str) -> bool {
+    tag.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+        && tag != "systemd" && tag != "uaccess" && !tag.starts_with("xaccess")
+}
+
+/// Refuses a udev rule that starts a program or a unit, opens a device node to others, or writes a denied sysctl key.
 fn check_udev_rule(rule: &str) -> Result<(), &'static str> {
     let Some(keys) = udev_keys(rule) else {
         return Err("not a plain udev rule (KEY==\"value\", KEY{name}=\"value\", …; no quotes inside a value)");
     };
-    for (key, attr, op) in keys {
+    // The rule is plain, so its values are the odd parts between the quotes, one for each key.
+    for ((key, attr, op), value) in keys.into_iter().zip(rule.split('"').skip(1).step_by(2)) {
+        let assigns = !matches!(op, "==" | "!=");
         match key.to_ascii_uppercase().as_str() {
             "RUN" | "PROGRAM" => return Err("RUN, PROGRAM and IMPORT{program} start a program as root and are not accepted here"),
             "IMPORT" if attr.trim().eq_ignore_ascii_case("program") =>
                 return Err("RUN, PROGRAM and IMPORT{program} start a program as root and are not accepted here"),
-            "MODE" | "OWNER" | "GROUP" => return Err("MODE, OWNER and GROUP change who may open a device node and are not accepted here"),
+            // A file can set any property, SYSTEMD_WANTS included.
+            "IMPORT" if attr.trim().eq_ignore_ascii_case("file") => return Err("IMPORT{file} can set any device property and is not accepted here"),
+            "IMPORT" if value.to_ascii_lowercase().contains("uaccess") =>
+                return Err("the uaccess builtin opens a device node to the logged-in user and is not accepted here"),
+            // Block, network and other devices carry the systemd tag already: the property alone starts a unit as root.
+            "ENV" if assigns && attr.trim().to_ascii_uppercase().starts_with("SYSTEMD_") =>
+                return Err("SYSTEMD_… properties can start a unit as root and are not accepted here"),
+            "IMPORT" if value.to_ascii_uppercase().contains("SYSTEMD_") =>
+                return Err("SYSTEMD_… properties can start a unit as root and are not accepted here"),
+            "TAG" if matches!(op, "=" | "+=" | ":=") && !udev_tag_ok(value) =>
+                return Err("the tags systemd and uaccess start units or open a device node; only other tags in plain text are accepted here"),
+            "MODE" | "OWNER" | "GROUP" | "SECLABEL" => return Err("MODE, OWNER, GROUP and SECLABEL change who may open a device node and are not accepted here"),
             // "|": the value may be built by udev, so core_pattern is refused whatever it is.
-            "SYSCTL" if !matches!(op, "==" | "!=") && sysctl_key_denied(attr, "|") =>
+            "SYSCTL" if assigns && sysctl_key_denied(attr, "|") =>
                 return Err("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"),
             "ATTR" if attr.split('/').any(|part| part == "..") => return Err("an attribute path may not leave its device"),
             _ => {}
@@ -739,7 +759,7 @@ mod tests {
         assert!(!ok(Kind::Udev, "", "KERNEL==\"mem\", MODE=\"0666\""));
         assert!(!ok(Kind::Udev, "", "KERNEL==\"sda\", OWNER=\"user\""));
         assert!(!ok(Kind::Udev, "", "KERNEL==\"kmem\", GROUP:=\"users\""));
-        assert!(ok(Kind::Udev, "", "ACTION==\"add\", SUBSYSTEM==\"pci\", ATTR{power/control}=\"auto\", TAG+=\"uaccess\""));
+        assert!(ok(Kind::Udev, "", "ACTION==\"add\", SUBSYSTEM==\"pci\", ATTR{power/control}=\"auto\", TAG+=\"seat\""));
         for refused in [
             // Without a comma, over two lines, over a comment, with blanks, after an escaped or a stray quote.
             r#"KERNEL=="null" RUN+="/bin/true""#, "KERNEL==\"null\", R\\\nUN+=\"/bin/true\"",
@@ -747,13 +767,21 @@ mod tests {
             r#"KERNEL=="null\"", RUN+="/bin/true""#, r#"ENV{"}=="x", RUN+="/bin/true""#, r#"KERNEL=="null", RUN+=e"/bin/true""#,
             r#"KERNEL=="null"MODE="0666""#, r#"KERNEL=="null", IMPORT{program}="/bin/true"#,
             r#"KERNEL=="null", SYSCTL{kernel/core_pattern}="|/bin/true""#, r#"KERNEL=="null", ATTR{../../../proc/sys/kernel/modprobe}="/x""#,
+            // A unit started as root, and access for the logged-in user, without RUN or MODE.
+            r#"KERNEL=="sda", TAG+="systemd""#, r#"KERNEL=="sda", ENV{SYSTEMD_WANTS}+="x.service""#, r#"KERNEL=="sda", ENV{SYSTEMD_USER_WANTS}="x.service""#,
+            r#"KERNEL=="sda", IMPORT{file}="/tmp/x""#, r#"KERNEL=="sda", IMPORT{cmdline}="SYSTEMD_WANTS""#,
+            r#"KERNEL=="mem", TAG+="uaccess""#, r#"KERNEL=="mem", TAG:="uaccess""#, r#"KERNEL=="mem", TAG+="xaccess-user""#,
+            r#"KERNEL=="mem", TAG+=e"\x75access""#, r#"KERNEL=="mem", ENV{T}="uaccess", TAG+="$env{T}""#,
+            r#"KERNEL=="mem", IMPORT{builtin}="uaccess""#, r#"KERNEL=="mem", SECLABEL{selinux}="x""#,
         ] { assert!(!ok(Kind::Udev, "", refused), "{refused}"); }
         assert!(validate(Kind::Udev, "# note\rKERNEL==\"null\", RUN+=\"/bin/true\"").is_err());
         assert!(validate(Kind::Udev, "# note\r\nKERNEL==\"null\", TAG+=\"x\"\r\n").is_ok());
         for accepted in [
             "ACTION==\"add|change\", KERNEL==\"sd[a-z]\", \\\n  # rotational\n  ATTR{queue/rotational}==\"0\", \\\n  ATTR{queue/scheduler}=\"none\"",
             r#"SUBSYSTEM=="usb" ATTRS{idVendor} == "048d", ENV{NOTE}="RUN, MODE = text", SYMLINK+="kbd", OPTIONS:="nowatch","#,
-            r#"KERNEL=="x", IMPORT{builtin}="usb_id", GOTO="end""#, "# RUN+=\"/bin/true\"\n\nLABEL=\"end\"",
+            r#"KERNEL=="x", IMPORT{builtin}="usb_id", GOTO="end""#,
+            // Reading or taking away what may not be set.
+            r#"TAG=="uaccess", ENV{SYSTEMD_WANTS}=="", TAG-="uaccess", TAG+="my-tag_1""#, "# RUN+=\"/bin/true\"\n\nLABEL=\"end\"",
         ] { assert!(ok(Kind::Udev, "", accepted), "{accepted}"); }
         // A rule the file already had stays; a changed continuation of it is a new rule.
         let vendor = "KERNEL==\"x\", \\\nRUN+=\"/opt/vendor/x\"\n";

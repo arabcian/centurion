@@ -18,7 +18,7 @@ namespace pp {
 #ifdef CENTURION_HOME_TEST
 QString testClassDir = QStringLiteral("/sys/class/platform-profile");
 static const QString &CLASS_DIR = testClassDir;
-QString testTlpRoot;  // the machine that runs the tests may have TLP
+QString testTlpRoot = QStringLiteral("/nonexistent-centurion-test");  // the machine that runs the tests may have TLP
 #else
 static const QString CLASS_DIR = QStringLiteral("/sys/class/platform-profile");
 #endif
@@ -171,6 +171,18 @@ QStringList offeredProfiles(const std::optional<Handler> &h) {
     QStringList out;
     for (const QString &p : VALID_PROFILES) if (names.contains(p)) out << p;
     return out;
+}
+
+bool extremeAsPerformance() {
+    // Asked for every label: read once, and again only while no driver has answered.
+    static std::optional<bool> known;
+    static QString from;
+    if (!known || from != CLASS_DIR) {
+        const auto h = primaryHandler();
+        from = CLASS_DIR;
+        known = h ? std::optional(extremeAsPerformance(h->name, h->choices)) : std::nullopt;
+    }
+    return known.value_or(false);
 }
 
 // ── change notifications ────────────────────────────────────────────────────

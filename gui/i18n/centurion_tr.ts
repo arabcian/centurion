@@ -3458,6 +3458,7 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message><source>Highest BIOS limits, only with the full-power adapter. This kernel calls it &quot;performance&quot;.</source><translation>En yüksek BIOS sınırları, yalnız tam güçlü adaptörle. Bu çekirdek ona &quot;performance&quot; diyor.</translation></message>
         <message>
             <source>package</source>
             <translation>paket</translation>
@@ -6237,6 +6238,14 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>%1 sahnesi</translation>
         </message>
         <message>
+            <source>Not applied with these values from the unlocked window</source>
+            <translation>Kilidi açık pencereden bu değerlerle uygulanmadı</translation>
+        </message>
+        <message>
+            <source>Game launches</source>
+            <translation>Oyun başlatmaları</translation>
+        </message>
+        <message>
             <source>Not approved with these values: %1</source>
             <translation>Bu değerlerle onaylanmadı: %1</translation>
         </message>
@@ -8889,6 +8898,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>This kernel calls the Extreme profile &quot;performance&quot;. From Linux 7.0 on that word means Performance: choose the profile again after the upgrade.</source><translation>Bu çekirdek Aşırı profilini &quot;performance&quot; diye adlandırıyor. Linux 7.0'dan itibaren bu sözcük Performans demektir: yükseltmeden sonra profili yeniden seçin.</translation></message>
         <message>
             <source>%1 Scene '%2' changed on disk. Your draft is kept; copy it to a new scene before saving.</source>
             <translation>%1 '%2' sahnesi diskte değişti. Taslağınız korundu. Kaydetmeden önce yeni bir sahneye kopyalayın.</translation>
@@ -9053,6 +9063,9 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
         <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
         <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>This bundle changes settings when a game starts (scene: %1, CPU curve: %2, GPU curve: %3). Turn that on here?</source><translation>Bu paket oyun başlarken ayar değiştiriyor (sahne: %1, CPU eğrisi: %2, GPU eğrisi: %3). Bu burada da açılsın mı?</translation></message>
         <message><source>This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?</source><translation>Bu paket sahneleri otomatik değiştiriyor (adaptör: %1, pil: %2, uygulama kuralı: %3). Otomatik geçiş burada da açılsın mı?</translation></message>
         <message>
             <source>Copilot + F…</source>
@@ -9861,8 +9874,8 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Başarısızlıkta güç profilini ve ekran parlaklığını geri yükle (aydınlatma hataları hariç)</translation>
         </message>
         <message>
-            <source>On AC, step from Performance or Balanced Performance to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.</source>
-            <translation>Şarjdayken, iki limitten biri 6 sn aşılırsa Performans veya Dengeli Performans'tan Dengeli'ye düşülür. Her iki limitin de 6 °C altında 60 sn geçince geri yüklenir. Sahneleri duraklatmak bu kuralları da duraklatır.</translation>
+            <source>On AC, step from %1 or %2 to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.</source>
+            <translation>Şarjdayken, iki limitten biri 6 sn aşılırsa %1 veya %2 profilinden Dengeli'ye düşülür. Her iki limitin de 6 °C altında 60 sn geçince geri yüklenir. Sahneleri duraklatmak bu kuralları da duraklatır.</translation>
         </message>
         <message>
             <source>Enable temperature control</source>
@@ -9941,8 +9954,8 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Canlı efekt statik aydınlatmayı izler</translation>
         </message>
         <message>
-            <source>Adaptive control needs Performance or Balanced Performance</source>
-            <translation>Uyarlanabilir denetim için Performans veya Dengeli Performans gerekir</translation>
+            <source>Adaptive control needs %1 or %2</source>
+            <translation>Uyarlanabilir denetim için %1 veya %2 gerekir</translation>
         </message>
         <message>
             <source>Invalid workload target or manual AMD trial in route</source>
@@ -13951,6 +13964,13 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
 </context>
     <context>
         <name>IntelTab</name>
+        <message><source>
+The CPU stays at its base clock whatever the ratios say (MSR 0x1A0 bit 38). Linux cannot switch turbo back on;
+another power profile or the BIOS setup may.</source><translation>
+Çarpanlar ne derse desin işlemci temel saatinde kalır (MSR 0x1A0, bit 38). Linux turboyu yeniden açamaz;
+başka bir güç profili veya BIOS ayarı açabilir.</translation></message>
+        <message><source> · turbo off (no_turbo)</source><translation> · turbo kapalı (no_turbo)</translation></message>
+        <message><source> · turbo switched off by the firmware</source><translation> · turboyu donanım yazılımı kapatmış</translation></message>
         <message>
             <location filename="../src/inteltab.cpp" line="468"/>
             <source>Voltage &amp;&amp; safety</source>
@@ -14434,9 +14454,9 @@ P-state to hold the limit. Partially checked = untouched. Written together with 
 P-durumunun altına kısmaya izin verir. Yarı işaretli = dokunulmaz. O PL satırıyla birlikte yazılır.</translation></message>
         <message><source>Peak power limit through the kernel's powercap 'peak_power' constraint (MSR 0x601).
 Lower only: it protects the adapter and battery from current spikes, so a value above this boot's stock
-PL4 is refused.</source><translation>Çekirdeğin powercap 'peak_power' kısıtı üzerinden tepe güç sınırı (MSR 0x601).
+PL4 is refused. Some CPUs have it only in the MMIO copy of the limits; it is read and written there then.</source><translation>Çekirdeğin powercap 'peak_power' kısıtı üzerinden tepe güç sınırı (MSR 0x601).
 Yalnızca düşürülebilir: adaptörü ve pili akım sıçramalarından korur; bu açılıştaki stok PL4'ün
-üstündeki değer reddedilir.</translation></message>
+üstündeki değer reddedilir. Bazı işlemcilerde yalnız sınırların MMIO kopyasında bulunur; o zaman orada okunur ve yazılır.</translation></message>
         <message><source>Core-domain long-term limit through powercap intel-rapl:0:0 (MSR 0x638),
 enabled when written. A cap: it can only lower power. Some newer CPUs ignore it.</source><translation>powercap intel-rapl:0:0 üzerinden çekirdek alanının uzun süreli sınırı (MSR 0x638),
 yazılınca etkinleşir. Üst sınırdır: gücü yalnızca düşürebilir. Bazı yeni CPU'lar dikkate almaz.</translation></message>
@@ -15046,8 +15066,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Apply the selected saved profile to the GPU as-is. Available while the GUI is locked.</source>
-            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Arayüz kilitliyken de kullanılabilir.</translation>
+            <source>Apply the selected saved profile to the GPU as-is. While the window is locked, a new or changed profile asks for the unlock PIN.</source>
+            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Pencere kilitliyken yeni ya da değişmiş bir profil kilit PIN'ini sorar.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -20195,6 +20215,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.</source>
             <translation>Çekirdeğin sert kilitlenme bildirmeden önce ilerleme olmadan beklediği saniye; yumuşak kilitlenme bunun iki katı süreden sonra bildirilir (stok 10). 0 iki algılayıcıyı da kapatır. Yalnızca gözcü satırları açıkken önemlidir; yüksek değer düzenli denetimlerini de seyrekleştirir.</translation>
         </message>
+        <message><source>Which CPUs the lockup detector watches. On each watched CPU a timer wakes a small kernel task every few seconds. Leaving out the CPUs a game runs on spares them these interruptions; a hang on a CPU that is left out is then no longer reported. 'all' (stock) watches every CPU. Only offered with 2+ CCDs or with P- and E-cores, and only has an effect while kernel.watchdog is on.</source><translation>Kilitlenme algılayıcısının hangi işlemcileri izlediği. İzlenen her işlemcide bir zamanlayıcı birkaç saniyede bir küçük bir çekirdek görevini uyandırır. Oyunun çalıştığı işlemcileri dışarıda bırakmak onları bu kesintilerden korur; dışarıda kalan işlemcideki takılma artık bildirilmez. 'all' (stok) bütün işlemcileri izler. Yalnızca 2+ CCD'de veya P ve E çekirdeklerinde sunulur ve yalnız kernel.watchdog açıkken etkilidir.</translation></message>
         <message>
             <source>How the kernel answers requests for more memory than there is. 0 = a rough check, refuses only absurd requests (stock); 1 = never refuse (some databases and emulators want it); 2 = strict: total commitments may not exceed swap plus overcommit_ratio % of RAM. With 2, games, browsers and Wine that reserve large address ranges can fail to start or crash although memory is free.</source>
             <translation>Çekirdeğin var olandan çok bellek isteğine nasıl yanıt verdiği. 0 = kaba denetim, yalnızca anlamsız büyüklükteki istekleri reddeder (stok); 1 = hiç reddetmez (bazı veritabanları ve emülatörler ister); 2 = katı: toplam taahhüt, takas ile RAM'in overcommit_ratio yüzdesinin toplamını aşamaz. 2'de, büyük adres aralıkları ayıran oyunlar, tarayıcılar ve Wine boş bellek olsa bile açılmayabilir veya çökebilir.</translation>
@@ -20464,9 +20485,10 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Uncore saatinin alt frekans sınırı. Yükseltmek (üst sınıra kadar), boşta kaldıktan sonra ring/bellek yolunun yeniden hızlanma gecikmesini kaldırır; gecikmeye duyarlı oyunlarda kare süresi tutarlılığına küçük ama ölçülebilir katkı sağlar. Bedeli boşta paket gücüdür. Pilde fabrika minimumunda bırakın.</translation>
         </message>
         <message>
-            <source>Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows.</source>
-            <translation>Paketin sürekli güç sınırı; her iki RAPL arayüzüne de yazılır (MSR intel-rapl ve MMIO intel-rapl-mmio). Legion'da EC, PL1'i firmware'in 'ppt_pl1_spl' özniteliği üzerinden de programlar ve platform-profili her değiştiğinde yeniden yazar. Bu nedenle Firmware Attributes sekmesindeki Custom profili tercih edin; bu satırı testlerde veya bu özniteliği olmayan makinelerde kullanın. Daha düşük sınır = daha serin/sessiz; yeterli soğutma varsa daha yüksek sınır = daha yüksek sürekli tüm çekirdek frekansı.</translation>
+            <source>Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl'; where it names none, the CPU's rated power or the value at startup, whichever is higher. The CPU follows the lower of the two interfaces.</source>
+            <translation>Paketin sürekli güç sınırı; her iki RAPL arayüzüne de yazılır (MSR intel-rapl ve MMIO intel-rapl-mmio). Legion'da EC, PL1'i firmware'in 'ppt_pl1_spl' özniteliği üzerinden de programlar ve platform-profili her değiştiğinde yeniden yazar. Bu nedenle Firmware Attributes sekmesindeki Custom profili tercih edin; bu satırı testlerde veya bu özniteliği olmayan makinelerde kullanın. Daha düşük sınır = daha serin/sessiz; yeterli soğutma varsa daha yüksek sınır = daha yüksek sürekli tüm çekirdek frekansı. En yüksek değer, donanım yazılımının 'ppt_pl1_spl' için bildirdiği değerdir; bildirmiyorsa işlemcinin anma gücü ile açılıştaki değerden büyük olanıdır. İşlemci iki arayüzden düşük olanına uyar.</translation>
         </message>
+        <message><source>The firmware has switched turbo off, so the CPU stays at its base clock. Linux cannot switch it back on; another power profile or the BIOS setup may.</source><translation>Donanım yazılımı turboyu kapatmış, bu yüzden işlemci temel saatinde kalıyor. Linux bunu yeniden açamaz; başka bir güç profili veya BIOS ayarı açabilir.</translation></message>
         <message>
             <source>Package short-term (turbo burst) power limit on both RAPL interfaces. Same caveat as PL1: the EC's 'ppt_pl2_sppt' firmware attribute rewrites it on a profile change. Keep it &gt;= PL1.</source>
             <translation>Her iki RAPL arayüzü için kısa süreli (Turbo sıçraması) paket güç sınırı. PL1 ile aynı uyarı geçerlidir: EC'nin 'ppt_pl2_sppt' firmware özniteliği profil değiştiğinde değeri yeniden yazar. PL2 değerini PL1'e eşit veya daha yüksek tutun.</translation>
@@ -21068,8 +21090,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>TCP'nin yavaş başlangıçtan sonra paketleri tahmini bant genişliğinin yüzde kaçıyla aralıklandırdığı (standart 120). Yüksek değer daha fazla bant genişliği yoklar, düşük değer ölçülen hıza daha yakın kalır ve kuyrukları daha kısa tutar. Yavaş başlangıç satırıyla aynı pacing koşulları geçerlidir.</translation>
         </message>
         <message>
-            <source>Explicit Congestion Notification: 0 = off, 1 = request ECN on outgoing connections and accept it on incoming ones, 2 = accept it only when the peer asks (stock). With 1, routers that support ECN can signal congestion by marking packets instead of dropping them, which helps latency on queue-managed links; a few old middleboxes mishandle it, so connections to those hosts can stall until the kernel falls back.</source>
-            <translation>Açık Tıkanıklık Bildirimi: 0 = kapalı, 1 = giden bağlantılarda ECN iste ve gelenlerde kabul et, 2 = yalnızca karşı taraf isterse kabul et (standart). 1 ile ECN destekleyen yönlendiriciler tıkanıklığı paketi düşürmek yerine işaretleyerek bildirebilir; bu, kuyruk yönetimli bağlantılarda gecikmeye yardım eder. Birkaç eski ara cihaz bunu yanlış ele alır, o sunuculara bağlantılar çekirdek geri dönene kadar takılabilir.</translation>
+            <source>Explicit Congestion Notification: 0 = off, 1 = request ECN on outgoing connections and accept it on incoming ones, 2 = accept it only when the peer asks (stock). With 1, routers that support ECN can signal congestion by marking packets instead of dropping them, which helps latency on queue-managed links; a few old middleboxes mishandle it, so connections to those hosts can stall until the kernel falls back. Kernels with Accurate ECN also take 3 = request and accept AccECN, 4 = accept AccECN but request only classic ECN, 5 = accept AccECN and request nothing. AccECN reports every mark instead of one per round trip; both ends have to support it.</source>
+            <translation>Açık Tıkanıklık Bildirimi: 0 = kapalı, 1 = giden bağlantılarda ECN iste ve gelenlerde kabul et, 2 = yalnızca karşı taraf isterse kabul et (standart). 1 ile ECN destekleyen yönlendiriciler tıkanıklığı paketi düşürmek yerine işaretleyerek bildirebilir; bu, kuyruk yönetimli bağlantılarda gecikmeye yardım eder. Birkaç eski ara cihaz bunu yanlış ele alır, o sunuculara bağlantılar çekirdek geri dönene kadar takılabilir. Accurate ECN (AccECN) destekleyen çekirdekler şunları da alır: 3 = AccECN iste ve kabul et, 4 = AccECN kabul et ama yalnız klasik ECN iste, 5 = AccECN kabul et, hiçbirini isteme. AccECN her işareti bildirir, klasik ECN gidiş dönüş başına bir tane; iki ucun da desteklemesi gerekir.</translation>
         </message>
         <message>
             <source>The largest receive buffer a program may request for one socket with SO_RCVBUF (stock 4194304 here). Programs that ask for big UDP buffers (QUIC and game-streaming clients, capture tools) are silently capped by this; raising it lets them absorb bursts without dropping packets, at the cost of more kernel memory per such socket. Does not change what ordinary programs get by default.</source>
@@ -21531,7 +21553,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer. Only matters with thousands of short connections.</source><translation>Yeni giden bağlantının, kapanıştan sonra bekleyen portu almasına izin verir; 2 yalnızca bu bilgisayarın içinde. Yalnızca binlerce kısa bağlantıda önemlidir.</translation></message>
         <message><source>Joins small packets when they have to be sent again. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Yeniden gönderilen küçük paketleri birleştirir. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
         <message><source>Seconds Fast Open stays off after a network seems to swallow its packets. Only matters while TCP Fast Open is on.</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye. Yalnızca TCP Fast Open açıkken önemlidir.</translation></message>
-        <message><source>Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1).</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener. Yalnızca ECN istenirken (tcp_ecn 1) önemlidir.</translation></message>
+        <message><source>Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1, 3 or 4).</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener. Yalnızca ECN istenirken (tcp_ecn 1, 3 veya 4) önemlidir.</translation></message>
+        <message><source>How often Accurate ECN adds its byte counters as a TCP option: 0 = never, 1 = only where the standard asks for it, 2 = with nearly every acknowledgement (stock). Only matters while TCP ECN is 3, 4 or 5. Lower it if a network drops packets with this option.</source><translation>Accurate ECN'in bayt sayaçlarını TCP seçeneği olarak ne sıklıkta eklediği: 0 = hiç, 1 = yalnız standardın istediği yerde, 2 = neredeyse her onayda (stok). Yalnızca TCP ECN 3, 4 veya 5 iken önemlidir. Ağ bu seçeneği taşıyan paketleri atıyorsa düşürün.</translation></message>
         <message><source>Packet size path probing starts from. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının başladığı paket boyutu. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
         <message><source>Seconds until path probing tries a larger packet again. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının daha büyük paketi yeniden denemesine kadar geçen saniye. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
         <message><source>Finds the socket of an incoming packet before the route, which saves one lookup. Switching it off only pays on a router.</source><translation>Gelen paketin soketini yönlendirmeden önce bulur, bir aramadan kazandırır. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
@@ -21780,6 +21803,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Lockup watchdog threshold (s)</source>
             <translation>Kilitlenme gözcüsü eşiği (sn)</translation>
         </message>
+        <message><source>Lockup watchdog CPUs</source><translation>Kilitlenme gözcüsünün işlemcileri</translation></message>
         <message>
             <source>vm.overcommit_memory</source>
             <translation>vm.overcommit_memory</translation>
@@ -23208,6 +23232,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>Merge repeated packets</source><translation>Yinelenen paketleri birleştir</translation></message>
         <message><source>Fast Open pause after trouble</source><translation>Fast Open sorun molası</translation></message>
         <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
+        <message><source>AccECN counters in the TCP header</source><translation>TCP başlığında AccECN sayaçları</translation></message>
         <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
         <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
         <message><source>Early socket lookup</source><translation>Erken soket bulma</translation></message>
@@ -36564,6 +36589,13 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>The CPU itself limits at %1 °C now: Optimizations (cpu.tcc_offset) or Intel Undervolt wrote the same register. The last write counts, so set the temperature limit in one place only.</source><translation>İşlemcinin kendisi şu an %1 °C'de sınırlıyor: Optimizasyonlar (cpu.tcc_offset) veya Intel Undervolt aynı yazmaca yazdı. Son yazılan geçerlidir, bu yüzden sıcaklık sınırını tek bir yerden ayarlayın.</translation></message>
+        <message><source>Not supported by this BIOS</source><translation>Bu BIOS desteklemiyor</translation></message>
+        <message><source>Written through Lenovo WMI (acpi_call) in Custom only and read back; range and default come from this BIOS's own list.</source><translation>Yalnız Özel profilde Lenovo WMI (acpi_call) üzerinden yazılır ve geri okunur; aralık ve varsayılan bu BIOS'un kendi listesinden gelir.</translation></message>
+        <message><source>Power CPU and GPU may draw together beyond the base budget. Only with the full-power adapter: a higher value can drain the battery while plugged in.</source><translation>İşlemci ve GPU'nun temel bütçenin üstünde birlikte çekebileceği güç. Yalnız tam güçlü adaptörle: yüksek değer, fişe takılıyken bile pili boşaltabilir.</translation></message>
+        <message><source>Temperature at which the NVIDIA GPU slows down. Needs the GPU to be on.</source><translation>NVIDIA GPU'nun yavaşlamaya başladığı sıcaklık. GPU'nun açık olması gerekir.</translation></message>
+        <message><source>CPU temperature limit. The firmware writes it into the same CPU register as Optimizations (cpu.tcc_offset) and Intel Undervolt: the last write counts, so set it in one place only.</source><translation>İşlemci sıcaklık sınırı. Donanım yazılımı bunu Optimizasyonlar (cpu.tcc_offset) ve Intel Undervolt ile aynı işlemci yazmacına yazar: son yazılan geçerlidir, bu yüzden tek bir yerden ayarlayın.</translation></message>
+        <message><source>CPU power limit the firmware applies instead of PL1 while CPU and GPU are both loaded, as in games.</source><translation>İşlemci ve GPU birlikte yüklüyken (oyunlarda olduğu gibi) donanım yazılımının PL1 yerine uyguladığı işlemci güç sınırı.</translation></message>
         <message><source>Power profile is currently &quot;%1&quot;, not Custom. The firmware only accepts changes to these attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.</source><translation>Güç profili şu an &quot;%1&quot;, Özel değil. Firmware bu özniteliklerdeki değişiklikleri yalnızca Özel modda kabul eder; bu yüzden düzenleme burada kapalı. Açmak için Ana sayfada Özel profiline geçin.</translation></message>
         <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
         <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
@@ -46558,6 +46590,11 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
     </context>
     <context>
         <name>healthcenter</name>
+        <message><source>no sensor</source><translation>sensör yok</translation></message>
+        <message><source>Try another power profile, then the BIOS setup.</source><translation>Önce başka bir güç profili, sonra BIOS ayarını deneyin.</translation></message>
+        <message><source>The CPU stays at its base clock (MSR 0x1A0 bit 38). Linux cannot switch it back on.</source><translation>İşlemci temel saatinde kalıyor (MSR 0x1A0, bit 38). Linux bunu yeniden açamaz.</translation></message>
+        <message><source>The firmware has switched turbo off</source><translation>Donanım yazılımı turboyu kapatmış</translation></message>
+        <message><source>switched off by the firmware</source><translation>donanım yazılımı kapatmış</translation></message>
         <message>
             <source>The battery history (battery.json) could not be read</source>
             <translation>Pil geçmişi (battery.json) okunamadı</translation>
@@ -52270,14 +52307,16 @@ Kayıt kimliği: %6
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
 • Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
 • Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
-• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
+• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
+• GPU profile: apply it once on the GPU Curve page, and again after its values change.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
 • Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
 • Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
-• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
+• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır. GPU eğrisi varsa, eğri yazılana kadar (yaklaşık 20 sn) kilidi açık tutun.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
+• GPU profili: GPU Eğrisi sayfasında bir kez, değerleri değişirse yeniden uygulayın.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         </message>
         <message>
@@ -52291,6 +52330,14 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <message>
             <source>Open Scenes</source>
             <translation>Sahneler'i aç</translation>
+        </message>
+        <message>
+            <source>GPU profile</source>
+            <translation>GPU profili</translation>
+        </message>
+        <message>
+            <source>Open GPU Curve</source>
+            <translation>GPU Eğrisi'ni aç</translation>
         </message>
         <message>
             <source>Open CPU Curve</source>
@@ -52380,8 +52427,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <translation>Sahneler: %1</translation>
         </message>
         <message>
-            <source>Startup and CPU settings: %1</source>
-            <translation>Açılış ve CPU ayarları: %1</translation>
+            <source>Startup, CPU and GPU settings: %1</source>
+            <translation>Açılış, CPU ve GPU ayarları: %1</translation>
         </message>
         <message>
             <source>Waiting for your approval. %1</source>
@@ -53323,7 +53370,7 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
         <message><source>Works with this scene (%1).</source><translation>Bu sahnede çalışır (%1).</translation></message>
         <message><source>Has no effect: this scene sets no power profile.</source><translation>Etkisi yok: bu sahne güç profili ayarlamıyor.</translation></message>
         <message><source>Has no effect: this scene uses %1.</source><translation>Etkisi yok: bu sahnenin güç profili %1.</translation></message>
-        <message><source>Only Performance and Balanced Performance are stepped down.</source><translation>Yalnız Performans ve Dengeli Performans düşürülür.</translation></message>
+        <message><source>Only %1 and %2 are stepped down.</source><translation>Yalnız %1 ve %2 düşürülür.</translation></message>
         <message><source>In Custom, set the CPU and GPU temperature in the firmware limits instead.</source><translation>Özel profilde bunun yerine donanım yazılımı sınırlarındaki CPU ve GPU sıcaklığını ayarlayın.</translation></message>
         <message><source>Something here has to be corrected</source><translation>Burada düzeltilmesi gereken bir şey var</translation></message>
         <message><source>Has settings</source><translation>Ayarı var</translation></message>
@@ -54205,6 +54252,8 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Seconds Fast Open stays off after a network seems to swallow its packets</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye</translation></message>
         <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
         <message><source>Tries again without ECN when a network drops the first packets</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener</translation></message>
+        <message><source>AccECN counters</source><translation>AccECN sayaçları</translation></message>
+        <message><source>How often Accurate ECN adds its byte counters to a packet; only with TCP ECN at 3, 4 or 5</source><translation>Accurate ECN'in bayt sayaçlarını pakete ne sıklıkta eklediği; yalnız TCP ECN 3, 4 veya 5 iken</translation></message>
         <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
         <message><source>Packet size path probing starts from</source><translation>Yol yoklamasının başladığı paket boyutu</translation></message>
         <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
@@ -54779,6 +54828,8 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Between cache groups: rest while busy</source><translation>Gruplar arasında: meşgulken ara</translation></message>
         <message><source>Lock-up alarm after</source><translation>Kilitlenme uyarısı süresi</translation></message>
         <message><source>Seconds without progress before a hung CPU is reported; 0 turns the detectors off</source><translation>Takılan işlemcinin kaç saniye sonra bildirildiği; 0 algılayıcıları kapatır</translation></message>
+        <message><source>Cores watched for lock-ups</source><translation>Kilitlenme için izlenen çekirdekler</translation></message>
+        <message><source>Keeps the lock-up detector's timer off the game's cores; a hang there is then not reported</source><translation>Kilitlenme algılayıcısının zamanlayıcısını oyunun çekirdeklerinden uzak tutar; oradaki takılma artık bildirilmez</translation></message>
         <message><source>Memory nodes: checked per pass</source><translation>Bellek düğümleri: geçiş başına</translation></message>
         <message><source>Memory looked at in one pass; no effect with one memory node (MB)</source><translation>Bir geçişte bakılan bellek; tek bellek düğümünde etkisi yok (MB)</translation></message>
         <message><source>Memory nodes: shortest pause</source><translation>Bellek düğümleri: en kısa ara</translation></message>
@@ -55074,6 +55125,9 @@ Now: %2</source><translation>Stok: %1
     </context>
     <context>
         <name>optimizestudio::Page</name>
+        <message><source>Rated power (TDP)</source><translation>Anma gücü (TDP)</translation></message>
+        <message><source>%1, switched off</source><translation>%1, kapalı</translation></message>
+        <message><source>%1 W</source><translation>%1 W</translation></message>
         <message><source>No benchmark sees it. Expected from research: %1.</source><translation>Hiçbir test bunu görmez. Araştırmaya göre beklenen: %1.</translation></message>
         <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware, %3 on researched estimates.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına, %3 tanesi araştırılmış tahminlere dayanıyor.</translation></message>
         <message><source>Estimate</source><translation>Tahmin</translation></message>
@@ -56107,6 +56161,7 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <name>TuneRefusal</name>
         <message><source>The limit comes from the kernel.</source><translation>Sınır çekirdekten geliyor.</translation></message>
         <message><source>The limit comes from the driver.</source><translation>Sınır sürücüden geliyor.</translation></message>
+        <message><source>The limit comes from the firmware.</source><translation>Sınır donanım yazılımından geliyor.</translation></message>
         <message><source>The limit comes from “%1”.</source><translation>Sınırı “%1” ayarı belirliyor.</translation></message>
         <message numerus="yes"><source>%n earlier setting(s) could not be put back yet.</source><translation><numerusform>Önceki %n ayar henüz geri yazılamadı.</numerusform></translation></message>
         <message><source>Allowed here: %1 to %2.</source><translation>Burada izin verilen aralık: %1 – %2.</translation></message>

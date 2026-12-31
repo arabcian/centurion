@@ -1996,6 +1996,13 @@ bool ScenesTab::hasUnappliedChanges() const {
     return !loaded_.name.isEmpty() && fromEditor() != loaded_;
 }
 
+/// Linux 7.0 renames the GameZone profiles: a scene that stores today's word for Extreme gets Performance there.
+static bool changesMeaning(const QString &profile) { return profile == QLatin1String("performance") && pp::meaning(profile) != profile; }
+static QString meaningNote() {
+    return ScenesTab::tr("This kernel calls the Extreme profile \"performance\". From Linux 7.0 on that word means Performance: "
+                         "choose the profile again after the upgrade.");
+}
+
 void ScenesTab::updateDirty() {
     const bool dirty = hasUnappliedChanges();
     const bool locked = scenes::locked(loaded_.name);
@@ -2014,7 +2021,7 @@ void ScenesTab::updateDirty() {
         const auto resolved = scenes::resolve(fromEditor());  // Custom may come from the parent or a layer
         if (!resolved || resolved->platformProfile != QLatin1String("custom"))
             setStatus(tr("Firmware limits need the Custom power profile: choose Custom above. Otherwise this step fails unless Custom is already active."), theme::WARN);
-    }
+    } else if (changesMeaning(profile_->currentData().toString())) setStatus(meaningNote());
 }
 
 // Readable name and unit of a firmware attribute for the scene summary.
@@ -2048,7 +2055,7 @@ static FwShown fwShown(const QString &key) {
     if (key.contains(QLatin1String("temp"))) f.unit = QStringLiteral("°C");
     else if (key.contains(QLatin1String("tau")) || key.endsWith(QLatin1String("_time"))) f.unit = QStringLiteral("s");
     else if (key.startsWith(QLatin1String("ppt_")) || key == QLatin1String("gpu_nv_ctgp") || key == QLatin1String("gpu_nv_ppab")
-             || key == QLatin1String("gpu_nv_cpu_boost")) f.unit = QStringLiteral("W");
+             || key == QLatin1String("gpu_nv_cpu_boost") || key == QLatin1String("gpu_nv_ac_offset")) f.unit = QStringLiteral("W");
     return f;
 }
 
@@ -2063,8 +2070,8 @@ void ScenesTab::updateFirmwareLabel() {
     // Every captured value, one row each: CPU limits, then GPU, then the rest (known names first, in a fixed order).
     struct Line { int group, rank; QString key; FwShown f; int value; };
     QList<Line> lines;
-    static const char *const ORDER[] = {"ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "cpu_temp",
-                                        "gpu_nv_ctgp", "gpu_nv_ppab", "gpu_nv_cpu_boost", "gpu_temp"};
+    static const char *const ORDER[] = {"ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "ppt_cpu_cl", "cpu_temp",
+                                        "gpu_nv_ctgp", "gpu_nv_ppab", "gpu_nv_cpu_boost", "gpu_nv_ac_offset", "gpu_temp"};
     for (auto it = firmware_.cbegin(); it != firmware_.cend(); ++it) {
         const QString &k = it.key();
         const int group = k.startsWith(QLatin1String("cpu")) || k.startsWith(QLatin1String("ppt")) ? 0

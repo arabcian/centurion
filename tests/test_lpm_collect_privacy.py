@@ -57,6 +57,33 @@ DefinitionBlock ("private-path", "DSDT", 2, "OEMID", "OEMTABLE", 0)
             self.assertEqual([x.suffix for x in output.iterdir()],['.dsl'])
             self.assertFalse((scratch/'private-aml').exists())
             self.assertNotIn('personal-identity',next(output.iterdir()).read_text())
+    @unittest.skipUnless(shutil.which("iasl"), "ACPICA iasl not installed")
+    def test_tables_that_clash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp=Path(tmp)
+            for d in ('tables','archive','scratch'): (tmp/d).mkdir()
+            for i,body in enumerate(('Name (SAME, One) Method (TST0) { Return (SAME) }','Method (SAME) { Return (Zero) } Method (TST1) { Return (SAME ()) }')):
+                asl=tmp/f't{i}.asl'
+                asl.write_text(f'DefinitionBlock ("", "SSDT", 2, "TEST", "TAB{i}", 1) {{ {body} }}')
+                subprocess.run(['iasl','-p',str(asl.with_suffix('')),'-tc',str(asl)],check=True,capture_output=True)
+                shutil.copy(tmp/f't{i}.aml', tmp/'tables'/f'SSDT{i+1}')
+            status=p.acpi_export(tmp/'archive',tmp/'scratch',True,[],[tmp/'tables'])
+            self.assertIn('2/2 validated tables exported as filtered ASL one by one',status)
+            text=''.join(x.read_text() for x in (tmp/'archive').iterdir())
+            self.assertIn('Method (TST0',text); self.assertIn('Method (TST1',text)
+    def test_hid_sizes(self):
+        hid=types.ModuleType('lpm_hid_test')
+        text=script.read_text().split("<<'PY_HID'\n",1)[1].split("\nPY_HID\n",1)[0]
+        exec(compile(text,str(script),'exec'),hid.__dict__)
+        # Report 7: 959 bytes of feature data as in a Spectrum keyboard. Report 5 inside push/pop: 32 bytes. An input report: not counted.
+        d=bytes.fromhex('0600ff0901a101' '8507' '7508' '96bf03' 'b102' 'a4' '8505' '9520' 'b102' 'b4' '7508' '9540' '8102' 'c0')
+        self.assertEqual(hid.longest_feature_report(d),960)
+        self.assertEqual(hid.longest_feature_report(bytes.fromhex('85057508'+'9520b102')),33)
+        self.assertEqual(hid.longest_feature_report(b''),0)
+        with tempfile.TemporaryDirectory() as tmp:
+            dev=Path(tmp)/'0003:048D:C985.0001'; dev.mkdir()
+            (dev/'report_descriptor').write_bytes(d)
+            self.assertEqual(list(hid.rows(Path(tmp)))[1:],[f'{dev}\t{len(d)}\t960'])
     def test_unprivileged(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)

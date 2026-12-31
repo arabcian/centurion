@@ -235,7 +235,10 @@ src_test() {
 			local -x VK_DRIVER_FILES="${VK_DRIVER_FILES:+${VK_DRIVER_FILES}:}${icd}"
 		done
 	fi
-	cargo_src_test
+	# In a folder of their own and without LTO: fat LTO for every test program
+	# takes longer than the package itself.
+	CARGO_TARGET_DIR="${S}/target/tests" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+		cargo_src_test
 	# The GUI tests create a QApplication.
 	local -x QT_QPA_PLATFORM=offscreen
 	cmake_src_test
@@ -318,6 +321,12 @@ pkg_prerm() {
 		printf '%s' '{"op":"restore"}' \
 			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
 			|| ewarn "tune restore failed; some knobs may stay changed until reboot"
+		# Health > Misc settings have a record of their own.
+		if [[ -e ${EPREFIX}/var/lib/centurion/testing-changes.json ]]; then
+			printf '%s' '{"op":"testing_restore","all":true}' \
+				| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1 \
+				|| ewarn "Misc restore failed; some settings may stay changed until reboot"
+		fi
 	fi
 }
 

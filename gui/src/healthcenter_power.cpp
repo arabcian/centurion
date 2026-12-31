@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QMap>
 #include <QRegularExpression>
 #include <QSet>
@@ -117,7 +118,7 @@ static Report throttling(const Sources &src) {
     t.title = tr("Counters and caps");
     t.headers = {tr("Reason"), tr("Reading"), tr("Meaning")};
     // Intel thermal throttle counters (since boot).
-    qint64 core = 0, pkg = 0;
+    qint64 core = 0, pkg = -1;  // -1: no CPU exports a package counter
     bool counters = false;
     for (const QString &c : dirs(root, QStringLiteral("/sys/devices/system/cpu"), QStringLiteral("cpu[0-9]*"))) {
         bool ok = false;
@@ -125,12 +126,14 @@ static Report throttling(const Sources &src) {
         if (!ok) continue;
         counters = true;
         core += qint64(a);
-        pkg = std::max(pkg, qint64(num(root, QStringLiteral("/sys/devices/system/cpu/") + c + QStringLiteral("/thermal_throttle/package_throttle_count"))));
+        const double p = num(root, QStringLiteral("/sys/devices/system/cpu/") + c + QStringLiteral("/thermal_throttle/package_throttle_count"), &ok);
+        if (ok) pkg = std::max(pkg, qint64(p));
     }
     if (counters) {
         t.add({tr("Thermal (core)"), QString::number(core), tr("times a core hit its temperature limit since boot")}, core ? Level::Review : Level::Ok);
-        t.add({tr("Thermal (package)"), QString::number(pkg), tr("times the package hit its temperature limit since boot")}, pkg ? Level::Review : Level::Ok);
-        if (core + pkg > 0) r.add(Level::Review, tr("The CPU hit its temperature limit %1 time(s) since boot").arg(core + pkg),
+        if (pkg >= 0) t.add({tr("Thermal (package)"), QString::number(pkg), tr("times the package hit its temperature limit since boot")}, pkg ? Level::Review : Level::Ok);
+        const qint64 hits = core + std::max<qint64>(pkg, 0);
+        if (hits > 0) r.add(Level::Review, tr("The CPU hit its temperature limit %1 time(s) since boot").arg(hits),
                                   tr("Heavy sustained load does this on thin laptops; many hits at light load point to cooling."));
     } else r.limits << tr("This CPU exports no thermal throttle counters (AMD); temperature limiting is estimated from the flight recorder.");
     const double maxF = num(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")), hwF = num(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq"));
@@ -143,6 +146,15 @@ static Report throttling(const Sources &src) {
     }
     const QString boost = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"), 10);
     if (!boost.isEmpty()) t.add({tr("Boost"), boost == QStringLiteral("1") ? tr("on") : tr("off"), tr("off holds the CPU at its base clock")}, boost == QStringLiteral("0") ? Level::Review : Level::Ok);
+    // intel_pstate has its own switch, and the firmware one above it (MSR 0x1A0 bit 38, as root last read it).
+    if (const QString noTurbo = rd(root, QStringLiteral("/sys/devices/system/cpu/intel_pstate/no_turbo"), 10); boost.isEmpty() && !noTurbo.isEmpty()) {
+        const bool firmware = QJsonDocument::fromJson(rd(root, QStringLiteral("/run/centurion/debugfs.json"), 256 * 1024).toUtf8()).object()
+                                  .value(QStringLiteral("firmware#turbo_off")).toBool();
+        t.add({tr("Boost"), firmware ? tr("switched off by the firmware") : noTurbo == QStringLiteral("1") ? tr("off") : tr("on"), tr("off holds the CPU at its base clock")},
+              firmware || noTurbo == QStringLiteral("1") ? Level::Review : Level::Ok);
+        if (firmware) r.add(Level::Review, tr("The firmware has switched turbo off"), tr("The CPU stays at its base clock (MSR 0x1A0 bit 38). Linux cannot switch it back on."),
+                            tr("Try another power profile, then the BIOS setup."));
+    }
     const QString profile = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"), 40);
     if (!profile.isEmpty()) t.add({tr("Platform profile"), profile, tr("the firmware's power and fan target")}, profile.contains(QStringLiteral("quiet")) || profile.contains(QStringLiteral("low-power")) ? Level::Info : Level::Ok);
     // Thermal zones near a passive trip point.
@@ -154,7 +166,7 @@ static Report throttling(const Sources &src) {
             if (type.isEmpty()) break;
             if (type != QStringLiteral("passive")) continue;
             const double trip = num(root, base + QStringLiteral("/trip_point_%1_temp").arg(i)) / 1000;
-            if (std::isfinite(temp) && std::isfinite(trip) && temp >= trip - 3)
+            if (std::isfinite(temp) && std::isfinite(trip) && trip > 0 && temp >= trip - 3)  // 0 °C and below: a trip the firmware left out
                 t.add({tr("Thermal zone %1").arg(rd(root, base + QStringLiteral("/type"), 40)), tr("%1 °C, passive at %2 °C").arg(fmt(temp, 0), fmt(trip, 0)),
                        tr("the kernel is reducing speed for this zone")}, Level::Review);
         }
@@ -725,8 +737,10 @@ static Report sensorReliability(const Sources &src) {
             QString state = tr("ok");
             Level l = Level::Ok;
             if (!ok) { state = tr("cannot be read"); l = Level::Review; }
+            // A sensor slot the drive does not fill reads 273 K, which is -0.15 °C.
+            else if (name == QLatin1String("nvme") && v <= 0) { state = tr("no sensor"); l = Level::Info; }
             else if (v < -20 || v > 150 || v == 0) { state = tr("impossible value"); l = Level::Review; }
-            if (l != Level::Ok) ++bad;
+            if (l == Level::Review) ++bad;
             t.add({name + QLatin1Char('/') + f.section(QLatin1Char('_'), 0, 0), ok ? fmt(v, 1) + QStringLiteral(" °C") : QStringLiteral("—"), state}, l);
         }
     }

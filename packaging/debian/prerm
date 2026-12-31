@@ -12,4 +12,9 @@ if [ "$1" = remove ]; then
     # Put every tuned value back while the helper is still there (same as uninstall.sh).
     printf '%s' '{"op":"restore"}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
         || echo "centurion: warning: tune restore failed; some knobs may stay changed until reboot" >&2
+    # Health > Misc settings have a record of their own.
+    if [ -e /var/lib/centurion/testing-changes.json ]; then
+        printf '%s' '{"op":"testing_restore","all":true}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 \
+            || echo "centurion: warning: Misc restore failed; some settings may stay changed until reboot" >&2
+    fi
 fi

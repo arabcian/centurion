@@ -358,6 +358,7 @@ fn snapshot(fw: &Map<String, Value>) -> Value {
         if let Some((_, key)) = GPU_KEYS.iter().find(|(x, _)| x == a) {
             if crate::dgpu_usable() { if let Ok(v) = crate::legion_wmi::read_feature(key) { lim.insert(a.clone(), json!(v)); } }
         } else if let Some(key) = crate::legion_wmi::gpu_wmae_key(a) {  // PL1 tau: the kernel attribute may be missing
+            if crate::legion_wmi::is_gpu_key(key) && !crate::dgpu_usable() { continue; }
             if let Ok(v) = crate::legion_wmi::read_feature(key) { lim.insert(a.clone(), json!(v)); }
         } else if let Some(v) = fw_read(a) { lim.insert(a.clone(), json!(v)); }
     }
@@ -382,7 +383,10 @@ fn write_power(profile: Option<&str>, fw: &Map<String, Value>, fan: Option<bool>
                 let Some(v) = val.as_i64() else { errs.push(format!("{attr}: invalid firmware value")); continue };
                 if let Some((_, key)) = GPU_KEYS.iter().find(|(a, _)| a == attr) { wmi.insert((*key).into(), json!(v)); continue; }
                 // fwattr-helper refuses a batch that mixes this one with kernel attributes.
-                if let Some(key) = crate::legion_wmi::gpu_wmae_key(attr) { cpu_wmi.insert(key.into(), json!(v)); continue; }
+                if let Some(key) = crate::legion_wmi::gpu_wmae_key(attr) {
+                    if crate::legion_wmi::is_gpu_key(key) { &mut wmi } else { &mut cpu_wmi }.insert(key.into(), json!(v));
+                    continue;
+                }
                 if let Some(d) = fw_dir(attr) { batch.push(json!({"path": d.join("current_value"), "value": v})); }
                 else { errs.push(format!("{attr}: firmware target unavailable")); }
             }

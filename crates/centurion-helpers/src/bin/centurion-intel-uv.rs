@@ -98,8 +98,11 @@ fn print_status(v: &Value) {
         println!("cTDP: level {} of {} extra (programmable: {}{})", c["current"], c["levels"], c["programmable"],
                  if c["locked"] == true { ", locked" } else { "" });
     }
-    if let Ok(t) = std::fs::read_to_string("/sys/devices/system/cpu/intel_pstate/no_turbo") {
-        println!("Turbo: {}", if t.trim() == "1" { "disabled" } else { "enabled" });
+    match v["turbo"].as_str() {
+        Some("firmware") => println!("Turbo: disabled by the firmware (MSR 0x1A0 bit 38); no_turbo cannot switch it on"),
+        Some("off") => println!("Turbo: disabled"),
+        Some(_) => println!("Turbo: enabled"),
+        None => {}
     }
 }
 
@@ -236,6 +239,11 @@ fn main() {
         }
         "turbo" => {
             let v = match args.get(1).map(String::as_str) { Some("on") => "0", Some("off") => "1", _ => usage() };
+            // Asked for turbo now, intel_pstate would refuse and set no_turbo to 1.
+            if v == "0" && intel_uv::turbo_off_in_firmware() == Some(true) {
+                eprintln!("the firmware has switched turbo off (MSR 0x1A0 bit 38): nothing written");
+                std::process::exit(1);
+            }
             match centurion_helpers::sysfs_write(std::path::Path::new("/sys/devices/system/cpu/intel_pstate/no_turbo"), v.as_bytes()) {
                 Ok(()) => { println!("turbo {}", args[1]); 0 }
                 Err(e) => { eprintln!("intel_pstate/no_turbo: {e}"); 1 }
