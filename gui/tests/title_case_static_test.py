@@ -6,7 +6,7 @@ This is not a substitute for Qt compilation or a GUI screenshot review.
 """
 from pathlib import Path
 import re
-from lxml import etree
+import xml.etree.ElementTree as etree
 
 from sourcebody import whole
 
