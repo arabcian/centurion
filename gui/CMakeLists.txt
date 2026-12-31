@@ -36,6 +36,8 @@ endif()
 # Where the root helpers live. Must match the polkit exec.path annotations.
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
+set(CENTURION_TESTINGMODEL_SOURCES src/testingmodel.cpp src/testingmodel_pcie.cpp src/testingmodel_ab.cpp src/testingmodel_nvme.cpp
+    src/testingmodel_limits.cpp src/testingmodel_wmi.cpp src/testingmodel_parts.h src/testingmodel.h)
 set(CENTURION_GUI_SOURCES
     src/combopopupdefer.h src/dialogsizes.h src/dialoglook.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
@@ -132,7 +134,7 @@ set(CENTURION_GUI_SOURCES
     src/evidencereports.cpp src/evidencereports.h
     src/componentreports.cpp src/componentreports.h
     src/systemdiagnostics.cpp src/systemdiagnostics.h
-    src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
+    src/testingpage.cpp src/testingpage.h ${CENTURION_TESTINGMODEL_SOURCES}
     src/testingpresets.cpp src/testingpresets.h src/pcihardware.cpp src/pcihardware.h
     src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h
     src/testingsampler.cpp src/testingsampler.h src/nvml.h src/acdrain.h
@@ -698,10 +700,10 @@ if(CENTURION_BUILD_TESTS)
         DEFINITIONS REDACTION_SAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/tests/redaction-samples.tsv")
     centurion_add_test(centurion-testingmodel-test TEST health-testing-model LIBS Qt6::Core Qt6::DBus
         SOURCES tests/testingmodel_test.cpp
-        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp)
+        ${CENTURION_TESTINGMODEL_SOURCES} src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp)
     centurion_add_test(centurion-testingknobdialog-test TEST health-testing-dialog TIMEOUT 120 OFFSCREEN LIBS Qt6::Widgets Qt6::DBus
         SOURCES tests/testingknobdialog_test.cpp src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h src/acpievents.cpp src/acpievents.h src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h
-        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h
+        ${CENTURION_TESTINGMODEL_SOURCES} src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h
         DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     centurion_add_test(centurion-gui-tests TEST int64spinbox LIBS Qt6::Widgets
         SOURCES tests/int64spinbox_test.cpp src/int64spinbox.cpp src/int64spinbox.h)
