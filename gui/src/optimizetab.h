@@ -256,6 +256,8 @@ private:
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
     /// value while Centurion has not changed it (*live = true). Empty: nothing trustworthy.
     QString bootValueFor(const Row &r, const QJsonObject &defs, bool *live = nullptr) const;
+    /// Writes an on / off setting of the game start (absent = off); a failure is shown, and false comes back.
+    bool setConfigFlag(const QString &key, bool on);
     /// The "values" object of the boot-guard snapshot ({} when it was never captured), without the
     /// radio switches (snapshots from older versions hold rf.wlan = 0, captured before the Wi-Fi was up).
     static QJsonObject bootDefaults();

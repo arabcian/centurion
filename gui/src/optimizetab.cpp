@@ -1321,10 +1321,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         "Set CENTURION_GAME_WORKLOAD to the same label for a fixed benchmark route and graphics setup. "
         "Import frame-time logs after both reference launches and a preset launch finish."));
     connect(fieldAb_, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["field_ab"] = true; else cfg.remove("field_ab");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("field_ab"), on)) return;
         showStatus(on ? tr("A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.")
                       : tr("A/B comparison off."), theme::OK, 6000);
     });
@@ -1340,10 +1337,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         : tr("MangoHud is not installed."));
     connect(fieldAb_, &QCheckBox::toggled, fieldLog, [fieldLog](bool on) { fieldLog->setEnabled(on && mangohud::available()); });
     connect(fieldLog, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["field_log"] = true; else cfg.remove("field_log");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("field_log"), on)) return;
         showStatus(on ? tr("Frame times of the next A/B launches are recorded.") : tr("Frame-time recording off."), theme::OK, 6000);
     });
     if (studio_) studio_->setFieldSwitches(fieldAb_, fieldLog);  // with the results of the game measurements
@@ -1356,10 +1350,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                                 "Costs a process-name sweep every 15 s; game processes are only looked at while Heroic or Bottles runs.\n"
                                                 "Games you already wrap with centurion-gamemode WRAP are left alone."));
     connect(detectLaunchers_, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["detect_launchers"] = true; else cfg.remove("detect_launchers");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("detect_launchers"), on)) return;
         Q_EMIT detectLaunchersChanged(on);
         showStatus(on ? tr("Heroic / Bottles games now start game mode on their own.")
                       : tr("Heroic / Bottles detection off."), theme::OK, 6000);
@@ -1373,10 +1364,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                       "WRAP / RUN (Steam launch options) set it for the game, unless the launch options already do. Lutris\n"
                                       "starts the game itself (PRE / POST hooks): set the variable in the game's environment there."));
     connect(ntsync, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["ntsync"] = true; else cfg.remove("ntsync");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("ntsync"), on)) return;
         showStatus(on ? tr("NTSYNC on for games started through centurion-gamemode WRAP / RUN.") : tr("NTSYNC variable off."), theme::OK, 6000);
     });
     ug->addWidget(ntsync, 6, 0, 1, 2);
@@ -1579,6 +1567,15 @@ void OptimizeTab::fillGameScenes() {
     for (const QString &n : names) gameScene_->addItem(presetstorage::label(n), n);
     if (!sel.isEmpty() && !names.contains(sel)) gameScene_->addItem(sel + QStringLiteral("  (missing)"), sel);
     gameScene_->setCurrentIndex(std::max(0, gameScene_->findData(sel)));
+}
+
+bool OptimizeTab::setConfigFlag(const QString &key, bool on) {
+    QJsonObject cfg = readJsonFile(configFile());
+    if (on) cfg[key] = true; else cfg.remove(key);
+    QString err;
+    if (writeJsonFile(configFile(), cfg, &err)) return true;
+    showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
+    return false;
 }
 
 void OptimizeTab::forgetGameScene(const QString &name) {
@@ -3245,10 +3242,15 @@ QJsonObject OptimizeTab::collectRun() const {
     return run;
 }
 
-QJsonObject OptimizeTab::bootDefaults() {
+/// The values centurion-boot-guard captured at the start of this boot, as they are in its file.
+static QJsonObject bootSnapshotValues() {
     QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
     if (f.size() > 512 * 1024 || !f.open(QIODevice::ReadOnly)) return {};
-    QJsonObject v = QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
+    return QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
+}
+
+QJsonObject OptimizeTab::bootDefaults() {
+    QJsonObject v = bootSnapshotValues();
     for (const QString &k : v.keys()) if (isRadioSwitch(k)) v.remove(k);
     return v;
 }
@@ -3261,11 +3263,7 @@ QStringList OptimizeTab::repairRadioFill() {
     if (st.value(RADIO_REPAIR_DONE).toBool()) return {};
     // The raw snapshot, radio rows included (older captures stored them): a radio value equal to it in a
     // preset is what the fill put there.
-    QJsonObject raw;
-    {
-        QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
-        if (f.size() <= 512 * 1024 && f.open(QIODevice::ReadOnly)) raw = QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
-    }
+    const QJsonObject raw = bootSnapshotValues();
     QStringList fixed;
     const QDir dir(presetsDir());
     for (const QString &fn : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
@@ -4282,6 +4280,11 @@ void OptimizeTab::fillAutotuneContexts() {
     autoCtx_->setCurrentIndex(std::max(0, autoCtx_->findData(sel)));
 }
 
+/// The calibration or verification started by hand that runs now or ran last.
+static calibrationjob::Status currentCalibration() {
+    return calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+}
+
 static const QString REST_DISCARDED = QStringLiteral("optimization/calibration_rest_discarded");
 
 /// The interrupted calibration that can go on: none while one runs or waits, or after "Discard".
@@ -4294,7 +4297,7 @@ static calibrationplan::Rest unfinishedCalibration(const calibrationjob::Status 
 
 void OptimizeTab::refreshCalibrationStatus() {
     if (!calLabel_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (calNowAction_) calNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (verifyNowAction_) verifyNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (calStopAction_) calStopAction_->setEnabled(!calRequest_ && job.active && (job.state != "stopping" || job.stale));
@@ -4362,7 +4365,7 @@ static int changedForCalibration(const QJsonObject &state) {
 
 void OptimizeTab::openCalibration(bool atBoot) {
     if (calRequest_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     CalibrationDialog::Setup setup;
     setup.atBoot = atBoot;
     setup.scheduled = !readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")).isEmpty();
@@ -4405,7 +4408,7 @@ void OptimizeTab::startCalibration(QJsonObject req) {
         QMessageBox::information(this, title, tr("A game is running. Close it first: it would disturb every measurement, and its settings are in use."));
         return;
     }
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (job.state == QLatin1String("recovery_required") || job.stale) {
         if (QMessageBox::question(this, title, tr("The last calibration ended before every setting was back at its place. Put them back now and then start?"),
                                   QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes) != QMessageBox::Yes) return;
@@ -4465,7 +4468,7 @@ void OptimizeTab::watchCalibration(const QString &id) {
     if (!calWatch_) {
         calWatch_ = new QTimer(this);
         connect(calWatch_, &QTimer::timeout, this, [this] {
-            const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+            const auto job = currentCalibration();
             refreshCalibrationStatus();
             if (job.valid && job.id == calWatched_ && job.active) { calWatch_->setInterval(job.session > 0 ? 5000 : 1500); return; }
             calWatch_->stop();
@@ -4489,7 +4492,7 @@ void OptimizeTab::watchCalibration(const QString &id) {
 
 void OptimizeTab::stopCalibrationNow() {
     if (calRequest_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (!job.active || !job.valid) { refreshCalibrationStatus(); return; }
     if (QMessageBox::question(this, job.verify ? tr("Stop verification") : tr("Stop calibration"),
         tr("Request a graceful stop? Wait for restoration to finish; completed measurements are retained. Do not force-kill the calibration.")) != QMessageBox::Yes) return;
@@ -4564,7 +4567,7 @@ void OptimizeTab::startPresetVerification(const QString &name,const QJsonObject 
         QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying."));
         return;
     }
-    const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+    const auto job=currentCalibration();
     if (job.active && !job.stale) { refreshCalibrationStatus(); return; }
     if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(),theme::WARN); return; }
     if (!validPresetName(name) || values.isEmpty() || !storeFresh(name,presetObject(name)) ||
@@ -4603,7 +4606,7 @@ void OptimizeTab::showVerificationHistory() {
         if (studio_) studio_->openVerification(); else groups_->setCurrentIndex(i);
         if (auto *lazy=dynamic_cast<LazyWidget*>(tab))
             if (auto *report=qobject_cast<CalibrationReportPage*>(lazy->content())) {
-                const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+                const auto job=currentCalibration();
                 report->showVerifyHistory(job.valid && job.verify?job.id:QString());
             }
         return;
