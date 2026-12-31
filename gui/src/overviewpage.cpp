@@ -154,7 +154,6 @@ const char *levelColor(int level) {
 } // namespace
 
 OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(parent), navigation_(navigation) {
-    const bool studio = theme::experimentalEnabled();
     // One scroll surface keeps both the actions and the findings reachable at large font sizes.
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -168,6 +167,41 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(6);
 
+    QVBoxLayout *more = nullptr;  // under "Check details"
+    outer->addWidget(buildVerdict(more));
+    watchTemperature();
+    outer->addWidget(buildAdvice());
+    outer->addLayout(buildAreaHeading());
+    empty_ = new QLabel(tr("No areas match this filter."));
+    empty_->hide();
+    outer->addWidget(empty_);
+    grid_ = new QGridLayout;
+    grid_->setSpacing(8);
+    outer->addLayout(grid_);
+    scroll_->setWidget(content);
+    // Experimental hangs its own content in (buildStudio).
+    // The viewport receives its final size after the page's own resize,
+    // and can resize independently when a scrollbar appears or disappears.
+    scroll_->viewport()->installEventFilter(this);
+    content->installEventFilter(this);
+
+    buildDetailsFoot(more);
+    if (theme::experimentalEnabled()) {
+        scroll_->takeWidget();
+        buildStudio(root);
+        delete content;  // the empty frames of the Classic column; every control has moved
+    }
+
+    debounce_ = new QTimer(this);
+    debounce_->setSingleShot(true);
+    debounce_->setInterval(DEBOUNCE_MS);
+    connect(debounce_, &QTimer::timeout, this, &OverviewPage::refresh);
+    summary_->setText(tr("Checking system indicators…"));
+    counts_->setText(tr("Results will appear when the first check completes."));
+}
+
+/// The verdict in words, what stands behind it, and the first actions.
+QFrame *OverviewPage::buildVerdict(QVBoxLayout *&more) {
     // Prominent health verdict: explicitly describes logged/checked areas only,
     // not a guarantee that every physical component has been tested.
     auto *hero = new QFrame;
@@ -186,7 +220,7 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
-    if (studio) summary_->setProperty("role", "hero");
+    if (theme::experimentalEnabled()) summary_->setProperty("role", "hero");
     theme::bindPresentation(summary_, [this] {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
     });
@@ -206,7 +240,7 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
     heroLayout->addWidget(status_);
-    if (studio)
+    if (theme::experimentalEnabled())
         sensorStatus_ = new healthboard::TemperatureLabel(tr("Current CPU temperature: %1 °C").arg(QStringLiteral("888.8")),
                                                           tr("Current CPU temperature: unavailable"));
     else
@@ -218,6 +252,53 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     coverage_->setWordWrap(true);
     coverage_->setProperty("tone", "muted");
 
+    auto *actions = new QHBoxLayout;
+    auto *details = new QToolButton;
+    details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    details->setText(tr("Check details"));
+    details->setArrowType(Qt::RightArrow);
+    details->setCheckable(true);
+    details->setAutoRaise(true);
+    auto *extra = new QWidget;
+    more = new QVBoxLayout(extra);
+    more->setContentsMargins(0, 0, 0, 0);
+    more->addWidget(sensorStatus_);
+    more->addWidget(coverage_);
+    extra->hide();
+    connect(details, &QToolButton::toggled, extra, [extra, details](bool open) {
+        extra->setVisible(open);
+        details->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    });
+    buildTriageButton();
+    actions->addWidget(triage_);
+    actions->addStretch();
+    actions->addWidget(details);
+    heroLayout->addLayout(actions);
+    heroLayout->addWidget(extra);
+    return hero;
+}
+
+void OverviewPage::buildTriageButton() {
+    // Keep every guided check accessible without pushing findings below the fold.
+    triage_ = new QPushButton(tr("Diagnose a symptom…"));
+    glyphs::button(triage_, "lens");
+    auto *menu = new QMenu(triage_);
+    menu->setToolTipsVisible(true);
+    for (const auto &c : advanceddiagnostics::triageCategories()) {
+        auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
+        action->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
+        if (theme::experimentalEnabled()) {
+            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+            action->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(menu->actions().size() - 1, 6)])));
+        }
+        connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
+    }
+    triage_->setMenu(menu);
+    triage_->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
+}
+
+/// Reads the CPU temperature every second while the page is on screen.
+void OverviewPage::watchTemperature() {
     sensorTimer_ = new QTimer(this);
     sensorTimer_->setInterval(1000);
     pause_ = new onscreen::PollPause(this, [this] { sensorTimer_->stop(); }, [this] { if (isVisible()) sensorTimer_->start(); });
@@ -255,50 +336,10 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
             }
         });
     });
+}
 
-    auto *actions = new QHBoxLayout;
-    auto *details = new QToolButton;
-    details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    details->setText(tr("Check details"));
-    details->setArrowType(Qt::RightArrow);
-    details->setCheckable(true);
-    details->setAutoRaise(true);
-    auto *extra = new QWidget;
-    auto *more = new QVBoxLayout(extra);
-    more->setContentsMargins(0, 0, 0, 0);
-    more->addWidget(sensorStatus_);
-    more->addWidget(coverage_);
-    extra->hide();
-    connect(details, &QToolButton::toggled, extra, [extra, details](bool open) {
-        extra->setVisible(open);
-        details->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-    });
-    outer->addWidget(hero);
-
-    // Keep every guided check accessible without pushing findings below the fold.
-    auto *triageButton = new QPushButton(tr("Diagnose a symptom…"));
-    glyphs::button(triageButton, "lens");
-    auto *menu = new QMenu(triageButton);
-    menu->setToolTipsVisible(true);
-    for (const auto &c : advanceddiagnostics::triageCategories()) {
-        auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
-        action->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
-        if (theme::experimentalEnabled()) {
-            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
-            action->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(menu->actions().size() - 1, 6)])));
-        }
-        connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
-    }
-    triageButton->setMenu(menu);
-    triageButton->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
-
-    actions->addWidget(triageButton);
-    actions->addStretch();
-    actions->addWidget(details);
-    heroLayout->addLayout(actions);
-    heroLayout->addWidget(extra);
-    triage_ = triageButton;
-
+/// "Suggested next step", hidden while there is none.
+QFrame *OverviewPage::buildAdvice() {
     auto *recommend = advice_ = new QFrame;
     recommend->hide();
     recommend->setObjectName(QStringLiteral("healthAdvice"));
@@ -319,10 +360,12 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
         if (!recommendedTarget_.isEmpty()) Q_EMIT openPage(recommendedTarget_);
     });
     adviceLayout->addWidget(recommendButton_);
-    outer->addWidget(recommend);
+    return recommend;
+}
 
+QHBoxLayout *OverviewPage::buildAreaHeading() {
     auto *row = new QHBoxLayout;
-    areaFilter_ = studio ? new homeparts::SegmentCombo : new QComboBox;
+    areaFilter_ = theme::experimentalEnabled() ? new homeparts::SegmentCombo : new QComboBox;
     areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
     areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
     glyphs::items(areaFilter_, {"list", "notice", "off", "ok"});
@@ -335,52 +378,27 @@ OverviewPage::OverviewPage(QWidget *parent, QWidget *navigation) : QWidget(paren
     row->addWidget(areas);
     row->addStretch();
     row->addWidget(areaFilter_);
-    outer->addLayout(row);
-    empty_ = new QLabel(tr("No areas match this filter."));
-    empty_->hide();
-    outer->addWidget(empty_);
-    grid_ = new QGridLayout;
-    grid_->setSpacing(8);
-    outer->addLayout(grid_);
-    scroll_->setWidget(content);
-    // Experimental hangs its own content in (buildStudio).
-    // The viewport receives its final size after the page's own resize,
-    // and can resize independently when a scrollbar appears or disappears.
-    scroll_->viewport()->installEventFilter(this);
-    content->installEventFilter(this);
+    return row;
+}
 
+void OverviewPage::buildDetailsFoot(QVBoxLayout *more) {
     auto *bottom = new QHBoxLayout;
-    auto *hint = new QLabel(tr("Results reflect available logs and measurements, not a complete hardware test. "
-                               "Details remain available for troubleshooting."));
-    hint->setWordWrap(true);
-    hint->setProperty("tone", "muted");
-    more->addWidget(hint);
-    auto *bTools = new QPushButton(tr("Browse System Tools"));
-    glyphs::button(bTools, "wrench");
-    bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
-    connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
-    bottom->addWidget(bTools);
-    auto *bReport = new QPushButton(tr("Diagnostic report…"));
-    glyphs::button(bReport, "note");
-    connect(bReport, &QPushButton::clicked, this, &OverviewPage::report);
-    bottom->addWidget(bReport);
+    hint_ = new QLabel(tr("Results reflect available logs and measurements, not a complete hardware test. "
+                            "Details remain available for troubleshooting."));
+    hint_->setWordWrap(true);
+    hint_->setProperty("tone", "muted");
+    more->addWidget(hint_);
+    tools_ = new QPushButton(tr("Browse System Tools"));
+    glyphs::button(tools_, "wrench");
+    tools_->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
+    connect(tools_, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
+    bottom->addWidget(tools_);
+    report_ = new QPushButton(tr("Diagnostic report…"));
+    glyphs::button(report_, "note");
+    connect(report_, &QPushButton::clicked, this, &OverviewPage::report);
+    bottom->addWidget(report_);
     bottom->addStretch();
     more->addLayout(bottom);
-    if (studio) {
-        hint_ = hint;
-        tools_ = bTools;
-        report_ = bReport;
-        scroll_->takeWidget();
-        buildStudio(root);
-        delete content;  // the empty frames of the Classic column; every control has moved
-    }
-
-    debounce_ = new QTimer(this);
-    debounce_->setSingleShot(true);
-    debounce_->setInterval(DEBOUNCE_MS);
-    connect(debounce_, &QTimer::timeout, this, &OverviewPage::refresh);
-    summary_->setText(tr("Checking system indicators…"));
-    counts_->setText(tr("Results will appear when the first check completes."));
 }
 
 OverviewPage::~OverviewPage() {

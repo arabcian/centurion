@@ -17,6 +17,7 @@ class QTreeView;
 class QTreeWidget;
 class QComboBox;
 class QGridLayout;
+class QHBoxLayout;
 class QLabel;
 class QTimer;
 class QPushButton;
@@ -61,6 +62,12 @@ protected:
 private:
     QPointer<QWidget> navigation_;
     onscreen::PollPause *pause_ = nullptr;
+    QFrame *buildVerdict(QVBoxLayout *&more);
+    void buildTriageButton();
+    void watchTemperature();
+    QFrame *buildAdvice();
+    QHBoxLayout *buildAreaHeading();
+    void buildDetailsFoot(QVBoxLayout *more);
     void startRefresh();
     void finishRefresh();
     void requestCards(quint64 generation, const QJsonObject &req, const QString &coverage);
