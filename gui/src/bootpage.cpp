@@ -259,7 +259,6 @@ void BootPage::buildStudio(QVBoxLayout *root, QWidget *panel, QWidget *left, QWi
     root->addWidget(choice);
 
     auto *tiles = new ReadingTiles;
-    tileRow_ = tiles;
     auto *ring = new dials::Ring(theme::OK, 50);
     cleanRing_ = [ring](double share) { ring->setValue(share < 0 ? std::nullopt : std::optional(share), share < 0 ? QString() : QStringLiteral("%1%").arg(int(share * 100 + 0.5))); };
     for (const auto &[name, picture] : {std::pair<QString, QWidget *>{tr("Boots recorded"), nullptr}, {tr("Shut down normally"), ring}, {tr("Ended without shutdown"), nullptr},

@@ -772,7 +772,7 @@ LatencyBoard::LatencyBoard() {
     cores_->setRoomy();
     second->body()->addWidget(cards::remark(Words::tr("Stronger colour = longer wait. Good: below %1 µs. You notice it from about %2 µs: stutter, crackling sound.")
                                                 .arg(number(limits::WAIT_GOOD_US), number(limits::WAIT_FELT_US))));
-    second->body()->addWidget(remark_ = cards::remark(Words::tr("These are averages, not the worst case. “Trace latency” in More actions shows the worst waits.")));
+    second->body()->addWidget(cards::remark(Words::tr("These are averages, not the worst case. “Trace latency” in More actions shows the worst waits.")));
     second->body()->addStretch(1);
     auto *third = card(Words::tr("Programs that waited the most"), Words::tr("since the last reading"), false);
     const auto ms = [](double v) { return Words::tr("%1 ms").arg(figures(v)); };

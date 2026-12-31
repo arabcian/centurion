@@ -124,10 +124,8 @@ private:
     QList<QWidget *> pageHistory_;
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;
-    void placeHeaderControls();
     QTabWidget *tabs_ = nullptr;
     int tabW_ = -1;
-    QToolButton *sectionsButton_ = nullptr;  // Classic legacy positioning helper
     shell::Backdrop *expShell_ = nullptr;    // Experimental: the window behind the pages
     shell::TopBar *expBar_ = nullptr;        // brand, page keys, state chips, tools
     QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;

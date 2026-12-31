@@ -1133,14 +1133,6 @@ void MainWindow::stepPageHistory(int delta) {
 
 void MainWindow::showQuickNavigator() { uinavigator::open(tabs_, this); }
 
-void MainWindow::placeHeaderControls() {
-    if (!sectionsButton_) return;
-    sectionsButton_->adjustSize();
-    sectionsButton_->move(std::max(0, tabs_->width() - sectionsButton_->width() - 13),
-                           std::max(0, (tabs_->tabBar()->height() - sectionsButton_->height()) / 2));
-    sectionsButton_->raise();
-}
-
 // The selector rail hugs its keys: document mode would stretch the tab bar (and
 // so the rail painted behind it) across the whole window. Text tabs size
 // themselves. The style sheet shifts the bar right by the brand inset without
@@ -1149,7 +1141,7 @@ void MainWindow::placeHeaderControls() {
 void MainWindow::fitTabs() {
     if (!tabs_ || theme::experimentalEnabled()) return;
     QTabBar *bar = tabs_->tabBar();
-    const int room = tabs_->width() - theme::brandInset() - (sectionsButton_ ? 148 : 8);
+    const int room = tabs_->width() - theme::brandInset() - 8;
     const int w = std::max(120, std::min(bar->sizeHint().width(), room));
     if (w != tabW_) { tabW_ = w; bar->setMaximumWidth(w); }
 }
@@ -1158,7 +1150,6 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
     QMainWindow::resizeEvent(e);
     crashlog::setWindow(size());
     fitTabs();
-    placeHeaderControls();
     // Parts that arrange themselves by their size ask their parents for a new layout. Answered now and not after the
     // next frame, no half-arranged frame is drawn while the window is dragged. One call answers what is asked so far;
     // each answer can make the next parent ask, so this repeats for as many levels as a page has.
@@ -1174,7 +1165,6 @@ void MainWindow::showEvent(QShowEvent *e) {
         mark_->move(theme::BRAND_X, std::max(0, (tabs_->tabBar()->height() - mark_->height()) / 2));
         mark_->raise();
     }
-    placeHeaderControls();
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;

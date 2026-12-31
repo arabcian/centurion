@@ -2054,10 +2054,6 @@ void NvidiaTab::checkTrialResult(quint64 id, int attempt) {
     }
 }
 
-void NvidiaTab::revertTrial(quint64 id) {
-    if (id == trialId_) checkTrialResult(id);
-}
-
 bool nvidiaLockReleased(const QJsonObject &reply) {
     const auto status = reply.value(QStringLiteral("components")).toObject().value(QStringLiteral("mem_lock")).toString();
     return status == QStringLiteral("verified") || status == QStringLiteral("unsupported");

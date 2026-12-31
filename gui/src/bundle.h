@@ -6,7 +6,6 @@
 #include <QString>
 #include <functional>
 
-class MainWindow;
 class QWidget;
 
 namespace bundle {

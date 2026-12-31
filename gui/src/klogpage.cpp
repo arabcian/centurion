@@ -369,7 +369,7 @@ void KlogPage::capture() {
         privileged::run(helperPath(), req, this, [this](const privileged::Result &r) {
             busy_ = false;
             if (!r.reached) { info_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message()); return; }
-            onReply(r.json, true);
+            onReply(r.json);
         });
         return;
     }
@@ -386,7 +386,7 @@ void KlogPage::capture() {
             info_->setText(tr("Kernel log capture failed or timed out."));
             return;
         }
-        onReply(reply, false);
+        onReply(reply);
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
@@ -400,7 +400,7 @@ void KlogPage::capture() {
     p->closeWriteChannel();
 }
 
-void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
+void KlogPage::onReply(const QJsonObject &r) {
     if (!r.value(QStringLiteral("ok")).toBool()) {
         if (r.value(QStringLiteral("needs_root")).toBool() && !needsRoot_) { needsRoot_ = true; updateInfo(); return; }
         info_->setText(tr("Capture failed: ") + r.value(QStringLiteral("error")).toString());
@@ -420,7 +420,6 @@ void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
     }
     if (!persist(records,replyBoot)) { monitorstatus::noteKernelLog(false, 0, false); return; }
     lastSeq_ = std::max(lastSeq_,quint64(seq));
-    Q_UNUSED(viaRoot);
     // B2/B3: a full page is followed at once by the next one; overwritten records are a coverage gap.
     const qint64 lost = std::max<qint64>(0, r.value(QStringLiteral("lost")).toInteger(0));
     const bool overrun = r.value(QStringLiteral("overrun")).toBool();
