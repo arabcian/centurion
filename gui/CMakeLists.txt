@@ -110,7 +110,7 @@ set(CENTURION_GUI_SOURCES
     src/healthsampler.cpp src/healthsampler.h
     src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
     src/systeminfo.cpp   src/systeminfo.h   src/systeminfopage.cpp src/systeminfopage.h
-    src/overviewpage.cpp src/overviewpage.h
+    src/overviewpage.cpp src/overviewpage.h src/overviewcards.cpp src/overviewcards.h
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h
     src/unlock.cpp       src/unlock.h

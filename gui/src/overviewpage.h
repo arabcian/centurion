@@ -80,12 +80,7 @@ private:
     QFrame *studioCard(const QJsonObject &card);  // Experimental: one area
     void placeStudio();
     void syncSeal();
-    static QString cardTitle(const QString &id);
-    static QString cardBody(const QJsonObject &card);
-    static QString cardFigure(const QJsonObject &card);
-    static QList<std::pair<QString, QString>> cardFacts(const QJsonObject &card);
     static QString levelWord(int level);
-    static QString targetFor(const QString &id);
 
     QGridLayout *grid_;
     QComboBox *areaFilter_;
