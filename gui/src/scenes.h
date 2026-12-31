@@ -86,6 +86,8 @@ struct ApprovalRequest {
     QJsonObject payload;   // without the routing flags ("scene", "approve", "hold")
     bool tested = false;   // approved by keeping a trial on the CPU page, not by applying the scene
 };
+/// Applies a saved NVIDIA profile; also what game mode sends without a scene.
+QJsonObject gpuCurveRequest(const QString &name);
 
 QString dir();
 bool locked(const QString &name);

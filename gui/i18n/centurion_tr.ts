@@ -6237,6 +6237,14 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>%1 sahnesi</translation>
         </message>
         <message>
+            <source>Never applied from the unlocked window</source>
+            <translation>Kilidi açık pencereden hiç uygulanmadı</translation>
+        </message>
+        <message>
+            <source>Game launches</source>
+            <translation>Oyun başlatmaları</translation>
+        </message>
+        <message>
             <source>Not approved with these values: %1</source>
             <translation>Bu değerlerle onaylanmadı: %1</translation>
         </message>
@@ -52275,14 +52283,16 @@ Kayıt kimliği: %6
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
 • Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
 • Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
-• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
+• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
+• GPU profile: apply it once on the GPU Curve page.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
 • Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
 • Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
-• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
+• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır. GPU eğrisi varsa, eğri yazılana kadar (yaklaşık 20 sn) kilidi açık tutun.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
+• GPU profili: GPU Eğrisi sayfasında bir kez uygulayın.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         </message>
         <message>
@@ -52296,6 +52306,14 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <message>
             <source>Open Scenes</source>
             <translation>Sahneler'i aç</translation>
+        </message>
+        <message>
+            <source>GPU profile</source>
+            <translation>GPU profili</translation>
+        </message>
+        <message>
+            <source>Open GPU Curve</source>
+            <translation>GPU Eğrisi'ni aç</translation>
         </message>
         <message>
             <source>Open CPU Curve</source>
@@ -52385,8 +52403,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <translation>Sahneler: %1</translation>
         </message>
         <message>
-            <source>Startup and CPU settings: %1</source>
-            <translation>Açılış ve CPU ayarları: %1</translation>
+            <source>Startup, CPU and GPU settings: %1</source>
+            <translation>Açılış, CPU ve GPU ayarları: %1</translation>
         </message>
         <message>
             <source>Waiting for your approval. %1</source>
