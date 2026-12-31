@@ -60,7 +60,7 @@ pub struct CtEvent {
 }
 
 /// Netlink attributes of a payload: (type without the nested/byte-order flags, data).
-fn attrs(mut b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+pub(crate) fn attrs(mut b: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
     std::iter::from_fn(move || {
         if b.len() < 4 { return None; }
         let len = u16::from_ne_bytes([b[0], b[1]]) as usize;

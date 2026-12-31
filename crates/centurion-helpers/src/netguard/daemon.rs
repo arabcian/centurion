@@ -471,12 +471,17 @@ impl Guard {
 
 /// Notifications of nftables changes.
 fn nft_events_open() -> io::Result<OwnedFd> {
+    nl_subscribe(1 << (NFNLGRP_NFTABLES - 1))
+}
+
+/// A netfilter socket that receives the notices of these multicast groups.
+fn nl_subscribe(groups: u32) -> io::Result<OwnedFd> {
     let raw = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER) };
     if raw < 0 { return Err(io::Error::last_os_error()); }
     let fd = unsafe { OwnedFd::from_raw_fd(raw) };
     let mut sa: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
     sa.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-    sa.nl_groups = 1 << (NFNLGRP_NFTABLES - 1);
+    sa.nl_groups = groups;
     let r = unsafe { libc::bind(raw, &sa as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t) };
     if r < 0 { return Err(io::Error::last_os_error()); }
     Ok(fd)
@@ -485,14 +490,8 @@ fn nft_events_open() -> io::Result<OwnedFd> {
 /// Was this nftables notification the deletion of our table?
 pub(super) fn is_our_table_deleted(ty: u16, p: &[u8]) -> bool {
     if ty != NFT_MSG_DELTABLE || p.first() != Some(&NFPROTO_INET) { return false; }
-    let mut a = p.get(4..).unwrap_or(&[]);
-    while a.len() >= 4 {
-        let len = usize::from(u16::from_ne_bytes([a[0], a[1]]));
-        if len < 4 || len > a.len() { break; }
-        if u16::from_ne_bytes([a[2], a[3]]) & 0x3fff == NFTA_TABLE_NAME { return a[4..len].strip_suffix(&[0]) == Some(TABLE.as_bytes()); }
-        a = &a[((len + 3) & !3).min(a.len())..];
-    }
-    false
+    traffic::attrs(p.get(4..).unwrap_or(&[])).find(|(ty, _)| *ty == NFTA_TABLE_NAME)
+        .is_some_and(|(_, name)| name.strip_suffix(&[0]) == Some(TABLE.as_bytes()))
 }
 
 /// Loads the table. Firewall rules this kernel refuses must not take the blacklist down with them:
@@ -513,18 +512,11 @@ fn open_nflog() -> Option<OwnedFd> {
 
 /// Conntrack events for new and destroyed connections (ctnetlink multicast groups).
 fn ct_open() -> io::Result<OwnedFd> {
-    let raw = unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, NETLINK_NETFILTER) };
-    if raw < 0 { return Err(io::Error::last_os_error()); }
-    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-    let mut sa: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-    sa.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-    sa.nl_groups = (1 << (NFNLGRP_CONNTRACK_NEW - 1)) | (1 << (NFNLGRP_CONNTRACK_DESTROY - 1));
-    let r = unsafe { libc::bind(raw, &sa as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t) };
-    if r < 0 { return Err(io::Error::last_os_error()); }
+    let fd = nl_subscribe((1 << (NFNLGRP_CONNTRACK_NEW - 1)) | (1 << (NFNLGRP_CONNTRACK_DESTROY - 1)))?;
     // A larger receive buffer than the default (~200 KiB) so a burst of connections does not overflow it
     // (ENOBUFS, events lost). The daemon is root: FORCE goes past net.core.rmem_max.
     let size: libc::c_int = 4 << 20;
-    unsafe { libc::setsockopt(raw, libc::SOL_SOCKET, libc::SO_RCVBUFFORCE, &size as *const _ as *const libc::c_void, 4); }
+    unsafe { libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUFFORCE, &size as *const _ as *const libc::c_void, 4); }
     Ok(fd)
 }
 

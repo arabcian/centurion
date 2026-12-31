@@ -126,19 +126,16 @@ impl Queue {
 
 /// (packet id, netfilter hook, payload) of an NFQNL_MSG_PACKET message body.
 pub(super) fn queued_packet(p: &[u8]) -> Option<(u32, u8, &[u8])> {
-    let (mut a, mut id, mut hook, mut payload) = (p.get(4..)?, None, 0u8, &[][..]);
-    while a.len() >= 4 {
-        let len = usize::from(u16::from_ne_bytes([a[0], a[1]]));
-        if len < 4 || len > a.len() { break; }
-        match u16::from_ne_bytes([a[2], a[3]]) & 0x3fff {
-            NFQA_PACKET_HDR if len >= 8 => {  // nfqnl_msg_packet_hdr: be32 id, be16 hw_protocol, u8 hook
-                id = Some(u32::from_be_bytes([a[4], a[5], a[6], a[7]]));
-                if len >= 11 { hook = a[10]; }
+    let (mut id, mut hook, mut payload) = (None, 0u8, &[][..]);
+    for (ty, d) in traffic::attrs(p.get(4..)?) {
+        match ty {
+            NFQA_PACKET_HDR if d.len() >= 4 => {  // nfqnl_msg_packet_hdr: be32 id, be16 hw_protocol, u8 hook
+                id = Some(u32::from_be_bytes([d[0], d[1], d[2], d[3]]));
+                if d.len() >= 7 { hook = d[6]; }
             }
-            NFQA_PAYLOAD => payload = &a[4..len],
+            NFQA_PAYLOAD => payload = d,
             _ => {}
         }
-        a = &a[((len + 3) & !3).min(a.len())..];
     }
     Some((id?, hook, payload))
 }
@@ -184,16 +181,13 @@ pub(super) fn nflog_each(buf: &[u8], mut f: impl FnMut(u8, &[u8])) {
 
 /// (netfilter hook, payload) of an NFULNL_MSG_PACKET message body.
 pub(super) fn nflog_packet(p: &[u8]) -> Option<(u8, &[u8])> {
-    let (mut a, mut hook, mut payload) = (p.get(4..)?, None, None);
-    while a.len() >= 4 {
-        let len = usize::from(u16::from_ne_bytes([a[0], a[1]]));
-        if len < 4 || len > a.len() { break; }
-        match u16::from_ne_bytes([a[2], a[3]]) & 0x3fff {
-            NFULA_PACKET_HDR if len >= 7 => hook = Some(a[6]),  // nfulnl_msg_packet_hdr: be16 hw_protocol, u8 hook
-            NFULA_PAYLOAD => payload = Some(&a[4..len]),
+    let (mut hook, mut payload) = (None, None);
+    for (ty, d) in traffic::attrs(p.get(4..)?) {
+        match ty {
+            NFULA_PACKET_HDR if d.len() >= 3 => hook = Some(d[2]),  // nfulnl_msg_packet_hdr: be16 hw_protocol, u8 hook
+            NFULA_PAYLOAD => payload = Some(d),
             _ => {}
         }
-        a = &a[((len + 3) & !3).min(a.len())..];
     }
     Some((hook?, payload?))
 }
