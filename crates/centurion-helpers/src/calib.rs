@@ -1922,18 +1922,9 @@ impl Calibration {
     /// Keeps at most `cap[phase]` design rows per phase (the newest); field rows are left alone.
     /// Returns whether anything was dropped.
     fn trim_rows(&mut self, cap: [usize; 4]) -> bool {
-        let mut over = [0usize; 4];
-        for r in self.rows.iter().filter(|r| !r.field) { over[pidx(r.phase)] += 1; }
-        for (o, c) in over.iter_mut().zip(cap) { *o = o.saturating_sub(c); }
-        if over.iter().all(|o| *o == 0) { return false; }
-        // Oldest first within each phase; the relative order of the kept rows does not matter.
-        self.rows.sort_by_key(|r| r.t);
-        self.rows.retain(|r| {
-            let i = pidx(r.phase);
-            if r.field || over[i] == 0 { return true; }
-            over[i] -= 1;
-            false
-        });
+        let Some(kept) = trimmed_rows(&self.rows, cap) else { return false };
+        let mut rows: Vec<Option<Row>> = std::mem::take(&mut self.rows).into_iter().map(Some).collect();
+        self.rows = kept.into_iter().filter_map(|i| rows[i].take()).collect();
         true
     }
     /// A knob's reference changed: rows that changed it were measured against another baseline.
@@ -3349,6 +3340,18 @@ mod tests {
         assert_eq!(Calibration::from_json(&v).rows[0].budget,Some(-0.237));
         assert_eq!(Calibration::from_json(&v).rows[1].budget,None);
         assert!(v["rows"][1].get("budget").is_none());
+    }
+
+    #[test]
+    fn trimming_drops_the_oldest_design_rows_of_a_full_phase() {
+        let row = |phase, t, field| Row { phase, t, field, ..Default::default() };
+        let rows = vec![row(Phase::Idle, 5, false), row(Phase::Load, 1, false), row(Phase::Idle, 2, false), row(Phase::Idle, 1, true), row(Phase::Idle, 3, false)];
+        let mut c = Calibration { rows, ..Default::default() };
+        assert!(!c.trim_rows([3; 4]));
+        assert_eq!(c.rows.iter().map(|r| r.t).collect::<Vec<_>>(), [5, 1, 2, 1, 3], "nothing over: the order stays");
+        assert!(c.trim_rows([2; 4]));
+        assert_eq!(c.rows.iter().map(|r| (r.phase, r.t, r.field)).collect::<Vec<_>>(),
+            [(Phase::Load, 1, false), (Phase::Idle, 1, true), (Phase::Idle, 3, false), (Phase::Idle, 5, false)]);
     }
 
     #[test]
