@@ -1091,6 +1091,8 @@ struct HomeTabTest {
             for (int i = 0; i < themes->count(); ++i) CHECK(preview(i) == expected(i));
         }
         tabs->widget(1)->setMinimumWidth(390);  // also exercise stacking on hosts with little inventory
+        // As on a Legion with every switch: the page fits without a scroll bar when wide, and needs one when narrow.
+        if (qApp->arguments().contains("--tall")) tabs->widget(0)->setMinimumHeight(380);
         auto settle = [] { for (int i = 0; i < 8; ++i) QApplication::processEvents(); };
         home.resize(1600, 960);
         home.show();
@@ -1160,6 +1162,8 @@ struct HomeTabTest {
             else CHECK(power->width() == host->width() && power->y() > home.cpuCard_->geometry().bottom());
         }
         home.resize(around + required + 20, 960);
+        settle();
+        home.resize(home.width() + required + 20 - host->width(), 960);  // a scroll bar may have taken some of it
         settle();
         wide();
         auto checkModes = [&] {
