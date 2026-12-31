@@ -3611,6 +3611,7 @@ static void studioWidgetsTest() {
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
 
+void healthAlertTest();  // healthalert_test.cpp
 void healthNavigationTest();  // healthnavigation_test.cpp
 void systemInfoTest();
 int homeGuardHelper(char **argv);  // homeguard_test.cpp
@@ -3648,6 +3649,7 @@ int main(int argc, char **argv) {
         {"--dashboard", HomeTabTest::dashboard},
         {"--drive-dialog", historyDialogTest},
         {"--overview", overviewTest},
+        {"--health-alert", healthAlertTest},
         {"--health-nav", healthNavigationTest},
         {"--system-info", systemInfoTest},
         {"--sensor-batch", SensorBatchTest::run},

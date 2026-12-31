@@ -610,6 +610,7 @@ static void window() {
     armLow(h);
     put("refuse", "fan1_target");
     CHECK(until([&] { return w.prepareForSignalExit(); }) && !w.fanReturn_->hasExpired() && h.fanRecovery_);
+    CHECK(quit("") == std::pair(false, true));
     reset(h);
     w.fanReturn_.reset();
     armLow(h);
@@ -620,6 +621,7 @@ static void window() {
     held.start();
     CHECK(!w.prepareForSignalExit() && until([&] { return woken > 0; }) && w.prepareForSignalExit() && held.elapsed() < 6500);
     QObject::disconnect(listening);
+    CHECK(h.fanBusy() && quit("") == std::pair(false, true));  // after the wait nothing is asked: nobody is there to answer
     QFile::remove(root + "/delay");
     CHECK(idle(h));
     // No password prompt nobody can answer.
@@ -628,6 +630,7 @@ static void window() {
     armLow(h);
     testSilentAccess = false;
     CHECK(w.prepareForSignalExit() && writes().isEmpty() && !h.fanRecovery_);
+    CHECK(quit("") == std::pair(false, true));
     testSilentAccess = true;
     // Announced by a session manager: the way out waits for the writes. Last, it ends the event loop.
     reset(h);

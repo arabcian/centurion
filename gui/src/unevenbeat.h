@@ -113,7 +113,7 @@ private:
         const bool even = !whole && again > 0.55 && again > 0.85 * repeats(heard, length);
         const double believed = -4 + 5.6 * agrees_ + 2.2 * met_ - (whole ? 0 : 3 * heard.sure()) + 4.4 * evenly_;
         // Without hits inside the bar it is an even beat seen as a bar of its own.
-        sure_ = believed > (sure_ ? -1.6 : 0.6) && inside_ > (sure_ ? 0.12 : 0.28);
+        sure_ = !even && believed > (sure_ ? -1.6 : 0.6) && inside_ > (sure_ ? 0.12 : 0.28);
     }
 
     // How much stronger the hits are where the groups after the first one start than on the steps between, -1..1.
