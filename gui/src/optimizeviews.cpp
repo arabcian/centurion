@@ -120,6 +120,14 @@ static QLabel *words(QVBoxLayout *column, const QString &text, const char *role 
     column->addWidget(l);
     return l;
 }
+
+/// A line whose link calls `go`.
+static QLabel *linkWords(QVBoxLayout *column, const QString &html, QObject *context, const std::function<void()> &go) {
+    QLabel *l = words(column, html);
+    l->setTextFormat(Qt::RichText);
+    QObject::connect(l, &QLabel::linkActivated, context, go);
+    return l;
+}
 struct Head { dials::GlyphTile *tile; QLabel *title, *under; };
 /// What the panel is about: every one starts like this, on the same lines.
 static Head head(QVBoxLayout *column, const QString &glyph, const QString &title, const QString &under) {
@@ -459,9 +467,7 @@ void Page::aboutWeights(const Row &r) {
                                : (waiting ? tr("Weights of “%1”: the change is for the worse (%2).") : tr("Weights of “%1”: worse than stock (%2)."))).arg(name, worth);
         if (t->partly) said += QLatin1Char(' ') + tr("Not every bar could be counted.");
     }
-    QLabel *l = words(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights and thresholds…")));
-    l->setTextFormat(Qt::RichText);
-    connect(l, &QLabel::linkActivated, this, [this] { tab_->editAutotuneWeights(); });
+    linkWords(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights and thresholds…")), this, [this] { tab_->editAutotuneWeights(); });
     if (guess(r, r.current).known && !weightgraph::estimate(r.effects, stock, stock, r.kind == QLatin1String("int")).known)
         words(about_, tr("Nobody has described the stock value of this computer: the estimates count from the kernel's default."), "muted");
     if (weights.size() == 9)
@@ -580,9 +586,7 @@ void Page::about() {
         while (help.endsWith(QLatin1Char('.')) || help.endsWith(QLatin1Char(','))) help.chop(1);
         help += QStringLiteral("… ");
     }
-    QLabel *helpText = words(about_, help.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) + (cut ? linked(QStringLiteral("more"), tr("More")) : QString()));
-    helpText->setTextFormat(Qt::RichText);
-    connect(helpText, &QLabel::linkActivated, this, [this] { longHelp_ = true; about(); });
+    linkWords(about_, help.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) + (cut ? linked(QStringLiteral("more"), tr("More")) : QString()), this, [this] { longHelp_ = true; about(); });
     const auto warn = [this](const QString &t) { words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), t.toHtmlEscaped()))->setTextFormat(Qt::RichText); };
     if (refused_.contains(id)) warn(tr("The last write failed: %1").arg(refused_.value(id)));
     if (pending(*r) && checked_.contains(id)) {
@@ -595,9 +599,7 @@ void Page::about() {
         row["key"] = id;
         warn(tunerefusal::sentence(row, wording()));
         if (const auto way = tunerefusal::way(row, r->risk, wording()); way.kind != tunerefusal::Way::None && way.key != id) {
-            QLabel *l = words(about_, linked(QStringLiteral("way"), way.label));
-            l->setTextFormat(Qt::RichText);
-            connect(l, &QLabel::linkActivated, this, [this, way] { take(way); });
+            linkWords(about_, linked(QStringLiteral("way"), way.label), this, [this, way] { take(way); });
         }
     }
     for (const auto &v : r->suspects) warn(tr("%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.").arg(shownOf(id, v)));
@@ -631,9 +633,7 @@ void Page::about() {
     case knobs::Known::Estimated:
     case knobs::Known::NotMeasured: words(about_, table_.contains(id) ? tr("This value was not measured.") : tr("Not measured.")); break;
     case knobs::Known::NoCalibration: {
-        QLabel *l = words(about_, tr("Nothing was measured on this computer yet.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
-        l->setTextFormat(Qt::RichText);
-        connect(l, &QLabel::linkActivated, this, [this] { tab_->openCalibration(false); });
+        linkWords(about_, tr("Nothing was measured on this computer yet.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")), this, [this] { tab_->openCalibration(false); });
         break;
     }
     }
@@ -673,9 +673,7 @@ void Page::about() {
         for (const auto &m : r->effects.value("moves").toArray()) {
             const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
             const bool can = r->available && to != wanted && r->shadowedBy.isEmpty() && tab_->validFor(*r, to);
-            QLabel *l = words(about_, (can ? linked(QStringLiteral("to"), what) : what.toHtmlEscaped()) + QStringLiteral(" · ") + does.toHtmlEscaped());
-            l->setTextFormat(Qt::RichText);
-            connect(l, &QLabel::linkActivated, this, [this, id, to] { stage(id, to); });
+            linkWords(about_, (can ? linked(QStringLiteral("to"), what) : what.toHtmlEscaped()) + QStringLiteral(" · ") + does.toHtmlEscaped(), this, [this, id, to] { stage(id, to); });
         }
         if (const QString hand = effectadvice::byHand(r->effects); !hand.isEmpty()) words(about_, hand, "muted")->setTextFormat(Qt::PlainText);
         if (const QString off = effectadvice::whenOff(r->effects); !off.isEmpty()) words(about_, off, "muted")->setTextFormat(Qt::PlainText);
@@ -724,9 +722,7 @@ void Page::about() {
         words(about_, tr("These set a part of it each. A value here is for all of them; “Mixed” leaves it to them."), "muted");
         for (const QString &part : parts) {
             const Row *x = tab_->row(part);
-            QLabel *l = words(about_, linked(QStringLiteral("p"), titleOf(part)) + (x && !x->current.isEmpty() ? QStringLiteral(" · ") + shown(*x, x->current).toHtmlEscaped() : QString()));
-            l->setTextFormat(Qt::RichText);
-            connect(l, &QLabel::linkActivated, this, [this, part] { reveal(part); });
+            linkWords(about_, linked(QStringLiteral("p"), titleOf(part)) + (x && !x->current.isEmpty() ? QStringLiteral(" · ") + shown(*x, x->current).toHtmlEscaped() : QString()), this, [this, part] { reveal(part); });
         }
     }
 
@@ -755,9 +751,7 @@ void Page::about() {
         QLabel *path = words(about_, breakable(paths.first()), "muted");
         path->setTextFormat(Qt::PlainText);
         const int files = r->last.value("files").toInt();
-        QLabel *copy = words(about_, linked(QStringLiteral("copy"), tr("Copy the path")) + (files > 1 ? QStringLiteral(" · ") + tr("%n file(s)", nullptr, files).toHtmlEscaped() : QString()));
-        copy->setTextFormat(Qt::RichText);
-        connect(copy, &QLabel::linkActivated, this, [path = paths.first()] { QGuiApplication::clipboard()->setText(path); });
+        linkWords(about_, linked(QStringLiteral("copy"), tr("Copy the path")) + (files > 1 ? QStringLiteral(" · ") + tr("%n file(s)", nullptr, files).toHtmlEscaped() : QString()), this, [path = paths.first()] { QGuiApplication::clipboard()->setText(path); });
     }
     if (r->storageBound)
         words(about_, r->storageInstance.isEmpty() || r->cached ? tr("The drive behind this setting could not be identified, so it is not written.")
@@ -791,12 +785,7 @@ QString Page::riskText(const Row &r) const {
 void Page::failures(QVBoxLayout *to, const QList<QJsonObject> &rows) {
     constexpr int SHOWN = 40;
     const tunerefusal::Words say = wording();
-    const auto link = [this, to](const QString &html, const std::function<void()> &go) {
-        QLabel *l = words(to, html);
-        l->setTextFormat(Qt::RichText);
-        connect(l, &QLabel::linkActivated, this, go);
-        return l;
-    };
+    const auto link = [this, to](const QString &html, const std::function<void()> &go) { return linkWords(to, html, this, go); };
     for (const QJsonObject &row : rows.mid(0, SHOWN)) {
         const QString key = row.value("key").toString();
         const Row *r = tab_->row(key);
@@ -869,10 +858,7 @@ void Page::fillRisk() {
         const Row *r = tab_->row(c.key);
         if (!r) continue;
         riskAbout_->addSpacing(theme::GAP_S);
-        QLabel *name = words(riskAbout_, linked(QStringLiteral("open"), titleOf(c.key)));
-        name->setTextFormat(Qt::RichText);
-        name->setToolTip(c.key);
-        connect(name, &QLabel::linkActivated, this, [this, key = c.key] { openSetting(key); });
+        linkWords(riskAbout_, linked(QStringLiteral("open"), titleOf(c.key)), this, [this, key = c.key] { openSetting(key); })->setToolTip(c.key);
         words(riskAbout_, QStringLiteral("%1 → %2").arg(c.unknown ? tr("unknown") : say.value(c.key, c.from), tunerefusal::blank(c.to) ? tr("stock") : say.value(c.key, c.to)), "muted")->setTextFormat(Qt::PlainText);
         words(riskAbout_, riskText(*r))->setTextFormat(Qt::PlainText);
         if (std::any_of(r->suspects.begin(), r->suspects.end(), [&c](const QJsonValue &v) { return tuneplan::same(v, c.to); }))
@@ -897,9 +883,7 @@ void Page::fillRisk() {
 
 /// F5 does the same. Values that only root can read are read this way too.
 void Page::readAgain() {
-    QLabel *l = words(about_, linked(QStringLiteral("read"), tr("Read the values again")));
-    l->setToolTip(tr("Asks the kernel for every value again, also for those that only root can read (F5)."));
-    connect(l, &QLabel::linkActivated, this, [this] { tab_->refreshDebugfs(); });
+    linkWords(about_, linked(QStringLiteral("read"), tr("Read the values again")), this, [this] { tab_->refreshDebugfs(); })->setToolTip(tr("Asks the kernel for every value again, also for those that only root can read (F5)."));
 }
 
 void Page::setFieldSwitches(QWidget *compare, QWidget *record) {
@@ -1036,8 +1020,7 @@ void Page::showPage() {
     words(pageAbout_, breakable(tr("GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.\nsystemd-boot or UKI: /etc/kernel/cmdline, then install the kernel again.\nBuilt in: CONFIG_CMDLINE.")))->setTextFormat(Qt::PlainText);
     caption(pageAbout_, tr("Running now"));
     words(pageAbout_, breakable(boot->running()), "muted")->setTextFormat(Qt::PlainText);
-    QLabel *copy = words(pageAbout_, linked(QStringLiteral("copy"), tr("Copy this line")));
-    connect(copy, &QLabel::linkActivated, this, [] { QGuiApplication::clipboard()->setText(BootAdvisor::running()); });
+    linkWords(pageAbout_, linked(QStringLiteral("copy"), tr("Copy this line")), this, [] { QGuiApplication::clipboard()->setText(BootAdvisor::running()); });
     pageAbout_->addStretch(1);
     pageAbout_->addSpacing(theme::GAP_S);
     auto *service = key(tr("Boot service…"), "history");
@@ -2071,9 +2054,7 @@ void Page::aboutPreset() {
         presetAbout_->addWidget(approve);
         presetAbout_->addSpacing(theme::GAP_XS);
     }
-    QLabel *check = words(presetAbout_, linked(QStringLiteral("check"), tr("Check the approvals again")));
-    check->setTextFormat(Qt::RichText);
-    connect(check, &QLabel::linkActivated, this, [this] {
+    linkWords(presetAbout_, linked(QStringLiteral("check"), tr("Check the approvals again")), this, [this] {
         tab_->presetApprovalCheck_->setProperty("userRequested", true);
         say(tr("Checking preset approvals…"), theme::MUTED, 0);
         Q_EMIT tab_->presetApprovalCheckRequested();
