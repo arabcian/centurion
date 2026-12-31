@@ -50,11 +50,16 @@ Opt dmi(const QString &f) { return rd(QStringLiteral("/sys/class/dmi/id/") + f);
 
 static QJsonObject machinePolicy() {
     static const auto policy = [] {
-        QProcess proc;
-        consolelog::watch(&proc);
-        proc.start(privileged::helperPath(QStringLiteral("legion-profile-helper")), QStringList{QStringLiteral("--machine-policy")});
-        if (proc.waitForFinished(3000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
-            return QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+        // A busy login can be slow to start the helper, and no answer closes Centurion: ask a second time.
+        for (int waitMs : {3000, 10000}) {
+            QProcess proc;
+            consolelog::watch(&proc);
+            proc.start(privileged::helperPath(QStringLiteral("legion-profile-helper")), QStringList{QStringLiteral("--machine-policy")});
+            const bool ended = proc.waitForFinished(waitMs);
+            if (ended && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
+                return QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+            if (ended || proc.error() == QProcess::FailedToStart) break;  // an answer, or no helper: not a matter of time
+        }
         return QJsonObject{};
     }();
     return policy;
