@@ -262,8 +262,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     buildToolDirectory();
     addPage(general, toolDirectory_, tr("System Tools"), QStringLiteral("tools"));
 
-    QWidget *smartTool = addSystemTools();
-    if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
+    addSystemTools(hardware);
     catalogTimer_ = new QTimer(this);
     catalogTimer_->setSingleShot(true);
     connect(catalogTimer_, &QTimer::timeout, this, &HealthTab::rebuildToolCatalog);
@@ -466,7 +465,7 @@ void HealthTab::addPage(QTreeWidgetItem *group, QWidget *page, const QString &la
 }
 
 /// Every tool of the catalog. Returns the drive summary, which gets a page of its own.
-QWidget *HealthTab::addSystemTools() {
+void HealthTab::addSystemTools(QTreeWidgetItem *hardware) {
     QTabWidget toolsRegistry;
     systools::addPages(&toolsRegistry);
     QWidget *smartTool = nullptr;
@@ -480,7 +479,8 @@ QWidget *HealthTab::addSystemTools() {
         if (key == QLatin1String("SMART")) { smartTool = page; continue; }
         addTool(page, label, key);
     }
-    return smartTool;
+    // Before the registry goes: a page it still owns goes with it.
+    if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
 }
 
 /// Search-only shortcuts to individual Diagnostics sections and system tools.

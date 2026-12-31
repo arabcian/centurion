@@ -96,7 +96,7 @@ private:
     void buildToolDirectory();
     QWidget *buildToolCatalog();
     QWidget *buildToolView();
-    QWidget *addSystemTools();
+    void addSystemTools(QTreeWidgetItem *hardware);
     void addShortcuts();
     void connectNavigation();
     void buildEvents(QWidget *monitor);
