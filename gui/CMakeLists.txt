@@ -940,10 +940,9 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
     centurion_add_test(centurion-cooling-test TEST cooling LIBS Qt6::Widgets
         SOURCES tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h
-        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    # The three longest: with several jobs ctest starts them first, so none of them is left running alone at the end.
-    set_tests_properties(cooling PROPERTIES COST 190)
-    set_tests_properties(privileged-lifecycle screeneffects PROPERTIES COST 60)
+        DEFINITIONS CENTURION_COOLING_TEST CENTURION_HELPER_DIR="/nonexistent-centurion-test")
+    # The longest: with several jobs ctest starts them first, so none of them is left running alone at the end.
+    set_tests_properties(cooling reactivelighting scenes-source lightingframes screeneffects PROPERTIES COST 60)
     centurion_add_test(centurion-trialbar-test TEST trialbar LIBS Qt6::Widgets
         SOURCES tests/trialbar_test.cpp src/trialbar.cpp src/trialbar.h src/operationevents.h src/theme.cpp src/theme.h)
     centurion_add_test(centurion-i18n-test TEST i18n LIBS Qt6::Core
@@ -999,4 +998,15 @@ if(CENTURION_BUILD_TESTS)
                  -- $<TARGET_FILE:centurion-screenportal-test>)
         set_tests_properties(screenportal PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endif()
+    # The pages are measured in the bundled face: with the machine's own default font its width decided what fits in a row.
+    file(CONFIGURE OUTPUT test-fonts.conf CONTENT [[<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>@CMAKE_CURRENT_SOURCE_DIR@/data/fonts</dir>
+  <cachedir>@CMAKE_CURRENT_BINARY_DIR@/test-fonts-cache</cachedir>
+  <match target="pattern"><edit name="family" mode="append"><string>Centurion Display</string></edit></match>
+</fontconfig>
+]] @ONLY)
+    get_property(tests DIRECTORY PROPERTY TESTS)
+    set_property(TEST ${tests} APPEND PROPERTY ENVIRONMENT "FONTCONFIG_FILE=${CMAKE_CURRENT_BINARY_DIR}/test-fonts.conf")
 endif()

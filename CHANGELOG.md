@@ -40,6 +40,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
 - `centurion-purge` and `uninstall.sh --purge` delete stored data by tool or by kind (settings, history, logs, results…). They ask about each group, keep by default and never touch BIOS memory backups or system images.
 
+### Fixed: tests that failed while a package was being built
+- The tests that run during the build no longer depend on the laptop that builds. They read its model name, its power limits, its TLP settings and its
+  default font, so a Legion Pro 5 16IRX8 with TLP failed tests that pass elsewhere. A slow or busy processor now gets more time in the GPU stress tool's
+  software test.
+- The interface tests need about 45 seconds at best instead of about three minutes.
+
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 
