@@ -157,6 +157,7 @@ private:
     LidWatch *lid_ = nullptr;
     static constexpr int FAN_RETURN_MS = 5000;  // a logout does not wait longer for the firmware
     std::optional<QDeadlineTimer> fanReturn_;   // set once, when the session ends
+    bool signalExit_ = false;                   // a quit signal came: nobody is there to answer about the fans
     void returnFansOnce();
     bool fansSettled() const;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;

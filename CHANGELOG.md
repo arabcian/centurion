@@ -18,6 +18,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   software test.
 - The interface tests need about 45 seconds at best instead of about three minutes.
 
+### Taken over from main
+- **Logout, `kill`:** Centurion no longer asks about the fans when it is told to quit and the firmware refuses Auto or does not answer within 5 seconds.
+  Nobody was there to answer, and the open question kept it from exiting.
+- **Lighting, music effects:** an even beat that is found by its sound is not taken for an uneven one. This check was lost in an earlier takeover.
+
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 

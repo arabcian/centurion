@@ -977,6 +977,7 @@ QStringList MainWindow::activeGuiOperations() const {
 }
 
 bool MainWindow::prepareForSignalExit() {
+    signalExit_ = true;
     bool ready = true;
     for (auto *intel : findChildren<IntelTab *>()) {
         if (intel->trialActive() && !intel->prepareForShutdown()) ready = false;
@@ -1017,13 +1018,15 @@ void MainWindow::prepareForSessionEnd() {
 }
 
 bool MainWindow::canQuit() {
+    // A quit signal has waited long enough for the fans.
+    if (signalExit_ && fanReturn_ && fanReturn_->hasExpired() && home_->fanBusy()) return true;
     const auto active = activeOperations();
     if (!active.isEmpty()) {
         QMessageBox::information(this, tr("Exit deferred"), tr("Finish the active operations before exiting Centurion.") + QStringLiteral("\n\n") + active.join(QLatin1Char('\n')));
         return false;
     }
     // At the end of the session nobody is there to answer, and refusing would cancel the logout.
-    if (home_->hasGuardedFans() && !qApp->isSavingSession()) {
+    if (home_->hasGuardedFans() && !qApp->isSavingSession() && !signalExit_) {
         QMessageBox box(QMessageBox::Question, tr("Fan recovery before exiting"),
             tr("A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?"),
             QMessageBox::Yes | QMessageBox::Cancel, this);
