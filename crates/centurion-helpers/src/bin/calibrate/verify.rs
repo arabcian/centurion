@@ -290,6 +290,127 @@ pub(super) fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: 
     Ok(summary)
 }
 
+/// The goal a preset is verified for when none is given: the one its name says, else desktop use.
+fn goal_of_name(name: &str) -> Goal {
+    let n = name.to_lowercase();
+    [("gam", Goal::Gaming), ("throughput", Goal::Throughput), ("compile", Goal::Throughput), ("power", Goal::PowerSave), ("battery", Goal::PowerSave)]
+        .iter().find(|(p, _)| n.contains(p)).map_or(Goal::Desktop, |x| x.1)
+}
+
+/// The reference runs are the live state. Their rows may join the design log only when that state
+/// is the calibration's reference for every knob the idle model holds: a knob whose live value
+/// drifted from it (a new kernel default, a tool) would turn every row into a measurement against
+/// another baseline under the old labels.
+fn drifted_references(cal: &Calibration, ctx: &Ctx) -> Vec<String> {
+    cal.refs.keys().filter(|k| !calib::io_key(k) && !calib::dev_key(k))
+        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false }
+            // Here the reference runs are the live state: CCDs that differ are no single value.
+            || (*k == EPP_DIES_KEY && dies_epp().is_some_and(|[a, b]| a != b)))
+        .cloned().collect()
+}
+
+type RowsOf = Vec<(Phase, Vec<Row>, Vec<(usize, usize)>)>;
+
+/// What a verification measures: `cfg` against the boot state in ABBA blocks, `phases[0]` being the main phase.
+struct Verification<'a> { cfg: &'a Cfg, phases: &'a [Phase], weights: Weights, rounds: usize, sequential: bool, sess: u64, kernel: &'a str, meta: &'a Meta }
+
+struct Blocks {
+    runs: BTreeMap<usize, Vec<Run>>,
+    /// (round, ABBA position) of every run kept, per phase: a run that drops out must not shift the pairing.
+    tags: BTreeMap<usize, Vec<(usize, usize)>>,
+    /// An error that ended the runs (the power source gone, the ballast braked for good, the write
+    /// budget, runs thrown away in a row): the blocks measured so far are still reported and kept.
+    /// It used to leave through `?`: twenty minutes of complete ABBA blocks went without a word.
+    ended: Option<PhaseError>,
+    /// OOM kills per side [boot state, preset]: the run is not kept (its figures are the kill's), but
+    /// the kill is evidence - it used to vanish without a word, and the preset could still pass.
+    ooms: [usize; 2],
+    decided_at: Option<usize>,
+}
+
+impl Verification<'_> {
+    /// How often the sequential rule looks at the result.
+    fn looks(&self) -> usize { self.rounds.saturating_sub(SEQ_MIN - 1).max(1) }
+
+    /// Rows of every phase with their (round, position) tags.
+    fn rows(&self, runs: &BTreeMap<usize, Vec<Run>>, tags: &BTreeMap<usize, Vec<(usize, usize)>>) -> RowsOf {
+        self.phases.iter().map(|&ph| {
+            let rs = runs.get(&ph.idx()).map(Vec::as_slice).unwrap_or_default();
+            (ph, compute_rows(rs, ph, self.sess, self.kernel, rs.len(), self.meta), tags_of(tags, ph.idx()))
+        }).collect()
+    }
+
+    fn measure(&self, rn: &mut Runner, bs: Benches) -> Blocks {
+        let none: Cfg = Vec::new();
+        let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
+        let mut tags: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut decided_at = None;
+        let mut ended: Option<PhaseError> = None;
+        let mut ooms = [0usize; 2];
+        'r: for r in 0..self.rounds {
+            centurion_helpers::caljob::session((r + 1) as u64);
+            let order: [&Cfg; 4] = if r % 2 == 0 { [&none, self.cfg, self.cfg, &none] } else { [self.cfg, &none, &none, self.cfg] };
+            for (pos, c) in order.into_iter().enumerate() {
+                for ph in self.phases {
+                    // Interrupted is interrupted wherever the key press lands: between runs it used to leave
+                    // `ended` empty, and a verification stopped there could be recorded as passed.
+                    if STOP.load(Ordering::SeqCst) { ended = Some(PhaseError::interrupted()); break 'r; }
+                    centurion_helpers::caljob::phase(ph.name());
+                    let done = match rn.run(*ph, bs, c, "(verify)") {
+                        Ok(d) => d,
+                        Err(e) => { eprintln!("\nverify ended early: {e}"); ended = Some(e); break 'r; }
+                    };
+                    if let Some(Done { oom: true, .. }) = done {
+                        let side = usize::from(!c.is_empty());
+                        ooms[side] += 1;
+                        eprintln!("\nOOM kill during a {} run ({} phase): run not kept{}", if side == 1 { "preset" } else { "boot-state" }, ph.name(),
+                                  if side == 1 { " - the verification cannot pass" } else { "" });
+                    }
+                    if let Some(Done { s, oom: false, w, t, temp, budget }) = done {
+                        let e = runs.entry(ph.idx()).or_default();
+                        let order = e.len();
+                        e.push(Run { cfg: c.clone(), s, order, t, w, temp, budget, full: true });
+                        tags.entry(ph.idx()).or_default().push((r, pos));
+                    }
+                }
+            }
+            // Sequential: after every block from the third, stop once the goal's interval at the per-look
+            // level (Bonferroni over the looks the rounds allow) excludes 0.
+            if self.sequential && r + 1 >= SEQ_MIN && r + 1 < self.rounds {
+                if !verification_coverage(&runs, self.phases, self.weights, r + 1) { continue; }
+                let observed = self.rows(&runs, &tags);
+                let d = block_diffs(joint_utility(&vruns(&observed, self.weights)).into_iter());
+                if d.len() == r + 1 && seq_decided(&d, self.looks()) { decided_at = Some(r + 1); eprintln!("\ndecided after {} ABBA block(s): stopping", r + 1); break; }
+            }
+        }
+        Blocks { runs, tags, ended, ooms, decided_at }
+    }
+}
+
+/// `looks`: the sequential rule's number of looks, None when every round was measured.
+fn print_gains(name: &str, goal: Goal, objectives: &serde_json::Map<String, Value>, gain: Option<&Paired>, (lo, hi): (f64, f64), others: &[(Goal, Option<Paired>)], looks: Option<usize>) {
+    println!("\nverify \"{name}\" for {}: {} ABBA block(s), gains as paired B-A differences per block:", goal.label(), gain.map_or(0, |g| g.n));
+    for (k, x) in objectives { println!("  {k:<16} {:+6.1} % ± {:.1}", x[0].as_f64().unwrap_or(0.0) * 100.0, x[1].as_f64().unwrap_or(0.0) * 100.0); }
+    match gain {
+        Some(g) => println!("  weighted gain    {:+.3} ± {:.3} ({} CI {lo:+.3} .. {hi:+.3}, t with {} df)  -> {}",
+                            g.mean, g.se, looks.map_or("95 %".into(), |n| format!("sequential, {n} look(s) at {:.2} %", 100.0 * SEQ_ALPHA / n as f64)), g.n - 1,
+                            if lo > 0.0 { "better than the boot state" } else if hi < 0.0 { "WORSE than the boot state" } else { "no credible difference" }),
+        None => println!("  weighted gain    not measurable: fewer than two complete ABBA blocks"),
+    }
+    for (g, p) in others {
+        match p { Some(p) => println!("  {:<16} {:+.3} ± {:.3} (95 % CI {:+.3} .. {:+.3})", g.key(), p.mean, p.se, p.lo, p.hi),
+                  None => println!("  {:<16} not measurable", g.key()) }
+    }
+}
+
+fn print_unmeasured(unmeasured: &[Value], changes: usize) {
+    if !unmeasured.is_empty() {
+        println!("  not covered      {} of {} change(s) also act where nothing was measured: {}", unmeasured.len(), changes,
+                 unmeasured.iter().map(|u| format!("{} ({})", u["key"].as_str().unwrap_or("?"),
+                     match u["phases"].as_array() { Some(p) if !p.is_empty() => p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "), _ => "no benchmark".into() })).collect::<Vec<_>>().join(", "));
+    }
+}
+
 /// `--verify PRESET`: the whole preset against the boot state, ABBA-interleaved (drift cancels),
 /// on the idle benchmarks (and the storage suite with --io). Reports the measured gain per
 /// objective and for the goal, next to what the joint model predicted for the preset's
@@ -320,11 +441,7 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
     if let Some(g) = goal.as_deref() {
         if g != "all" && Goal::parse(g).is_none() { return Err(format!("unknown verification goal {g}").into()); }
     }
-    let goal = goal.as_deref().and_then(Goal::parse).or_else(|| {
-        let n = name.to_lowercase();
-        [("gam", Goal::Gaming), ("throughput", Goal::Throughput), ("compile", Goal::Throughput), ("power", Goal::PowerSave), ("battery", Goal::PowerSave)]
-            .iter().find(|(p, _)| n.contains(p)).map(|x| x.1)
-    }).unwrap_or(Goal::Desktop);
+    let goal = goal.as_deref().and_then(Goal::parse).unwrap_or_else(|| goal_of_name(name));
     if with_io && ctx.disk.is_none() { return Err("IO verification requested but no eligible disk is available".into()); }
     let boot = centurion_helpers::bootguard::boot_id();
     if boot.is_empty() { return Err("verification requires a known boot identity".into()); }
@@ -340,15 +457,7 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
         }
         if fit < rounds { eprintln!("the daily write limit allows {fit} of {rounds} round(s)"); rounds = fit; }
     }
-    // The reference runs are the live state. Their rows may join the design log only when that state
-    // is the calibration's reference for every knob the idle model holds: a knob whose live value
-    // drifted from it (a new kernel default, a tool) would turn every row into a measurement against
-    // another baseline under the old labels.
-    let drifted: Vec<String> = cal.refs.keys().filter(|k| !calib::io_key(k) && !calib::dev_key(k))
-        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false }
-            // Here the reference runs are the live state: CCDs that differ are no single value.
-            || (*k == EPP_DIES_KEY && dies_epp().is_some_and(|[a, b]| a != b)))
-        .cloned().collect();
+    let drifted = drifted_references(cal, ctx);
     // The main phase: idle, or load (under the memory ballast, like the design's load phase).
     let main = if load { Phase::Load } else { Phase::Idle };
     eprintln!("verify \"{name}\" ({} change(s){}) against the boot state for {}, {} phase: {} ABBA round(s)",
@@ -358,65 +467,12 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
     rn.io_legacy = cal.io_days.clone();
     let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, rcu: measures(&cfg, calib::rcu_key), collapse: measures(&cfg, calib::collapse_key), gpu: measures(&cfg, calib::gpu_key), ..Default::default() } };
     let bs = Benches { files: measures(&cfg, calib::file_key), ..bs };
-    let none: Cfg = Vec::new();
-    let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
-    // (round, ABBA position) of every run kept, per phase: a run that drops out must not shift the pairing.
-    let mut tags: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
     let phases: Vec<Phase> = if with_io { vec![main, Phase::Io] } else { vec![main] };
     let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
     let sess = now() + 7;
-    // Rows of every phase with their (round, position) tags, and a goal's utility per kept run of each phase.
-    let rows_of = |runs: &BTreeMap<usize, Vec<Run>>, tags: &BTreeMap<usize, Vec<(usize, usize)>>| -> Vec<(Phase, Vec<Row>, Vec<(usize, usize)>)> {
-        phases.iter().map(|&ph| {
-            let rs = runs.get(&ph.idx()).map(Vec::as_slice).unwrap_or_default();
-            (ph, compute_rows(rs, ph, sess, kernel, rs.len(), &meta), tags_of(tags, ph.idx()))
-        }).collect()
-    };
-    let looks = rounds.saturating_sub(SEQ_MIN - 1).max(1);
-    let mut decided_at = None;
-    // An error that ends the runs (the power source gone, the ballast braked for good, the write
-    // budget, runs thrown away in a row): the blocks measured so far are still reported and kept.
-    // It used to leave through `?`: twenty minutes of complete ABBA blocks went without a word.
-    let mut ended: Option<PhaseError> = None;
-    // OOM kills per side [boot state, preset]: the run is not kept (its figures are the kill's), but
-    // the kill is evidence - it used to vanish without a word, and the preset could still pass.
-    let mut ooms = [0usize; 2];
-    'r: for r in 0..rounds {
-        centurion_helpers::caljob::session((r + 1) as u64);
-        let order: [&Cfg; 4] = if r % 2 == 0 { [&none, &cfg, &cfg, &none] } else { [&cfg, &none, &none, &cfg] };
-        for (pos, c) in order.into_iter().enumerate() {
-            for ph in &phases {
-                // Interrupted is interrupted wherever the key press lands: between runs it used to leave
-                // `ended` empty, and a verification stopped there could be recorded as passed.
-                if STOP.load(Ordering::SeqCst) { ended = Some(PhaseError::interrupted()); break 'r; }
-                centurion_helpers::caljob::phase(ph.name());
-                let done = match rn.run(*ph, bs, c, "(verify)") {
-                    Ok(d) => d,
-                    Err(e) => { eprintln!("\nverify ended early: {e}"); ended = Some(e); break 'r; }
-                };
-                if let Some(Done { oom: true, .. }) = done {
-                    let side = usize::from(!c.is_empty());
-                    ooms[side] += 1;
-                    eprintln!("\nOOM kill during a {} run ({} phase): run not kept{}", if side == 1 { "preset" } else { "boot-state" }, ph.name(),
-                              if side == 1 { " - the verification cannot pass" } else { "" });
-                }
-                if let Some(Done { s, oom: false, w, t, temp, budget }) = done {
-                    let e = runs.entry(ph.idx()).or_default();
-                    let order = e.len();
-                    e.push(Run { cfg: c.clone(), s, order, t, w, temp, budget, full: true });
-                    tags.entry(ph.idx()).or_default().push((r, pos));
-                }
-            }
-        }
-        // Sequential: after every block from the third, stop once the goal's interval at the per-look
-        // level (Bonferroni over the looks the rounds allow) excludes 0.
-        if sequential && r + 1 >= SEQ_MIN && r + 1 < rounds {
-            if !verification_coverage(&runs, &phases, weights, r + 1) { continue; }
-            let observed = rows_of(&runs, &tags);
-            let d = block_diffs(joint_utility(&vruns(&observed, weights)).into_iter());
-            if d.len() == r + 1 && seq_decided(&d, looks) { decided_at = Some(r + 1); eprintln!("\ndecided after {} ABBA block(s): stopping", r + 1); break; }
-        }
-    }
+    let vf = Verification { cfg: &cfg, phases: &phases, weights, rounds, sequential, sess, kernel, meta: &meta };
+    let looks = vf.looks();
+    let Blocks { runs, tags, mut ended, ooms, decided_at } = vf.measure(&mut rn, bs);
     centurion_helpers::caljob::phase("restoring");
     let restore_errors = rn.j.restore();
     for e in &restore_errors { eprintln!("\nrestore: {e}"); }
@@ -438,7 +494,7 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
     let mut stored = false;
     let names = ["latency", "throughput", "power", "memory"];
     // Every kept run of every phase as (round, position, is B, goal utility of the phase, objectives).
-    let prows = rows_of(&runs, &tags);
+    let prows = vf.rows(&runs, &tags);
     let tagged = vruns(&prows, weights);
     // Predict before these verification rows enter the design log.
     // What the model predicts for the calibrated part of the preset (main phase, the session's context).
@@ -476,24 +532,13 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
     let others: Vec<(Goal, Option<Paired>)> = if all_goals {
         Goal::ALL.into_iter().filter(|g| *g != goal).map(|g| (g, paired_stats(&block_diffs(joint_utility(&vruns(&prows, Weights::for_goal(g))).into_iter())))).collect()
     } else { Vec::new() };
-    println!("\nverify \"{name}\" for {}: {blocks} ABBA block(s), gains as paired B-A differences per block:", goal.label());
-    for (k, x) in &objectives { println!("  {k:<16} {:+6.1} % ± {:.1}", x[0].as_f64().unwrap_or(0.0) * 100.0, x[1].as_f64().unwrap_or(0.0) * 100.0); }
     // Sequential: the verdict is read at the per-look level, as the stopping rule was (else repeated looks inflate it).
     let (lo, hi) = match (&gain, sequential) {
         (Some(g), true) => { let h = t_crit(g.n - 1, SEQ_ALPHA / looks as f64) * g.se; (g.mean - h, g.mean + h) }
         (Some(g), false) => (g.lo, g.hi),
         _ => (f64::NAN, f64::NAN),
     };
-    match &gain {
-        Some(g) => println!("  weighted gain    {um:+.3} ± {use_:.3} ({} CI {lo:+.3} .. {hi:+.3}, t with {} df)  -> {}",
-                            if sequential { format!("sequential, {looks} look(s) at {:.2} %", 100.0 * SEQ_ALPHA / looks as f64) } else { "95 %".into() }, g.n - 1,
-                            if lo > 0.0 { "better than the boot state" } else if hi < 0.0 { "WORSE than the boot state" } else { "no credible difference" }),
-        None => println!("  weighted gain    not measurable: fewer than two complete ABBA blocks"),
-    }
-    for (g, p) in &others {
-        match p { Some(p) => println!("  {:<16} {:+.3} ± {:.3} (95 % CI {:+.3} .. {:+.3})", g.key(), p.mean, p.se, p.lo, p.hi),
-                  None => println!("  {:<16} not measurable", g.key()) }
-    }
+    print_gains(name, goal, &objectives, gain.as_ref(), (lo, hi), &others, sequential.then_some(looks));
     if oom_events > 0 { println!("  OOM events       {} under the preset, {} under the boot state, {} uncertain (thrown-away run, error or unreadable counter): verification FAILED whatever the gain", ooms[1], ooms[0], oom_unknown); }
     // The prediction covers the main phase. Compare it to that phase alone
     // even when the overall verification also measured storage.
@@ -515,11 +560,7 @@ pub(super) fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: 
                  if comparable { "" } else { " (not kept as a prediction check: incomplete, another reference or changes the model does not hold)" });
     }
     let unmeasured = unmeasured_effects(&cfg, &phases);
-    if !unmeasured.is_empty() {
-        println!("  not covered      {} of {} change(s) also act where nothing was measured: {}", unmeasured.len(), cfg.len(),
-                 unmeasured.iter().map(|u| format!("{} ({})", u["key"].as_str().unwrap_or("?"),
-                     match u["phases"].as_array() { Some(p) if !p.is_empty() => p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "), _ => "no benchmark".into() })).collect::<Vec<_>>().join(", "));
-    }
+    print_unmeasured(&unmeasured, cfg.len());
     if stored { println!("  the runs joined the design log (every change is a calibrated knob)"); }
     else if !drifted.is_empty() { println!("  the runs stay out of the design log: {} differ(s) from the calibration's reference now", drifted.join(", ")); }
     cal.verify.push(json!({"t": now(), "preset": name, "goal": goal.key(), "changes": cfg.len(), "rounds": blocks, "paired": true, "objectives": objectives,
