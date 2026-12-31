@@ -2584,7 +2584,7 @@ mod tests {
         fs::write(dst.join("mnt/usb/backups"), "precious").unwrap();
 
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": arch.join("backup-2026-10-03_100000-i2.tar.gz"), "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": arch.join("backup-2026-10-03_100000-i2.tar.gz"), "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["steps"], 3);
         let read = |p: &str| fs::read_to_string(dst.join(p)).ok();
@@ -2684,7 +2684,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["steps"], 2);
         assert_eq!(fs::read_to_string(dst.join("etc/a")).unwrap(), "2");
@@ -2712,14 +2712,14 @@ mod tests {
         let (ok_dst, bad_dst) = (base.join("ok"), base.join("bad"));
         for d in [&ok_dst, &bad_dst] { fs::create_dir_all(d).unwrap(); }
         let t = fs::canonicalize(&ok_dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": k1}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": k1}));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(fs::read_to_string(ok_dst.join("etc/a")).unwrap(), "2");
         // The increment encrypted to another key: nothing may be unpacked from the full image first.
         fs::remove_file(&inc).unwrap();
         sh(&format!("tar -C {}/src -cf - etc | xz -c | age -r {r2} > {}", base.display(), inc.display()));
         let t = fs::canonicalize(&bad_dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": k1}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": k1}));
         assert_eq!(r["ok"], false, "{r}");
         assert!(r["error"].as_str().unwrap().contains("step 2 of 2"), "{r}");
         assert!(!bad_dst.join("etc").exists(), "the full image was unpacked before the increment was found unreadable: {r}");
@@ -2740,7 +2740,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let res = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "identity": text}));
+        let res = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true, "identity": text}));
         assert_eq!(res["ok"], false, "{res}");
         assert!(res["error"].as_str().unwrap().contains("not what the file name says"), "{res}");
         assert!(!dst.join("etc").exists(), "{res}");
@@ -2758,7 +2758,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], false, "{r}");
         let e = r["error"].as_str().unwrap();
         assert!(e.contains("zstd") && e.contains("step 2 of 2") && e.contains("nothing was written"), "{e}");
@@ -2777,7 +2777,7 @@ mod tests {
         let dst = base.join("dst");
         fs::create_dir_all(&dst).unwrap();
         let t = fs::canonicalize(&dst).unwrap();
-        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t}));
+        let r = system_restore(&json!({"archive": inc, "target": t, "confirm": t, "confirm_owner": true}));
         assert_eq!(r["ok"], false, "{r}");
         assert!(r["error"].as_str().unwrap().contains("step 2 of 2"), "{r}");
         assert!(!dst.join("etc").exists(), "{r}");
