@@ -440,6 +440,162 @@ void showModuleInfo(QWidget *parent, const QString &input) {
     (*next)(0);
 }
 
+struct FirmwareUpdate { QString id, text; };
+
+/// What `fwupdmgr get-updates --json` offers.
+QList<FirmwareUpdate> offeredUpdates(const QJsonArray &devices) {
+    QList<FirmwareUpdate> updates;
+    for (const QJsonValue d : devices) {
+        const QJsonObject dev = d.toObject();
+        const QJsonArray releases = dev.value(QStringLiteral("Releases")).toArray();
+        if (releases.isEmpty() || dev.value(QStringLiteral("DeviceId")).toString().isEmpty()) continue;
+        updates.append({dev.value(QStringLiteral("DeviceId")).toString(),
+                        QStringLiteral("%1   %2 → %3").arg(dev.value(QStringLiteral("Name")).toString(), dev.value(QStringLiteral("Version")).toString(),
+                                                           releases.first().toObject().value(QStringLiteral("Version")).toString())});
+    }
+    return updates;
+}
+
+/// The device ids checked by the user (none: cancelled).
+QStringList pickFirmwareUpdates(QWidget *page, const QList<FirmwareUpdate> &updates) {
+    QDialog pick(page);
+    pick.setObjectName(QStringLiteral("firmwareUpdatePicker"));
+    pick.setWindowTitle(tl("Firmware Updates"));
+    auto *pv = new QVBoxLayout(&pick);
+    auto *note = new QLabel(tl("Install the checked updates? Keep the charger connected; do not switch off while an update is written."));
+    note->setWordWrap(true);
+    pv->addWidget(note);
+    auto *choices = new QListWidget;
+    for (const FirmwareUpdate &u : updates) {
+        auto *item = new QListWidgetItem(u.text, choices);
+        item->setData(Qt::UserRole, u.id);
+        item->setCheckState(Qt::Checked);
+    }
+    pv->addWidget(choices);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(tl("Install"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &pick, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &pick, &QDialog::reject);
+    pv->addWidget(buttons);
+    if (pick.exec() != QDialog::Accepted) return {};
+    QStringList ids;
+    for (int i = 0; i < choices->count(); ++i)
+        if (choices->item(i)->checkState() == Qt::Checked) ids << choices->item(i)->data(Qt::UserRole).toString();
+    return ids;
+}
+
+/// One device after the other, the output shown as it comes.
+void installFirmwareUpdates(QWidget *page, const QString &exe, const QStringList &devices, const std::function<void()> &rerun) {
+    auto ids = std::make_shared<QStringList>(devices);
+    auto *log = new FirmwareUpdateDialog(page);
+    log->setObjectName(QStringLiteral("firmwareUpdateLog"));
+    log->setWindowModality(Qt::WindowModal);
+    log->setAttribute(Qt::WA_DeleteOnClose);
+    log->setWindowTitle(tl("Firmware Updates"));
+    log->resize(640, 400);
+    auto *lv = new QVBoxLayout(log);
+    auto *out = new QPlainTextEdit;
+    out->setReadOnly(true);
+    out->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    lv->addWidget(out);
+    auto *close = new QDialogButtonBox(QDialogButtonBox::Close);
+    close->setEnabled(false);  // not while an update is written
+    QObject::connect(close, &QDialogButtonBox::rejected, log, &QDialog::close);
+    lv->addWidget(close);
+    log->show();
+    auto next = std::make_shared<std::function<void()>>();
+    const std::weak_ptr<std::function<void()>> weak = next;
+    *next = [exe, ids, out, close, rerun, log, weak] {
+        const auto keep = weak.lock();
+        if (!keep) return;
+        if (ids->isEmpty()) {
+            out->appendPlainText(tl("Finished."));
+            log->finish();
+            close->setEnabled(true);
+            rerun();
+            return;
+        }
+        const QString id = ids->takeFirst();
+        auto *p = new QProcess(out);
+        consolelog::watch(p);
+        p->setObjectName(QStringLiteral("firmwareUpdateProcess"));
+        p->setProcessChannelMode(QProcess::MergedChannels);
+        QObject::connect(p, &QProcess::readyRead, out, [p, out] { out->appendPlainText(QString::fromUtf8(p->readAll()).trimmed()); });
+        QObject::connect(p, &QProcess::finished, out, [p, out, keep, log, close](int code, QProcess::ExitStatus exit) {
+            p->deleteLater();
+            if (exit != QProcess::NormalExit || code != 0) {
+                out->appendPlainText(tl("fwupdmgr reported a problem (exit %1).").arg(code));
+                out->appendPlainText(tl("Remaining updates were not started."));
+                log->finish();
+                close->setEnabled(true);
+                return;
+            }
+            (*keep)();
+        });
+        QObject::connect(p, &QProcess::errorOccurred, out, [p, out, log, close](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            out->appendPlainText(p->errorString());
+            out->appendPlainText(tl("Remaining updates were not started."));
+            log->finish();
+            close->setEnabled(true);
+            p->deleteLater();
+        });
+        out->appendPlainText(QStringLiteral("$ fwupdmgr update %1").arg(id));
+        p->start(exe, {QStringLiteral("update"), id, QStringLiteral("-y"), QStringLiteral("--no-reboot-check")});
+    };
+    (*next)();
+}
+
+/// Asks fwupd what it offers, lets the user pick, installs. fwupd asks for authorisation itself (its own
+/// polkit action): run as the user.
+void updateFirmware(QWidget *page, const std::function<void()> &rerun) {
+    if (privileged::coSearchActive()) return;
+    const QString exe = findExe(QStringLiteral("fwupdmgr"));
+    if (exe.isEmpty()) { QMessageBox::warning(page, tl("Firmware Updates"), tl("fwupdmgr is not installed (%1).").arg(installHint(QStringLiteral("fwupdmgr")))); return; }
+    auto *list = new QProcess(page);
+    consolelog::watch(list);
+    auto *progress = new QProgressDialog(tl("Checking firmware updates…"), tl("Cancel"), 0, 0, page);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAutoClose(false);
+    progress->setMinimumDuration(0);
+    progress->show();
+    auto cancelled = std::make_shared<bool>(false);
+    auto timedOut = std::make_shared<bool>(false);
+    QObject::connect(progress, &QProgressDialog::canceled, list, [list, cancelled] {
+        *cancelled = true;
+        list->kill();
+    });
+    QTimer::singleShot(60000, list, [list, timedOut] {
+        if (list->state() != QProcess::NotRunning) { *timedOut = true; list->kill(); }
+    });
+    QObject::connect(list, &QProcess::errorOccurred, page, [page, list, progress](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        progress->hide(); progress->deleteLater();
+        QMessageBox::warning(page, tl("Firmware Updates"), list->errorString());
+        list->deleteLater();
+    });
+    QObject::connect(list, &QProcess::finished, page, [page, rerun, exe, list, progress, cancelled, timedOut](int code, QProcess::ExitStatus exit) {
+        const QByteArray output = list->readAllStandardOutput();
+        const QString error = QString::fromUtf8(list->readAllStandardError()).trimmed();
+        progress->hide(); progress->deleteLater(); list->deleteLater();
+        if (*cancelled || privileged::coSearchActive()) return;
+        if (*timedOut) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query timed out.")); return; }
+        QJsonParseError parse;
+        const QJsonDocument document = QJsonDocument::fromJson(output, &parse);
+        if (exit != QProcess::NormalExit || (code != 0 && code != 2) || parse.error != QJsonParseError::NoError || !document.object().value(QStringLiteral("Devices")).isArray()) {
+            QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query failed; update availability is unknown.") + QStringLiteral("\n") + error);
+            return;
+        }
+        const QList<FirmwareUpdate> updates = offeredUpdates(document.object().value(QStringLiteral("Devices")).toArray());
+        if (updates.isEmpty()) { QMessageBox::information(page, tl("Firmware Updates"), tl("fwupd offers no update for this system.")); return; }
+        if (code != 0) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query failed; update availability is unknown.")); return; }
+        const QStringList ids = pickFirmwareUpdates(page, updates);
+        if (ids.isEmpty() || privileged::coSearchActive()) return;
+        installFirmwareUpdates(page, exe, ids, rerun);
+    });
+    list->start(exe, {QStringLiteral("get-updates"), QStringLiteral("--json")});
+}
+
 // The changes a tool page offers, under its toolbar (nullptr: none). Each goes through sysadmin-helper
 // (administrator password) and reads the page again when it succeeded.
 QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()> &rerun) {
@@ -587,142 +743,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                 act(tl("Unload module"), tl("Unload %1? Devices it drives stop working until it is loaded again.").arg(mod->text().trimmed()),
                     req("module", {{"name", mod->text().trimmed()}, {"load", false}})); }, true);
     } else if (key == QLatin1String("Firmware updates")) {
-        // fwupd asks for authorisation itself (its own polkit action): run as the user.
-        button(tl("Install updates…"), tl("Pick which of the updates fwupd offers to install; most apply at the next reboot."), [page, rerun] {
-            if (privileged::coSearchActive()) return;
-            const QString exe = findExe(QStringLiteral("fwupdmgr"));
-            if (exe.isEmpty()) { QMessageBox::warning(page, tl("Firmware Updates"), tl("fwupdmgr is not installed (%1).").arg(installHint(QStringLiteral("fwupdmgr")))); return; }
-            auto *list = new QProcess(page);
-            consolelog::watch(list);
-            auto *progress = new QProgressDialog(tl("Checking firmware updates…"), tl("Cancel"), 0, 0, page);
-            progress->setWindowModality(Qt::WindowModal);
-            progress->setAutoClose(false);
-            progress->setMinimumDuration(0);
-            progress->show();
-            auto cancelled = std::make_shared<bool>(false);
-            auto timedOut = std::make_shared<bool>(false);
-            QObject::connect(progress, &QProgressDialog::canceled, list, [list, cancelled] {
-                *cancelled = true;
-                list->kill();
-            });
-            QTimer::singleShot(60000, list, [list, timedOut] {
-                if (list->state() != QProcess::NotRunning) { *timedOut = true; list->kill(); }
-            });
-            QObject::connect(list, &QProcess::errorOccurred, page, [page, list, progress](QProcess::ProcessError error) {
-                if (error != QProcess::FailedToStart) return;
-                progress->hide(); progress->deleteLater();
-                QMessageBox::warning(page, tl("Firmware Updates"), list->errorString());
-                list->deleteLater();
-            });
-            QObject::connect(list, &QProcess::finished, page, [page, rerun, exe, list, progress, cancelled, timedOut](int code, QProcess::ExitStatus exit) {
-            const QByteArray output = list->readAllStandardOutput();
-            const QString error = QString::fromUtf8(list->readAllStandardError()).trimmed();
-            progress->hide(); progress->deleteLater(); list->deleteLater();
-            if (*cancelled || privileged::coSearchActive()) return;
-            if (*timedOut) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query timed out.")); return; }
-            QJsonParseError parse;
-            const QJsonDocument document = QJsonDocument::fromJson(output, &parse);
-            if (exit != QProcess::NormalExit || (code != 0 && code != 2) || parse.error != QJsonParseError::NoError || !document.object().value(QStringLiteral("Devices")).isArray()) {
-                QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query failed; update availability is unknown.") + QStringLiteral("\n") + error);
-                return;
-            }
-            struct Update { QString id, text; };
-            QList<Update> updates;
-            for (const QJsonValue d : document.object().value(QStringLiteral("Devices")).toArray()) {
-                const QJsonObject dev = d.toObject();
-                const QJsonArray releases = dev.value(QStringLiteral("Releases")).toArray();
-                if (releases.isEmpty() || dev.value(QStringLiteral("DeviceId")).toString().isEmpty()) continue;
-                updates.append({dev.value(QStringLiteral("DeviceId")).toString(),
-                                QStringLiteral("%1   %2 → %3").arg(dev.value(QStringLiteral("Name")).toString(), dev.value(QStringLiteral("Version")).toString(),
-                                                                   releases.first().toObject().value(QStringLiteral("Version")).toString())});
-            }
-            if (updates.isEmpty()) { QMessageBox::information(page, tl("Firmware Updates"), tl("fwupd offers no update for this system.")); return; }
-            if (code != 0) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query failed; update availability is unknown.")); return; }
-            QDialog pick(page);
-            pick.setObjectName(QStringLiteral("firmwareUpdatePicker"));
-            pick.setWindowTitle(tl("Firmware Updates"));
-            auto *pv = new QVBoxLayout(&pick);
-            auto *note = new QLabel(tl("Install the checked updates? Keep the charger connected; do not switch off while an update is written."));
-            note->setWordWrap(true);
-            pv->addWidget(note);
-            auto *choices = new QListWidget;
-            for (const Update &u : updates) {
-                auto *item = new QListWidgetItem(u.text, choices);
-                item->setData(Qt::UserRole, u.id);
-                item->setCheckState(Qt::Checked);
-            }
-            pv->addWidget(choices);
-            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-            buttons->button(QDialogButtonBox::Ok)->setText(tl("Install"));
-            QObject::connect(buttons, &QDialogButtonBox::accepted, &pick, &QDialog::accept);
-            QObject::connect(buttons, &QDialogButtonBox::rejected, &pick, &QDialog::reject);
-            pv->addWidget(buttons);
-            if (pick.exec() != QDialog::Accepted || privileged::coSearchActive()) return;
-            auto ids = std::make_shared<QStringList>();
-            for (int i = 0; i < choices->count(); ++i)
-                if (choices->item(i)->checkState() == Qt::Checked) *ids << choices->item(i)->data(Qt::UserRole).toString();
-            if (ids->isEmpty()) return;
-            // One device after the other, the output shown as it comes.
-            auto *log = new FirmwareUpdateDialog(page);
-            log->setObjectName(QStringLiteral("firmwareUpdateLog"));
-            log->setWindowModality(Qt::WindowModal);
-            log->setAttribute(Qt::WA_DeleteOnClose);
-            log->setWindowTitle(tl("Firmware Updates"));
-            log->resize(640, 400);
-            auto *lv = new QVBoxLayout(log);
-            auto *out = new QPlainTextEdit;
-            out->setReadOnly(true);
-            out->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            lv->addWidget(out);
-            auto *close = new QDialogButtonBox(QDialogButtonBox::Close);
-            close->setEnabled(false);  // not while an update is written
-            QObject::connect(close, &QDialogButtonBox::rejected, log, &QDialog::close);
-            lv->addWidget(close);
-            log->show();
-            auto next = std::make_shared<std::function<void()>>();
-            const std::weak_ptr<std::function<void()>> weak = next;
-            *next = [exe, ids, out, close, rerun, log, weak] {
-                const auto keep = weak.lock();
-                if (!keep) return;
-                if (ids->isEmpty()) {
-                    out->appendPlainText(tl("Finished."));
-                    log->finish();
-                    close->setEnabled(true);
-                    rerun();
-                    return;
-                }
-                const QString id = ids->takeFirst();
-                auto *p = new QProcess(out);
-                consolelog::watch(p);
-                p->setObjectName(QStringLiteral("firmwareUpdateProcess"));
-                p->setProcessChannelMode(QProcess::MergedChannels);
-                QObject::connect(p, &QProcess::readyRead, out, [p, out] { out->appendPlainText(QString::fromUtf8(p->readAll()).trimmed()); });
-                QObject::connect(p, &QProcess::finished, out, [p, out, keep, log, close](int code, QProcess::ExitStatus exit) {
-                    p->deleteLater();
-                    if (exit != QProcess::NormalExit || code != 0) {
-                        out->appendPlainText(tl("fwupdmgr reported a problem (exit %1).").arg(code));
-                        out->appendPlainText(tl("Remaining updates were not started."));
-                        log->finish();
-                        close->setEnabled(true);
-                        return;
-                    }
-                    (*keep)();
-                });
-                QObject::connect(p, &QProcess::errorOccurred, out, [p, out, log, close](QProcess::ProcessError error) {
-                    if (error != QProcess::FailedToStart) return;
-                    out->appendPlainText(p->errorString());
-                    out->appendPlainText(tl("Remaining updates were not started."));
-                    log->finish();
-                    close->setEnabled(true);
-                    p->deleteLater();
-                });
-                out->appendPlainText(QStringLiteral("$ fwupdmgr update %1").arg(id));
-                p->start(exe, {QStringLiteral("update"), id, QStringLiteral("-y"), QStringLiteral("--no-reboot-check")});
-            };
-            (*next)();
-            });
-            list->start(exe, {QStringLiteral("get-updates"), QStringLiteral("--json")});
-        });
+        button(tl("Install updates…"), tl("Pick which of the updates fwupd offers to install; most apply at the next reboot."), [page, rerun] { updateFirmware(page, rerun); });
     } else {
         delete bar;
         return nullptr;
@@ -767,112 +788,11 @@ public:
         glyphs::button(copy, "copy");
         top->addWidget(run);
         top->addWidget(copy);
-        const QString key = QString::fromLatin1(s.key);
-        if (structuredtools::supported(key)) {
+        if (structuredtools::supported(QString::fromLatin1(s.key))) {
             structured_ = new QPushButton(QCoreApplication::translate("systools", "Structured…"));
             glyphs::button(structured_, "table");
             structured_->setEnabled(false); top->addWidget(structured_);
-            connect(structured_, &QPushButton::clicked, this, [this, key] {
-                // Freeze both views before opening a nested event loop. Preserve
-                // the original raw view's serial/UUID visibility policy.
-                const QString displayed = text_->toPlainText();
-                const auto parsed = structuredCaptureValid_ ? structuredtools::parse(key, structuredCapture_) : std::nullopt;
-                QDialog dlg(this); dlg.setObjectName(QStringLiteral("structuredOutput")); dlg.setWindowTitle(QCoreApplication::translate("systools", "Structured output")); dlg.resize(850, 560);
-                auto *layout = new QVBoxLayout(&dlg);
-                auto *note = new QLabel(parsed
-                    ? QCoreApplication::translate("systools", "Snapshot of recognized fields only; kernel units are unchanged. Raw output remains on the tool page.")
-                    : QCoreApplication::translate("systools", "Output is missing, incomplete or unrecognized. The original raw output is still available."));
-                if(parsed)note->setText(note->text()+QLatin1Char('\n')+QCoreApplication::translate("systools", "Empty cells mean not reported; they do not establish absence."));
-                note->setWordWrap(true); layout->addWidget(note);
-                auto *mode = new QComboBox;
-                mode->addItem(QCoreApplication::translate("systools", "Raw output"));
-                if (parsed) mode->addItem(QCoreApplication::translate("systools", "Structured output"));
-                layout->addWidget(mode);
-                auto *filter = new QLineEdit; filter->setClearButtonEnabled(true);
-                filter->setPlaceholderText(QCoreApplication::translate("systools", "Filter structured rows…")); layout->addWidget(filter);
-                auto *stack = new QStackedWidget;
-                auto *raw = new QPlainTextEdit(displayed); raw->setReadOnly(true);
-                raw->setLineWrapMode(QPlainTextEdit::NoWrap);
-                raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont)); stack->addWidget(raw);
-                auto *table = new QTableView; stack->addWidget(table); layout->addWidget(stack, 1);
-                auto *model = new QStandardItemModel(table);
-                auto *proxy = new QSortFilterProxyModel(table); proxy->setSourceModel(model);
-                proxy->setFilterKeyColumn(-1); proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
-                proxy->setSortRole(Qt::UserRole); proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
-                table->setModel(proxy); table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-                table->setSelectionBehavior(QAbstractItemView::SelectRows);
-                table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-                [[maybe_unused]] static constexpr const char *headerKeys[] = {
-                    QT_TRANSLATE_NOOP("systools", "Module"), QT_TRANSLATE_NOOP("systools", "Size (bytes)"),
-                    QT_TRANSLATE_NOOP("systools", "Use count"), QT_TRANSLATE_NOOP("systools", "Used by"),
-                    QT_TRANSLATE_NOOP("systools", "Supply"), QT_TRANSLATE_NOOP("systools", "Kernel field"),
-                    QT_TRANSLATE_NOOP("systools", "Raw value"), QT_TRANSLATE_NOOP("systools", "Bus"),
-                    QT_TRANSLATE_NOOP("systools", "Device"), QT_TRANSLATE_NOOP("systools", "Vendor ID"),
-                    QT_TRANSLATE_NOOP("systools", "Product ID"), QT_TRANSLATE_NOOP("systools", "CPU"),
-                    QT_TRANSLATE_NOOP("systools", "NODE"), QT_TRANSLATE_NOOP("systools", "SOCKET"),
-                    QT_TRANSLATE_NOOP("systools", "CORE"), QT_TRANSLATE_NOOP("systools", "ONLINE"),
-                    QT_TRANSLATE_NOOP("systools", "PCI address"), QT_TRANSLATE_NOOP("systools", "Class ID"),
-                    QT_TRANSLATE_NOOP("systools", "Device ID"), QT_TRANSLATE_NOOP("systools", "Kernel driver"),
-                    QT_TRANSLATE_NOOP("systools", "Kernel modules"), QT_TRANSLATE_NOOP("systools", "Memory kind"),
-                    QT_TRANSLATE_NOOP("systools", "Total (bytes)"), QT_TRANSLATE_NOOP("systools", "Used (bytes)"),
-                    QT_TRANSLATE_NOOP("systools", "Free (bytes)"), QT_TRANSLATE_NOOP("systools", "Shared (bytes)"),
-                    QT_TRANSLATE_NOOP("systools", "Buffer/cache (bytes)"), QT_TRANSLATE_NOOP("systools", "Available (bytes)")};
-                QStringList headers;
-                if (parsed) {
-                    for (const auto &h : parsed->headers) headers << QCoreApplication::translate("systools", h.toUtf8().constData());
-                    model->setHorizontalHeaderLabels(headers);
-                    const QSet<QString> numeric{QStringLiteral("Size (bytes)"), QStringLiteral("Use count"), QStringLiteral("CPU"), QStringLiteral("NODE"), QStringLiteral("SOCKET"), QStringLiteral("CORE"), QStringLiteral("Bus"), QStringLiteral("Device")};
-                    for (const auto &row : parsed->rows) {
-                        QList<QStandardItem *> items;
-                        for (qsizetype c=0; c<parsed->headers.size(); ++c) {
-                            const auto value = row.value(c);
-                            auto *item = new QStandardItem(value);
-                            bool ok = false; const auto n = value.toULongLong(&ok);
-                            if (numeric.contains(parsed->headers.at(c)) || parsed->headers.at(c).endsWith(QStringLiteral(" (bytes)"))) {
-                                if (ok) item->setData(QVariant::fromValue(n), Qt::UserRole);
-                            } else item->setData(value, Qt::UserRole);
-                            items.append(item);
-                        }
-                        model->appendRow(items);
-                    }
-                }
-                table->setSortingEnabled(true); table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-                table->resizeColumnsToContents(); table->horizontalHeader()->setStretchLastSection(true);
-                connect(filter, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
-                auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-                auto *copyTable = buttons->addButton(QCoreApplication::translate("systools", "Copy visible rows"), QDialogButtonBox::ActionRole);
-                auto *copySelected = buttons->addButton(QCoreApplication::translate("systools", "Copy selected rows"), QDialogButtonBox::ActionRole);
-                auto *copyAll = buttons->addButton(QCoreApplication::translate("systools", "Copy all rows"), QDialogButtonBox::ActionRole);
-                auto *copyRaw = buttons->addButton(QCoreApplication::translate("systools", "Copy raw view"), QDialogButtonBox::ActionRole);
-                auto exportRows = [proxy,table,headers](bool selectedOnly) {
-                    QList<int> rows;
-                    if (selectedOnly) {
-                        for (const auto &idx : table->selectionModel()->selectedRows()) rows.append(idx.row());
-                        std::sort(rows.begin(), rows.end());
-                        if (rows.isEmpty()) return;
-                    } else for (int r=0; r<proxy->rowCount(); ++r) rows.append(r);
-                    QStringList lines{headers.join(QLatin1Char('\t'))};
-                    for (int r : rows) { QStringList cells; for (int c=0;c<proxy->columnCount();++c) cells << proxy->index(r,c).data().toString(); lines << cells.join(QLatin1Char('\t')); }
-                    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
-                };
-                connect(copyTable,&QPushButton::clicked,&dlg,[exportRows]{exportRows(false);});
-                connect(copySelected,&QPushButton::clicked,&dlg,[exportRows]{exportRows(true);});
-                connect(copyAll,&QPushButton::clicked,&dlg,[model,headers]{
-                    QStringList lines{headers.join(QLatin1Char('\t'))};
-                    for(int r=0;r<model->rowCount();++r){QStringList cells;for(int c=0;c<model->columnCount();++c)cells<<model->index(r,c).data().toString();lines<<cells.join(QLatin1Char('\t'));}
-                    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
-                });
-                connect(copyRaw,&QPushButton::clicked,&dlg,[raw]{QApplication::clipboard()->setText(raw->toPlainText());});
-                auto updateMode = [=](int i) {
-                    stack->setCurrentIndex(i); filter->setVisible(i==1); copyTable->setVisible(i==1);
-                    copySelected->setVisible(i==1); copyAll->setVisible(i==1); copyRaw->setVisible(i==0);
-                    copySelected->setEnabled(table->selectionModel()->hasSelection());
-                };
-                connect(mode,&QComboBox::currentIndexChanged,&dlg,updateMode);
-                connect(table->selectionModel(),&QItemSelectionModel::selectionChanged,&dlg,[=]{copySelected->setEnabled(table->selectionModel()->hasSelection());});
-                mode->setCurrentIndex(parsed ? 1 : 0); updateMode(mode->currentIndex());
-                connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
-            });
+            connect(structured_, &QPushButton::clicked, this, [this] { showStructured(); });
         }
         v->addLayout(top);
         if (QWidget *bar = actionBar(QString::fromLatin1(s.key), this, [this] { ran_ = false; start(); })) v->addWidget(bar);
@@ -923,6 +843,108 @@ protected:
     }
 
 private:
+    /// The last output as recognised fields in a table, beside the raw text.
+    void showStructured() {
+        // Freeze both views before opening a nested event loop. Preserve
+        // the original raw view's serial/UUID visibility policy.
+        const QString displayed = text_->toPlainText();
+        const auto parsed = structuredCaptureValid_ ? structuredtools::parse(QString::fromLatin1(spec_.key), structuredCapture_) : std::nullopt;
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("structuredOutput")); dlg.setWindowTitle(QCoreApplication::translate("systools", "Structured output")); dlg.resize(850, 560);
+        auto *layout = new QVBoxLayout(&dlg);
+        auto *note = new QLabel(parsed
+            ? QCoreApplication::translate("systools", "Snapshot of recognized fields only; kernel units are unchanged. Raw output remains on the tool page.")
+            : QCoreApplication::translate("systools", "Output is missing, incomplete or unrecognized. The original raw output is still available."));
+        if(parsed)note->setText(note->text()+QLatin1Char('\n')+QCoreApplication::translate("systools", "Empty cells mean not reported; they do not establish absence."));
+        note->setWordWrap(true); layout->addWidget(note);
+        auto *mode = new QComboBox;
+        mode->addItem(QCoreApplication::translate("systools", "Raw output"));
+        if (parsed) mode->addItem(QCoreApplication::translate("systools", "Structured output"));
+        layout->addWidget(mode);
+        auto *filter = new QLineEdit; filter->setClearButtonEnabled(true);
+        filter->setPlaceholderText(QCoreApplication::translate("systools", "Filter structured rows…")); layout->addWidget(filter);
+        auto *stack = new QStackedWidget;
+        auto *raw = new QPlainTextEdit(displayed); raw->setReadOnly(true);
+        raw->setLineWrapMode(QPlainTextEdit::NoWrap);
+        raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont)); stack->addWidget(raw);
+        auto *table = new QTableView; stack->addWidget(table); layout->addWidget(stack, 1);
+        auto *model = new QStandardItemModel(table);
+        auto *proxy = new QSortFilterProxyModel(table); proxy->setSourceModel(model);
+        proxy->setFilterKeyColumn(-1); proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+        proxy->setSortRole(Qt::UserRole); proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
+        table->setModel(proxy); table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        [[maybe_unused]] static constexpr const char *headerKeys[] = {
+            QT_TRANSLATE_NOOP("systools", "Module"), QT_TRANSLATE_NOOP("systools", "Size (bytes)"),
+            QT_TRANSLATE_NOOP("systools", "Use count"), QT_TRANSLATE_NOOP("systools", "Used by"),
+            QT_TRANSLATE_NOOP("systools", "Supply"), QT_TRANSLATE_NOOP("systools", "Kernel field"),
+            QT_TRANSLATE_NOOP("systools", "Raw value"), QT_TRANSLATE_NOOP("systools", "Bus"),
+            QT_TRANSLATE_NOOP("systools", "Device"), QT_TRANSLATE_NOOP("systools", "Vendor ID"),
+            QT_TRANSLATE_NOOP("systools", "Product ID"), QT_TRANSLATE_NOOP("systools", "CPU"),
+            QT_TRANSLATE_NOOP("systools", "NODE"), QT_TRANSLATE_NOOP("systools", "SOCKET"),
+            QT_TRANSLATE_NOOP("systools", "CORE"), QT_TRANSLATE_NOOP("systools", "ONLINE"),
+            QT_TRANSLATE_NOOP("systools", "PCI address"), QT_TRANSLATE_NOOP("systools", "Class ID"),
+            QT_TRANSLATE_NOOP("systools", "Device ID"), QT_TRANSLATE_NOOP("systools", "Kernel driver"),
+            QT_TRANSLATE_NOOP("systools", "Kernel modules"), QT_TRANSLATE_NOOP("systools", "Memory kind"),
+            QT_TRANSLATE_NOOP("systools", "Total (bytes)"), QT_TRANSLATE_NOOP("systools", "Used (bytes)"),
+            QT_TRANSLATE_NOOP("systools", "Free (bytes)"), QT_TRANSLATE_NOOP("systools", "Shared (bytes)"),
+            QT_TRANSLATE_NOOP("systools", "Buffer/cache (bytes)"), QT_TRANSLATE_NOOP("systools", "Available (bytes)")};
+        QStringList headers;
+        if (parsed) {
+            for (const auto &h : parsed->headers) headers << QCoreApplication::translate("systools", h.toUtf8().constData());
+            model->setHorizontalHeaderLabels(headers);
+            const QSet<QString> numeric{QStringLiteral("Size (bytes)"), QStringLiteral("Use count"), QStringLiteral("CPU"), QStringLiteral("NODE"), QStringLiteral("SOCKET"), QStringLiteral("CORE"), QStringLiteral("Bus"), QStringLiteral("Device")};
+            for (const auto &row : parsed->rows) {
+                QList<QStandardItem *> items;
+                for (qsizetype c=0; c<parsed->headers.size(); ++c) {
+                    const auto value = row.value(c);
+                    auto *item = new QStandardItem(value);
+                    bool ok = false; const auto n = value.toULongLong(&ok);
+                    if (numeric.contains(parsed->headers.at(c)) || parsed->headers.at(c).endsWith(QStringLiteral(" (bytes)"))) {
+                        if (ok) item->setData(QVariant::fromValue(n), Qt::UserRole);
+                    } else item->setData(value, Qt::UserRole);
+                    items.append(item);
+                }
+                model->appendRow(items);
+            }
+        }
+        table->setSortingEnabled(true); table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+        table->resizeColumnsToContents(); table->horizontalHeader()->setStretchLastSection(true);
+        connect(filter, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto *copyTable = buttons->addButton(QCoreApplication::translate("systools", "Copy visible rows"), QDialogButtonBox::ActionRole);
+        auto *copySelected = buttons->addButton(QCoreApplication::translate("systools", "Copy selected rows"), QDialogButtonBox::ActionRole);
+        auto *copyAll = buttons->addButton(QCoreApplication::translate("systools", "Copy all rows"), QDialogButtonBox::ActionRole);
+        auto *copyRaw = buttons->addButton(QCoreApplication::translate("systools", "Copy raw view"), QDialogButtonBox::ActionRole);
+        auto exportRows = [proxy,table,headers](bool selectedOnly) {
+            QList<int> rows;
+            if (selectedOnly) {
+                for (const auto &idx : table->selectionModel()->selectedRows()) rows.append(idx.row());
+                std::sort(rows.begin(), rows.end());
+                if (rows.isEmpty()) return;
+            } else for (int r=0; r<proxy->rowCount(); ++r) rows.append(r);
+            QStringList lines{headers.join(QLatin1Char('\t'))};
+            for (int r : rows) { QStringList cells; for (int c=0;c<proxy->columnCount();++c) cells << proxy->index(r,c).data().toString(); lines << cells.join(QLatin1Char('\t')); }
+            QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+        };
+        connect(copyTable,&QPushButton::clicked,&dlg,[exportRows]{exportRows(false);});
+        connect(copySelected,&QPushButton::clicked,&dlg,[exportRows]{exportRows(true);});
+        connect(copyAll,&QPushButton::clicked,&dlg,[model,headers]{
+            QStringList lines{headers.join(QLatin1Char('\t'))};
+            for(int r=0;r<model->rowCount();++r){QStringList cells;for(int c=0;c<model->columnCount();++c)cells<<model->index(r,c).data().toString();lines<<cells.join(QLatin1Char('\t'));}
+            QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+        });
+        connect(copyRaw,&QPushButton::clicked,&dlg,[raw]{QApplication::clipboard()->setText(raw->toPlainText());});
+        auto updateMode = [=](int i) {
+            stack->setCurrentIndex(i); filter->setVisible(i==1); copyTable->setVisible(i==1);
+            copySelected->setVisible(i==1); copyAll->setVisible(i==1); copyRaw->setVisible(i==0);
+            copySelected->setEnabled(table->selectionModel()->hasSelection());
+        };
+        connect(mode,&QComboBox::currentIndexChanged,&dlg,updateMode);
+        connect(table->selectionModel(),&QItemSelectionModel::selectionChanged,&dlg,[=]{copySelected->setEnabled(table->selectionModel()->hasSelection());});
+        mode->setCurrentIndex(parsed ? 1 : 0); updateMode(mode->currentIndex());
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
+    }
     void start() {
         if (busy_) return;
         ran_ = busy_ = true;
