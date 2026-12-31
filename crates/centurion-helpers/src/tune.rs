@@ -7588,11 +7588,13 @@ mod tests {
             assert!(validate(t, &json!(2)).is_err());
         }
     }
+    include!("../tests/common/optimizetab.rs");
+
     /// The built-in presets are written by hand in the GUI: every value has to be one the row takes.
     #[test]
     fn built_in_presets_hold_only_values_their_rows_take() {
-        const GUI: &str = include_str!("../../../gui/src/optimizetab.cpp");
-        let table = GUI.split_once("static const Builtin BUILTINS[] = {").unwrap().1.split_once("\n};").unwrap().0;
+        let gui = optimizetab_source();
+        let table = gui.split_once("static const Builtin BUILTINS[] = {").unwrap().1.split_once("\n};").unwrap().0;
         let presets: Vec<Value> = table.split("R\"(").skip(1).map(|p| serde_json::from_str(p.split_once(")\"").unwrap().0).unwrap()).collect();
         assert!(presets.len() >= 11, "{}", presets.len());
         for (key, v) in presets.iter().flat_map(|p| p["values"].as_object().unwrap()) {
