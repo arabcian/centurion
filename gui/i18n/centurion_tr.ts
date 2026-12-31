@@ -2405,6 +2405,38 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
             <translation>Bildirimler…</translation>
         </message>
         <message>
+            <source>Background Record…</source>
+            <translation>Arka plan kaydı…</translation>
+        </message>
+        <message>
+            <source>Background Record</source>
+            <translation>Arka plan kaydı</translation>
+        </message>
+        <message>
+            <source>While you are logged in, a small program records the largest processes, power limit changes and audio errors, also while this window is closed. The record stays on this computer.</source>
+            <translation>Oturumunuz açıkken küçük bir program en çok bellek kullanan süreçleri, güç limiti değişikliklerini ve ses hatalarını kaydeder; bu pencere kapalıyken de. Kayıt bu bilgisayarda kalır.</translation>
+        </message>
+        <message>
+            <source>Keep the record while the window is closed</source>
+            <translation>Pencere kapalıyken kaydı sürdür</translation>
+        </message>
+        <message>
+            <source>Could not save the setting.</source>
+            <translation>Ayar kaydedilemedi.</translation>
+        </message>
+        <message>
+            <source>Delete the record…</source>
+            <translation>Kaydı sil…</translation>
+        </message>
+        <message>
+            <source>Delete the recorded processes, power limit changes and audio errors? The memory leak, power limit and audio checks start again from nothing.</source>
+            <translation>Kaydedilen süreçler, güç limiti değişiklikleri ve ses hataları silinsin mi? Bellek sızıntısı, güç limiti ve ses denetimleri sıfırdan başlar.</translation>
+        </message>
+        <message>
+            <source>Could not delete %1</source>
+            <translation>%1 silinemedi</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/healthtab.cpp" line="219"/>
             <source>Which alerts reach the desktop, and whether they wait for the end of a game.</source>
             <translation>Hangi uyarıların masaüstüne geleceği ve bir oyun bitene kadar bekleyip beklemeyeceği.</translation>

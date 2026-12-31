@@ -241,7 +241,7 @@ Health Center is a diagnostic and administration workspace, not just a sensor di
 - **Network protection:** live connections, nftables firewall, IP blacklist, Wine/.exe guard, open ports, connection logs and network lookup tools.
 - **Maintenance:** alerts and history, searchable console, configuration and system-image backups, optional incremental/encrypted backups, verification and restore.
 
-Reports distinguish unavailable evidence from healthy results. Selected histories are sampled locally by the user-session health collector and, if enabled, the boot recorder; the application does not upload them.
+Reports distinguish unavailable evidence from healthy results. Selected histories are sampled locally by the user-session health collector and, if enabled, the boot recorder; the application does not upload them. The collector also records while the window is closed (process names among it); Health Center → Background Record… turns that off or deletes the record.
 
 Details: [Health Center](docs/HEALTH_CENTER_FEATURES.md) · [Health diagnostics](docs/HEALTH_DIAGNOSTICS.md)
 

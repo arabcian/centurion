@@ -61,6 +61,7 @@ int main(int argc, char **argv) {
     CHECK(tmp.isValid());
     qputenv("XDG_DATA_HOME", tmp.path().toUtf8());
     qputenv("XDG_STATE_HOME", tmp.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
     QCoreApplication app(argc, argv);
     // A tool's output is kept up to 1 MiB and the rest is read and dropped: 32 MiB of output must not be held
     // (measured first, while the process's peak memory is still low).
@@ -433,7 +434,9 @@ int main(int argc, char **argv) {
         const QString path = hc::storePath(QStringLiteral("rss-history"));
         QFile::remove(path);
         const auto count = [] { return hc::loadStore(QStringLiteral("rss-history")).value(QStringLiteral("samples")).toArray().size(); };
+        CHECK(hc::collectInBackground() && hc::setCollectInBackground(false) && !hc::collectInBackground() && hc::setCollectInBackground(true));
         CHECK(!hc::sampleProcesses(QString(), now, proc));
+        CHECK(hc::sampleProcesses(bootA, now, proc) && hc::deleteCollected().isEmpty() && !QFileInfo::exists(hc::storePath("rss-history")));
         CHECK(hc::sampleProcesses(bootA, now, proc) && count() == 1);
         const QJsonObject first = hc::loadStore(QStringLiteral("rss-history")).value(QStringLiteral("samples")).toArray().first().toObject();
         CHECK(first.value(QStringLiteral("t")).toInteger() == now && first.value(QStringLiteral("boot")).toString() == bootA.left(8));

@@ -805,6 +805,27 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     bNotify->setToolTip(tr("Which alerts reach the desktop, and whether they wait for the end of a game."));
     connect(bNotify, &QPushButton::clicked, this, [this] { NotifyDialog(this).exec(); });
     top->addWidget(bNotify);
+    auto *bRecord = new QPushButton(tr("Background Record…"));
+    glyphs::button(bRecord, "clock");
+    bRecord->setObjectName(QStringLiteral("healthBackgroundRecord"));
+    bRecord->setToolTip(tr("While you are logged in, a small program records the largest processes, power limit changes and audio errors, also "
+                           "while this window is closed. The record stays on this computer."));
+    auto *recordMenu = new QMenu(bRecord);
+    auto *keep = recordMenu->addAction(tr("Keep the record while the window is closed"));
+    keep->setCheckable(true);
+    connect(recordMenu, &QMenu::aboutToShow, keep, [keep] { keep->setChecked(healthcenter::collectInBackground()); });
+    connect(keep, &QAction::triggered, this, [this](bool on) {
+        if (!healthcenter::setCollectInBackground(on))
+            QMessageBox::warning(this, tr("Background Record"), tr("Could not save the setting."));
+    });
+    recordMenu->addAction(tr("Delete the record…"), this, [this] {
+        if (QMessageBox::question(this, tr("Background Record"),
+                tr("Delete the recorded processes, power limit changes and audio errors? The memory leak, power limit and audio checks start again from nothing.")) != QMessageBox::Yes) return;
+        const QStringList stayed = healthcenter::deleteCollected();
+        if (!stayed.isEmpty()) QMessageBox::warning(this, tr("Background Record"), tr("Could not delete %1").arg(stayed.join(QStringLiteral(", "))));
+    });
+    bRecord->setMenu(recordMenu);
+    top->addWidget(bRecord);
     root->addLayout(top);
 
     scanWarning_ = new QLabel;
