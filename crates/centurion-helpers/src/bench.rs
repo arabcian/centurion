@@ -598,7 +598,7 @@ fn dev_split(dev: u64) -> (u64, u64) { (((dev >> 8) & 0xfff) | ((dev >> 32) & !0
 fn mount_of(dir: &str) -> Result<(String, String, String), String> {
     let path = std::fs::canonicalize(dir).map_err(|e| format!("{dir}: {e}"))?;
     let mi = std::fs::read_to_string("/proc/self/mountinfo").map_err(|e| format!("mountinfo: {e}"))?;
-    let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
+    let unesc = crate::distro::unescape_octal;
     let mut best: Option<(usize, String, String, String)> = None;
     for l in mi.lines() {
         let Some((pre, post)) = l.split_once(" - ") else { continue };

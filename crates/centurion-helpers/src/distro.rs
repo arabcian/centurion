@@ -117,8 +117,8 @@ pub fn swap_files(proc_swaps: &str) -> Vec<String> {
     }).collect()
 }
 
-/// The kernel's escaping in /proc/swaps and /proc/mounts: space, tab, newline and backslash as "\ooo".
-fn unescape_octal(s: &str) -> String {
+/// The escaping of paths in /proc/swaps, /proc/mounts, mountinfo and fstab: space, tab, newline and backslash as "\ooo".
+pub(crate) fn unescape_octal(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -507,7 +507,7 @@ mod tests {
         let s = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/swapfile                               file\t\t8388604\t\t0\t\t-2\n\
                  /dev/zram0                              partition\t4194300\t\t0\t\t100\n/swap\\040dir/sf file 1 0 -3\n";
         assert_eq!(swap_files(s), vec!["/swapfile".to_string(), "/swap dir/sf".to_string()]);
-        assert_eq!(unescape_octal("/a\\011b\\134c\\0"), "/a\tb\\c\\0");
+        assert_eq!(unescape_octal("/a\\040\\011b\\012\\134c\\0"), "/a \tb\n\\c\\0");
     }
 
     #[test]
