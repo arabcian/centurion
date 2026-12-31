@@ -89,7 +89,7 @@ class Audit20261119(unittest.TestCase):
 
     def test_cen07_reload_only_commits_policy_after_nft_transaction(self):
         s = source(NET)
-        block = body(s, 'if RELOAD.swap(false, Ordering::SeqCst)')
+        block = body(s, 'fn reload(g: &mut Guard')
         self.assertLess(block.index('nft_load(&c, log_blocked)'), block.index('g.cfg = c;'))
         self.assertNotIn('std::mem::replace(&mut g.cfg, c)', block)
 

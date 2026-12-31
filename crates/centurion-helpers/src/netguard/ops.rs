@@ -314,98 +314,14 @@ pub fn handle(req: &Value) -> Value {
             if let Some(b) = req["log_conns"].as_bool() { cfg.log_conns = b; }
             if let Some(b) = req["traffic"].as_bool() { cfg.traffic = b; }
         }
-        "blacklist" => {
-            let label = req["label"].as_str().map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_owned())
-                .filter(|l| !l.is_empty());
-            // Clear first: "replace the list" must keep what this same request adds.
-            if req["remove_all"] == true { cfg.blacklist.clear(); }
-            if req["replace"] == true { if let Some(l) = &label { drop_group(&mut cfg, l); } }
-            for l in strings(&req["drop_groups"]) { drop_group(&mut cfg, &l); }
-            let mut have: HashSet<String> = cfg.blacklist.iter().map(Net::to_string).collect();
-            let mut added = Vec::new();
-            for s in strings(&req["add"]) {
-                let Some(nets) = parse_nets(&s) else { return json!({"ok": false, "error": format!("not an IP address, CIDR block or range: {s}")}) };
-                for n in nets {
-                    if req["public_only"] == true && covers_local(&n) { skipped += 1; continue; }
-                    if n.contains(IpAddr::V4(Ipv4Addr::LOCALHOST)) || n.contains(IpAddr::V6(Ipv6Addr::LOCALHOST)) {
-                        return json!({"ok": false, "error": format!("{s} covers the loopback address; local programs would stop working")});
-                    }
-                    let key = n.to_string();
-                    let new = have.insert(key.clone());
-                    if new { cfg.blacklist.push(n); added.push(n); }
-                    let adding = label.clone().unwrap_or_default();
-                    match cfg.labels.get(&key) {
-                        None if new && !adding.is_empty() => { cfg.labels.insert(key, adding); }
-                        Some(first) if *first != adding => {
-                            let others = cfg.shared.entry(key).or_default();
-                            if !others.contains(&adding) { others.push(adding); }
-                        }
-                        _ => {}  // already in this group, or already added by hand
-                    }
-                }
-            }
-            let del: HashSet<String> = strings(&req["remove"]).iter().filter_map(|s| Net::parse(s)).map(|n| n.to_string()).collect();
-            cfg.blacklist.retain(|n| !del.contains(&n.to_string()));
-            let have: HashSet<String> = cfg.blacklist.iter().map(Net::to_string).collect();
-            cfg.labels.retain(|k, _| have.contains(k));
-            cfg.shared.retain(|k, _| have.contains(k));
-            if cfg.blacklist.len() > MAX_BLACKLIST { return json!({"ok": false, "error": "blacklist is full"}); }
-            if !added.is_empty() { killed = kill_where(|s| added.iter().any(|n| n.contains(s.dst))).0; }
-        }
-        "whitelist" => {
-            for s in strings(&req["add"]) {
-                if !valid_entry(&s) { return json!({"ok": false, "error": "invalid whitelist entry"}); }
-                if !cfg.whitelist.contains(&s) { cfg.whitelist.push(s); }
-            }
-            let del = strings(&req["remove"]);
-            cfg.whitelist.retain(|w| !del.contains(w));
-            if cfg.whitelist.len() > MAX_WHITELIST { return json!({"ok": false, "error": "whitelist is full"}); }
-        }
-        "block_apps" => {
-            for s in strings(&req["add"]) {
-                if !valid_entry(&s) { return json!({"ok": false, "error": "invalid program entry"}); }
-                if !cfg.apps.contains(&s) { cfg.apps.push(s); }
-            }
-            let del = strings(&req["remove"]);
-            cfg.apps.retain(|w| !del.contains(w));
-            if cfg.apps.len() > MAX_WHITELIST { return json!({"ok": false, "error": "program block list is full"}); }
-        }
-        "firewall" => {
-            // Compare under the existing helper lock, before apply, nft validation, save or reload.
-            // Optional for compatibility with CLI and older clients.
-            if !expected_firewall_matches(req, &cfg.fw) {
-                return json!({"ok": false, "conflict": true, "error": "saved firewall changed; refresh and review before applying"});
-            }
-            let before = cfg.fw.blocking();
-            if let Err(e) = cfg.fw.apply(req) { return json!({"ok": false, "error": e}); }
-            // Ask the kernel before saving: a rule it refuses would keep the whole new rule set from loading.
-            if sys_bin("nft").is_some() {
-                let probe = Config { fw: cfg.fw.clone(), ..Config::default() };
-                if let Err(e) = nft_feed(&["-c", "-f", "-"], &nft_script(&probe)) { return json!({"ok": false, "error": e}); }
-            }
-            fresh_blocks = cfg.fw.blocking().into_iter().filter(|s| !before.contains(s)).collect();
-        }
+        "blacklist" => match edit_blacklist(&mut cfg, req) { Ok(n) => (killed, skipped) = n, Err(e) => return json!({"ok": false, "error": e}) },
+        "whitelist" => if let Err(e) = edit_list(&mut cfg.whitelist, req, "invalid whitelist entry", "whitelist is full") { return json!({"ok": false, "error": e}) },
+        "block_apps" => if let Err(e) = edit_list(&mut cfg.apps, req, "invalid program entry", "program block list is full") { return json!({"ok": false, "error": e}) },
+        "firewall" => match edit_firewall(&mut cfg, req) { Ok(b) => fresh_blocks = b, Err(answer) => return answer },
         "fw_inspect" => return fw_inspect(&cfg),
-        "kill" => {
-            let (proto, lport, rport) = (if req["proto"] == "udp" { UDP } else { TCP }, req["lport"].as_u64().unwrap_or(0), req["rport"].as_u64().unwrap_or(0));
-            let remote: Option<IpAddr> = req["remote"].as_str().and_then(|s| s.parse().ok());
-            let (n, err) = kill_where(|s| s.proto == proto && u64::from(s.sport) == lport && u64::from(s.dport) == rport && Some(s.dst) == remote);
-            return match (n, err) {
-                (0, Some(e)) => json!({"ok": false, "error": e}),
-                (0, None) => json!({"ok": false, "error": "connection no longer exists"}),
-                _ => json!({"ok": true, "killed": n}),
-            };
-        }
-        "clear_log" => {
-            let _ = std::fs::remove_file(LOG_FILE);
-            let _ = std::fs::remove_file(format!("{LOG_FILE}.1"));
-            return json!({"ok": true});
-        }
-        "clear_conn_log" => {
-            let _ = std::fs::remove_file(CONN_LOG);
-            let _ = std::fs::remove_file(format!("{CONN_LOG}.1"));
-            return json!({"ok": true});
-        }
+        "kill" => return kill_one(req),
+        "clear_log" => return remove_log(LOG_FILE),
+        "clear_conn_log" => return remove_log(CONN_LOG),
         "clear_traffic" => {
             if let Err(e) = std::fs::remove_file(traffic::FILE) {
                 if e.kind() != std::io::ErrorKind::NotFound { return json!({"ok": false, "error": format!("{}: {e}", traffic::FILE)}); }
@@ -435,4 +351,92 @@ pub fn handle(req: &Value) -> Value {
     v["killed"] = json!(killed);
     v["skipped"] = json!(skipped);
     v
+}
+
+/// `blacklist`: how many connections it ended and how many local entries of a list it left out.
+fn edit_blacklist(cfg: &mut Config, req: &Value) -> Result<(usize, usize), String> {
+    let mut skipped = 0;
+    let label = req["label"].as_str().map(|l| l.chars().filter(|c| !c.is_control()).take(64).collect::<String>().trim().to_owned())
+        .filter(|l| !l.is_empty());
+    // Clear first: "replace the list" must keep what this same request adds.
+    if req["remove_all"] == true { cfg.blacklist.clear(); }
+    if req["replace"] == true { if let Some(l) = &label { drop_group(cfg, l); } }
+    for l in strings(&req["drop_groups"]) { drop_group(cfg, &l); }
+    let mut have: HashSet<String> = cfg.blacklist.iter().map(Net::to_string).collect();
+    let mut added = Vec::new();
+    for s in strings(&req["add"]) {
+        let Some(nets) = parse_nets(&s) else { return Err(format!("not an IP address, CIDR block or range: {s}")) };
+        for n in nets {
+            if req["public_only"] == true && covers_local(&n) { skipped += 1; continue; }
+            if n.contains(IpAddr::V4(Ipv4Addr::LOCALHOST)) || n.contains(IpAddr::V6(Ipv6Addr::LOCALHOST)) {
+                return Err(format!("{s} covers the loopback address; local programs would stop working"));
+            }
+            let key = n.to_string();
+            let new = have.insert(key.clone());
+            if new { cfg.blacklist.push(n); added.push(n); }
+            let adding = label.clone().unwrap_or_default();
+            match cfg.labels.get(&key) {
+                None if new && !adding.is_empty() => { cfg.labels.insert(key, adding); }
+                Some(first) if *first != adding => {
+                    let others = cfg.shared.entry(key).or_default();
+                    if !others.contains(&adding) { others.push(adding); }
+                }
+                _ => {}  // already in this group, or already added by hand
+            }
+        }
+    }
+    let del: HashSet<String> = strings(&req["remove"]).iter().filter_map(|s| Net::parse(s)).map(|n| n.to_string()).collect();
+    cfg.blacklist.retain(|n| !del.contains(&n.to_string()));
+    let have: HashSet<String> = cfg.blacklist.iter().map(Net::to_string).collect();
+    cfg.labels.retain(|k, _| have.contains(k));
+    cfg.shared.retain(|k, _| have.contains(k));
+    if cfg.blacklist.len() > MAX_BLACKLIST { return Err("blacklist is full".into()); }
+    let killed = if added.is_empty() { 0 } else { kill_where(|s| added.iter().any(|n| n.contains(s.dst))).0 };
+    Ok((killed, skipped))
+}
+
+/// The `add` and `remove` of one request on a list of programs.
+fn edit_list(list: &mut Vec<String>, req: &Value, invalid: &str, full: &str) -> Result<(), String> {
+    for s in strings(&req["add"]) {
+        if !valid_entry(&s) { return Err(invalid.into()); }
+        if !list.contains(&s) { list.push(s); }
+    }
+    let del = strings(&req["remove"]);
+    list.retain(|w| !del.contains(w));
+    if list.len() > MAX_WHITELIST { return Err(full.into()); }
+    Ok(())
+}
+
+/// `firewall`: what it blocks now and did not before, or the answer that says why nothing changed.
+fn edit_firewall(cfg: &mut Config, req: &Value) -> Result<Vec<String>, Value> {
+    // Compare under the existing helper lock, before apply, nft validation, save or reload.
+    // Optional for compatibility with CLI and older clients.
+    if !expected_firewall_matches(req, &cfg.fw) {
+        return Err(json!({"ok": false, "conflict": true, "error": "saved firewall changed; refresh and review before applying"}));
+    }
+    let before = cfg.fw.blocking();
+    if let Err(e) = cfg.fw.apply(req) { return Err(json!({"ok": false, "error": e})); }
+    // Ask the kernel before saving: a rule it refuses would keep the whole new rule set from loading.
+    if sys_bin("nft").is_some() {
+        let probe = Config { fw: cfg.fw.clone(), ..Config::default() };
+        if let Err(e) = nft_feed(&["-c", "-f", "-"], &nft_script(&probe)) { return Err(json!({"ok": false, "error": e})); }
+    }
+    Ok(cfg.fw.blocking().into_iter().filter(|s| !before.contains(s)).collect())
+}
+
+fn kill_one(req: &Value) -> Value {
+    let (proto, lport, rport) = (if req["proto"] == "udp" { UDP } else { TCP }, req["lport"].as_u64().unwrap_or(0), req["rport"].as_u64().unwrap_or(0));
+    let remote: Option<IpAddr> = req["remote"].as_str().and_then(|s| s.parse().ok());
+    let (n, err) = kill_where(|s| s.proto == proto && u64::from(s.sport) == lport && u64::from(s.dport) == rport && Some(s.dst) == remote);
+    match (n, err) {
+        (0, Some(e)) => json!({"ok": false, "error": e}),
+        (0, None) => json!({"ok": false, "error": "connection no longer exists"}),
+        _ => json!({"ok": true, "killed": n}),
+    }
+}
+
+fn remove_log(file: &str) -> Value {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(format!("{file}.1"));
+    json!({"ok": true})
 }

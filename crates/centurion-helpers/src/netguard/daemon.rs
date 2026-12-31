@@ -589,6 +589,111 @@ pub(super) fn reload_state(revision: &str, a: &Value) -> ReloadState {
     }
 }
 
+/// Reads the configuration again and puts it in force; the old one stays when it cannot be read or loaded.
+fn reload(g: &mut Guard, queue: &Queue) {
+    if let Some(a) = g.acct.as_mut() { a.forget_if_cleared(traffic::FILE); }
+    match Config::load() {
+        Ok(c) => {
+            let was_logging = g.cfg.log_conns;
+            // Prepare sockets while the old policy remains active. Only
+            // publish cfg after the atomic nft transaction has succeeded.
+            let new_nflog = if wants_nflog(&c) && g.nflog.is_none() {
+                open_nflog()
+            } else { None };
+            let log_blocked = wants_nflog(&c) && (g.nflog.is_some() || new_nflog.is_some());
+            // As at start: accounting that cannot start is reported, it does not hold the rules back.
+            let (new_acct, acct_error) = if c.traffic && g.acct.is_none() {
+                match enable_ct_accounting().and_then(|_| ct_open().map_err(|e| format!(
+                    "traffic accounting: conntrack events unavailable: {e} (kernel: NF_CT_NETLINK)"))) {
+                    Ok(fd) => (Some(Acct::new(fd)), None),
+                    Err(e) => (None, Some(e)),
+                }
+            } else { (None, None) };
+            // Strict before the new rules, relaxed only after them.
+            if c.guarding() { queue.fail_open(false); }
+            match nft_load(&c, log_blocked) {
+                Ok(()) => {
+                    if !c.traffic { g.acct_save(); g.acct = None; }
+                    else if let Some(a) = new_acct { g.acct = Some(a); }
+                    g.cfg = c;
+                    if !wants_nflog(&g.cfg) { g.nflog = None; }
+                    else if let Some(fd) = new_nflog { g.nflog = Some(fd); }
+                    if let Some(e) = &acct_error { eprintln!("centurion-netguard: {e}"); }
+                    g.acct_error = acct_error;
+                    write_state(&g.cfg, None, g.acct_error.as_deref());
+                    eprintln!("centurion-netguard: configuration reloaded");
+                    if g.cfg.log_conns && !was_logging { g.snapshot(); }
+                    g.sweep();  // guard switched on, or a program left the whitelist
+                }
+                Err(e) => {
+                    // The previous sockets and policy remain installed.
+                    eprintln!("centurion-netguard: reload failed, old rules retained: {e}");
+                    let mut state = state_json(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
+                    state["revision"] = json!(c.revision());
+                    persist_state(&state);
+                }
+            }
+            queue.fail_open(!g.cfg.guarding());
+        }
+        Err(e) => {
+            eprintln!("centurion-netguard: reload failed, keeping the old rules: {e}");
+            write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
+        }
+    }
+}
+
+/// Sleeps until something happens and handles it. `wake`: the pipe the signal handlers write to.
+fn step(g: &mut Guard, queue: &Queue, wake: libc::c_int, buf: &mut [u8]) {
+    // Pending log lines and traffic totals wake the loop when their batch window ends; otherwise it sleeps
+    // until a packet, a conntrack event or a signal.
+    let mut wait = if g.pending.is_empty() { None } else { Some(FLUSH_GAP.saturating_sub(g.flushed.elapsed())) };
+    if let Some(d) = g.acct.as_ref().and_then(|a| a.dirty) {
+        let left = TRAFFIC_FLUSH.saturating_sub(d.elapsed());
+        wait = Some(wait.map_or(left, |w| w.min(left)));
+    }
+    let wait = wait.map_or(-1, |d| d.as_millis() as libc::c_int);
+    let ct_fd = g.acct.as_ref().map_or(-1, |a| a.fd.as_raw_fd());  // a negative fd is ignored by poll
+    let log_fd = g.nflog.as_ref().map_or(-1, |f| f.as_raw_fd());
+    let event_fd = g.nft_events.as_ref().map_or(-1, |f| f.as_raw_fd());
+    let mut fds = [libc::pollfd { fd: queue.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                   libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 },
+                   libc::pollfd { fd: ct_fd, events: libc::POLLIN, revents: 0 },
+                   libc::pollfd { fd: log_fd, events: libc::POLLIN, revents: 0 },
+                   libc::pollfd { fd: event_fd, events: libc::POLLIN, revents: 0 }];
+    if unsafe { libc::poll(fds.as_mut_ptr(), 5, wait) } < 0 { return; }  // EINTR: the caller checks the flags
+    if fds[1].revents != 0 { let mut b = [0u8; 64]; unsafe { libc::read(wake, b.as_mut_ptr().cast(), b.len()); } }
+    if fds[0].revents != 0 {
+        for _ in 0..64 {  // then back to poll, so a flood cannot starve SIGTERM/SIGHUP
+            let Ok(n) = nl_recv(&queue.fd, buf, libc::MSG_DONTWAIT) else { break };
+            let mut pkts: Vec<(u32, bool)> = Vec::new();
+            nl_each(&buf[..n], |ty, p| if ty == NFQ_PACKET {
+                if let Some((id, hook, payload)) = queued_packet(p) { pkts.push((id, g.decide(payload, hook))); }
+            });
+            for (id, accept) in pkts { queue.verdict(id, accept); }
+        }
+    }
+    if fds[2].revents != 0 { g.acct_read(); }
+    if fds[3].revents != 0 {
+        for _ in 0..64 {
+            let Some(Ok(n)) = g.nflog.as_ref().map(|f| nl_recv(f, buf, libc::MSG_DONTWAIT)) else { break };
+            nflog_each(&buf[..n], |hook, payload| g.firewall_blocked(payload, hook));
+        }
+    }
+    if fds[4].revents != 0 {
+        let mut removed = false;
+        while let Some(r) = g.nft_events.as_ref().map(|f| nl_recv(f, buf, libc::MSG_DONTWAIT)) {
+            match r {
+                Ok(n) => nl_each(&buf[..n.min(buf.len())], |ty, p| removed |= is_our_table_deleted(ty, p)),
+                Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => removed = true,  // notices were lost: look
+                Err(_) => break,
+            }
+        }
+        if removed { g.restore_table(); }
+    }
+    if !g.pending.is_empty() && g.flushed.elapsed() >= FLUSH_GAP { g.flush(); }
+    if g.acct.as_ref().and_then(|a| a.dirty).is_some_and(|d| d.elapsed() >= TRAFFIC_FLUSH) { g.acct_save(); }
+}
+
 pub fn run_daemon() -> i32 {
     if unsafe { libc::geteuid() } != 0 { eprintln!("centurion-netguard: the daemon must run as root"); return 1; }
     let Some(_lock) = lock_daemon() else { eprintln!("centurion-netguard: already running (or {LOCK_FILE} is not usable)"); return 1; };
@@ -641,105 +746,8 @@ pub fn run_daemon() -> i32 {
     g.sweep();
     let mut buf = [0u8; 8192];
     while !STOP.load(Ordering::SeqCst) {
-        if RELOAD.swap(false, Ordering::SeqCst) {
-            if let Some(a) = g.acct.as_mut() { a.forget_if_cleared(traffic::FILE); }
-            match Config::load() {
-                Ok(c) => {
-                    let was_logging = g.cfg.log_conns;
-                    // Prepare sockets while the old policy remains active. Only
-                    // publish cfg after the atomic nft transaction has succeeded.
-                    let new_nflog = if wants_nflog(&c) && g.nflog.is_none() {
-                        open_nflog()
-                    } else { None };
-                    let log_blocked = wants_nflog(&c) && (g.nflog.is_some() || new_nflog.is_some());
-                    // As at start: accounting that cannot start is reported, it does not hold the rules back.
-                    let (new_acct, acct_error) = if c.traffic && g.acct.is_none() {
-                        match enable_ct_accounting().and_then(|_| ct_open().map_err(|e| format!(
-                            "traffic accounting: conntrack events unavailable: {e} (kernel: NF_CT_NETLINK)"))) {
-                            Ok(fd) => (Some(Acct::new(fd)), None),
-                            Err(e) => (None, Some(e)),
-                        }
-                    } else { (None, None) };
-                    // Strict before the new rules, relaxed only after them.
-                    if c.guarding() { queue.fail_open(false); }
-                    match nft_load(&c, log_blocked) {
-                        Ok(()) => {
-                            if !c.traffic { g.acct_save(); g.acct = None; }
-                            else if let Some(a) = new_acct { g.acct = Some(a); }
-                            g.cfg = c;
-                            if !wants_nflog(&g.cfg) { g.nflog = None; }
-                            else if let Some(fd) = new_nflog { g.nflog = Some(fd); }
-                            if let Some(e) = &acct_error { eprintln!("centurion-netguard: {e}"); }
-                            g.acct_error = acct_error;
-                            write_state(&g.cfg, None, g.acct_error.as_deref());
-                            eprintln!("centurion-netguard: configuration reloaded");
-                            if g.cfg.log_conns && !was_logging { g.snapshot(); }
-                            g.sweep();  // guard switched on, or a program left the whitelist
-                        }
-                        Err(e) => {
-                            // The previous sockets and policy remain installed.
-                            eprintln!("centurion-netguard: reload failed, old rules retained: {e}");
-                            let mut state = state_json(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
-                            state["revision"] = json!(c.revision());
-                            persist_state(&state);
-                        }
-                    }
-                    queue.fail_open(!g.cfg.guarding());
-                }
-                Err(e) => {
-                    eprintln!("centurion-netguard: reload failed, keeping the old rules: {e}");
-                    write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
-                }
-            }
-        }
-        // Pending log lines and traffic totals wake the loop when their batch window ends; otherwise it sleeps
-        // until a packet, a conntrack event or a signal.
-        let mut wait = if g.pending.is_empty() { None } else { Some(FLUSH_GAP.saturating_sub(g.flushed.elapsed())) };
-        if let Some(d) = g.acct.as_ref().and_then(|a| a.dirty) {
-            let left = TRAFFIC_FLUSH.saturating_sub(d.elapsed());
-            wait = Some(wait.map_or(left, |w| w.min(left)));
-        }
-        let wait = wait.map_or(-1, |d| d.as_millis() as libc::c_int);
-        let ct_fd = g.acct.as_ref().map_or(-1, |a| a.fd.as_raw_fd());  // a negative fd is ignored by poll
-        let log_fd = g.nflog.as_ref().map_or(-1, |f| f.as_raw_fd());
-        let event_fd = g.nft_events.as_ref().map_or(-1, |f| f.as_raw_fd());
-        let mut fds = [libc::pollfd { fd: queue.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-                       libc::pollfd { fd: pipe[0], events: libc::POLLIN, revents: 0 },
-                       libc::pollfd { fd: ct_fd, events: libc::POLLIN, revents: 0 },
-                       libc::pollfd { fd: log_fd, events: libc::POLLIN, revents: 0 },
-                       libc::pollfd { fd: event_fd, events: libc::POLLIN, revents: 0 }];
-        if unsafe { libc::poll(fds.as_mut_ptr(), 5, wait) } < 0 { continue; }  // EINTR: flags are checked above
-        if fds[1].revents != 0 { let mut b = [0u8; 64]; unsafe { libc::read(pipe[0], b.as_mut_ptr().cast(), b.len()); } }
-        if fds[0].revents != 0 {
-            for _ in 0..64 {  // then back to poll, so a flood cannot starve SIGTERM/SIGHUP
-                let Ok(n) = nl_recv(&queue.fd, &mut buf, libc::MSG_DONTWAIT) else { break };
-                let mut pkts: Vec<(u32, bool)> = Vec::new();
-                nl_each(&buf[..n], |ty, p| if ty == NFQ_PACKET {
-                    if let Some((id, hook, payload)) = queued_packet(p) { pkts.push((id, g.decide(payload, hook))); }
-                });
-                for (id, accept) in pkts { queue.verdict(id, accept); }
-            }
-        }
-        if fds[2].revents != 0 { g.acct_read(); }
-        if fds[3].revents != 0 {
-            for _ in 0..64 {
-                let Some(Ok(n)) = g.nflog.as_ref().map(|f| nl_recv(f, &mut buf, libc::MSG_DONTWAIT)) else { break };
-                nflog_each(&buf[..n], |hook, payload| g.firewall_blocked(payload, hook));
-            }
-        }
-        if fds[4].revents != 0 {
-            let mut removed = false;
-            while let Some(r) = g.nft_events.as_ref().map(|f| nl_recv(f, &mut buf, libc::MSG_DONTWAIT)) {
-                match r {
-                    Ok(n) => nl_each(&buf[..n.min(buf.len())], |ty, p| removed |= is_our_table_deleted(ty, p)),
-                    Err(e) if e.raw_os_error() == Some(libc::ENOBUFS) => removed = true,  // notices were lost: look
-                    Err(_) => break,
-                }
-            }
-            if removed { g.restore_table(); }
-        }
-        if !g.pending.is_empty() && g.flushed.elapsed() >= FLUSH_GAP { g.flush(); }
-        if g.acct.as_ref().and_then(|a| a.dirty).is_some_and(|d| d.elapsed() >= TRAFFIC_FLUSH) { g.acct_save(); }
+        if RELOAD.swap(false, Ordering::SeqCst) { reload(&mut g, &queue); }
+        step(&mut g, &queue, pipe[0], &mut buf);
     }
     g.acct_save();
     nft_remove();
