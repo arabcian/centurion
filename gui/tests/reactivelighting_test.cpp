@@ -6,6 +6,7 @@
 #include "../src/lightingaccess.h"
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
+#include "../src/keyboardview.h"
 #include "../src/operationevents.h"
 #include "../src/privileged.h"
 #include "../src/soundoutput.h"

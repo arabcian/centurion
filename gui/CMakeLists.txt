@@ -98,7 +98,7 @@ set(CENTURION_GUI_SOURCES
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
-    src/canvasviewport.h src/lightingpreview.h src/lightingfit.h src/keygroups.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
+    src/canvasviewport.h src/lightingpreview.h src/lightingfit.h src/keygroups.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h src/keyboardview.cpp src/keyboardview.h
     src/zone4tab.cpp     src/zone4tab.h
     src/kblayout.cpp     src/kblayout.h
     src/amdgpu.cpp       src/amdgpu.h
@@ -729,7 +729,7 @@ if(CENTURION_BUILD_TESTS)
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
         src/lighting.cpp src/lighting.h
         src/lightingaccess.cpp src/lightingaccess.h
-        src/lightingtab.cpp src/lightingtab.h src/zone4tab.cpp src/zone4tab.h
+        src/lightingtab.cpp src/lightingtab.h src/keyboardview.cpp src/keyboardview.h src/zone4tab.cpp src/zone4tab.h
         src/kblayout.cpp src/kblayout.h src/diagsources.cpp src/theme.cpp src/theme.h
         src/unlock.cpp src/unlock.h src/operationevents.h
         src/consolelog.cpp src/consolelog.h)
