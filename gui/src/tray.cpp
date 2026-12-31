@@ -71,21 +71,26 @@ static QImage scenePicture(const QString &name, int badge = sceneicons::None) {
     return sceneicons::scene(studio.value("icon").toString(), sceneicons::color(studio), PICTURE_PX, badge);
 }
 
-/// Every common size is drawn from the vector instead of scaling one bitmap down (the tray asks for 22-24 px).
-static QIcon renderedIcon(const QByteArray &svg) {
+/// Every size is drawn from the vector instead of scaling one bitmap down.
+static QIcon rasterIcon(const QByteArray &svg, std::initializer_list<int> sizes) {
     QSvgRenderer r(svg);
     QIcon icon;
     if (!r.isValid()) return icon;
-    for (int s : {16, 22, 24, 32, 36, 44, 48, 64, 128, 256}) {
-        QPixmap pm(s, s);
+    for (int px : sizes) {
+        QPixmap pm(px, px);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing);
-        r.render(&p, QRectF(0, 0, s, s));
+        r.render(&p, QRectF(0, 0, px, px));
         p.end();
         icon.addPixmap(pm);
     }
     return icon;
+}
+
+/// Every common size (the tray asks for 22-24 px).
+static QIcon renderedIcon(const QByteArray &svg) {
+    return rasterIcon(svg, {16, 22, 24, 32, 36, 44, 48, 64, 128, 256});
 }
 
 /// The compiled-in SVG `name` in the colours of the theme. Start-up asks for the same icon several times
@@ -639,17 +644,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
     static QHash<QByteArray, QIcon> drawn;  // the menu is filled anew on every change
     QIcon &icon = drawn[svg];
     if (!icon.isNull()) return icon;
-    QSvgRenderer r(svg);
-    for (int px : {16, 22, 32, 44, 52}) {
-        QPixmap pm(px, px);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        r.render(&p, QRectF(0, 0, px, px));
-        p.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
+    return icon = rasterIcon(svg, {16, 22, 32, 44, 52});
 }
 
 /// An entry's picture: one quiet colour in Classic, the hue of its area in Experimental.
