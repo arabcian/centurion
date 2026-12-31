@@ -28,6 +28,7 @@ const HISTORY: &str = "/var/lib/centurion/tune-history.jsonl";
 const TRIAL_MS: u64 = 5_000;
 
 const SETUP: &str = r#"set -e
+umask 022  # a user's 0002 makes group-writable what the helpers only trust as root's own
 mount -t tmpfs -o mode=755 tmpfs /run
 mount -t tmpfs -o mode=755 tmpfs /var/lib
 if [ ! -d /etc/centurion ]; then
