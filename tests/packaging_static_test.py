@@ -4,6 +4,7 @@
     python3 tests/packaging_static_test.py
 """
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,7 +112,11 @@ flags = set(re.search(r'^IUSE="(.*?)"', read(EBUILD), re.M)[1].replace('+', '').
 described = set(re.findall(r'<flag name="(.+?)"', read(str(Path(EBUILD).parent / 'metadata.xml'))))
 check(described <= flags, f'metadata.xml describes USE flags the ebuild does not have: {sorted(described - flags)}')
 # Flags with a description in Gentoo's own use.desc.
-check(flags - described <= {'X', 'clang', 'test', 'vulkan'}, f'USE flags without a description: {sorted(flags - described)}')
+check(flags - described <= {'X', 'test', 'vulkan'}, f'USE flags without a description: {sorted(flags - described)}')
+
+# install.sh stops at an unknown option before it does anything: the clang wrapper has to get that far.
+wrapper = subprocess.run(['bash', str(ROOT / 'install-clang.sh'), '--no-such-option'], capture_output=True, text=True)
+check('unknown option: --no-such-option' in wrapper.stderr, f'install-clang.sh does not start install.sh: {wrapper.stderr.strip()}')
 
 package_job = read('.github/workflows/release.yml').split('\n  package:\n')[1].split('\n  draft-release:\n')[0]
 check('persist-credentials: false' in package_job, 'the package job leaves the checkout token where the containers can read it')

@@ -4,7 +4,7 @@ pkgname=centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 epoch=1
 pkgver=0.9.1
-pkgrel=6
+pkgrel=7
 pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
@@ -26,6 +26,7 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'xorg-setxkbmap: keyboard layout of the lighting preview on X11'
             'brightnessctl: Scenes → screen brightness without logind'
             'vulkan-icd-loader: GPU test'
+            'python: hardware report (centurion-collect)'
             'iw: Wi-Fi settings in Optimize and Health → Network'
             'ethtool: Ethernet settings in Optimize'
             'traceroute: Health → Network lookups'
@@ -45,12 +46,14 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'vulkan-tools: Health → System tools'
             'mesa-utils: Health → System tools')
 install=centurion.install
-options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
+# !lto: the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers.
+# !debug: the binaries are stripped before makepkg sees them, so a -debug package would be empty.
+options=('!lto' '!debug')
 # There is no v0.9.1 tag yet. Pin a 0.9.1 snapshot and its archive checksum.
-_commit=665a1c7d640dd8774199f59d589cc06503f1d210
+_commit=22e41bcdfd4f3a49c9a70edea3d47dfad2888f2e
 _source_dir="$pkgname-$_commit"
 source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('1485af23380d6274e9ee12098ad10f6e7051a2c9775fb7f1d4292d6fa66770e4')
+sha256sums=('3a0fc4425b215a442cf3b2f3bfb172dc9a54f6a4fd18fb461d2807d8bbef66d5')
 
 prepare() {
   cd "$_source_dir"
