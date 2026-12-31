@@ -182,6 +182,13 @@ private:
     QWidget *buildSettings();
     void fillGroups();
     void listRows(bool keep);
+    /// What the list shows: a caption and its keys, and how many settings stay out of it, by reason.
+    struct Listing { QList<std::pair<QString, QStringList>> parts; int left = 0, absent = 0, elsewhere = 0; };
+    Listing searched(const QString &query) const;
+    Listing changedSettings() const;
+    Listing groupSettings() const;
+    QList<QWidget *> remarks(const QString &query, const Listing &listing);
+    static QString driftedCaption();
     void setLevel(Level level);
     void choose(const QString &key, bool pressed);
     void about();

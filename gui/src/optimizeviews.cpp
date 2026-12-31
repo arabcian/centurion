@@ -298,61 +298,75 @@ void Page::setLevel(Level level) {
     updateSoon();
 }
 
+/// The settings that answer the search, by group.
+Page::Listing Page::searched(const QString &query) const {
+    Listing out;
+    QList<std::pair<int, int>> found;  // rank, index of the row
+    for (int i = 0; i < tab_->rows_.size(); ++i) {
+        const Row &r = tab_->rows_.at(i);
+        if (!r.home.isEmpty() && !r.available) continue;
+        QStringList paths;
+        for (const auto &p : r.last.value("paths").toArray()) paths << p.toString();
+        if (const int rank = knobcatalog::rank(knobcatalog::Searchable::of(r.key, title(r), r.label, brief(r), paths.join(QLatin1Char(' '))), query)) { if (r.home.isEmpty()) found << std::pair(rank, i); else ++out.elsewhere; }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    // The best match names the first group; inside a group the better match stands first.
+    for (const auto &[rank, i] : found.mid(0, FOUND)) {
+        const Row &r = tab_->rows_.at(i);
+        const QString name = groupName(r.group);
+        auto it = std::find_if(out.parts.begin(), out.parts.end(), [&](const auto &p) { return p.first == name; });
+        if (it == out.parts.end()) { out.parts << std::pair(name, QStringList{r.key}); } else it->second << r.key;
+    }
+    return out;
+}
+
+QString Page::driftedCaption() { return tr("Changed by another program afterwards"); }
+
+/// What waits for Apply and what differs from stock, from every group.
+Page::Listing Page::changedSettings() const {
+    Listing out;
+    QStringList waiting, changed, others;
+    for (const Row &r : std::as_const(tab_->rows_)) {
+        if (!r.available) continue;
+        if (!r.home.isEmpty()) { out.elsewhere += away(r); continue; }
+        if (pending(r)) waiting << r.key;
+        else if (drift_.contains(r.key)) others << r.key;
+        else if (away(r) || refused_.contains(r.key)) changed << r.key;
+    }
+    if (!waiting.isEmpty()) out.parts << std::pair(tr("Waiting for Apply"), waiting);
+    if (!others.isEmpty()) out.parts << std::pair(driftedCaption(), others);
+    if (!changed.isEmpty()) out.parts << std::pair(tr("Away from stock"), changed);
+    return out;
+}
+
+/// The open group at the chosen level, by section.
+Page::Listing Page::groupSettings() const {
+    Listing out;
+    QMap<int, QStringList> bySection;
+    QSet<QString> parted;  // decided one by one: the parts are what matters then
+    for (const Row &r : std::as_const(tab_->rows_)) if (r.group == group_ && (r.open || (r.current == OptimizeTab::MIXED && tab_->held(r.key)))) for (const QString &k : tab_->narrower(r.key)) parted.insert(k);
+    QStringList missing;
+    for (const Row &r : std::as_const(tab_->rows_)) {
+        if (!r.home.isEmpty() || r.group != group_) continue;
+        if (!r.available) { ++out.absent; if (level_ == Level::All && absentShown_) missing << r.key; continue; }
+        const auto *entry = knobcatalog::find(r.key);
+        if (level_ == Level::Essential && !parted.contains(r.key) && !(entry && entry->level == 1) && !pending(r) && !away(r) && !strong(r.key)) { ++out.left; continue; }
+        bySection[knobcatalog::section(r.key)] << r.key;
+    }
+    for (auto it = bySection.cbegin(); it != bySection.cend(); ++it)
+        out.parts << std::pair(bySection.size() > 1 ? knobcatalog::tr(knobcatalog::SECTIONS[it.key()].title) : QString(), it.value());
+    if (!missing.isEmpty()) out.parts << std::pair(tr("Not on this kernel or hardware"), missing);
+    return out;
+}
+
 /// `keep`: a refresh. What stands in the list stays where it is, so nothing moves under the pointer; only a setting
 /// that newly belongs there makes the list new.
 void Page::listRows(bool keep) {
     if (tab_->rows_.isEmpty() || page_ >= 0) return;
     const QString query = search_->text().trimmed();
-    QList<std::pair<QString, QStringList>> parts;  // caption, keys
-    const QString drifted = tr("Changed by another program afterwards");
-    int left = 0, absent = 0, elsewhere = 0;
-    if (!query.isEmpty()) {
-        QList<std::pair<int, int>> found;  // rank, index of the row
-        for (int i = 0; i < tab_->rows_.size(); ++i) {
-            const Row &r = tab_->rows_.at(i);
-            if (!r.home.isEmpty() && !r.available) continue;
-            QStringList paths;
-            for (const auto &p : r.last.value("paths").toArray()) paths << p.toString();
-            if (const int rank = knobcatalog::rank(knobcatalog::Searchable::of(r.key, title(r), r.label, brief(r), paths.join(QLatin1Char(' '))), query)) { if (r.home.isEmpty()) found << std::pair(rank, i); else ++elsewhere; }
-        }
-        std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-        // The best match names the first group; inside a group the better match stands first.
-        for (const auto &[rank, i] : found.mid(0, FOUND)) {
-            const Row &r = tab_->rows_.at(i);
-            const QString name = groupName(r.group);
-            auto it = std::find_if(parts.begin(), parts.end(), [&](const auto &p) { return p.first == name; });
-            if (it == parts.end()) { parts << std::pair(name, QStringList{r.key}); } else it->second << r.key;
-        }
-    } else if (level_ == Level::Changed) {
-        QStringList waiting, changed, others;
-        for (const Row &r : std::as_const(tab_->rows_)) {
-            if (!r.available) continue;
-            if (!r.home.isEmpty()) { elsewhere += away(r); continue; }
-            if (pending(r)) waiting << r.key;
-            else if (drift_.contains(r.key)) others << r.key;
-            else if (away(r) || refused_.contains(r.key)) changed << r.key;
-        }
-        if (!waiting.isEmpty()) parts << std::pair(tr("Waiting for Apply"), waiting);
-        if (!others.isEmpty()) parts << std::pair(drifted, others);
-        if (!changed.isEmpty()) parts << std::pair(tr("Away from stock"), changed);
-    } else {
-        QMap<int, QStringList> bySection;
-        QSet<QString> parted;  // decided one by one: the parts are what matters then
-        for (const Row &r : std::as_const(tab_->rows_)) if (r.group == group_ && (r.open || (r.current == OptimizeTab::MIXED && tab_->held(r.key)))) for (const QString &k : tab_->narrower(r.key)) parted.insert(k);
-        QStringList missing;
-        for (const Row &r : std::as_const(tab_->rows_)) {
-            if (!r.home.isEmpty() || r.group != group_) continue;
-            if (!r.available) { ++absent; if (level_ == Level::All && absentShown_) missing << r.key; continue; }
-            const auto *entry = knobcatalog::find(r.key);
-            if (level_ == Level::Essential && !parted.contains(r.key) && !(entry && entry->level == 1) && !pending(r) && !away(r) && !strong(r.key)) { ++left; continue; }
-            bySection[knobcatalog::section(r.key)] << r.key;
-        }
-        for (auto it = bySection.cbegin(); it != bySection.cend(); ++it)
-            parts << std::pair(bySection.size() > 1 ? knobcatalog::tr(knobcatalog::SECTIONS[it.key()].title) : QString(), it.value());
-        if (!missing.isEmpty()) parts << std::pair(tr("Not on this kernel or hardware"), missing);
-    }
+    const Listing listing = !query.isEmpty() ? searched(query) : level_ == Level::Changed ? changedSettings() : groupSettings();
     QSet<QString> keys;
-    for (const auto &[name, list] : std::as_const(parts)) keys.unite(QSet<QString>(list.cbegin(), list.cend()));
+    for (const auto &[name, list] : listing.parts) keys.unite(QSet<QString>(list.cbegin(), list.cend()));
     if (keep && !listed_.isEmpty() && listed_.contains(keys)) return;
     listed_ = keys;
 
@@ -362,24 +376,34 @@ void Page::listRows(bool keep) {
 
     QList<QWidget *> order;
     if (query.isEmpty() && level_ != Level::Changed && group_ == QLatin1String("Network")) { wireless_->setParent(list_->host()); order << wireless_; }
-    for (const auto &[name, list] : std::as_const(parts)) {
+    for (const auto &[name, list] : listing.parts) {
         if (!name.isEmpty()) order << list_->caption(name);
         for (const QString &k : list) if (knobs::Row *w = rows_.value(k)) order << w;
-        if (name == drifted)
+        if (name == driftedCaption())
             order << list_->remark(QStringLiteral("dismiss"), tr("Is this what you want?").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("d"), tr("Leave it and hide the notice")), [this] { setDrift({}, {}); QTimer::singleShot(0, this, [this] { listRows(false); }); });
     }
+    order << remarks(query, listing);
+    // More or fewer settings of the same group are no reason to go back to the top.
+    list_->setSubject(query.isEmpty() && level_ != Level::Changed ? group_ : QStringLiteral("@") + query);
+    list_->arrange(order);
+    updateSoon();
+}
+
+/// The lines under the list: nothing found, more for experts, not on this computer.
+QList<QWidget *> Page::remarks(const QString &query, const Listing &listing) {
+    QList<QWidget *> order;
     const QString group = groupName(group_);
     if (!query.isEmpty()) {
-        if (parts.isEmpty()) order << list_->empty(QStringLiteral("lens"), tr("Nothing was found. You can also type a problem, such as “stutter”, “battery” or “sound”."));
-        if (elsewhere) order << list_->remark(QStringLiteral("found"), tr("%n setting(s) found on the tuning pages of System tools.", nullptr, elsewhere).toHtmlEscaped());
+        if (listing.parts.isEmpty()) order << list_->empty(QStringLiteral("lens"), tr("Nothing was found. You can also type a problem, such as “stutter”, “battery” or “sound”."));
+        if (listing.elsewhere) order << list_->remark(QStringLiteral("found"), tr("%n setting(s) found on the tuning pages of System tools.", nullptr, listing.elsewhere).toHtmlEscaped());
     } else if (level_ == Level::Changed) {
-        if (parts.isEmpty()) order << list_->empty(QStringLiteral("check"), tr("Every setting of this page is at its stock value, and nothing is waiting."));
-        if (elsewhere) order << list_->remark(QStringLiteral("elsewhere"), tr("%n more changed setting(s) on the pages of System tools.", nullptr, elsewhere).toHtmlEscaped());
+        if (listing.parts.isEmpty()) order << list_->empty(QStringLiteral("check"), tr("Every setting of this page is at its stock value, and nothing is waiting."));
+        if (listing.elsewhere) order << list_->remark(QStringLiteral("elsewhere"), tr("%n more changed setting(s) on the pages of System tools.", nullptr, listing.elsewhere).toHtmlEscaped());
     } else {
         const auto all = [this] { levels_->choose(int(Level::All)); setLevel(Level::All); };
-        if (left) order << list_->remark(QStringLiteral("more"), tr("%n more setting(s) for experts in %1.", nullptr, left).arg(group).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("all"), tr("Show all")), all);
-        else if (level_ == Level::All && absent) order << list_->remark(QStringLiteral("absent"), absentShown_ ? linked(QStringLiteral("absent"), tr("Hide them"))
-            : tr("%n more setting(s) do not exist on this kernel or hardware.", nullptr, absent).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("absent"), tr("Show them")),
+        if (listing.left) order << list_->remark(QStringLiteral("more"), tr("%n more setting(s) for experts in %1.", nullptr, listing.left).arg(group).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("all"), tr("Show all")), all);
+        else if (level_ == Level::All && listing.absent) order << list_->remark(QStringLiteral("absent"), absentShown_ ? linked(QStringLiteral("absent"), tr("Hide them"))
+            : tr("%n more setting(s) do not exist on this kernel or hardware.", nullptr, listing.absent).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("absent"), tr("Show them")),
             [this] { absentShown_ = !absentShown_; QTimer::singleShot(0, this, [this] { listRows(false); }); });
         if (group_ == QLatin1String("Scheduler") && level_ == Level::All && !tab_->discovered_.isEmpty()) {
             QStringList items;
@@ -387,10 +411,7 @@ void Page::listRows(bool keep) {
             order << list_->remark(QStringLiteral("discovered"), tr("Also offered by this kernel, unknown to Centurion and shown only: %1").arg(items.join(QStringLiteral(", "))).toHtmlEscaped());
         }
     }
-    // More or fewer settings of the same group are no reason to go back to the top.
-    list_->setSubject(query.isEmpty() && level_ != Level::Changed ? group_ : QStringLiteral("@") + query);
-    list_->arrange(order);
-    updateSoon();
+    return order;
 }
 
 void Page::choose(const QString &key, bool pressed) {
