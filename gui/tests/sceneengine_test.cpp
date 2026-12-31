@@ -1702,6 +1702,14 @@ void Scenario::options() {
     };
     CHECK(choose("K").contains("window: live lighting effect, command after success.") && !optimize->gameSceneNote_->isHidden());
     CHECK(choose("A").isEmpty() && optimize->gameSceneNote_->isHidden());
+    // A switch of the page leaves a tune.json it cannot read alone.
+    const QString config = root + "/config/centurion/tune.json";
+    for (const QByteArray &broken : {QByteArray("{broken"), QByteArray("[]")}) {
+        put(config, broken);
+        CHECK(!optimize->setConfigFlag("ntsync", true) && get(config) == broken);
+    }
+    put(config, "{\"extra\":1}");
+    CHECK(optimize->setConfigFlag("ntsync", true) && get(config).contains("\"extra\"") && get(config).contains("\"ntsync\""));
 }
 
 /// SC-33, K-03

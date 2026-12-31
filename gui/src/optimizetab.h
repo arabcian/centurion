@@ -260,6 +260,8 @@ private:
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
     /// value while Centurion has not changed it (*live = true). Empty: nothing trustworthy.
     QString bootValueFor(const Row &r, const QJsonObject &defs, bool *live = nullptr) const;
+    /// Every change of tune.json: a file that cannot be read is left as it is, and `error` says so.
+    static bool editConfig(const std::function<void(QJsonObject &)> &edit, QString *error);
     /// Writes an on / off setting of the game start (absent = off); a failure is shown, and false comes back.
     bool setConfigFlag(const QString &key, bool on);
     /// The "values" object of the boot-guard snapshot ({} when it was never captured), without the

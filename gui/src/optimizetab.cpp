@@ -1003,9 +1003,8 @@ OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
     return {cfg.value("game_scene").toString(), cfg.value("detect_launchers").toBool()};
 }
 
-// Merge only the wizard's edits. Never replace a broken or unreadable tune.json
-// with an empty configuration, or change preset, undervolt or A/B preferences.
-bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+// Every change of tune.json. Never replace a broken or unreadable file with an empty configuration.
+bool OptimizeTab::editConfig(const std::function<void(QJsonObject &)> &edit, QString *error) {
     QJsonObject cfg;
     QFile file(configFile());
     if (file.exists()) {
@@ -1018,15 +1017,23 @@ bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &aft
         }
         cfg = doc.object();
     }
-    if (before.scene != after.scene) {
-        if (after.scene.isEmpty()) cfg.remove("game_scene");
-        else cfg["game_scene"] = after.scene;
-    }
-    if (before.detectLaunchers != after.detectLaunchers) {
-        if (after.detectLaunchers) cfg["detect_launchers"] = true;
-        else cfg.remove("detect_launchers");
-    }
-    if (!writeJsonFile(configFile(), cfg, error)) return false;
+    edit(cfg);
+    return writeJsonFile(configFile(), cfg, error);
+}
+
+// Merge only the wizard's edits: preset, undervolt and A/B preferences stay.
+bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+    const auto merge = [&](QJsonObject &cfg) {
+        if (before.scene != after.scene) {
+            if (after.scene.isEmpty()) cfg.remove("game_scene");
+            else cfg["game_scene"] = after.scene;
+        }
+        if (before.detectLaunchers != after.detectLaunchers) {
+            if (after.detectLaunchers) cfg["detect_launchers"] = true;
+            else cfg.remove("detect_launchers");
+        }
+    };
+    if (!editConfig(merge, error)) return false;
     fillGameScenes();
     updateLaunchPreview();
     if (before.detectLaunchers != after.detectLaunchers) {
@@ -1052,33 +1059,30 @@ void OptimizeTab::fillGameScenes() {
 }
 
 bool OptimizeTab::setConfigFlag(const QString &key, bool on) {
-    QJsonObject cfg = readJsonFile(configFile());
-    if (on) cfg[key] = true; else cfg.remove(key);
     QString err;
-    if (writeJsonFile(configFile(), cfg, &err)) return true;
+    if (editConfig([&](QJsonObject &cfg) { if (on) cfg[key] = true; else cfg.remove(key); }, &err)) return true;
     showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
     return false;
 }
 
 void OptimizeTab::forgetGameScene(const QString &name) {
-    QJsonObject cfg = readJsonFile(configFile());
-    if (name.isEmpty() || cfg.value("game_scene").toString() != name) return;
-    cfg.remove("game_scene");
+    if (name.isEmpty() || readJsonFile(configFile()).value("game_scene").toString() != name) return;
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
+    if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_scene"); }, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
     fillGameScenes();
     updateLaunchPreview();
 }
 
 void OptimizeTab::saveUndervolt() {
     if (!uvCpu_) return;
-    QJsonObject cfg = readJsonFile(configFile());
-    cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
-    cfg["undervolt_gpu"] = uvGpu_->isChecked();
     const QString scene = gameScene_ ? gameScene_->currentData().toString() : QString();
-    if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    const auto edit = [&](QJsonObject &cfg) {
+        cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
+        cfg["undervolt_gpu"] = uvGpu_->isChecked();
+        if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    };
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
+    if (!editConfig(edit, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
     updateLaunchPreview();
     QStringList on;
     if (uvCpu_->isChecked()) on << "CPU";
@@ -2974,9 +2978,8 @@ void OptimizeTab::deleteSelected() {
         return;
     }
     if (gamePreset() == name && !builtin(name)) {
-        QJsonObject cfg = readJsonFile(configFile());
-        cfg.remove("game_preset");
-        writeJsonFile(configFile(), cfg, nullptr);
+        QString err;
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
     }
     reloadPresets();
     updateLaunchPreview();
@@ -2988,10 +2991,8 @@ void OptimizeTab::useForGames() {
     const QString name = presetCombo_->currentData().toString();
     if (name.isEmpty()) return;
     QString err;
-    QJsonObject cfg = readJsonFile(configFile());
-    if (cfg.value("game_preset").toString() == name) {
-        cfg.remove("game_preset");
-        if (!writeJsonFile(configFile(), cfg, &err)) {
+    if (readJsonFile(configFile()).value("game_preset").toString() == name) {
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) {
             QMessageBox::critical(this, tr("★ Clear game preset"), err);
             return;
         }
@@ -3016,10 +3017,8 @@ void OptimizeTab::useForGames() {
             showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
             return;
         }
-        auto config = readJsonFile(configFile());
-        config["game_preset"] = name;
         QString error;
-        if (!writeJsonFile(configFile(), config, &error)) {
+        if (!editConfig([&](QJsonObject &cfg) { cfg["game_preset"] = name; }, &error)) {
             QMessageBox::critical(this, tr("Use for games"), error);
             return;
         }
