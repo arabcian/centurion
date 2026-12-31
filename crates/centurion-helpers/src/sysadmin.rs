@@ -315,7 +315,7 @@ fn check_modprobe_hook(n: usize, line: &str) -> Result<(), String> {
 fn current_text(c: &Conf) -> String { std::fs::read_to_string(c.path).unwrap_or_default() }
 
 fn find_bin(name: &str) -> Option<PathBuf> {
-    BIN_DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(BIN_DIRS, name)
 }
 
 /// Runs a trusted system binary with a clean environment; (success, stdout+stderr), killed after `secs`.

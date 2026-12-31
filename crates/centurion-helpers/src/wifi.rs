@@ -656,7 +656,7 @@ fn pick(req: &Value) -> (Vec<String>, Option<String>) {
 
 /// A trusted (root-owned) tool by name, e.g. `ethtool`, `nmcli`.
 fn tool(name: &str) -> Option<PathBuf> {
-    ["/usr/sbin", "/sbin", "/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(crate::TOOL_DIRS, name)
 }
 
 fn run(bin: &Path, args: &[&str]) -> Result<String, String> {

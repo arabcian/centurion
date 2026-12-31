@@ -196,7 +196,7 @@ pub fn release() -> Result<Value, Value> {
 }
 
 fn modprobe(m: &str) -> bool {
-    let Some(bin) = ["/sbin/modprobe", "/usr/sbin/modprobe", "/usr/bin/modprobe", "/bin/modprobe"].iter().map(PathBuf::from).find(|p| crate::trusted_path(p)) else { return false };
+    let Some(bin) = crate::trusted_bin(&["/sbin", "/usr/sbin", "/usr/bin", "/bin"], "modprobe") else { return false };
     let Ok(cm) = std::ffi::CString::new(m) else { return false };
     let Ok(cb) = std::ffi::CString::new(bin.as_os_str().to_string_lossy().as_bytes()) else { return false };
     in_child(30, || unsafe {

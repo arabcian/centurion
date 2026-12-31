@@ -2877,16 +2877,18 @@ pub fn zram_action(action: &str) -> Result<usize, String> {
     if errs.len() == devs.len() { Err(errs.join("; ")) } else { Ok(devs.len() - errs.len()) }
 }
 
+fn systemctl() -> Option<PathBuf> { crate::trusted_bin(&["/usr/bin", "/bin"], "systemctl") }
+fn openrc_bin(name: &str) -> Option<PathBuf> { crate::trusted_bin(&["/sbin", "/usr/sbin", "/bin", "/usr/bin"], name) }
+
 /// `systemctl <action> <name>.service` / `rc-service <name> <action>` (name must be a plain daemon name).
 pub fn service_ctl(name: &str, action: &str) -> bool {
     if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || !matches!(action, "start" | "stop") { return false; }
-    let bin = |c: &[&str]| c.iter().map(PathBuf::from).find(|p| crate::trusted_path(p));
     let unit = format!("{name}.service");
     let t = std::time::Duration::from_secs(15);
     if Path::new("/run/systemd/system").is_dir() {
-        bin(&["/usr/bin/systemctl", "/bin/systemctl"]).and_then(|b| run_tool(&b, &[action, &unit], t)).is_some_and(|(ok, _)| ok)
+        systemctl().and_then(|b| run_tool(&b, &[action, &unit], t)).is_some_and(|(ok, _)| ok)
     } else if Path::new("/run/openrc").is_dir() {
-        bin(&["/sbin/rc-service", "/usr/sbin/rc-service", "/bin/rc-service", "/usr/bin/rc-service"]).and_then(|b| run_tool(&b, &[name, action], t)).is_some_and(|(ok, _)| ok)
+        openrc_bin("rc-service").and_then(|b| run_tool(&b, &[name, action], t)).is_some_and(|(ok, _)| ok)
     } else { false }
 }
 
@@ -2894,15 +2896,14 @@ pub fn service_ctl(name: &str, action: &str) -> bool {
 /// `systemctl enable|disable <name>.service`). Already in the wanted state counts as success.
 pub fn service_boot(name: &str, on: bool) -> bool {
     if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') { return false; }
-    let bin = |c: &[&str]| c.iter().map(PathBuf::from).find(|p| crate::trusted_path(p));
     let unit = format!("{name}.service");
     let t = std::time::Duration::from_secs(15);
     if Path::new("/run/systemd/system").is_dir() {
-        bin(&["/usr/bin/systemctl", "/bin/systemctl"]).and_then(|b| run_tool(&b, &[if on { "enable" } else { "disable" }, &unit], t)).is_some_and(|(ok, _)| ok)
+        systemctl().and_then(|b| run_tool(&b, &[if on { "enable" } else { "disable" }, &unit], t)).is_some_and(|(ok, _)| ok)
     } else if Path::new("/run/openrc").is_dir() {
         let linked = Path::new("/etc/runlevels/default").join(name).exists();
         if linked == on { return true; }
-        bin(&["/sbin/rc-update", "/usr/sbin/rc-update", "/bin/rc-update", "/usr/bin/rc-update"])
+        openrc_bin("rc-update")
             .and_then(|b| run_tool(&b, &[if on { "add" } else { "del" }, name, "default"], t)).is_some_and(|(ok, _)| ok)
     } else { false }
 }
@@ -2916,8 +2917,7 @@ pub fn offlines_cpus(key: &str, data: &str) -> bool {
 fn system_stopping() -> bool {
     if let Some(l) = read(Path::new("/run/openrc/softlevel")) { return l == "shutdown" || l == "reboot"; }
     if Path::new("/run/systemd/system").is_dir() {
-        let bin = ["/usr/bin/systemctl", "/bin/systemctl"].iter().map(PathBuf::from).find(|p| crate::trusted_path(p));
-        return bin.and_then(|b| run_tool(&b, &["is-system-running"], std::time::Duration::from_secs(5)))
+        return systemctl().and_then(|b| run_tool(&b, &["is-system-running"], std::time::Duration::from_secs(5)))
             .is_some_and(|(_, out)| out.trim() == "stopping");
     }
     false
@@ -3375,10 +3375,7 @@ pub(crate) fn run_tool(bin: &Path, args: &[&str], timeout: std::time::Duration) 
     Some((out.code == Some(0), out.stdout))
 }
 
-fn iw() -> Option<PathBuf> {
-    ["/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw", "/bin/iw"].iter().map(PathBuf::from)
-        .find(|p| crate::trusted_path(p))
-}
+fn iw() -> Option<PathBuf> { crate::trusted_bin(crate::TOOL_DIRS, "iw") }
 
 /// Interface name from a "/sys/class/net/<if>" target path (IFNAMSIZ, no path tricks).
 fn wifi_ifname(f: &Path) -> Option<String> {
@@ -3501,10 +3498,7 @@ pub fn enforce_wireless_pm() -> Vec<String> {
     errs
 }
 
-fn ethtool() -> Option<PathBuf> {
-    ["/usr/sbin/ethtool", "/sbin/ethtool", "/usr/bin/ethtool", "/bin/ethtool"].iter().map(PathBuf::from)
-        .find(|p| crate::trusted_path(p))
-}
+fn ethtool() -> Option<PathBuf> { crate::trusted_bin(crate::TOOL_DIRS, "ethtool") }
 
 /// Physical wired interfaces (a `device` link, ARPHRD_ETHER, not wireless, not virtual).
 fn eth_ifaces() -> Vec<PathBuf> {
@@ -3626,10 +3620,7 @@ fn eee_set(f: &Path, data: &str) -> Result<(), String> {
 
 // ── ATA disk discovery, APM (hdparm), AHCI runtime PM ───────────────────
 
-fn hdparm() -> Option<PathBuf> {
-    ["/usr/sbin/hdparm", "/sbin/hdparm", "/usr/bin/hdparm", "/bin/hdparm"].iter().map(PathBuf::from)
-        .find(|p| crate::trusted_path(p))
-}
+fn hdparm() -> Option<PathBuf> { crate::trusted_bin(crate::TOOL_DIRS, "hdparm") }
 
 /// "sda".."sdzz": the only disk names any ATA target accepts.
 fn ata_disk_name_ok(n: &str) -> bool {

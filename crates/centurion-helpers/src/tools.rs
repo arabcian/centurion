@@ -15,7 +15,7 @@ const MAX_OUT: u64 = 1 << 20;
 const DIRS: &[&str] = &["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"];
 
 fn bin(name: &str) -> Option<PathBuf> {
-    DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(DIRS, name)
 }
 
 /// stdout and stderr of `bin args`, killed after `secs`.

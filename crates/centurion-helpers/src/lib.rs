@@ -314,6 +314,14 @@ pub fn trusted_path(path: &Path) -> bool {
     true
 }
 
+/// Where a system tool is looked for, unless a caller has a reason for another order.
+pub const TOOL_DIRS: &[&str] = &["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
+
+/// The first `dir`/`name` that passes [`trusted_path`].
+pub fn trusted_bin(dirs: &[&str], name: &str) -> Option<std::path::PathBuf> {
+    dirs.iter().map(|d| Path::new(d).join(name)).find(|p| trusted_path(p))
+}
+
 // ── kernel modules ─────────────────────────────────────────────────────────
 
 /// True if the running kernel ships `module` (loadable or built in). Unknown
@@ -574,6 +582,12 @@ mod tests {
         assert!(!modprobe("centurion_no_such_module_xyz"));
         assert!(!modprobe("centurion_no_such_module_xyz"));  // second call: no second spawn
         assert!(!modprobe("-c") && !modprobe("../acpi_call") && !modprobe("acpi call"));
+    }
+    #[test]
+    fn trusted_bin_takes_the_first_trusted_directory() {
+        if !trusted_path(Path::new("/usr/bin/env")) { return; } // a build sandbox with its own owner of /usr
+        assert_eq!(trusted_bin(&["/nonexistent", "/usr/bin", "/bin"], "env"), Some("/usr/bin/env".into()));
+        assert_eq!(trusted_bin(TOOL_DIRS, "no-such-centurion-tool"), None);
     }
     #[test]
     fn trusted_path_rejects_tmp() {

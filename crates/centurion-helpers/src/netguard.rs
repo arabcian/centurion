@@ -711,7 +711,7 @@ fn local_addrs() -> HashSet<IpAddr> {
 // ── nftables ───────────────────────────────────────────────────────────────
 
 fn sys_bin(name: &str) -> Option<PathBuf> {
-    ["/usr/sbin", "/sbin", "/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(crate::TOOL_DIRS, name)
 }
 
 fn nft_script(cfg: &Config) -> String { nft_ruleset(cfg, false) }
