@@ -20,7 +20,6 @@ const INDEPENDENT_ASPM: &[&str] = &["l0s_aspm", "clkpm"];
 // substates when disabling L1, so keep their readbacks for restoration.
 const L1_STATES: &[&str] = &["l1_aspm", "l1_1_aspm", "l1_2_aspm", "l1_1_pcipm", "l1_2_pcipm"];
 
-pub(crate) const LOCK: &str = "testing-knobs";
 /// Journal kind for a link's L1 states (see L1_STATES): they are recorded and restored together.
 const L1_GROUP: &str = "pcie-l1";
 
@@ -674,7 +673,7 @@ fn trial_ms(seconds: &Value) -> Result<i64, String> {
 /// Writes one setting with its way back on disk first. PCIe and NVMe changes can take away the drive or the GPU the
 /// session runs on: they are trials, reverted by a detached timer unless `testing_keep` follows.
 fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
-    let _lock = crate::helper_lock(LOCK)?;
+    let _lock = crate::helper_lock(journal::LOCK)?;
     let mut change = target(req)?;
     let field = |key: &str| req[key].as_str().unwrap_or("");
     let row = find_row(field("kind"), field("id"), field("identity")).ok_or("Setting is no longer writable or changed")?;
@@ -688,11 +687,7 @@ fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Resul
     } else { req["values"].clone() };
 
     let mut journal = Journal::load();
-    if let Some(trial) = &journal.trial {
-        if trial.deadline_ms > journal::boot_ms() { return Err("Keep or revert the previous change first".into()); }
-        let result = journal.revert_trial(&Sysfs);
-        journal.save()?;
-        result?;
+    if journal.finish_trial(&Sysfs, &Journal::save)? {
         return Err("The previous change was not kept and has been reverted. Refresh before applying.".into());
     }
     let trial_ms = trial_ms(&req["trial_s"])?;
@@ -743,7 +738,7 @@ pub fn control(req: &Value) -> Value {
     if op == "testing_restore" { if let Some(reply) = crate::refuse_during_calibration() { return reply; } }
     crate::watchdog(170);
     let run = || {
-        let _lock = crate::helper_lock(LOCK)?;
+        let _lock = crate::helper_lock(journal::LOCK)?;
         let mut journal = Journal::load();
         let running = journal.trial.as_ref().filter(|t| req["trial"] == t.id).map(|t| t.deadline_ms > journal::boot_ms());
         let reply = match (op, running) {

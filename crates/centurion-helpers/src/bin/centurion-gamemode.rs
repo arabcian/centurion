@@ -54,7 +54,7 @@ macro_rules! log {
     ($($t:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($t)*); }};
 }
 
-use centurion_helpers::{lighting, tune};
+use centurion_helpers::{lighting, tune::{self, valid_preset_name as valid_name}};
 use centurion_helpers::calctx;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -119,10 +119,6 @@ fn config_dir() -> PathBuf { xdg_config().join("centurion") }
 fn ryzen_profiles_dir() -> PathBuf { xdg_config().join("ryzen-curve-optimizer/profiles") }
 fn presets_dir() -> PathBuf { config_dir().join("tune-presets") }
 
-fn valid_name(n: &str) -> bool {
-    n.chars().next().is_some_and(|c| c.is_alphanumeric()) && n.len() <= 64
-        && n.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c)) && !n.contains("..")
-}
 
 fn read_json(p: &Path) -> Option<Value> {
     let m = std::fs::metadata(p).ok()?;
@@ -155,6 +151,12 @@ fn pkexec(req: &Value) -> Result<Value, String> { pkexec_helper(&helper(), req) 
 
 fn pkexec_helper(helper: &str, req: &Value) -> Result<Value, String> {
     pkexec_helper_wait(helper, req, false)
+}
+
+/// The reply of a helper in HELPER_DIR, or its error when it did not say `ok`.
+fn helper_ok(name: &str, req: &Value) -> Result<Value, String> {
+    let v = pkexec_helper(&format!("{HELPER_DIR}/{name}"), req)?;
+    if v["ok"] == true { Ok(v) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
 }
 
 fn pkexec_helper_wait(helper: &str, req: &Value, wait_for_exit: bool) -> Result<Value, String> {
@@ -969,6 +971,7 @@ fn leave_game_scene(reason: &str) {
     }
 }
 
+use centurion_helpers::display::{self, ColorSetting};
 use centurion_helpers::power::on_ac_settled;
 
 #[derive(Clone, Copy)]
@@ -1003,20 +1006,12 @@ fn platform_profile_node() -> Option<String> {
 fn nvidia_usable() -> bool {
     #[cfg(test)]
     if let Some(usable) = tests::NVIDIA_USABLE.get() { return usable; }
-    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
-    let on_bus = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
-        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03") && p.join("driver").exists()
-            && rd(&p, "power/runtime_status") != "error"
-    });
-    on_bus && std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut d| d.next().is_some())
+    centurion_helpers::dgpu_usable()
 }
 /// Port of the GUI's nvidiaRuntimeSleeping() (scenes.cpp): the dGPU is runtime suspended. Reading this does not wake it.
 fn nvidia_asleep() -> bool {
-    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
-    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
-        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03")
-            && matches!(rd(&p, "power/runtime_status").as_str(), "suspended" | "suspending" | "resuming")
-    })
+    centurion_helpers::dgpu::cards().iter().any(|p| std::fs::read_to_string(p.join("power/runtime_status"))
+        .is_ok_and(|s| matches!(s.trim(), "suspended" | "suspending" | "resuming")))
 }
 /// The GUI's soft steps (scenes.cpp, addSoftStep).
 const SOFT_STEPS: [&str; 4] = ["lighting", "4-zone lighting", "keyboard light", "brightness"];
@@ -1188,6 +1183,62 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     apply_scene_traced(name, parts, entering_game, restore_generation, &mut Vec::new())
 }
 
+/// One apply of a scene: the generation it owns and what its steps recorded so far.
+struct SceneRun<'a> {
+    name: &'a str,
+    id: String,
+    parts: SceneParts,
+    ok: bool,
+    /// Something was left out, but nothing failed: the deferred GPU curve still follows.
+    partial: bool,
+    problems: Vec<String>,
+    /// The first failed step that holds the GPU curve back; lighting and screen brightness never do.
+    blocker: Option<String>,
+    limits_left_out: bool,
+    tuning_done: bool,
+    cpu_curve_written: bool,
+    deferred_gpu: Option<String>,
+    /// The history of a game transition: every step when `traced`, otherwise only what ends the apply.
+    steps: &'a mut Vec<Value>,
+    traced: bool,
+}
+
+impl SceneRun<'_> {
+    fn superseded(&self) -> bool { read_scene_state()["scene_generation"].as_str() != Some(self.id.as_str()) }
+
+    fn record(&mut self, what: &str, state: &str, msg: String) {
+        log!("centurion-gamemode: scene {}: {}{what}: {msg}", self.name, if state == "failed" { "✗ " } else { "" });
+        // Command arguments and their output do not belong in persistent history.
+        let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
+        if state != "ok" { self.problems.push(format!("{what}: {detail}")); }
+        if state == "failed" && !SOFT_STEPS.contains(&what) { self.blocker.get_or_insert_with(|| format!("{what}: {detail}")); }
+        match state {
+            "failed" => self.ok = false,
+            "skipped" => self.partial = true,
+            _ => {}
+        }
+        if self.traced {
+            let mut step = json!({"step":what, "ok":state != "failed", "detail":detail});
+            if state == "skipped" { step["skipped"] = json!(true); }
+            self.steps.push(step);
+        }
+    }
+
+    fn line(&mut self, what: &str, r: Result<String, String>) {
+        match r {
+            Ok(msg) => self.record(what, "ok", msg),
+            Err(msg) => self.record(what, "failed", msg),
+        }
+    }
+}
+
+/// The steps of a scene in their order. An apply stops between two of them when another scene took over.
+const SCENE_STEPS: [fn(&mut SceneRun, &Value); 16] = [
+    fan_boost, power_profile, fan_boost_check, firmware_limits, tuning_before_curve, cpu_curve, gpu_curve, tuning,
+    fan_curve, keyboard_lighting, zone4_lighting, backlight_and_overdrive, display_mode, display_options,
+    user_command, screen_brightness,
+];
+
 fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>,
                       steps: &mut Vec<Value>) -> bool {
     let Some(_tuning_guard) = tuning_allowed() else { return false };
@@ -1208,7 +1259,34 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         steps.push(json!({"step":"scene-write.lock", "ok":false, "detail":"could not acquire scene lock"}));
         return false;
     };
-    let owns_state = edit_scene_state(|st| {
+    if !claim_scene(name, &id, entering_game, restore_generation) {
+        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene changed or state unavailable"}));
+        return false;
+    }
+    let mut run = SceneRun {
+        name, id, parts, ok: true, partial: false, problems: Vec::new(), blocker: None, limits_left_out: false,
+        tuning_done: false, cpu_curve_written: false, deferred_gpu: None, steps,
+        traced: entering_game || restore_generation.is_some(),
+    };
+    for (key, what, used) in [("cpu_curve", "CPU curve", parts.cpu), ("gpu_curve", "GPU curve", parts.gpu), ("tuning", "Optimizations", parts.tuning)] {
+        if let Some(bad) = invalid_choice(&s[key]).filter(|_| used) { run.line(what, Err(format!("invalid profile name '{bad}'"))); }
+    }
+    for step in SCENE_STEPS {
+        if run.superseded() { return false; }
+        step(&mut run, &s);
+    }
+    if !publish_scene(&mut run, &s["studio"], restore_generation) { return false; }
+
+    // Keep the same lease as the GUI until publication. Deferred workers
+    // reacquire it and validate the generation before touching hardware.
+    drop(write_lock);
+    let complete = run.ok && !run.partial;
+    schedule_gpu_curve(&mut run) && complete
+}
+
+/// Makes this apply the owner of the scene state. False: the scene to return from is gone, or the state cannot be saved.
+fn claim_scene(name: &str, id: &str, entering_game: bool, restore_generation: Option<&str>) -> bool {
+    edit_scene_state(|st| {
         if let Some(expected) = restore_generation {
             if st["scene_generation"].as_str().unwrap_or("") != expected { return false; }
             if !st["game_scene"].is_null() {
@@ -1232,73 +1310,36 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             st["partial"] = json!(true);
         }
         true
-    });
-    if !owns_state {
-        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene changed or state unavailable"}));
-        return false;
-    }
-    let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
-    use std::cell::{Cell, RefCell};
-    // `partial`: something was left out, but nothing failed: the deferred GPU curve still follows.
-    let (ok, partial) = (Cell::new(true), Cell::new(false));
-    let problems = RefCell::new(Vec::new());
-    // The first failed step that holds the GPU curve back; lighting and screen brightness never do.
-    let blocker = RefCell::new(None::<String>);
-    let trace = (entering_game || restore_generation.is_some()).then(|| RefCell::new(&mut *steps));
-    let record = |what: &str, state: &str, msg: String| {
-        log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if state == "failed" { "✗ " } else { "" });
-        // Command arguments and their output do not belong in persistent history.
-        let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
-        if state != "ok" { problems.borrow_mut().push(format!("{what}: {detail}")); }
-        if state == "failed" && !SOFT_STEPS.contains(&what) { blocker.borrow_mut().get_or_insert_with(|| format!("{what}: {detail}")); }
-        match state {
-            "failed" => ok.set(false),
-            "skipped" => partial.set(true),
-            _ => {}
-        }
-        if let Some(steps) = &trace {
-            let mut step = json!({"step":what, "ok":state != "failed", "detail":detail});
-            if state == "skipped" { step["skipped"] = json!(true); }
-            steps.borrow_mut().push(step);
-        }
-    };
-    let line = |what: &str, r: Result<String, String>| match r {
-        Ok(msg) => record(what, "ok", msg),
-        Err(msg) => record(what, "failed", msg),
-    };
-    for (key, what, used) in [("cpu_curve", "CPU curve", parts.cpu), ("gpu_curve", "GPU curve", parts.gpu), ("tuning", "Optimizations", parts.tuning)] {
-        if let Some(bad) = invalid_choice(&s[key]).filter(|_| used) { line(what, Err(format!("invalid profile name '{bad}'"))); }
-    }
+    })
+}
 
-    if superseded() { return false; }
-    // 0. EC fan boost (Full Speed flag) FIRST: switching it off before the profile change means
-    //    the fans never spin up for the new profile and then drop again.
-    let fan_want = s["fan_fullspeed"].as_bool();
-    if let Some(on) = fan_want {
-        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"),
-                              &json!({"device": "fan_fullspeed", "value": if on { "1" } else { "0" }}))
-            .unwrap_or_else(|e| json!({"ok": false, "error": e}));
-        line("Fan boost", if v["ok"] == true { Ok(if on { "turbo".into() } else { "auto".into() }) }
-                          else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
-    }
+fn fan_boost_request(on: bool) -> Value { json!({"device": "fan_fullspeed", "value": if on { "1" } else { "0" }}) }
 
-    if superseded() { return false; }
-    // 1. power profile (firmware limits below need Custom)
+/// 0. EC fan boost (Full Speed flag) FIRST: switching it off before the profile change means
+///    the fans never spin up for the new profile and then drop again.
+fn fan_boost(run: &mut SceneRun, s: &Value) {
+    if let Some(on) = s["fan_fullspeed"].as_bool() {
+        run.line("Fan boost", helper_ok("legion-profile-helper", &fan_boost_request(on))
+            .map(|_| if on { "turbo".into() } else { "auto".into() }));
+    }
+}
+
+/// 1. power profile (firmware limits below need Custom)
+fn power_profile(run: &mut SceneRun, s: &Value) {
     if let Some(p) = s["platform_profile"].as_str().filter(|p| !p.is_empty() && p.len() <= 32) {
-        let r = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"),
-                              &json!({"profile": p, "handler": platform_profile_node()}))
-            .and_then(|v| if v["ok"] != true { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
-                          else { match v["effective"].as_str() {
-                              Some(actual) if actual == p => Ok(actual.to_owned()),
-                              Some(actual) => Err(format!("requested {p}, firmware reports {actual}")),
-                              None => Err(format!("profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))),
-                          } });
-        line("power profile", r);
+        let r = helper_ok("legion-profile-helper", &json!({"profile": p, "handler": platform_profile_node()}))
+            .and_then(|v| match v["effective"].as_str() {
+                Some(actual) if actual == p => Ok(actual.to_owned()),
+                Some(actual) => Err(format!("requested {p}, firmware reports {actual}")),
+                None => Err(format!("profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))),
+            });
+        run.line("power profile", r);
     }
+}
 
-    if superseded() { return false; }
-    // The EC may reset the flag when the profile changes: re-assert only if it no longer matches.
-    if let (Some(on), Some(_)) = (fan_want, s["platform_profile"].as_str().filter(|p| !p.is_empty())) {
+/// The EC may reset the flag when the profile changes: re-assert only if it no longer matches.
+fn fan_boost_check(run: &mut SceneRun, s: &Value) {
+    if let (Some(on), Some(_)) = (s["fan_fullspeed"].as_bool(), s["platform_profile"].as_str().filter(|p| !p.is_empty())) {
         let h = format!("{HELPER_DIR}/legion-profile-helper");
         let checked = pkexec_helper(&h, &json!({"fan_fullspeed": "get"})).and_then(|reply| {
             if reply["ok"] != true {
@@ -1306,302 +1347,318 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             }
             let actual = reply["on"].as_bool().ok_or("fan boost readback is missing")?;
             if actual == on { return Ok("unchanged".to_owned()); }
-            let reply = pkexec_helper(&h, &json!({"device": "fan_fullspeed", "value": if on { "1" } else { "0" }}))?;
+            let reply = pkexec_helper(&h, &fan_boost_request(on))?;
             if reply["ok"] == true {
                 Ok("re-applied after the profile change".to_owned())
             } else {
                 Err(reply["error"].as_str().unwrap_or("fan boost reapply failed").to_owned())
             }
         });
-        line("Fan boost check", checked);
+        run.line("Fan boost check", checked);
     }
+}
 
-    if superseded() { return false; }
-    // 2. firmware limits
-    let mut limits_left_out = false;
+/// 2. firmware limits
+fn firmware_limits(run: &mut SceneRun, s: &Value) {
     if let Some(fw) = s["firmware"].as_object().filter(|m| !m.is_empty()) {
-        let r = (|| -> Result<(&'static str, String), String> {
-            if current_platform_profile().as_deref() != Some("custom") {
-                return Err("needs the Custom power profile (set it in this scene)".into());
-            }
-            let (mut batch, mut wmi, mut unknown, mut read_only) = (Vec::new(), serde_json::Map::new(), 0, 0);
-            for (attr, val) in fw {
-                let Some(v) = val.as_i64() else { unknown += 1; continue };
-                // Never written (the GUI skips them the same way), so an older scene that captured one is still complete.
-                if centurion_helpers::FW_READ_ONLY.contains(&attr.as_str()) { read_only += 1; continue; }
-                // Match GUI discovery: prefer valid kernel ranges, use the same WMI keys
-                // for unranged GPU attributes. Canonical device order is important for approval digests.
-                let mut dirs: Vec<_> = std::fs::read_dir("/sys/class/firmware-attributes").into_iter().flatten().flatten()
-                    .map(|d| d.path().join("attributes").join(attr)).filter(|d| d.join("current_value").is_file()).collect();
-                dirs.sort();
-                let dir = dirs.last();
-                if let Some(dir) = dir {
-                    let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
-                    if let (Some(min), Some(max), Some(_step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
-                        if !centurion_helpers::legion_wmi::zero_firmware_range(min, max) && !centurion_helpers::legion_wmi::kernel_id_misses(attr) {
-                            batch.push(json!({"path": dir.join("current_value"), "value": v}));
-                            continue;
-                        }
-                    }
-                }
-                if let Some(key) = centurion_helpers::legion_wmi::gpu_wmae_key(attr) {
-                    wmi.insert(key.into(), json!(v)); continue;
-                }
-                // Match the GUI's verified CPU fallback routing. The cache only
-                // selects the route; the privileged helper independently verifies
-                // the feature ID on the exact machine and BIOS.
-                let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
-                    .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
-                let fallback = [("ppt_pl1_spl", "spl"), ("ppt_pl2_sppt", "sppt"), ("ppt_pl3_fppt", "fppt"), ("cpu_temp", "cpu_temp")];
-                if dir.is_none() {
-                    if let Some((_, key)) = fallback.iter().find(|(a, _)| *a == attr) {
-                        if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| {
-                            v["_machine"] == json!(centurion_helpers::legion_wmi::verify_key()) && v[attr.as_str()]["wmae_verified"] == true
-                        }) {
-                            wmi.insert((*key).into(), json!(v)); continue;
-                        }
-                    }
-                }
-                unknown += 1;
-            }
-            let mut note = if unknown > 0 { format!(" ({unknown} not present here)") } else { String::new() };
-            if read_only > 0 { note += &format!(" ({read_only} read-only left alone)"); }
-            let mut details = Vec::new();
-            let sysfs = (|| -> Result<(), String> {
-                if batch.is_empty() { return Ok(()); }
-                let v = pkexec_helper(&format!("{HELPER_DIR}/fwattr-helper"), &json!({"scene": true, "batch": batch}))?;
-                if v["ok"] == true { return Ok(()); }
-                Err(firmware_error(&v))
-            })();
-            match &sysfs {
-                Ok(()) => details.push(format!("{} sysfs value(s)", batch.len())),
-                Err(e) => details.push(format!("sysfs: {e}")),
-            }
-            // Always two requests, as in the GUI: root approves exact payloads, so the CPU part must look
-            // the same with the GPU on and off.
-            let (cpu, gpu) = split_wmi(wmi);
-            let send = |label: &str, values: &serde_json::Map<String, Value>| -> Result<String, String> {
-                let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": values, "scene": true}))?;
-                if v["ok"] != true { return Err(firmware_error(&v)); }
-                Ok(format!("{} {label} value(s) (WMI)", values.len()))
-            };
-            let (mut ok, mut gpu_off) = (sysfs.is_ok(), false);
-            if !(cpu.is_empty() && gpu.is_empty()) && !sysfs.is_ok() {
-                details.push("WMI phase not sent because sysfs did not verify".into());
-            } else {
-                for (label, values) in [("CPU", &cpu), ("GPU", &gpu)] {
-                    if values.is_empty() { continue; }
-                    if label == "GPU" && !nvidia_usable() {
-                        gpu_off = true;
-                        details.push(format!("{} GPU value(s) {GPU_OFF}", values.len()));
-                        continue;
-                    }
-                    match send(label, values) {
-                        Ok(msg) => details.push(msg),
-                        Err(e) => { ok = false; details.push(format!("{label} (WMI): {e}")); break; }
-                    }
-                }
-            }
-            let summary = details.join("; ") + &note;
-            if ok { Ok((firmware_state(unknown, gpu_off), summary)) } else { Err(summary) }
-        })();
-        match r {
-            Ok((state, msg)) => { limits_left_out = state == "skipped"; record("firmware limits", state, msg); }
-            Err(e) => record("firmware limits", "failed", e),
+        match apply_limits(fw) {
+            Ok((state, msg)) => { run.limits_left_out = state == "skipped"; run.record("firmware limits", state, msg); }
+            Err(e) => run.record("firmware limits", "failed", e),
         }
     }
+}
 
-    if superseded() { return false; }
-    let tuning_step = |c: Result<String, ()>| -> Result<String, String> {
-        let preset = match &c { Err(()) => Value::Null, Ok(n) => json!(n) };
-        let v = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}))?;
-        if v["game_active"] == true {
-            defer_tuning(&id, c.as_ref().ok().map(String::as_str));
-            return Ok(TUNING_DEFERRED_MSG.into());
-        }
-        if !whole(&v) {
-            let mut details = vec![v["error"].as_str().unwrap_or(if v["partial"] == true { "some settings were left out" } else { "failed" }).to_owned()];
-            for row in v["results"].as_array().into_iter().flatten()
-                .chain(v["restored"]["errors"].as_array().into_iter().flatten()) {
-                if let Some(error) = row["error"].as_str() {
-                    details.push(format!("{}: {error}", row["key"].as_str().unwrap_or("?")));
+/// Where the limits of a scene are written: the kernel's attributes, or the firmware's WMI calls.
+#[derive(Default)]
+struct LimitRoutes { batch: Vec<Value>, wmi: serde_json::Map<String, Value>, unknown: usize, read_only: usize }
+
+fn limit_routes(fw: &serde_json::Map<String, Value>) -> LimitRoutes {
+    let mut to = LimitRoutes::default();
+    for (attr, val) in fw {
+        let Some(v) = val.as_i64() else { to.unknown += 1; continue };
+        // Never written (the GUI skips them the same way), so an older scene that captured one is still complete.
+        if centurion_helpers::FW_READ_ONLY.contains(&attr.as_str()) { to.read_only += 1; continue; }
+        // Match GUI discovery: prefer valid kernel ranges, use the same WMI keys
+        // for unranged GPU attributes. Canonical device order is important for approval digests.
+        let mut dirs: Vec<_> = std::fs::read_dir("/sys/class/firmware-attributes").into_iter().flatten().flatten()
+            .map(|d| d.path().join("attributes").join(attr)).filter(|d| d.join("current_value").is_file()).collect();
+        dirs.sort();
+        let dir = dirs.last();
+        if let Some(dir) = dir {
+            let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
+            if let (Some(min), Some(max), Some(_step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
+                if !centurion_helpers::legion_wmi::zero_firmware_range(min, max) && !centurion_helpers::legion_wmi::kernel_id_misses(attr) {
+                    to.batch.push(json!({"path": dir.join("current_value"), "value": v}));
+                    continue;
                 }
             }
-            return Err(details.join("; "));
         }
-        let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        if !omitted.is_empty() {
-            return Err(format!("preset applied with settings omitted from approval: {}", omitted.join(", ")));
+        if let Some(key) = centurion_helpers::legion_wmi::gpu_wmae_key(attr) {
+            to.wmi.insert(key.into(), json!(v)); continue;
         }
-        let mut out = match c { Err(()) => "originals restored".to_owned(), Ok(n) => format!("\"{n}\"") };
-        // Same note as the GUI scene step: written, but read back differently.
-        let stuck: Vec<(&str, u64)> = v["results"].as_array().into_iter().flatten()
-            .filter_map(|r| Some((r["key"].as_str()?, r["mismatch_count"].as_u64().filter(|&m| m > 0)?))).collect();
-        if !stuck.is_empty() {
-            let keys: Vec<&str> = stuck.iter().map(|(k, _)| *k).collect();
-            out += &format!(" · ⚠ {} value(s) did not stick ({})", stuck.iter().map(|(_, m)| m).sum::<u64>(), keys.join(", "));
+        // Match the GUI's verified CPU fallback routing. The cache only
+        // selects the route; the privileged helper independently verifies
+        // the feature ID on the exact machine and BIOS.
+        let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
+        let fallback = [("ppt_pl1_spl", "spl"), ("ppt_pl2_sppt", "sppt"), ("ppt_pl3_fppt", "fppt"), ("cpu_temp", "cpu_temp")];
+        if dir.is_none() {
+            if let Some((_, key)) = fallback.iter().find(|(a, _)| *a == attr) {
+                if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| {
+                    v["_machine"] == json!(centurion_helpers::legion_wmi::verify_key()) && v[attr.as_str()]["wmae_verified"] == true
+                }) {
+                    to.wmi.insert((*key).into(), json!(v)); continue;
+                }
+            }
         }
-        Ok(out)
+        to.unknown += 1;
+    }
+    to
+}
+
+/// (step state, what was written)
+fn apply_limits(fw: &serde_json::Map<String, Value>) -> Result<(&'static str, String), String> {
+    if current_platform_profile().as_deref() != Some("custom") {
+        return Err("needs the Custom power profile (set it in this scene)".into());
+    }
+    let LimitRoutes { batch, wmi, unknown, read_only } = limit_routes(fw);
+    let mut note = if unknown > 0 { format!(" ({unknown} not present here)") } else { String::new() };
+    if read_only > 0 { note += &format!(" ({read_only} read-only left alone)"); }
+    let mut details = Vec::new();
+    let sysfs = (|| -> Result<(), String> {
+        if batch.is_empty() { return Ok(()); }
+        let v = pkexec_helper(&format!("{HELPER_DIR}/fwattr-helper"), &json!({"scene": true, "batch": batch}))?;
+        if v["ok"] == true { return Ok(()); }
+        Err(firmware_error(&v))
+    })();
+    match &sysfs {
+        Ok(()) => details.push(format!("{} sysfs value(s)", batch.len())),
+        Err(e) => details.push(format!("sysfs: {e}")),
+    }
+    // Always two requests, as in the GUI: root approves exact payloads, so the CPU part must look
+    // the same with the GPU on and off.
+    let (cpu, gpu) = split_wmi(wmi);
+    let send = |label: &str, values: &serde_json::Map<String, Value>| -> Result<String, String> {
+        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": values, "scene": true}))?;
+        if v["ok"] != true { return Err(firmware_error(&v)); }
+        Ok(format!("{} {label} value(s) (WMI)", values.len()))
     };
-    // The curve of a parked CCD cannot be written per core: a preset that brings it back goes first (as in the GUI).
-    let tuning_first = parts.tuning && parts.cpu && unparks_before_curve(&s, tune::cpu_vendor() == tune::Vendor::Amd && tune::ccd_parked(),
-        |name| load_preset(Some(name)).ok().map(|(_, preset)| preset));
-    if tuning_first {
-        if let Some(c) = scene_choice(&s["tuning"]) { line("Optimizations", tuning_step(c)); }
-        if superseded() { return false; }
-    }
-    // 3. CPU curve, 4. GPU curve — CPU first, GPU a moment later, as for undervolt
-    let mut did_cpu = false;
-    if parts.cpu {
-        if let Some(c) = scene_choice(&s["cpu_curve"]) {
-            did_cpu = true;
-            let r = match (tune::cpu_vendor(), c) {
-                (tune::Vendor::Intel, Err(())) => pkexec_helper(&format!("{HELPER_DIR}/intel-uv-helper"), &json!({"op": "reset", "hold": true}))
-                    .and_then(|v| if v["ok"] == true { Ok("reset (0 mV)".into()) } else { Err(v["error"].as_str().unwrap_or("failed").into()) }),
-                (tune::Vendor::Intel, Ok(n)) => apply_intel(&config_dir().join(format!("intel-uv-profiles/{n}.json")), true).map(|_| format!("\"{n}\"")),
-                (tune::Vendor::Amd, Err(())) => pkexec_helper(&format!("{HELPER_DIR}/ryzen-co-helper"), &json!({"op": "reset"}))
-                    .and_then(|v| if v["ok"] == true { Ok("reset (0)".into()) } else { Err(v["error"].as_str().unwrap_or("failed").into()) }),
-                (tune::Vendor::Amd, Ok(n)) => apply_ryzen(&ryzen_profiles_dir().join(format!("{n}.json")), s["platform_profile"].as_str().unwrap_or("")).map(|note| format!("\"{n}\"{note}")),
-                _ => Err("no CPU curve backend for this CPU".into()),
-            };
-            line("CPU curve", r);
-        }
-    }
-    if superseded() { return false; }
-    let mut deferred_gpu = None;
-    if parts.gpu {
-        if let Some(c) = scene_choice(&s["gpu_curve"]) {
-            let usable = nvidia_usable();
-            match c {
-                _ if !usable => record("GPU curve", "skipped", GPU_OFF.into()),
-                Err(()) => {
-                    if did_cpu { std::thread::sleep(UNDERVOLT_GAP); }
-                    if superseded() { return false; }
-                    line("GPU curve", pkexec_helper(&format!("{HELPER_DIR}/nvcurve-root-helper"), &json!({"op": "reset_gpu_curve", "origin": "scene"}))
-                        .and_then(|v| if v["ok"] == true { Ok("reset".into()) } else { Err(v["error"].as_str().unwrap_or("failed").into()) }));
-                }
-                // A curve profile (undervolt / overclock) is applied GPU_DEFER after the scene, in the
-                // background: never in the middle of the power-profile / firmware-limit / CPU-curve switch.
-                Ok(n) => deferred_gpu = Some(n),
+    let (mut ok, mut gpu_off) = (sysfs.is_ok(), false);
+    if !(cpu.is_empty() && gpu.is_empty()) && !sysfs.is_ok() {
+        details.push("WMI phase not sent because sysfs did not verify".into());
+    } else {
+        for (label, values) in [("CPU", &cpu), ("GPU", &gpu)] {
+            if values.is_empty() { continue; }
+            if label == "GPU" && !nvidia_usable() {
+                gpu_off = true;
+                details.push(format!("{} GPU value(s) {GPU_OFF}", values.len()));
+                continue;
+            }
+            match send(label, values) {
+                Ok(msg) => details.push(msg),
+                Err(e) => { ok = false; details.push(format!("{label} (WMI): {e}")); break; }
             }
         }
     }
+    let summary = details.join("; ") + &note;
+    if ok { Ok((firmware_state(unknown, gpu_off), summary)) } else { Err(summary) }
+}
 
-    if superseded() { return false; }
-    // 5. Optimizations preset — switched, not stacked ("replace"); a preset
-    //    is applied by name from the approved store (tune-profile-helper).
-    if parts.tuning && !tuning_first {
-        if let Some(c) = scene_choice(&s["tuning"]) {
-            line("Optimizations", tuning_step(c));
-        }
+/// The curve of a parked CCD cannot be written per core: a preset that brings it back goes first (as in the GUI).
+fn tuning_before_curve(run: &mut SceneRun, s: &Value) {
+    if run.parts.cpu && unparks_before_curve(s, tune::cpu_vendor() == tune::Vendor::Amd && tune::ccd_parked(),
+        |name| load_preset(Some(name)).ok().map(|(_, preset)| preset)) {
+        tuning(run, s);
     }
+}
 
-    if superseded() { return false; }
-    // 5a. Custom-mode fan curve: only while the Custom profile is active (the EC follows the table there only).
+/// 5. Optimizations preset — switched, not stacked ("replace"); a preset
+///    is applied by name from the approved store (tune-profile-helper).
+fn tuning(run: &mut SceneRun, s: &Value) {
+    if !run.parts.tuning || run.tuning_done { return; }
+    run.tuning_done = true;
+    if let Some(c) = scene_choice(&s["tuning"]) {
+        let r = apply_tuning(&run.id, c);
+        run.line("Optimizations", r);
+    }
+}
+
+fn apply_tuning(id: &str, c: Result<String, ()>) -> Result<String, String> {
+    let preset = match &c { Err(()) => Value::Null, Ok(n) => json!(n) };
+    let v = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}))?;
+    if v["game_active"] == true {
+        defer_tuning(id, c.as_ref().ok().map(String::as_str));
+        return Ok(TUNING_DEFERRED_MSG.into());
+    }
+    if !whole(&v) {
+        let mut details = vec![v["error"].as_str().unwrap_or(if v["partial"] == true { "some settings were left out" } else { "failed" }).to_owned()];
+        for row in v["results"].as_array().into_iter().flatten()
+            .chain(v["restored"]["errors"].as_array().into_iter().flatten()) {
+            if let Some(error) = row["error"].as_str() {
+                details.push(format!("{}: {error}", row["key"].as_str().unwrap_or("?")));
+            }
+        }
+        return Err(details.join("; "));
+    }
+    let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !omitted.is_empty() {
+        return Err(format!("preset applied with settings omitted from approval: {}", omitted.join(", ")));
+    }
+    let mut out = match c { Err(()) => "originals restored".to_owned(), Ok(n) => format!("\"{n}\"") };
+    // Same note as the GUI scene step: written, but read back differently.
+    let stuck: Vec<(&str, u64)> = v["results"].as_array().into_iter().flatten()
+        .filter_map(|r| Some((r["key"].as_str()?, r["mismatch_count"].as_u64().filter(|&m| m > 0)?))).collect();
+    if !stuck.is_empty() {
+        let keys: Vec<&str> = stuck.iter().map(|(k, _)| *k).collect();
+        out += &format!(" · ⚠ {} value(s) did not stick ({})", stuck.iter().map(|(_, m)| m).sum::<u64>(), keys.join(", "));
+    }
+    Ok(out)
+}
+
+/// 3. CPU curve, 4. GPU curve — CPU first, GPU a moment later, as for undervolt
+fn cpu_curve(run: &mut SceneRun, s: &Value) {
+    if !run.parts.cpu { return; }
+    let Some(c) = scene_choice(&s["cpu_curve"]) else { return };
+    run.cpu_curve_written = true;
+    let r = match (tune::cpu_vendor(), c) {
+        (tune::Vendor::Intel, Err(())) => helper_ok("intel-uv-helper", &json!({"op": "reset", "hold": true})).map(|_| "reset (0 mV)".into()),
+        (tune::Vendor::Intel, Ok(n)) => apply_intel(&config_dir().join(format!("intel-uv-profiles/{n}.json")), true).map(|_| format!("\"{n}\"")),
+        (tune::Vendor::Amd, Err(())) => helper_ok("ryzen-co-helper", &json!({"op": "reset"})).map(|_| "reset (0)".into()),
+        (tune::Vendor::Amd, Ok(n)) => apply_ryzen(&ryzen_profiles_dir().join(format!("{n}.json")), s["platform_profile"].as_str().unwrap_or("")).map(|note| format!("\"{n}\"{note}")),
+        _ => Err("no CPU curve backend for this CPU".into()),
+    };
+    run.line("CPU curve", r);
+}
+
+fn gpu_curve(run: &mut SceneRun, s: &Value) {
+    if !run.parts.gpu { return; }
+    let Some(c) = scene_choice(&s["gpu_curve"]) else { return };
+    let usable = nvidia_usable();
+    match c {
+        _ if !usable => run.record("GPU curve", "skipped", GPU_OFF.into()),
+        Err(()) => {
+            if run.cpu_curve_written { std::thread::sleep(UNDERVOLT_GAP); }
+            if run.superseded() { return; }
+            run.line("GPU curve", helper_ok("nvcurve-root-helper", &json!({"op": "reset_gpu_curve", "origin": "scene"})).map(|_| "reset".into()));
+        }
+        // A curve profile (undervolt / overclock) is applied GPU_DEFER after the scene, in the
+        // background: never in the middle of the power-profile / firmware-limit / CPU-curve switch.
+        Ok(n) => run.deferred_gpu = Some(n),
+    }
+}
+
+/// 5a. Custom-mode fan curve: only while the Custom profile is active (the EC follows the table there only).
+fn fan_curve(run: &mut SceneRun, s: &Value) {
     if let Some(lv) = s["fan_table"].as_array().filter(|a| a.len() == 10 && a.iter().all(|x| x.as_u64().is_some_and(|n| (1..=10).contains(&n)))) {
-        if current_platform_profile().as_deref() != Some("custom") {
-            line("Fan curve", Ok("skipped (not the Custom power profile)".into()));
+        run.line("Fan curve", if current_platform_profile().as_deref() != Some("custom") {
+            Ok("skipped (not the Custom power profile)".into())
         } else {
-            let v = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"), &json!({"fan_table": "set", "levels": lv, "scene": true}))
-                .unwrap_or_else(|e| json!({"ok": false, "error": e}));
-            line("Fan curve", if v["ok"] == true { Ok("table written".into()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
-        }
+            helper_ok("legion-profile-helper", &json!({"fan_table": "set", "levels": lv, "scene": true})).map(|_| "table written".into())
+        });
     }
+}
 
-    if superseded() { return false; }
-    // 6. Keyboard lighting goes through the running app, which writes approved scene values only.
-    // A machine without the keyboard skips the step (as the GUI does); it is not a failed scene.
-    // A scene with a live effect uses its brightness for the stream only (as the GUI does): no stored write.
+/// 6. Keyboard lighting goes through the running app, which writes approved scene values only.
+///    A machine without the keyboard skips the step (as the GUI does); it is not a failed scene.
+///    A scene with a live effect uses its brightness for the stream only (as the GUI does): no stored write.
+fn keyboard_lighting(run: &mut SceneRun, s: &Value) {
     let live_effect = s["studio"]["effect"].as_str().is_some_and(|id| !id.is_empty() && id != "off");
     let light = lighting::scene_request(&s["lighting"], live_effect);
     if light.is_some() && !centurion_spectrum::present() {
-        line("lighting", Ok("no Spectrum keyboard here; skipped".into()));
+        run.line("lighting", Ok("no Spectrum keyboard here; skipped".into()));
     } else if let Some(req) = light {
-        line("lighting", apply_keyboard_lighting(&req));
+        run.line("lighting", apply_keyboard_lighting(&req));
     }
+}
 
-    if superseded() { return false; }
-    // 6a. 4-zone RGB keyboard (same request as the Lighting tab's Apply).
+/// 6a. 4-zone RGB keyboard (same request as the Lighting tab's Apply).
+fn zone4_lighting(run: &mut SceneRun, s: &Value) {
     if let Some(z) = s["zone4"].as_object().filter(|z| !z.is_empty()) {
         let mut req = Value::Object(z.clone());
         req["op"] = json!("z4_set");
         if !centurion_spectrum::zone4::present() {
-            line("4-zone lighting", Ok("no 4-zone keyboard here; skipped".into()));
+            run.line("4-zone lighting", Ok("no 4-zone keyboard here; skipped".into()));
         } else {
-            line("4-zone lighting", apply_keyboard_lighting(&req));
+            run.line("4-zone lighting", apply_keyboard_lighting(&req));
         }
     }
+}
 
-    if superseded() { return false; }
-    // 6b. white keyboard backlight level (ideapad LED) and 6c. panel Over Drive.
+/// 6b. white keyboard backlight level (ideapad LED) and 6c. panel Over Drive.
+fn backlight_and_overdrive(run: &mut SceneRun, s: &Value) {
     if let Some(n) = s["kbd_backlight"].as_u64().filter(|n| *n <= 10) {
-        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"), &json!({"device": "kbd_backlight", "value": n.to_string()}))
-            .unwrap_or_else(|e| json!({"ok": false, "error": e}));
-        line("keyboard light", if v["ok"] == true { Ok(format!("level {n}")) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
+        run.line("keyboard light", helper_ok("legion-profile-helper", &json!({"device": "kbd_backlight", "value": n.to_string()}))
+            .map(|_| format!("level {n}")));
     }
     if let Some(on) = s["panel_od"].as_bool() {
-        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "set_panel_od", "on": on, "scene": true}))
-            .unwrap_or_else(|e| json!({"ok": false, "error": e}));
-        line("panel Over Drive", if v["ok"] == true { Ok(if on { "on".into() } else { "off".into() }) }
-                                 else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
+        run.line("panel Over Drive", helper_ok("legion-gpu-helper", &json!({"op": "set_panel_od", "on": on, "scene": true}))
+            .map(|_| if on { "on".into() } else { "off".into() }));
     }
+}
 
-    if superseded() { return false; }
-    // 6d. internal panel — as the user, through the desktop's own tool. A mode includes the refresh rate.
-    use centurion_helpers::display::{self, ColorSetting};
-    let studio = &s["studio"];
-    if let Some(mode) = studio["mode"].as_str().filter(|m| !m.is_empty()) {
+/// 6d. internal panel — as the user, through the desktop's own tool. A mode includes the refresh rate.
+fn display_mode(run: &mut SceneRun, s: &Value) {
+    if let Some(mode) = s["studio"]["mode"].as_str().filter(|m| !m.is_empty()) {
         let parsed = mode.split_once('x').and_then(|(w, r)| r.split_once('@').map(|(h, z)| (w, h, z)))
             .and_then(|(w, h, z)| Some((w.parse().ok()?, h.parse().ok()?, z.parse().ok()?)));
-        line("display mode", parsed.ok_or_else(|| "invalid display mode".to_owned()).and_then(|(w, h, z)| display::set_mode(w, h, z)));
+        run.line("display mode", parsed.ok_or_else(|| "invalid display mode".to_owned()).and_then(|(w, h, z)| display::set_mode(w, h, z)));
     } else if let Some(hz) = s["display"]["refresh"].as_f64().filter(|h| *h > 0.0) {
-        line("display", display::set_refresh(hz));
+        run.line("display", display::set_refresh(hz));
     }
-    if superseded() { return false; }
+}
+
+fn display_options(run: &mut SceneRun, s: &Value) {
+    let studio = &s["studio"];
     if let Some(scale) = studio["scale"].as_f64().filter(|v| (0.5..=4.0).contains(v)) {
-        line("display scale", display::set_scale(scale));
+        run.line("display scale", display::set_scale(scale));
     }
     if let Some(hdr) = studio["hdr"].as_str().filter(|v| matches!(*v, "on" | "off")) {
-        line("HDR", display::set_color(ColorSetting::Hdr, hdr == "on"));
+        run.line("HDR", display::set_color(ColorSetting::Hdr, hdr == "on"));
     }
     if let Some(source) = studio["colorProfile"].as_str().filter(|v| matches!(*v, "edid" | "srgb")) {
-        line("color profile", display::set_color(ColorSetting::PanelColorProfile, source == "edid"));
+        run.line("color profile", display::set_color(ColorSetting::PanelColorProfile, source == "edid"));
     }
+}
 
-    if superseded() { return false; }
-    // 7. user command — as the user, no shell, detached
+/// 7. user command — as the user, no shell, detached
+fn user_command(run: &mut SceneRun, s: &Value) {
     if let Some(cmd) = s["command"].as_str().map(str::trim).filter(|c| !c.is_empty()) {
         // Same quoting rules as the GUI (QProcess::splitCommand).
-        let result = run_scene_command(cmd, |req| pkexec_helper(&format!("{HELPER_DIR}/tune-helper"), req), superseded);
-        line("command", result);
+        let result = run_scene_command(cmd, |req| pkexec_helper(&format!("{HELPER_DIR}/tune-helper"), req), || run.superseded());
+        run.line("command", result);
     }
+}
 
-    if superseded() { return false; }
-    // 8. screen brightness — after the command (it may switch display mode / GPU and reset the backlight).
+/// 8. screen brightness — after the command (it may switch display mode / GPU and reset the backlight).
+fn screen_brightness(run: &mut SceneRun, s: &Value) {
     if let Some(pct) = s["display"]["brightness"].as_u64().filter(|p| (1..=100).contains(p)) {
         let display_changed = s["display"]["refresh"].as_f64().is_some_and(|h| h > 0.0)
-            || ["mode", "scale", "hdr", "colorProfile"].iter().any(|k| !studio[*k].is_null());
-        line("brightness", if display_changed { display::set_brightness_after_display_change(pct as u32) } else { display::set_brightness(pct as u32) });
+            || ["mode", "scale", "hdr", "colorProfile"].iter().any(|k| !s["studio"][*k].is_null());
+        run.line("brightness", if display_changed { display::set_brightness_after_display_change(pct as u32) } else { display::set_brightness(pct as u32) });
     }
+}
 
+/// Records what is left to the Centurion window and makes this the active scene. False: another scene took over.
+fn publish_scene(run: &mut SceneRun, studio: &Value, restore_generation: Option<&str>) -> bool {
     let (missing, later) = window_only(studio);
     // Nothing failed and nothing else was left out: the window may still continue this scene's thermal control.
-    let only_window = ok.get() && !partial.get() && !missing.is_empty();
-    if !missing.is_empty() { record("Scene options", "skipped", format!("only the Centurion window applies: {}", missing.join(", "))); }
-    if !later.is_empty() { line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
+    let only_window = run.ok && !run.partial && !missing.is_empty();
+    if !missing.is_empty() { run.record("Scene options", "skipped", format!("only the Centurion window applies: {}", missing.join(", "))); }
+    if !later.is_empty() { run.line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
 
     // As in the GUI (scenepolicy.h, blocksDeferredGpu): no GPU curve on top of limits that are not the scene's.
-    if blocker.borrow().is_some() || limits_left_out {
-        if let Some(n) = deferred_gpu.take() {
-            let cause = blocker.borrow().clone().or_else(|| problems.borrow().first().cloned()).unwrap_or_default();
-            record("GPU curve", "skipped", format!("'{n}' not applied: a prerequisite did not complete ({cause})"));
+    if run.blocker.is_some() || run.limits_left_out {
+        if let Some(n) = run.deferred_gpu.take() {
+            let cause = run.blocker.clone().or_else(|| run.problems.first().cloned()).unwrap_or_default();
+            run.record("GPU curve", "skipped", format!("'{n}' not applied: a prerequisite did not complete ({cause})"));
         }
     }
-    let complete = ok.get() && !partial.get();
-    let mut detail = problems.borrow().join("\n");
-    if deferred_gpu.is_some() {
+    let complete = run.ok && !run.partial;
+    let mut detail = run.problems.join("\n");
+    if run.deferred_gpu.is_some() {
         detail = if complete { "Scene applied; GPU curve pending.".into() } else { format!("{detail}\nGPU curve pending.") };
     }
+    let (name, id) = (run.name, &run.id);
     // Publish the result and deferred GPU request together while this scene owns the state.
     let published = edit_scene_state(|st| {
         if st["scene_generation"].as_str() != Some(id.as_str()) { return false; }
@@ -1611,46 +1668,45 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         st["external_pending"] = Value::Null;
         st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": complete,
                                       "detail": detail.chars().take(2048).collect::<String>()});
-        st["gpu_pending"] = if deferred_gpu.is_some() { json!(id) } else { Value::Null };
+        st["gpu_pending"] = if run.deferred_gpu.is_some() { json!(id) } else { Value::Null };
         if restore_generation.is_some() { forget_game_scene(st); }
         true
     });
     if !published {
-        steps.push(json!({"step":"Scene", "ok":false, "detail":"could not publish active scene"}));
+        run.steps.push(json!({"step":"Scene", "ok":false, "detail":"could not publish active scene"}));
         log!("centurion-gamemode: scene {name}: could not publish this scene as active");
-        return false;
     }
+    published
+}
 
-    // Keep the same lease as the GUI until publication. Deferred workers
-    // reacquire it and validate the generation before touching hardware.
-    drop(write_lock);
-    // 9. the GPU curve profile, GPU_DEFER after everything above.
-    if let Some(n) = deferred_gpu {
-        match defer_gpu_curve(&n, &id) {
-            Ok(()) => {
-                let detail = format!("{n} · +{} s", GPU_DEFER.as_secs());
-                steps.push(json!({"step":"GPU curve", "ok":true, "pending":true, "detail":detail}));
-                log!("centurion-gamemode: scene {name}: GPU curve: {detail}");
-            }
-            Err(error) => {
-                steps.push(json!({"step":"GPU curve", "ok":false, "detail":error.chars().take(512).collect::<String>()}));
-                log!("centurion-gamemode: scene {name}: ✗ GPU curve: {error}");
-                edit_scene_state(|st| {
-                    if st["scene_generation"].as_str() != Some(id.as_str()) || st["gpu_pending"].as_str() != Some(id.as_str()) {
-                        return false;
-                    }
-                    st["gpu_pending"] = Value::Null;
-                    st["partial"] = json!(true);
-                    st["partial_window_only"] = Value::Null;
-                    st["external_result"] = json!({"generation": id, "receipt": format!("{id}:gpu-schedule"),
-                                                  "ok": false, "detail": "Deferred GPU curve could not be scheduled"});
-                    true
-                });
-                return false;
-            }
+/// 9. the GPU curve profile, GPU_DEFER after everything above. False: it could not be scheduled.
+fn schedule_gpu_curve(run: &mut SceneRun) -> bool {
+    let Some(n) = run.deferred_gpu.take() else { return true };
+    let (name, id) = (run.name, &run.id);
+    match defer_gpu_curve(&n, id) {
+        Ok(()) => {
+            let detail = format!("{n} · +{} s", GPU_DEFER.as_secs());
+            run.steps.push(json!({"step":"GPU curve", "ok":true, "pending":true, "detail":detail}));
+            log!("centurion-gamemode: scene {name}: GPU curve: {detail}");
+            true
+        }
+        Err(error) => {
+            run.steps.push(json!({"step":"GPU curve", "ok":false, "detail":error.chars().take(512).collect::<String>()}));
+            log!("centurion-gamemode: scene {name}: ✗ GPU curve: {error}");
+            edit_scene_state(|st| {
+                if st["scene_generation"].as_str() != Some(id.as_str()) || st["gpu_pending"].as_str() != Some(id.as_str()) {
+                    return false;
+                }
+                st["gpu_pending"] = Value::Null;
+                st["partial"] = json!(true);
+                st["partial_window_only"] = Value::Null;
+                st["external_result"] = json!({"generation": id, "receipt": format!("{id}:gpu-schedule"),
+                                              "ok": false, "detail": "Deferred GPU curve could not be scheduled"});
+                true
+            });
+            false
         }
     }
-    complete
 }
 
 /// How long after a scene its GPU curve profile is applied (centurion-gamemode and the GUI's

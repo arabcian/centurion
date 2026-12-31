@@ -460,10 +460,7 @@ fn gpu_failed(e: String) -> GpuState { eprintln!("\nthe wait for the GPU is not 
 
 /// Whether the NVIDIA card is in runtime sleep, which a benchmark must not end.
 pub fn nvidia_asleep() -> bool {
-    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().any(|d| {
-        let rd = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default();
-        rd("vendor").trim() == "0x10de" && rd("class").starts_with("0x03") && rd("power/runtime_status").trim() == "suspended"
-    })
+    crate::dgpu::cards().iter().any(|d| std::fs::read_to_string(d.join("power/runtime_status")).is_ok_and(|s| s.trim() == "suspended"))
 }
 
 /// Whether khugepaged runs: huge pages are on for all programs or for those that ask.
@@ -601,7 +598,7 @@ fn dev_split(dev: u64) -> (u64, u64) { (((dev >> 8) & 0xfff) | ((dev >> 32) & !0
 fn mount_of(dir: &str) -> Result<(String, String, String), String> {
     let path = std::fs::canonicalize(dir).map_err(|e| format!("{dir}: {e}"))?;
     let mi = std::fs::read_to_string("/proc/self/mountinfo").map_err(|e| format!("mountinfo: {e}"))?;
-    let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
+    let unesc = crate::distro::unescape_octal;
     let mut best: Option<(usize, String, String, String)> = None;
     for l in mi.lines() {
         let Some((pre, post)) = l.split_once(" - ") else { continue };

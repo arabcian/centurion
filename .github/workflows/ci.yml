@@ -30,7 +30,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
           CENTURION_REQUIRE_NAMESPACE: 1
-        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore
+        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore --test game_cgroup
       # The same programs once more on a made-up laptop: packages run them on real ones, and none may read the machine it runs on.
       - name: Tests on a made-up 16IRX8
         env:

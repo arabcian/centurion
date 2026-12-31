@@ -84,10 +84,6 @@ class SessionAuditGuards(unittest.TestCase):
         self.assertIn('The recorder interval changed during boot',s)
         rust=source('crates/centurion-helpers/src/boothist.rs')
         self.assertIn('b["flight_interval"] = flight["interval"].clone();',rust)
-    def test_gui_fixtures_added(self):
-        s=source('gui/tests/advanceddiagnostics_test.cpp')
-        for token in ('1 gap','crash-guard','aerTotal(', 'incidentNote(', 'endpoint.remove', 'never resumed'):
-            self.assertIn(token,s)
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

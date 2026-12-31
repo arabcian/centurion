@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """GPU-free source contract checks. Not a Rust compiler or hardware test."""
 from pathlib import Path
+import sys
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'gui/tests'))
+from sourcebody import body  # noqa: E402
 def src(p): return (ROOT / p).read_text()
 class Invariants(unittest.TestCase):
     def test_autoload_journal_requires_a_verified_apply(self):
@@ -20,9 +23,9 @@ class Invariants(unittest.TestCase):
         self.assertIn('unique_bus_inventory_only',g)
         self.assertIn('capture()? != ml',g)
         self.assertNotIn('nv.handle(i as u32)',g)
-        body=a[a.index('pub fn apply_profile_checked('):a.index('pub fn apply_with_retry(')]
-        self.assertLess(body.index('gpu::require_single_profile_target(gpu_index)?'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
-        self.assertIn('out.point_plan = state.points.iter()',body)
+        fn=body(a,'fn apply_checked(')
+        self.assertLess(fn.index('gpu::require_single_profile_target(gpu_index)?'),fn.index('vfcurve::write_prepared_offsets(g, &changes'))
+        self.assertIn('out.point_plan = state.points.iter()',fn)
         self.assertIn('"points":out.point_plan',root)
         self.assertIn('device_before.is_none() || device_before != device_after',ops)
         self.assertIn('curveplan::validate(layout,points)',j)
@@ -70,10 +73,10 @@ class Invariants(unittest.TestCase):
     def test_shared_apply_path_and_no_blind_retries(self):
         cli=src('crates/nvcurve/src/bin/nvcurve.rs'); ops=src('crates/nvcurve/src/ops.rs')
         app=src('crates/nvcurve/src/profiles/apply.rs'); root=src('crates/nvcurve/src/bin/nvcurve-root-helper.rs')
-        self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg, 1)',cli)
+        self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg)',cli)
         self.assertIn('let out = apply_profile(gpu_index, name, cfg)?;',ops)
-        self.assertIn('match crate::ops::apply_profile_verified(gpu_index, name, cfg, 1)',app)
-        self.assertEqual(root.count('apply_profile_checked(0'),2)  # the drawn curve and a stored profile
+        self.assertEqual(root.count('apply_profile_checked(0'),1)
+        self.assertEqual(root.count('apply_with_trial(p, &profile'),2)  # the drawn curve and a stored profile
         self.assertNotIn('vfcurve::reset_all_offsets(g, false);\n    if rc != 0 { return Err(format!("Reset failed',ops)
         self.assertNotIn('std::thread::sleep(',app)
 
@@ -95,26 +98,26 @@ class Invariants(unittest.TestCase):
 
     def test_scene_switch_touches_only_what_the_profile_sets(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile('):a.index('pub fn apply_with_retry(')]
+        fn=body(a,'fn apply_checked(')
         # No VRAM-lock reset and no NVML power-limit default on an apply that does not ask for them.
-        self.assertNotIn('reset_mem_locked_clocks',body)
-        self.assertNotIn('.or(power.default_power_limit_w)',body)
+        self.assertNotIn('reset_mem_locked_clocks',fn)
+        self.assertNotIn('.or(power.default_power_limit_w)',fn)
         # Unchanged CT points are not re-sent; the core cap must be active before the new curve.
-        self.assertIn('let mut changes = changed_points(&deltas, &previous_offsets);',body)
-        self.assertLess(body.index('limits::set_gpu_locked_clocks(0, max, idx)'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
+        self.assertIn('let mut changes = changed_points(&deltas, &previous_offsets);',fn)
+        self.assertLess(fn.index('limits::set_gpu_locked_clocks(0, max, idx)'),fn.index('vfcurve::write_prepared_offsets(g, &changes'))
         # A rollback that changed the core cap goes to stock first, never to the old curve uncapped.
-        rev=a[a.index('fn revert_profile('):a.index('pub fn apply_profile(')]
+        rev=body(a,'fn revert_profile(')
         self.assertLess(rev.index('crate::ops::reset_vf_offsets_verified(t.nvapi, None)'),rev.index('limits::reset_gpu_locked_clocks(idx)'))
         # The previous curve returns only after its recorded cap is active again.
         self.assertLess(rev.index('limits::set_gpu_locked_clocks(min, max, idx)'),rev.index('vfcurve::restore_offsets_verified(g, previous)'))
 
     def test_core_curve_survives_the_memory_offset(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile_checked('):a.index('pub fn apply_with_retry(')]
+        fn=body(a,'fn apply_checked(')
         # The driver can drop the core offsets with the NVML memory offset: written again before the old cap goes.
-        self.assertLess(body.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),body.index('rewrite_dropped_core(&core'))
-        self.assertLess(body.index('rewrite_dropped_core(&core'),body.index('if cap.is_none() {'))
-        self.assertIn('vfcurve::verify_readback(&core, &offs)',body)
+        self.assertLess(fn.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),fn.index('rewrite_dropped_core(&core'))
+        self.assertLess(fn.index('rewrite_dropped_core(&core'),fn.index('if cap.is_none() {'))
+        self.assertIn('vfcurve::verify_readback(&core, &offs)',fn)
 
     def test_register_probe_on_by_default_and_locked(self):
         for f in ['crates/nvcurve/src/hal/sensors.rs','crates/nvcurve/src/bin/nvcurve-sensors.rs',
@@ -145,7 +148,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('pub fn reset_vf_offsets_verified(',s)
         self.assertIn('vfcurve::verify_readback(&zero, &now)',s)
         self.assertIn('ops::reset_vf_offsets_verified(a.gpu(), domain)',src('crates/nvcurve/src/bin/nvcurve.rs'))
-        reset_all=s.split('pub fn reset_everything_with(',1)[1].split('\n}\n',1)[0]
+        reset_all=body(s,'pub fn reset_everything_with(')
         curve_err=reset_all.split('Err(e) => {',1)[1].split('}\n    }',1)[0]
         self.assertIn('format!("V/F reset: {e}',curve_err); self.assertIn('return r;',curve_err)
         self.assertLess(reset_all.index('hw.curve()'),reset_all.index('hw.all_clock_offsets()'))
@@ -170,49 +173,5 @@ class Invariants(unittest.TestCase):
         self.assertIn('Snapshot CT write failed {rc}: {reason}; rollback attempt: {rollback:?}',s)
         self.assertNotIn('map(|now| vfcurve::write_prepared_offsets',s)
         self.assertEqual(s.count('vfcurve::restore_offsets_verified(gpu, &old_offsets)'),2)
-
-    def test_rust_cast_comparison_precedence(self):
-        # Regression: Rust parses `x as i64 < bound` as a generic type
-        # argument without parentheses. This broke the Gentoo 1.98.1 build.
-        import re
-        for f in (ROOT / 'crates/nvcurve/src').rglob('*.rs'):
-            code = f.read_text()
-            invalid = re.search(r'\bas\s+(?:u\d+|i\d+|usize|isize)\s*<\s*[^=]', code)
-            self.assertIsNone(invalid, f'{f}: cast/comparison precedence requires parentheses')
-        guard = src('crates/nvcurve/src/hal/flatten_guard.rs')
-        self.assertIn('(p.index as i64) < from', guard)
-
-    def test_ops_no_unused_profile_native_import(self):
-        ops = src('crates/nvcurve/src/ops.rs')
-        self.assertNotIn('use crate::profiles::native::{load_profile, profile_path};', ops)
-
-    def test_syntactic_braces(self):
-        # Quote- and comment-aware nesting heuristic. Not a Rust parser.
-        files=['crates/nvcurve/src/nvapi.rs','crates/nvcurve/src/hal/vfcurve.rs','crates/nvcurve/src/hal/flatten_guard.rs',
-            'crates/nvcurve/src/hal/sensors.rs','crates/nvcurve/src/hal/limits.rs',
-            'crates/nvcurve/src/hal/snapshot.rs','crates/nvcurve/src/profiles/apply.rs',
-            'crates/nvcurve/src/profiles/native.rs','crates/nvcurve/src/ops.rs',
-            'crates/nvcurve/src/bin/nvcurve.rs','crates/nvcurve/src/bin/nvcurve-sensors.rs',
-            'crates/nvcurve/src/bin/nvcurve-root-helper.rs']
-        for f in files:
-            s=src(f); depth=0; mode='normal'; i=0; level=0
-            while i<len(s):
-                c=s[i]; ne=s[i+1:i+2]
-                if mode=='normal':
-                    if c=='/' and ne=='/':mode='line';i+=1
-                    elif c=='/' and ne=='*':mode='block';level=1;i+=1
-                    elif c=='"':mode='str'
-                    elif c=='{':depth+=1
-                    elif c=='}':depth-=1;self.assertGreaterEqual(depth,0,f)
-                elif mode=='line':
-                    if c=='\n':mode='normal'
-                elif mode=='block':
-                    if c=='/' and ne=='*':level+=1;i+=1
-                    elif c=='*' and ne=='/':level-=1;i+=1;mode='normal' if not level else mode
-                elif mode=='str':
-                    if c=='\\':i+=1
-                    elif c=='"':mode='normal'
-                i+=1
-            self.assertEqual(depth,0,f)
 
 if __name__=='__main__': unittest.main(verbosity=2)

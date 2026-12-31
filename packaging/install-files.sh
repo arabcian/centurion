@@ -19,6 +19,17 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     UNITDIR=${UNITDIR:-$PREFIX/lib/systemd/system}
 fi
 own=(-o root -g root); [[ $EUID -eq 0 ]] || own=()
+# One OpenRC script and one systemd unit each.
+SERVICES=(nvcurve-autoload centurion-tune centurion-intel-uv centurion-intel-uv-daemon centurion-boot-guard centurion-netguard centurion-calibrate-boot)
+# put SOURCE DEST MODE: installs a text file with @BINDIR@/@LIBEXEC@ filled in, so a non-/usr PREFIX points at the
+# right binaries.
+put() {
+    local to=$DESTDIR$2
+    sed -e "s|@BINDIR@|$PREFIX/bin|g" -e "s|@LIBEXEC@|$LIBEXEC|g" "$1" > "$to"
+    chmod "$3" "$to"
+    # An if, not &&: as the script's last command a false test would be its exit status (non-root rpmbuild).
+    if [[ $EUID -eq 0 ]]; then chown root:root "$to"; fi
+}
 T=target/release
 install -d "${own[@]}" -m 0755 "$DESTDIR$LIBEXEC" "$DESTDIR$PREFIX/bin"
 install "${own[@]}" -m 0755 "$T/legion-profile-helper" "$T/fwattr-helper" "$T/ryzen-co-helper" "$T/tune-helper" "$T/tune-profile-helper" "$T/intel-uv-helper" "$T/legion-gpu-helper" "$T/legion-firmware-helper" "$T/lighting-helper" "$T/amdgpu-helper" "$T/nvcurve-sensors" "$T/legion-ec-sensors" "$T/health-reader" "$T/centurion-boot-guard" "$T/netguard-helper" "$T/backup-helper" "$T/sysadmin-helper" "$T/sysadmin-config-helper" "$T/tune-admin-helper" \
@@ -37,42 +48,30 @@ for id in $(grep -o 'action id="com\.centurion\.[^"]*"' packaging/polkit/com.cen
     grep -qF "\"$id\"" <(grep -v '^ *\*' packaging/polkit/49-centurion.rules) || [[ $id == com.centurion.firmware.write || $id == com.centurion.backup || $id == com.centurion.netguard || $id == com.centurion.sysadmin || $id == com.centurion.sysadmin.config || $id == com.centurion.tune.admin ]] \
         || { echo "polkit action $id is in com.centurion.policy but not in the rules allowlist (49-centurion.rules)" >&2; exit 2; }
 done
-sed "s|@LIBEXEC@|$LIBEXEC|g" packaging/polkit/com.centurion.policy > "$DESTDIR$PREFIX/share/polkit-1/actions/com.centurion.policy"
-[[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$PREFIX/share/polkit-1/actions/com.centurion.policy"; chmod 0644 "$DESTDIR$PREFIX/share/polkit-1/actions/com.centurion.policy"
-sed -e "s|@LIBEXEC@|$LIBEXEC|g" packaging/polkit/49-centurion.rules > "$DESTDIR$POLKIT_RULESDIR/49-centurion.rules"
-[[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$POLKIT_RULESDIR/49-centurion.rules"; chmod 0644 "$DESTDIR$POLKIT_RULESDIR/49-centurion.rules"
+put packaging/polkit/com.centurion.policy "$PREFIX/share/polkit-1/actions/com.centurion.policy" 0644
+put packaging/polkit/49-centurion.rules "$POLKIT_RULESDIR/49-centurion.rules" 0644
 # Keyboard lighting goes through lighting-helper (pkexec); there is deliberately no uaccess rule on the
 # controller's hidraw node any more. Drop the rule an older version installed.
 UDEVDIR=${UDEVDIR:-$PREFIX/lib/udev/rules.d}
 install -d "${own[@]}" -m 0755 "$DESTDIR$UDEVDIR"
 rm -f "$DESTDIR$UDEVDIR/70-centurion-lighting.rules"
-sed -e "s|@LIBEXEC@|$LIBEXEC|g" packaging/udev/90-centurion-dgpu.rules > "$DESTDIR$UDEVDIR/90-centurion-dgpu.rules"
-chmod 0644 "$DESTDIR$UDEVDIR/90-centurion-dgpu.rules"
+put packaging/udev/90-centurion-dgpu.rules "$UDEVDIR/90-centurion-dgpu.rules" 0644
 if [[ -z "$DESTDIR" ]] && command -v udevadm >/dev/null; then
     udevadm control --reload 2>/dev/null || true
     udevadm trigger --subsystem-match=hidraw --action=change 2>/dev/null || true
 fi
-# Service files carry @BINDIR@/@LIBEXEC@ so a non-/usr PREFIX points at the right binaries.
-subst() { sed -e "s|@BINDIR@|$PREFIX/bin|g" -e "s|@LIBEXEC@|$LIBEXEC|g" "$1"; }
-for s in nvcurve-autoload centurion-tune centurion-intel-uv centurion-intel-uv-daemon centurion-boot-guard centurion-netguard centurion-calibrate-boot; do
-    subst "packaging/openrc/$s" > "$DESTDIR/etc/init.d/$s"
-    chmod 0755 "$DESTDIR/etc/init.d/$s"
-done
 install -d "${own[@]}" -m 0755 "$DESTDIR$UNITDIR"
-for u in nvcurve-autoload centurion-tune centurion-intel-uv centurion-intel-uv-daemon centurion-boot-guard centurion-netguard centurion-calibrate-boot; do
-    subst "packaging/systemd/$u.service" > "$DESTDIR$UNITDIR/$u.service"
-    chmod 0644 "$DESTDIR$UNITDIR/$u.service"
+for s in "${SERVICES[@]}"; do
+    put "packaging/openrc/$s" "/etc/init.d/$s" 0755
+    put "packaging/systemd/$s.service" "$UNITDIR/$s.service" 0644
 done
 install "${own[@]}" -D -m 0644 packaging/logrotate/centurion "$DESTDIR/etc/logrotate.d/centurion"
-subst packaging/centurion-safe-mode > "$DESTDIR$PREFIX/bin/centurion-safe-mode"
-chmod 0755 "$DESTDIR$PREFIX/bin/centurion-safe-mode"
+put packaging/centurion-safe-mode "$PREFIX/bin/centurion-safe-mode" 0755
 install "${own[@]}" -m 0755 packaging/centurion-purge "$DESTDIR$PREFIX/bin/"
 # Hardware report (README, "Help improve Centurion"): the script and the monitor it starts stay side by side.
 install -d "${own[@]}" -m 0755 "$DESTDIR$LIBEXEC/collect"
 install "${own[@]}" -m 0755 lpm-collect.sh centurion-monitor.py "$DESTDIR$LIBEXEC/collect/"
-subst packaging/centurion-collect > "$DESTDIR$PREFIX/bin/centurion-collect"
-chmod 0755 "$DESTDIR$PREFIX/bin/centurion-collect"
-[[ $EUID -eq 0 ]] && chown root:root "$DESTDIR"/etc/init.d/{nvcurve-autoload,centurion-tune,centurion-intel-uv,centurion-intel-uv-daemon,centurion-boot-guard,centurion-netguard,centurion-calibrate-boot} "$DESTDIR$UNITDIR"/{nvcurve-autoload,centurion-tune,centurion-intel-uv,centurion-intel-uv-daemon,centurion-boot-guard,centurion-netguard,centurion-calibrate-boot}.service
+put packaging/centurion-collect "$PREFIX/bin/centurion-collect" 0755
 # elogind resume hook (re-applies the Intel undervolt boot profile; systemd uses the unit's sleep targets).
 ELOGIND_SLEEP=${ELOGIND_SLEEP:-}
 if [[ -z $ELOGIND_SLEEP ]]; then
@@ -82,12 +81,8 @@ if [[ -z $ELOGIND_SLEEP ]]; then
 fi
 if [[ -n $ELOGIND_SLEEP ]]; then
     install -d "${own[@]}" -m 0755 "$DESTDIR$ELOGIND_SLEEP"
-    subst packaging/sleep/centurion-intel-uv > "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
-    chmod 0755 "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
-    [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
-    subst packaging/sleep/centurion-amdgpu > "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
-    chmod 0755 "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
-    [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
+    put packaging/sleep/centurion-intel-uv "$ELOGIND_SLEEP/50-centurion-intel-uv" 0755
+    put packaging/sleep/centurion-amdgpu "$ELOGIND_SLEEP/60-centurion-amdgpu" 0755
     # Sleep log for Health → Sleep (duration, battery used, wake source, dGPU state).
     install "${own[@]}" -m 0755 packaging/sleep/centurion-sleep-log "$DESTDIR$ELOGIND_SLEEP/40-centurion-sleep-log"
 fi
@@ -98,8 +93,5 @@ fi
 if [[ -n $SYSTEMD_SLEEP ]]; then
     install -d "${own[@]}" -m 0755 "$DESTDIR$SYSTEMD_SLEEP"
     install "${own[@]}" -m 0755 packaging/sleep/centurion-sleep-log "$DESTDIR$SYSTEMD_SLEEP/centurion-sleep-log"
-    subst packaging/sleep/centurion-amdgpu > "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
-    chmod 0755 "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
-    # An if, not &&: as the script's last command a false test would be its exit status (non-root rpmbuild).
-    if [[ $EUID -eq 0 ]]; then chown root:root "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"; fi
+    put packaging/sleep/centurion-amdgpu "$SYSTEMD_SLEEP/centurion-amdgpu" 0755
 fi

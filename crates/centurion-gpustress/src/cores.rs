@@ -120,13 +120,7 @@ impl Classic {
     }
 
     fn dispatch(&self, d: &ash::Device, cmd: vk::CommandBuffer, pipeline: vk::Pipeline, set: vk::DescriptorSet, slot: usize, params: [u32; 4]) {
-        // SAFETY: recording into a command buffer `Ctx::send` has begun, with handles made by `new`.
-        unsafe {
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
-            d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[set], &[slot as u32 * REGION as u32]);
-            d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &ctx::bytes(params));
-            d.cmd_dispatch(cmd, INVOCATIONS / GROUP, 1, 1);
-        }
+        ctx::dispatch(d, cmd, self.layout, pipeline, set, &[slot as u32 * REGION as u32], params, (INVOCATIONS / GROUP, 1));
     }
 
     /// Records a run into `cur` and its comparison with the reference, reported in the region of `slot`.

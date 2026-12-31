@@ -13,23 +13,36 @@ if [[ ${1:-} == --purge ]]; then
 elif (( $# )); then
     echo "usage: uninstall.sh [--purge [--delete LIST] [--keep LIST] [--yes]]" >&2; exit 2
 fi
-if [[ -d /run/systemd/system ]]; then
-    systemctl disable nvcurve-autoload.service centurion-tune.service centurion-intel-uv.service centurion-boot-guard.service 2>/dev/null || true
-    systemctl disable --now centurion-netguard.service 2>/dev/null || true
-    systemctl disable --now centurion-intel-uv-daemon.service 2>/dev/null || true
-    systemctl disable centurion-calibrate-boot.service 2>/dev/null || true
-else
-    # -a: every runlevel, wherever the service was added.
-    rc-update -a del nvcurve-autoload 2>/dev/null || true
-    rc-update -a del centurion-tune 2>/dev/null || true
-    rc-update -a del centurion-intel-uv 2>/dev/null || true
-    rc-service centurion-intel-uv-daemon stop 2>/dev/null || true
-    rc-update -a del centurion-intel-uv-daemon 2>/dev/null || true
-    rc-update -a del centurion-boot-guard 2>/dev/null || true
-    rc-service centurion-netguard stop 2>/dev/null || true
-    rc-update -a del centurion-netguard 2>/dev/null || true
-    rc-update -a del centurion-calibrate-boot 2>/dev/null || true
-fi
+# What install.sh puts in place (packaging/install-files.sh and the GUI's install rules), and files of older versions.
+services=(nvcurve-autoload centurion-tune centurion-intel-uv centurion-intel-uv-daemon centurion-boot-guard centurion-netguard centurion-calibrate-boot)
+bins=(centurion centurion-health-collector nvcurve centurion-gamemode centurion-intel-uv centurion-autotune centurion-calibrate centurion-netguard
+      centurion-display centurion-export centurion-cooltest centurion-gpustress centurion-cpustress centurion-safe-mode centurion-purge centurion-collect)
+udevdir=${UDEVDIR:-$PREFIX/lib/udev/rules.d}
+files=(
+    "${bins[@]/#/$PREFIX/bin/}"
+    "${services[@]/#//etc/init.d/}"
+    {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/{40-centurion-sleep-log,50-centurion-intel-uv,60-centurion-amdgpu}
+    {/usr/lib,/lib}/systemd/system-sleep/{centurion-sleep-log,centurion-amdgpu}
+    "$udevdir/70-centurion-lighting.rules" "$udevdir/90-centurion-dgpu.rules"
+    "$PREFIX/share/polkit-1/actions/com.centurion.policy" /etc/polkit-1/rules.d/49-centurion.rules
+    /etc/logrotate.d/centurion
+    "$PREFIX/share/applications/centurion.desktop"
+    "$PREFIX/share/icons/hicolor/scalable/apps/centurion.svg"
+    "$PREFIX/share/metainfo/io.github.arabcian.centurion.metainfo.xml"
+    /etc/xdg/autostart/centurion.desktop /etc/xdg/autostart/centurion-health-collector.desktop
+)
+for s in "${services[@]}"; do
+    files+=("$UNITDIR/$s.service")
+    # The two daemons are stopped too; the others have nothing running.
+    case $s in centurion-netguard | centurion-intel-uv-daemon) stop=(--now) ;; *) stop=() ;; esac
+    if [[ -d /run/systemd/system ]]; then
+        systemctl disable "${stop[@]}" "$s.service" 2>/dev/null || true
+    else
+        if (( ${#stop[@]} )); then rc-service "$s" stop 2>/dev/null || true; fi
+        # -a: every runlevel, wherever the service was added.
+        rc-update -a del "$s" 2>/dev/null || true
+    fi
+done
 if [[ -n $purge ]]; then
     # Still running until the next boot otherwise, and it writes its history at the end.
     if [[ -d /run/systemd/system ]]; then systemctl stop centurion-boot-guard.service 2>/dev/null || true
@@ -49,20 +62,8 @@ if [[ -x "$PREFIX/libexec/centurion/tune-helper" ]]; then
     fi
 fi
 rm -rf "$PREFIX/libexec/centurion"
-rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/60-centurion-amdgpu {/usr/lib,/lib}/systemd/system-sleep/centurion-amdgpu
-rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/40-centurion-sleep-log {/usr/lib,/lib}/systemd/system-sleep/centurion-sleep-log "$PREFIX/bin/centurion-display" "$PREFIX/bin/centurion-export"
-rm -f "$PREFIX/bin/centurion-cooltest" "$PREFIX/bin/centurion-gpustress" "$PREFIX/bin/centurion-cpustress" "$PREFIX/bin/centurion-safe-mode" "$PREFIX/bin/centurion-purge" "$PREFIX/bin/centurion-collect" \
-      /etc/logrotate.d/centurion "$PREFIX/share/metainfo/io.github.arabcian.centurion.metainfo.xml"
-rm -f "$PREFIX/bin/centurion" "$PREFIX/bin/centurion-health-collector" "$PREFIX/bin/nvcurve" "$PREFIX/bin/centurion-gamemode" "$PREFIX/bin/centurion-intel-uv" "$PREFIX/bin/centurion-autotune" "$PREFIX/bin/centurion-calibrate" "$PREFIX/bin/centurion-netguard" /etc/init.d/centurion-netguard "$UNITDIR/centurion-netguard.service" /etc/init.d/centurion-calibrate-boot "$UNITDIR/centurion-calibrate-boot.service" \
-      /etc/init.d/centurion-tune /etc/init.d/centurion-intel-uv /etc/init.d/centurion-intel-uv-daemon /etc/init.d/centurion-boot-guard {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/50-centurion-intel-uv \
-      "$PREFIX/share/applications/centurion.desktop" \
-      "$PREFIX/share/icons/hicolor/scalable/apps/centurion.svg" \
-      "$PREFIX/share/polkit-1/actions/com.centurion.policy" \
-      /etc/xdg/autostart/centurion.desktop /etc/xdg/autostart/centurion-health-collector.desktop \
-      /etc/polkit-1/rules.d/49-centurion.rules /etc/init.d/nvcurve-autoload
-rm -f "${UDEVDIR:-$PREFIX/lib/udev/rules.d}/70-centurion-lighting.rules" "${UDEVDIR:-$PREFIX/lib/udev/rules.d}/90-centurion-dgpu.rules"
+rm -f "${files[@]}"
 command -v udevadm >/dev/null && udevadm control --reload 2>/dev/null || true
-rm -f "$UNITDIR/nvcurve-autoload.service" "$UNITDIR/centurion-tune.service" "$UNITDIR/centurion-intel-uv.service" "$UNITDIR/centurion-intel-uv-daemon.service" "$UNITDIR/centurion-boot-guard.service"
 # Boot-guard state goes; the BIOS memory-timing backups (AodSetupRpl-*) stay:
 # they are the only copy of the variable from before an edit.
 rm -f /var/lib/centurion/boot-guard.json /var/lib/centurion/boot-guard.json.tmp \

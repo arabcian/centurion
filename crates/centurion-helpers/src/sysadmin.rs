@@ -1,7 +1,7 @@
 //! sysadmin-helper / sysadmin-config-helper: the system changes Health → System tools and the Health pages offer.
 //! The two binaries split the operations (see src/bin/sysadmin-helper.rs): CONFIG_OPS go through
 //! sysadmin-config-helper (com.centurion.sysadmin.config, the password every time), the rest through
-//! sysadmin-helper (com.centurion.sysadmin, the password then polkit's keep window).
+//! sysadmin-helper (com.centurion.sysadmin, the password every time too).
 //! Every operation has a fixed target:
 //!   - one-shot actions (TRIM, drop caches, a SMART self-test, load / unload a module);
 //!   - a fixed table of runtime sysfs knobs, each with its own value check (`sysfs_set`);
@@ -335,7 +335,7 @@ fn check_modprobe_hook(n: usize, line: &str) -> Result<(), String> {
 fn current_text(c: &Conf) -> String { std::fs::read_to_string(c.path).unwrap_or_default() }
 
 fn find_bin(name: &str) -> Option<PathBuf> {
-    BIN_DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(BIN_DIRS, name)
 }
 
 /// Runs a trusted system binary with a clean environment; (success, stdout+stderr), killed after `secs`.

@@ -2,6 +2,8 @@
 //! mount namespace, where /etc is a tmpfs of links, /run and /var/lib are empty and /sys
 //! holds only a supported model's name: nothing reaches this machine.
 
+mod common;
+
 use serde_json::{json, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -22,26 +24,7 @@ echo 'Legion Pro 7 16AFR10H' > /sys/class/dmi/id/product_version
 exec "$@"
 "#;
 
-fn isolated(test: &str, body: fn()) {
-    if std::env::var_os("CENTURION_RESTORE_LAB").is_some() { return body(); }
-    let mut unshare = vec!["--mount", "--propagation", "private"];
-    if unsafe { libc::geteuid() } != 0 { unshare.push("--map-root-user"); }
-    let enter = |command: &[&std::ffi::OsStr]| {
-        let mut c = Command::new("unshare");
-        c.args(&unshare).args(["sh", "-c", SETUP, "sh"]).args(command).env("CENTURION_RESTORE_LAB", "1").env_remove("PKEXEC_UID");
-        c
-    };
-    let probe = enter(&["true".as_ref()]).output();
-    if !probe.as_ref().is_ok_and(|o| o.status.success()) {
-        assert!(std::env::var_os("CENTURION_REQUIRE_NAMESPACE").is_none(), "no private mount namespace: {probe:?}");
-        eprintln!("{test}: skipped, no private mount namespace here: {probe:?}");
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let out = enter(&[exe.as_os_str(), "--exact".as_ref(), test.as_ref(), "--nocapture".as_ref()]).output().unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && text.contains("1 passed"), "{text}");
-}
+fn isolated(test: &str, body: fn()) { common::isolated(SETUP, test, &[("test", &[], body)]) }
 
 /// Stdin stays open until the answer is there: closing it cancels.
 fn helper(request: Value) -> Value {
