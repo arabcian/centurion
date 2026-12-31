@@ -949,9 +949,7 @@ void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Don
     if (proc_) return failNow(QStringLiteral("another backup job is running"));
     if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return failNow(QStringLiteral("disabled during the PGO training run"));
     if (!QFileInfo(helper()).isExecutable()) return failNow(QStringLiteral("backup-helper is not installed (") + helper() + QLatin1Char(')'));
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     if (root && pkexec.isEmpty()) return failNow(tr("pkexec was not found. Install polkit (%1).").arg(systools::installCommand(QStringLiteral("pkexec"))));
 
     // Parented to the app: a root child cannot be killed from here, and a

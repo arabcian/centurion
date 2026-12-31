@@ -1298,9 +1298,7 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
 
 void NvidiaTab::startSensorStream() {
     if (retiringSensorStream_ || sensorStream_) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     const QString helper = privileged::helperPath(QStringLiteral("nvcurve-sensors"));
     if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) {
         streamFailed_ = true;

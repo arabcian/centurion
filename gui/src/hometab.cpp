@@ -2173,9 +2173,7 @@ void HomeTab::invalidateEc() {
 
 void HomeTab::startEcStream(bool interactive) {
     if (sleeping_ || ecStream_ || ecGaveUp_ || monoMs() < ecRetryAt_ || (!interactive && !silentAccess())) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     const QString helper = privileged::helperPath(QStringLiteral("legion-ec-sensors"));
     if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) { ecRetryAt_ = monoMs() + 60000; return; }
     // Parented to the app, not the tab: once pkexec has exec'd the root helper

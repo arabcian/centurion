@@ -1228,9 +1228,7 @@ void IntelTab::stopMonitor() {
 
 void IntelTab::startMonitorStream() {
     if (monStream_) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     if (pkexec.isEmpty() || !QFileInfo(helperPath()).isFile()) { monStreamFailed_ = true; startMonitor(); return; }
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
     // we cannot kill it (EPERM), and a QProcess destructor would block the GUI

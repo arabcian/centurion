@@ -137,13 +137,6 @@ static const QString GAMEMODE = QStringLiteral("/usr/bin/centurion-gamemode");
 // centurion-calibrate is installed to bin/ (ebuild dobin, install-files.sh), not the helper dir.
 // A fixed path: pkexec runs it as root, so it is never resolved through $PATH.
 static const QString CALIBRATE = QStringLiteral("/usr/bin/centurion-calibrate");
-
-// Fixed pkexec locations, like privileged.cpp: never resolved through $PATH.
-static QString pkexecPath() {
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) return QString::fromLatin1(c);
-    return {};
-}
 // centurion-gamemode PRE/WRAP apply these curve profiles (exact name) when enabled.
 static const QString UNDERVOLT_PROFILE = QStringLiteral("GAMING");
 static const QString NVCURVE_PROFILES = QStringLiteral("/etc/nvcurve/profiles");
@@ -4632,7 +4625,7 @@ void OptimizeTab::importFieldData() {
         QMessageBox::warning(this, tr("Import game telemetry"), tr("Select at most four logs per import."));
         return;
     }
-    const QString pkexec = pkexecPath();
+    const QString pkexec = privileged::pkexecPath();
     if (!QFileInfo(CALIBRATE).isExecutable() || pkexec.isEmpty()) {
         QMessageBox::warning(this, tr("Import game telemetry"), tr("centurion-calibrate or pkexec is not installed."));
         return;
