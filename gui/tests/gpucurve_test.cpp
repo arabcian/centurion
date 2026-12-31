@@ -1508,7 +1508,7 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             CHECK(lock.unlocked() && key("Reset Graph")->isEnabled() && offsets() == before);
             return EXIT_SUCCESS;
         }},
-        {"a saved profile goes to the GPU only after the PIN", [&] {
+        {"a saved profile that is not approved asks for the PIN", [&] {
             fresh();
             auto &lock = unlock::Manager::instance();
             lock.lock(false);
@@ -1520,7 +1520,10 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             saved->setCurrentIndex(saved->findData("Saved"));
             helperCalls.clear();
             key("Apply Profile")->click();
-            CHECK(pendingOp == QStringLiteral("pin_status") && helperCalls.size() == 1);
+            // Approved or not is root's answer. Approved: applied while locked, without the PIN.
+            CHECK(pendingOp == QStringLiteral("apply_named_profile") && !lock.unlocked());
+            reply({{"ok", false}, {"locked", true}, {"error", "locked"}});
+            CHECK(waitFor([] { return pendingOp == QStringLiteral("pin_status"); }, 2000));
             unlockUi(&window);
             CHECK(lock.unlocked() && waitFor([] { return pendingOp == QStringLiteral("apply_named_profile"); }, 2000));
             reply({{"ok", false}, {"error", "not here"}});

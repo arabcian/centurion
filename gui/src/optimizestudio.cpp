@@ -303,7 +303,6 @@ void Page::showSide(QWidget *from) {
 }
 
 void Page::setView(View view) {
-    if (view == View::Presets && view_ != view) Q_EMIT tab_->approvalCountRequested();
     view_ = view;
     { const QSignalBlocker b(tabs_); tabs_->setCurrentIndex(int(view)); }
     left_->setCurrentIndex(int(view));
@@ -755,10 +754,7 @@ void Page::act() {
     if (view_ == View::Presets) {
         const QString name = preset_;
         const QJsonObject preset = tab_->presetObject(name);
-        if (OptimizeTab::storeFresh(name, preset)) {
-            whenUnlocked([this, still, trial] { still([&](const Shown &s) { write(s, trial); }); });
-            return;
-        }
+        if (OptimizeTab::storeFresh(name, preset)) { write(now, trial); return; }
         whenUnlocked([this, still, name, preset, trial] {
             if (preset != tab_->presetObject(name)) {
                 say(tr("Preset changed during unlock. Review it before approving."), theme::WARN, 0);

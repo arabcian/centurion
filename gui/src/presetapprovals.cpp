@@ -212,7 +212,7 @@ void showList(QWidget *parent, const Actions &actions) {
         "• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.\n"
         "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).\n"
         "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
-        "• GPU profile: apply it once on the GPU Curve page.\n"
+        "• GPU profile: apply it once on the GPU Curve page, and again after its values change.\n"
         "Built-in presets that you have not used are not listed."));
     steps->setWordWrap(true);
     layout->addWidget(steps);

@@ -7,7 +7,7 @@
 //!   centurion-gamemode POST                     the last POST restores the originals
 //!   centurion-gamemode RUN  [preset] [--] cmd…  nice/autogroup boost + CCD affinity, then exec
 //!   centurion-gamemode WRAP [preset] [--] cmd…  PRE + RUN + POST around one command (Steam: %command%)
-//!   centurion-gamemode APPLY preset             apply as a manual (non-refcounted) change; refused outside the unlocked window
+//!   centurion-gamemode APPLY preset             apply as a manual (non-refcounted) change
 //!   centurion-gamemode UNDERVOLT                apply the "GAMING" CPU/GPU curve presets now
 //!   centurion-gamemode SCENE name               apply a saved scene now (all components)
 //!   centurion-gamemode RESTORE                  restore everything now

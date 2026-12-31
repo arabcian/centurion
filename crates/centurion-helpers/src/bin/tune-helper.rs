@@ -59,7 +59,6 @@
 //!   {"op":"boot"}                                      apply the boot preset (OpenRC service) + saved wake sources
 //!   {"op":"wakeup_set","device":"XHC0","enabled":bool} tune-helper only: ACPI wake source on/off, remembered for every boot
 //!   {"op":"apply_preset","preset":"name","mode":"manual"|"game","replace":bool,"soft_park":bool,"owner_pid":N}
-//!       through pkexec, any mode but "game" needs the unlocked window
 //!   {"op":"apply_scene_preset","preset":"name"|null}  with replace; risky values only if confirmed on this computer
 //!       like apply, but the values are read from the root-owned store /etc/centurion/presets/<name>.json,
 //!       never from the request ("preset":null with replace:true = no preset: restore what the previous one set)
@@ -170,7 +169,7 @@ const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "calibrate_now", "
 const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
 
 /// Ops tune-profile-helper serves as root. None can put a value on the kernel that the user has not approved:
-/// stored presets by name (by hand only from the unlocked window), restoring saved originals, game-session bookkeeping, fixed read-only tools, and the
+/// stored presets by name, restoring saved originals, game-session bookkeeping, fixed read-only tools, and the
 /// root-owned boot preset. (Read-only ops that need no root are answered before this check.)
 const PROFILE_OPS: &[&str] = &["pin_status", "scene_approvals", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "tune_keep", "tune_revert", "boost", "isolate_join", "zram", "tool", "boot"];
 
@@ -3151,11 +3150,6 @@ fn run() -> Value {
         // Back to the recorded originals only, like "restore": centurion-safe-mode runs without the PIN.
         let restore_all = op == "testing_restore" && req["all"] == true;
         if let Some(r) = (!restore_all).then(|| centurion_helpers::unlock::refuse(authorization)).flatten() { return r; }
-    }
-    // A stored preset applied by hand needs the live window grant as well. Game mode and scenes apply approved presets
-    // while nobody is at the window; the boot service does not come through pkexec.
-    if op == "boot" || (op == "apply_preset" && req["mode"] != "game") {
-        if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

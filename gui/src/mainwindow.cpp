@@ -1260,7 +1260,7 @@ void MainWindow::collectApprovals(std::function<void(const presetapprovals::Repo
                 if (approved.at(i).toBool()) continue;
                 const auto &[scene, request, game] = asked.at(i);
                 if (game) {
-                    trials.append({Waiting::GameGpu, scene, tr("Never applied from the unlocked window"), tr("Game launches")});
+                    trials.append({Waiting::GameGpu, scene, tr("Not applied with these values from the unlocked window"), tr("Game launches")});
                     continue;
                 }
                 if (request.tested) {
