@@ -13,17 +13,18 @@ import shutil
 import subprocess
 import tempfile
 
+from sourcebody import body
+
 root = Path(__file__).resolve().parents[1]
 source = (root / 'src/costrategy.cpp').read_text()
 header = (root / 'src/costrategy.h').read_text()
-function = re.search(r'int Search::Walk::coreCandidate\(int limit, Tuning tuning\) const \{.*?\n\}', source, re.S)
+functions = '\n'.join(body(source, signature) for signature in (
+    'int Search::Walk::coreCandidate(', 'void Search::Walk::report(', 'void Search::Walk::guard('))
 tuning = re.search(r'struct Tuning \{.*?\n\};', header, re.S)
 walk = re.search(r'    struct Walk \{.*?\n    \};', header, re.S)
-assert function and tuning and walk, 'native test could not locate current search implementation'
-# The simulation below mirrors Search::report() (Stage::PerCore) and setStart(); fail if they change.
-for fragment in ['if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }', 'w.floor = std::max(w.floor, cand_);',
-                 'if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;\n            else w.up = true;',
-                 'per_[i].start = std::clamp(value, limit_, 0);', 'all_.floor = std::clamp(limit_, -50, -1) - 1;', 'per_.append(Walk{0, all_.floor, true, false, false});']:
+assert tuning and walk, 'native test could not locate current search implementation'
+# The simulation below sets a walk up like setStart() and the constructor; fail if they change.
+for fragment in ['per_[i].start = std::clamp(value, limit_, 0);', 'all_.floor = std::clamp(limit_, -50, -1) - 1;', 'per_.append(Walk{0, all_.floor, true, false, false});']:
     assert fragment in source, f'costrategy.cpp changed: {fragment!r}'
 compiler = shutil.which('g++')
 if compiler is None:
@@ -34,14 +35,7 @@ code = '#include <algorithm>\n#include <cassert>\n#include <cstdio>\n#include <s
 struct Search {
 ''' + walk.group() + '''
 };
-''' + function.group() + r'''
-// Search::report(), per-core stage.
-static void report(Search::Walk &w, int cand, bool pass, bool refine) {
-    w.seeded = true;
-    if (pass) { w.pass = cand; if (w.up) { w.done = !refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; } }
-    else { w.floor = std::max(w.floor, cand); if (w.pass < 0) w.done = !refine || w.pass <= w.floor + 1; else w.up = true; }
-}
-
+''' + functions + r'''
 int main() {
     long cases = 0, probes = 0;
     int maxProbes = 0;
@@ -62,7 +56,7 @@ int main() {
                         if (n == 0) assert(c == (start < 0 ? start : std::max(-step, limit)));
                         assert(c < 0 && c >= limit && c > w.floor && c < w.pass);
                         assert(seen.insert(c).second && "a value was probed twice");
-                        report(w, c, c >= stable, t.refine);
+                        w.report(c, c >= stable, t.refine);
                         ++n;
                         assert(n < 70);
                         if (w.done) break;
@@ -79,10 +73,10 @@ int main() {
         Search::Walk w{0, -51, true, false, false};
         w.start = -15;
         assert(w.coreCandidate(-50, {-5, 5}) == -15);
-        report(w, -15, true, false);
+        w.report(-15, true, false);
         assert(w.coreCandidate(-50, {-5, 5}) == -20);
         assert(w.coreCandidate(-50, {-5, 9}) == -24);
-        report(w, -24, false, false);  // first failure after a pass: done, result -15
+        w.report(-24, false, false);  // first failure after a pass: done, result -15
         assert(w.done && w.pass == -15 && w.coreCandidate(-50, {-5, 1}) > 0);
     }
     {
@@ -91,10 +85,10 @@ int main() {
         w.start = -5;
         const Tuning t{-5, 5, true};
         assert(w.coreCandidate(-50, t) == -5);
-        report(w, -5, true, true);
+        w.report(-5, true, true);
         assert(w.coreCandidate(-50, t) == -10);
-        report(w, -10, true, true);
-        report(w, -15, false, true);  // coarse failure: refine between -10 and -15
+        w.report(-10, true, true);
+        w.report(-15, false, true);  // coarse failure: refine between -10 and -15
         assert(w.coreCandidate(-50, t) == -11);
     }
     std::printf("PASS: %ld native per-core walks, %ld probes, max %d probes/core\n", cases, probes, maxProbes);
