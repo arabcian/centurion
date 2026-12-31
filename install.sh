@@ -83,6 +83,13 @@ if (( BUILD )); then
         fi
         PROFDATA=$(llvm_find llvm-profdata || true)
         if [[ -z $PROFDATA ]] && (( PGO )); then echo "!! llvm-profdata not found — building without PGO" >&2; PGO=0; fi
+        # Its profiling runtime is a package of its own on some distributions; without it the training build fails at the link.
+        if (( PGO )); then
+            probe=$(mktemp)
+            "$CLANGXX" -x c++ -fprofile-generate ${LLDBIN:+--ld-path="$LLDBIN"} -o "$probe" - <<<'int main() {}' 2>/dev/null \
+                || { echo "!! clang's profiling runtime (compiler-rt) not found — building without PGO" >&2; PGO=0; }
+            rm -f "$probe"
+        fi
     fi
     # A build dir configured with the other compiler cannot be reused.
     for d in gui/build gui/build-pgo; do

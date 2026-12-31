@@ -8,7 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: packages and the clang build
 - **`install-clang.sh` works again.** It stopped with "Permission denied" before it built anything, because `install.sh` is not marked as executable.
 - **Clang PGO:** when the training leaves a profile that `llvm-profdata` cannot read, the installer builds without it, as it already does when there is
-  no profile. It used to stop.
+  no profile. It used to stop. A clang without its profiling runtime (`compiler-rt`, a package of its own on Debian and Ubuntu) is noticed before the
+  build, not after the first half of it.
 - **`centurion-health-collector`** gets the same hardening as the window: stack protector, FORTIFY, full RELRO, CET. Only the Arch, Fedora and Gentoo
   packages had some of it, from the distribution's own flags.
 - **Arch:** the `centurion` package builds the current main (22e41bc). Neither package makes an empty `-debug` package any more.
