@@ -1100,6 +1100,122 @@ pub fn check_with_expected(values: &serde_json::Map<String, Value>, expected: &s
     }
 }
 
+/// A validated request row: the knob, the value, whether it is written through WMAE, and the sysfs value read
+/// during validation.
+#[derive(Clone, Copy)]
+struct Limit<'a> { key: &'a str, f: &'static Feat, v: i64, wmae: bool, cur: Option<i64> }
+
+fn read_limit(f: &Feat, wmae: bool) -> Option<i64> {
+    if wmae { wmae_get(f.id).ok() } else { sysfs_read(f.attr).map(|s| s.cur) }
+}
+
+/// Every check that needs only this row; nothing is written.
+fn check_limit<'a>(key: &'a str, jv: &Value) -> Result<Limit<'a>, String> {
+    let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
+    let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
+    if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
+    if is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
+    if needs_full_adapter(f) && charger_weak() != Some(false) { return Err(format!("{}: {WEAK_ADAPTER}", f.label)); }
+    // One sysfs read decides the channel (as use_wmae does) and gives the range: every
+    // current_value read of a firmware attribute is a WMI call into the EC.
+    let via_acpi = owned_by_wmae(f);
+    let sys = if via_acpi { None } else { sysfs_read(f.attr) };
+    let wmae = via_acpi || (f.id != 0 && sys.is_none());
+    if !via_acpi && wmae && !verified_ids().contains(&f.id) {
+        return Err(format!("{}: sysfs attribute missing and the WMAE fallback was never verified \
+            against it on this machine/BIOS; refusing", f.label));
+    }
+    if wmae {
+        if !power_wmae_access(f) {
+            return Err(format!("{key}: firmware write capability unavailable"));
+        }
+        if via_acpi {
+            let list = allowed_values(f);
+            refuse_unlisted(f, v, list.as_deref())?;
+            let own = kwcn_limit(f.attr).is_some();
+            if own { refuse_off_range(f, v, firmware_range(f))?; }
+            if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
+                if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
+                    return Err(format!("{key}: outside firmware range or step"));
+                }
+            } else if !own && list.is_none() && !crate::machine::verified_firmware() {
+                return Err(format!("{key}: model-specific power range unavailable"));
+            }
+        }
+        // No firmware range here; a sanity clamp so a typo can't send
+        // something absurd to the EC. cTGP: the GPU's own vBIOS maximum
+        // (nvidia-smi Max Power Limit, minus the Dynamic Boost headroom it
+        // includes) when the driver can report it — a cTGP above what the
+        // board is designed to deliver is never a valid target — else
+        // the wide sanity ceiling.
+        let cap = if f.key == "ctgp" {
+            write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?.min(f.hi)
+        } else { f.hi };
+        if v < f.lo || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, f.lo, f.unit)); }
+    } else {
+        // Same check sysfs_write() does at write time, done here too so
+        // a bad sysfs value rejects the whole request before any WMAE
+        // knob (sorted earlier, e.g. ctgp before spl) has been written.
+        let r = sys.as_ref().ok_or_else(|| format!("{}: attribute not present", f.attr))?;
+        if !r.ranged && !crate::machine::verified_firmware() { return Err(format!("{key}: missing model limits")); }
+        let (lo, hi) = if r.ranged { (r.min.max(f.lo), r.max.min(f.hi)) } else { (f.lo, f.hi) };
+        if v < lo || v > hi { return Err(format!("{}: {v} outside {lo}..{hi} {}", f.label, f.unit)); }
+        if r.ranged && r.step > 1 && (v - r.min) % r.step != 0 {
+            return Err(format!("{}: {v} is not on the firmware's {}-step grid from {}", f.label, r.step, r.min));
+        }
+    }
+    Ok(Limit { key, f, v, wmae, cur: sys.map(|r| r.cur) })
+}
+
+/// Write one row and read it back. A row that may have reached the hardware is added to `attempted` first.
+fn write_limit(l: Limit, original: Option<i64>, expected_wmae: Option<i64>, attempted: &mut Vec<(&'static Feat, bool, Option<i64>)>) -> Result<String, String> {
+    let Limit { f, v, wmae, .. } = l;
+    if wmae {
+        if !acpi_available() { return Err("acpi_call not available".into()); }
+        // Preflight: the id must answer a read on this firmware before it is written.
+        let before = wmae_get(f.id).map_err(|e| format!("{}: WMAE id not readable on this firmware ({e}); refusing to write", f.label))?;
+        if expected_wmae.is_some_and(|expected| expected != before) {
+            return Err("WMAE limit changed. Refresh before applying.".into());
+        }
+        if expected_wmae.is_some() && v == before {
+            return Ok(format!("{} = {} {} (WMAE)", f.label, before, f.unit));
+        }
+        if Some(before)!=original {return Err("WMAE ownership changed".into());}
+        attempted.push((f,wmae,original));
+        wmae_set(f.id, v)?;
+        let mut back = wmae_get(f.id)?;
+        if back != v {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            back = wmae_get(f.id)?;
+        }
+        if back != v { return Err(format!("readback {back} ≠ {v}")); }
+        Ok(format!("{} = {} {} (WMAE)", f.label, back, f.unit))
+    } else {
+        attempted.push((f,wmae,original));
+        sysfs_write(f.attr, v)?;  // re-validates against the live range at write time
+        let back = sysfs_read(f.attr).map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))?;
+        if back != v { return Err(format!("readback {back} ≠ {v}")); }
+        Ok(format!("{} = {} {}", f.label, back, f.unit))
+    }
+}
+
+/// Undo the attempted rows, newest first. Returns one row each and whether all of them are back.
+fn roll_back(attempted: Vec<(&'static Feat, bool, Option<i64>)>) -> (Vec<Value>, bool) {
+    let mut rollback=Vec::new();
+    let mut restored=true;
+    for (f,wmae,original) in attempted.into_iter().rev() {
+        // Every row here was written under our lease: whatever stands there instead of the original (the firmware may
+        // have capped the request) or cannot be read is ours to take back.
+        if let Some(old)=original.filter(|&old|old>0 && read_limit(f, wmae)!=Some(old)) {
+            let _=if wmae {wmae_set(f.id,old)} else {sysfs_write(f.attr,old)};
+        }
+        let verified=original.is_some() && read_limit(f, wmae)==original;
+        restored &= verified;
+        rollback.push(json!({"key":f.key,"verified":verified}));
+    }
+    (rollback, restored)
+}
+
 // The Testing path sends an expected value for its single WMAE GPU limit.
 fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>, expected_map: Option<&serde_json::Map<String, Value>>, check_only: bool) -> Value {
     if !in_custom() { return json!({"ok":false,"error":"Firmware limits require the Custom platform profile"}); }
@@ -1110,67 +1226,10 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
 
     // Validate the whole request first: a bad value anywhere means nothing
     // is written, instead of a half-applied set of EC power limits.
-    // (key, knob, value, through WMAE, sysfs value read during validation)
-    let mut plan: Vec<(&String, &'static Feat, i64, bool, Option<i64>)> = Vec::with_capacity(values.len());
+    let mut plan: Vec<Limit> = Vec::with_capacity(values.len());
     for (key, jv) in values {
-        let checked = (|| {
-            let f = feat(key).ok_or_else(|| format!("unknown knob '{key}'"))?;
-            let v = jv.as_i64().ok_or_else(|| format!("{key}: not an integer"))?;
-            if v < 1 { return Err(format!("{}: {ZERO_REFUSED}", f.label)); }
-            if is_gpu(f) && !crate::dgpu_usable() { return Err(format!("{}: {GPU_OFF}", f.label)); }
-            if needs_full_adapter(f) && charger_weak() != Some(false) { return Err(format!("{}: {WEAK_ADAPTER}", f.label)); }
-            // One sysfs read decides the channel (as use_wmae does) and gives the range: every
-            // current_value read of a firmware attribute is a WMI call into the EC.
-            let via_acpi = owned_by_wmae(f);
-            let sys = if via_acpi { None } else { sysfs_read(f.attr) };
-            let wmae = via_acpi || (f.id != 0 && sys.is_none());
-            if !via_acpi && wmae && !verified_ids().contains(&f.id) {
-                return Err(format!("{}: sysfs attribute missing and the WMAE fallback was never verified \
-                    against it on this machine/BIOS; refusing", f.label));
-            }
-            if wmae {
-                if !power_wmae_access(f) {
-                    return Err(format!("{key}: firmware write capability unavailable"));
-                }
-                if via_acpi {
-                    let list = allowed_values(f);
-                    refuse_unlisted(f, v, list.as_deref())?;
-                    let own = kwcn_limit(f.attr).is_some();
-                    if own { refuse_off_range(f, v, firmware_range(f))?; }
-                    if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
-                        if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
-                            return Err(format!("{key}: outside firmware range or step"));
-                        }
-                    } else if !own && list.is_none() && !crate::machine::verified_firmware() {
-                        return Err(format!("{key}: model-specific power range unavailable"));
-                    }
-                }
-                // No firmware range here; a sanity clamp so a typo can't send
-                // something absurd to the EC. cTGP: the GPU's own vBIOS maximum
-                // (nvidia-smi Max Power Limit, minus the Dynamic Boost headroom it
-                // includes) when the driver can report it — a cTGP above what the
-                // board is designed to deliver is never a valid target — else
-                // the wide sanity ceiling.
-                let cap = if f.key == "ctgp" {
-                    write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?.min(f.hi)
-                } else { f.hi };
-                if v < f.lo || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, f.lo, f.unit)); }
-            } else {
-                // Same check sysfs_write() does at write time, done here too so
-                // a bad sysfs value rejects the whole request before any WMAE
-                // knob (sorted earlier, e.g. ctgp before spl) has been written.
-                let r = sys.as_ref().ok_or_else(|| format!("{}: attribute not present", f.attr))?;
-                if !r.ranged && !crate::machine::verified_firmware() { return Err(format!("{key}: missing model limits")); }
-                let (lo, hi) = if r.ranged { (r.min.max(f.lo), r.max.min(f.hi)) } else { (f.lo, f.hi) };
-                if v < lo || v > hi { return Err(format!("{}: {v} outside {lo}..{hi} {}", f.label, f.unit)); }
-                if r.ranged && r.step > 1 && (v - r.min) % r.step != 0 {
-                    return Err(format!("{}: {v} is not on the firmware's {}-step grid from {}", f.label, r.step, r.min));
-                }
-            }
-            Ok((f, v, wmae, sys.map(|r| r.cur)))
-        })();
-        match checked {
-            Ok((f, v, wmae, cur)) => plan.push((key, f, v, wmae, cur)),
+        match check_limit(key, jv) {
+            Ok(limit) => plan.push(limit),
             Err(m) => { all = false; results.push(json!({"what": key, "requested": jv, "ok": false, "message": m})); }
         }
     }
@@ -1180,7 +1239,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
 
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
-        .map(|(_, f, v, wmae, cur)| (f.attr, if *wmae { wmae_get(f.id).ok() } else { *cur }, *v)).collect();
+        .map(|l| (l.f.attr, if l.wmae { wmae_get(l.f.id).ok() } else { l.cur }, l.v)).collect();
     if let Some(refusal) = power_baseline_refusal(&keys) { return refusal; }
     if let Some(expected) = expected_map {
         for (key, value) in expected {
@@ -1201,64 +1260,21 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     let plan: Vec<_> = order.into_iter().map(|i| plan[i]).collect();
 
     let mut attempted = Vec::new();
-    for (key, f, v, wmae, _) in plan {
-        let original=keys.iter().find(|(attr,_,_)|*attr==f.attr).and_then(|(_,value,_)|*value);
-        let read=|| if wmae {wmae_get(f.id).ok()} else {sysfs_read(f.attr).map(|s|s.cur)};
-        if read()!=original || expected_wmae.is_some_and(|expected| Some(expected)!=original) {
+    for l in plan {
+        let original=keys.iter().find(|(attr,_,_)|*attr==l.f.attr).and_then(|(_,value,_)|*value);
+        if read_limit(l.f, l.wmae)!=original || expected_wmae.is_some_and(|expected| Some(expected)!=original) {
             all=false;
-            results.push(json!({"what":key,"ok":false,"message":"Power limit changed before apply"}));
+            results.push(json!({"what":l.key,"ok":false,"message":"Power limit changed before apply"}));
             break;
         }
-        let r = (|| {
-            if wmae {
-                if !acpi_available() { return Err("acpi_call not available".into()); }
-                // Preflight: the id must answer a read on this firmware before it is written.
-                let before = wmae_get(f.id).map_err(|e| format!("{}: WMAE id not readable on this firmware ({e}); refusing to write", f.label))?;
-                if expected_wmae.is_some_and(|expected| expected != before) {
-                    return Err("WMAE limit changed. Refresh before applying.".into());
-                }
-                if expected_wmae.is_some() && v == before {
-                    return Ok(format!("{} = {} {} (WMAE)", f.label, before, f.unit));
-                }
-                if Some(before)!=original {return Err("WMAE ownership changed".into());}
-                attempted.push((f,wmae,original));
-                wmae_set(f.id, v)?;
-                let mut back = wmae_get(f.id)?;
-                if back != v {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                    back = wmae_get(f.id)?;
-                }
-                if back != v { return Err(format!("readback {back} ≠ {v}")); }
-                Ok(format!("{} = {} {} (WMAE)", f.label, back, f.unit))
-            } else {
-                attempted.push((f,wmae,original));
-                sysfs_write(f.attr, v)?;  // re-validates against the live range at write time
-                let back = sysfs_read(f.attr).map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))?;
-                if back != v { return Err(format!("readback {back} ≠ {v}")); }
-                Ok(format!("{} = {} {}", f.label, back, f.unit))
-            }
-        })();
+        let r = write_limit(l, original, expected_wmae, &mut attempted);
         let failed = r.is_err();
         all &= !failed;
-        results.push(match r { Ok(m) => json!({"what": key, "ok": true, "message": m}),
-                               Err(m) => json!({"what": key, "ok": false, "message": m}) });
+        results.push(match r { Ok(m) => json!({"what": l.key, "ok": true, "message": m}),
+                               Err(m) => json!({"what": l.key, "ok": false, "message": m}) });
         if failed { break; }  // never keep writing EC limits after one failed
     }
-    let mut rollback=Vec::new();
-    let mut restored=true;
-    if !all {
-        for (f,wmae,original) in attempted.into_iter().rev() {
-            let read=|| if wmae {wmae_get(f.id).ok()} else {sysfs_read(f.attr).map(|s|s.cur)};
-            // Every row here was written under our lease: whatever stands there instead of the original (the firmware may
-            // have capped the request) or cannot be read is ours to take back.
-            if let Some(old)=original.filter(|&old|old>0 && read()!=Some(old)) {
-                let _=if wmae {wmae_set(f.id,old)} else {sysfs_write(f.attr,old)};
-            }
-            let verified=original.is_some() && read()==original;
-            restored &= verified;
-            rollback.push(json!({"key":f.key,"verified":verified}));
-        }
-    }
+    let (rollback, restored) = if all { (Vec::new(), true) } else { roll_back(attempted) };
     json!({"ok": all,"rollback":rollback,"rollback_verified":if all {None} else {Some(restored)}, "results": results, "custom": in_custom(),
            "note": if in_custom() { Value::Null } else { json!("Not in the Custom platform profile — the firmware overwrites these on the next profile change.") }})
 }
