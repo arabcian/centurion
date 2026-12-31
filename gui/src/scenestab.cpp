@@ -564,7 +564,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         if (filling_) return;
         QStringList order;
         for (int i=0; i<list_->count(); ++i) order << list_->item(i)->data(Qt::UserRole).toString();
-        QSettings(scenes::dir()+"/.cards.ini",QSettings::IniFormat).setValue("order",order);
+        scenes::setCardOrder(order);
     });
     connect(sceneSearch_, &QLineEdit::textChanged, this, &ScenesTab::filterList);
     list_->setFrameShape(QFrame::NoFrame);
@@ -945,9 +945,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
         if (hasUnappliedChanges()) { setStatus(tr("Save or discard edits first."),theme::WARN); return; }
         const auto n = loaded_.name;
-        QSettings settings(scenes::dir()+"/.cards.ini",QSettings::IniFormat);
-        settings.setValue("locks/"+n,!scenes::locked(n));
-        settings.sync();
+        scenes::setLocked(n, !scenes::locked(n));
         reloadList(n);
         updateDirty();
     });

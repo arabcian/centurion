@@ -712,6 +712,15 @@ int sceneEngineTest(int argc, char **argv) {
         fresh.name = "A";
         QString error;
         CHECK(scenes::save(fresh, &error) && !scenes::locked("A"));
+        const auto cards = [](const char *key) { return QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).value(key); };
+        scenes::setLocked("A", true);
+        CHECK(scenes::locked("A") && cards("locks/A") == QVariant("true"));
+        scenes::setLocked("A", false);
+        CHECK(!scenes::locked("A") && cards("locks/A") == QVariant("false"));
+        QStringList order = scenes::cardOrder();
+        std::reverse(order.begin(), order.end());
+        scenes::setCardOrder(order);
+        CHECK(order.size() > 1 && scenes::cardOrder() == order && cards("order").toStringList() == order);
     } else if (test == "tab") {  // SC-13, SC-14, SC-28, SC-30, SC-34
         // The login scene is applied 4 s after the start: let it finish, or it lands in the middle of the checks.
         QElapsedTimer login;

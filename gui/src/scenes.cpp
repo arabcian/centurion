@@ -317,18 +317,24 @@ QJsonObject sceneObject(const Scene &s) {
     if (!s.shortcut.isEmpty()) o["shortcut"] = s.shortcut;
     return o;
 }
+/// The order and the locks of the scene cards.
+static QString cardsFile() { return dir() + "/.cards.ini"; }
+
 bool locked(const QString &name) {
-    return validName(name) && QSettings(dir() + "/.cards.ini", QSettings::IniFormat)
-        .value("locks/" + name).toBool();
+    return validName(name) && QSettings(cardsFile(), QSettings::IniFormat).value("locks/" + name).toBool();
 }
+
+void setLocked(const QString &name, bool on) { QSettings(cardsFile(), QSettings::IniFormat).setValue("locks/" + name, on); }
 
 QStringList cardOrder() {
     auto remaining = names();
     QStringList result;
-    for (const auto &n : QSettings(dir() + "/.cards.ini", QSettings::IniFormat).value("order").toStringList())
+    for (const auto &n : QSettings(cardsFile(), QSettings::IniFormat).value("order").toStringList())
         if (remaining.removeOne(n)) result << n;
     return result + remaining;
 }
+
+void setCardOrder(const QStringList &order) { QSettings(cardsFile(), QSettings::IniFormat).setValue("order", order); }
 
 // Resolve locally. Never inherit code, shortcuts, presentation or automatic triggers.
 QMap<QString, QJsonValue> settings(const Scene &s) {
@@ -436,7 +442,7 @@ bool trackable(const Scene &resolved) { return trackedSubset(resolved).studio ==
 
 void dropStaleLock(const QString &name) {
     if (!validName(name) || QFileInfo::exists(sceneFile(name))) return;
-    QSettings(dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/" + name);
+    QSettings(cardsFile(), QSettings::IniFormat).remove("locks/" + name);
 }
 
 bool save(const Scene &s, QString *err) {
