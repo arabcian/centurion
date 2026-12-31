@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source wiring only, not a Qt runtime fixture or hardware test."""
 from pathlib import Path
+from sourcebody import body
 src=Path(__file__).resolve().parents[1]/'src'
 co=(src/'cosearchdialog.cpp').read_text()
 sc=(src/'scenes.cpp').read_text()
@@ -21,14 +22,14 @@ advanced = sc.split('const auto afterOffsets =',1)[1].split('if (!hasOffsets) { 
 assert advanced.index('!RyzenAdvanced::allowed(requestedMode,mode)') < advanced.index('ryzenAdvancedRequest(mode, targets)')
 assert advanced.index('RyzenAdvanced::forMode(mode, advanced)') < advanced.index('if (targets.isEmpty())') < advanced.index('ryzenAdvancedRequest(mode, targets)')
 assert 'ryzenAdvancedRequest(mode, advanced)' not in advanced
-assert '{"mode", mode}, {"target", targets}' in sc.split('static QJsonObject ryzenAdvancedRequest(',1)[1].split('\n}\n',1)[0]
+assert '{"mode", mode}, {"target", targets}' in body(sc,'static QJsonObject ryzenAdvancedRequest(')
 assert 'QStringLiteral("not_needed")' in advanced and 'request["approve"] = false;' in advanced
 assert '},{},cpuLease);' in advanced
 assert '}, {}, trackedCpuLease_);' in sc
 assert 'auto tracked = std::exchange(trackedDone_, {});' in sc
-finish=sc.split('void SceneEngine::finish()',1)[1].split('void SceneEngine::gpuDeferredFire()',1)[0]
+finish=body(sc,'void SceneEngine::finish()')
 assert finish.index('Q_EMIT finished(current_, ok_, log_);') < finish.index('if (tracked) tracked(outcomeReceipt, ok_);') < finish.index('busy_ = false;')
-next_step=sc.split('void SceneEngine::next()',1)[1].split('void SceneEngine::finish()',1)[0]
+next_step=body(sc,'void SceneEngine::next()')
 completion=next_step.split('step.apply([this, step,',1)[1]
 assert 'std::exchange(*completed,true)' in completion  # one completion per step
 assert 'generation!=transactionId_' in completion  # stale transaction ignored
@@ -50,7 +51,7 @@ on_timeout=li.split('QObject::connect(timer, &QTimer::timeout',1)[1].split('QObj
 assert 'finish(' not in on_timeout and 'proc->kill();' in on_timeout
 assert 'if (!state->failure.isEmpty()) r.error = state->failure;' in li
 assert 'reply.value("ok").isBool()' in li
-shutdown=co.split('bool CoSearchDialog::prepareForShutdown()',1)[1].split('void CoSearchDialog::reject()',1)[0]
+shutdown=body(co,'bool CoSearchDialog::prepareForShutdown()')
 assert 'if (!quitting_)' in shutdown and 'if (operationActive()) cancel();' in shutdown
 assert 'return !operationActive();' in shutdown
 assert 'blockingReset()' not in co
