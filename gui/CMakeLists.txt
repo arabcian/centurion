@@ -393,12 +393,14 @@ install(FILES data/centurion-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_
         RENAME centurion.desktop)
 install(FILES data/centurion.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
+# The report functions behind the Health pages; the collector and several tests build them too.
+set(CENTURION_DIAG_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp
+    src/systemdiagnostics.cpp src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp
+    src/coevidence.cpp src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
+
 # HC23 process samples while the user is logged in, with or without the window (Qt Core only, user rights).
 add_executable(centurion-health-collector src/healthcollector.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
-    src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp src/diagreport.cpp src/diagsources.cpp
-    src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp src/systemdiagnostics.cpp
-    src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp src/coevidence.cpp
-    src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
+    src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${CENTURION_DIAG_SOURCES})
 target_link_libraries(centurion-health-collector PRIVATE Qt6::Core)
 target_compile_definitions(centurion-health-collector PRIVATE QT_NO_KEYWORDS)
 target_compile_options(centurion-health-collector PRIVATE -Wall -Wextra -Wpedantic)
@@ -409,44 +411,49 @@ install(FILES data/centurion-health-collector.desktop DESTINATION ${CMAKE_INSTAL
 option(CENTURION_BUILD_TESTS "Build GUI unit tests" OFF)
 if(CENTURION_BUILD_TESTS)
     enable_testing()
-    add_executable(centurion-smartwatch-test tests/smartwatch_test.cpp src/smartwatch.cpp src/smartwatch.h)
-    target_link_libraries(centurion-smartwatch-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-smartwatch-test PRIVATE QT_NO_KEYWORDS CENTURION_SMART_TEST CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME smartwatch COMMAND centurion-smartwatch-test)
+    # A test program: SOURCES, linked with LIBS, compiled with QT_NO_KEYWORDS and DEFINITIONS.
+    # TEST <name> registers it with ctest, run without arguments; OFFSCREEN runs it without a display.
+    function(centurion_add_test target)
+        cmake_parse_arguments(PARSE_ARGV 1 arg "OFFSCREEN" "TEST;TIMEOUT" "SOURCES;LIBS;DEFINITIONS")
+        add_executable(${target} ${arg_SOURCES})
+        target_link_libraries(${target} PRIVATE ${arg_LIBS})
+        target_compile_definitions(${target} PRIVATE QT_NO_KEYWORDS ${arg_DEFINITIONS})
+        if(arg_TEST)
+            add_test(NAME ${arg_TEST} COMMAND ${target})
+        endif()
+        if(arg_TIMEOUT)
+            set_tests_properties(${arg_TEST} PROPERTIES TIMEOUT ${arg_TIMEOUT})
+        endif()
+        if(arg_OFFSCREEN)
+            set_tests_properties(${arg_TEST} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        endif()
+    endfunction()
+    centurion_add_test(centurion-smartwatch-test TEST smartwatch LIBS Qt6::Core
+        SOURCES tests/smartwatch_test.cpp src/smartwatch.cpp src/smartwatch.h
+        DEFINITIONS CENTURION_SMART_TEST CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     add_test(NAME smartdaily COMMAND centurion-smartwatch-test --daily)
     add_test(NAME smartgroups COMMAND centurion-smartwatch-test --groups)
     add_test(NAME smartsession COMMAND centurion-smartwatch-test --session)
     add_test(NAME smartcancel COMMAND centurion-smartwatch-test --cancel)
     set_tests_properties(smartwatch smartdaily smartgroups smartsession smartcancel PROPERTIES TIMEOUT 15)
-    add_executable(centurion-smarthistory-test tests/smarthistory_test.cpp src/smarthistory.cpp src/diagsources.cpp)
-    target_link_libraries(centurion-smarthistory-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-smarthistory-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME smarthistory COMMAND centurion-smarthistory-test)
+    centurion_add_test(centurion-smarthistory-test TEST smarthistory LIBS Qt6::Core
+        SOURCES tests/smarthistory_test.cpp src/smarthistory.cpp src/diagsources.cpp)
     add_test(NAME smartfifo COMMAND centurion-smarthistory-test --fifo)
     set_tests_properties(smartfifo PROPERTIES TIMEOUT 5)
-    add_executable(centurion-diagnostichistory-test tests/diagnostichistory_test.cpp src/diagreport.cpp src/diagsources.cpp)
-    target_link_libraries(centurion-diagnostichistory-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-diagnostichistory-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME diagnostichistory COMMAND centurion-diagnostichistory-test)
-    add_executable(centurion-historyio-test tests/historyio_test.cpp src/diagreport.cpp src/diagsources.cpp)
-    target_link_libraries(centurion-historyio-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-historyio-test PRIVATE QT_NO_KEYWORDS)
+    centurion_add_test(centurion-diagnostichistory-test TEST diagnostichistory LIBS Qt6::Core
+        SOURCES tests/diagnostichistory_test.cpp src/diagreport.cpp src/diagsources.cpp)
+    centurion_add_test(centurion-historyio-test LIBS Qt6::Core
+        SOURCES tests/historyio_test.cpp src/diagreport.cpp src/diagsources.cpp)
     foreach(store IN ITEMS co autotune diagnostic vf logs lookup)
         add_test(NAME historyio-${store} COMMAND centurion-historyio-test ${store})
         set_tests_properties(historyio-${store} PROPERTIES TIMEOUT 5)
     endforeach()
-    add_executable(centurion-kernelparamsmodel-test tests/kernelparamsmodel_test.cpp)
-    target_link_libraries(centurion-kernelparamsmodel-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-kernelparamsmodel-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME kernelparamsmodel COMMAND centurion-kernelparamsmodel-test)
-    add_executable(centurion-sysctltips-test tests/sysctltips_test.cpp src/sysctltips.h)
-    target_link_libraries(centurion-sysctltips-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-sysctltips-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME sysctltips COMMAND centurion-sysctltips-test)
-    add_executable(centurion-tur29-ui-test tests/tur29_ui_test.cpp)
-    target_link_libraries(centurion-tur29-ui-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-tur29-ui-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME tur29-ui COMMAND centurion-tur29-ui-test)
+    centurion_add_test(centurion-kernelparamsmodel-test TEST kernelparamsmodel LIBS Qt6::Core
+        SOURCES tests/kernelparamsmodel_test.cpp)
+    centurion_add_test(centurion-sysctltips-test TEST sysctltips LIBS Qt6::Core
+        SOURCES tests/sysctltips_test.cpp src/sysctltips.h)
+    centurion_add_test(centurion-tur29-ui-test TEST tur29-ui LIBS Qt6::Widgets
+        SOURCES tests/tur29_ui_test.cpp)
     find_package(Threads REQUIRED)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
@@ -494,9 +501,8 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-healthrefresh-test tests/healthrefresh_test.cpp)
     set_target_properties(centurion-healthrefresh-test PROPERTIES AUTOMOC OFF)
     add_test(NAME healthrefresh COMMAND centurion-healthrefresh-test)
-    add_executable(centurion-healthperf-test tests/healthperf_test.cpp src/perfprobe.h)
-    target_link_libraries(centurion-healthperf-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-healthperf-test PRIVATE QT_NO_KEYWORDS)
+    centurion_add_test(centurion-healthperf-test LIBS Qt6::Widgets
+        SOURCES tests/healthperf_test.cpp src/perfprobe.h)
     add_test(NAME healthperf-enabled COMMAND centurion-healthperf-test enabled)
     add_test(NAME healthperf-disabled COMMAND centurion-healthperf-test disabled)
     add_test(NAME healthperf-no-log COMMAND centurion-healthperf-test no-log)
@@ -527,52 +533,32 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME hwmonlocks COMMAND centurion-hometab-test --hwmon-locks)
     add_test(NAME discoverylocks COMMAND centurion-hometab-test --locks)
     set_tests_properties(hometab drivedialog overviewrefresh healthnavigation systeminfo sensorbatch sensorlifetime quickpanel setupwizard homedashboard livetiles dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-telemetryservice-test tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
-    target_link_libraries(centurion-telemetryservice-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME telemetryservice COMMAND centurion-telemetryservice-test)
-    set_tests_properties(telemetryservice PROPERTIES TIMEOUT 20)
-    add_executable(centurion-userhelper-test tests/userhelper_test.cpp src/userhelper.cpp src/userhelper.h src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-userhelper-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-userhelper-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME userhelper COMMAND centurion-userhelper-test)
-    set_tests_properties(userhelper PROPERTIES TIMEOUT 45)
-    add_executable(centurion-consolelog-test tests/consolelog_test.cpp src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-consolelog-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-consolelog-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME consolelog COMMAND centurion-consolelog-test)
-    set_tests_properties(consolelog PROPERTIES TIMEOUT 60)
-    add_executable(centurion-helperdrain-test tests/helperdrain_test.cpp src/helperdrain.h)
-    target_link_libraries(centurion-helperdrain-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-helperdrain-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME helperdrain COMMAND centurion-helperdrain-test)
-    set_tests_properties(helperdrain PROPERTIES TIMEOUT 60)
-    add_executable(centurion-presetapprovals-test tests/presetapprovals_test.cpp src/presetapprovals.cpp src/presetapprovals.h
-        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-presetapprovals-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-presetapprovals-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/presetapprovals-fixture" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
-    add_test(NAME presetapprovals COMMAND centurion-presetapprovals-test)
-    set_tests_properties(presetapprovals PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-privileged-lifecycle-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-privileged-lifecycle-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
-    add_test(NAME privileged-lifecycle COMMAND centurion-privileged-lifecycle-test)
-    set_tests_properties(privileged-lifecycle PROPERTIES TIMEOUT 80)
+    centurion_add_test(centurion-telemetryservice-test TEST telemetryservice TIMEOUT 20 LIBS Qt6::Core
+        SOURCES tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
+    centurion_add_test(centurion-userhelper-test TEST userhelper TIMEOUT 45 LIBS Qt6::Core
+        SOURCES tests/userhelper_test.cpp src/userhelper.cpp src/userhelper.h src/consolelog.cpp src/consolelog.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
+    centurion_add_test(centurion-consolelog-test TEST consolelog TIMEOUT 60 LIBS Qt6::Core
+        SOURCES tests/consolelog_test.cpp src/consolelog.cpp src/consolelog.h)
+    centurion_add_test(centurion-helperdrain-test TEST helperdrain TIMEOUT 60 LIBS Qt6::Core
+        SOURCES tests/helperdrain_test.cpp src/helperdrain.h)
+    centurion_add_test(centurion-presetapprovals-test TEST presetapprovals TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/presetapprovals_test.cpp src/presetapprovals.cpp src/presetapprovals.h
+        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h
+        DEFINITIONS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/presetapprovals-fixture" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    centurion_add_test(centurion-privileged-lifecycle-test TEST privileged-lifecycle TIMEOUT 80 LIBS Qt6::Core
+        SOURCES tests/privileged_lifecycle_test.cpp src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
 
-    add_executable(centurion-unlock-test tests/unlock_test.cpp src/unlock.cpp src/unlock.h
-        src/kernelparamspage.cpp src/kernelparamspage.h)
-    target_link_libraries(centurion-unlock-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-unlock-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME unlock COMMAND centurion-unlock-test)
-    set_tests_properties(unlock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 10)
+    centurion_add_test(centurion-unlock-test TEST unlock TIMEOUT 10 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/unlock_test.cpp src/unlock.cpp src/unlock.h
+        src/kernelparamspage.cpp src/kernelparamspage.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
 
-    add_executable(centurion-simulation-visual-test tests/simulation_visual_test.cpp
+    centurion_add_test(centurion-simulation-visual-test LIBS Qt6::Widgets
+        SOURCES tests/simulation_visual_test.cpp
         src/simulation.cpp src/simulation.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/vfcurvewidget.cpp src/vfcurvewidget.h src/i18n.cpp src/i18n.h)
-    target_link_libraries(centurion-simulation-visual-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-simulation-visual-test PRIVATE QT_NO_KEYWORDS)
     qt_add_resources(centurion-simulation-visual-test visualtheme PREFIX /theme BASE data/theme FILES
         data/theme/check.png data/theme/check@2x.png data/theme/check-light.png data/theme/check-light@2x.png data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png data/theme/chev-down-off.png data/theme/chev-down-off@2x.png)
@@ -605,127 +591,68 @@ if(CENTURION_BUILD_TESTS)
 
     add_executable(centurion-frametime-test tests/frametime_test.cpp src/frametime.h)
     add_test(NAME frametime COMMAND centurion-frametime-test)
-    add_executable(centurion-appearance-layout-test tests/appearance_layout_test.cpp src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
-    target_link_libraries(centurion-appearance-layout-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-appearance-layout-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME appearance-layout COMMAND centurion-appearance-layout-test)
-    set_tests_properties(appearance-layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-columnbox-test tests/columnbox_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-columnbox-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME columnbox COMMAND centurion-columnbox-test)
-    set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-dialogsizes-test tests/dialogsizes_test.cpp src/dialogsizes.h src/tablefit.h src/glyphs.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-dialogsizes-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-dialogsizes-test PRIVATE QT_NO_KEYWORDS)
+    centurion_add_test(centurion-appearance-layout-test TEST appearance-layout TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/appearance_layout_test.cpp src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
+    centurion_add_test(centurion-columnbox-test TEST columnbox TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/columnbox_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
+    centurion_add_test(centurion-dialogsizes-test LIBS Qt6::Widgets
+        SOURCES tests/dialogsizes_test.cpp src/dialogsizes.h src/tablefit.h src/glyphs.h src/theme.cpp src/theme.h)
     foreach(ui experimental classic)
         add_test(NAME dialogsizes-${ui} COMMAND centurion-dialogsizes-test ${ui})
         set_tests_properties(dialogsizes-${ui} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endforeach()
-    add_executable(centurion-columnturn-test tests/columnturn_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-columnturn-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-columnturn-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME columnturn COMMAND centurion-columnturn-test)
-    set_tests_properties(columnturn PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
-        src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)
-    target_compile_definitions(centurion-layoutrest-test PRIVATE QT_NO_KEYWORDS CENTURION_VERSION="fixture")
-    add_test(NAME layoutrest COMMAND centurion-layoutrest-test)
-    set_tests_properties(layoutrest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-outputtables-test tests/outputtables_test.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
-    target_link_libraries(centurion-outputtables-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-outputtables-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME outputtables COMMAND centurion-outputtables-test)
-    set_tests_properties(outputtables PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-calibrationdialog-test tests/calibrationdialog_test.cpp src/calibrationdialog.cpp src/calibrationdialog.h
+    centurion_add_test(centurion-columnturn-test TEST columnturn TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/columnturn_test.cpp src/experimentalui.h src/glyphs.h src/theme.cpp src/theme.h)
+    centurion_add_test(centurion-layoutrest-test TEST layoutrest TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets Qt6::Svg
+        SOURCES tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
+        src/theme.cpp src/theme.h
+        DEFINITIONS CENTURION_VERSION="fixture")
+    centurion_add_test(centurion-outputtables-test TEST outputtables TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/outputtables_test.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
+    centurion_add_test(centurion-calibrationdialog-test TEST calibration-dialog TIMEOUT 30 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/calibrationdialog_test.cpp src/calibrationdialog.cpp src/calibrationdialog.h
         src/calibrationplan.h src/consolelog.cpp src/consolelog.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-calibrationdialog-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-calibrationdialog-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME calibration-dialog COMMAND centurion-calibrationdialog-test)
-    set_tests_properties(calibration-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
-    add_executable(centurion-calibrationreportpage-test tests/calibrationreportpage_test.cpp
+    centurion_add_test(centurion-calibrationreportpage-test TEST calibration-report-page TIMEOUT 30 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/calibrationreportpage_test.cpp
         src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/consolelog.cpp src/consolelog.h
         src/charts.cpp src/charts.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-calibrationreportpage-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-calibrationreportpage-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME calibration-report-page COMMAND centurion-calibrationreportpage-test)
-    set_tests_properties(calibration-report-page PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
-    add_executable(centurion-workspacestate-test tests/workspacestate_test.cpp)
-    target_link_libraries(centurion-workspacestate-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-workspacestate-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME workspace-state COMMAND centurion-workspacestate-test)
-    set_tests_properties(workspace-state PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-navigationtargets-test tests/navigationtargets_test.cpp src/navigationtargets.h)
-    target_link_libraries(centurion-navigationtargets-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-navigationtargets-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME navigation-targets COMMAND centurion-navigationtargets-test)
-    set_tests_properties(navigation-targets PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-smulayout-test tests/smulayout_test.cpp src/smulayout.cpp src/smulayout.h)
-    target_link_libraries(centurion-smulayout-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-smulayout-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME smulayout COMMAND centurion-smulayout-test)
-    add_executable(centurion-lazywidget-test tests/lazywidget_test.cpp src/lazywidget.h)
-    target_link_libraries(centurion-lazywidget-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-lazywidget-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME lazywidget COMMAND centurion-lazywidget-test)
-    set_tests_properties(lazywidget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-blocklog-test tests/blocklog_test.cpp src/blocklog.cpp src/blocklog.h)
-    target_link_libraries(centurion-blocklog-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-blocklog-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME blocklog COMMAND centurion-blocklog-test)
-    add_executable(centurion-blacklistmodel-test tests/blacklistmodel_test.cpp src/blacklistmodel.h)
-    target_link_libraries(centurion-blacklistmodel-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-blacklistmodel-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME blacklistmodel COMMAND centurion-blacklistmodel-test)
-    set_tests_properties(blacklistmodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-nvregdialog-test tests/nvregdialog_test.cpp src/nvregdialog.cpp src/nvregdialog.h
-        src/theme.cpp src/theme.h src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-nvregdialog-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-nvregdialog-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME nvregdialog COMMAND centurion-nvregdialog-test)
-    set_tests_properties(nvregdialog PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-memorydialog-test tests/memorydialog_test.cpp src/memorydialog.cpp src/memorydialog.h
+    centurion_add_test(centurion-workspacestate-test TEST workspace-state OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/workspacestate_test.cpp)
+    centurion_add_test(centurion-navigationtargets-test TEST navigation-targets OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/navigationtargets_test.cpp src/navigationtargets.h)
+    centurion_add_test(centurion-smulayout-test TEST smulayout LIBS Qt6::Core
+        SOURCES tests/smulayout_test.cpp src/smulayout.cpp src/smulayout.h)
+    centurion_add_test(centurion-lazywidget-test TEST lazywidget OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/lazywidget_test.cpp src/lazywidget.h)
+    centurion_add_test(centurion-blocklog-test TEST blocklog LIBS Qt6::Core
+        SOURCES tests/blocklog_test.cpp src/blocklog.cpp src/blocklog.h)
+    centurion_add_test(centurion-blacklistmodel-test TEST blacklistmodel OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/blacklistmodel_test.cpp src/blacklistmodel.h)
+    centurion_add_test(centurion-nvregdialog-test TEST nvregdialog TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/nvregdialog_test.cpp src/nvregdialog.cpp src/nvregdialog.h
+        src/theme.cpp src/theme.h src/consolelog.cpp src/consolelog.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
+    centurion_add_test(centurion-memorydialog-test TEST memorydialog TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/memorydialog_test.cpp src/memorydialog.cpp src/memorydialog.h
         src/livetiles.cpp src/livetiles.h
-        src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-memorydialog-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-memorydialog-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME memorydialog COMMAND centurion-memorydialog-test)
-    set_tests_properties(memorydialog PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-combopopupdefer-test tests/combopopupdefer_test.cpp src/combopopupdefer.h)
-    target_link_libraries(centurion-combopopupdefer-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME combopopupdefer COMMAND centurion-combopopupdefer-test)
-    set_tests_properties(combopopupdefer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-bootmodel-test tests/bootmodel_test.cpp src/bootmodel.h)
-    target_link_libraries(centurion-bootmodel-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-bootmodel-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME bootmodel COMMAND centurion-bootmodel-test)
-    add_executable(centurion-measurements-test tests/measurements_test.cpp src/measurements.cpp src/measurements.h)
-    target_link_libraries(centurion-measurements-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-measurements-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME measurements COMMAND centurion-measurements-test)
+        src/theme.cpp src/theme.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
+    centurion_add_test(centurion-combopopupdefer-test TEST combopopupdefer OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/combopopupdefer_test.cpp src/combopopupdefer.h)
+    centurion_add_test(centurion-bootmodel-test TEST bootmodel LIBS Qt6::Core
+        SOURCES tests/bootmodel_test.cpp src/bootmodel.h)
+    centurion_add_test(centurion-measurements-test TEST measurements LIBS Qt6::Core
+        SOURCES tests/measurements_test.cpp src/measurements.cpp src/measurements.h)
     add_executable(centurion-curvefit-test tests/curvefit_test.cpp src/curvefit.h)
     add_test(NAME curvefit COMMAND centurion-curvefit-test)
-    add_executable(centurion-scenerules-test tests/scenerules_test.cpp src/scenerules.h)
-    target_link_libraries(centurion-scenerules-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-scenerules-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME scenerules COMMAND centurion-scenerules-test)
-    add_executable(centurion-scenepolicy-test tests/scenepolicy_test.cpp src/scenepolicy.h)
-    target_link_libraries(centurion-scenepolicy-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-scenepolicy-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME scenepolicy COMMAND centurion-scenepolicy-test)
-    add_executable(centurion-tlpprofile-test tests/tlpprofile_test.cpp src/platformprofile.cpp src/platformprofile.h src/profileverify.h)
-    target_link_libraries(centurion-tlpprofile-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-tlpprofile-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME tlpprofile COMMAND centurion-tlpprofile-test)
-    add_executable(centurion-theme-runtime-test tests/theme_runtime_test.cpp src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-theme-runtime-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-theme-runtime-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME theme-runtime COMMAND centurion-theme-runtime-test)
-    set_tests_properties(theme-runtime PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    centurion_add_test(centurion-scenerules-test TEST scenerules LIBS Qt6::Core
+        SOURCES tests/scenerules_test.cpp src/scenerules.h)
+    centurion_add_test(centurion-scenepolicy-test TEST scenepolicy LIBS Qt6::Core
+        SOURCES tests/scenepolicy_test.cpp src/scenepolicy.h)
+    centurion_add_test(centurion-tlpprofile-test TEST tlpprofile LIBS Qt6::Core
+        SOURCES tests/tlpprofile_test.cpp src/platformprofile.cpp src/platformprofile.h src/profileverify.h)
+    centurion_add_test(centurion-theme-runtime-test TEST theme-runtime OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/theme_runtime_test.cpp src/theme.cpp src/theme.h)
     add_executable(centurion-tuningviewstate-test tests/tuningviewstate_test.cpp src/tuningviewstate.h)
     target_link_libraries(centurion-tuningviewstate-test PRIVATE Qt6::Core)
     add_test(NAME tuningviewstate COMMAND centurion-tuningviewstate-test)
@@ -750,86 +677,50 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-draftidentity-test PRIVATE Qt6::Core)
     add_test(NAME draftidentity COMMAND centurion-draftidentity-test)
     # Health diagnostics (Evidence Lab, Investigations, System tools): pure report functions over fixtures.
-    set(DIAG_TEST_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp
-        src/systemdiagnostics.cpp src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp
-        src/coevidence.cpp src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
-    target_sources(centurion-simulation-visual-test PRIVATE ${DIAG_TEST_SOURCES})
-    add_executable(centurion-advanceddiagnostics-test tests/advanceddiagnostics_test.cpp ${DIAG_TEST_SOURCES})
-    target_link_libraries(centurion-advanceddiagnostics-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-advanceddiagnostics-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME advanceddiagnostics COMMAND centurion-advanceddiagnostics-test)
-    add_executable(centurion-healthcenter-test tests/healthcenter_test.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
-        src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${DIAG_TEST_SOURCES})
-    target_link_libraries(centurion-healthcenter-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-healthcenter-test PRIVATE QT_NO_KEYWORDS)
+    target_sources(centurion-simulation-visual-test PRIVATE ${CENTURION_DIAG_SOURCES})
+    centurion_add_test(centurion-advanceddiagnostics-test TEST advanceddiagnostics LIBS Qt6::Core
+        SOURCES tests/advanceddiagnostics_test.cpp ${CENTURION_DIAG_SOURCES})
+    centurion_add_test(centurion-healthcenter-test LIBS Qt6::Core
+        SOURCES tests/healthcenter_test.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
+        src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${CENTURION_DIAG_SOURCES})
     if(CENTURION_SANITIZE)  # a missing reading (NaN) made an integer; "undefined" leaves this check out
         target_compile_options(centurion-healthcenter-test PRIVATE -fsanitize=float-cast-overflow)
     endif()
     add_test(NAME healthcenter COMMAND centurion-healthcenter-test)
-    add_executable(centurion-healthevidence-test tests/healthevidence_test.cpp src/healthevidence.cpp src/healthevidence.h
-        src/diagreportview.h src/theme.cpp src/theme.h ${DIAG_TEST_SOURCES})
-    target_link_libraries(centurion-healthevidence-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-healthevidence-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent")
-    add_test(NAME healthevidence COMMAND centurion-healthevidence-test)
-    set_tests_properties(healthevidence PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-diagnostictools-test tests/diagnostictools_test.cpp ${DIAG_TEST_SOURCES})
-    target_link_libraries(centurion-diagnostictools-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS
-        REDACTION_SAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/tests/redaction-samples.tsv")
-    add_test(NAME diagnostictools COMMAND centurion-diagnostictools-test)
-    add_executable(centurion-testingmodel-test tests/testingmodel_test.cpp
+    centurion_add_test(centurion-healthevidence-test TEST healthevidence OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/healthevidence_test.cpp src/healthevidence.cpp src/healthevidence.h
+        src/diagreportview.h src/theme.cpp src/theme.h ${CENTURION_DIAG_SOURCES}
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent")
+    centurion_add_test(centurion-diagnostictools-test TEST diagnostictools LIBS Qt6::Core
+        SOURCES tests/diagnostictools_test.cpp ${CENTURION_DIAG_SOURCES}
+        DEFINITIONS REDACTION_SAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../crates/centurion-helpers/tests/redaction-samples.tsv")
+    centurion_add_test(centurion-testingmodel-test TEST health-testing-model LIBS Qt6::Core Qt6::DBus
+        SOURCES tests/testingmodel_test.cpp
         src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp)
-    target_link_libraries(centurion-testingmodel-test PRIVATE Qt6::Core Qt6::DBus)
-    target_compile_definitions(centurion-testingmodel-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME health-testing-model COMMAND centurion-testingmodel-test)
-    add_executable(centurion-testingknobdialog-test tests/testingknobdialog_test.cpp src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h src/acpievents.cpp src/acpievents.h src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h
-        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
-    target_link_libraries(centurion-testingknobdialog-test PRIVATE Qt6::Widgets Qt6::DBus)
-    target_compile_definitions(centurion-testingknobdialog-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
-    add_test(NAME health-testing-dialog COMMAND centurion-testingknobdialog-test)
-    set_tests_properties(health-testing-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
-    add_executable(centurion-gui-tests tests/int64spinbox_test.cpp src/int64spinbox.cpp src/int64spinbox.h)
-    target_link_libraries(centurion-gui-tests PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-gui-tests PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME int64spinbox COMMAND centurion-gui-tests)
-    add_executable(centurion-sleepadvice-test tests/sleepadvice_test.cpp src/sleepadvice.cpp src/sleepadvice.h)
-    target_link_libraries(centurion-sleepadvice-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-sleepadvice-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME sleepadvice COMMAND centurion-sleepadvice-test)
-    add_executable(centurion-flightrec-test tests/flightrec_test.cpp src/flightrec.cpp src/flightrec.h)
-    target_link_libraries(centurion-flightrec-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-flightrec-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME flightrec COMMAND centurion-flightrec-test)
-    add_executable(centurion-insights-test tests/insights_test.cpp src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
-    target_link_libraries(centurion-insights-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-insights-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME insights COMMAND centurion-insights-test)
-    set_tests_properties(insights PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-autotunereport-test tests/autotunereport_test.cpp src/autotunereport.cpp src/autotunereport.h)
-    target_link_libraries(centurion-autotunereport-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-autotunereport-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME autotunereport COMMAND centurion-autotunereport-test)
-    add_executable(centurion-report-features-test tests/report_features_test.cpp src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp)
-    target_link_libraries(centurion-report-features-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-report-features-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME report-features COMMAND centurion-report-features-test)
-    add_executable(centurion-memtest-test tests/memtest_test.cpp src/memtest.cpp src/memtest.h)
-    target_link_libraries(centurion-memtest-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-memtest-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME memtest COMMAND centurion-memtest-test)
-    add_executable(centurion-gpustress-test tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h src/curvehistory.cpp src/curvehistory.h)
-    target_link_libraries(centurion-gpustress-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-gpustress-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME gpustress COMMAND centurion-gpustress-test)
-    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
-    target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
-    target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
-    add_executable(centurion-screeneffects-test tests/screeneffects_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
-    target_link_libraries(centurion-screeneffects-test PRIVATE Qt6::Gui)
-    target_compile_definitions(centurion-screeneffects-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
+    centurion_add_test(centurion-testingknobdialog-test TEST health-testing-dialog TIMEOUT 120 OFFSCREEN LIBS Qt6::Widgets Qt6::DBus
+        SOURCES tests/testingknobdialog_test.cpp src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h src/acpievents.cpp src/acpievents.h src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h
+        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    centurion_add_test(centurion-gui-tests TEST int64spinbox LIBS Qt6::Widgets
+        SOURCES tests/int64spinbox_test.cpp src/int64spinbox.cpp src/int64spinbox.h)
+    centurion_add_test(centurion-sleepadvice-test TEST sleepadvice LIBS Qt6::Core
+        SOURCES tests/sleepadvice_test.cpp src/sleepadvice.cpp src/sleepadvice.h)
+    centurion_add_test(centurion-flightrec-test TEST flightrec LIBS Qt6::Core
+        SOURCES tests/flightrec_test.cpp src/flightrec.cpp src/flightrec.h)
+    centurion_add_test(centurion-insights-test TEST insights OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/insights_test.cpp src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
+    centurion_add_test(centurion-autotunereport-test TEST autotunereport LIBS Qt6::Core
+        SOURCES tests/autotunereport_test.cpp src/autotunereport.cpp src/autotunereport.h)
+    centurion_add_test(centurion-report-features-test TEST report-features LIBS Qt6::Core
+        SOURCES tests/report_features_test.cpp src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp)
+    centurion_add_test(centurion-memtest-test TEST memtest LIBS Qt6::Core
+        SOURCES tests/memtest_test.cpp src/memtest.cpp src/memtest.h)
+    centurion_add_test(centurion-gpustress-test TEST gpustress LIBS Qt6::Core
+        SOURCES tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h src/curvehistory.cpp src/curvehistory.h)
+    centurion_add_test(centurion-lightingframes-test TEST lightingframes LIBS Qt6::Gui
+        SOURCES tests/lightingframes_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
+    centurion_add_test(centurion-screeneffects-test TEST screeneffects LIBS Qt6::Gui
+        SOURCES tests/screeneffects_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/soundsource.cpp src/soundsource.h src/soundring.h src/songwatch.cpp src/songwatch.h
@@ -854,11 +745,11 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
     if(CENTURION_XKB AND XKBCOMMON_FOUND)
         # Finding the keyboard layout: settings files, and a stand-in compositor where libwayland-server is there.
-        add_executable(centurion-kblayout-test tests/kblayout_test.cpp src/kblayout.cpp src/kblayout.h
+        centurion_add_test(centurion-kblayout-test LIBS Qt6::Widgets PkgConfig::XKBCOMMON
+            SOURCES tests/kblayout_test.cpp src/kblayout.cpp src/kblayout.h
             src/lighting.cpp src/lighting.h src/lightingaccess.cpp src/lightingaccess.h src/consolelog.cpp src/consolelog.h
-            src/theme.cpp src/theme.h)
-        target_link_libraries(centurion-kblayout-test PRIVATE Qt6::Widgets PkgConfig::XKBCOMMON)
-        target_compile_definitions(centurion-kblayout-test PRIVATE QT_NO_KEYWORDS CENTURION_HAVE_XKB CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
+            src/theme.cpp src/theme.h
+            DEFINITIONS CENTURION_HAVE_XKB CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
         pkg_check_modules(WAYLAND_SERVER QUIET IMPORTED_TARGET wayland-server)
         if(WAYLAND_CLIENT_FOUND AND WAYLAND_SERVER_FOUND)
             target_link_libraries(centurion-kblayout-test PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::WAYLAND_SERVER)
@@ -874,13 +765,13 @@ if(CENTURION_BUILD_TESTS)
         add_test(NAME reactivelighting-x11 COMMAND ${XVFB_RUN} -a -s "-screen 0 1920x1080x24" $<TARGET_FILE:centurion-reactivelighting-test>)
         set_tests_properties(reactivelighting-x11 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 60)
     endif()
-    add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
+    centurion_add_test(centurion-resourcereactive-test LIBS Qt6::Widgets
+        SOURCES tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
         src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/lightingaccess.cpp src/lightingaccess.h
         src/kblayout.cpp src/kblayout.h src/lighting.cpp src/lighting.h src/consolelog.cpp src/consolelog.h
-        src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-resourcereactive-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-resourcereactive-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
+        src/theme.cpp src/theme.h
+        DEFINITIONS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
     # NVML stand-in, found as libnvidia-ml.so.1 through LD_LIBRARY_PATH.
     add_library(centurion-fake-nvml SHARED tests/fake_nvml.cpp)
     set_target_properties(centurion-fake-nvml PROPERTIES OUTPUT_NAME nvidia-ml SOVERSION 1
@@ -902,17 +793,16 @@ if(CENTURION_BUILD_TESTS)
     add_library(centurion-fake-cuda SHARED tests/fake_cuda.cpp)
     set_target_properties(centurion-fake-cuda PROPERTIES OUTPUT_NAME cuda SOVERSION 1
                           LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake-cuda)
-    add_executable(centurion-gpucurve-test tests/gpucurve_test.cpp
+    centurion_add_test(centurion-gpucurve-test LIBS Qt6::Widgets ${CMAKE_DL_LIBS}
+        SOURCES tests/gpucurve_test.cpp
         src/nvidiatab.cpp src/nvidiatab.h src/vfcurvewidget.cpp src/vfcurvewidget.h src/vfshape.h src/vflive.h
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
         src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h
         src/livetiles.cpp src/livetiles.h src/undervoltdialog.cpp src/undervoltdialog.h src/uvevidence.cpp src/uvevidence.h
-        src/uvplan.h src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/i18n.cpp src/i18n.h)
-    target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
-    target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
+        src/uvplan.h src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/i18n.cpp src/i18n.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
     add_dependencies(centurion-gpucurve-test centurion-fake-nvml centurion-fake-nvml-minimal centurion-fake-cuda)
     add_test(NAME gpucurve COMMAND centurion-gpucurve-test)
     set_tests_properties(gpucurve PROPERTIES TIMEOUT 120 ENVIRONMENT
@@ -943,121 +833,82 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-smudrift-test PRIVATE Qt6::Core)
     add_test(NAME smudrift COMMAND centurion-smudrift-test)
     # Trial revert on the real IntelTab: privileged:: stand-ins, no writes.
-    add_executable(centurion-inteltrial-test tests/inteltrial_test.cpp
+    centurion_add_test(centurion-inteltrial-test TEST inteltrial TIMEOUT 30 OFFSCREEN LIBS Qt6::Widgets ${CMAKE_DL_LIBS}
+        SOURCES tests/inteltrial_test.cpp
         src/inteltab.cpp src/inteltab.h src/trialbar.cpp src/trialbar.h src/unlock.cpp src/unlock.h
         src/theme.cpp src/theme.h src/charts.cpp src/charts.h src/consolelog.cpp src/consolelog.h
         src/userhelper.cpp src/userhelper.h
-        src/diagsources.cpp src/diagsources.h src/operationevents.h src/diagreportview.h)
-    target_link_libraries(centurion-inteltrial-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
-    target_compile_definitions(centurion-inteltrial-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
-    add_test(NAME inteltrial COMMAND centurion-inteltrial-test)
-    set_tests_properties(inteltrial PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        src/diagsources.cpp src/diagsources.h src/operationevents.h src/diagreportview.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
     # The AMD GPU page on made-up sysfs trees: privileged:: stand-ins, no writes.
-    add_executable(centurion-amdgputab-test tests/amdgputab_test.cpp
+    centurion_add_test(centurion-amdgputab-test LIBS Qt6::Widgets Qt6::DBus
+        SOURCES tests/amdgputab_test.cpp
         src/amdgputab.cpp src/amdgputab.h src/amdgpu.cpp src/amdgpu.h src/foldgrid.h src/wraprow.h
         src/platformprofile.cpp src/platformprofile.h src/unlock.cpp src/unlock.h src/onscreen.h
-        src/theme.cpp src/theme.h src/charts.cpp src/charts.h src/operationevents.h)
-    target_link_libraries(centurion-amdgputab-test PRIVATE Qt6::Widgets Qt6::DBus)
-    target_compile_definitions(centurion-amdgputab-test PRIVATE QT_NO_KEYWORDS
-        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture"
+        src/theme.cpp src/theme.h src/charts.cpp src/charts.h src/operationevents.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture"
         AMDGPU_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/amdgpu/snapshots")
     set_source_files_properties(tests/amdgputab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     foreach(ui experimental classic)
         add_test(NAME amdgputab-${ui} COMMAND centurion-amdgputab-test)
         set_tests_properties(amdgputab-${ui} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui}")
     endforeach()
-    add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
-    target_link_libraries(centurion-ryzenadvanced-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-ryzenadvanced-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME ryzenadvanced COMMAND centurion-ryzenadvanced-test)
-    set_tests_properties(ryzenadvanced PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-cpuinventory-test tests/cpuinventory_test.cpp)
-    target_link_libraries(centurion-cpuinventory-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-cpuinventory-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME cpuinventory COMMAND centurion-cpuinventory-test)
-    set_tests_properties(cpuinventory PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
-    target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME cpustress COMMAND centurion-cpustress-test)
+    centurion_add_test(centurion-ryzenadvanced-test TEST ryzenadvanced TIMEOUT 15 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
+    centurion_add_test(centurion-cpuinventory-test TEST cpuinventory TIMEOUT 15 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/cpuinventory_test.cpp)
+    centurion_add_test(centurion-cpustress-test TEST cpustress LIBS Qt6::Core
+        SOURCES tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues vflive vfshape)
-        add_executable(centurion-${test}-test tests/${test}_test.cpp)
-        target_link_libraries(centurion-${test}-test PRIVATE Qt6::Core)
-        target_compile_definitions(centurion-${test}-test PRIVATE QT_NO_KEYWORDS)
-        add_test(NAME ${test} COMMAND centurion-${test}-test)
+        centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
+            SOURCES tests/${test}_test.cpp)
     endforeach()
-    add_executable(centurion-uvplan-test tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
+    centurion_add_test(centurion-uvplan-test TEST uvplan LIBS Qt6::Core
+        SOURCES tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
         src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h)
-    target_link_libraries(centurion-uvplan-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-uvplan-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME uvplan COMMAND centurion-uvplan-test)
     foreach(test IN ITEMS coarchive tunejournal autotunehistory)
         target_sources(centurion-${test}-test PRIVATE src/diagsources.cpp)
     endforeach()
-    add_executable(centurion-corecovery-test tests/corecovery_test.cpp src/corecovery.h src/diagsources.cpp)
-    target_link_libraries(centurion-corecovery-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-corecovery-test PRIVATE QT_NO_KEYWORDS)
+    centurion_add_test(centurion-corecovery-test LIBS Qt6::Core
+        SOURCES tests/corecovery_test.cpp src/corecovery.h src/diagsources.cpp)
     foreach(record IN ITEMS boot lookup per all journal changes limits)
         add_test(NAME corecovery-${record} COMMAND centurion-corecovery-test ${record})
         set_tests_properties(corecovery-${record} PROPERTIES TIMEOUT 5)
     endforeach()
-    add_executable(centurion-costrategy-test tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
-    target_link_libraries(centurion-costrategy-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-costrategy-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME costrategy COMMAND centurion-costrategy-test)
-    add_executable(centurion-coinsights-test tests/coinsights_test.cpp src/coinsights.cpp src/coinsights.h src/costrategy.h)
-    target_link_libraries(centurion-coinsights-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-coinsights-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME coinsights COMMAND centurion-coinsights-test)
-    add_executable(centurion-coevidence-test tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
-    target_link_libraries(centurion-coevidence-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-coevidence-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME coevidence COMMAND centurion-coevidence-test)
+    centurion_add_test(centurion-costrategy-test TEST costrategy LIBS Qt6::Core
+        SOURCES tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
+    centurion_add_test(centurion-coinsights-test TEST coinsights LIBS Qt6::Core
+        SOURCES tests/coinsights_test.cpp src/coinsights.cpp src/coinsights.h src/costrategy.h)
+    centurion_add_test(centurion-coevidence-test TEST coevidence LIBS Qt6::Core
+        SOURCES tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
     add_executable(centurion-slotmap-test tests/slotmap_test.cpp src/slotmap.h)
     target_compile_features(centurion-slotmap-test PRIVATE cxx_std_17)
     add_test(NAME slotmap COMMAND centurion-slotmap-test)
-    add_executable(centurion-launcherwatch-test tests/launcherwatch_test.cpp src/launcherwatch.cpp src/launcherwatch.h src/consolelog.cpp)
-    target_link_libraries(centurion-launcherwatch-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-launcherwatch-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME launcherwatch COMMAND centurion-launcherwatch-test)
-    set_tests_properties(launcherwatch PROPERTIES TIMEOUT 90)
-    add_executable(centurion-klogpage-test tests/klogpage_test.cpp src/klogpage.cpp src/klogpage.h src/monitorstatus.cpp src/klogview.cpp src/eventinfo.cpp
-        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/theme.cpp src/diagsources.cpp)
-    target_link_libraries(centurion-klogpage-test PRIVATE Qt6::Widgets Qt6::DBus)
-    target_compile_definitions(centurion-klogpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
-    add_test(NAME klogpage COMMAND centurion-klogpage-test)
-    set_tests_properties(klogpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    centurion_add_test(centurion-launcherwatch-test TEST launcherwatch TIMEOUT 90 LIBS Qt6::Widgets
+        SOURCES tests/launcherwatch_test.cpp src/launcherwatch.cpp src/launcherwatch.h src/consolelog.cpp)
+    centurion_add_test(centurion-klogpage-test TEST klogpage TIMEOUT 120 OFFSCREEN LIBS Qt6::Widgets Qt6::DBus
+        SOURCES tests/klogpage_test.cpp src/klogpage.cpp src/klogpage.h src/monitorstatus.cpp src/klogview.cpp src/eventinfo.cpp
+        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/theme.cpp src/diagsources.cpp
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     # NetPage against a fake netguard-helper the test writes into its helper directory.
-    add_executable(centurion-netpage-test tests/netpage_test.cpp src/netpage.cpp src/netpage.h
+    centurion_add_test(centurion-netpage-test TEST netpage TIMEOUT 120 OFFSCREEN LIBS Qt6::Widgets Qt6::Network Qt6::DBus
+        SOURCES tests/netpage_test.cpp src/netpage.cpp src/netpage.h
         src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h src/livetiles.cpp src/livetiles.h
         src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
         src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
-        src/privileged.cpp src/operationevents.h src/traffic.cpp)
-    target_link_libraries(centurion-netpage-test PRIVATE Qt6::Widgets Qt6::Network Qt6::DBus)
-    target_compile_definitions(centurion-netpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
+        src/privileged.cpp src/operationevents.h src/traffic.cpp
+        DEFINITIONS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
         CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
-    add_test(NAME netpage COMMAND centurion-netpage-test)
-    set_tests_properties(netpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
-    add_executable(centurion-wifichannels-test tests/wifichannels_test.cpp src/wifichannelview.cpp src/wifichannelview.h
+    centurion_add_test(centurion-wifichannels-test TEST wifichannels TIMEOUT 60 OFFSCREEN LIBS Qt6::Widgets
+        SOURCES tests/wifichannels_test.cpp src/wifichannelview.cpp src/wifichannelview.h
         src/wifichannels.h src/livetiles.cpp src/livetiles.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-wifichannels-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-wifichannels-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME wifichannels COMMAND centurion-wifichannels-test)
-    set_tests_properties(wifichannels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
-    target_link_libraries(centurion-klogview-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-klogview-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME klogview COMMAND centurion-klogview-test)
-    add_executable(centurion-toolcatalog-test tests/toolcatalog_test.cpp src/toolcatalog.cpp src/toolcatalog.h ${DIAG_TEST_SOURCES})
-    target_link_libraries(centurion-toolcatalog-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-toolcatalog-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME toolcatalog COMMAND centurion-toolcatalog-test)
-    add_executable(centurion-notifyprefs-test tests/notifyprefs_test.cpp src/notifyprefs.cpp src/notifyprefs.h)
-    target_link_libraries(centurion-notifyprefs-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-notifyprefs-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME notifyprefs COMMAND centurion-notifyprefs-test)
+    centurion_add_test(centurion-klogview-test TEST klogview LIBS Qt6::Core
+        SOURCES tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
+    centurion_add_test(centurion-toolcatalog-test TEST toolcatalog LIBS Qt6::Core
+        SOURCES tests/toolcatalog_test.cpp src/toolcatalog.cpp src/toolcatalog.h ${CENTURION_DIAG_SOURCES})
+    centurion_add_test(centurion-notifyprefs-test TEST notifyprefs LIBS Qt6::Core
+        SOURCES tests/notifyprefs_test.cpp src/notifyprefs.cpp src/notifyprefs.h)
     add_executable(centurion-blocklistsubs-test tests/blocklistsubs_test.cpp src/blocklistsubs.cpp src/blocklistsubs.h)
     target_link_libraries(centurion-blocklistsubs-test PRIVATE Qt6::Core)
     add_test(NAME blocklistsubs COMMAND centurion-blocklistsubs-test)
@@ -1067,80 +918,56 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-netrules-test tests/netrules_test.cpp src/netrules.cpp src/netrules.h)
     target_link_libraries(centurion-netrules-test PRIVATE Qt6::Network)
     add_test(NAME netrules COMMAND centurion-netrules-test)
-    add_executable(centurion-batteryadvice-test tests/batteryadvice_test.cpp src/batteryadvice.cpp src/batteryadvice.h)
-    target_link_libraries(centurion-batteryadvice-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-batteryadvice-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME batteryadvice COMMAND centurion-batteryadvice-test)
-    add_executable(centurion-dgpuusage-test tests/dgpuusage_test.cpp src/dgpuusage.cpp src/dgpuusage.h)
-    target_link_libraries(centurion-dgpuusage-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-dgpuusage-test PRIVATE QT_NO_KEYWORDS CENTURION_DGPU_TEST)
+    centurion_add_test(centurion-batteryadvice-test TEST batteryadvice LIBS Qt6::Core
+        SOURCES tests/batteryadvice_test.cpp src/batteryadvice.cpp src/batteryadvice.h)
+    centurion_add_test(centurion-dgpuusage-test LIBS Qt6::Core
+        SOURCES tests/dgpuusage_test.cpp src/dgpuusage.cpp src/dgpuusage.h
+        DEFINITIONS CENTURION_DGPU_TEST)
     add_test(NAME dgpuwriter COMMAND centurion-dgpuusage-test --writer)
     add_test(NAME batterywriter COMMAND centurion-hometab-test --writer)
     set_tests_properties(batterywriter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
-    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h)
-    target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
-    add_test(NAME cooling COMMAND centurion-cooling-test)
+    centurion_add_test(centurion-cooling-test TEST cooling LIBS Qt6::Widgets
+        SOURCES tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h
+        DEFINITIONS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     # The three longest: with several jobs ctest starts them first, so none of them is left running alone at the end.
     set_tests_properties(cooling PROPERTIES COST 190)
     set_tests_properties(privileged-lifecycle screeneffects PROPERTIES COST 60)
-    add_executable(centurion-trialbar-test tests/trialbar_test.cpp src/trialbar.cpp src/trialbar.h src/operationevents.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-trialbar-test PRIVATE Qt6::Widgets)
-    target_compile_definitions(centurion-trialbar-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME trialbar COMMAND centurion-trialbar-test)
-    add_executable(centurion-i18n-test tests/i18n_test.cpp src/i18n.cpp src/i18n.h)
-    target_link_libraries(centurion-i18n-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-i18n-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME i18n COMMAND centurion-i18n-test)
-    add_executable(centurion-mangohud-test tests/mangohud_test.cpp src/mangohud.cpp src/mangohud.h)
-    target_link_libraries(centurion-mangohud-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-mangohud-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME mangohud COMMAND centurion-mangohud-test)
-    add_executable(centurion-eventinfo-test tests/eventinfo_test.cpp src/eventinfo.cpp src/eventinfo.h src/distroprofile.cpp src/distroprofile.h)
-    target_link_libraries(centurion-eventinfo-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-eventinfo-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME eventinfo COMMAND centurion-eventinfo-test)
-    add_executable(centurion-shortcuts-test tests/shortcuts_test.cpp)
-    target_link_libraries(centurion-shortcuts-test PRIVATE Qt6::Gui Qt6::DBus)
-    target_compile_definitions(centurion-shortcuts-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME shortcuts COMMAND centurion-shortcuts-test)
-    add_executable(centurion-sceneicons-test tests/sceneicons_test.cpp src/sceneicons.cpp src/sceneicons.h src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-sceneicons-test PRIVATE Qt6::Widgets Qt6::Svg)
-    target_compile_definitions(centurion-sceneicons-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME sceneicons COMMAND centurion-sceneicons-test)
-    set_tests_properties(sceneicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(centurion-notifyorder-test tests/notifyorder_test.cpp src/notify.cpp src/notify.h)
-    target_link_libraries(centurion-notifyorder-test PRIVATE Qt6::DBus Qt6::Gui)
-    target_compile_definitions(centurion-notifyorder-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME notifyorder COMMAND centurion-notifyorder-test)
-    add_executable(centurion-sceneexternal-test tests/sceneexternal_test.cpp src/sceneexternal.h)
-    target_link_libraries(centurion-sceneexternal-test PRIVATE Qt6::Core)
-    target_compile_definitions(centurion-sceneexternal-test PRIVATE QT_NO_KEYWORDS)
-    add_test(NAME sceneexternal COMMAND centurion-sceneexternal-test)
+    centurion_add_test(centurion-trialbar-test TEST trialbar LIBS Qt6::Widgets
+        SOURCES tests/trialbar_test.cpp src/trialbar.cpp src/trialbar.h src/operationevents.h src/theme.cpp src/theme.h)
+    centurion_add_test(centurion-i18n-test TEST i18n LIBS Qt6::Core
+        SOURCES tests/i18n_test.cpp src/i18n.cpp src/i18n.h)
+    centurion_add_test(centurion-mangohud-test TEST mangohud LIBS Qt6::Core
+        SOURCES tests/mangohud_test.cpp src/mangohud.cpp src/mangohud.h)
+    centurion_add_test(centurion-eventinfo-test TEST eventinfo LIBS Qt6::Core
+        SOURCES tests/eventinfo_test.cpp src/eventinfo.cpp src/eventinfo.h src/distroprofile.cpp src/distroprofile.h)
+    centurion_add_test(centurion-shortcuts-test TEST shortcuts LIBS Qt6::Gui Qt6::DBus
+        SOURCES tests/shortcuts_test.cpp)
+    centurion_add_test(centurion-sceneicons-test TEST sceneicons OFFSCREEN LIBS Qt6::Widgets Qt6::Svg
+        SOURCES tests/sceneicons_test.cpp src/sceneicons.cpp src/sceneicons.h src/theme.cpp src/theme.h)
+    centurion_add_test(centurion-notifyorder-test TEST notifyorder LIBS Qt6::DBus Qt6::Gui
+        SOURCES tests/notifyorder_test.cpp src/notify.cpp src/notify.h)
+    centurion_add_test(centurion-sceneexternal-test TEST sceneexternal LIBS Qt6::Core
+        SOURCES tests/sceneexternal_test.cpp src/sceneexternal.h)
     # Notifications against a fake service on a private session bus (skipped without dbus-run-session).
     find_program(DBUS_RUN_SESSION dbus-run-session)
     if(DBUS_RUN_SESSION)
-        add_executable(centurion-notify-test tests/notify_test.cpp src/notify.cpp src/notify.h)
-        target_link_libraries(centurion-notify-test PRIVATE Qt6::DBus Qt6::Gui)
-        target_compile_definitions(centurion-notify-test PRIVATE QT_NO_KEYWORDS)
+        centurion_add_test(centurion-notify-test LIBS Qt6::DBus Qt6::Gui
+            SOURCES tests/notify_test.cpp src/notify.cpp src/notify.h)
         add_test(NAME notify COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-notify-test>)
-        add_executable(centurion-gamemodereply-test tests/gamemodereply_test.cpp src/gamemodereply.h)
-        target_link_libraries(centurion-gamemodereply-test PRIVATE Qt6::DBus)
-        target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
+        centurion_add_test(centurion-gamemodereply-test LIBS Qt6::DBus
+            SOURCES tests/gamemodereply_test.cpp src/gamemodereply.h)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
-        add_executable(centurion-songwatch-test tests/songwatch_test.cpp src/songwatch.cpp src/songwatch.h)
-        target_link_libraries(centurion-songwatch-test PRIVATE Qt6::DBus)
-        target_compile_definitions(centurion-songwatch-test PRIVATE QT_NO_KEYWORDS)
+        centurion_add_test(centurion-songwatch-test LIBS Qt6::DBus
+            SOURCES tests/songwatch_test.cpp src/songwatch.cpp src/songwatch.h)
         add_test(NAME songwatch COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-songwatch-test>)
         set_tests_properties(songwatch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
         # Audit additions: real-bus ownership changes, first activation and sensor clients.
-        add_executable(centurion-notifyowner-test tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
-        target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus Qt6::Gui)
-        target_compile_definitions(centurion-notifyowner-test PRIVATE QT_NO_KEYWORDS)
+        centurion_add_test(centurion-notifyowner-test LIBS Qt6::DBus Qt6::Gui
+            SOURCES tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
         add_test(NAME notifyowner COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-notifyowner-test>)
         set(_act ${CMAKE_CURRENT_BINARY_DIR}/notify-activation)
@@ -1155,9 +982,8 @@ if(CENTURION_BUILD_TESTS)
         set_tests_properties(notifyowner notifyactivation sensorclients PROPERTIES TIMEOUT 60)
         set_tests_properties(sensorclients PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         # Screen capture portal client against a fake ScreenCast portal and fake gst-launch-1.0 / gst-inspect-1.0.
-        add_executable(centurion-screenportal-test tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h src/consolelog.cpp src/consolelog.h)
-        target_link_libraries(centurion-screenportal-test PRIVATE Qt6::Gui Qt6::DBus)
-        target_compile_definitions(centurion-screenportal-test PRIVATE QT_NO_KEYWORDS)
+        centurion_add_test(centurion-screenportal-test LIBS Qt6::Gui Qt6::DBus
+            SOURCES tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h src/consolelog.cpp src/consolelog.h)
         add_test(NAME screenportal COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-screenportal-test>)
         set_tests_properties(screenportal PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

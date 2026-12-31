@@ -14,7 +14,7 @@ step_runner = scene.split('void SceneEngine::next()', 1)[1].split('void SceneEng
 step_callback = step_runner.split('step.apply(', 1)[1]
 checks = {
   'new GUI source linked': 'src/insights.cpp src/insights.h' in cmake and 'src/cosearchdialog.cpp src/cosearchdialog.h' in cmake,
-  'unit test linked to CTest': 'add_test(NAME insights COMMAND centurion-insights-test)' in cmake,
+  'unit test linked to CTest': 'centurion_add_test(centurion-insights-test TEST insights ' in cmake,
   'incident timeline in Health': 'Hardware Incident Timeline' in read('healthtab.cpp') and 'insights::showIncident(' in read('healthtab.cpp') and '= incident(event, event.value(QStringLiteral("boot_id"))' in ins,
   'incident boot guard': 'flight.value("boot").toString() != identity' in ins and 'diagnostichistory::fullBoot(header.value("boot")' in read('flightrec.cpp') and 'identity.isEmpty() ||' in ins and 'if (b.isEmpty())' in ins,
   'scene tx log with boot identity': 'scene-transactions.jsonl' in read('diagsources.cpp') and 'diagsrc::SavedLog::SceneTransactions' in scene and '{"boot", diagsrc::bootId()}' in scene,
