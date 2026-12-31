@@ -311,8 +311,8 @@ struct WmiPaths {
 fn wmi() -> &'static WmiPaths {
     static P: std::sync::OnceLock<WmiPaths> = std::sync::OnceLock::new();
     P.get_or_init(|| {
-        let gz = crate::fan_table::wmi_method_path(GAMEZONE_GUID).ok();
-        let other = crate::fan_table::wmi_method_path(OTHER_METHOD_GUID).ok();
+        let gz = crate::wmi::wmi_method_path(GAMEZONE_GUID).ok();
+        let other = crate::wmi::wmi_method_path(OTHER_METHOD_GUID).ok();
         let dev = gz.as_deref().or(other.as_deref()).and_then(|p| p.rsplit_once('.')).map(|(d, _)| d.to_owned())
             .unwrap_or_else(|| FALLBACK_DEV.to_owned());
         WmiPaths {
@@ -351,7 +351,7 @@ fn acpi_raw_inner(expr: &str) -> Result<String, String> {
         if (path == paths.other && !paths.has_other) || (path == paths.gamezone && !paths.has_gamezone)
             || ((path.ends_with(".WMAC") || path.ends_with(".WQA6"))
                 && (!crate::machine::oc_layout() || paths.dev != FALLBACK_DEV
-                    || !crate::fan_table::has_wmi_object(path)))
+                    || !crate::wmi::has_wmi_object(path)))
         {
             return Err("this model does not expose a verified interface for this firmware operation".into());
         }
@@ -818,7 +818,7 @@ fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
     // block sysfs writes but do not block that firmware method.
     let Some(device) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) else { return false };
     if !device.starts_with("lenovo-wmi-other-") { return false; }
-    if crate::fan_table::wmi_node("7A8F5407-CB67-4D6E-B547-39B3BE018154").is_err() { return false; }
+    if crate::wmi::wmi_node("7A8F5407-CB67-4D6E-B547-39B3BE018154").is_err() { return false; }
     if !wmi().has_other || wmi().other != "\\_SB.GZFD.WMAE" { return false; }
     let (Some(min), Some(max)) = (read_i64(&dir.join("min_value")), read_i64(&dir.join("max_value"))) else { return false };
     let Ok(live) = wmae_get(f.id) else { return false };
@@ -853,7 +853,7 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     D.get_or_init(|| {
         let cached = crate::read_root_file(DISCRETE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<(u32, i64)>>(&t).ok());
         if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
-        let (path, n) = crate::fan_table::wmi_query_path(DISCRETE_GUID).ok()?;
+        let (path, n) = crate::wmi::wmi_query_path(DISCRETE_GUID).ok()?;
         if !acpi_available() { modprobe_acpi_call(); }
         if !acpi_available() || n == 0 || n > 256 { return None; }
         // One unreadable entry voids the list, as in read_capdata00().
@@ -898,7 +898,7 @@ fn range_list() -> Option<&'static [RangeRow]> {
     R.get_or_init(|| {
         let cached = crate::read_root_file(RANGE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<RangeRow>>(&t).ok());
         if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
-        let (path, n) = crate::fan_table::wmi_query_path(RANGE_GUID).ok()?;
+        let (path, n) = crate::wmi::wmi_query_path(RANGE_GUID).ok()?;
         if !acpi_available() { modprobe_acpi_call(); }
         if !acpi_available() || n == 0 || n > 256 { return None; }
         // One unreadable entry voids the list, as in read_capdata00().
@@ -1493,7 +1493,7 @@ fn parse_capdata00(reply: &str) -> Option<Cap> {
 }
 
 fn read_capdata00(load_module: bool) -> Option<Vec<Cap>> {
-    let (path, n) = crate::fan_table::wmi_query_path(CAPDATA00_GUID).ok()?;
+    let (path, n) = crate::wmi::wmi_query_path(CAPDATA00_GUID).ok()?;
     if load_module && !acpi_available() { modprobe_acpi_call(); }
     if !acpi_available() || n == 0 || n > 256 { return None; }
     let mut v = Vec::with_capacity(n as usize);
@@ -1558,7 +1558,7 @@ fn mfg_date(s: &str) -> Option<String> {
 /// {"ok", "maker", "hw_id", "mfg_raw", "mfg_date"} (unreadable fields null). Never loads a module:
 /// health-reader's polkit action is silent, so acpi_call must already be loaded by the rest of the app.
 pub fn battery_info() -> Value {
-    let (path, n) = match crate::fan_table::wmi_query_path(BATTERY_INFO_GUID) {
+    let (path, n) = match crate::wmi::wmi_query_path(BATTERY_INFO_GUID) {
         Ok(p) => p,
         Err(e) => return json!({"ok": false, "unsupported": true, "error": format!("battery info WMI block: {e}")}),
     };
@@ -1676,7 +1676,7 @@ fn vpc_path() -> Option<String> {
     let mut v: Vec<PathBuf> = std::fs::read_dir("/sys/bus/acpi/devices").ok()?.flatten().map(|e| e.path())
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("VPC2004:"))).collect();
     v.sort();
-    v.iter().find_map(|p| crate::fan_table::short_acpi_path(&std::fs::read_to_string(p.join("path")).ok()?))
+    v.iter().find_map(|p| crate::wmi::short_acpi_path(&std::fs::read_to_string(p.join("path")).ok()?))
 }
 
 fn hals(vpc: &str) -> Result<u64, String> {
@@ -1768,7 +1768,7 @@ const LIGHTING_DATA_GUID: &str = "4DD5BD84-15A9-47E2-AD65-CC61A5C62FD0";
 /// (id, control, type) of the lights; None when the table is missing or not fully readable.
 fn lights_listed() -> Option<Vec<[u8; 3]>> {
     let (path, n) = if acpi_fake().is_some() { (format!("{FALLBACK_DEV}.WQA4"), 4) }
-                    else { crate::fan_table::wmi_query_path(LIGHTING_DATA_GUID).ok()? };
+                    else { crate::wmi::wmi_query_path(LIGHTING_DATA_GUID).ok()? };
     if n == 0 || n > 32 { return None; }
     (0..n).map(|i| match parse_buf(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)[..] {
         [id, control, kind, ..] => Some([id, control, kind]),
@@ -1791,7 +1791,7 @@ fn light_offered(id: u8) -> bool {
 
 fn light_path() -> Result<String, String> {
     if acpi_fake().is_some() { return Ok(format!("{FALLBACK_DEV}.WMAF")); }
-    crate::fan_table::wmi_method_path(LIGHTING_GUID)
+    crate::wmi::wmi_method_path(LIGHTING_GUID)
 }
 /// (state, level) of one light.
 fn light_get(id: u8) -> Result<(u8, u8), String> {
@@ -2207,7 +2207,7 @@ pub fn device_report() -> Value {
         ("92549549-4BDE-4F06-AC04-CE8BF898DBAA", "Fan method"), (CAPDATA00_GUID, "Capability data 00"),
         ("7A8F5407-CB67-4D6E-B547-39B3BE018154", "Capability data 01"), ("14AFD777-106F-4C9B-B334-D388DC7809BE", "CPU method"),
         ("DA7547F1-824D-405F-BE79-D9903E29CED7", "GPU method"), ("8C5B9127-ECD4-4657-980F-851019F99CA5", "Lighting method")]
-        .iter().filter(|(g, _)| crate::fan_table::wmi_node(g).is_ok()).map(|&(_, n)| n).collect();
+        .iter().filter(|(g, _)| crate::wmi::wmi_node(g).is_ok()).map(|&(_, n)| n).collect();
     out["wmi"] = json!(wmi_blocks);
     out["vpc2004"] = json!(vpc_path());
     if let Some(min) = crate::machine::custom_mode_needs_bios(&mi.bios) {
