@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source wiring for the 2026-12-22 Scenes audit (docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md).
+"""Source wiring for the 2026-12-22 Scenes audit (SCENES_HATA_DENETIMI_2026-12-22_TR.md in docs/archive.tar.xz).
 
 sceneengine_test.cpp, scenepolicy_test.cpp and the centurion-gamemode unit tests run the behaviour; these checks
 also hold the order and wiring they rely on. Static checks: no Qt, no hardware.

@@ -29,7 +29,7 @@ Native Qt 6 / C++ interface · Rust privileged helpers · OpenRC and systemd · 
 >
 > **Help us support your laptop:** run [`lpm-collect.sh`](#help-improve-centurion-and-add-your-model) and share the reviewed hardware report. It is one of the most useful ways to contribute, even without writing code.
 
-[Install](#install) · [Requirements](#requirements) · [Supported hardware](#supported-hardware) · [Add your model](#help-improve-centurion-and-add-your-model) · [Handbook](docs/HANDBOOK.md) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Requirements](#requirements) · [Supported hardware](#supported-hardware) · [Add your model](#help-improve-centurion-and-add-your-model) · [Tutorial](docs/TUTORIAL.md) · [Handbook](docs/HANDBOOK.md) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
 > Centurion can change low-level hardware, firmware and kernel settings. Back up your configuration and read [DISCLAIMER.md](DISCLAIMER.md) before applying changes. This is an independent community project, not affiliated with or endorsed by Lenovo. Lenovo, Legion, LOQ, IdeaPad, Legion Space and Vantage are Lenovo trademarks.
@@ -151,7 +151,7 @@ Centurion is the successor to LPM. Install **over** the old installation; do not
 3. Open **Home → Device info…** to review the recognized model and capabilities. The exact navigation may differ in the Classic layout.
 4. Keep boot-time tuning disabled until you have tested the settings on your machine.
 
-[First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)
+[Getting started](docs/TUTORIAL.md) ([Türkçe](docs/TUTORIAL_TR.md)) · [First ten minutes in the Handbook](docs/HANDBOOK.md#1-first-ten-minutes)
 
 ## Supported hardware
 

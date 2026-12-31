@@ -1,10 +1,11 @@
 # Documentation
 
-Start with the first table. Everything under *Archive* is kept as a record: it describes the day it was written, not today's program.
+Start with the first table. New to Centurion: the tutorial.
 
 ## Using Centurion
 | Document | Contents |
 |---|---|
+| [TUTORIAL.md](TUTORIAL.md), [TUTORIAL_TR.md](TUTORIAL_TR.md) | First steps, from the installation to the first own setup (English, Turkish) |
 | [HANDBOOK.md](HANDBOOK.md) | How to use every page, the commands and D-Bus, and what to do when something goes wrong |
 | [KNOBS.md](KNOBS.md) | Every setting of the Optimizations page: what it does and its risk (Turkish) |
 | [AUTOTUNE.md](AUTOTUNE.md) | How Autotune and calibration choose values |
@@ -29,15 +30,11 @@ Start with the first table. Everything under *Archive* is kept as a record: it d
 | [ROADMAP.md](ROADMAP.md) | Features: done, open, deferred |
 | [ROADMAP-AUTOTUNE-KALAN.md](ROADMAP-AUTOTUNE-KALAN.md) | What is left of Autotune and calibration; [ROADMAP-AUTOTUNE.md](ROADMAP-AUTOTUNE.md) is the original plan |
 | [REFAKTOR_ERTELENEN_SATIRLAR_2026-12-31_TR.md](REFAKTOR_ERTELENEN_SATIRLAR_2026-12-31_TR.md) | What the refactor of December 2026 left undone, with places and reasons |
+| [CEVIRI_DEVIR_2026-12-31_TR.md](CEVIRI_DEVIR_2026-12-31_TR.md) | Turkish interface texts: what is missing or poorly translated, and the style to follow |
 | [LEGION_KABUL_OTURUMU_2026-12-26_TR.md](LEGION_KABUL_OTURUMU_2026-12-26_TR.md) | Acceptance steps on a real Legion |
 | [LEGION_PRO5_16IRX8_KWCN47_2026-12-30_TR.md](LEGION_PRO5_16IRX8_KWCN47_2026-12-30_TR.md) | Legion Pro 5 16IRX8, BIOS KWCN47WW: feature table and steps on the laptop |
 
 ## Archive
-| Files | Contents |
-|---|---|
-| `GUI-*`, `EXPERIMENTAL*`, `UI_*`, `OVERVIEW_FIX_*` | Stages of the new interface with their acceptance tables |
-| `*_DEVIR_*`, `*HANDOFF*`, `KALAN_ISLER_*` | Handover notes between work sessions; their "open" lists are out of date |
-| `*DENETIM*`, `*AUDIT*`, `REVIEW_*`, `WEEKLY_REVIEW_*`, [review/](review/) | Code reviews and audits |
-| `*TEST_RESULTS*`, `*TEST_SONUC*`, [qa/](qa/) | Test results and logs |
-| `CO_*` | Research and fixes behind CO Search |
-| Other dated files | Notes on one feature or one session |
+[archive.tar.xz](archive.tar.xz) holds the notes from earlier work: stages of the interface, handover notes, audits, reviews, test results and CO Search
+research, up to 31 December 2026. They describe the day they were written, not today's program. `tar -tf docs/archive.tar.xz` lists them,
+`tar -xf docs/archive.tar.xz -C /tmp` unpacks them.

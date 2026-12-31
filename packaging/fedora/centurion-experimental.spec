@@ -14,7 +14,7 @@
 %global units centurion-boot-guard.service nvcurve-autoload.service centurion-tune.service centurion-netguard.service centurion-intel-uv.service centurion-intel-uv-daemon.service centurion-calibrate-boot.service
 
 Name:           centurion-experimental
-Version:        2026.12.4
+Version:        2027.1.0
 Release:        1%{?dist}
 Summary:        Centurion with the new interface: power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
 License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0 AND OFL-1.1
@@ -146,7 +146,7 @@ fi
 
 %files
 %license LICENSE NOTICE gui/data/fonts/OFL-*.txt
-%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md
+%doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TUTORIAL.md docs/TUTORIAL_TR.md docs/TECHNICAL.md docs/AUTOTUNE.md docs/AUTOTUNE_ESTIMATES.md docs/HEALTH_CENTER_FEATURES.md docs/HEALTH_DIAGNOSTICS.md docs/RYZEN_TRIALS.md
 %{_bindir}/centurion
 %{_bindir}/centurion-health-collector
 %{_bindir}/nvcurve
@@ -201,6 +201,9 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
+* Fri Jan 01 2027 Cihan <arabcian@users.noreply.github.com> - 2027.1.0-1
+- 2027.1.0 beta, see CHANGELOG.md
+
 * Wed Dec 30 2026 Cihan <arabcian@users.noreply.github.com> - 2026.12.4-1
 - 2026.12.4, see CHANGELOG.md
 

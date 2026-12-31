@@ -1,152 +1,211 @@
 <html>
 <body>
-<h2>Centurion Experimental 2026.12.4'te neler yeni</h2>
-<p>Önce bu sürümün yenilikleri, ardından 2026.12.2 ile gelenler, 25–30 Aralık 2026.</p>
+<h2>Centurion Experimental 2027.1.0 (beta) sürümündeki yenilikler</h2>
+<p>22 Aralık 2026 – 1 Ocak 2027 arasındaki on günün gelişmeleri: önce bu sürüm, ardından önceki sürümler.</p>
 
-<h3 class="important">Önemli: bu güncellemeden sonra</h3>
+<h3 class="important">Önemli: bu güncellemeden sonra yapılması gerekenler</h3>
 <ul>
-<li><b>Riskli ayarlar artık sizin onayınızı istiyor.</b> Sahneler, oyunlar ve açılış, riskli bir değeri yalnızca bu bilgisayarda bir kez
-tuttuysanız yazıyor. Onlar için önceden saklanmış ön ayarlardaki riskli değerler tutulmuş sayılıyor. Dışarıda kalan olursa bildirim söylüyor; ayarı
-<b>Optimizasyon</b> sayfasında deneyip <b>Tut</b>'a basın.</li>
-<li><b>Açılış korumasını etkinleştirin</b>, kapalıysa: <code>sudo systemctl enable centurion-boot-guard</code>, OpenRC'de
-<code>sudo rc-update add centurion-boot-guard boot</code>. Bilgisayarın bir ayar yüzünden donduğunu en iyi o fark eder.</li>
-<li><b>Bilgisayarı yeniden başlatın</b>: açılış hizmetlerini ya da ağ korumasını kullanıyorsanız gerekli. O zamana kadar eski sürümleri
+<li><b>Riskli ayarlar onayınızı gerektirir.</b> Sahneler, oyunlar ve açılış, riskli bir değeri yalnızca bu bilgisayarda daha önce onayladıysanız yazar.
+Bunlar için önceden saklanmış ön ayarlardaki riskli değerler onaylanmış sayılır. Uygulanmayan bir ayar olursa bildirim gösterilir; ayarı
+<b>Optimizasyon</b> sayfasında deneyip <b>Tut</b> düğmesine basın.</li>
+<li><b>Kullandığınız her NVIDIA profilini, pencerenin kilidi açıkken bir kez uygulayın.</b> Bu, özellikle sahnelerdeki profiller ve oyun kipinin
+kullandığı "GAMING" profili için gereklidir. Kilitli pencere yalnızca onaylanmış profilleri uygular; eski profiller bu onayı bekler.</li>
+<li><b>Açılış koruması kapalıysa etkinleştirin:</b> <code>sudo systemctl enable centurion-boot-guard</code>, OpenRC'de
+<code>sudo rc-update add centurion-boot-guard boot</code>. Bilgisayarın bir ayar nedeniyle donduğunu en güvenilir biçimde bu hizmet saptar.</li>
+<li><b>Açılış hizmetlerini veya ağ korumasını kullanıyorsanız bilgisayarı yeniden başlatın.</b> Yeniden başlatılana kadar hizmetlerin eski sürümü
 çalışır.</li>
-<li><b>Onay bekleyenlere bakın.</b> Sahneler, oyun başlatma ve açılış yalnızca <b>sizin</b> onayladığınız değerleri yazar. Bekleyen varsa
-yukarıdaki kutu söyler; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
+<li><b>Onay bekleyen ayarları gözden geçirin.</b> Sahneler, oyun başlatma ve açılış yalnızca onayladığınız değerleri yazar. Bekleyen ayar varsa
+yukarıdaki kutuda belirtilir; <b>Gözden geçir ve onayla…</b> listeyi açar.</li>
 </ul>
 
-<h3>Yeni: Optimizasyon hataları hoş görüyor</h3>
+<h3>2027.1.0: güvenlik ve kilit</h3>
 <ul>
-<li><b>Reddedilen tek bir ayar artık bütün ön ayarı geri aldırmıyor.</b> Ötekiler kalıyor; yalnızca birbirine bağlı ayarlar birlikte geri
-dönüyor.</li>
-<li><b>Nedenini göster</b>, uygulanamayan her ayarı nedeni ve çözümüyle listeliyor. Adına tıklayınca ayar açılıyor.</li>
-<li><b>Her ayarın bir risk düzeyi var.</b> Riskliler 20 saniye deneniyor ve <b>Tut</b> demezseniz geri dönüyor; zararsızlar hemen kalıyor. Veri
-kaybettirebilecek bir ayar ayrıca işaretlenmek istiyor.</li>
-<li><b>Bilgisayar bir deneme sırasında donarsa</b> o değer hatırlanıyor ve kendiliğinden yeniden uygulanmıyor.</li>
-<li>Sayfa, bir değer yuvarlanacaksa, sınırın dışındaysa ya da başka bir ayarı bekliyorsa bunu uygulamadan önce söylüyor. Çekirdeğin yuvarlaması artık
-hata sayılmıyor.</li>
-<li>Ayarlar, çekirdeğinizin reddettiği değerleri artık sunmuyor; hepsinin sade bir adı ve kısa açıklaması var.</li>
+<li><b>Kilitli pencere yalnızca sıfırlama yapar ve onayladığınız ayarları uygular.</b> Bu kural artık sayfadaki, tepsideki, sahnelerdeki ve oyun
+kipindeki NVIDIA profillerini de kapsar.</li>
+<li><b>İçe aktarılan sahneler</b>, oyun başlatıldığında ayar değiştiriyorsa önce onay ister. Siz etkinleştirmedikçe bu sahneler kapalı kalır.</li>
+<li><b>Geri alma daha güvenilir:</b> geri alınamayan bir GPU denemesinde kart fabrika ayarlarına döndürülür. Optimizasyon, denenen ayarın eski değerini
+geri yazılana kadar saklar.</li>
+<li><b>Güç sınırları:</b> Optimizasyon sayfasındaki PL1 ve PL2, donanım yazılımının izin verdiği üst sınırı aşamaz. Donanım yazılımı bir aralık
+bildirmiyorsa işlemcinin anma gücü esas alınır.</li>
 </ul>
 
-<h3>Yeni: otomatik ayar hedefinize bağlı kalıyor</h3>
+<h3>2027.1.0: Optimizasyon</h3>
 <ul>
-<li>Yalnızca seçtiğiniz hedefe, örneğin oyuna ya da pile yarayanı öneriyor ve her ayarın nedenini söylüyor. Gerisi <b>Bu hedef için dışarıda
-bırakılanlar ve nedeni</b> altında.</li>
-<li>Hiçbir testin gösteremediği ayarlar araştırılmış tahminlerle tartılıyor. <b>Ağırlıklar ve eşikler…</b> bunu kapatıyor.</li>
-<li>Kalibrasyonlar, çekirdek güncellemesinden sonra da çok daha uzun süre geçerli kalıyor. Bunun için yeniden ölçmeniz gerekmiyor.</li>
+<li><b>Uygula düğmesinin yanındaki oklar</b>, geldiğiniz görünüme, gruba veya ön ayara döner ve yeniden ileri gider (<b>Alt+Sol</b>, <b>Alt+Sağ</b>).
+Bekleyen değişiklikler korunur.</li>
+<li><b>PCIe bağlantı hızı</b> artık yalnızca Sağlık → Misc → PCIe bölümünden ayarlanır ve otomatik geri alma içerir. Bu ayarı içeren eski ön ayarlar
+çalışmaya devam eder; yalnızca bu ayar atlanır.</li>
+<li>Yeni ayarlar: <b>Kilitlenme gözcüsünün işlemcileri</b> ve <b>TCP başlığında AccECN sayaçları</b>. Hiçbir hazır ön ayar bunları değiştirmez.</li>
 </ul>
 
-<h3>Yeni: ekran efektleri</h3>
+<h3>2027.1.0: dizüstü modelleri ve donanım yazılımı</h3>
 <ul>
-<li>27 efekt görüntüyü daha yakından izliyor, hiçbiri ötekine benzemiyor ve yarısından az işlemci süresi harcıyor.</li>
+<li><b>Legion Pro 5 16IRX8 (82WK):</b> KWCN47WW BIOS sürümü, KWCN54WW ile aynı düzeyde desteklenir. Özel profilde PL1, PL2, fan eğrisi ve dört ek sınır
+ayarlanabilir. Bu özellikler ilgili dizüstünde henüz denenmemiştir.</li>
+<li><b>Fan eğrisi, fan devirleri, ışıklar ve donanım yazılımı anahtarları</b>, WMI aygıtlarını numaralandıran çekirdeklerde yeniden algılanır (örneğin
+Gentoo'nun 6.18 dağıtım çekirdeği).</li>
+<li><b>Aşırı profili doğru adıyla gösterilir.</b> Eski çekirdeklerin <code>performance</code> olarak adlandırdığı profil, gerçek işlevine göre
+adlandırılır.</li>
+<li><b>Intel:</b> donanım yazılımının kapattığı turbo algılanır; PL4, Raptor Lake HX işlemcilerde de bulunur.</li>
 </ul>
 
-<h3>Yeni: kalibrasyon zamanınızı daha az harcıyor</h3>
+<h3>2027.1.0: yedekleme, gizlilik ve Sağlık</h3>
 <ul>
-<li>Ekran parlaklığı değiştiği ya da güç bütçesi dolduğu için zayıflatılmış <b>eski ölçümler yeniden tam sayılıyor</b>. Yeniden ölçmeniz gerekmiyor.
-Otomatik ayar öncekinden farklı değerler önerebilir, ilk çalışması da daha uzun sürer.</li>
-<li><b>Yarıda kalan kalibrasyon sürebiliyor:</b> kalibrasyon penceresinde <b>Sürdür</b> düğmesi var. Çökme en çok altı ölçüme mal oluyor, bilgisayar da
-arada artık uyumuyor.</li>
+<li><b>Sistem yedeği</b>, doğrulaması başarısız olan kalıbı işaretler, şifrelenmemiş kalıp için uyarır ve elektrik kesintisinden kalan yarım kalıbı
+temizler.</li>
+<li><b>Geri yükleme</b>, geri getirilemeyen dosyaları listeler ve yarıda kalan bir işlemde hedefi işaretler.</li>
+<li><b>Kayıtlı verilerinizi silebilirsiniz:</b> oyun geçmişi, trafik toplamları ve arka plan kaydı için ayrı silme seçenekleri vardır.
+<code>sudo centurion-purge</code> ise her veri grubunu ayrı ayrı sorar.</li>
+<li>Donanım ve tanılama raporlarından daha fazla adres, seri numarası ve ad çıkarılır.</li>
 </ul>
 
-<h3>Yeni: ses efektleri ve klavye</h3>
+<h3>2027.1.0: aydınlatma</h3>
 <ul>
-<li>Işık vuruşa daha tam oturuyor; halkalar, dönüşler ve sönmeler müziğin temposuyla ilerliyor.</li>
-<li><b>Eşitle…</b> ışığı sese göre ayarlıyor, örneğin kablosuz kulaklık için.</li>
-<li><b>Ses kaynağı</b>, mikrofonla odadaki müziği izleyebiliyor. Varsayılan olarak kapalı ve hiçbir şey kaydedilmiyor.</li>
-<li>Sessizlikte çizim duruyor; <b>Pilde güç tasarrufu</b> daha az çiziyor.</li>
+<li>Ses efektleri, her vuruştan hemen önce kısa süreliğine donmaz.</li>
 </ul>
 
-<h3>Yeni: ekran kartları, işlemci ve fanlar</h3>
+<h3>2026.12.4: hatalara dayanıklı Optimizasyon</h3>
 <ul>
-<li><b>NVIDIA Eğrisi:</b> seçili noktalar birlikte ilerliyor, <b>Düzenlemeleri geri yükle</b> kaydedilmemiş düzenlemeleri getiriyor, kilitli sayfa da
-incelenebiliyor.</li>
-<li><b>AMD GPU:</b> profil yüklemek ya da bir undervolt adımı yalnızca söylediğini değiştiriyor; daha çok kart denetlenebiliyor.</li>
-<li><b>Intel undervolt:</b> Uygula yalnızca işaretli olanı yazıyor; başarısız bir yazma ne olduğunu söylüyor.</li>
-<li><b>Curve Optimizer</b>, alanlarda görünenden başka ofset artık göndermiyor.</li>
-<li><b>Fanlar:</b> oturumu kapatınca ya da bilgisayar kapanırken sabit hız Otomatik'e dönüyor; Centurion çökerse ya da zorla
-sonlandırılırsa da.</li>
-<li><b>Legion Pro 5 16IRX8 (82WK), BIOS KWCN54WW:</b> kapak logosu ışığı, beyaz klavye ışığı, GPU güç sınırları ve PL1 süresi. Bu dizüstünde henüz
-denenmedi.</li>
-<li><b>Donanım yazılımı:</b> bu arada değişmiş bir sınırın üzerine artık yazılmıyor.</li>
+<li><b>Reddedilen tek bir ayar, ön ayarın tamamını geri aldırmaz.</b> Diğer ayarlar korunur; yalnızca birbirine bağlı ayarlar birlikte geri alınır.</li>
+<li><b>Nedenini göster</b>, uygulanamayan her ayarı nedeni ve çözüm önerisiyle listeler. Ayarın adına tıklamak ilgili ayarı açar.</li>
+<li><b>Her ayarın bir risk düzeyi vardır.</b> Riskli ayarlar 20 saniye denenir ve <b>Tut</b> düğmesine basılmazsa geri alınır; risksiz ayarlar hemen
+kalıcı olur. Veri kaybına yol açabilecek ayarlar ayrıca işaretlenmelidir.</li>
+<li><b>Bilgisayar deneme sırasında donarsa</b> ilgili değer kaydedilir ve kendiliğinden yeniden uygulanmaz.</li>
+<li>Yuvarlanacak, sınır dışında kalan veya başka bir ayara bağlı olan değerler uygulamadan önce belirtilir. Çekirdeğin yaptığı yuvarlama hata
+sayılmaz.</li>
+<li>Çekirdeğinizin kabul etmediği değerler sunulmaz. Her ayarın anlaşılır bir adı ve kısa bir açıklaması vardır.</li>
 </ul>
 
-<h3>Yeni: sahneler, ağ ve Sağlık</h3>
+<h3>2026.12.4: hedefe yönelik otomatik ayar</h3>
 <ul>
-<li>Geçici bir sahneden sonra doğru sahneye dönülüyor; <b>Mevcut durumu yakala</b> hiçbir değeri kaybetmiyor.</li>
-<li><b>Wi-Fi Kanal Görünümü</b> yenilendi; kanallarınızı kaç ağın paylaştığını ve en boş yeri söylüyor.</li>
-<li>Sağlık, eksik bir ölçümü artık iyi sonuç diye göstermiyor; Sistem Bilgisi'ndeki <b>Tümünü kopyala</b> bağlama noktalarını kopyalamıyor.</li>
-<li>Tema ya da dil için yeniden başlatınca kilit PIN'i yeniden soruluyor.</li>
+<li>Otomatik ayar, yalnızca seçilen hedefe (örneğin oyun veya pil ömrü) uygun ayarları gerekçesiyle önerir. Diğerleri <b>Bu hedef için dışarıda
+bırakılanlar ve nedeni</b> altında listelenir.</li>
+<li>Testlerle ölçülemeyen ayarlar, araştırmaya dayalı tahminlerle değerlendirilir. Bu özellik <b>Ağırlıklar ve eşikler…</b> penceresinden
+kapatılabilir.</li>
+<li>Kalibrasyon sonuçları, çekirdek güncellemesinden sonra da daha uzun süre geçerli kalır. Yeniden ölçüm gerekmez.</li>
 </ul>
 
-<h3>2026.12.2'den: çökmeler ve zıplayan sayfalar</h3>
+<h3>2026.12.4: ekran efektleri</h3>
 <ul>
-<li><b>NVIDIA</b> ya da <b>Donanım yazılımı</b> sayfasında pencere daraltılınca Centurion çöküyordu.</li>
-<li>Yine çökerse çağrı zinciri <code>~/.local/state/centurion/crash.txt</code> dosyasında saklanıyor. Dosya bilgisayarınızda kalır.</li>
-<li>Canlı değerler NVIDIA sayfasını ve grafiğini artık oynatmıyor, pencereyi boyutlandırmak titreme yapmıyor.</li>
-<li>Küçük pencerelerde düğmeler, sütunlar ve adlar kesilmiyor, iletişim kutuları ekrana sığıyor, listelerdeki kutuların kenarı görünüyor. En
-küçük pencere 900 × 600.</li>
-<li>Model listesinde olmayan bir dizüstünde tepsi simgesi hemen geliyor.</li>
+<li>27 efekt görüntüyü daha yakından izler, birbirinden belirgin biçimde ayrılır ve işlemci süresinin yarısından azını kullanır.</li>
 </ul>
 
-<h3>NVIDIA Eğrisi</h3>
+<h3>2026.12.4: daha verimli kalibrasyon</h3>
 <ul>
-<li><b>Grafiği düzenleme:</b> tıklamak noktayı artık kaydırmıyor, sürüklenen nokta fareyi birebir izliyor, bütün eğriyi sürüklemek tek bir geri
-alma adımı.</li>
-<li>Artık tek sıfırlama düğmesi var: <b>Tümünü sıfırla</b>. Bellek ofsetini, kilitleri, güç sınırını ve PowerMizer'ı da, önceden sormadan geri
-alıyor.</li>
-<li><b>Denemeler:</b> dizüstü uyurken süresi dolan deneme uyanınca geri alınıyor, yarıda kesilen deneme stokta bitiyor.</li>
-<li>Profiller ve sahneler, bellek hız aşırtmasıyla birlikte yeniden çalışıyor.</li>
-<li>Çekirdek testleri profil işaretlerinde ve undervolt planlayıcıda yeniden sayılıyor.</li>
+<li>Ekran parlaklığındaki değişiklik veya dolan güç bütçesi nedeniyle ağırlığı düşürülen <b>eski ölçümler yeniden tam olarak değerlendirilir</b>.
+Otomatik ayar öncekinden farklı değerler önerebilir; ilk çalıştırma daha uzun sürer.</li>
+<li><b>Yarıda kalan kalibrasyon sürdürülebilir:</b> kalibrasyon penceresinde <b>Sürdür</b> düğmesi bulunur. Bir çökme en fazla altı ölçümün
+yitirilmesine yol açar ve bilgisayar ölçüm sırasında uyku durumuna geçmez.</li>
 </ul>
 
-<h3>Optimizasyon</h3>
+<h3>2026.12.4: ses efektleri ve klavye</h3>
 <ul>
-<li><b>Ağırlıklara etkisi:</b> altı çubuk, bir ayarın gecikme, iş hacmi, güç, bellek, kararlılık ve depolamaya ne yaptığını siz uygulamadan
-gösteriyor. Dolu çubuk bu bilgisayarda ölçüldü, taralı çubuk tahmin.</li>
-<li><b>223 yeni çekirdek ayarı</b>; her biri yükseltmenin ya da düşürmenin ne yapmasının beklendiğini söylüyor. Bilgisayarınızda olmayan ayar
-gösterilmiyor.</li>
-<li>O an geçerli değeri gösteren <b>Şimdi</b> sütunu, her NVMe sürücüsüne ayrı satır ve kesmeleri seçtiğiniz CCD'ye taşıma.</li>
-<li><b>Karma · tek tek</b>, her CCD'nin, aygıtın ya da sürücünün kendi değerini korumasını sağlıyor.</li>
-<li>Profil listeleri, bir profil yüklenene kadar her sayfada boş duruyor.</li>
+<li>Işık, müziğin vuruşlarıyla daha iyi eşleşir; halkalar, dönüşler ve geçişler müziğin temposuna uyar.</li>
+<li><b>Eşitle…</b> ışığı sesle eşitler; bu, örneğin kablosuz kulaklıklarda yararlıdır.</li>
+<li><b>Ses kaynağı</b> olarak mikrofon seçilebilir ve ortamdaki müzik izlenebilir. Bu seçenek varsayılan olarak kapalıdır ve ses kaydedilmez.</li>
+<li>Sessizlikte çizim durdurulur. <b>Pilde güç tasarrufu</b> çizim sıklığını azaltır.</li>
 </ul>
 
-<h3>Kalibrasyon ve otomatik ayar</h3>
+<h3>2026.12.4: ekran kartları, işlemci ve fanlar</h3>
 <ul>
-<li><b>Çok daha fazla ayar ölçülüyor:</b> CCD başına saat sınırları, X3D işlemcilerde hangi yonganın önce geldiği, kesmeler, çekirdek
-beklemeleri, küçük dosyalar, büyük sayfalar, sched_ext zamanlayıcıları ve SMT.</li>
-<li><b>Dışarıda kalanlar</b>, verilere göre etkisi olmayan ayarları listeliyor. Bunlar artık ölçülmüyor; <b>Yeniden dahil et</b> geri
-getiriyor.</li>
-<li>Otomatik ayar kapattıklarınızı hatırlıyor. <b>Sınırda kararlar</b>, <b>Tam rapor…</b> ve <b>Oyunlar için kullan</b> geri geldi.</li>
-<li><b>Oyun</b> hedefi, ölçüm ne derse desin V-Cache yongasını önde tutuyor.</li>
-<li>Katı bellek ayırma sınırı artık hiç denenmiyor; oyunların açılmasını engelleyebiliyordu.</li>
+<li><b>NVIDIA Eğrisi:</b> seçili noktalar birlikte taşınır, <b>Düzenlemeleri geri yükle</b> kaydedilmemiş düzenlemeleri geri getirir ve sayfa
+kilitliyken de incelenebilir.</li>
+<li><b>AMD GPU:</b> profil yükleme ve undervolt adımları yalnızca belirtilen değerleri değiştirir. Daha fazla kart desteklenir.</li>
+<li><b>Intel undervolt:</b> Uygula yalnızca işaretli değerleri yazar. Başarısız bir yazma işleminin sonucu açıkça bildirilir.</li>
+<li><b>Curve Optimizer</b> yalnızca alanlarda gösterilen ofsetleri gönderir.</li>
+<li><b>Fanlar:</b> oturum kapatıldığında, bilgisayar kapanırken ve Centurion çöktüğünde veya zorla sonlandırıldığında sabit hız Otomatik'e döner.</li>
+<li><b>Legion Pro 5 16IRX8 (82WK), BIOS KWCN54WW:</b> kapak logosu ışığı, beyaz klavye ışığı, GPU güç sınırları ve PL1 süresi desteklenir. Bu
+özellikler ilgili dizüstünde henüz denenmemiştir.</li>
+<li><b>Donanım yazılımı:</b> bu arada değişmiş olan bir sınırın üzerine yazılmaz.</li>
 </ul>
 
-<h3>İşlemci, fanlar ve testler</h3>
+<h3>2026.12.4: sahneler, ağ ve Sağlık</h3>
 <ul>
-<li><b>Fanları Otomatik'e almak</b>, ancak donanım yazılımı doğrulayınca tamamlanmış sayılıyor. Sabit hızla kapatırken Centurion önce soruyor;
-<code>centurion-safe-mode</code> da fanları geri veriyor.</li>
-<li><b>CO Arama Ön Ayarları:</b> kendi doğrulamanızı stres testlerinden oluşturun.</li>
-<li><b>GPU testi:</b> ani yük değişimleri ve duraklamalar daha çok kararsız eğri buluyor. Önce işinizi kaydedin: böyle bir eğri bilgisayarı
-dondurabilir.</li>
-<li><b>Intel undervolt:</b> sıfırlamadan sonra açılış hizmeti kendi sınırlarını artık geri yazmıyor.</li>
+<li>Geçici bir sahneden sonra doğru sahneye dönülür. <b>Mevcut durumu yakala</b> tüm değerleri eksiksiz kaydeder.</li>
+<li>Yenilenen <b>Wi-Fi Kanal Görünümü</b>, kanalınızı kaç ağın paylaştığını ve en az yoğun kanalları gösterir.</li>
+<li>Sağlık, eksik ölçümleri olumlu sonuç olarak göstermez. Sistem bilgisi sayfasındaki <b>Tümünü kopyala</b> bağlama noktalarını içermez.</li>
+<li>Tema veya dil değişikliği için yapılan yeniden başlatmanın ardından kilit PIN'i yeniden istenir.</li>
 </ul>
 
-<h3>Aydınlatma, tepsi ve görünüm</h3>
+<h3>2026.12.2: çökme ve sayfa kayması düzeltmeleri</h3>
 <ul>
-<li>Vuruşu izleyen <b>28 ses efekti</b>; canlı çalan müzisyenlere ve 5/8, 7/8, 9/8 gibi aksak ritimlere de uyuyor. Ayrıca birbirine
-benzemeyen <b>27 ekran efekti</b>.</li>
-<li>048D:C197 denetleyicili klavyelerde daha akıcı efektler.</li>
-<li>Tepsi menüsünde ışıkları söndürüp yakan tek bir seçenek var. Sabit fan hızları PIN istiyor.</li>
-<li>Üst çubuktaki işaret, seçtiğiniz sayfaya kayıyor.</li>
+<li><b>NVIDIA</b> veya <b>Donanım yazılımı</b> sayfasında pencere daraltıldığında oluşan çökme giderildi.</li>
+<li>Olası bir çökmede çağrı zinciri <code>~/.local/state/centurion/crash.txt</code> dosyasına kaydedilir. Dosya yalnızca bilgisayarınızda kalır.</li>
+<li>Canlı değerler NVIDIA sayfasının ve grafiğinin yerini değiştirmez; pencere boyutlandırılırken titreme oluşmaz.</li>
+<li>Küçük pencerelerde düğmeler, sütunlar ve adlar kesilmez; iletişim kutuları ekrana sığar. En küçük pencere boyutu 900 × 600'dür.</li>
+<li>Model listesinde bulunmayan dizüstülerde tepsi simgesi gecikmeden görünür.</li>
+</ul>
+
+<h3>2026.12.2: NVIDIA Eğrisi</h3>
+<ul>
+<li><b>Grafik düzenleme:</b> tıklama noktayı kaydırmaz, sürüklenen nokta fareyi tam olarak izler ve eğrinin tamamını sürüklemek tek bir geri alma
+adımı sayılır.</li>
+<li>Tek sıfırlama düğmesi <b>Tümünü sıfırla</b>'dır. Bellek ofsetini, kilitleri, güç sınırını ve PowerMizer ayarını da onay istemeden sıfırlar.</li>
+<li><b>Denemeler:</b> bilgisayar uykudayken süresi dolan deneme uyanışta geri alınır; yarıda kesilen deneme fabrika ayarlarıyla sonlanır.</li>
+<li>Profiller ve sahneler, bellek hız aşırtmasıyla birlikte yeniden kullanılabilir.</li>
+<li>Çekirdek testleri, profil işaretlerinde ve undervolt planlayıcısında yeniden dikkate alınır.</li>
+</ul>
+
+<h3>2026.12.2: Optimizasyon</h3>
+<ul>
+<li><b>Ağırlıklara etkisi:</b> altı çubuk, bir ayarın gecikme, iş hacmi, güç, bellek, kararlılık ve depolama üzerindeki etkisini uygulamadan önce
+gösterir. Dolu çubuk bu bilgisayardaki ölçümü, taralı çubuk tahmini belirtir.</li>
+<li><b>223 yeni çekirdek ayarı</b> eklendi. Her birinde değeri artırmanın veya azaltmanın beklenen etkisi açıklanır. Bilgisayarınızda bulunmayan
+ayarlar gösterilmez.</li>
+<li>Geçerli değeri gösteren <b>Şimdi</b> sütunu ve her NVMe sürücüsü için ayrı satır eklendi. Kesmeler seçilen CCD'ye atanabilir.</li>
+<li><b>Karma · tek tek</b>, her CCD, aygıt veya sürücü için ayrı değer kullanılmasını sağlar.</li>
+<li>Profil listeleri, bir profil yüklenene kadar tüm sayfalarda boş görünür.</li>
+</ul>
+
+<h3>2026.12.2: Kalibrasyon ve otomatik ayar</h3>
+<ul>
+<li><b>Daha fazla ayar ölçülür:</b> CCD başına saat hızı sınırları, X3D işlemcilerde öncelikli yonga, kesmeler, çekirdek beklemeleri, küçük dosyalar,
+büyük sayfalar, sched_ext zamanlayıcıları ve SMT.</li>
+<li><b>Dışarıda kalanlar</b>, ölçümlere göre etkisi bulunmayan ayarları listeler. Bunlar yeniden ölçülmez; <b>Yeniden dahil et</b> ile ölçüme geri
+alınabilir.</li>
+<li>Otomatik ayar, devre dışı bıraktığınız önerileri hatırlar. <b>Sınırda kararlar</b>, <b>Tam rapor…</b> ve <b>Oyunlar için kullan</b> yeniden
+kullanılabilir.</li>
+<li><b>Oyun</b> hedefi, ölçüm sonucundan bağımsız olarak V-Cache yongasına öncelik verir.</li>
+<li>Oyunların başlatılmasını engelleyebilen katı bellek ayırma sınırı artık denenmez.</li>
+</ul>
+
+<h3>2026.12.2: işlemci, fanlar ve testler</h3>
+<ul>
+<li><b>Fanların Otomatik'e dönüşü</b>, donanım yazılımı doğruladığında tamamlanmış sayılır. Sabit fan hızı etkinken Centurion kapatılırsa onay istenir.
+<code>centurion-safe-mode</code> fan denetimini de donanım yazılımına geri verir.</li>
+<li><b>CO Arama Ön Ayarları:</b> stres testlerinden kendi doğrulama sıranızı oluşturabilirsiniz.</li>
+<li><b>GPU testi:</b> ani yük değişimleri ve duraklamalar, kararsız eğrileri daha güvenilir biçimde ortaya çıkarır. Teste başlamadan önce
+çalışmalarınızı kaydedin; kararsız bir eğri bilgisayarı dondurabilir.</li>
+<li><b>Intel undervolt:</b> sıfırlamanın ardından açılış hizmeti eski sınırları yeniden yazmaz.</li>
+</ul>
+
+<h3>2026.12.2: aydınlatma, tepsi ve görünüm</h3>
+<ul>
+<li>Vuruşu izleyen <b>28 ses efekti</b>, canlı çalınan müziğe ve 5/8, 7/8, 9/8 gibi aksak ritimlere de uyum sağlar. Ayrıca <b>27 ekran efekti</b>
+bulunur.</li>
+<li>048D:C197 denetleyicili klavyelerde efektler daha akıcıdır.</li>
+<li>Tepsi menüsünde ışıkları açıp kapatan tek bir seçenek bulunur. Sabit fan hızları PIN gerektirir.</li>
+<li>Üst çubuktaki işaret, seçilen sayfaya kayarak geçer.</li>
+</ul>
+
+<h3>2026.12.0 ve 2026.12.1: yeni arayüz</h3>
+<ul>
+<li><b>Genel bakış sayfası, üstte gezinme çubuğu ve düzenli kartlar</b> tüm sayfalara geldi. Klasik görünüm değişmedi.</li>
+<li><b>Yeni Optimizasyon sayfası</b> Ayarlar, Otomatik ayar, Ön ayarlar ve Geçmiş görünümlerinden oluşur. Değişiklikler <b>Uygula</b> düğmesine basılana
+kadar bekler; <b>Son değişikliği geri al</b> uygulananı geri alır.</li>
+<li><b>Undervolt planlayıcısı</b>, seçilen hedefe göre denenecek bir sonraki voltajı önerir ve başarılı sonuçları kaydeder.</li>
+<li><b>Yeni kalibrasyon penceresinde</b> ölçülecek gruplar ve diske günlük yazma sınırı belirlenebilir.</li>
+<li><b>Sistem bilgisi</b>, bilgisayarın tüm bileşenlerini tek sayfada gösterir. <b>Açılış geçmişi</b> her oturumda olanları özetler.</li>
+<li><b>Sahneler:</b> uygulama ve oyun kuralları, kayıtlı tüm sahneleri kullanabilir. Program kapandığında önceki sahneye dönülür.</li>
+<li><b>Temaların</b> kontrastı artırıldı ve 20 yeni tema eklendi.</li>
+<li>Centurion, tepsideyken işlemciyi çok daha seyrek uyandırır.</li>
 </ul>
 
 <h3>Destek isterken</h3>
-<p><code>sudo centurion-collect</code> bir donanım raporu hazırlar. Donanım ayarı yazmaz, hiçbir şey göndermez. Paylaşmadan önce arşivin içine
-bakın.</p>
+<p><code>sudo centurion-collect</code> bir donanım raporu hazırlar. Donanım ayarlarını değiştirmez ve hiçbir veri göndermez. Arşivi paylaşmadan önce
+içeriğini inceleyin.</p>
 
-<p>Yukarıdaki donanım özelliklerinin birçoğu, en başta yeni kalibrasyon ölçümleri, şimdilik yalnızca benzetimle sınandı. Tam liste
-<code>CHANGELOG.md</code> dosyasında.</p>
+<p>Yukarıdaki donanım özelliklerinin birçoğu, özellikle yeni kalibrasyon ölçümleri, şimdiye kadar yalnızca benzetimle sınanmıştır. Değişikliklerin tam
+listesi <code>CHANGELOG.md</code> dosyasındadır.</p>
 </body>
 </html>
