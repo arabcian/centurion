@@ -26,7 +26,7 @@ checks = {
  'Health reports from real overview helper': 'userhelper::run(req' in files['overviewpage.cpp'] and 'rebuildCards(cards)' in files['overviewpage.cpp'],
  'Health actions have actual destinations': all(t in files['healthtab.cpp'] for t in ['"smart"', '"tools"', '"klog"', 'showPage(page)']),
  'Scenes dynamic editor preserved': 'saveCurrent()' in files['scenestab.cpp'],
- 'Lighting physical keyboard retained': 'new KeyboardView' in files['lightingtab.cpp'] and 'new Flanks(side(fxBox, memory), kbBox, side(settings, dev)' in files['lightingtab.cpp'],
+ 'Lighting physical keyboard retained': 'new KeyboardView' in files['lightingtab.cpp'] and 'new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev)' in files['lightingtab.cpp'],
  'Firmware discovery and safety checks retained': all(t in files['fwattrtab.cpp'] for t in ['FwattrTab::discover()', 'refreshLockState()', 'applyAll()', 'readOnlyAttr']),
  'Studio design tokens and task layouts present': all(t in files['theme.cpp'] for t in ['QWidget#expShell', 'QToolButton#expDisclosure', 'QTabWidget#expPageStack']) and all(t in (files['hometab.cpp'] + files['scenestab.cpp'] + files['lightingtab.cpp']) for t in ['homeWorkspace','scenesWorkspace','lightingWorkspace']),
  'Original callbacks unchanged for operations': all(t in files['hometab.cpp'] for t in ['&HomeTab::refreshLive', 'applyProfile(', 'setFanTarget(']),
