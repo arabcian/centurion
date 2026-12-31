@@ -369,6 +369,15 @@ static void refreshCoreColors(QTableWidget *table) {
 }
 
 
+/// What buildForm() made and the experimental appearance puts elsewhere; the fields themselves are members.
+struct CoSearchDialog::Form {
+    QVBoxLayout *v;
+    QFormLayout *form;
+    QHBoxLayout *row, *actions;
+    QPushButton *readme, *mapToggle, *history, *archive;
+    QSplitter *split;
+};
+
 CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new Notifier(this)) {
     connect(&operations::events(), &operations::Events::helperChanged, this, [this] {
         if (!pendingStockReset_) return;
@@ -388,39 +397,24 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     connect(&operations::events(), &operations::Events::changed, this,
             [this] { setEnabled(unlock::Manager::instance().unlocked() || cpuLease_); });
     syncLock(unlock::Manager::instance().unlocked());
-    auto *v = new QVBoxLayout(this);
-    auto *form = new QFormLayout;
-    auto *row1 = new QHBoxLayout;
-    mode_ = new QComboBox;
-    mode_->addItem(tr("All-core"), int(Mode::AllCore));
-    mode_->addItem(tr("Per-core"), int(Mode::PerCore));
-    mode_->setCurrentIndex(mode_->findData(int(Mode::PerCore)));  // new installs prefer direct isolated searches
-    level_ = new QComboBox;
-    level_->addItem(tr("Fast"), name(Level::Fast));
-    level_->addItem(tr("Medium"), name(Level::Medium));
-    level_->addItem(tr("Long"), name(Level::Long));
-    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the "
-                          "verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.\n"
-                          "Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.\n"
-                          "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
-                          "and 1 / 2 / 5 all-core cycles, or the test preset."));
-    limit_ = new QSpinBox;
-    limit_->setRange(ryzen::coFloor(), -5);
-    limit_->setValue(-30);
-    limit_->setToolTip(tr("Most negative offset to try. The CPU's own allowed range (ryzen-co-helper) still applies."));
-    row1->addWidget(mode_);
-    row1->addWidget(new QLabel(tr("Level:")));
-    row1->addWidget(level_);
-    row1->addWidget(new QLabel(tr("Limit:")));
-    row1->addWidget(limit_);
-    allStart_ = new QSpinBox;
-    allStart_->setRange(ryzen::coFloor(), -1);
-    allStart_->setValue(-5);
-    allStart_->setToolTip(tr("All-core starts here. Enable Refine by 1 to choose the initial step. "
-                             "Per-core uses each core's own Start in the table instead."));
-    row1->addWidget(new QLabel(tr("All-core start:")));
-    row1->addWidget(allStart_);
-    row1->addStretch();
+    const Form form = buildForm();
+    if (theme::experimentalEnabled()) arrangeExperimental(form);
+    loadSettings();
+    connectFields();
+    updateEstimate();
+    refreshTable();
+    startWatches();
+    connect(saveResult_, &QPushButton::clicked, this, &CoSearchDialog::saveResultAs);
+    connect(loadResult_, &QPushButton::clicked, this, &CoSearchDialog::loadResultIntoStarts);
+    updateResultButtons();
+    connect(go_, &QPushButton::clicked, this, &CoSearchDialog::start);
+    connect(verifyBtn_, &QPushButton::clicked, this, &CoSearchDialog::verifyProfile);
+    connect(guardsBtn_, &QPushButton::clicked, this, &CoSearchDialog::manageCrashGuards);
+    connect(stop_, &QPushButton::clicked, this, &CoSearchDialog::cancel);
+    QTimer::singleShot(0, this, &CoSearchDialog::offerResume);
+}
+
+QPushButton *CoSearchDialog::readmeButton() {
     auto *readme = new QPushButton(QStringLiteral("README"));
     readme->setAutoDefault(false);
     readme->setToolTip(tr("Read how CO Search works"));
@@ -458,6 +452,44 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         layout->addWidget(buttons);
         dialog->show();
     });
+    return readme;
+}
+
+CoSearchDialog::Form CoSearchDialog::buildForm() {
+    auto *v = new QVBoxLayout(this);
+    auto *form = new QFormLayout;
+    auto *row1 = new QHBoxLayout;
+    mode_ = new QComboBox;
+    mode_->addItem(tr("All-core"), int(Mode::AllCore));
+    mode_->addItem(tr("Per-core"), int(Mode::PerCore));
+    mode_->setCurrentIndex(mode_->findData(int(Mode::PerCore)));  // new installs prefer direct isolated searches
+    level_ = new QComboBox;
+    level_->addItem(tr("Fast"), name(Level::Fast));
+    level_->addItem(tr("Medium"), name(Level::Medium));
+    level_->addItem(tr("Long"), name(Level::Long));
+    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the "
+                          "verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.\n"
+                          "Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.\n"
+                          "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
+                          "and 1 / 2 / 5 all-core cycles, or the test preset."));
+    limit_ = new QSpinBox;
+    limit_->setRange(ryzen::coFloor(), -5);
+    limit_->setValue(-30);
+    limit_->setToolTip(tr("Most negative offset to try. The CPU's own allowed range (ryzen-co-helper) still applies."));
+    row1->addWidget(mode_);
+    row1->addWidget(new QLabel(tr("Level:")));
+    row1->addWidget(level_);
+    row1->addWidget(new QLabel(tr("Limit:")));
+    row1->addWidget(limit_);
+    allStart_ = new QSpinBox;
+    allStart_->setRange(ryzen::coFloor(), -1);
+    allStart_->setValue(-5);
+    allStart_->setToolTip(tr("All-core starts here. Enable Refine by 1 to choose the initial step. "
+                             "Per-core uses each core's own Start in the table instead."));
+    row1->addWidget(new QLabel(tr("All-core start:")));
+    row1->addWidget(allStart_);
+    row1->addStretch();
+    auto *readme = readmeButton();
     row1->addWidget(readme);
     form->addRow(tr("Search:"), row1);
     auto *tuningRow = new QHBoxLayout;
@@ -602,82 +634,87 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         guisettings::open().setValue(splitterKey, split->saveState());
     });
     v->addWidget(split, 1);
-    if (theme::experimentalEnabled()) {
-        // Three equal cards of settings, the state, the cores beside the log, and the bar with the one primary action.
-        using namespace pageparts;
-        resize(1240, 800);
-        v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
-        v->setSpacing(theme::GAP_S);
-        const auto card = [](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
-            auto *box = new QGroupBox(title);
-            glyphs::title(box, glyph);
-            auto *grid = new QGridLayout(box);
-            grid->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_L, theme::GAP_M);
-            grid->setHorizontalSpacing(theme::GAP_M);
-            grid->setVerticalSpacing(theme::GAP_S);
-            grid->setColumnStretch(1, 1);
-            int line = 0;
-            for (const auto &[name, field] : fields) {
-                if (name.isEmpty()) grid->addWidget(field, line, 0, 1, 2);
-                else {
-                    auto *label = new QLabel(QString(name).remove(QLatin1Char(':')));
-                    label->setBuddy(field);
-                    grid->addWidget(label, line, 0);
-                    grid->addWidget(field, line, 1);
-                }
-                grid->setRowMinimumHeight(line, HEAD_ROW - 4);
-                ++line;
-            }
-            grid->setRowStretch(line, 1);
-            return box;
-        };
-        auto *step = new QWidget;
-        auto *stepRow = new QHBoxLayout(step);
-        stepRow->setContentsMargins(0, 0, 0, 0);
-        stepRow->addWidget(step_, 1);
-        stepRow->addWidget(refine_);
-        ownCommand_->setAccessibleName(tr("Own test:"));
-        table_->setShowGrid(false);
-        table_->setAlternatingRowColors(true);
-        log_->setPlaceholderText(tr("What the search does is listed here."));
-        for (QComboBox *choice : {preset_, scene_, testPreset_}) {
-            choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-            choice->setMinimumContentsLength(12);
-        }
-        // The label's own words go into the tooltip; the row has room for the short form.
-        continuous_->setAccessibleName(continuous_->text());
-        continuous_->setToolTip(continuous_->text() + QLatin1Char('\n') + continuous_->toolTip());
-        continuous_->setText(tr("Repeat confirmation until unchecked"));
-        auto *cards = new Triptych(
-            card(tr("Search"), "lens", {{tr("Mode"), mode_}, {tr("Level:"), level_}, {tr("Limit:"), limit_}, {tr("All-core start:"), allStart_}}),
-            card(tr("Search Controls"), "sliders", {{tr("Preset:"), preset_}, {tr("Step:"), step}, {tr("Verification:"), testPreset_}, {QString(), applyTuning_}}),
-            card(tr("Conditions"), "load", {{tr("CO search scene:"), scene_}, {tr("Own test:"), ownMinutes_}, {QString(), ownCommand_}, {QString(), continuous_}}));
-        glyphs::button(go_, "play");
-        glyphs::button(resume_, "play");
-        glyphs::button(stop_, "stop");
-        glyphs::button(saveResult_, "save");
-        glyphs::button(loadResult_, "copy");
-        glyphs::button(verifyBtn_, "shield");
-        glyphs::button(guardsBtn_, "missing");
-        glyphs::button(history, "history");
-        glyphs::button(archive, "archive");
-        glyphs::button(mapToggle, "cores");
-        glyphs::button(readme, "note");
-        centred({status_, estimate_});
-        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) old->setEnabled(false);
-        const auto labels = findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
-        for (QLabel *label : labels) if (label != status_ && label != estimate_) label->hide();  // the form's; the cards name the fields
-        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) delete old;
-        v->insertWidget(0, cards);
-        v->insertWidget(1, status_);
-        v->insertWidget(2, coreProgress_);
-        v->insertWidget(3, (new ActionBar(strip({mapToggle, history, archive}), nullptr, strip({guardsBtn_, readme})))->bare(HEAD_ROW));
-        v->addWidget(estimate_);
-        v->addWidget(new ActionBar(strip({stop_, resume_}), new Keys(verifyBtn_, primary(go_), loadResult_), saveResult_));
-        split->setHandleWidth(theme::GAP_M);
-    }
+    return {v, form, row, actions, readme, mapToggle, history, archive, split};
+}
 
-    loadSettings();
+/// Three equal cards of settings, the state, the cores beside the log, and the bar with the one primary action.
+void CoSearchDialog::arrangeExperimental(const Form &f) {
+    const auto &[v, form, row, actions, readme, mapToggle, history, archive, split] = f;
+    using namespace pageparts;
+    resize(1240, 800);
+    v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+    v->setSpacing(theme::GAP_S);
+    const auto card = [](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
+        auto *box = new QGroupBox(title);
+        glyphs::title(box, glyph);
+        auto *grid = new QGridLayout(box);
+        grid->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_L, theme::GAP_M);
+        grid->setHorizontalSpacing(theme::GAP_M);
+        grid->setVerticalSpacing(theme::GAP_S);
+        grid->setColumnStretch(1, 1);
+        int line = 0;
+        for (const auto &[name, field] : fields) {
+            if (name.isEmpty()) grid->addWidget(field, line, 0, 1, 2);
+            else {
+                auto *label = new QLabel(QString(name).remove(QLatin1Char(':')));
+                label->setBuddy(field);
+                grid->addWidget(label, line, 0);
+                grid->addWidget(field, line, 1);
+            }
+            grid->setRowMinimumHeight(line, HEAD_ROW - 4);
+            ++line;
+        }
+        grid->setRowStretch(line, 1);
+        return box;
+    };
+    auto *step = new QWidget;
+    auto *stepRow = new QHBoxLayout(step);
+    stepRow->setContentsMargins(0, 0, 0, 0);
+    stepRow->addWidget(step_, 1);
+    stepRow->addWidget(refine_);
+    ownCommand_->setAccessibleName(tr("Own test:"));
+    table_->setShowGrid(false);
+    table_->setAlternatingRowColors(true);
+    log_->setPlaceholderText(tr("What the search does is listed here."));
+    for (QComboBox *choice : {preset_, scene_, testPreset_}) {
+        choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        choice->setMinimumContentsLength(12);
+    }
+    // The label's own words go into the tooltip; the row has room for the short form.
+    continuous_->setAccessibleName(continuous_->text());
+    continuous_->setToolTip(continuous_->text() + QLatin1Char('\n') + continuous_->toolTip());
+    continuous_->setText(tr("Repeat confirmation until unchecked"));
+    auto *cards = new Triptych(
+        card(tr("Search"), "lens", {{tr("Mode"), mode_}, {tr("Level:"), level_}, {tr("Limit:"), limit_}, {tr("All-core start:"), allStart_}}),
+        card(tr("Search Controls"), "sliders", {{tr("Preset:"), preset_}, {tr("Step:"), step}, {tr("Verification:"), testPreset_}, {QString(), applyTuning_}}),
+        card(tr("Conditions"), "load", {{tr("CO search scene:"), scene_}, {tr("Own test:"), ownMinutes_}, {QString(), ownCommand_}, {QString(), continuous_}}));
+    glyphs::button(go_, "play");
+    glyphs::button(resume_, "play");
+    glyphs::button(stop_, "stop");
+    glyphs::button(saveResult_, "save");
+    glyphs::button(loadResult_, "copy");
+    glyphs::button(verifyBtn_, "shield");
+    glyphs::button(guardsBtn_, "missing");
+    glyphs::button(history, "history");
+    glyphs::button(archive, "archive");
+    glyphs::button(mapToggle, "cores");
+    glyphs::button(readme, "note");
+    centred({status_, estimate_});
+    for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) old->setEnabled(false);
+    const auto labels = findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+    for (QLabel *label : labels) if (label != status_ && label != estimate_) label->hide();  // the form's; the cards name the fields
+    for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) delete old;
+    v->insertWidget(0, cards);
+    v->insertWidget(1, status_);
+    v->insertWidget(2, coreProgress_);
+    v->insertWidget(3, (new ActionBar(strip({mapToggle, history, archive}), nullptr, strip({guardsBtn_, readme})))->bare(HEAD_ROW));
+    v->addWidget(estimate_);
+    v->addWidget(new ActionBar(strip({stop_, resume_}), new Keys(verifyBtn_, primary(go_), loadResult_), saveResult_));
+    split->setHandleWidth(theme::GAP_M);
+}
+
+/// Every setting updates the estimate; the preset and the ticks of the cores also act on the table.
+void CoSearchDialog::connectFields() {
     connect(refine_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     connect(continuous_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     connect(ownCommand_, &QLineEdit::textChanged, this, &CoSearchDialog::updateEstimate);
@@ -700,9 +737,10 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         saveSettings();
         updateEstimate();
     });
-    updateEstimate();
-    refreshTable();
+}
 
+/// The two timers of a running search: the guard over who owns the CPU, and the sensors.
+void CoSearchDialog::startWatches() {
     guard_ = new QTimer(this);
     guard_->setInterval(1000);
     connect(guard_, &QTimer::timeout, this, [this] {
@@ -725,14 +763,6 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     watch_ = new QTimer(this);
     watch_->setInterval(3000);
     connect(watch_, &QTimer::timeout, this, &CoSearchDialog::watchTick);
-    connect(saveResult_, &QPushButton::clicked, this, &CoSearchDialog::saveResultAs);
-    connect(loadResult_, &QPushButton::clicked, this, &CoSearchDialog::loadResultIntoStarts);
-    updateResultButtons();
-    connect(go_, &QPushButton::clicked, this, &CoSearchDialog::start);
-    connect(verifyBtn_, &QPushButton::clicked, this, &CoSearchDialog::verifyProfile);
-    connect(guardsBtn_, &QPushButton::clicked, this, &CoSearchDialog::manageCrashGuards);
-    connect(stop_, &QPushButton::clicked, this, &CoSearchDialog::cancel);
-    QTimer::singleShot(0, this, &CoSearchDialog::offerResume);
 }
 
 /// Live AMD MCA threshold counters (machinecheckN/<bank>/<block>/error_count, mode 0444): the kernel
