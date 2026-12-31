@@ -1880,9 +1880,7 @@ void NvidiaTab::validateDraft() {
     }
     if (readGpuDevice_.isEmpty()) { log(tr("GPU UUID identity unavailable; edited Apply and Validate are disabled.")); return; }
     const auto data = draftProfileData();
-    QJsonArray expectedPoints;
-    for (qsizetype i = 0; i < pointIds_.size(); ++i)
-        expectedPoints.append(QJsonArray{pointIds_.at(i), pointVoltages_.at(i)});
+    const QJsonArray expectedPoints = voltageLayout();
     const auto ids = pointIds_; const auto volts = pointVoltages_; const auto gpu = readGpuName_; const auto device = readGpuDevice_;
     vf_->setInvalidPoints({});
     setBusy(true);
@@ -1960,9 +1958,7 @@ void NvidiaTab::applyOffsets() {
     for (int i = 0; i < base_.size(); ++i) requested.insert(i, offsetOf(i));
     const QVector<QPointF> baseBefore = base_;
     const auto idsBefore = pointIds_; const auto voltsBefore = pointVoltages_; const auto gpuBefore = readGpuName_; const auto deviceBefore = readGpuDevice_;
-    QJsonArray expectedPoints;
-    for (qsizetype i = 0; i < pointIds_.size(); ++i)
-        expectedPoints.append(QJsonArray{pointIds_.at(i), pointVoltages_.at(i)});
+    const QJsonArray expectedPoints = voltageLayout();
     runHelper({{"op", "apply_gpu_offsets"}, {"request_id", t0}, {"expected_gpu", gpuBefore},
                {"expected_points", expectedPoints}, {"expected_device",deviceBefore}, {"profile_name", SCRATCH}, {"profile_data", data}, {"trial",trial_->wanted()}},
               tr("Helper reported Apply completed; checking fresh readback."), "Apply failed", [this, t0, requested, baseBefore, flatFrom, idsBefore, voltsBefore, gpuBefore, deviceBefore](bool ok, const QJsonObject &) {
@@ -2369,19 +2365,12 @@ void NvidiaTab::saveProfileAs() {
         log(tr("The GPU state or the draft changed while the profile was being named; nothing was saved."));
         return;
     }
-    const QJsonObject deltas = exactDeltas();
-    const int lmax = lockMaxSpin_->value(), lmin = lockMinSpin_->value() ? lockMinSpin_->value() : lmax;
+    QJsonObject data = draft;
+    data["name"] = name;
+    data["gpu_name"] = readGpuName_;
     // The tab has no power limit box: a replaced profile keeps the one it has.
     const QJsonValue power = replace ? profilediff::read(file).value_or(QJsonObject()).value("power_limit_w") : QJsonValue();
-    const QJsonObject data{{"name", name}, {"gpu_name", readGpuName_}, {"curve_deltas", deltas},
-                           {"gpu_uuid",readGpuDevice_.value("uuid")},{"voltage_layout",voltageLayout()}, {"mem_offset_mhz", memSpin_->value()},
-                           {"power_limit_w", power.isDouble() ? power : QJsonValue()},
-                           {"mem_locked_min_mhz", lmax ? QJsonValue(lmin) : QJsonValue()},
-                           {"mem_locked_max_mhz", lmax ? QJsonValue(lmax) : QJsonValue()},
-                           {"gpu_clock_cap_mhz", coreCapSpin_->value() >= 210 ? QJsonValue(coreCapSpin_->value()) : QJsonValue()},
-                           {"gpu_clock_comp_mhz", sentComp()},
-                           {"flatten_from", flattenPending() ? QJsonValue(pointIds_.at(flatFrom_)) : QJsonValue()},
-                           {"flatten_mhz", flattenPending() ? QJsonValue(flatMhz_) : QJsonValue()}};
+    if (power.isDouble()) data["power_limit_w"] = power;
     runHelper({{"op", "write_nvcurve_profile"}, {"name", name}, {"replace_existing", replace},
                {"content", QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented))}},
               "Profile '" + name + "' saved.", "Profile '" + name + "' could not be saved", [this, name](bool ok, const QJsonObject &) {
