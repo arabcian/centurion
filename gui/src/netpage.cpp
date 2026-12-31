@@ -1396,9 +1396,9 @@ void NetPage::runUser(const QJsonObject &req, std::function<void(const QJsonObje
     consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [p, cb](int code, QProcess::ExitStatus exit) {
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        cb(exit == QProcess::NormalExit && code == 0 ? QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object() : QJsonObject{});
+        cb(exit == QProcess::NormalExit && code == 0 ? userhelper::lastJsonLine(out) : QJsonObject{});
     });
     connect(p, &QProcess::errorOccurred, this, [p, cb](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;

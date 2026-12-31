@@ -24,6 +24,7 @@
 #include "pageparts.h"
 #include "tunerail.h"
 #include "tablefit.h"
+#include "userhelper.h"
 #include "wraprow.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
@@ -1762,12 +1763,12 @@ void OptimizeTab::refresh(bool fromPoll) {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, light, gen = opGen_](int exitCode, QProcess::ExitStatus exitStatus) {
         describing_ = false;
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
         // Started before an apply/restore: it read the values from before that write. Shown, they became the
         // editors' values (touched is cleared after an apply) and a second Apply wrote the old values back.
         if (gen != opGen_) { needFull_ = true; refresh(); return; }
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (exitStatus != QProcess::NormalExit || exitCode != 0 || !d.value("ok").toBool()) { needFull_ = true; setReadbackStale(true); return; }
         onDescribe(d, light);
         if (needFull_) refresh();  // asked for while this one was under way, or found necessary by it
@@ -3861,7 +3862,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         const QByteArray out = output->trimmed();
         const QByteArray err = (*errorLog + p->readAllStandardError()).trimmed();
         p->deleteLater();
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (autoCancelled_) {
             autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(tr("Cancelled"));
             finishHistory(QStringLiteral("cancelled"), {}, code);

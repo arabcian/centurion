@@ -1139,9 +1139,9 @@ void HealthTab::scan() {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus status) {
         busy_ = false;
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        const auto reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const auto reply = userhelper::lastJsonLine(out);
         if (status != QProcess::NormalExit || reply.isEmpty()
             || (code != 0 && reply.value(QStringLiteral("ok")).toBool())) {
             const auto error = tr("Kernel monitor stopped or returned an invalid reply.");

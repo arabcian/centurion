@@ -10,6 +10,7 @@
 #include "kmsgwake.h"
 #include "privileged.h"
 #include "theme.h"
+#include "userhelper.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -378,9 +379,9 @@ void KlogPage::capture() {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int exitCode, QProcess::ExitStatus status) {
         busy_ = false;
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        const auto reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const auto reply = userhelper::lastJsonLine(out);
         if (status != QProcess::NormalExit || !reply.value(QStringLiteral("ok")).isBool()
             || (exitCode != 0 && reply.value(QStringLiteral("ok")).toBool())) {
             info_->setText(tr("Kernel log capture failed or timed out."));
