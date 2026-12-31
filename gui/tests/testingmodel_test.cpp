@@ -977,6 +977,12 @@ static void loadTest() {
     CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "Other programs used the drive"));
     CHECK(contains(nvmeLoad({loadRun(6900, 0, 10, "stopped", 0)}), "too short to compare"));
     CHECK(contains(nvmeLoad({}), "gave no readings"));
+    // Ten readings have two in the middle: their mean is the speed.
+    QJsonArray samples{QJsonObject{{"t", 0}, {"temp_c", 40}}};
+    for (int t = 1; t <= 20; ++t) samples << QJsonObject{{"t", t}, {"temp_c", 40}, {"mbs", t > 10 ? 5000 : t > 5 ? 6000 : 4000}};
+    auto even = steady;
+    even.insert("samples", samples);
+    CHECK(contains(nvmeLoad({even}), "5000 MB/s") && !contains(nvmeLoad({even}), "6000 MB/s"));
 }
 
 int main(int argc, char **argv) {

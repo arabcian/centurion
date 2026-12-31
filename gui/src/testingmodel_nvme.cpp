@@ -30,10 +30,6 @@ LoadResult loadResult(const QJsonArray &samples) {
         if (!a || !b || *b < *a) return {};
         return *b - *a;
     };
-    const auto median = [](QList<double> values) {
-        std::sort(values.begin(), values.end());
-        return values.at(values.size() / 2);
-    };
     out.seconds = last.value("t").toDouble();
     out.startTemp = out.peakTemp = first.value("temp_c").toDouble();
     out.light = grown(first, last, "throttle_light_s");
@@ -49,8 +45,8 @@ LoadResult loadResult(const QJsonArray &samples) {
             if (grown(first, sample, key).value_or(0) > 0) out.throttledAt = sample.value("t").toDouble();
     }
     if (speeds.size() < 20) return out;
-    out.startSpeed = median(speeds.first(10));
-    out.endSpeed = median(speeds.last(10));
+    out.startSpeed = *median(speeds.first(10));
+    out.endSpeed = *median(speeds.last(10));
     double previous = 0;
     for (const auto &item : samples) {
         const auto sample = item.toObject();
