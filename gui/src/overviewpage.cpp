@@ -37,7 +37,6 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMessageBox>
-#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QEvent>
@@ -46,13 +45,11 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTime>
 #include <QTimer>
 #include <QToolButton>
 #include <QStyle>
 #include <QHash>
 #include <QTreeView>
-#include <QTreeWidget>
 #include <QPointer>
 #include <QPromise>
 #include <QThreadPool>
