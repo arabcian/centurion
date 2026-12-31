@@ -3,7 +3,7 @@
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 def read(p): return (root / p).read_text()
-c = read('crates/centurion-helpers/src/bin/centurion-calibrate.rs')
+c = read('crates/centurion-helpers/src/bin/centurion-calibrate.rs') + ''.join(p.read_text() for p in sorted((root / 'crates/centurion-helpers/src/bin/calibrate').glob('*.rs')))
 t = read('crates/centurion-helpers/src/bin/tune-helper.rs')
 a = read('crates/centurion-helpers/src/abverify.rs')
 s = read('crates/centurion-helpers/src/calctx.rs')

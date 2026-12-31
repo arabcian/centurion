@@ -4,8 +4,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 root = Path(__file__).resolve().parents[2]
 t = (root/'crates/centurion-helpers/src/bin/tune-helper.rs').read_text()
-s = ''.join(p.read_text() for p in [root/'crates/centurion-helpers/src/tune.rs', *sorted((root/'crates/centurion-helpers/src/tune').glob('*.rs'))])
-c = (root/'crates/centurion-helpers/src/bin/centurion-calibrate.rs').read_text()
+def parts(file, folder): return ''.join(p.read_text() for p in [root/file, *sorted((root/folder).glob('*.rs'))])
+s = parts('crates/centurion-helpers/src/tune.rs', 'crates/centurion-helpers/src/tune')
+c = parts('crates/centurion-helpers/src/bin/centurion-calibrate.rs', 'crates/centurion-helpers/src/bin/calibrate')
 g = (root/'gui/src/optimizetab.cpp').read_text()
 j = (root/'gui/src/tunejournal.h').read_text()
 assert 'fn load() -> Result<State, String>' in t and 'fn restore_scope' in t
