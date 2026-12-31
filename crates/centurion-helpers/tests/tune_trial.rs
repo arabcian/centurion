@@ -554,6 +554,34 @@ fn presets_from_before_the_record_keep_working_at_boot() {
     });
 }
 
+/// A helper as pkexec starts it for a program that is not the unlocked window.
+fn while_locked(helper: &str, request: Value) -> Value {
+    let mut child = Command::new(helper).env("PKEXEC_UID", "1000").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+    serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap()
+}
+
+#[test]
+fn a_locked_window_applies_approved_presets_and_nothing_else() {
+    isolated("a_locked_window_applies_approved_presets_and_nothing_else", || {
+        let (stored, raw) = (env!("CARGO_BIN_EXE_tune-profile-helper"), env!("CARGO_BIN_EXE_tune-helper"));
+        std::fs::write("/etc/centurion/pin.json", "{}").unwrap();
+        for request in [json!({"op": "apply", "values": {"vm.swappiness": 10}}), json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10}})] {
+            let reply = while_locked(raw, request);
+            assert_eq!((&reply["ok"], &reply["locked"], value(SWAPPINESS).as_str()), (&json!(false), &json!(true), "60"), "{reply}");
+        }
+        // The values come from the approved copy, whatever the request says.
+        let by_hand = json!({"op": "apply_preset", "mode": "manual", "preset": "Some", "replace": true, "values": {"vm.swappiness": 99}});
+        assert_eq!(while_locked(stored, by_hand.clone())["ok"], false, "not approved");
+        assert_eq!(value(SWAPPINESS), "60");
+        assert_eq!(helper(json!({"op": "preset_save", "name": "Some", "values": {"vm.swappiness": 10}}))["ok"], true);
+        let reply = while_locked(stored, by_hand);
+        assert_eq!((&reply["ok"], value(SWAPPINESS).as_str()), (&json!(true), "10"), "{reply}");
+        let reply = while_locked(stored, json!({"op": "restore"}));
+        assert_eq!((&reply["ok"], value(SWAPPINESS).as_str()), (&json!(true), "60"), "{reply}");
+    });
+}
+
 #[test]
 fn values_can_be_checked_without_writing_them() {
     isolated("values_can_be_checked_without_writing_them", || {

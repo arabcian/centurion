@@ -28,6 +28,7 @@ Start with the first table. Everything under *Archive* is kept as a record: it d
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | Features: done, open, deferred |
 | [ROADMAP-AUTOTUNE-KALAN.md](ROADMAP-AUTOTUNE-KALAN.md) | What is left of Autotune and calibration; [ROADMAP-AUTOTUNE.md](ROADMAP-AUTOTUNE.md) is the original plan |
+| [REFAKTOR_ERTELENEN_SATIRLAR_2026-12-31_TR.md](REFAKTOR_ERTELENEN_SATIRLAR_2026-12-31_TR.md) | What the refactor of December 2026 left undone, with places and reasons |
 | [LEGION_KABUL_OTURUMU_2026-12-26_TR.md](LEGION_KABUL_OTURUMU_2026-12-26_TR.md) | Acceptance steps on a real Legion |
 | [LEGION_PRO5_16IRX8_KWCN47_2026-12-30_TR.md](LEGION_PRO5_16IRX8_KWCN47_2026-12-30_TR.md) | Legion Pro 5 16IRX8, BIOS KWCN47WW: feature table and steps on the laptop |
 

@@ -788,11 +788,12 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
         excludes.push(literal(Path::new(&f)));
     }
 
+    let mut notes: Vec<String> = swap_notes;
+    notes.extend(clear_leftovers(&dest));
     if free_bytes(&dest).is_some_and(|f| f < 1 << 30) {
         return Err(format!("less than 1 GiB free in {}", dest.display()));
     }
     // An increment continues from the snapshot of the newest image, when the chain allows it (see `continues`).
-    let mut notes: Vec<String> = swap_notes;
     let tip = if req["incremental"].as_bool().unwrap_or(false) {
         match chain_tip(&dest, &enc) {
             (Some(t), _) => match continues(&t, &enc, key.as_ref(), &rules)? { None => Some(t), Some(n) => { notes.push(n); None } },
@@ -810,7 +811,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let fin = dest.join(&name);
     let partial = dest.join(format!("{name}.partial"));
     let snar_fin = snar_of(&fin);
-    let snar_part = snar_fin.with_file_name(format!(".{}.partial", snar_fin.file_name().unwrap_or_default().to_string_lossy()));
+    let snar_part = partial_snar_of(&fin);
     if age.is_some() {
         crate::secure_dir("/var/lib/centurion")?;
         crate::secure_dir(PRIVATE_SNAR)?;
@@ -827,6 +828,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&partial)
         .map_err(|e| format!("{}: {e}", partial.display()))?;
+    hold_partial(&out, &partial)?;
     let mut guard = Partial(&partial, false);
     if enc == Enc::None && req["confirm_readable"].as_bool() != Some(true)
         && !owner_only(&out).map_err(|e| format!("{}: {e}", partial.display()))? {
@@ -876,7 +878,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     crate::write_root_file(&side, info.to_string().as_bytes())
         .map_err(|e| format!("{name} was kept, but its restore metadata could not be saved: {e}"))?;
     let guide = write_guide(&fin, &name, req["include_home"].as_bool().unwrap_or(false), &st.iso, &host, &enc);
-    crate::wlog::log("backup", &format!("system_backup {} level {level_out}{}", fin.display(),
+    crate::wlog::log("backup", &format!("system_backup {} level {level_out}{}", log_name(&fin),
                                         if age.is_some() { format!(" ({})", enc.label()) } else { String::new() }));
 
     // An encrypted image is read back with what opens it: the passphrase it was made with, or a secret key
@@ -900,6 +902,44 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
 /// Snapshots of encrypted images: root-only, here rather than next to the image (a snapshot names every
 /// archived path). One per image, named by the image's name and folder.
 const PRIVATE_SNAR: &str = "/var/lib/centurion/backup-snar";
+
+/// The snapshot of `archive` while its image is being written.
+fn partial_snar_of(archive: &Path) -> PathBuf {
+    let snar = snar_of(archive);
+    snar.with_file_name(format!(".{}.partial", snar.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Marks a `.partial` image as being written: the lock lasts as long as this process or its compressor has the file.
+/// Where the filesystem has no locks nobody can take one either, and `clear_leftovers` leaves such files alone.
+fn hold_partial(out: &File, partial: &Path) -> Result<(), String> {
+    let busy = unsafe { libc::flock(out.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock;
+    // Another backup that starts now may have taken the new file for a leftover, before the lock.
+    let gone = !out.metadata().is_ok_and(|a| fs::symlink_metadata(partial).is_ok_and(|b| (a.dev(), a.ino()) == (b.dev(), b.ino())));
+    if busy || gone { Err("another backup is starting in this folder — try again".into()) } else { Ok(()) }
+}
+
+/// Deletes the `.partial` images a power cut or a kill left in `dir`, with their snapshots: they block a new image of
+/// the same day and cannot be continued. Only files with this program's name pattern, of this user (root), that no
+/// running backup holds. Returns a note for each.
+fn clear_leftovers(dir: &Path) -> Vec<String> {
+    let mut notes = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file_name = e.file_name();
+        let Some(image) = file_name.to_str().and_then(|n| n.strip_suffix(".partial")).filter(|n| is_image_name(n)) else { continue };
+        let path = e.path();
+        let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(&path) else { continue };
+        let Ok(m) = f.metadata() else { continue };
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } { continue; }
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { continue; }
+        // Finished and renamed since it was listed: the name is gone, and what it became stays.
+        if !fs::symlink_metadata(&path).is_ok_and(|n| (n.dev(), n.ino()) == (m.dev(), m.ino())) || fs::remove_file(&path).is_err() { continue; }
+        let _ = fs::remove_file(partial_snar_of(&dir.join(image)));
+        crate::wlog::log("backup", "removed the unfinished image of an interrupted backup");
+        notes.push(format!("removed {image}.partial, left by an interrupted backup ({} MiB)", m.len() >> 20));
+    }
+    notes
+}
 
 /// The root-owned snapshot of an image: GNU tar's listed-incremental file, which the next increment starts from.
 /// Next to the image, or for an encrypted image in PRIVATE_SNAR (moving such an image makes the next one full).
@@ -956,6 +996,12 @@ fn known_bad(archive: &Path) -> bool {
 }
 
 const IMAGE_EXT: &[&str] = &[".tar.gz.age", ".tar.zst.age", ".tar.xz.age", ".tar.gz", ".tar.zst", ".tar.xz"];
+
+/// What writes.log says about an archive: every user can read that file, so never its directory, and its name only
+/// when Centurion chose it.
+fn log_name(p: &Path) -> &str {
+    p.file_name().and_then(|n| n.to_str()).filter(|n| is_image_name(n)).unwrap_or("an archive")
+}
 
 /// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
 pub(crate) fn is_image_name(n: &str) -> bool {
@@ -1551,7 +1597,7 @@ pub fn system_restore(req: &Value) -> Value {
         return json!({"ok": false, "needs_confirm": true, "archive": archive, "foreign": foreign,
                       "error": format!("not owned by root, so it may have been changed since it was made: {}", foreign.join(", "))});
     }
-    crate::wlog::log("backup", &format!("system_restore {} -> {}{}", archive.display(), target.display(),
+    crate::wlog::log("backup", &format!("system_restore {}{}", log_name(&archive),
                                         if seq.len() > 1 { format!(" ({} steps)", seq.len()) } else { String::new() }));
     crate::emit(&json!({"event": "start", "phase": "restore", "archive": archive, "target": target, "steps": seq.len(),
                         "command": format!("tar --acls --xattrs --xattrs-include='*' --numeric-owner -xpf {} -C {}", archive.display(), target.display())}));
@@ -1580,7 +1626,7 @@ pub fn system_restore(req: &Value) -> Value {
         messages = r.prog.tail();
     }
     let (deleted, renamed, notes) = chain.as_ref().map_or((0, 0, Vec::new()), |c| (c.deleted, c.renamed, c.notes.clone()));
-    if deleted + renamed > 0 { crate::wlog::log("backup", &format!("system_restore {}: {deleted} deleted, {renamed} renamed as the increments recorded", target.display())); }
+    if deleted + renamed > 0 { crate::wlog::log("backup", &format!("system_restore: {deleted} deleted, {renamed} renamed as the increments recorded")); }
     let mut created = Vec::new();
     for (d, mode) in MOUNT_POINTS {
         let p = target.join(d);
@@ -2202,7 +2248,7 @@ pub fn config_restore_root(req: &Value) -> Value {
             let text = String::from_utf8_lossy(&read_nofollow(&conf)?).into_owned();
             if crate::nvreg::restore_from(&text)? > 0 { done.push(crate::nvreg::CENTURION_FILE.to_owned()); }
         }
-        crate::wlog::log("backup", &format!("config_restore_root {} ({} files)", archive.display(), done.len()));
+        crate::wlog::log("backup", &format!("config_restore_root ({} files)", done.len()));
         if done.iter().any(|p| p.ends_with("/netguard.json")) {
             if let Some(p) = crate::netguard::daemon_pid() { unsafe { libc::kill(p, libc::SIGHUP); } }
         }
@@ -2276,6 +2322,13 @@ mod tests {
         assert!(!is_image_name("backup-2026-10-29_142501-x1.tar.gz"));
         assert!(!is_image_name("backup-2026-10-29.tar.gz.snar"));
         assert!(!is_image_name("backup-2026-10-29.tar.gz.age.partial"));
+    }
+
+    #[test]
+    fn the_log_names_no_directory_and_no_name_of_the_users() {
+        assert_eq!(log_name(Path::new("/run/media/someone/Disk/backup-2026-10-01.tar.gz")), "backup-2026-10-01.tar.gz");
+        assert_eq!(log_name(Path::new("/home/someone/private name.tar.gz")), "an archive");
+        assert_eq!(log_name(Path::new("/")), "an archive");
     }
 
     #[test]
@@ -2727,6 +2780,32 @@ mod tests {
         std::os::unix::fs::chown(&img, Some(0), None).unwrap();
         assert_eq!(system_restore(&req)["ok"], true);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn leftovers_of_an_interrupted_backup_are_removed() {
+        let d = tmp("leftovers");
+        let left = d.join("backup-2026-10-01.tar.gz.partial");
+        let snar = partial_snar_of(&d.join("backup-2026-10-01.tar.gz"));
+        let running = d.join("backup-2026-10-02_100000-i1.tar.zst.partial");
+        let others = ["backup-2026-10-01.tar.gz", "backup-2026-10-01.tar.gz.snar", "notes.partial", "backup-mine.tar.gz.partial", "target"];
+        for p in [&left, &snar, &running] { fs::write(p, b"x").unwrap(); }
+        for n in others { fs::write(d.join(n), b"x").unwrap(); }
+        let link = d.join("backup-2026-10-03.tar.gz.partial");
+        std::os::unix::fs::symlink(d.join("target"), &link).unwrap();
+        let out = File::open(&running).unwrap();
+        hold_partial(&out, &running).unwrap();
+        let notes = clear_leftovers(&d);
+        assert!(notes.len() == 1 && notes[0].contains("backup-2026-10-01.tar.gz.partial"), "{notes:?}");
+        assert!(!left.exists() && !snar.exists() && running.exists() && link.is_symlink());
+        assert!(others.iter().all(|n| d.join(n).exists()));
+        // Held no longer: a leftover, too. A file somebody removed before it was locked is no place to write to.
+        drop(out);
+        assert_eq!(clear_leftovers(&d).len(), 1);
+        let out = File::create(&left).unwrap();
+        fs::remove_file(&left).unwrap();
+        assert!(hold_partial(&out, &left).is_err());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
