@@ -38,6 +38,7 @@ class QPushButton;
 class QSpinBox;
 class SceneEngine;
 class Int64SpinBox;
+class QTableWidget;
 class QTabWidget;
 class QTimer;
 class QVBoxLayout;
@@ -277,6 +278,10 @@ private:
     void reloadPresets(const QString &select = {}, bool poll = false);
     void loadSelected();
     void saveAs();
+    /// Asks for a name to save a preset under. Empty: cancelled, not a valid name, not to be overwritten, or locked meanwhile.
+    QString askPresetName(const QString &title, const QString &suggested, quint64 session);
+    /// Writes the preset, selects it and asks for its approval; `approved` runs after that.
+    void storePresetAs(const QString &name, const QJsonObject &preset, std::function<void()> approved);
     void deleteSelected();
     void useForGames();
     void setBoot(const QString &home = {});  // home: add only that page's checked rows to the stored boot preset
@@ -301,6 +306,15 @@ private:
     void showAutotuneWeights();
     bool weightsPending_ = false;
     void showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly = false);
+    // Its parts (optimizetab_report.cpp).
+    void reportSummary(QVBoxLayout *v, const QJsonObject &d, bool exploreOnly) const;
+    static void reportWeightsUsed(QVBoxLayout *v, const QJsonObject &d);
+    static QString reportTip(const QJsonArray &traceArr, const QString &reason, const QJsonObject &reportWeights, const QJsonObject &nowWeights);
+    QStringList reportFacts(const Row &r, const QJsonObject &decision, double penalty, bool known, bool changes) const;
+    void keepOnlySelected(QDialog &dlg, QTableWidget *table, const QJsonObject &values, const QJsonObject &initialSelection);
+    int reportRecommendations(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly);
+    void reportPredictions(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, bool &rerun) const;
+    void reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly, int changing);
     /// The calibration menu, for now or for the next boot (tune-helper calibrate_now / calibrate_on_boot).
     void openCalibration(bool atBoot);
     void startCalibration(QJsonObject req);

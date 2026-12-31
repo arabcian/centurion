@@ -42,32 +42,8 @@
 // Below this stability score a decision counts as risky (application_advice in autotune.rs).
 static constexpr double RISK_FLAG = -0.05;
 
-void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
-    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
-    const QJsonObject preset = d.value("preset").toObject();
-    const QJsonObject values = preset.value("values").toObject();
-    const QJsonObject why = d.value("rationale").toObject();
-    const QString goal = d.value("goal").toString();
-
-    const auto session = unlock::Manager::instance().writeSession();
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("autotuneProgress"));
-    dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
-    dlg.resize(980, 650);
-    auto *root = new QVBoxLayout(&dlg);
-    auto *tabs = new QTabWidget;
-    root->addWidget(tabs, 1);
-    const auto scrollPage = [this, tabs](const QString &title) {
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        auto *page = new QWidget;
-        auto *layout = new QVBoxLayout(page);
-        layout->setSpacing(6);
-        scroll->setWidget(page);
-        tabs->addTab(scroll, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        return layout;
-    };
-    auto *v = scrollPage(tr("Summary & evidence"));
+// The first tab: the machine, how the result came about, the advice and what was observed.
+void OptimizeTab::reportSummary(QVBoxLayout *v, const QJsonObject &d, bool exploreOnly) const {
     if (exploreOnly && !studio_) {  // the Experimental page keeps the proposal and decides beside its list
         auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
             ? tr("Autotune finished, but the power profile changed during the request. "
@@ -122,6 +98,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
                          .arg(n("settings")).arg(n("differs_from_boot")).arg(unknownBoot).arg(n("differs_from_live")).arg(unknownLive);
             if (!exploreOnly) {
                 int filled = 0;
+                const QJsonObject values = d.value("preset").toObject().value("values").toObject();
                 for (const auto &k : collectValues().keys()) filled += !values.contains(k);
                 if (filled) lines << tr("The editor also checked %1 setting(s) Autotune did not propose, at their boot or live value.").arg(filled);
             }
@@ -140,51 +117,125 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         evl->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(evl);
     }
+}
 
-    {
-        QStringList w;
-        const QJsonObject wo = d.value(QStringLiteral("weights")).toObject();
-        for (const char *k : calibrationmath::WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(autotunereport::objectiveName(QLatin1String(k))).arg(wo.value(k).toDouble(), 0, 'f', 2);
-        QStringList extra;
-        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << tr("constraint: %1").arg(c.toString());
-        for (const auto &i : d.value(QStringLiteral("live_issues")).toArray()) {
-            const QJsonObject o = i.toObject();
-            extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
-        }
-        auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
-            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
-        wl->setWordWrap(true);
-        wl->setTextFormat(Qt::RichText);
-        wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(wl);
-        if (const auto margins = d.value("margins").toObject(); !margins.isEmpty()) {
-            auto *thresholds = muted(tr("Win thresholds: Autotune %1 · Calibration %2")
-                .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3));
-            v->addWidget(thresholds);
-        }
-        // Context, joint-model and evidence messages (older reports mixed them into "constraints").
-        if (const QJsonArray notes = d.value(QStringLiteral("notes")).toArray(); !notes.isEmpty()) {
-            QStringList nl;
-            for (const auto &n : notes) nl << n.toString().toHtmlEscaped();
-            auto *btn = new QToolButton;
-            btn->setText(tr("Notes / Evidence (%1)").arg(notes.size()));
-            btn->setCheckable(true);
-            btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            btn->setArrowType(Qt::RightArrow);
-            auto *body = new QLabel(nl.join(QStringLiteral("<br>")));
-            body->setWordWrap(true);
-            body->setTextFormat(Qt::RichText);
-            body->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            body->hide();
-            connect(btn, &QToolButton::toggled, body, [btn, body](bool on) { body->setVisible(on); btn->setArrowType(on ? Qt::DownArrow : Qt::RightArrow); });
-            v->addWidget(btn);
-            v->addWidget(body);
+void OptimizeTab::reportWeightsUsed(QVBoxLayout *v, const QJsonObject &d) {
+    QStringList w;
+    const QJsonObject wo = d.value(QStringLiteral("weights")).toObject();
+    for (const char *k : calibrationmath::WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(autotunereport::objectiveName(QLatin1String(k))).arg(wo.value(k).toDouble(), 0, 'f', 2);
+    QStringList extra;
+    for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << tr("constraint: %1").arg(c.toString());
+    for (const auto &i : d.value(QStringLiteral("live_issues")).toArray()) {
+        const QJsonObject o = i.toObject();
+        extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
+    }
+    auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
+        extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
+    wl->setWordWrap(true);
+    wl->setTextFormat(Qt::RichText);
+    wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(wl);
+    if (const auto margins = d.value("margins").toObject(); !margins.isEmpty()) {
+        auto *thresholds = muted(tr("Win thresholds: Autotune %1 · Calibration %2")
+            .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3));
+        v->addWidget(thresholds);
+    }
+    // Context, joint-model and evidence messages (older reports mixed them into "constraints").
+    if (const QJsonArray notes = d.value(QStringLiteral("notes")).toArray(); !notes.isEmpty()) {
+        QStringList nl;
+        for (const auto &n : notes) nl << n.toString().toHtmlEscaped();
+        auto *btn = new QToolButton;
+        btn->setText(tr("Notes / Evidence (%1)").arg(notes.size()));
+        btn->setCheckable(true);
+        btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        btn->setArrowType(Qt::RightArrow);
+        auto *body = new QLabel(nl.join(QStringLiteral("<br>")));
+        body->setWordWrap(true);
+        body->setTextFormat(Qt::RichText);
+        body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        body->hide();
+        connect(btn, &QToolButton::toggled, body, [btn, body](bool on) { body->setVisible(on); btn->setArrowType(on ? Qt::DownArrow : Qt::RightArrow); });
+        v->addWidget(btn);
+        v->addWidget(body);
+    }
+}
+
+// What stands behind one decision: every candidate's score, and what the user's current weights would choose.
+QString OptimizeTab::reportTip(const QJsonArray &traceArr, const QString &reason, const QJsonObject &reportWeights, const QJsonObject &nowWeights) {
+    const QString trace = autotunereport::scoreTrace(traceArr);
+    QString tip = trace.isEmpty() ? reason : tr("Scores (value → U): %1").arg(trace);
+    // One row per candidate: what it does to latency, throughput and power (before weighting).
+    for (const auto &cv : traceArr) {
+        const QJsonObject co = cv.toObject();
+        if (const QString t = autotunereport::tradeoff(co); !t.isEmpty()) {
+            const QJsonValue v = co.value(QStringLiteral("value"));
+            tip += QStringLiteral("\n  %1: %2").arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), t);
         }
     }
-    v->addStretch();
-    auto *recommendations = new QWidget;
-    v = new QVBoxLayout(recommendations);
-    tabs->addTab(recommendations, tr("Recommendations"));
+    if (nowWeights != reportWeights) {
+        const int w = autotunereport::winnerUnder(traceArr, nowWeights);
+        const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
+        if (w >= 0 && !by.isEmpty()) {
+            const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
+            tip += QLatin1Char('\n') + tr("With your current weights: %1 would probably win (decided by the %2 weight). Approximate: this setting alone, without the joint search.")
+                       .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
+        }
+    }
+    return tip;
+}
+
+// Risk, support, readback and undo of one recommendation, for the details under the table.
+QStringList OptimizeTab::reportFacts(const Row &r, const QJsonObject &decision, double penalty, bool known, bool changes) const {
+    const QJsonValue boot = decision.value(QStringLiteral("differs_from_boot"));
+    QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
+    if (r.risky()) risk << tr("May adversely affect stability, temperature or idle power consumption.");
+    if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
+    if (!r.conflict.isEmpty()) risk << r.conflict;
+    if (!r.shadowedBy.isEmpty()) support << tr("Covered by %1").arg(r.shadowedBy);
+    const QString undo = !r.available ? tr("Nothing is written.")
+        : state_.value(QStringLiteral("keys")).toArray().contains(r.key) ? tr("Restore originals returns the value saved before Centurion first changed it.")
+        : !known ? tr("The helper reads and saves the value first; a value it cannot read is not overwritten.")
+        : !changes ? tr("Already the live value.")
+        : tr("Restore originals returns the value held just before Apply (now %1).").arg(r.current);
+    return QStringList{tr("Risk: %1").arg(risk.isEmpty() ? tr("not flagged") : risk.join(QLatin1Char(' '))),
+                       tr("Support: %1").arg(support.join(QStringLiteral(" · "))),
+                       tr("Live value: %1 (%2)").arg(r.current.isEmpty() ? tr("Unknown") : r.current, readbackQuality(r)),
+                       tr("Against the boot value: %1").arg(!boot.isBool() ? tr("Unknown") : boot.toBool() ? tr("differs") : tr("the same")),
+                       tr("Undo: %1").arg(undo)};
+}
+
+// Leaves only the rows selected in the report checked in the draft.
+void OptimizeTab::keepOnlySelected(QDialog &dlg, QTableWidget *table, const QJsonObject &values, const QJsonObject &initialSelection) {
+    QSet<QString> keys;
+    for (const auto &index : table->selectionModel()->selectedRows()) {
+        const QString key = table->item(index.row(), 0)->data(Qt::UserRole + 1).toString();
+        if (!values.contains(key) || !initialSelection.contains(key) || table->isRowHidden(index.row())) {
+            QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("Select only available setting recommendations, not launch or unavailable rows.")); return;
+        }
+        keys.insert(key);
+    }
+    if (keys.isEmpty()) return;
+    if (busy_ || autoRunning_ || initialSelection != collectValues()) {
+        QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("The draft changed during review. Reopen the report before selecting recommendations.")); return;
+    }
+    for (const auto &key : keys) {
+        const Row *r = row(key);
+        if (!r || !r->available || !r->include || !r->shadowedBy.isEmpty() || !validFor(*r, editorValue(*r)) || wouldShadow(key, editorValue(*r), keys)) {
+            QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("A selected setting is no longer available or overlaps another selected setting.")); return;
+        }
+    }
+    // Only selection changes. Keep the existing Apply checked and autotune verification path.
+    for (Row &r : rows_) if (r.include) { const QSignalBlocker blocker(r.include); r.include->setChecked(keys.contains(r.key)); }
+    applyShadows(); for (Row &r : rows_) markRow(r);
+    showStatus(tr("Selected recommendations staged; no settings applied.")); dlg.reject();
+}
+
+// The second tab: a row for every proposed value. Returns how many differ from now or could not be read.
+int OptimizeTab::reportRecommendations(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
+    const QJsonObject preset = d.value("preset").toObject();
+    const QJsonObject values = preset.value("values").toObject();
+    const QJsonObject why = d.value("rationale").toObject();
+    const QString goal = d.value("goal").toString();
     // Source / confidence columns only when the report carries "decisions" (older helpers: old layout).
     const QHash<QString, QJsonObject> dec = autotunereport::decisionsByKey(d);
     const QJsonObject scores = d.value(QStringLiteral("scores")).toObject();
@@ -238,47 +289,10 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         auto *s = new QTableWidgetItem(autotunereport::badge(o.value(QStringLiteral("source")).toString()));
         auto *k = new QTableWidgetItem(autotunereport::confidence(o));
         const QJsonArray traceArr = scores.value(key).toArray();
-        const QString trace = autotunereport::scoreTrace(traceArr);
-        QString tip = trace.isEmpty() ? reason : tr("Scores (value → U): %1").arg(trace);
-        // One row per candidate: what it does to latency, throughput and power (before weighting).
-        for (const auto &cv : traceArr) {
-            const QJsonObject co = cv.toObject();
-            if (const QString t = autotunereport::tradeoff(co); !t.isEmpty()) {
-                const QJsonValue v = co.value(QStringLiteral("value"));
-                tip += QStringLiteral("\n  %1: %2").arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), t);
-            }
-        }
-        if (nowWeights != reportWeights) {
-            const int w = autotunereport::winnerUnder(traceArr, nowWeights);
-            const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
-            if (w >= 0 && !by.isEmpty()) {
-                const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
-                tip += QLatin1Char('\n') + tr("With your current weights: %1 would probably win (decided by the %2 weight). Approximate: this setting alone, without the joint search.")
-                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
-            }
-        }
-        for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, !trace.isEmpty()); }
+        const bool traced = !autotunereport::scoreTrace(traceArr).isEmpty();
+        const QString tip = reportTip(traceArr, reason, reportWeights, nowWeights);
+        for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, traced); }
         table->setItem(r, 3, s); table->setItem(r, 4, k); table->setItem(r, 5, e);
-    };
-    // Risk, support, readback and undo of one recommendation, for the details under the table.
-    const QJsonArray owned = state_.value(QStringLiteral("keys")).toArray();
-    const auto actionFacts = [this, &owned, &dec](const Row &r, double penalty, bool known, bool changes) {
-        const QJsonValue boot = dec.value(r.key).value(QStringLiteral("differs_from_boot"));
-        QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
-        if (r.risky()) risk << tr("May adversely affect stability, temperature or idle power consumption.");
-        if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
-        if (!r.conflict.isEmpty()) risk << r.conflict;
-        if (!r.shadowedBy.isEmpty()) support << tr("Covered by %1").arg(r.shadowedBy);
-        const QString undo = !r.available ? tr("Nothing is written.")
-            : owned.contains(r.key) ? tr("Restore originals returns the value saved before Centurion first changed it.")
-            : !known ? tr("The helper reads and saves the value first; a value it cannot read is not overwritten.")
-            : !changes ? tr("Already the live value.")
-            : tr("Restore originals returns the value held just before Apply (now %1).").arg(r.current);
-        return QStringList{tr("Risk: %1").arg(risk.isEmpty() ? tr("not flagged") : risk.join(QLatin1Char(' '))),
-                           tr("Support: %1").arg(support.join(QStringLiteral(" · "))),
-                           tr("Live value: %1 (%2)").arg(r.current.isEmpty() ? tr("Unknown") : r.current, readbackQuality(r)),
-                           tr("Against the boot value: %1").arg(!boot.isBool() ? tr("Unknown") : boot.toBool() ? tr("differs") : tr("the same")),
-                           tr("Undo: %1").arg(undo)};
     };
     int changing = 0;
     for (const char *gname : GROUPS) {
@@ -293,7 +307,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const double penalty = dec.value(r.key).value(QStringLiteral("risk")).toDouble();
             const bool flagged = r.risky() || !r.conflict.isEmpty() || penalty < RISK_FLAG;
             add(r.key, r.group, (flagged ? QStringLiteral("⚠ ") : QString()) + r.label, shown + (!known ? QStringLiteral(" (%1)").arg(readbackQuality(r)) : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
-                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch, actionFacts(r, penalty, known, ch));
+                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch, reportFacts(r, dec.value(r.key), penalty, known, ch));
         }
     }
     const QJsonObject run = preset.value("run").toObject();
@@ -352,31 +366,15 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         stage->setToolTip(tr("Select rows with Ctrl or Shift. Only the selected setting rows remain checked in the draft; nothing is applied. Launch configuration is unchanged."));
         v->addWidget(stage);
         connect(stage, &QPushButton::clicked, &dlg, [this, &dlg, table, values, initialSelection] {
-            QSet<QString> keys;
-            for (const auto &index : table->selectionModel()->selectedRows()) {
-                const QString key = table->item(index.row(), 0)->data(Qt::UserRole + 1).toString();
-                if (!values.contains(key) || !initialSelection.contains(key) || table->isRowHidden(index.row())) {
-                    QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("Select only available setting recommendations, not launch or unavailable rows.")); return;
-                }
-                keys.insert(key);
-            }
-            if (keys.isEmpty()) return;
-            if (busy_ || autoRunning_ || initialSelection != collectValues()) {
-                QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("The draft changed during review. Reopen the report before selecting recommendations.")); return;
-            }
-            for (const auto &key : keys) {
-                const Row *r = row(key);
-                if (!r || !r->available || !r->include || !r->shadowedBy.isEmpty() || !validFor(*r, editorValue(*r)) || wouldShadow(key, editorValue(*r), keys)) {
-                    QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("A selected setting is no longer available or overlaps another selected setting.")); return;
-                }
-            }
-            // Only selection changes. Keep the existing Apply checked and autotune verification path.
-            for (Row &r : rows_) if (r.include) { const QSignalBlocker blocker(r.include); r.include->setChecked(keys.contains(r.key)); }
-            applyShadows(); for (Row &r : rows_) markRow(r);
-            showStatus(tr("Selected recommendations staged; no settings applied.")); dlg.reject();
+            keepOnlySelected(dlg, table, values, initialSelection);
         });
     }
-    v = scrollPage(tr("Predictions & trade-offs"));
+    return changing;
+}
+
+// The third tab: predicted effect, other trade-offs on the same data, and close calls. `rerun` is set when one of them is taken.
+void OptimizeTab::reportPredictions(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, bool &rerun) const {
+    const QString goal = d.value("goal").toString();
     auto *predictionNote = new QLabel(tr("Model estimates and uncertainty are not measured benchmark gains. Missing predictions mean unavailable evidence, not zero effect."));
     predictionNote->setWordWrap(true);
     v->addWidget(predictionNote);
@@ -403,7 +401,6 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(l);
     }
     const QJsonArray alts = d.value(QStringLiteral("alternatives")).toArray();
-    bool rerun = false;
     if (!alts.isEmpty()) {
         auto *ab = new QGroupBox(QCoreApplication::translate("OptimizeTab", "Other trade-offs on the same measurements"));
         auto *al = new QVBoxLayout(ab);
@@ -451,7 +448,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(l);
     }
+}
 
+// How many values are proposed, and what is left out and why.
+void OptimizeTab::reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly, int changing) {
+    const auto count = d.value("preset").toObject().value("values").toObject().size() - notLoaded.size();
     QStringList off, forGoal;
     const auto unneeded = autotunereport::leftOut(d, true);
     for (const auto &s : d.value("skipped").toArray()) {
@@ -465,10 +466,46 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     auto *foot = muted((studio_ ? tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
                                   : exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
                                   : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
-                           .arg(values.size() - notLoaded.size()).arg(changing)
+                           .arg(count).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
     if (!forGoal.isEmpty()) foot->setText(foot->text() + QLatin1Char('\n') + workloadnote::tr(QT_TRANSLATE_NOOP("WorkloadNote", "Left out for this goal: %1")).arg(forGoal.join(QStringLiteral(", "))));
     v->addWidget(foot);
+}
+
+void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
+    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
+    const QString goal = d.value("goal").toString();
+
+    const auto session = unlock::Manager::instance().writeSession();
+    QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("autotuneProgress"));
+    dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
+    dlg.resize(980, 650);
+    auto *root = new QVBoxLayout(&dlg);
+    auto *tabs = new QTabWidget;
+    root->addWidget(tabs, 1);
+    const auto scrollPage = [this, tabs](const QString &title) {
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        layout->setSpacing(6);
+        scroll->setWidget(page);
+        tabs->addTab(scroll, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        return layout;
+    };
+    auto *v = scrollPage(tr("Summary & evidence"));
+    reportSummary(v, d, exploreOnly);
+    reportWeightsUsed(v, d);
+    v->addStretch();
+    auto *recommendations = new QWidget;
+    v = new QVBoxLayout(recommendations);
+    tabs->addTab(recommendations, tr("Recommendations"));
+    const int changing = reportRecommendations(dlg, v, d, notLoaded, exploreOnly);
+    v = scrollPage(tr("Predictions & trade-offs"));
+    bool rerun = false;
+    reportPredictions(dlg, v, d, rerun);
+    reportFoot(v, d, notLoaded, exploreOnly, changing);
     v->addStretch();
     tabs->setCurrentWidget(recommendations);
 
@@ -487,22 +524,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     }
 
     if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Save autotuned preset"),
-        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, d.value("name").toString(), &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
-    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
-    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
-        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().canWrite(session)) return;
+    const QString name = askPresetName(tr("Save autotuned preset"), d.value("name").toString(), session);
+    if (name.isEmpty()) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
-    const QJsonObject p = draftPreset(collectValues());
-    QString err;
-    if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Save preset"), err); return; }
-    loadedPreset_ = name;
-    reloadPresets(name);
-    approvePreset(name, p, [this, name, forGames] {
+    storePresetAs(name, draftPreset(collectValues()), [this, name, forGames] {
         if (forGames) useForGames();
         else showStatus(tr("Saved \"%1\".").arg(name), theme::OK);
     });

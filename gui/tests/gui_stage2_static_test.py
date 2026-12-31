@@ -2,7 +2,7 @@
 """Stage 2 source contracts; these do not exercise Qt rendering or hardware."""
 import unittest
 from pathlib import Path
-from sourcebody import whole
+from sourcebody import body as function, whole
 R=Path(__file__).resolve().parents[1]/'src'
 def src(name): return whole(R/name)
 class Stage2(unittest.TestCase):
@@ -30,17 +30,21 @@ class Stage2(unittest.TestCase):
     def test_explore_is_not_saved_as_editor_state(self):
         s=src('optimizetab.cpp')
         self.assertIn('showAutotuneReport(d, {}, true)',s)
-        body=s.split('void OptimizeTab::showAutotuneReport',1)[1]
-        self.assertIn('exploreOnly ? proposed',body)
+        table=function(s,'int OptimizeTab::reportRecommendations')
+        self.assertIn('exploreOnly ? proposed',table)
+        body=function(s,'void OptimizeTab::showAutotuneReport')
         self.assertIn('exploreOnly || !session ? nullptr : bb->addButton',body)
         # Selection-only path is explicitly scoped to non-Explore reports.
-        stage = body.split('if (!exploreOnly) {\n        const auto initialSelection = collectValues();',1)[1].split('v = scrollPage(tr("Predictions & trade-offs"))',1)[0]
+        stage = table.split('if (!exploreOnly) {\n        const auto initialSelection = collectValues();',1)[1]
+        self.assertEqual(s.count('keepOnlySelected('),2)
+        self.assertIn('keepOnlySelected(',stage)
+        stage += function(s,'void OptimizeTab::keepOnlySelected')
         self.assertIn('r.include->setChecked(keys.contains(r.key))',stage)
-        for forbidden in ('applyValues(', 'privileged::run(', 'runOp(', 'writeUserPreset('):
+        for forbidden in ('applyValues(', 'privileged::run(', 'runOp(', 'writeUserPreset(', 'storePresetAs('):
             self.assertNotIn(forbidden,stage)
         save = body.split('if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;',1)[1]
         self.assertIn('collectValues()',save)
-        self.assertIn('!r.cached && !readbackStale_',body)
+        self.assertIn('!r.cached && !readbackStale_',table)
     def test_inspectors_do_not_write(self):
         for filename,marker,end in [('fwattrtab.cpp','auto *inspect = new QPushButton(tr("Parameter inspector…"))','top->addWidget(inspect)'),('amdgputab.cpp','auto *capabilities = new QPushButton','top->addWidget(capabilities)')]:
             body=src(filename).split(marker,1)[1].split(end,1)[0]

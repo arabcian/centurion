@@ -2993,6 +2993,28 @@ QJsonObject OptimizeTab::draftPreset(const QJsonObject &values) const {
     return p;
 }
 
+QString OptimizeTab::askPresetName(const QString &title, const QString &suggested, quint64 session) {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, title,
+        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, suggested, &ok).trimmed();
+    if (!ok || name.isEmpty()) return {};
+    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return {}; }
+    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
+        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return {};
+    return unlock::Manager::instance().canWrite(session) ? name : QString();
+}
+
+void OptimizeTab::storePresetAs(const QString &name, const QJsonObject &preset, std::function<void()> approved) {
+    QString err;
+    if (!writeUserPreset(name, preset, &err)) {
+        QMessageBox::critical(this, tr("Save preset"), err);
+        return;
+    }
+    loadedPreset_ = name;
+    reloadPresets(name);
+    approvePreset(name, preset, std::move(approved));
+}
+
 void OptimizeTab::saveAs() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
@@ -3017,22 +3039,9 @@ void OptimizeTab::saveAs() {
             QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
         return;
     if (values.isEmpty()) { QMessageBox::information(this, tr("Save preset"), tr("Check at least one row first.")); return; }
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Save preset"),
-        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, loadedPreset_, &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
-    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
-    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
-        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().canWrite(session)) return;
-    QString err;
-    if (!writeUserPreset(name, preset, &err)) {
-        QMessageBox::critical(this, tr("Save preset"), err);
-        return;
-    }
-    loadedPreset_ = name;
-    reloadPresets(name);
-    approvePreset(name, preset, [this, name, n = values.size()] {
+    const QString name = askPresetName(tr("Save preset"), loadedPreset_, session);
+    if (name.isEmpty()) return;
+    storePresetAs(name, preset, [this, name, n = values.size()] {
         showStatus(tr("Saved \"%1\" (%2 settings)").arg(name).arg(n), theme::OK);
     });
 }
