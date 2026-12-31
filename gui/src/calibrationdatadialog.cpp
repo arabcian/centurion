@@ -43,24 +43,10 @@
 
 static QString tr(const char *text) { return QCoreApplication::translate("OptimizeTab", text); }
 
-void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
-    QFile f(path);
-    if(!QFileInfo(path).isFile() || !f.open(QIODevice::ReadOnly) || f.size() > (8LL<<20)) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Signature unavailable or exceeds the 8 MiB limit.")); return; }
-    const auto bytes=f.read((8LL<<20)+1);
-    const auto doc=QJsonDocument::fromJson(bytes);
-    if(bytes.size()>(8LL<<20) || f.error()!=QFileDevice::NoError || !doc.isObject()) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Invalid signature.")); return; }
-    const auto sig=doc.object();
-    if(!calibrationcoverage::supportedSignature(sig)) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
-    if(sig.value("rows").toArray().size()>20000) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Signature exceeds the viewer limit of 20,000 rows.")); return; }
-    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("calibrationData")); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
-    auto *layout=new QVBoxLayout(&dlg);
-    auto *hint=new QLabel(tr("Historical records only. This viewer does not establish current model validity or modify calibration data. File timestamp: %1").arg(QFileInfo(f).lastModified().toString(Qt::ISODate))); hint->setWordWrap(true); layout->addWidget(hint);
-    auto *origin = new QLabel(live ? tr("Live signature snapshot (read-only)") : tr("External signature snapshot (not installed)"));
-    layout->addWidget(origin);
-    auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
-    auto *summary=new QPlainTextEdit; summary->setReadOnly(true);
-    QJsonObject meta; for(const char *key:{"version","fingerprint","on_battery","strategies","contexts"}) meta.insert(QLatin1String(key),sig.value(QLatin1String(key)));
-    summary->setPlainText(profilediff::display(meta)); tabs->addTab(summary,tr("Metadata & Contexts"));
+/// A finite number as text, "Unknown" for anything else.
+static QString number(const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',8) : tr("Unknown"); }
+
+static QWidget *sessionsPage(const QJsonObject &sig) {
     auto *table=new QTableWidget; table->setColumnCount(5); table->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Kernel"),tr("Power source"),tr("Records")}); table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     QMap<QString,int> counts; QMap<QString,QStringList> fields;
     for(const auto &v:sig.value("rows").toArray()) { const auto r=v.toObject(); const QStringList cells{profilediff::display(r.value("s")),profilediff::display(r.value("ph")),r.value("k").toString(),r.value("ps").toString()}; const auto key=QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(cells)).toJson(QJsonDocument::Compact)); ++counts[key]; fields[key]=cells; }
@@ -70,7 +56,7 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
     table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::SingleSelection);table->setSortingEnabled(true);sessionLayout->addWidget(table,1);
     auto *sessionDetail=new QPlainTextEdit;sessionDetail->setReadOnly(true);sessionLayout->addWidget(sessionDetail,1);
     const auto frozenRows=sig.value("rows").toArray();
-    QObject::connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,sessionDetail,frozenRows,sig] {
+    QObject::connect(table,&QTableWidget::itemSelectionChanged,sessionPage,[table,sessionDetail,frozenRows,sig] {
         const int r=table->currentRow();if(r<0 || !table->item(r,0)){sessionDetail->clear();return;}
         const QStringList selected{table->item(r,0)->text(),table->item(r,1)->text(),table->item(r,2)->text(),table->item(r,3)->text()};
         QJsonArray rows,baselines;QSet<QString> contexts;
@@ -82,8 +68,11 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         const QJsonObject evidence{{"session",selected.at(0)},{"phase",selected.at(1)},{"kernel",selected.at(2)},{"power_source",selected.at(3)},{"contexts",descriptors},{"same_session_baseline_candidates",baselines},{"rows",rows}};
         sessionDetail->setPlainText(profilediff::display(evidence));
     });
-    QObject::connect(sessionSearch,&QLineEdit::textChanged,&dlg,[table,sessionDetail](const QString &q){table->clearSelection();sessionDetail->clear();TableFit::filter(table, q);});
-    tabs->addTab(sessionPage,tr("Measurement Sessions"));
+    QObject::connect(sessionSearch,&QLineEdit::textChanged,sessionPage,[table,sessionDetail](const QString &q){table->clearSelection();sessionDetail->clear();TableFit::filter(table, q);});
+    return sessionPage;
+}
+
+static QWidget *coveragePage(const QJsonObject &sig) {
     auto *coverage = new QTableWidget; coverage->setColumnCount(12);
     coverage->setHorizontalHeaderLabels({tr("Phase ID"), tr("Kernel"), tr("Context"), tr("Power source"), tr("Records"), tr("Latency"), tr("Throughput"), tr("Power"), tr("Memory"), tr("Unknown / nonpositive weight"),tr("Latest record"),tr("Benchmark versions")});
     coverage->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -101,13 +90,15 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         cells << versionNames.join(QStringLiteral(", "));
         for (int c = 0; c < cells.size(); ++c) coverage->setItem(row,c,new QTableWidgetItem(cells.at(c)));
     }
-    auto *coveragePage = new QWidget; auto *coverageLayout = new QVBoxLayout(coveragePage);
+    auto *page = new QWidget; auto *coverageLayout = new QVBoxLayout(page);
     auto *coverageHint = new QLabel(tr("Counts of recorded finite objective values, grouped by phase, kernel, context and power source. Null values are not measurements. These counts do not establish model validity or sufficient coverage."));
     coverageHint->setWordWrap(true); coverageLayout->addWidget(coverageHint); coverageLayout->addWidget(coverage,1);
-    tabs->addTab(coveragePage,tr("Measurement Coverage"));
+    return page;
+}
 
-    // Descriptive comparison only. Match the actual fingerprint tolerance, without claiming
-    // that a successful identity comparison means a usable fitted model.
+// Descriptive comparison only. Match the actual fingerprint tolerance, without claiming
+// that a successful identity comparison means a usable fitted model.
+static QWidget *compatibilityPage(const QJsonObject &sig) {
     auto *validity = new QPlainTextEdit; validity->setReadOnly(true);
     const auto fp = sig.value("fingerprint").toObject();
     const auto product = (diagsrc::read(QStringLiteral("/sys/class/dmi/id/product_name")) + QLatin1Char(' ') +
@@ -131,9 +122,12 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
     else checks << tr("RAM comparison unavailable.");
     checks << tr("Current kernel: %1").arg(diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease")));
     checks << tr("BIOS differences alone do not invalidate a signature. Kernel, benchmark version, context and power source affect model evidence; this view is not the solver's validity decision.");
-    validity->setPlainText(checks.join(QLatin1Char('\n'))); tabs->addTab(validity,tr("Compatibility"));
+    validity->setPlainText(checks.join(QLatin1Char('\n')));
+    return validity;
+}
 
-    // predcheck is emitted by calib::note_predcheck_in. No inferred pairing across runs.
+// predcheck is emitted by calib::note_predcheck_in. No inferred pairing across runs.
+static QWidget *predictionsPage(const QJsonObject &sig) {
     auto *predictionPage = new QWidget; auto *predictionLayout = new QVBoxLayout(predictionPage);
     auto *predictionFilter = new QLineEdit; predictionFilter->setPlaceholderText(tr("Filter source, phase, goal or session"));
     auto *predictionSummary = new QLabel; predictionSummary->setWordWrap(true);
@@ -171,12 +165,14 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         predictionChart->setPoints(points,QStringLiteral(" SD"));
         predictionSummary->setText(tr("Last 200 records at most; %1 valid, %2 invalid, %3 within ±2 SD. Historical objective utility, not FPS or a probability of success. Chart X is record order, not elapsed time.").arg(valid).arg(invalid).arg(inside));
     };
-    QObject::connect(predictionFilter,&QLineEdit::textChanged,&dlg,refillPrediction); refillPrediction();
-    tabs->addTab(predictionPage,tr("Prediction Checks"));
+    QObject::connect(predictionFilter,&QLineEdit::textChanged,predictionPage,refillPrediction); refillPrediction();
+    return predictionPage;
+}
 
-    // The historical signature stores actual paired ABBA measurements; retain the raw
-    // record as well. Never reconstruct a pair or infer that a saved result is valid today.
-    auto *abPage = new QWidget; auto *abLayout = new QVBoxLayout(abPage);
+// The historical signature stores actual paired ABBA measurements; retain the raw
+// record as well. Never reconstruct a pair or infer that a saved result is valid today.
+static QWidget *abPage(const QJsonObject &sig) {
+    auto *page = new QWidget; auto *abLayout = new QVBoxLayout(page);
     auto *abHint = new QLabel(tr("Historical paired benchmark evidence. Gains are objective utility differences, not FPS. The decision interval can differ from the nominal 95% interval for sequential runs. No benchmark or tuning is started."));
     abHint->setWordWrap(true); abLayout->addWidget(abHint);
     auto *abFilter = new QLineEdit; abFilter->setPlaceholderText(tr("Filter preset, goal, phase or context")); abLayout->addWidget(abFilter);
@@ -188,7 +184,6 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
     auto *abDetails = new QPlainTextEdit; abDetails->setReadOnly(true); abLayout->addWidget(abDetails,1);
     const auto verification = sig.value("verify").toArray();
     const auto contexts = sig.value("contexts").toObject();
-    const auto number = [](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',8) : tr("Unknown"); };
     const auto pair = [](const QJsonValue &v) -> std::optional<abverify::Pair> {
         const auto a=v.toArray(); if(a.size()!=2 || !a[0].isDouble() || !a[1].isDouble()) return {};
         const abverify::Pair p{a[0].toDouble(),a[1].toDouble()};
@@ -230,7 +225,7 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         }
         if(abTable->rowCount()) abTable->selectRow(abTable->rowCount()-1);
     };
-    QObject::connect(abTable,&QTableWidget::itemSelectionChanged,&dlg,[=] {
+    QObject::connect(abTable,&QTableWidget::itemSelectionChanged,page,[=] {
         const auto items=abTable->selectedItems(); if(items.isEmpty()) {abDetails->clear();return;}
         const auto index=items.first()->data(Qt::UserRole).toLongLong();
         if(index<0 || index>=verification.size()) return;
@@ -251,9 +246,11 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         lines << tr("Verified settings (historical):") << profilediff::display(r.value("verified_values"));
         abDetails->setPlainText(lines.join(QLatin1Char('\n')));
     });
-    QObject::connect(abFilter,&QLineEdit::textChanged,&dlg,refillAb); refillAb();
-    tabs->addTab(abPage,tr("Measured ABBA History"));
+    QObject::connect(abFilter,&QLineEdit::textChanged,page,refillAb); refillAb();
+    return page;
+}
 
+static QWidget *gamesPage(const QJsonObject &sig) {
     auto *gamePage=new QWidget; auto *gameLayout=new QVBoxLayout(gamePage);
     auto *gameHint=new QLabel(tr("Matched results use two reference launches with the same recorded conditions. The synthetic load prediction is shown in model units. Game results show frame-time change in percent."));
     gameHint->setWordWrap(true); gameLayout->addWidget(gameHint);
@@ -339,22 +336,25 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         }
     };
     for(auto *table:{matchedTable,unmatchedTable}) {
-        QObject::connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,gameDetails] {
+        QObject::connect(table,&QTableWidget::itemSelectionChanged,gamePage,[table,gameDetails] {
             const auto *item=table->item(table->currentRow(),0);
             gameDetails->setPlainText(item?item->data(Qt::UserRole).toString().trimmed():QString());
         });
     }
-    QObject::connect(gameTabs,&QTabWidget::currentChanged,&dlg,[=](int index) {
+    QObject::connect(gameTabs,&QTabWidget::currentChanged,gamePage,[=](int index) {
         if(index>1) { gameDetails->clear(); return; }
         auto *table=index==0?matchedTable:unmatchedTable;
         const auto *item=table->item(table->currentRow(),0);
         gameDetails->setPlainText(item?item->data(Qt::UserRole).toString().trimmed():QString());
     });
-    QObject::connect(gameFilter,&QLineEdit::textChanged,&dlg,refillGame); refillGame();
+    QObject::connect(gameFilter,&QLineEdit::textChanged,gamePage,refillGame); refillGame();
     if(matchedTable->rowCount()==0) gameTabs->setCurrentIndex(1);
     gameTabs->addTab(summaryTable,tr("Per game"));
-    tabs->addTab(gamePage,tr("Measured Game Sessions"));
-    auto *qualityPage=new QWidget; auto *qualityLayout=new QVBoxLayout(qualityPage);
+    return gamePage;
+}
+
+static QWidget *qualityPage(const QJsonObject &sig) {
+    auto *page=new QWidget; auto *qualityLayout=new QVBoxLayout(page);
     auto *qualityTable=new QTableWidget(0,8);
     qualityTable->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Runs"),tr("Reference runs"),tr("Weak measurements"),tr("Dropped measurements"),tr("Refused measurements"),tr("Ended early")});
     qualityTable->setEditTriggers(QAbstractItemView::NoEditTriggers); qualityTable->setSelectionBehavior(QAbstractItemView::SelectRows); qualityTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -369,10 +369,38 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
             qualityTable->setItem(r,c++,item);
         }
     }
-    QObject::connect(qualityTable,&QTableWidget::itemSelectionChanged,&dlg,[qualityTable,qualityDetails,quality]{
+    QObject::connect(qualityTable,&QTableWidget::itemSelectionChanged,page,[qualityTable,qualityDetails,quality]{
         const auto *item=qualityTable->item(qualityTable->currentRow(),0); qualityDetails->setPlainText(item?profilediff::display(quality.at(item->data(Qt::UserRole).toLongLong())):QString());
     });
-    qualityTable->setSortingEnabled(true); tabs->addTab(qualityPage,tr("Quality"));
+    qualityTable->setSortingEnabled(true);
+    return page;
+}
+
+void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
+    QFile f(path);
+    if(!QFileInfo(path).isFile() || !f.open(QIODevice::ReadOnly) || f.size() > (8LL<<20)) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Signature unavailable or exceeds the 8 MiB limit.")); return; }
+    const auto bytes=f.read((8LL<<20)+1);
+    const auto doc=QJsonDocument::fromJson(bytes);
+    if(bytes.size()>(8LL<<20) || f.error()!=QFileDevice::NoError || !doc.isObject()) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Invalid signature.")); return; }
+    const auto sig=doc.object();
+    if(!calibrationcoverage::supportedSignature(sig)) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
+    if(sig.value("rows").toArray().size()>20000) { QMessageBox::warning(parent,tr("Calibration Data"),tr("Signature exceeds the viewer limit of 20,000 rows.")); return; }
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("calibrationData")); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
+    auto *layout=new QVBoxLayout(&dlg);
+    auto *hint=new QLabel(tr("Historical records only. This viewer does not establish current model validity or modify calibration data. File timestamp: %1").arg(QFileInfo(f).lastModified().toString(Qt::ISODate))); hint->setWordWrap(true); layout->addWidget(hint);
+    auto *origin = new QLabel(live ? tr("Live signature snapshot (read-only)") : tr("External signature snapshot (not installed)"));
+    layout->addWidget(origin);
+    auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
+    auto *summary=new QPlainTextEdit; summary->setReadOnly(true);
+    QJsonObject meta; for(const char *key:{"version","fingerprint","on_battery","strategies","contexts"}) meta.insert(QLatin1String(key),sig.value(QLatin1String(key)));
+    summary->setPlainText(profilediff::display(meta)); tabs->addTab(summary,tr("Metadata & Contexts"));
+    tabs->addTab(sessionsPage(sig),tr("Measurement Sessions"));
+    tabs->addTab(coveragePage(sig),tr("Measurement Coverage"));
+    tabs->addTab(compatibilityPage(sig),tr("Compatibility"));
+    tabs->addTab(predictionsPage(sig),tr("Prediction Checks"));
+    tabs->addTab(abPage(sig),tr("Measured ABBA History"));
+    tabs->addTab(gamesPage(sig),tr("Measured Game Sessions"));
+    tabs->addTab(qualityPage(sig),tr("Quality"));
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
     auto *exportSnapshot=buttons->addButton(tr("Export Snapshot…"),QDialogButtonBox::ActionRole);
     QObject::connect(exportSnapshot,&QPushButton::clicked,&dlg,[&dlg,bytes] {
