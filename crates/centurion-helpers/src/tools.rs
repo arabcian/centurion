@@ -6,12 +6,10 @@
 mod runtime_trace;
 
 use serde_json::{json, Value};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const MAX_OUT: u64 = 1 << 20;
+const MAX_OUT: usize = 1 << 20;
 const DIRS: &[&str] = &["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"];
 
 fn bin(name: &str) -> Option<PathBuf> {
@@ -20,26 +18,12 @@ fn bin(name: &str) -> Option<PathBuf> {
 
 /// stdout and stderr of `bin args`, killed after `secs`.
 fn capture_split(bin: &Path, args: &[&str], secs: u64) -> (String, String) {
-    let child = Command::new(bin).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C")
-        .current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let mut child = match child { Ok(c) => c, Err(e) => return (format!("{}: {e}\n", bin.display()), String::new()) };
-    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    let (tx, rx) = std::sync::mpsc::channel();
-    let tx2 = tx.clone();
-    std::thread::spawn(move || { let mut v = Vec::new(); let _ = (&mut out).take(MAX_OUT).read_to_end(&mut v); let _ = tx.send((0, v)); });
-    std::thread::spawn(move || { let mut v = Vec::new(); let _ = (&mut err).take(64 * 1024).read_to_end(&mut v); let _ = tx2.send((1, v)); });
-    let (mut so, mut se) = (Vec::new(), Vec::new());
-    let deadline = std::time::Instant::now() + Duration::from_secs(secs);
-    for _ in 0..2 {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        match rx.recv_timeout(left) {
-            Ok((0, v)) => so = v,
-            Ok((_, v)) => se = v,
-            Err(_) => { crate::kill_reap(&mut child); return (format!("{}: timed out after {secs} s\n", bin.display()), String::new()); }
-        }
+    let text = |s: crate::child_output::Stream| String::from_utf8_lossy(&s.bytes).into_owned();
+    match crate::child_output::capture(bin, args, Duration::from_secs(secs), MAX_OUT, 64 * 1024) {
+        Ok(c) if c.status.is_some() => (text(c.stdout), text(c.stderr)),
+        Ok(_) => (format!("{}: timed out after {secs} s\n", bin.display()), String::new()),
+        Err(e) => (format!("{}: {e}\n", bin.display()), String::new()),
     }
-    let _ = child.wait();
-    (String::from_utf8_lossy(&so).into_owned(), String::from_utf8_lossy(&se).into_owned())
 }
 
 /// stdout, then stderr, of `bin args`.
@@ -375,6 +359,20 @@ pub fn run(tool: &str) -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_tool_run_keeps_its_streams_and_its_limits() {
+        let sh = |script: &str, secs| capture_split(Path::new("/bin/sh"), &["-c", script], secs);
+        assert_eq!(sh("echo out; echo err >&2; echo ' out 2'; exit 3", 5), ("out\n out 2\n".into(), "err\n".into()));
+        assert_eq!(capture(Path::new("/bin/sh"), &["-c", "echo err >&2; echo out"], 5), "out\nerr\n");
+        assert_eq!(sh("echo $PATH-$LC_ALL-$HOME-$PWD; cat", 5).0, "/usr/sbin:/usr/bin:/sbin:/bin-C--/\n");
+        let (out, err) = sh("head -c 1200000 /dev/zero | tr '\\0' x; head -c 70000 /dev/zero | tr '\\0' y >&2", 10);
+        assert_eq!((out.len(), err.len()), (MAX_OUT, 64 * 1024));
+        let start = std::time::Instant::now();
+        assert_eq!(sh("echo partial; exec sleep 30", 1), ("/bin/sh: timed out after 1 s\n".into(), String::new()));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let missing = capture_split(Path::new("/nonexistent/tool"), &[], 1);
+        assert!(missing.0.starts_with("/nonexistent/tool: ") && missing.0.ends_with('\n') && missing.1.is_empty(), "{missing:?}");
+    }
     #[test]
     fn pcie_speed_vector_preserves_missing_generations() {
         fn parse(config: &[u8]) -> Option<u8> {
