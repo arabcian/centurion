@@ -1,4 +1,4 @@
-//! NVIDIA curve audit (docs/NVCURVE_AUDIT_CLAUDE_HANDOFF_TR.md): the acceptance criteria of the rows marked
+//! NVIDIA curve audit (NVCURVE_AUDIT_CLAUDE_HANDOFF_TR.md in docs/archive.tar.xz): the acceptance criteria of the rows marked
 //! "Kod", on the simulated card.
 
 use crate::hal::limits;

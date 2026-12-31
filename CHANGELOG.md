@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2027.1.0] - 2027-01-01
+
+Published as a beta.
+
+### Documentation
+- **A tutorial for the first days:** [English](docs/TUTORIAL.md) and [Turkish](docs/TUTORIAL_TR.md), from the installation to the first own setup.
+- What's New covers the ten days from 22 December, and its Turkish text is written in a more formal tone.
+- The old work notes in `docs/` are one file now, `docs/archive.tar.xz`. Reviews and screenshots that nothing used any more left the repository.
+
 ### Changed: the PCIe link speed is set in Health Center only
 - **Optimize no longer has *PCIe link speed cap · device 1–4*.** When the kernel refused a value, the row gave the same message for every choice and
   dropped the reason. It also offered steps that a device slower than its port cannot use. Health Center → Misc → PCIe → *Edit settings…* sets the

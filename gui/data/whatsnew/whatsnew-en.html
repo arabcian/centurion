@@ -1,13 +1,15 @@
 <html>
 <body>
-<h2>What's new in Centurion Experimental 2026.12.4</h2>
-<p>New in this version first, then what 2026.12.2 brought, 25 to 30 December 2026.</p>
+<h2>What's new in Centurion Experimental 2027.1.0 (beta)</h2>
+<p>The ten days from 22 December 2026 to 1 January 2027: this version first, then the versions before it.</p>
 
 <h3 class="important">Important: after this update</h3>
 <ul>
 <li><b>Risky settings now need your yes.</b> Scenes, games and startup write a risky value only if you kept it once on this computer. Risky values in
 presets that were already stored for them count as kept. If something is left out, a notification says so; try the setting on the <b>Optimize</b> page and press
 <b>Keep</b>.</li>
+<li><b>Apply each NVIDIA profile you use once from the unlocked window</b>, above all the ones in scenes and "GAMING" for game mode. A locked window
+applies approved profiles only, and profiles saved earlier wait for that approval.</li>
 <li><b>Turn on the boot guard</b> if it is off: <code>sudo systemctl enable centurion-boot-guard</code>, or on OpenRC
 <code>sudo rc-update add centurion-boot-guard boot</code>. It notices best when the computer froze on a setting.</li>
 <li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
@@ -15,7 +17,49 @@ presets that were already stored for them count as kept. If something is left ou
 says so; <b>Review and approve…</b> leads to the list.</li>
 </ul>
 
-<h3>New: Optimize forgives mistakes</h3>
+<h3>2027.1.0: safety and locks</h3>
+<ul>
+<li><b>A locked window resets, and applies what you approved; nothing else.</b> That now includes NVIDIA profiles, on the page, in the tray, in scenes and
+in game mode.</li>
+<li><b>Imported scenes</b> that change settings when a game starts ask first, and stay switched off unless you turn them on.</li>
+<li><b>Ways back hold better:</b> a GPU trial whose rollback failed takes the card back to stock, and Optimize keeps the old value of a tried setting until
+it has been put back.</li>
+<li><b>Power limits:</b> PL1 and PL2 in Optimize go no higher than the laptop's firmware allows, or the processor's rated power where the firmware names no
+range.</li>
+</ul>
+
+<h3>2027.1.0: Optimize</h3>
+<ul>
+<li><b>Arrows beside Apply</b> go back to the view, group or preset you came from, and forward again (<b>Alt+Left</b>, <b>Alt+Right</b>). Waiting changes stay.</li>
+<li><b>The PCIe link speed</b> is set in Health → Misc → PCIe only, with an automatic way back. Old presets that contain it still work; that setting is skipped.</li>
+<li>New settings: <b>Lockup watchdog CPUs</b> and <b>AccECN counters in the TCP header</b>. No preset sets them.</li>
+</ul>
+
+<h3>2027.1.0: laptops and firmware</h3>
+<ul>
+<li><b>Legion Pro 5 16IRX8 (82WK):</b> BIOS KWCN47WW is supported like KWCN54WW. PL1, PL2, the fan curve and four more limits can be set in the Custom profile.
+Not yet tried on that laptop.</li>
+<li><b>Fan curve, fan speeds, lights and firmware switches are found again</b> on kernels that number every WMI device, such as Gentoo's distribution
+kernel 6.18.</li>
+<li><b>Extreme is called Extreme.</b> The profile that older kernels call <code>performance</code> is shown by what it does.</li>
+<li><b>Intel:</b> a turbo switched off by the firmware is recognised, and PL4 is found on Raptor Lake HX.</li>
+</ul>
+
+<h3>2027.1.0: backups, privacy and Health</h3>
+<ul>
+<li><b>System backup</b> marks an image that failed its check, says when an image is not encrypted, and clears away what a power cut left unfinished.</li>
+<li><b>Restore</b> says which files could not be put back, and marks a target when it stopped halfway.</li>
+<li><b>Your data is yours to delete:</b> game history, traffic totals and the background record have their own delete function, and
+<code>sudo centurion-purge</code> asks group by group.</li>
+<li>Hardware and diagnostic reports leave out more addresses, serial numbers and names.</li>
+</ul>
+
+<h3>2027.1.0: lighting</h3>
+<ul>
+<li>Sound effects no longer stand still for a moment before each beat.</li>
+</ul>
+
+<h3>2026.12.4: Optimize forgives mistakes</h3>
 <ul>
 <li><b>One refused setting no longer takes the whole preset back.</b> The others stay; only settings that belong together go back together.</li>
 <li><b>Show why</b> lists every setting that was not applied, with the reason and what helps. A click on its name opens the setting.</li>
@@ -26,19 +70,19 @@ One that can cost data needs its own tick.</li>
 <li>Settings no longer offer values your kernel refuses, and all of them have a plain name and a short description.</li>
 </ul>
 
-<h3>New: Autotune keeps to your goal</h3>
+<h3>2026.12.4: Autotune keeps to your goal</h3>
 <ul>
 <li>It proposes only what the chosen goal is for, such as games or battery, and says why for every setting. <b>Left out for this goal, and why</b> lists the rest.</li>
 <li>Settings no benchmark can show are weighed with researched estimates. <b>Weights and thresholds…</b> switches this off.</li>
 <li>Calibrations keep their say much longer, also after a kernel update. You need not measure again for this.</li>
 </ul>
 
-<h3>New: screen effects</h3>
+<h3>2026.12.4: screen effects</h3>
 <ul>
 <li>The 27 effects follow the picture more closely, no two look alike, and they need less than half the processor time.</li>
 </ul>
 
-<h3>New: calibration wastes less of your time</h3>
+<h3>2026.12.4: calibration wastes less of your time</h3>
 <ul>
 <li><b>Earlier measurements count again</b> that a changed screen brightness or a full power budget had weakened. Nothing has to be measured again. Autotune may
 propose other values than before, and its first run takes longer.</li>
@@ -46,7 +90,7 @@ propose other values than before, and its first run takes longer.</li>
 falls asleep in between.</li>
 </ul>
 
-<h3>New: sound effects and the keyboard</h3>
+<h3>2026.12.4: sound effects and the keyboard</h3>
 <ul>
 <li>The light falls on the beat more exactly, and rings, turns and fades move at the tempo of the music.</li>
 <li><b>Sync…</b> sets the light against the sound, for example for wireless headphones.</li>
@@ -54,7 +98,7 @@ falls asleep in between.</li>
 <li>Drawing rests in silence, and <b>Save power on battery</b> draws less.</li>
 </ul>
 
-<h3>New: graphics cards, processor and fans</h3>
+<h3>2026.12.4: graphics cards, processor and fans</h3>
 <ul>
 <li><b>NVIDIA Curve:</b> several selected points move together, <b>Restore Edits</b> brings unsaved edits back, and a locked page can still be looked at.</li>
 <li><b>AMD GPU:</b> loading a profile or taking an undervolt step changes only what it says, and more cards have their controls.</li>
@@ -65,7 +109,7 @@ falls asleep in between.</li>
 <li><b>Firmware:</b> a limit that changed meanwhile is no longer overwritten.</li>
 </ul>
 
-<h3>New: scenes, network and Health</h3>
+<h3>2026.12.4: scenes, network and Health</h3>
 <ul>
 <li>Return finds the right scene again after a temporary one, and <b>Capture current</b> loses no values.</li>
 <li><b>Wi-Fi Channel View</b> has a new look and says how many networks share your channels and where the fewest are.</li>
@@ -73,7 +117,7 @@ falls asleep in between.</li>
 <li>A restart for a theme or language asks for the unlock PIN again.</li>
 </ul>
 
-<h3>From 2026.12.2: crashes and jumping pages</h3>
+<h3>2026.12.2: crashes and jumping pages</h3>
 <ul>
 <li>Centurion crashed when the window was made narrow on the <b>NVIDIA</b> or <b>Firmware</b> page.</li>
 <li>If it ever crashes again, the chain of calls is kept in <code>~/.local/state/centurion/crash.txt</code>. It stays on your computer.</li>
@@ -83,7 +127,7 @@ falls asleep in between.</li>
 <li>A laptop that is not in the model list gets its tray icon at once.</li>
 </ul>
 
-<h3>NVIDIA Curve</h3>
+<h3>2026.12.2: NVIDIA Curve</h3>
 <ul>
 <li><b>Editing the graph:</b> a click no longer moves a point, a dragged one follows the mouse exactly, and dragging the whole curve is one undo step.</li>
 <li><b>Reset All</b> is the only reset key now. It also takes back the memory offset, the locks, the power limit and PowerMizer, without a question first.</li>
@@ -92,7 +136,7 @@ falls asleep in between.</li>
 <li>Core tests count again for the profile marks and the undervolt planner.</li>
 </ul>
 
-<h3>Optimize</h3>
+<h3>2026.12.2: Optimize</h3>
 <ul>
 <li><b>Effect on the weights:</b> six bars show what a setting does to latency, throughput, power, memory, stability and storage, before you apply it.
 Solid is measured on this computer, hatched is an estimate.</li>
@@ -102,7 +146,7 @@ Solid is measured on this computer, hatched is an estimate.</li>
 <li>Profile lists stay empty until a profile is loaded, on every page.</li>
 </ul>
 
-<h3>Calibration and Autotune</h3>
+<h3>2026.12.2: Calibration and Autotune</h3>
 <ul>
 <li><b>Many more settings are measured:</b> clock limits per CCD, which die comes first on X3D processors, interrupts, kernel waits, small files, huge pages,
 sched_ext schedulers and SMT.</li>
@@ -112,7 +156,7 @@ sched_ext schedulers and SMT.</li>
 <li>Strict memory overcommit is never tried any more; it could stop games from starting.</li>
 </ul>
 
-<h3>Processor, fans and tests</h3>
+<h3>2026.12.2: Processor, fans and tests</h3>
 <ul>
 <li><b>Fans to Auto</b> counts as done only when the firmware confirms it. Closing Centurion with a fixed speed asks first, and
 <code>centurion-safe-mode</code> gives the fans back too.</li>
@@ -121,12 +165,24 @@ sched_ext schedulers and SMT.</li>
 <li><b>Intel undervolt:</b> after a reset, the boot service no longer writes its limits back.</li>
 </ul>
 
-<h3>Lighting, tray and look</h3>
+<h3>2026.12.2: Lighting, tray and look</h3>
 <ul>
 <li><b>28 sound effects</b> that follow the beat, also of people who play and of 5/8, 7/8 and 9/8 rhythms, and <b>27 screen effects</b>, no two alike.</li>
 <li>Smoother effects on keyboards with the 048D:C197 controller.</li>
 <li>The tray menu has one entry to turn the lights off and on. Fixed fan speeds need the PIN.</li>
 <li>The mark in the top bar slides to the page you choose.</li>
+</ul>
+
+<h3>2026.12.0 and 2026.12.1: the new interface</h3>
+<ul>
+<li><b>Overview, a navigation bar at the top and even cards</b> on every page. The Classic look is unchanged.</li>
+<li><b>A new Optimize page</b> with Settings, Autotune, Presets and History. Changes wait until <b>Apply</b>, and <b>Undo last change</b> takes them back.</li>
+<li><b>Undervolt planner:</b> choose a goal, and it names the next voltage to test and remembers which ones passed.</li>
+<li><b>Calibration</b> has a new window where you choose what is measured and how much may be written to the disk each day.</li>
+<li><b>System Information</b> in Health shows the whole computer on one page, and Boot history tells what happened in each session.</li>
+<li><b>Scenes:</b> an app or game rule can use every saved scene, and the scene from before comes back when the program closes.</li>
+<li><b>Themes</b> have more contrast, and 20 of them are new.</li>
+<li>In the tray, Centurion wakes the processor far less often.</li>
 </ul>
 
 <h3>For a support request</h3>
