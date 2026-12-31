@@ -79,7 +79,7 @@ set(CENTURION_GUI_SOURCES
     src/nvidiatab.cpp    src/nvidiatab.h src/nvidiastatus.cpp src/nvidiastatus.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
     src/effectwords.h src/weightgraph.h src/effectadvice.h src/workloadnote.h src/tuneplan.h src/tunehistory.h src/tunerefusal.h src/knobcatalog.h
-    src/optimizetab.cpp  src/optimizetab_builtins.cpp src/optimizetab_builtins.h src/optimizetab_dialogs.cpp src/optimizetab_report.cpp src/optimizetab_weights.cpp src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationdatadialog.cpp src/calibrationdatadialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
+    src/optimizetab.cpp  src/optimizetab_builtins.cpp src/optimizetab_builtins.h src/optimizetab_dialogs.cpp src/optimizetab_report.cpp src/optimizetab_weights.cpp src/optimizetab.h src/optimizetexts.cpp src/optimizetexts.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationdatadialog.cpp src/calibrationdatadialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
     src/insights.cpp src/insights.h
@@ -869,6 +869,8 @@ if(CENTURION_BUILD_TESTS)
     endforeach()
     centurion_add_test(centurion-sceneevents-test TEST sceneevents LIBS Qt6::Core
         SOURCES tests/sceneevents_test.cpp src/sceneevents.cpp src/sceneevents.h src/diagsources.cpp)
+    centurion_add_test(centurion-optimizetexts-test TEST optimizetexts LIBS Qt6::Widgets
+        SOURCES tests/optimizetexts_test.cpp src/optimizetexts.cpp src/optimizetexts.h)
     centurion_add_test(centurion-uvplan-test TEST uvplan LIBS Qt6::Core
         SOURCES tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
         src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/diagsources.cpp)

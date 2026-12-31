@@ -4,6 +4,7 @@
 #include "onscreen.h"
 #include "glyphs.h"
 #include "optimizetab_builtins.h"
+#include "optimizetexts.h"
 #include "presetapprovals.h"
 #include "presetstorage.h"
 #include "trialbar.h"
@@ -1283,49 +1284,11 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
     reportedConflicts_ = d.value("conflicts").toArray();
-    {
-        QStringList issues;
-        for (const QJsonValue &v : d.value("conflicts").toArray()) {
-            const QString message = v.toObject().value("message").toString();
-            if (!message.isEmpty()) issues << message;
-        }
-        QStringList swap;
-        for (const QJsonValue &v : d.value("swap_tiers").toArray()) {
-            const QJsonObject o = v.toObject();
-            swap << QStringLiteral("%1 (prio %2, %3 MiB used)")
-                .arg(o.value("device").toString())
-                .arg(o.value("priority").toInt())
-                .arg(o.value("used_kib").toVariant().toLongLong() / 1024);
-        }
-        const QJsonObject fw = d.value("firmware_limits").toObject();
-        QString firmware;
-        if (!fw.isEmpty()) {
-            QStringList values;
-            struct Item { const char *label; const char *key; const char *unit; };
-            for (const Item &item : { Item{"PL1", "ppt_pl1_spl", "W"}, Item{"PL2", "ppt_pl2_sppt", "W"},
-                    Item{"PL3", "ppt_pl3_fppt", "W"}, Item{"CPU CL", "ppt_cpu_cl", "W"},
-                    Item{"GPU cTGP", "gpu_nv_ctgp", "W"}, Item{"CPU temp", "cpu_temp", "°C"},
-                    Item{"GPU temp", "gpu_temp", "°C"} }) {
-                if (fw.contains(QLatin1String(item.key))) values << QString::fromLatin1(item.label) + QLatin1Char(' ')
-                    + QString::number(fw.value(QLatin1String(item.key)).toInt()) + QString::fromUtf8(item.unit);
-            }
-            firmware_ = values.join(QStringLiteral(" · "));
-            firmware = tr("Firmware limits (readback): ") + firmware_;
-        }
-        swapTiers_ = swap.join(QLatin1Char('\n'));
-        QString report;
-        if (!issues.isEmpty()) report = tr("Optimization conflicts: ") + issues.join(QStringLiteral(" | "));
-        if (!firmware.isEmpty()) {
-            if (!report.isEmpty()) report += QLatin1Char('\n');
-            report += firmware;
-        }
-        if (!swap.isEmpty()) {
-            if (!report.isEmpty()) report += QLatin1Char('\n');
-            report += tr("Swap tiers (read-only): ") + swap.join(QStringLiteral(" → "));
-        }
-        conflictBanner_->setText(report);
-        if (!studio_) conflictBanner_->setVisible(!report.isEmpty());
-    }
+    if (!d.value("firmware_limits").toObject().isEmpty()) firmware_ = optimizetexts::firmwareLimits(d);
+    swapTiers_ = optimizetexts::swapTiers(d).join(QLatin1Char('\n'));
+    const QString report = optimizetexts::conflictReport(d);
+    conflictBanner_->setText(report);
+    if (!studio_) conflictBanner_->setVisible(!report.isEmpty());
     if (!light) {
         discovered_ = d.value("discovered").toArray();
         shadows_ = d.value("shadows").toArray();
@@ -1397,39 +1360,7 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
         const int k = affinity_->findData(keep);
         affinity_->setCurrentIndex(k < 0 ? 0 : k);
     }
-    if (topoLabel_ && topoChanged) {
-        QStringList lines;
-        const int cache = topology_.value("cache_ccd").toInt(-1), freq = topology_.value("frequency_ccd").toInt(-1);
-        for (const auto &cv : topology_.value("ccds").toArray()) {
-            const QJsonObject c = cv.toObject();
-            const int i = c.value("index").toInt();
-            QString role = i == cache ? QStringLiteral(" <b style='color:%1'>V-Cache</b>").arg(theme::OK)
-                         : i == freq ? QStringLiteral(" <b style='color:%1'>frequency</b>").arg(theme::ACCENT) : QString();
-            lines << QStringLiteral("<b>CCD%1</b> · CPUs %2 · %3 MB L3 · max %4 MHz%5").arg(i)
-                         .arg(c.value("cpus").toString()).arg(c.value("l3_kib").toInt() / 1024)
-                         .arg(c.value("max_khz").toInt() / 1000).arg(role);
-        }
-        const QJsonObject hy = topology_.value("hybrid").toObject();
-        if (!hy.isEmpty()) {
-            // Intel hybrid: one shared L3, the useful split is P-cores vs E-cores.
-            lines.clear();
-            const QJsonArray cc = topology_.value("ccds").toArray();
-            const int l3 = cc.isEmpty() ? 0 : cc.first().toObject().value("l3_kib").toInt() / 1024;
-            lines << QStringLiteral("<b style='color:%1'>P-cores</b> · CPUs %2 · max %3 MHz")
-                         .arg(theme::ACCENT, hy.value("pcores").toString()).arg(hy.value("pcore_max_khz").toInt() / 1000);
-            lines << QStringLiteral("<b style='color:%1'>E-cores</b> · CPUs %2 · max %3 MHz")
-                         .arg(theme::OK, hy.value("ecores").toString()).arg(hy.value("ecore_max_khz").toInt() / 1000);
-            if (l3 > 0) lines << QStringLiteral("Shared L3 · %1 MB").arg(l3);
-        }
-        if (lines.isEmpty()) lines << "No L3 topology found.";
-        if (topology_.value("online").toString() != topology_.value("present").toString())
-            lines << QStringLiteral("<span style='color:%1'>Online CPUs: %2 of %3 — %4 parked or SMT is off.</span>")
-                         .arg(theme::WARN, topology_.value("online").toString(), topology_.value("present").toString(),
-                              hy.isEmpty() ? QStringLiteral("a CCD is") : QStringLiteral("E-cores are"));
-        else if (hy.isEmpty() && topology_.value("ccds").toArray().size() < 2)
-            lines << QStringLiteral("<span style='color:%1'>Single CCD: affinity, workqueue/IRQ steering and CCD parking do not apply.</span>").arg(theme::MUTED);
-        topoLabel_->setText(lines.join("<br>"));
-    }
+    if (topoLabel_ && topoChanged) topoLabel_->setText(optimizetexts::topologyText(topology_));
     if (studio_) {
         startupDraftChecked_ = true;  // the page offers what waited there
         studio_->setTrial(d.value("trial").toObject());
@@ -1998,44 +1929,9 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         theme::setLiveSheet(r.cur, [bootDiffers, readable=r.available && !rootOnly] { return QStringLiteral("color:%1; background:transparent;")
                                 .arg(bootDiffers ? theme::WARN : readable ? theme::FG_DIM : theme::MUTED); });
     }
-    QString liveTip = r.available ? tr("%1 file(s)").arg(o.value("files").toInt())
-                                  : tr("Not present on this kernel/hardware");
-    if (r.available && o.value("zone_reclaim_off").toBool()) {
-        if (r.cur) r.cur->setText(tr("%1 (inactive)").arg(r.current));
-        liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
-    }
-    if (const auto irqs = o.value("irqs").toObject(); irqs.value("kept").toInt() > 0) {
-        const int kept = irqs.value("kept").toInt(), movable = irqs.value("movable").toInt();
-        liveTip += QLatin1Char('\n') + (movable ? tr("%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.").arg(movable).arg(movable + kept).arg(kept)
-                                                : tr("None of the %1 interrupts can be moved: the kernel places them itself.").arg(kept));
-        if (r.key.startsWith(QLatin1String("irq.nvme"))) liveTip += QLatin1Char(' ') + tr("They belong to the disk queues and answer on the core that asked for the data.");
-    }
-    if (r.available && o.value("pressure_denom").isDouble() && !r.current.isEmpty())
-        liveTip += QLatin1Char('\n') + tr("VFS cache pressure ratio %1 / %2").arg(r.current).arg(o.value("pressure_denom").toInteger());
-    if (r.available && o.contains("gc_context")) {
-        const auto gc = o.value("gc_context").toObject();
-        const auto counter = [&](const char *key, const QString &label) {
-            const auto n = gc.value(QLatin1String(key));
-            if (n.isDouble()) liveTip += QLatin1Char('\n') + label.arg(n.toInteger());
-        };
-        counter("gc_min_sleep_time", tr("Minimum GC sleep (ms)  %1"));
-        counter("free_segments", tr("Free segments  %1"));
-        counter("dirty_segments", tr("Dirty segments  %1"));
-        counter("pending_discard", tr("Pending discard commands  %1"));
-    }
-    if (r.available && o.contains("npu")) {
-        const auto npu = o.value("npu").toObject();
-        const auto value = [&](const char *key) { return npu.value(QLatin1String(key)).toVariant().toString(); };
-        const auto line = [&](const char *key, const QString &label) { if (npu.contains(QLatin1String(key))) liveTip += QLatin1Char('\n') + label; };
-        line("name", tr("NPU  %1").arg(value("name")));
-        line("firmware", tr("NPU firmware  %1").arg(value("firmware")));
-        line("columns", tr("NPU size  %1 columns × %2 rows").arg(value("columns"), value("rows")));
-        line("npu_mhz", tr("NPU clocks  %1 / %2 MHz").arg(value("npu_mhz"), value("h_mhz")));
-        line("watts", tr("NPU power  %1 W").arg(value("watts")));
-        line("tops", tr("NPU load  %1 of %2 TOPS, %3 of %4 tasks").arg(value("tops"), value("tops_max"), value("tasks"), value("tasks_max")));
-    }
-    r.liveTip = liveTip;
-    if (r.cur) r.cur->setToolTip(liveTip);
+    if (r.cur && r.available && o.value("zone_reclaim_off").toBool()) r.cur->setText(tr("%1 (inactive)").arg(r.current));
+    r.liveTip = optimizetexts::liveTip(r.key, r.available, r.current, o);
+    if (r.cur) r.cur->setToolTip(r.liveTip);
 
     // Keep a user edit; otherwise follow the live value. A spin box mid-edit
     // (has focus, keyboard tracking off so no valueChanged yet) is left alone
@@ -3430,56 +3326,11 @@ void OptimizeTab::refreshCalibrationStatus() {
     if (verifyNowAction_) verifyNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (calStopAction_) calStopAction_->setEnabled(!calRequest_ && job.active && (job.state != "stopping" || job.stale));
     calLabel_->setToolTip({});
-    if (job.valid && job.active) {
-        QString phase;
-        if (job.phase == "idle") phase = tr("Idle");
-        else if (job.phase == "load") phase = tr("Load");
-        else if (job.phase == "io") phase = tr("Storage");
-        else if (job.phase == "dev") phase = tr("Devices");
-        else if (job.phase == "restoring") phase = tr("Restoring / saving");
-        else phase = tr("Preparing");
-        if (job.verify) {
-            if (job.stale) calLabel_->setText(tr("Verification status is stale — check recovery before restarting."));
-            else if (job.state == "stopping") calLabel_->setText(tr("Stopping verification safely… waiting for restoration."));
-            else if (job.phase == "restoring") calLabel_->setText(tr("Verifying %1: restoring / saving results").arg(job.preset));
-            else calLabel_->setText(tr("Verifying %1: ABBA block %2/%3 · %4").arg(job.preset).arg(std::max(1,job.session)).arg(job.sessions).arg(phase));
-            return;
-        }
-        if (job.stale) calLabel_->setText(tr("Calibration status is stale — check recovery; start/stop rechecks the active run."));
-        else if (job.state == "stopping") calLabel_->setText(tr("Stopping calibration safely… waiting for restoration."));
-        else if (job.session == 0) calLabel_->setText(tr("Calibration: preparing session 1 of %1").arg(job.sessions));
-        else calLabel_->setText(tr("Calibration: session %1/%2 · %3").arg(job.session).arg(job.sessions).arg(phase)
-                                + (job.minutesLeft > 0 ? QStringLiteral(" · ") + tr("about %1 min left").arg(job.minutesLeft) : QString()));
-        return;
-    }
-    const QJsonObject st = readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json"));
-    const QJsonObject flag = readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json"));
-    const QString state = st.value("state").toString();
-    QString t;
-    if (job.valid && job.verify && !job.active &&
-        (job.state == "recovery_required" || job.state == "failed" || (state != "running" && state != "waiting"))) {
-        if (job.state == "done") t = tr("Verification completed: %1 — see Verification results; no preset applied.").arg(job.preset);
-        else if (job.state == "stopped") t = tr("Verification stopped: %1 — recovery journals clear.").arg(job.preset);
-        else if (job.state == "recovery_required") t = tr("Verification needs recovery: sudo centurion-calibrate --restore");
-        else t = tr("Verification failed or incomplete: %1 — see status and results.").arg(job.preset);
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-    } else if (job.valid && (job.state == "recovery_required" || job.state == "failed")) {
-        t = job.state == "recovery_required" ? tr("Calibration needs recovery: sudo centurion-calibrate --restore") : tr("Calibration failed — see status details.");
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-    } else if (state == QLatin1String("waiting")) t = tr("boot calibration: %1").arg(st.value("why").toString());
-    else if (state == QLatin1String("running")) t = tr("boot calibration: session %1 of %2 running").arg(st.value("session").toInt()).arg(st.value("sessions").toInt());
-    else if (job.valid) {
-        t = job.state == "done" ? tr("Calibration completed — recovery journals clear.") : tr("Calibration stopped — recovery journals clear.");
-        if (job.writeLimited && job.state == "done") t += QLatin1Char(' ') + tr("The storage tests ended at the daily write limit, the others got their time.");
-        if (job.reapplied == 1) t += QLatin1Char(' ') + tr("“%1” is active again.").arg(job.reapply);
-        else if (job.reapplied == 0) t += QLatin1Char(' ') + tr("“%1” could not be applied again.").arg(job.reapply);
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-        if (!flag.isEmpty()) calLabel_->setToolTip(calLabel_->toolTip() + QStringLiteral("<br>") + tr("Another calibration is scheduled for the next boot."));
-    } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
-    else if (state == QLatin1String("done") || state == QLatin1String("incomplete") || state == QLatin1String("stopped"))
-        t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
-    else t = studio_ ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
-                     : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    if (job.valid && job.active) { calLabel_->setText(optimizetexts::runningCalibration(job)); return; }
+    const auto text = optimizetexts::calibrationText(job, readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json")),
+                                                     readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")), studio_ != nullptr);
+    calLabel_->setToolTip(text.toolTip);
+    QString t = text.text;
     if (const auto rest = unfinishedCalibration(job); rest.valid()) t += QLatin1Char(' ') + tr("An unfinished calibration with %1 min left can be resumed.").arg(rest.minutes);
     calLabel_->setText(t);
 }
@@ -4330,28 +4181,9 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     privileged::runUntilExit(helperForOp(op), req, this, [this, snapshot, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
-            QJsonArray receipts;
-            const auto results = r.json.value("results").toArray();
             if (tuneissues::restoreBlocked(r.json)) tx.insert("failure_stage", "restore_previous");
             if (r.json.contains("rolled_back")) tx.insert("rolled_back", r.json.value("rolled_back"));
-            for (const auto &row : r.json.value("restored").toObject().value("per_key").toArray()) {
-                auto receipt = tunejournal::receipt(row.toObject());
-                receipt["phase"] = "restore";
-                receipts.append(receipt);
-            }
-            for (const auto &v : results) if (v.isObject()) {
-                const auto o = v.toObject();
-                receipts.append(tunejournal::receipt(o));
-                for (const auto &row : o.value("per_key").toArray())
-                    if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
-            }
-            if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
-            for (const auto &v : r.json.value("rollback_per_key").toArray()) {
-                auto receipt = tunejournal::receipt(v.toObject());
-                receipt["phase"] = "rollback";
-                receipts.append(receipt);
-            }
-            tx.insert("receipts",receipts);
+            tx.insert("receipts",tunejournal::receipts(op, r.json));
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");
             if (!tunejournal::store(path,tx,true)) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record the reply. The earlier pending record was preserved."));

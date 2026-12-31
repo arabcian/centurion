@@ -19,7 +19,7 @@ assert 's[0].1 == 2 && s[1].1 == 2' in c and '!seen.insert(key)' in c
 assert 'verification_v": centurion_helpers::abverify::VERSION' in c and '"passed": complete && verification_passes' in c
 assert 'self.restore_settled()?' in c and 'fn load() -> Result<Journal, String>' in c
 assert 'verification_v")).toDouble(-1) != 3.' in g and '"restore_confirmed"' in g
-assert 'privileged::runUntilExit(helperForOp(op)' in g and '"per_key"' in g
+assert 'privileged::runUntilExit(helperForOp(op)' in g and '"per_key"' in j
 assert 'victim < 0' in j and 'QStringLiteral("pending")' in j
 ET.parse(root/'gui/i18n/centurion_tr.ts')
 print('PASS source contracts (not native execution)')
