@@ -26,11 +26,11 @@ jobs:
       # The tests of the GPU stress tool run in the gpustress job. No cache here: the dependencies compile in seconds.
       - run: cargo test --workspace --exclude centurion-gpustress --locked
       # As root in a private mount namespace: the real helper, its rollback timer and its state files; and a made-up 16IRX8.
-      - name: Optimize trial goes back on its own, firmware writes of the 16IRX8
+      - name: Optimize trial goes back on its own, firmware writes of the 16IRX8, configuration restore
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
           CENTURION_REQUIRE_NAMESPACE: 1
-        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes
+        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 tests/nvcurve_safety_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py
