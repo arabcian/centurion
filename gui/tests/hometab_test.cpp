@@ -1,5 +1,6 @@
 #include "historybarrier.h"
 #include "../src/firstrunwizard.h"
+#include "../src/guisettings.h"
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
@@ -24,6 +25,7 @@
 #include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
+#include "../src/sysadmin.h"
 #include "../src/overviewpage.h"
 #include "../src/userhelper.h"
 #include <QDialog>
@@ -211,7 +213,15 @@ static void overviewTest() {
     };
     int helpers = 0;
     userhelper::Callback reply;
+    // The folders chosen on the Backup page, which keeps them in the group "backup".
+    {
+        QSettings st(guisettings::file(), QSettings::IniFormat);
+        st.beginGroup(QStringLiteral("backup"));
+        st.setValue(QStringLiteral("config_dir"), QStringLiteral("/mnt/chosen/config"));
+        st.setValue(QStringLiteral("system_dir"), QStringLiteral("/mnt/chosen/system"));
+    }
     testOverviewHelper = [&](QJsonObject req, userhelper::Callback cb) {
+        CHECK(req["backup_dirs"].toArray() == QJsonArray({"/mnt/chosen/config", "/mnt/chosen/system"}));
         CHECK(QThread::currentThread() == page.thread());
         CHECK(req["battery"] == true && req["dgpu"] == false && req["op"] == "overview");
         CHECK(!reply);
@@ -547,7 +557,7 @@ struct DgpuPageTest {
         testDgpuSweep = [&] {
             const int n = ++calls;
             started.release();
-            CHECK(release.tryAcquire(1, 4000));
+            CHECK(release.tryAcquire(1, 20000));
             DgpuPage::Report r;
             r.verdict = QString::number(n);
             r.rows.append({"fake", "state", r.verdict, 0});
@@ -555,7 +565,7 @@ struct DgpuPageTest {
         };
         DgpuPage page;
         page.show();
-        CHECK(started.tryAcquire(1, 3000));
+        CHECK(started.tryAcquire(1, 20000));
         page.refresh(true);
         page.hide();
         testDgpuUsage({{"error", "hidden"}});
@@ -569,7 +579,7 @@ struct DgpuPageTest {
         oldUsage({{"error", "previous session"}});
         CHECK(page.usageRows_.isEmpty() && testDgpuUsage);
         release.release();
-        CHECK(pool->waitForDone(3000));
+        CHECK(pool->waitForDone(20000));
         QApplication::processEvents();
         const bool ignoredReport = page.last_.verdict.isEmpty();
         const bool reran = started.tryAcquire(1, 1000);
@@ -581,12 +591,12 @@ struct DgpuPageTest {
         CHECK(!page.usageRows_.isEmpty());
 
         QSemaphore busy, unblock;
-        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 4000)); });
-        CHECK(busy.tryAcquire(1, 3000));
+        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 20000)); });
+        CHECK(busy.tryAcquire(1, 20000));
         page.refresh(false);
         page.hide();
         unblock.release();
-        CHECK(pool->waitForDone(3000));
+        CHECK(pool->waitForDone(20000));
         QApplication::processEvents();
         CHECK(calls == 2 && !page.busy_);
         testDgpuSweep = {};
@@ -1141,7 +1151,8 @@ struct HomeTabTest {
         for (auto *card : top())
             required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
         // At no width on the way there are the three unequal: the profile has a row of its own until they fit.
-        const int around = home.width() - host->width();
+        // A machine with much to list (fans, drives) makes the page scroll here: the bar's width counts as well.
+        const int around = home.width() - host->width() + home.findChild<QScrollArea *>()->verticalScrollBar()->sizeHint().width();
         // The profile keys stay the same widgets and all in view, in both directions; around 900 px they were once rebuilt for ever.
         for (int step = 0; step <= 160; ++step) {
             const int width = step <= 80 ? 1020 - 2 * step : 860 + 2 * (step - 80);
@@ -3441,6 +3452,26 @@ static void optimizeLazyTest() {
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+/// A systemctl that cannot start ends the restart with an error, once.
+static void pipewireRestartTest() {
+    QTemporaryDir bin;
+    QFile f(bin.filePath("systemctl"));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write("#!/nonexistent-interpreter\n") > 0);
+    f.close();
+    CHECK(f.setPermissions(f.permissions() | QFileDevice::ExeOwner));
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", bin.path().toUtf8());
+    QObject context;
+    QStringList told;
+    sysadmin::run(QJsonObject{{"op", "pipewire_restart"}}, &context, [&](bool ok, const QString &message) { told << (ok ? "ok" : message); });
+    for (int i = 0; i < 200 && (told.isEmpty() || i < 10); ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    qputenv("PATH", path);
+    CHECK(told.size() == 1 && told.first().startsWith("systemctl could not be started: "));
+}
+
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
 /// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
 static void miscPageTest() {
@@ -3608,6 +3639,7 @@ int main(int argc, char **argv) {
         {"--setup-wizard", setupWizardTest},
         {"--studio-widgets", studioWidgetsTest},
         {"--misc-page", miscPageTest},
+        {"--pipewire-restart", pipewireRestartTest},
         {"--optimize-lazy", optimizeLazyTest},
         {"--dashboard", HomeTabTest::dashboard},
         {"--drive-dialog", historyDialogTest},

@@ -189,12 +189,13 @@ static Report driverConsistency(const Sources &src) {
                 if (const auto m = ver.match(f); m.hasMatch() && m.captured(1).count(QLatin1Char('.')) >= 1)
                     found[lib32 ? name + tr(" (32-bit)") : name].insert(m.captured(1));
     }
-    // Vulkan ICD manifest of the NVIDIA driver.
+    // Vulkan ICD manifest of the NVIDIA driver: names its library, not a version.
+    const QString icdLibrary = tr("Vulkan ICD library");
     for (const QString &dir : {QStringLiteral("/usr/share/vulkan/icd.d"), QStringLiteral("/etc/vulkan/icd.d")})
         for (const QString &f : dirs(root, dir, QStringLiteral("nvidia*.json"))) {
             const QJsonObject icd = QJsonDocument::fromJson(rd(root, dir + QLatin1Char('/') + f, 16384).toUtf8()).object().value(QStringLiteral("ICD")).toObject();
             const QString lib = icd.value(QStringLiteral("library_path")).toString();
-            found[tr("Vulkan ICD library")].insert(lib.isEmpty() ? tr("(no library_path)") : lib);
+            found[icdLibrary].insert(lib.isEmpty() ? tr("(no library_path)") : lib);
         }
     QStringList gsp;
     for (const QString &d : dirs(root, QStringLiteral("/lib/firmware/nvidia"))) if (QFileInfo::exists(root + QStringLiteral("/lib/firmware/nvidia/") + d + QStringLiteral("/gsp_ga10x.bin")) || !dirs(root, QStringLiteral("/lib/firmware/nvidia/") + d, QStringLiteral("gsp*.bin")).isEmpty()) gsp << d;
@@ -207,7 +208,7 @@ static Report driverConsistency(const Sources &src) {
     for (auto it = found.cbegin(); it != found.cend(); ++it) {
         QStringList v(it.value().cbegin(), it.value().cend());
         std::sort(v.begin(), v.end());
-        const bool isLib = !it.key().startsWith(tr("Vulkan"));
+        const bool isLib = it.key() != icdLibrary;
         const bool ok = module.isEmpty() || !isLib || (v.size() == 1 && v.first() == module);
         t.add({it.key(), v.join(QStringLiteral(", ")), !isLib || module.isEmpty() ? QString() : ok ? tr("yes") : tr("no")}, ok ? Level::Ok : Level::Attention);
         if (!ok) mismatched << QStringLiteral("%1 %2").arg(it.key(), v.join(QStringLiteral("/")));
@@ -293,18 +294,19 @@ static Report oomScope(const Sources &src) {
     diag::Table t;
     t.title = tr("Kills");
     t.headers = {tr("When"), tr("Scope"), tr("Process"), tr("Resident memory")};
-    QHash<QString, QString> scope;  // boot and pid → scope
+    struct Scope { bool memcg = false; QString text; };
+    QHash<QString, Scope> scope;  // boot and pid → scope
     int system = 0, cgroup = 0, userspace = 0;
     const auto scopeKey = [](const QString &boot, const QString &pid) { return boot + QLatin1Char('/') + pid; };
     for (const diagsrc::LogLine &l : src.kernel) {
         if (const auto m = constraint.match(l.text); m.hasMatch()) {
             const bool memcg = m.captured(1) == QStringLiteral("CONSTRAINT_MEMCG");
-            scope.insert(scopeKey(l.boot, m.captured(4)), memcg ? tr("cgroup limit: %1").arg(m.captured(2).isEmpty() ? tr("(unknown)") : m.captured(2)) : tr("whole system"));
+            scope.insert(scopeKey(l.boot, m.captured(4)), {memcg, memcg ? tr("cgroup limit: %1").arg(m.captured(2).isEmpty() ? tr("(unknown)") : m.captured(2)) : tr("whole system")});
         }
         if (const auto m = killed.match(l.text); m.hasMatch()) {
-            const QString savedScope = scope.take(scopeKey(l.boot, m.captured(1)));
-            const bool memcg = l.text.startsWith(QStringLiteral("Memory cgroup")) || savedScope.startsWith(tr("cgroup limit"));
-            const QString sc = savedScope.isEmpty() ? (memcg ? tr("cgroup limit") : tr("whole system")) : savedScope;
+            const Scope saved = scope.take(scopeKey(l.boot, m.captured(1)));
+            const bool memcg = l.text.startsWith(QStringLiteral("Memory cgroup")) || saved.memcg;
+            const QString sc = saved.text.isEmpty() ? (memcg ? tr("cgroup limit") : tr("whole system")) : saved.text;
             (memcg ? cgroup : system)++;
             t.add({l.time, sc, QStringLiteral("%1 (%2)").arg(m.captured(2), m.captured(1)), fmt(m.captured(3).toDouble() / 1024, 0) + QStringLiteral(" MiB")},
                   memcg ? Level::Info : Level::Review);
