@@ -40,7 +40,7 @@ class Page final : public QWidget {
     Q_OBJECT
 public:
     /// Controls of the tab that stand on this page.
-    struct Loan { QPushButton *calibration, *inspect, *import, *weights; };
+    struct Loan { QPushButton *calibration, *inspect, *import, *weights, *back, *forward; };
     /// `pages`: the tab widget that holds what is no list of settings (game launch, boot options, calibration).
     Page(OptimizeTab *tab, QTabWidget *pages, const Loan &loan);
     ~Page() override;
@@ -60,6 +60,8 @@ public:
     void optionsChanged() { updateSoon(); }   ///< the weights of a goal were edited
     bool reveal(const QString &key);          ///< shows a setting of this page and gives its editor the focus
     void openSettings(int page);              ///< development aid: the group or page with that number
+    QJsonObject place() const;                ///< what is open here, for the way back to it; empty while there are no rows
+    void openPlace(const QJsonObject &place);
     void openVerification();                  ///< the calibration page with the verification results
     tunerefusal::Words wording() const;
     void keepResults(const QJsonObject &request, const QJsonObject &reply);  ///< what did not stand after an operation, for the panel at the right

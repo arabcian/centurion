@@ -476,16 +476,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     auto *operationsShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")), this);
     connect(operationsShortcut, &QShortcut::activated, this, &MainWindow::showOperations);
-    pageHistory_.append(tabs_->currentWidget());
-    pageHistoryPos_ = 0;
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
-        QWidget *page = tabs_->widget(index);
-        if (!page || replayingPageHistory_ || pageHistory_.value(pageHistoryPos_) == page) return;
-        pageHistory_ = pageHistory_.mid(0, pageHistoryPos_ + 1);
-        pageHistory_.append(page);
-        if (pageHistory_.size() > 50) pageHistory_.removeFirst();
-        pageHistoryPos_ = int(pageHistory_.size()) - 1;
-    });
+    // One jump can change the page and then what is open on it: only where it ends is a step of the history.
+    historyTimer_ = new QTimer(this);
+    historyTimer_->setSingleShot(true);
+    connect(historyTimer_, &QTimer::timeout, this, &MainWindow::recordVisit);
+    const auto moved = [this] { if (!replayingPageHistory_) historyTimer_->start(0); };
+    connect(tabs_, &QTabWidget::currentChanged, this, moved);
+    connect(optimize_, &OptimizeTab::moved, this, moved);
+    connect(optimize_, &OptimizeTab::stepRequested, this, &MainWindow::stepPageHistory);
+    moved();
     for (const int delta : {-1, 1}) {
         auto *shortcut = new QShortcut(QKeySequence(delta < 0 ? QStringLiteral("Alt+Left") : QStringLiteral("Alt+Right")), this);
         connect(shortcut, &QShortcut::activated, this, [this, delta] { stepPageHistory(delta); });
@@ -1120,10 +1119,36 @@ void MainWindow::showOperations() {
     dialog.exec();
 }
 
+MainWindow::Visit MainWindow::currentVisit() const {
+    QWidget *page = tabs_->currentWidget();
+    return {page, page == optimize_ ? optimize_->place() : QJsonObject()};
+}
+
+void MainWindow::recordVisit() {
+    historyTimer_->stop();
+    const Visit now = currentVisit();
+    if (!now.page) return;
+    const Visit last = pageHistory_.value(pageHistoryPos_);
+    if (now == last) return;
+    if (now.page == last.page && last.place.isEmpty()) {
+        pageHistory_[pageHistoryPos_] = now;  // Optimizations has its rows now
+        return;
+    }
+    pageHistory_ = pageHistory_.mid(0, pageHistoryPos_ + 1);
+    pageHistory_.append(now);
+    if (pageHistory_.size() > 50) pageHistory_.removeFirst();
+    pageHistoryPos_ = int(pageHistory_.size()) - 1;
+    syncHistoryKeys();
+}
+
+void MainWindow::syncHistoryKeys() { optimize_->setSteps(pageHistoryPos_ > 0, pageHistoryPos_ + 1 < pageHistory_.size()); }
+
 void MainWindow::stepPageHistory(int delta) {
+    if (historyTimer_->isActive()) recordVisit();
     const int next = pageHistoryPos_ + delta;
     if (next < 0 || next >= pageHistory_.size()) return;
-    const int index = tabs_->indexOf(pageHistory_.at(next));
+    const Visit to = pageHistory_.at(next);
+    const int index = tabs_->indexOf(to.page);
     if (index < 0) return;
     if (!tabs_->isTabEnabled(index)) {
         if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
@@ -1132,7 +1157,10 @@ void MainWindow::stepPageHistory(int delta) {
     replayingPageHistory_ = true;
     pageHistoryPos_ = next;
     tabs_->setCurrentIndex(index);
+    if (to.page == optimize_) optimize_->openPlace(to.place);
+    pageHistory_[next] = currentVisit();  // a preset may be gone by now: what is shown instead is no new step
     replayingPageHistory_ = false;
+    syncHistoryKeys();
 }
 
 void MainWindow::showQuickNavigator() { uinavigator::open(tabs_, this); }

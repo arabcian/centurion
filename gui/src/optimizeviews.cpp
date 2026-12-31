@@ -296,6 +296,7 @@ void Page::setLevel(Level level) {
     if (level == Level::Changed && !search_->text().isEmpty()) { const QSignalBlocker b(search_); search_->clear(); }
     listRows(false);
     updateSoon();
+    Q_EMIT tab_->moved();
 }
 
 /// The settings that answer the search, by group.
@@ -1911,7 +1912,7 @@ void Page::fillPresets() {
             if (names.isEmpty()) return;
             presetKeys_->caption(name);
             for (const QString &n : names)
-                connect(presetKeys_->key(n, QString::fromLatin1(glyph), entry(n)), &QPushButton::clicked, this, [this, n] { preset_ = n; presetSignature_.clear(); update_(); });
+                connect(presetKeys_->key(n, QString::fromLatin1(glyph), entry(n)), &QPushButton::clicked, this, [this, n] { preset_ = n; presetSignature_.clear(); update_(); Q_EMIT tab_->moved(); });
         };
         add(tr("Mine"), mine, "star");
         add(tr("Ready-made"), ready, "archive");
@@ -2257,7 +2258,7 @@ QWidget *Page::buildHistory() {
     left_->addWidget(authors_);
     authors_->caption(tr("Who changed it?"));
     for (const Author &a : AUTHORS)
-        connect(authors_->key(QString::number(int(a.who)), QString::fromLatin1(a.glyph), {tr(a.name), {}, {}, {}, {}}), &QPushButton::clicked, this, [this, who = a.who] { author_ = who; record_ = -1; fillHistory(true); });
+        connect(authors_->key(QString::number(int(a.who)), QString::fromLatin1(a.glyph), {tr(a.name), {}, {}, {}, {}}), &QPushButton::clicked, this, [this, who = a.who] { author_ = who; record_ = -1; fillHistory(true); Q_EMIT tab_->moved(); });
     right_->addWidget(sidePanel(recordAbout_));
     technical_ = new ShortKey(tr("Technical details"));
     technical_->setObjectName(QStringLiteral("tuneSlot"));

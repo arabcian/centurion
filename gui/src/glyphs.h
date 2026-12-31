@@ -35,7 +35,7 @@ inline const char *color(const QString &name) {
     if (any({"pulse", "curve", "chip", "gpu", "check", "battery"})) return theme::OK;
     if (any({"boost", "memory", "ranges", "keyboard", "list"})) return theme::PURPLE;
     if (any({"sync", "shaper", "clock", "sliders", "fan", "switch", "save"})) return theme::INFO;
-    if (any({"terminal", "undo", "redo"})) return theme::FG_DIM;
+    if (any({"terminal", "undo", "redo", "back", "forward"})) return theme::FG_DIM;
     // States: the word beside them says the same.
     if (any({"ok", "play", "plus"})) return theme::OK;
     if (any({"notice"})) return theme::WARN;
@@ -350,6 +350,10 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, const QCo
         const double tip = is("up") ? 3 : 13, back = is("up") ? 7 : 9;
         p.drawLine(QPointF(8, 3), QPointF(8, 13));
         p.drawPolyline(QPolygonF{{4, back}, {8, tip}, {12, back}});
+    } else if (is("back") || is("forward")) {
+        const double tip = is("back") ? 3 : 13, wing = is("back") ? 7 : 9;
+        p.drawLine(QPointF(3, 8), QPointF(13, 8));
+        p.drawPolyline(QPolygonF{{wing, 4}, {tip, 8}, {wing, 12}});
     } else if (is("compare")) {
         p.drawRoundedRect(QRectF(1.8, 2.6, 4.8, 10.8), 1, 1);
         p.drawRoundedRect(QRectF(9.4, 2.6, 4.8, 10.8), 1, 1);

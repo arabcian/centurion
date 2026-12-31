@@ -666,8 +666,19 @@ void OptimizeTab::buildUi() {
     applyBtn_->setObjectName("btnAccent");
     applyBtn_->setMinimumWidth(132);
     connect(applyBtn_, &QPushButton::clicked, this, [this] { applySelected(); });
+    back_ = new QPushButton;
+    forward_ = new QPushButton;
+    for (const auto &[key, glyph, tip, delta] : {std::tuple(back_, "back", tr("Back to the page you came from (Alt+Left)"), -1),
+                                                 std::tuple(forward_, "forward", tr("Forward again (Alt+Right)"), 1)}) {
+        if (studio) glyphs::button(key, glyph); else key->setText(delta < 0 ? QStringLiteral("←") : QStringLiteral("→"));
+        key->setAccessibleName(tip);
+        key->setToolTip(tip);
+        key->setEnabled(false);
+        connect(key, &QPushButton::clicked, this, [this, delta = delta] { Q_EMIT stepRequested(delta); });
+    }
     if (!studio) {
-        bar->addWidget(applyBtn_);
+        for (QPushButton *key : {back_, applyBtn_, forward_}) bar->addWidget(key);
+        connect(groups_, &QTabWidget::currentChanged, this, &OptimizeTab::moved);
         root->addLayout(bar);
     } else {
         // Studio shows a page of its own (optimizestudio.h). It borrows the choices of Autotune and the calibration
@@ -676,7 +687,7 @@ void OptimizeTab::buildUi() {
         delete conflictRow;
         autoGoal_->setCurrentIndex(autoGoal_->findData(onBattery() ? QStringLiteral("powersave") : QStringLiteral("gaming")));
         autoMode_->setCurrentIndex(autoMode_->findData(QStringLiteral("balanced")));  // Fast finds no other balance to choose from
-        studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn});
+        studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn, back_, forward_});
         root->addWidget(studio_, 1);
         auto *shelf = new QWidget(this);
         shelf->hide();
@@ -1412,6 +1423,30 @@ void OptimizeTab::navigateSetting(const QString &key) {
     pendingNavigationKey_ = key;
     if (focusSettingKey(key)) pendingNavigationKey_.clear();
     // The selected page already requests describe on show. Do not launch another query here.
+}
+
+/// A Classic page by its group, or by its name where it holds no settings: their numbers change with the hardware.
+static QString classicPage(const QTabWidget *pages, int i) {
+    const QString group = pages->widget(i)->property("optimizationGroup").toString();
+    return group.isEmpty() ? pages->tabText(i) : group;
+}
+
+QJsonObject OptimizeTab::place() const {
+    if (studio_) return studio_->place();
+    if (rows_.isEmpty() || groups_->currentIndex() < 0) return {};
+    return {{"page", classicPage(groups_, groups_->currentIndex())}};
+}
+
+void OptimizeTab::openPlace(const QJsonObject &place) {
+    if (place.isEmpty()) return;
+    if (studio_) { studio_->openPlace(place); return; }
+    for (int i = 0; i < groups_->count(); ++i)
+        if (classicPage(groups_, i) == place.value("page").toString()) { groups_->setCurrentIndex(i); return; }
+}
+
+void OptimizeTab::setSteps(bool back, bool forward) {
+    back_->setEnabled(back);
+    forward_->setEnabled(forward);
 }
 
 QString OptimizeTab::homeOf(const QString &key) {

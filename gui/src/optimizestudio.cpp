@@ -106,6 +106,7 @@ Page::Page(OptimizeTab *tab, QTabWidget *pages, const Loan &loan) : QWidget(tab)
     connect(bar_->first, &QPushButton::clicked, this, [this] { actSide(0); });
     connect(bar_->second, &QPushButton::clicked, this, [this] { actSide(1); });
     bar_->onLink([this](const QString &to) { link(to); });
+    bar_->flank(loan_.back, loan_.forward);
     root->addWidget(bar_);
 
     for (QTimer *t : {&updateTimer_, &forecastTimer_, &sayTimer_, &draftTimer_}) t->setSingleShot(true);
@@ -330,6 +331,57 @@ void Page::setView(View view) {
     if (view == View::History) loadHistory();
     arrange();
     update_();
+    Q_EMIT tab_->moved();
+}
+
+QJsonObject Page::place() const {
+    if (tab_->rows_.isEmpty()) return {};
+    QJsonObject at{{"view", int(view_)}};
+    switch (view_) {
+    case View::Settings:
+        if (page_ >= 0) at["page"] = page_;
+        else if (level_ == Level::Changed) at["changed"] = true;
+        else at["group"] = group_;
+        break;
+    case View::Autotune:
+        if (evidence_) at["evidence"] = evidence_; else at["goal"] = goal_;
+        break;
+    case View::Presets: at["preset"] = preset_; break;
+    case View::History: at["author"] = int(author_); break;
+    }
+    return at;
+}
+
+/// Only shows it: what waits in the editors and what was chosen in a proposal stay as they are.
+void Page::openPlace(const QJsonObject &place) {
+    { const QSignalBlocker b(search_); search_->clear(); }
+    const View view = View(place.value("view").toInt());
+    switch (view) {
+    case View::Settings:
+        page_ = place.value("page").toInt(-1);
+        if (page_ >= 0) break;
+        level_ = place.value("changed").toBool() ? Level::Changed : plainLevel_;
+        levels_->choose(int(level_));
+        if (const QString group = place.value("group").toString(); !group.isEmpty()) group_ = group;
+        choose({}, false);
+        break;
+    case View::Autotune:
+        if (const QString goal = place.value("goal").toString(); !goal.isEmpty() && goal != goal_) chooseGoal(goal);
+        evidence_ = place.value("evidence").toInt();
+        if (evidence_ == 2) fillMeasurements();
+        break;
+    case View::Presets:
+        preset_ = place.value("preset").toString();
+        presetSignature_.clear();
+        break;
+    case View::History:
+        author_ = tunehistory::Who(place.value("author").toInt());
+        record_ = -1;
+        break;
+    }
+    setView(view);
+    if (view == View::Settings) listRows(false);
+    if (view == View::History) fillHistory(true);
 }
 
 void Page::updateSoon() { if (!updateTimer_.isActive()) updateTimer_.start(); }
