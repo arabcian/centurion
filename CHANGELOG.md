@@ -26,6 +26,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Scenes, Import:** a bundle that changes settings when a game starts (game scene, CPU or GPU curve) asks first and is imported switched off unless
   you turn it on.
 
+#### Fixed: tests that failed while a package was being built
+- The tests that run during the build no longer depend on the laptop that builds. They read its model name, its power limits and its default font, so a
+  Legion Pro 5 16IRX8 failed tests that pass elsewhere. A slow or busy processor now gets more time in the GPU stress tool's software test.
+
 #### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 
