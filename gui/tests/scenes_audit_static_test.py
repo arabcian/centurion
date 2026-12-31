@@ -20,7 +20,7 @@ def body(text, start, end='\n}\n'):
 
 def sc17_cpu_and_gpu_limits_are_separate_requests():
     assert 'out.cpu = scenepolicy::withoutGpuLimits(wmi);' in body(scenes, 'static FirmwareLimits firmwareLimits(')
-    step = body(scenes, 'const auto &cpu = limits.cpu, &gpu = limits.gpu;', '\n            };\n')
+    step = body(scenes, 'const auto &cpu = limits.cpu, &gpu = limits.gpu;', '\n        };\n')
     assert 'wmiLimitsRequest(cpu)' in step and 'wmiLimitsRequest(gpu)' in step
     assert 'nvidiaUnavailableReason' not in step.split('if (cpu.isEmpty())', 1)[1]
 
