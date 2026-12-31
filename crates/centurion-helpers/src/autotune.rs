@@ -1302,26 +1302,29 @@ impl<'a> Rules<'a> {
         self.choose_raw(key, reference, alts)
     }
 
+    /// How far `v` is from the boot default `d0`, as an addition to `dev`; None when it is outside the trust region.
+    fn within_trust(&self, key: &str, d0: &str, v: &str) -> Option<f64> {
+        let strength = if key == "vm.watermark_scale_factor" { self.p.evidence.reclaim_strength() } else { 0.0 };
+        let max_dist = 1.0 + 2.0 * strength;
+        let seen = || self.p.calibration.as_ref().and_then(|c| c.get(key, d0, v, self.blend())).map_or(0.0, |m| self.evidence(&m));
+        match dose_dist(key, v, d0) {
+            // Measured twice or more: one more doubling is allowed.
+            Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen() >= 2.0) => None,
+            Some(d) => Some(0.1 * d),
+            None => Some(0.1),
+        }
+    }
+
     fn anchor(&self, key: &str, mut reference: Cand, mut alts: Vec<Cand>) -> (Cand, Vec<Cand>) {
         let learned = self.p.learned_risk(key);
         let Some(d0) = self.p.boot_default(key).map(str::to_owned) else {
             match learned { Some(l) => for c in alts.iter_mut() { c.fx.risk += l; }, None => alts.clear() }
             return (reference, alts);
         };
-        let strength = if key == "vm.watermark_scale_factor" { self.p.evidence.reclaim_strength() } else { 0.0 };
-        let max_dist = 1.0 + 2.0 * strength;
         let fx0 = alts.iter().find(|c| vstr(&c.value) == d0).map(|c| c.fx).unwrap_or_default();
         alts.retain(|c| vstr(&c.value) != d0);
         match learned { Some(l) => for c in alts.iter_mut() { c.fx.risk += l; }, None => alts.clear() }
-        let cal = self.p.calibration.as_ref();
-        let share = self.blend();
-        let seen = |v: &str| cal.and_then(|c| c.get(key, &d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-        alts.retain_mut(|c| match dose_dist(key, &vstr(&c.value), &d0) {
-            // Measured twice or more: one more doubling is allowed.
-            Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen(&vstr(&c.value)) >= 2.0) => false,
-            Some(d) => { c.dev += 0.1 * d; c.fx = sub(c.fx, fx0); true }
-            None => { c.dev += 0.1; c.fx = sub(c.fx, fx0); true }
-        });
+        alts.retain_mut(|c| self.within_trust(key, &d0, &vstr(&c.value)).map(|dev| { c.dev += dev; c.fx = sub(c.fx, fx0); }).is_some());
         let v = d0.parse::<i64>().map(Value::from).unwrap_or_else(|_| json!(d0));
         reference = Cand { value: v, fx: Fx::default(), dev: 0.0, why: self.p.defaults.as_ref().map_or("", |d| d.describe(key)).into() };
         (reference, alts)
@@ -1772,22 +1775,13 @@ impl<'a> Rules<'a> {
         let mut out = vec![(reference.to_owned(), 0.0)];
         let Some(learned) = self.p.learned_risk(key) else { return out };
         let d0 = self.p.boot_default(key).map(str::to_owned);
-        let cal = self.p.calibration.as_ref();
-        let share = self.blend();
-        let strength = if key == "vm.watermark_scale_factor" { self.p.evidence.reclaim_strength() } else { 0.0 };
-        let max_dist = 1.0 + 2.0 * strength;
         for v in values {
             if v == reference || self.p.measured_unsafe(key, v) || self.p.refusal(key, v).is_some() { continue; }
             if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(v, self.p.mglru_ttl_step_ms) { continue; }
             if key == "cpu.cstate_max" && tune::poll_only_cstate(&self.poll_names(), v) { continue; }
             let mut dev = 0.2;
             if let Some(d0) = &d0 {
-                let seen = cal.and_then(|c| c.get(key, d0, v, share)).map_or(0.0, |m| self.evidence(&m));
-                match dose_dist(key, v, d0) {
-                    Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen >= 2.0) => continue,
-                    Some(d) => dev += 0.1 * d,
-                    None => dev += 0.1,
-                }
+                match self.within_trust(key, d0, v) { Some(d) => dev += d, None => continue }
             }
             out.push((v.clone(), -JOINT_MODESTY * dev + self.w.stability * (learned + self.intrinsic_risk(key, v))));
         }
@@ -3328,11 +3322,12 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let total_started = std::time::Instant::now();
     let margins = match DecisionMargins::parse(&opts["margins"]) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
     let mode = match explore_mode(opts) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) };
-    let report_progress = opts["progress"] == true;
-    if report_progress {
-        if let Some(event) = progress_event(&opts["progress_run_id"], 1, "inputs") { eprintln!("CENTURION_EVENT {event}"); }
-        else { eprintln!("CENTURION_STAGE inputs"); }
-    }
+    let progress = |sequence: u32, phase: &str| {
+        if opts["progress"] != true { return; }
+        if let Some(event) = progress_event(&opts["progress_run_id"], sequence, phase) { eprintln!("CENTURION_EVENT {event}"); }
+        else { eprintln!("CENTURION_STAGE {phase}"); }
+    };
+    progress(1, "inputs");
     let mut p = Profile::gather();
     p.margins = margins;
     p.load_field_risk();
@@ -3348,10 +3343,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     }
     let inputs_ms = total_started.elapsed().as_millis();
     let want_explore = mode != "fast" && opts["explore"] != false && p.calibration.as_ref().is_some_and(|c| !c.rows.is_empty());
-    if report_progress {
-        if let Some(event) = progress_event(&opts["progress_run_id"], 2, "model") { eprintln!("CENTURION_EVENT {event}"); }
-        else { eprintln!("CENTURION_STAGE model"); }
-    }
+    progress(2, "model");
     let fit_started = std::time::Instant::now();
     // The models depend on the rows, never on the weights: fitted once (every CPU), then the main
     // decision and the explored trade-offs all read them in parallel.
@@ -3359,19 +3351,13 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let fit_context = prefit(goal, &p);
     if let Some(c) = p.calibration.as_ref() { c.save_hyp_cache(); c.save_fit_store(); }
     let model_ms = fit_started.elapsed().as_millis();
-    if report_progress {
-        if let Some(event) = progress_event(&opts["progress_run_id"], 3, "decision") { eprintln!("CENTURION_EVENT {event}"); }
-        else { eprintln!("CENTURION_STAGE decision"); }
-    }
+    progress(3, "decision");
     let t_decide = std::time::Instant::now();
     let mut setup = VariantSetup::default();
     let (main, ex) = if want_explore { let (m, e, st) = explore_with(goal, &p, w, mode == "deep"); setup = st; (m, Some(e)) } else { (decide_full(goal, &p, w), None) };
     let decision_time = t_decide.elapsed();
     let decision_ms = decision_time.as_millis();
-    if report_progress {
-        if let Some(event) = progress_event(&opts["progress_run_id"], 4, "validation") { eprintln!("CENTURION_EVENT {event}"); }
-        else { eprintln!("CENTURION_STAGE validation"); }
-    }
+    progress(4, "validation");
     let mut out = assemble(goal, &p, w, main);
     // What the caller set, before the machine's history and the budget credit.
     let requested = if weights.is_object() { weights.clone() } else { json!({}) };
@@ -3441,10 +3427,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         }
     }
     out["timings_ms"]["total"] = json!(total_started.elapsed().as_millis());
-    if report_progress {
-        if let Some(event) = progress_event(&opts["progress_run_id"], 5, "finished") { eprintln!("CENTURION_EVENT {event}"); }
-        else { eprintln!("CENTURION_STAGE finished"); }
-    }
+    progress(5, "finished");
     out
 }
 
