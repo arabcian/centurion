@@ -95,7 +95,7 @@ set(CENTURION_GUI_SOURCES
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingeffects.cpp src/lightingeffects.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightmath.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
+    src/reactivelighting.cpp src/reactivelighting_page.cpp src/reactivelighting.h src/reactivelighting_p.h src/lightingeffects.cpp src/lightingeffects.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightmath.h src/screenpicture.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h src/beattracker.h src/unevenbeat.h
     src/soundsource.cpp src/soundsource.h src/soundring.h src/roomgate.h src/pipewiresound.h src/songwatch.cpp src/songwatch.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
@@ -726,7 +726,7 @@ if(CENTURION_BUILD_TESTS)
     centurion_add_test(centurion-screeneffects-test TEST screeneffects LIBS Qt6::Gui
         SOURCES tests/screeneffects_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
-        src/reactivelighting.cpp src/reactivelighting.h src/lightingeffects.cpp src/lightingeffects.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
+        src/reactivelighting.cpp src/reactivelighting_page.cpp src/reactivelighting.h src/reactivelighting_p.h src/lightingeffects.cpp src/lightingeffects.h src/soundoutput.cpp src/soundoutput.h src/syncdialog.cpp src/syncdialog.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/soundsource.cpp src/soundsource.h src/soundring.h src/songwatch.cpp src/songwatch.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
