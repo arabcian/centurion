@@ -81,6 +81,7 @@ preset from the GUI — enabling the service early is harmless.
     /usr/bin/centurion-cooltest                            cooling test (user)
     /usr/bin/centurion-cpustress  centurion-gpustress      CPU and GPU stability tests (user)
     /usr/bin/centurion-safe-mode                           everything back to safe values
+    /usr/bin/centurion-purge                               deletes stored data, chosen by tool or kind
     /usr/bin/centurion-collect                             hardware report; runs collect/lpm-collect.sh below
     /usr/libexec/centurion/
         legion-profile-helper  fwattr-helper  ryzen-co-helper
@@ -835,7 +836,8 @@ Port of `nvcurve_gui.py` (embedded mode), same nvcurve-root-helper ops and
   constants, so they always read N/A).
 - The first curve read (which may raise a polkit prompt) happens on first
   show, not at startup.
-- "Apply Profile" button applies a saved profile directly (`apply_named_profile`);
+- "Apply Profile" button applies a saved profile directly (`apply_named_profile`). From the window unlocked with the PIN
+  that approves the profile's values; until they change it can be applied while locked too, by hand, by scenes and by game mode;
   selecting a profile in the combo only loads it into the editor, as before.
 - Ctrl+click toggles a point, Shift+click selects the range from the last clicked point
   (Ctrl+Shift adds it), Ctrl/Shift+drag on empty space box-selects (added to the selection), Ctrl+A selects all, Shift+↑/↓ steps 15 MHz.
@@ -1249,7 +1251,7 @@ The opt-in core experiments `power-1/2/4`, `power-mem64/256` and `droop-fma-cont
 
 **Profile names of `lenovo-wmi-gamezone`** (`platformprofile.h`: `pp::meaning`, `profile_meaning` in `centurion-gamemode`): before Linux 7.0 the driver calls Extreme `performance` and Performance `balanced-performance` whenever it offers both; from 7.0 on Extreme is `max-power`. Labels, icons and texts follow the meaning. The word that is stored and written stays the kernel's.
 
-**Intel turbo, PL4 and RAPL sources.** MSR 0x1A0 bit 38 (turbo disabled by the firmware) is only read: `no_turbo` then reads 1 and cannot be cleared, so *Core performance boost* refuses with `by: firmware`. PL4 (`peak_power`) is taken from `intel-rapl:0` or, where that has none, from `intel-rapl-mmio:0`; `pl4` stock records carry the zone. `cpu.rapl_pl1/2` report `rapl.sources` (name, package, watts, enabled) and `rapl.tdp`; `constraint_N_max_power_uw` is the rated power and no ceiling, the ceiling is the firmware attribute's `max_value`.
+**Intel turbo, PL4 and RAPL sources.** MSR 0x1A0 bit 38 (turbo disabled by the firmware) is only read: `no_turbo` then reads 1 and cannot be cleared, so *Core performance boost* refuses with `by: firmware`. PL4 (`peak_power`) is taken from `intel-rapl:0` or, where that has none, from `intel-rapl-mmio:0`; `pl4` stock records carry the zone. `cpu.rapl_pl1/2` report `rapl.sources` (name, package, watts, enabled) and `rapl.tdp`; `constraint_N_max_power_uw` is the rated power. The ceiling is the firmware attribute's `max_value`; where there is none, the higher of the rated power and the untouched boot snapshot, and without either the write is refused.
 
 **PL1 tau** (`legion_wmi::status`, Firmware tab): WMAE get `0x01070000` returns the EC's F5E4 decoded to seconds (20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160; default 56). The SMCN19WW DSDT stores a set only in the EC and passes it nowhere else, and the encoding is Intel's time-window format, so on AMD the effect of a write is unknown; the value is reported as `pl1_tau_s` (when > 0) and shown read-only. The exception is the 16IRX8 (82WK) with BIOS KWCN47WW or KWCN54WW, whose tables list the values: there `legion_wmi::allowed_values` lets those 13 steps be written (not tried on a laptop yet).
 
