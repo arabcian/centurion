@@ -30,7 +30,7 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo --preserve-env=CENTURION_REQUIRE_NAMESPACE
           CENTURION_REQUIRE_NAMESPACE: 1
-        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore
+        run: cargo test --locked -p centurion-helpers --test tune_trial --test kwcn54_writes --test backup_restore --test game_cgroup
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 tests/nvcurve_safety_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py
