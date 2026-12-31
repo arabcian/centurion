@@ -1892,7 +1892,7 @@ void Page::fillPresets() {
     }
     QMap<QString, QStringList> used;
     for (const QString &scene : scenes::names()) if (const auto s = scenes::load(scene); s && s->tuning.kind == scenes::Choice::Profile) used[s->tuning.name] << scene;
-    const int waiting = int(tab_->waitingApprovals(used).size());
+    const int waiting = int(tab_->waitingApprovals(used).size()) + tab_->otherApprovals();
     const auto entry = [&](const QString &name) {
         tunerail::Entry e{name, tr("%n setting(s)", nullptr, int(tab_->presetObject(name).value("values").toObject().size())), {}, name == active ? tr("active") : QString(), {}};
         if (used.contains(name)) e.marks << QStringLiteral("overview");

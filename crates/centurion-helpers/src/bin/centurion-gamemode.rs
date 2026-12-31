@@ -1855,7 +1855,7 @@ fn apply_nvidia_named(name: &str) -> Result<(), String> {
 
 fn apply_nvidia_named_wait(name: &str, wait_for_exit: bool) -> Result<(), String> {
     let v = pkexec_helper_wait(&format!("{HELPER_DIR}/nvcurve-root-helper"),
-        &json!({"op": "apply_named_profile", "name": name}), wait_for_exit)?;
+        &json!({"op": "apply_named_profile", "name": name, "scene": true}), wait_for_exit)?;
     if v["ok"] == true { Ok(()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
 }
 

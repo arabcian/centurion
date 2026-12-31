@@ -803,7 +803,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
         crypt: match &enc { Enc::None => crate::restore_guide::Crypt::None, Enc::Recipient(_) => crate::restore_guide::Crypt::Key,
                             Enc::Passphrase => crate::restore_guide::Crypt::Passphrase } });
     let guide_ok = crate::write_root_file(&guide, guide_text.as_bytes()).is_ok();
-    crate::wlog::log("backup", &format!("system_backup {} level {level_out}{}", fin.display(),
+    crate::wlog::log("backup", &format!("system_backup {} level {level_out}{}", log_name(&fin),
                                         if age.is_some() { format!(" ({})", enc.label()) } else { String::new() }));
 
     // An encrypted image is read back with what opens it: the passphrase it was made with, or a secret key
@@ -936,6 +936,12 @@ fn known_bad(archive: &Path) -> bool {
 const IMAGE_EXT: &[&str] = &[".tar.gz.age", ".tar.zst.age", ".tar.xz.age", ".tar.gz", ".tar.zst", ".tar.xz"];
 
 /// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
+/// What writes.log says about an archive: every user can read that file, so never its directory, and its name only
+/// when Centurion chose it.
+fn log_name(p: &Path) -> &str {
+    p.file_name().and_then(|n| n.to_str()).filter(|n| is_image_name(n)).unwrap_or("an archive")
+}
+
 pub(crate) fn is_image_name(n: &str) -> bool {
     let Some(rest) = n.strip_prefix("backup-") else { return false };
     let Some(rest) = IMAGE_EXT.iter().find_map(|e| rest.strip_suffix(e)) else { return false };
@@ -1519,7 +1525,7 @@ pub fn system_restore(req: &Value) -> Value {
         return json!({"ok": false, "needs_confirm": true, "archive": archive, "foreign": foreign,
                       "error": format!("not owned by root, so it may have been changed since it was made: {}", foreign.join(", "))});
     }
-    crate::wlog::log("backup", &format!("system_restore {} -> {}{}", archive.display(), target.display(),
+    crate::wlog::log("backup", &format!("system_restore {}{}", log_name(&archive),
                                         if seq.len() > 1 { format!(" ({} steps)", seq.len()) } else { String::new() }));
     crate::emit(&json!({"event": "start", "phase": "restore", "archive": archive, "target": target, "steps": seq.len(),
                         "command": format!("tar --acls --xattrs --xattrs-include='*' --numeric-owner -xpf {} -C {}", archive.display(), target.display())}));
@@ -1548,7 +1554,7 @@ pub fn system_restore(req: &Value) -> Value {
         messages = r.prog.tail();
     }
     let (deleted, renamed, notes) = chain.as_ref().map_or((0, 0, Vec::new()), |c| (c.deleted, c.renamed, c.notes.clone()));
-    if deleted + renamed > 0 { crate::wlog::log("backup", &format!("system_restore {}: {deleted} deleted, {renamed} renamed as the increments recorded", target.display())); }
+    if deleted + renamed > 0 { crate::wlog::log("backup", &format!("system_restore: {deleted} deleted, {renamed} renamed as the increments recorded")); }
     let mut created = Vec::new();
     for (d, mode) in MOUNT_POINTS {
         let p = target.join(d);
@@ -2176,7 +2182,7 @@ pub fn config_restore_root(req: &Value) -> Value {
             let text = String::from_utf8_lossy(&read_nofollow(&conf)?).into_owned();
             if crate::nvreg::restore_from(&text)? > 0 { done.push(crate::nvreg::CENTURION_FILE.to_owned()); }
         }
-        crate::wlog::log("backup", &format!("config_restore_root {} ({} files)", archive.display(), done.len()));
+        crate::wlog::log("backup", &format!("config_restore_root ({} files)", done.len()));
         if done.iter().any(|p| p.ends_with("/netguard.json")) {
             if let Some(p) = crate::netguard::daemon_pid() { unsafe { libc::kill(p, libc::SIGHUP); } }
         }
@@ -2241,6 +2247,13 @@ mod tests {
         assert!(!is_image_name("backup-2026-10-29_142501-x1.tar.gz"));
         assert!(!is_image_name("backup-2026-10-29.tar.gz.snar"));
         assert!(!is_image_name("backup-2026-10-29.tar.gz.age.partial"));
+    }
+
+    #[test]
+    fn the_log_names_no_directory_and_no_name_of_the_users() {
+        assert_eq!(log_name(Path::new("/run/media/someone/Disk/backup-2026-10-01.tar.gz")), "backup-2026-10-01.tar.gz");
+        assert_eq!(log_name(Path::new("/home/someone/private name.tar.gz")), "an archive");
+        assert_eq!(log_name(Path::new("/")), "an archive");
     }
 
     #[test]
