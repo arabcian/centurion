@@ -21,6 +21,7 @@ class LightingTab;
 class Zone4Tab;
 class ReactiveLighting;
 class LightingAccess;
+class LightingPages;
 class NvidiaTab;
 class OptimizeTab;
 class RyzenTab;
@@ -100,6 +101,9 @@ protected:
 private:
     void fitTabs();
     void assignPageIds();
+    /// The tab with this canonical page id, or -1.
+    int pageIndex(const QString &id) const;
+    void addReactivePages(LightingPages *pages);
     void arrangeTabs();
     void showNavigationPreferences();
     void installExperimentalShell();

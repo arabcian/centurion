@@ -286,10 +286,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
             else layout->addWidget(lightingAccess_->controls(page));
             pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
-            pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                           tr("Sound and screen effects"));
-            pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
-                           tr("System load and sensors as key gauges"));
+            addReactivePages(pages);
             pages->restore();
             layout->addWidget(pages, 1);
             tabs_->addTab(page, tr("Lighting"));
@@ -303,10 +300,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto *pages = new LightingPages(page);
         if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
         else layout->addWidget(lightingAccess_->controls(page));
-        pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                       tr("Sound and screen effects"));
-        pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
-                       tr("System load and sensors as key gauges"));
+        addReactivePages(pages);
         pages->restore();
         layout->addWidget(pages, 1);
         tabs_->addTab(page, tr("Lighting"));
@@ -440,8 +434,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     const QString last = mode == QLatin1String("last")
         ? startupSettings.value(workspace + QStringLiteral("last_page"), theme::experimentalEnabled() ? startupSettings.value(QStringLiteral("ui/last_page"), QStringLiteral("Home")) : QVariant(QStringLiteral("Home"))).toString() : mode;
     tabs_->setCurrentIndex(0);
-    for (int i = 0; i < tabs_->count(); ++i)
-        if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == last) { tabs_->setCurrentIndex(i); break; }
+    if (const int i = pageIndex(last); tabs_->isTabEnabled(i)) tabs_->setCurrentIndex(i);
     syncExperimentalNavigation();
     crashlog::setPage(tabs_->tabBar()->tabData(tabs_->currentIndex()).toString());
     connect(tabs_, &QTabWidget::currentChanged, this, [this, workspace](int i) {
@@ -564,14 +557,25 @@ void MainWindow::assignPageIds() {
     }
 }
 
+int MainWindow::pageIndex(const QString &id) const {
+    for (int i = 0; i < tabs_->count(); ++i)
+        if (tabs_->tabBar()->tabData(i).toString() == id) return i;
+    return -1;
+}
+
+void MainWindow::addReactivePages(LightingPages *pages) {
+    pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
+                   tr("Sound and screen effects"));
+    pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
+                   tr("System load and sensors as key gauges"));
+}
+
 void MainWindow::arrangeTabs() {
     assignPageIds();
     const auto &originalNames = navigationPageIds();
     int target = 0;
     for (const QString &id : originalNames) {
-        int from = -1;
-        for (int i = 0; i < tabs_->count(); ++i)
-            if (tabs_->tabBar()->tabData(i).toString() == id) { from = i; break; }
+        const int from = pageIndex(id);
         if (from < 0) continue;
         if (from != target) tabs_->tabBar()->moveTab(from, target);
         // Shorten labels only where it helps; the full name is still in the
@@ -801,8 +805,7 @@ void MainWindow::showNavigationPreferences() {
             const auto path = id.mid(8); const auto slash = path.indexOf(QLatin1Char('/'));
             if (slash <= 0) continue;
             const auto pageId = path.left(slash), control = path.mid(slash+1);
-            for (int i=0;i<tabs_->count();++i) {
-                if (!tabs_->isTabEnabled(i) || tabs_->tabBar()->tabData(i).toString()!=pageId) continue;
+            if (const int i = pageIndex(pageId); tabs_->isTabEnabled(i)) {
                 for (const auto &entry : navigationtargets::entries(tabs_->widget(i))) if (entry.id==control)
                     targets.append(Target{id,tabs_->tabText(i)+QStringLiteral(" / ")+QCoreApplication::translate("NavigationTargets",entry.title.toUtf8().constData()),{},pageId,control,{}});
                 // The fixed AMD catalog is metadata only, not proof of support.
@@ -839,7 +842,7 @@ void MainWindow::showNavigationPreferences() {
         if (!favorites.contains(target.id)) continue;
         connect(menu.addAction(target.label), &QAction::triggered, this, [this, target] {
             if (!target.controlId.isEmpty()) {
-                for (int i=0;i<tabs_->count();++i) if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString()==target.pageId) {
+                if (const int i = pageIndex(target.pageId); tabs_->isTabEnabled(i)) {
                     tabs_->setCurrentIndex(i);
                     if (!navigationtargets::reveal(tabs_->widget(i),target.controlId)) uinavigator::showUnavailable(this);
                     return;
@@ -857,8 +860,7 @@ void MainWindow::showNavigationPreferences() {
                 const int index = tabs_->indexOf(optimize_);
                 if (index>=0 && tabs_->isTabEnabled(index)) { tabs_->setCurrentIndex(index); optimize_->navigateSetting(target.settingKey); return; }
             } else {
-                for (int i = 0; i < tabs_->count(); ++i)
-                    if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == target.id.mid(5)) { tabs_->setCurrentIndex(i); return; }
+                if (const int i = pageIndex(target.id.mid(5)); tabs_->isTabEnabled(i)) { tabs_->setCurrentIndex(i); return; }
             }
             uinavigator::showUnavailable(this);
         });
