@@ -1736,7 +1736,7 @@ fn record_lock_outcome(out: &mut Value, stale: Value, save_error: Option<String>
 }
 
 fn valid_preset(p: &Value) -> Option<String> {
-    p.as_str().filter(|s| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c))).map(str::to_owned)
+    p.as_str().filter(|s| tune::valid_preset_name(s)).map(str::to_owned)
 }
 
 /// An Autotune preset never touches the System tools rows (network / storage / kernel tuning pages):
