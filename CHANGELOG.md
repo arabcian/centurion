@@ -27,6 +27,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - The diagnostics report also hides the user name in `/run/media` and `/media` paths, unlabelled UUIDs and the host name in systemd's boot message; WMI GUIDs stay readable.
 - **Health Center:** Background Record… turns off the sampling done while the window is closed, and deletes that record. It stays on by default.
 - The dGPU wake and battery histories and the exported kernel log and connection lists are readable by you only.
+- **System restore:** a restore that stops halfway leaves `CENTURION-RESTORE-INCOMPLETE` in the target and says so; it is removed when the restore finishes.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

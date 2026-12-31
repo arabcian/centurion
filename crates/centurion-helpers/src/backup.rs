@@ -1444,6 +1444,17 @@ fn restore_preflight(seq: &[(PathBuf, bool)], key: Option<&Key>) -> Result<(), S
 
 fn roots_file(f: &File) -> bool { f.metadata().is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0) }
 
+/// Lies in the target while a system restore unpacks into it; one that stays says the restore did not finish.
+pub const RESTORE_INCOMPLETE: &str = "CENTURION-RESTORE-INCOMPLETE";
+
+fn mark_incomplete(target: &Path, archive: &Path) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o644).custom_flags(libc::O_NOFOLLOW)
+        .open(target.join(RESTORE_INCOMPLETE))?;
+    writeln!(f, "Centurion was restoring {} here and did not finish: files are missing or a mix of old and new. Restore again.", archive.display())?;
+    f.sync_all()?;
+    File::open(target)?.sync_all()
+}
+
 /// {"op":"system_restore","archive":"/…","target":"/mnt/gentoo","confirm":"/mnt/gentoo","identity":"AGE-SECRET-KEY-1…"}
 /// `confirm` must repeat the target: a request cannot restore somewhere by accident.
 /// Images are made by root for root only. One that belongs to another user, or that others may write, may have been
@@ -1480,13 +1491,15 @@ pub fn system_restore(req: &Value) -> Value {
     let mut chain = if seq.len() > 1 {
         match ChainRestore::new(&target) { Ok(c) => Some(c), Err(e) => return fail(e) }
     } else { None };
+    if let Err(e) = mark_incomplete(&target, &archive) { return fail(format!("{}: {e} — nothing was restored", target.display())); }
+    let stopped = |e: String| fail(format!("{e} — {} is only partly restored; the file {RESTORE_INCOMPLETE} in it says so", target.display()));
     for (i, (file, incremental)) in seq.iter().enumerate() {
         if seq.len() > 1 {
             crate::emit(&json!({"event": "start", "phase": "restore", "archive": file, "step": i + 1, "steps": seq.len()}));
         }
         let r = match read_archive(file, Some(&target), low, key.as_ref(), chain.as_mut().map(|c| (c, *incremental)), only_roots) {
             Ok(r) => r,
-            Err(e) => return fail(if seq.len() > 1 { format!("{} (step {} of {}): {e}", file.display(), i + 1, seq.len()) } else { e }),
+            Err(e) => return stopped(if seq.len() > 1 { format!("{} (step {} of {}): {e}", file.display(), i + 1, seq.len()) } else { e }),
         };
         files += r.files;
         elapsed += r.elapsed;
@@ -1505,6 +1518,7 @@ pub fn system_restore(req: &Value) -> Value {
         }
     }
     unsafe { libc::sync(); }
+    let _ = fs::remove_file(target.join(RESTORE_INCOMPLETE));  // only now: everything is on the disk
     json!({"ok": true, "archive": archive, "target": target, "files": files, "steps": seq.len(),
            "degraded": degraded, "created_dirs": created, "deleted": deleted, "renamed": renamed, "notes": notes,
            "message_count": message_count, "messages": messages, "elapsed": elapsed})
@@ -2616,8 +2630,6 @@ mod tests {
     const FULL_GZ: &str = "backup-2026-10-01.tar.gz";
     const INC_XZ: &str = "backup-2026-10-02_100000-i1.tar.xz";
 
-    /// An increment may be made with another compressor or level than the image it continues: each image is
-    /// its own stream, so the restore picks the decompressor per file.
     /// Needs root: only root can own the images.
     #[test]
     fn an_image_of_another_user_is_restored_only_when_confirmed() {
@@ -2642,6 +2654,28 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    #[test]
+    fn a_restore_that_stops_leaves_its_marker() {
+        if !(have("tar") && have("gzip")) { return; }
+        let base = fs::canonicalize(tmp("partial-restore")).unwrap();
+        let (img, target) = (base.join("backup-2026-10-01.tar.gz"), base.join("target"));
+        fs::create_dir(&target).unwrap();
+        sh(&format!("cd {0} && head -c 3000000 /dev/urandom > f && tar -czf {1} f && chmod 600 {1}", base.display(), img.display()));
+        let whole = fs::read(&img).unwrap();
+        let req = json!({"archive": img, "target": target, "confirm": target, "confirm_owner": true});
+        fs::write(&img, &whole[..whole.len() / 2]).unwrap();
+        let r = system_restore(&req);
+        assert_eq!(r["ok"], false, "{r}");
+        assert!(r["error"].as_str().unwrap().contains(RESTORE_INCOMPLETE), "{r}");
+        assert!(fs::read_to_string(target.join(RESTORE_INCOMPLETE)).unwrap().contains("backup-2026-10-01.tar.gz"));
+        fs::write(&img, &whole).unwrap();
+        assert_eq!(system_restore(&req)["ok"], true);
+        assert!(target.join("f").exists() && !target.join(RESTORE_INCOMPLETE).exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// An increment may be made with another compressor or level than the image it continues: each image is
+    /// its own stream, so the restore picks the decompressor per file.
     #[test]
     fn chain_with_mixed_compression_restores() {
         if !(have("tar") && have("gzip") && have("xz")) { return; }
