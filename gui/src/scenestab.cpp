@@ -6,7 +6,6 @@
 #include <QFormLayout>
 #include <QColorDialog>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include "presetstorage.h"
 #include "scenestab.h"

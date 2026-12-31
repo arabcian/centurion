@@ -1,9 +1,6 @@
 // Part of scenes.cpp. All actions stay in the existing, serial transaction queue.
 static QStringList studioMode(const Scene &s) {
-    static const QRegularExpression format(QStringLiteral("^([0-9]{3,5})x([0-9]{3,5})@([0-9]{2,3}(?:[.][0-9]{1,4})?)$"));
-    const auto m = format.match(s.studio.value("mode").toString());
-    if (!m.hasMatch()) return {};
-    return {m.captured(1), m.captured(2), m.captured(3)};
+    return scenepolicy::displayMode(s.studio.value("mode").toString());
 }
 
 static QList<QStringList> panelActions(const Scene &s) {
