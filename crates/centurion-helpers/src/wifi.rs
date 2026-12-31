@@ -8,9 +8,10 @@
 //! only while the tab is on screen (link every 3 s; hardware and nearby networks when their page is
 //! opened or refreshed), so nothing runs in the background.
 
+use crate::child_output::capture;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 
 /// Below this the link is called weak (a common rule of thumb, not a measured limit).
 const WEAK_DBM: i32 = -75;
@@ -659,17 +660,22 @@ fn tool(name: &str) -> Option<PathBuf> {
     crate::trusted_bin(crate::TOOL_DIRS, name)
 }
 
-fn run(bin: &Path, args: &[&str]) -> Result<String, String> {
+/// A tool that hangs (a stuck driver) is stopped after this long.
+const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_OUTPUT: usize = 4 << 20;
+
+fn run(bin: &Path, args: &[&str]) -> Result<String, String> { run_for(bin, args, TIMEOUT) }
+
+fn run_for(bin: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     let name = bin.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let out = Command::new(bin).args(args)
-        .env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C").current_dir("/")
-        .output().map_err(|e| format!("{name}: {e}"))?;
-    if out.status.success() { Ok(String::from_utf8_lossy(&out.stdout).into_owned()) }
-    else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
-        Err(format!("{name} {}: {}", args.join(" "), err.trim()))
-    }
+    let out = capture(bin, args, timeout, MAX_OUTPUT, 64 * 1024).map_err(|e| format!("{name}: {e}"))?;
+    let Some(status) = out.status else { return Err(format!("{name} {}: no answer within {} s", args.join(" "), timeout.as_secs())) };
+    if out.stdout.incomplete { return Err(format!("{name} {}: incomplete output", args.join(" "))); }
+    let text = String::from_utf8_lossy(&out.stdout.bytes);
+    if status.success() { return Ok(text.into_owned()); }
+    let err = String::from_utf8_lossy(&out.stderr.bytes);
+    let err = if err.trim().is_empty() { text } else { err };
+    Err(format!("{name} {}: {}", args.join(" "), err.trim()))
 }
 
 fn iw(bin: &Path, iface: &str, args: &[&str]) -> Result<String, String> {
@@ -888,6 +894,17 @@ mod tests {
         assert_eq!(l.rx_mbps, Some(866.7));
         assert_eq!(l.tx_mbps, Some(780.0));
         assert_eq!(parse_link("Not connected.\n"), Link::default());
+    }
+
+    #[test]
+    fn a_tool_that_hangs_is_stopped() {
+        let sh = |script: &str, secs| run_for(Path::new("/bin/sh"), &["-c", script], Duration::from_secs(secs));
+        let t = std::time::Instant::now();
+        assert!(sh("sleep 60", 1).unwrap_err().ends_with("no answer within 1 s"));
+        assert!(t.elapsed() < Duration::from_secs(20));
+        assert_eq!(sh("echo ' a'; echo b", 10).as_deref(), Ok(" a\nb\n"));
+        assert_eq!(sh("echo out; echo bad >&2; exit 3", 10).unwrap_err(), "sh -c echo out; echo bad >&2; exit 3: bad");
+        assert_eq!(sh("echo out; exit 3", 10).unwrap_err(), "sh -c echo out; exit 3: out");
     }
 
     #[test]
