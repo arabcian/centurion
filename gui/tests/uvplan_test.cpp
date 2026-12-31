@@ -2,6 +2,7 @@
 // and reading the records. Files only in a temporary directory; no GPU, no helper.
 #include "../src/uvevidence.h"
 #include "../src/gpustress.h"
+#include "../src/diagsources.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -197,7 +198,7 @@ static int files() {
     const auto steps = undervoltSteps(b, volts(), START, 2400, MAX_OFFSET);
     const uvevidence::Gpu gpu{b, ids(), QStringLiteral("00000000:01:00.0"), QStringLiteral("NVIDIA GeForce RTX 5080 Laptop GPU"),
                               observedDevice(), observedReadback()};
-    const QString boot = curvehistory::bootId();
+    const QString boot = diagsrc::bootId();
     CHECK(!boot.isEmpty());
     const auto record = [&](int row, const char *verdict, const QString &inBoot) {
         return QJsonObject{{"id", row}, {"boot", inBoot}, {"t", 1000 + row}, {"mode", "core"}, {"pci", "0000:01:00.0"},
