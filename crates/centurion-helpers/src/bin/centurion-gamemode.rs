@@ -555,14 +555,36 @@ fn finish_incomplete_session(expected: Option<&str>) {
     log_session(&json!({"id": id, "end": now_s(), "failed": true}));
 }
 
+/// Game sessions kept in game-sessions.jsonl; the oldest go first.
+const SESSIONS_KEPT: usize = 500;
+
 /// Which game was played when: for this user only, also a file an earlier version made.
 fn log_session(v: &Value) {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let _ = std::fs::create_dir_all(state_dir());
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(state_dir().join("game-sessions.jsonl")) {
+    let path = state_dir().join("game-sessions.jsonl");
+    let lock = user_lock("game-sessions.lock");  // two games may start or end at once
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path) {
         let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
         let _ = writeln!(f, "{v}");
     }
+    if lock.is_none() { return; }
+    let Some(kept) = std::fs::read_to_string(&path).ok().and_then(|text| newest_sessions(&text, SESSIONS_KEPT)) else { return };
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let written = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)
+        .and_then(|mut f| f.write_all(kept.as_bytes()).and_then(|_| f.sync_all())).and_then(|_| std::fs::rename(&tmp, &path));
+    if written.is_err() { let _ = std::fs::remove_file(tmp); }
+}
+
+/// The lines of the newest `keep` sessions (a session has a start and an end line with one id), or None when there are
+/// no more than that.
+fn newest_sessions(text: &str, keep: usize) -> Option<String> {
+    let lines: Vec<(String, &str)> = text.lines()
+        .filter_map(|l| Some((serde_json::from_str::<Value>(l).ok()?["id"].as_str()?.to_owned(), l))).collect();
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<&String> = lines.iter().map(|(id, _)| id).filter(|id| seen.insert(id.as_str())).collect();
+    let kept: std::collections::HashSet<&String> = ids[ids.len().checked_sub(keep).filter(|&n| n > 0)?..].iter().copied().collect();
+    Some(lines.iter().filter(|(id, _)| kept.contains(id)).map(|(_, l)| format!("{l}\n")).collect())
 }
 
 // ── scenes ────────────────────────────────────────────────────────────────
@@ -3307,6 +3329,15 @@ mod tests {
         log_session(&json!({"id": "new"}));
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
+        // The oldest sessions go, each with all of its lines.
+        let all: String = (0..SESSIONS_KEPT + 20).map(|i| format!("{{\"id\":\"s{i}\",\"start\":{i}}}\n{{\"id\":\"s{i}\",\"end\":{i}}}\n")).collect();
+        std::fs::write(&path, all).unwrap();
+        log_session(&json!({"id": "s519", "comparison": 1}));  // a session that is on record already
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2 * SESSIONS_KEPT + 1);
+        assert!(text.starts_with("{\"id\":\"s20\",\"start\"") && text.contains("comparison"));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(newest_sessions(&text, SESSIONS_KEPT), None);
     }
 
     #[test]
