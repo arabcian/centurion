@@ -101,13 +101,14 @@ static std::optional<double> number(const QString &v) {
 // disappearing after the device was enumerated.
 struct TreeReading {
     QString value, status;
+    bool absent = false;  // the attribute does not exist
     QString display() const { return status.isEmpty() ? value : status; }
 };
 
 static TreeReading treeRead(const QString &path) {
     struct stat st{};
     if (::stat(QFile::encodeName(path).constData(), &st) != 0) {
-        if (errno == ENOENT) return {{}, tr("Not exposed")};
+        if (errno == ENOENT) return {{}, tr("Not exposed"), true};
         if (errno == EACCES || errno == EPERM) return {{}, tr("Access denied")};
         return {{}, tr("Read failed")};
     }
@@ -231,7 +232,7 @@ Table deviceTopology(const QString &root, const QJsonObject &sample,
         }
         const auto numa = value(QStringLiteral("numa_node"));
         QString node = numa.value == QStringLiteral("-1") ? tr("No node assigned") : numa.display();
-        if (!pci && numa.status == tr("Not exposed")) node = na;
+        if (!pci && numa.absent) node = na;
         QString power = runtime.value == QStringLiteral("unsupported") ? tr("Runtime PM unavailable") : runtime.display();
         QString current = na, maximum = na, linkAt = na, aer = na, rootAer = na, aerAt = na;
         QJsonObject remembered;
@@ -1441,6 +1442,7 @@ Report charging(const QString &root) {
     Table readings; readings.title = tr("Supply Measurements and Reported Limits"); readings.viewKind=QStringLiteral("pd-supplies");
     readings.headers = {tr("Supply"), tr("Voltage now (V)"), tr("Current now (A)"), tr("Voltage max (V)"), tr("Current max (A)"), tr("Measured power (W)")};
     readings.note = tr("Reported maxima are capabilities, not a negotiated USB-PD contract. Signed measurements are preserved; direction follows the driver convention.");
+    bool acOnline = false, discharging = false;
     for (const QString &s : ls(root, QStringLiteral("/sys/class/power_supply"))) {
         const QString b = QStringLiteral("/sys/class/power_supply/") + s + QLatin1Char('/');
         const QString type = rd(root, b + QStringLiteral("type"));
@@ -1457,6 +1459,7 @@ Report charging(const QString &root) {
             const double full = rd(root, b + QStringLiteral("energy_full")).toDouble(), design = rd(root, b + QStringLiteral("energy_full_design")).toDouble();
 
             const QString status = rd(root, b + QStringLiteral("status"));
+            discharging |= status.startsWith(QStringLiteral("Discharging"));
             const QString cycles = rd(root, b + QStringLiteral("cycle_count"));
             const QString end = rd(root, b + QStringLiteral("charge_control_end_threshold"));
             const double health = design > 0 ? full * 100 / design : 0;
@@ -1472,17 +1475,13 @@ Report charging(const QString &root) {
                 r.add(Level::Info, tr("Battery not charging: charge limit %1 %").arg(end), tr("Charging stops at the limit to slow battery wear (conservation mode)."));
         } else if (type == QStringLiteral("Mains") || type.startsWith(QStringLiteral("USB"))) {
             const QString online = rd(root, b + QStringLiteral("online"));
+            acOnline |= online == QStringLiteral("1");
             ps.add({s, type, online == QStringLiteral("1") ? tr("online") : online == QStringLiteral("0") ? tr("offline") : tr("unknown"),
                     online == QStringLiteral("1") && measured ? watts(*measured) : QStringLiteral("—"), chosen(rd(root, b + QStringLiteral("usb_type")))});
         }
     }
     r.tables << ps;
     if (!readings.rows.isEmpty()) r.tables << readings;
-    bool acOnline = false, discharging = false;
-    for (const QStringList &row : ps.rows) {
-        if (row.value(1) != tr("battery") && row.value(2) == tr("online")) acOnline = true;
-        if (row.value(1) == tr("battery") && row.value(2).startsWith(QStringLiteral("Discharging"))) discharging = true;
-    }
     if (acOnline && discharging)
         r.add(Level::Review, tr("Plugged in, yet the battery is discharging"), tr("The load is above what the adapter supplies (or the adapter is not recognised)."),
               tr("Use a stronger adapter, or lower the load; check that the barrel plug is fully seated."));

@@ -50,10 +50,12 @@ std::optional<double> number(const QJsonValue &v) {
     return v.toDouble();
 }
 
-QString countDelta(const QJsonValue &before, const QJsonValue &after) {
+/// How much a counter grew, with its `unit` ("%1 s") when there is one.
+QString countDelta(const QJsonValue &before, const QJsonValue &after, const QString &unit = {}) {
     const auto a = number(before), b = number(after);
     if (!a || !b || *a < 0 || *b < *a) return Text::tr("Unknown");
-    return QString::number(*b - *a, 'f', 0);
+    const QString grown = QString::number(*b - *a, 'f', 0);
+    return unit.isEmpty() ? grown : unit.arg(grown);
 }
 
 struct Draw {
@@ -1386,8 +1388,7 @@ void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
         for (const auto &sample : run.samples) r.peak = std::max(r.peak, sample.temps.value(CompositeSensor));
         const auto delta = [&](const char *x, const char *y, const QString &unit = {}) {
             const auto one = [&](const char *key) {
-                const auto text = matching ? countDelta(r.start.smart.value(QLatin1String(key)), r.end.smart.value(QLatin1String(key))) : Text::tr("Unknown");
-                return text == Text::tr("Unknown") || unit.isEmpty() ? text : unit.arg(text);
+                return matching ? countDelta(r.start.smart.value(QLatin1String(key)), r.end.smart.value(QLatin1String(key)), unit) : Text::tr("Unknown");
             };
             return QStringLiteral("%1 / %2").arg(one(x), one(y));
         };
