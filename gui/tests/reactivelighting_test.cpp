@@ -4,6 +4,8 @@
 #include "../src/keygroups.h"
 #include "../src/lampcanvas.h"
 #include "../src/lightingaccess.h"
+#include "../src/lightingeffects.h"
+#include "../src/screeneffects.h"
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
 #include "../src/keyboardview.h"
@@ -187,6 +189,28 @@ static void fitTests() {
                          Effect{lighting::RainbowWave, 2, 4, 0, lighting::NoColors, {}, {lighting::ALL_KEYS}}};
     const auto h = lightingfit::plan(hidden, lighting::encodedLen(hidden) - 1);
     check(h.fits && h.changedKeys.isEmpty(), "keys covered by an all-lights effect are not reported as changed");
+}
+
+// The ids are saved in gui.ini and in scene files, in the order of the enum here.
+static void effectTableTests() {
+    const QStringList ids = QStringLiteral(
+        "off audio screen bass-bloom screen-edge spiral-rainbow sound-loom stereo-wings motion-embers stained- "
+        "glass cross-echo vinyl-groove pendulum chord-garden rhythm-weave panoramic-compass scene-curtain ink- "
+        "contour shadow-theatre depth-of-field rain-glass color-river motion-comet paint-splash rising-bubbles "
+        "flip-mosaic radar-sweep mirror-prism heat-camera water-tank flash-bolt fireflies color-vortex screen- "
+        "pulse screen-bars screen-shockwave falling-blocks koi-pond resource-reactive beat-wipe sound-wave disco- "
+        "floor thunderstorm volcano northern-lights lava-lamp kaleidoscope laser-show fireworks heartbeat drum-kit "
+        "ocean zigzag snake light-tunnel dna-helix glitch").split(' ');
+    check(lighting::liveEffects().size() == size_t(ids.size()), "every effect has one row");
+    for (int i = 0; i < ids.size(); ++i) {
+        const auto mode = lighting::LiveMode(i);
+        check(lighting::liveEffect(mode).id == ids.at(i), "an effect keeps its saved id");
+        check(lighting::liveEffect(ids.at(i))->mode == mode, "an id finds its effect");
+        const bool shown = mode != lighting::LiveMode::Off && mode != lighting::LiveMode::ResourceReactive;
+        check((lighting::usesAudio(mode) || lighting::screenEffect(mode)) == shown, "an effect follows the sound or the screen");
+        check(lighting::liveEffect(mode).description().isEmpty() != shown, "an effect in the gallery is described");
+    }
+    check(!lighting::liveEffect(QStringLiteral("no-such-effect")), "an unknown id finds nothing");
 }
 
 static void keyGroupTests() {
@@ -729,6 +753,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     fitTests();
     keyGroupTests();
+    effectTableTests();
     previewTests();
     lampCanvasTests();
     QTemporaryDir temp;

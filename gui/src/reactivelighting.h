@@ -101,7 +101,6 @@ private:
     bool canSelect(Mode mode) const;
     void startPending();
     QWidget *statusLine(QWidget *parent);
-    QList<QPair<Mode, QString>> modes() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
             (helper_->state() != QProcess::NotRunning || sound_->running());
