@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT / 'gui/tests'))
 from sourcebody import body  # noqa: E402
 
 def source(relative):
-    return (ROOT / relative).read_text(encoding='utf-8')
+    """The file, and its parts in the folder of the same name."""
+    path = ROOT / relative
+    return ''.join(p.read_text(encoding='utf-8') for p in [path, *sorted(path.with_suffix('').glob('*.rs'))])
 
 NET = 'crates/centurion-helpers/src/netguard.rs'
 TUNE = 'crates/centurion-helpers/src/tune.rs'
