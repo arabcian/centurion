@@ -865,6 +865,8 @@ if(CENTURION_BUILD_TESTS)
         centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
             SOURCES tests/${test}_test.cpp)
     endforeach()
+    centurion_add_test(centurion-sceneevents-test TEST sceneevents LIBS Qt6::Core
+        SOURCES tests/sceneevents_test.cpp src/sceneevents.cpp src/sceneevents.h src/diagsources.cpp)
     centurion_add_test(centurion-uvplan-test TEST uvplan LIBS Qt6::Core
         SOURCES tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
         src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/diagsources.cpp)

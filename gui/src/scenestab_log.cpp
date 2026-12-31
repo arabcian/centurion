@@ -83,44 +83,11 @@ void ScenesTab::showExecutionLog() {
         const auto scroll = tree->verticalScrollBar()->value();
         const bool initial = tree->topLevelItemCount() == 0;
         pending.clear();
-        QList<Event> events;
-        if (!gameOnly->isChecked()) {
-            events = state_->history_;
-            // The live list keeps the last 200 events: a transaction whose start fell off it is
-            // incomplete there, so its saved record is shown instead.
-            QSet<QString> liveStarted, saved;
-            for (const auto &event : std::as_const(events)) if (event.state == "started") liveStarted.insert(event.id);
-            for (const auto &transaction : cache.archived) saved.insert(transaction.constFirst().id);
-            events.removeIf([&](const Event &event) { return saved.contains(event.id) && !liveStarted.contains(event.id); });
-            QSet<QString> liveIds;
-            for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
-            qsizetype start = cache.archived.size();
-            int remaining = 100;
-            while (start > 0 && remaining > 0) {
-                if (!liveIds.contains(cache.archived.at(--start).constFirst().id)) --remaining;
-            }
-            for (; start < cache.archived.size(); ++start) {
-                const auto &transaction = cache.archived.at(start);
-                if (!liveIds.contains(transaction.constFirst().id)) events.append(transaction);
-            }
-        }
-        events.append(cache.games);
-        // All three sources use local Qt::ISODate with second resolution.
-        // Compare the fixed-width timestamps directly, preserving step order.
-        std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
-            return a.time < b.time;
-        });
+        const auto events = gameOnly->isChecked() ? merged({}, {}, cache.games) : merged(state_->history_, cache.archived, cache.games);
         QHash<QString, QTreeWidgetItem *> groups;
         QList<QTreeWidgetItem *> roots;
         QHash<QString, QString> labels;
-        QHash<QString, QString> terminalStates;
-        QHash<QString, QHash<QString, QString>> deferredStates;
-        for (const auto &e : std::as_const(events)) {
-            // Keep the latest disposition for each deferred component even
-            // if the user's filter hides an intermediate event.
-            if (e.step.isEmpty()) terminalStates.insert(e.id, e.state);
-            else if (e.state.startsWith(QLatin1String("deferred_")))
-                deferredStates[e.id].insert(e.step, e.state);
+        for (const auto &e : events) {
             const bool routine = e.state == "not_needed" || e.state == "running" || e.state == "returned_ok"
                 || e.state == "deferred_running" || e.state == "restoring" || e.state == "restore_returned_ok";
             if (!all->isChecked() && routine) continue;
@@ -150,24 +117,15 @@ void ScenesTab::showExecutionLog() {
                 pending[group].append(qMakePair(e, label));
             }
         }
-        // The saved initial receipt can say "pending" even when a later
-        // component event completed. Reflect its final disposition in
-        // the group heading as well as the expanded component rows.
-        for (auto it = deferredStates.cbegin(); it != deferredStates.cend(); ++it) {
+        // Reflect the final disposition in the group heading as well as the expanded component rows.
+        const auto later = laterOutcomes(events);
+        for (auto it = later.cbegin(); it != later.cend(); ++it) {
             auto *group = groups.value(it.key());
             if (!group) continue;
-            const auto original = terminalStates.value(it.key());
-            if (original != QLatin1String("deferred_pending") && original != QLatin1String("returned_unverified")) continue;
-            bool failure = false, waiting = false;
-            for (const auto &state : it.value()) {
-                failure |= state == QLatin1String("deferred_failed") || state == QLatin1String("deferred_skipped")
-                        || state == QLatin1String("deferred_superseded");
-                waiting |= state == QLatin1String("deferred_pending") || state == QLatin1String("deferred_running");
-            }
-            if (failure) {
+            if (it.value() == Later::Partial) {
                 group->setText(2, scenes::outcomeLabel(QStringLiteral("partial")));
                 group->setForeground(2, QColor(theme::WARN));
-            } else if (!waiting) {
+            } else {
                 group->setText(2, tr("Returned (not verified)"));
             }
         }

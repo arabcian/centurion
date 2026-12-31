@@ -29,7 +29,7 @@ def sc20_late_live_effect_failure_is_recorded():
     watch = body(scenes, 'void SceneEngine::endLiveWatch(')
     assert re.search(r'if \(!running\) \{\s*saveDeferred\(id, liveScene_, QStringLiteral\("Reactive"\)', watch)
     assert 'markPublishedScenePartial(id)' in watch
-    assert 'startsWith(QLatin1String("deferred_"))' in tab
+    assert 'startsWith(QLatin1String("deferred_"))' in (src / 'sceneevents.cpp').read_text()
 
 
 def sc21_lighting_failure_keeps_the_profile_check():

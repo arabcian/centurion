@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
 #include <cerrno>
@@ -142,6 +143,57 @@ History load(const QString &gameHistory, const History &previous, const std::fun
     if (stopped()) return result;
     loadGames(gameHistory, previous, stopped, result);
     return result;
+}
+
+QList<Event> merged(QList<Event> live, const QList<QList<Event>> &archived, const QList<Event> &games) {
+    auto &events = live;
+    QSet<QString> liveStarted, saved;
+    for (const auto &event : std::as_const(events)) if (event.state == "started") liveStarted.insert(event.id);
+    for (const auto &transaction : archived) saved.insert(transaction.constFirst().id);
+    events.removeIf([&](const Event &event) { return saved.contains(event.id) && !liveStarted.contains(event.id); });
+    QSet<QString> liveIds;
+    for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
+    qsizetype start = archived.size();
+    int remaining = 100;
+    while (start > 0 && remaining > 0) {
+        if (!liveIds.contains(archived.at(--start).constFirst().id)) --remaining;
+    }
+    for (; start < archived.size(); ++start) {
+        const auto &transaction = archived.at(start);
+        if (!liveIds.contains(transaction.constFirst().id)) events.append(transaction);
+    }
+    events.append(games);
+    // All three sources use local Qt::ISODate with second resolution.
+    // Compare the fixed-width timestamps directly, preserving step order.
+    std::stable_sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
+        return a.time < b.time;
+    });
+    return events;
+}
+
+QHash<QString, Later> laterOutcomes(const QList<Event> &events) {
+    // The latest state of each transaction and of each of its deferred components.
+    QHash<QString, QString> terminalStates;
+    QHash<QString, QHash<QString, QString>> deferredStates;
+    for (const auto &e : events) {
+        if (e.step.isEmpty()) terminalStates.insert(e.id, e.state);
+        else if (e.state.startsWith(QLatin1String("deferred_")))
+            deferredStates[e.id].insert(e.step, e.state);
+    }
+    QHash<QString, Later> out;
+    for (auto it = deferredStates.cbegin(); it != deferredStates.cend(); ++it) {
+        const auto original = terminalStates.value(it.key());
+        if (original != QLatin1String("deferred_pending") && original != QLatin1String("returned_unverified")) continue;
+        bool failure = false, waiting = false;
+        for (const auto &state : it.value()) {
+            failure |= state == QLatin1String("deferred_failed") || state == QLatin1String("deferred_skipped")
+                    || state == QLatin1String("deferred_superseded");
+            waiting |= state == QLatin1String("deferred_pending") || state == QLatin1String("deferred_running");
+        }
+        if (failure) out.insert(it.key(), Later::Partial);
+        else if (!waiting) out.insert(it.key(), Later::Returned);
+    }
+    return out;
 }
 
 }  // namespace sceneevents
