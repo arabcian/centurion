@@ -51,11 +51,9 @@ fn known_id(v: &str) -> bool { !v.contains('?') }
 fn ctgp_identity() -> Option<String> {
     // A single NVIDIA display controller, exact PCI identity and current system BIOS.
     let mut cards = Vec::new();
-    for e in std::fs::read_dir("/sys/bus/pci/devices").ok()?.flatten() {
-        let d = e.path();
+    for d in crate::dgpu::cards() {
         let rd = |f: &str| std::fs::read_to_string(d.join(f)).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        if rd("vendor").as_deref() != Some("0x10de") || !rd("class").is_some_and(|v| v.starts_with("0x03")) { continue; }
-        let slot = e.file_name().into_string().ok()?;
+        let slot = d.file_name()?.to_str()?;
         let info = std::fs::read_to_string(format!("/proc/driver/nvidia/gpus/{slot}/information")).ok()?;
         let uuid = info.lines().find_map(|line| line.strip_prefix("GPU UUID:")).map(str::trim).filter(|v| v.starts_with("GPU-") && known_id(v))?;
         let vbios = info.lines().find_map(|line| line.strip_prefix("Video BIOS:")).map(str::trim).filter(|v| !v.is_empty() && *v != "N/A" && known_id(v))?;
@@ -617,14 +615,8 @@ fn in_custom() -> bool { platform_profile().as_deref() == Some("custom") }
 
 /// Runtime-PM state of the NVIDIA dGPU ("active", "suspended", …), if present.
 fn dgpu_runtime_status() -> Option<String> {
-    for e in std::fs::read_dir("/sys/bus/pci/devices").ok()?.flatten() {
-        let d = e.path();
-        let rd = |f: &str| std::fs::read_to_string(d.join(f)).ok().map(|s| s.trim().to_owned());
-        if rd("vendor").as_deref() == Some("0x10de") && rd("class").is_some_and(|c| c.starts_with("0x03")) {
-            return rd("power/runtime_status");
-        }
-    }
-    None
+    let card = crate::dgpu::cards().into_iter().next()?;
+    std::fs::read_to_string(card.join("power/runtime_status")).ok().map(|s| s.trim().to_owned())
 }
 
 /// nvidia-smi Max/Min Power Limit — advisory only, never a hard limit here.

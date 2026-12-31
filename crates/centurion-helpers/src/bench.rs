@@ -460,10 +460,7 @@ fn gpu_failed(e: String) -> GpuState { eprintln!("\nthe wait for the GPU is not 
 
 /// Whether the NVIDIA card is in runtime sleep, which a benchmark must not end.
 pub fn nvidia_asleep() -> bool {
-    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().any(|d| {
-        let rd = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default();
-        rd("vendor").trim() == "0x10de" && rd("class").starts_with("0x03") && rd("power/runtime_status").trim() == "suspended"
-    })
+    crate::dgpu::cards().iter().any(|d| std::fs::read_to_string(d.join("power/runtime_status")).is_ok_and(|s| s.trim() == "suspended"))
 }
 
 /// Whether khugepaged runs: huge pages are on for all programs or for those that ask.

@@ -458,12 +458,10 @@ pub fn helper_lock(name: &str) -> Result<std::fs::File, String> {
 pub fn watchdog(secs: u32) { unsafe { libc::alarm(secs); } }
 
 /// The NVIDIA dGPU is on the bus, bound, not in runtime-PM error, and its driver has initialised
-/// it (same test as centurion-gamemode's and the GUI's). Directory listing only: never wakes the GPU.
+/// it (same test as the GUI's). Directory listing only: never wakes the GPU.
 pub fn dgpu_usable() -> bool {
-    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
-    let on_bus = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
-        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03") && p.join("driver").exists()
-            && rd(&p, "power/runtime_status") != "error"
+    let on_bus = dgpu::cards().iter().any(|p| {
+        p.join("driver").exists() && std::fs::read_to_string(p.join("power/runtime_status")).map_or(true, |s| s.trim() != "error")
     });
     on_bus && std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut d| d.next().is_some())
 }

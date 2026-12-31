@@ -80,9 +80,7 @@ impl Sensors {
         if let Some(max) = num(&r.join("max_energy_range_uj")).filter(|_| r.join("energy_uj").is_file()) { s.rapl = Some((r.join("energy_uj"), max)); }
         s.battery = dirs(&root.join("sys/class/power_supply")).into_iter()
             .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("BAT")));
-        s.dgpu = dirs(&root.join("sys/bus/pci/devices")).into_iter().find(|d| {
-            rd(&d.join("vendor")).as_deref() == Some("0x10de") && rd(&d.join("class")).is_some_and(|c| c.starts_with("0x03"))
-        }).map(|d| d.join("power/runtime_status"));
+        s.dgpu = crate::dgpu::cards_in(root).into_iter().min().map(|d| d.join("power/runtime_status"));
         s
     }
 

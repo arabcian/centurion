@@ -981,20 +981,12 @@ fn platform_profile_node() -> Option<String> {
 fn nvidia_usable() -> bool {
     #[cfg(test)]
     if let Some(usable) = tests::NVIDIA_USABLE.get() { return usable; }
-    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
-    let on_bus = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
-        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03") && p.join("driver").exists()
-            && rd(&p, "power/runtime_status") != "error"
-    });
-    on_bus && std::fs::read_dir("/proc/driver/nvidia/gpus").is_ok_and(|mut d| d.next().is_some())
+    centurion_helpers::dgpu_usable()
 }
 /// Port of the GUI's nvidiaRuntimeSleeping() (scenes.cpp): the dGPU is runtime suspended. Reading this does not wake it.
 fn nvidia_asleep() -> bool {
-    let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
-    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
-        rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03")
-            && matches!(rd(&p, "power/runtime_status").as_str(), "suspended" | "suspending" | "resuming")
-    })
+    centurion_helpers::dgpu::cards().iter().any(|p| std::fs::read_to_string(p.join("power/runtime_status"))
+        .is_ok_and(|s| matches!(s.trim(), "suspended" | "suspending" | "resuming")))
 }
 /// The GUI's soft steps (scenes.cpp, addSoftStep).
 const SOFT_STEPS: [&str; 4] = ["lighting", "4-zone lighting", "keyboard light", "brightness"];

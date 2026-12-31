@@ -27,8 +27,12 @@ const MARK: &str = "/run/centurion/dgpu-stopped.json";
 
 fn rd(p: &Path) -> Option<String> { std::fs::read_to_string(p).ok().map(|s| s.trim().to_owned()) }
 
-fn cards() -> Vec<PathBuf> {
-    std::fs::read_dir(PCI).into_iter().flatten().flatten().map(|e| e.path())
+/// The NVIDIA display adapters on the PCI bus. Directory listing only: never wakes the GPU.
+pub fn cards() -> Vec<PathBuf> { cards_in(Path::new("/")) }
+
+/// The same below another root, for the readers that are tested on a copied /sys.
+pub fn cards_in(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root.join(&PCI[1..])).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|d| rd(&d.join("vendor")).as_deref() == Some("0x10de") && rd(&d.join("class")).is_some_and(|c| c.starts_with("0x03")))
         .collect()
 }
