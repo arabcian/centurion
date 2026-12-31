@@ -1,5 +1,6 @@
 #include "historybarrier.h"
 #include "../src/firstrunwizard.h"
+#include "../src/guisettings.h"
 #include "../src/mainwindow.h"
 #include "../src/refreshrate.h"
 #include "../src/healthtab.h"
@@ -211,7 +212,15 @@ static void overviewTest() {
     };
     int helpers = 0;
     userhelper::Callback reply;
+    // The folders chosen on the Backup page, which keeps them in the group "backup".
+    {
+        QSettings st(guisettings::file(), QSettings::IniFormat);
+        st.beginGroup(QStringLiteral("backup"));
+        st.setValue(QStringLiteral("config_dir"), QStringLiteral("/mnt/chosen/config"));
+        st.setValue(QStringLiteral("system_dir"), QStringLiteral("/mnt/chosen/system"));
+    }
     testOverviewHelper = [&](QJsonObject req, userhelper::Callback cb) {
+        CHECK(req["backup_dirs"].toArray() == QJsonArray({"/mnt/chosen/config", "/mnt/chosen/system"}));
         CHECK(QThread::currentThread() == page.thread());
         CHECK(req["battery"] == true && req["dgpu"] == false && req["op"] == "overview");
         CHECK(!reply);
