@@ -130,24 +130,89 @@ QHBoxLayout *folderRow(const QString &label, QLineEdit *edit, QWidget *owner, co
 
 } // namespace
 
+/// What the two boxes hand to the page: Experimental lays the same controls out again.
+struct BackupPage::Boxes {
+    QGroupBox *config = nullptr, *image = nullptr;
+    QHBoxLayout *configFolder = nullptr, *imageFolder = nullptr, *restoreFolder = nullptr;
+    QLabel *contents = nullptr;          // what a configuration backup holds
+    QPushButton *systemConfig = nullptr; // Gentoo, Arch and NixOS only
+    QPushButton *imageNow = nullptr, *defaults = nullptr, *verifyImage = nullptr, *previewImage = nullptr, *restoreImage = nullptr;
+    QWidget *configBar = nullptr, *imageBar = nullptr;  // Experimental: the bar under the page, one for each form
+};
+
 BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     QSettings st(settingsPath(), QSettings::IniFormat);
     st.beginGroup(QStringLiteral("backup"));
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(6);
-    auto action = [this](const QString &text, QBoxLayout *l, const char *objName = nullptr) {
-        auto *b = new QPushButton(text);
-        if (objName) b->setObjectName(QLatin1String(objName));
-        l->addWidget(b);
-        actions_.append(b);
-        return b;
-    };
 
-    QWidget *configBar = nullptr, *imageBar = nullptr;  // Experimental: the bar under the page, one for each form
+    Boxes boxes;
+    buildConfigBox(boxes, st);
+    const bool experimental = theme::experimentalEnabled();
+    if (!experimental) v->addWidget(boxes.config);
+    buildImageBox(boxes, st);
+    if (experimental) v->addWidget(buildForms(boxes));
+    else v->addWidget(boxes.image, 3);
 
-    // ── Centurion configuration ──
-    auto *cb = new QGroupBox(tr("Centurion Configuration"));
+    buildArchiveList();
+    v->addWidget(list_, 2);
+    if (experimental) list_->setMinimumHeight(5 * (fontMetrics().height() + 10));  // its head and at least three archives
+    addStatusRow(v);
+
+    log_ = new QPlainTextEdit;
+    log_->setReadOnly(true);
+    log_->setMaximumBlockCount(400);
+    log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    log_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);
+    log_->setMaximumHeight(fontMetrics().lineSpacing() * 12 + 24);
+    if (experimental)
+        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
+    v->addWidget(log_);
+    {
+        // In a low window everything over the bar scrolls; the bar stays.
+        auto *body = new QWidget;
+        auto *column = new QVBoxLayout(body);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(v->spacing());
+        while (v->count()) {
+            const int stretch = v->stretch(0);
+            QLayoutItem *item = v->takeAt(0);
+            if (QWidget *w = item->widget()) column->addWidget(w, stretch);
+            else if (QLayout *row = item->layout()) { row->setParent(nullptr); column->addLayout(row, stretch); continue; }
+            delete item;
+        }
+        v->addWidget(new pageparts::LowPage(body), 1);
+        if (experimental) for (QWidget *bar : {boxes.configBar, boxes.imageBar}) v->addWidget(bar);
+    }
+
+    for (QLineEdit *e : {cfgDir_, sysDir_})
+        connect(e, &QLineEdit::editingFinished, this, [this] { saveSettings(); refreshList(); updateFree(); });
+    connect(target_, &QLineEdit::editingFinished, this, &BackupPage::saveSettings);
+    for (QSpinBox *s : {autoDays_, autoKeep_, remindDays_})
+        connect(s, &QSpinBox::valueChanged, this, [this] { saveSettings(); updateAutoNote(); });
+
+    autoTimer_ = new QTimer(this);
+    autoTimer_->setTimerType(Qt::VeryCoarseTimer);
+    autoTimer_->setInterval(6 * 3600 * 1000);
+    connect(autoTimer_, &QTimer::timeout, this, &BackupPage::autoTick);
+    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
+        autoTimer_->start();
+        QTimer::singleShot(3 * 60 * 1000, this, &BackupPage::autoTick);  // after login settles
+    }
+    updateAutoNote();
+}
+
+QPushButton *BackupPage::addAction(const QString &text, QBoxLayout *l, const char *objName) {
+    auto *b = new QPushButton(text);
+    if (objName) b->setObjectName(QLatin1String(objName));
+    l->addWidget(b);
+    actions_.append(b);
+    return b;
+}
+
+void BackupPage::buildConfigBox(Boxes &boxes, const QSettings &st) {
+    auto *cb = boxes.config = new QGroupBox(tr("Centurion Configuration"));
     auto *cv = new QGridLayout(cb);
     cv->setContentsMargins(8, 6, 8, 6);
     cv->setHorizontalSpacing(theme::GAP_S);
@@ -160,7 +225,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         cv->addLayout(controls, configRow++, 1);
     };
     cfgDir_ = new QLineEdit(st.value(QStringLiteral("config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString());
-    auto *folder = folderRow({}, cfgDir_, this, tr("Folder for configuration backups"));
+    auto *folder = boxes.configFolder = folderRow({}, cfgDir_, this, tr("Folder for configuration backups"));
     auto *folderLabel = new QLabel(tr("Folder"));
     folderLabel->setBuddy(cfgDir_);
     openConfigFolder_ = new QPushButton(tr("Open folder"));
@@ -187,11 +252,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     cfgLogs_->setToolTip(tr("Health / kernel-log history, the write log and the network-guard log."));
     cr->addWidget(cfgProfile_);
     cr->addWidget(cfgLogs_);
-    auto *ci = new QLabel(tr("Scenes, presets, CPU/GPU curves, lighting, boot profiles, network-guard rules, calibration — one dated .tar.gz."));
+    auto *ci = boxes.contents = new QLabel(tr("Scenes, presets, CPU/GPU curves, lighting, boot profiles, network-guard rules, calibration — one dated .tar.gz."));
     ci->setProperty("role", "muted");
     ci->setWordWrap(true);
     cr->addWidget(ci, 1);
-    auto *configNow = action(tr("Back up now"), cr, "btnAccent");
+    auto *configNow = addAction(tr("Back up now"), cr, "btnAccent");
     glyphs::button(configNow, "archive");
     connect(configNow, &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
@@ -200,10 +265,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         cv->addWidget(ci, configRow++, 1);
     }
     auto *archives = new QHBoxLayout;
-    auto *restoreConfig = action(tr("Restore selected…"), archives);
+    auto *restoreConfig = addAction(tr("Restore selected…"), archives);
     glyphs::button(restoreConfig, "history");
     connect(restoreConfig, &QPushButton::clicked, this, &BackupPage::configRestore);
-    auto *verifyConfig = action(tr("Verify selected"), archives);
+    auto *verifyConfig = addAction(tr("Verify selected"), archives);
     glyphs::button(verifyConfig, "shield");
     verifyConfig->setToolTip(tr("Read the selected archives end to end and record the result in Notes."));
     connect(verifyConfig, &QPushButton::clicked, this, &BackupPage::verifySelected);
@@ -224,7 +289,6 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     connect(bNow, &QPushButton::clicked, this, &BackupPage::compareWithCurrent);
     // Gentoo, Arch and NixOS: their configuration on its own, without Centurion's data (reference, never restored).
     const QString fam = distroprofile::family();
-    QPushButton *systemConfig = nullptr;
     if (fam == QLatin1String("gentoo") || fam == QLatin1String("arch") || fam == QLatin1String("nixos")) {
         auto *sr = new QHBoxLayout;
         auto *bSys = new QPushButton(tr("Back up %1 configuration").arg(distroprofile::familyLabel(fam).section(QLatin1Char(' '), 0, 0)));
@@ -232,7 +296,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         bSys->setToolTip(tr("Saves only this system's own configuration, without Centurion's data, as centurion-config-…-system-%1.tar.gz "
                             "in the folder above:\n%2").arg(fam, distroprofile::profileAbout(fam)));
         actions_.append(bSys);
-        systemConfig = bSys;
+        boxes.systemConfig = bSys;
         sr->addWidget(bSys);
         auto *si = new QLabel(distroprofile::systemConfigSummary(fam));
         si->setProperty("role", "muted");
@@ -266,23 +330,71 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         delete archives;
-        configBar = new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow}));
+        boxes.configBar = new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow}));
     } else addConfigRow(new QLabel(tr("Archive actions")), archives);
-    const bool experimental = theme::experimentalEnabled();
-    if (!experimental) v->addWidget(cb);
+}
 
-    // ── System image ──
-    auto *sb = new QGroupBox(tr("System Image (tar of /)"));
+void BackupPage::buildImageBox(Boxes &boxes, const QSettings &st) {
+    auto *sb = boxes.image = new QGroupBox(tr("System Image (tar of /)"));
     auto *sv = new QVBoxLayout(sb);
     sv->setContentsMargins(8, 6, 8, 6);
     sv->setSpacing(4);
     sysDir_ = new QLineEdit(st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString());
-    auto *fr = folderRow(tr("Folder"), sysDir_, this, tr("Folder for system images"));
+    auto *fr = boxes.imageFolder = folderRow(tr("Folder"), sysDir_, this, tr("Folder for system images"));
     free_ = new QLabel;
     free_->setProperty("role", "muted");
     fr->addWidget(free_);
     sv->addLayout(fr);
+    sv->addLayout(buildImageOptions(st));
+    sv->addLayout(buildEncryptionRow(st));
+    plainNote_ = new QLabel(tr("Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system."));
+    plainNote_->setWordWrap(true);
+    theme::setSheet(plainNote_, QStringLiteral("color:%1").arg(QLatin1String(theme::WARN)));
+    sv->addWidget(plainNote_);
+    connect(encMode_, &QComboBox::currentIndexChanged, this, [this] { updateEncryptionUi(); saveSettings(); });
+    updateEncryptionUi();
+    sv->addLayout(buildExcludes(boxes, st), 1);
+    distroNote_ = new QLabel;
+    distroNote_->setWordWrap(true);
+    distroNote_->setProperty("role", "muted");
+    distroNote_->setTextFormat(Qt::RichText);
+    sv->addWidget(distroNote_);
+    connect(excludes_, &QPlainTextEdit::textChanged, this, &BackupPage::updateDistroNote);
+    swaps_ = distroprofile::swapFiles();
+    caveat_ = distroprofile::imageCaveat();
+    updateDistroNote();
 
+    target_ = new QLineEdit(st.value(QStringLiteral("restore_target")).toString());
+    target_->setPlaceholderText(distroprofile::restoreHint(distroprofile::family()));
+    auto *rr = boxes.restoreFolder = folderRow(tr("Restore to"), target_, this, tr("Directory to restore the image into"));
+    auto *verifyImage = boxes.verifyImage = addAction(tr("Verify selected"), rr);
+    glyphs::button(verifyImage, "shield");
+    connect(verifyImage, &QPushButton::clicked, this, &BackupPage::verifySelected);
+    auto *previewRestoreButton = boxes.previewImage = addAction(tr("Preview restore…"), rr);
+    glyphs::button(previewRestoreButton, "lens");
+    connect(previewRestoreButton, &QPushButton::clicked, this, &BackupPage::previewRestore);
+    auto *restoreImage = boxes.restoreImage = addAction(tr("Restore selected…"), rr, "btnDanger");
+    glyphs::button(restoreImage, "history");
+    connect(restoreImage, &QPushButton::clicked, this, &BackupPage::systemRestore);
+    sv->addLayout(rr);
+    // A system image needs the password and minutes of I/O: Centurion only reminds, at the interval you set.
+    auto *rm = new QHBoxLayout;
+    remindDays_ = new QSpinBox;
+    remindDays_->setRange(0, 365);
+    remindDays_->setSpecialValueText(QStringLiteral("off"));
+    remindDays_->setSuffix(QStringLiteral(" days"));
+    remindDays_->setValue(st.value(QStringLiteral("remind_days"), 30).toInt());
+    remindDays_->setToolTip(tr("A notification when the newest system image in the folder is older than this (at most once a day)."));
+    rm->addWidget(new QLabel(tr("Remind me when the newest image is older than")));
+    rm->addWidget(remindDays_);
+    remindNote_ = new QLabel;
+    remindNote_->setProperty("role", "muted");
+    rm->addWidget(remindNote_, 1);
+    sv->addLayout(rm);
+}
+
+/// Compression, priority, verification, /home and how many images stay.
+QLayout *BackupPage::buildImageOptions(const QSettings &st) {
     auto *o = pageparts::wrapRow();
     comp_ = new QComboBox;
     for (const Comp &c : COMPS) comp_->addItem(QString::fromUtf8(c.label), QLatin1String(c.id));
@@ -319,8 +431,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     o->addWidget(new QLabel(tr("Keep newest")));
     o->addWidget(keep_);
     o->addStretch(1);
-    sv->addLayout(o);
+    return o;
+}
 
+QLayout *BackupPage::buildEncryptionRow(const QSettings &st) {
     auto *ir = pageparts::wrapRow();
     incr_ = new QCheckBox(tr("Incremental"));
     incr_->setChecked(st.value(QStringLiteral("incremental"), false).toBool());
@@ -355,14 +469,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ir->addWidget(recipient_, 1);
     ir->addWidget(keyGen_);
     ir->addStretch(0);
-    sv->addLayout(ir);
-    plainNote_ = new QLabel(tr("Not encrypted: whoever gets hold of the image can read /etc/shadow and every private key on this system."));
-    plainNote_->setWordWrap(true);
-    theme::setSheet(plainNote_, QStringLiteral("color:%1").arg(QLatin1String(theme::WARN)));
-    sv->addWidget(plainNote_);
-    connect(encMode_, &QComboBox::currentIndexChanged, this, [this] { updateEncryptionUi(); saveSettings(); });
-    updateEncryptionUi();
+    return ir;
+}
 
+QLayout *BackupPage::buildExcludes(Boxes &boxes, const QSettings &st) {
     auto *er = new QHBoxLayout;
     auto *el = new QLabel(tr("Exclude"));
     el->setAlignment(Qt::AlignTop);
@@ -379,171 +489,139 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         "The archive being written, older backup-* images in the folder and swap files in use are always excluded."));
     er->addWidget(excludes_, 1);
     auto *ec = new QVBoxLayout;
-    auto *bDef = new QPushButton(tr("Defaults ▾"));
+    auto *bDef = boxes.defaults = new QPushButton(tr("Defaults ▾"));
     glyphs::button(bDef, "sliders");
     bDef->setToolTip(tr("Fill the list with the standard layout of this distribution (or another one), or add optional exclusions."));
     auto *defMenu = new QMenu(bDef);
     connect(defMenu, &QMenu::aboutToShow, this, [this, defMenu] { fillDefaultsMenu(defMenu); });
     bDef->setMenu(defMenu);
     ec->addWidget(bDef);
-    auto *imageNow = action(tr("Create image"), ec, "btnAccent");
+    auto *imageNow = boxes.imageNow = addAction(tr("Create image"), ec, "btnAccent");
     glyphs::button(imageNow, "disk");
     connect(imageNow, &QPushButton::clicked, this, &BackupPage::systemBackup);
     ec->addStretch(1);
     er->addLayout(ec);
-    sv->addLayout(er, 1);
-    distroNote_ = new QLabel;
-    distroNote_->setWordWrap(true);
-    distroNote_->setProperty("role", "muted");
-    distroNote_->setTextFormat(Qt::RichText);
-    sv->addWidget(distroNote_);
-    connect(excludes_, &QPlainTextEdit::textChanged, this, &BackupPage::updateDistroNote);
-    swaps_ = distroprofile::swapFiles();
-    caveat_ = distroprofile::imageCaveat();
-    updateDistroNote();
+    return er;
+}
 
-    target_ = new QLineEdit(st.value(QStringLiteral("restore_target")).toString());
-    target_->setPlaceholderText(distroprofile::restoreHint(distroprofile::family()));
-    auto *rr = folderRow(tr("Restore to"), target_, this, tr("Directory to restore the image into"));
-    auto *verifyImage = action(tr("Verify selected"), rr);
-    glyphs::button(verifyImage, "shield");
-    connect(verifyImage, &QPushButton::clicked, this, &BackupPage::verifySelected);
-    auto *previewRestoreButton = action(tr("Preview restore…"), rr);
-    glyphs::button(previewRestoreButton, "lens");
-    connect(previewRestoreButton, &QPushButton::clicked, this, &BackupPage::previewRestore);
-    auto *restoreImage = action(tr("Restore selected…"), rr, "btnDanger");
-    glyphs::button(restoreImage, "history");
-    connect(restoreImage, &QPushButton::clicked, this, &BackupPage::systemRestore);
-    sv->addLayout(rr);
-    // A system image needs the password and minutes of I/O: Centurion only reminds, at the interval you set.
-    auto *rm = new QHBoxLayout;
-    remindDays_ = new QSpinBox;
-    remindDays_->setRange(0, 365);
-    remindDays_->setSpecialValueText(QStringLiteral("off"));
-    remindDays_->setSuffix(QStringLiteral(" days"));
-    remindDays_->setValue(st.value(QStringLiteral("remind_days"), 30).toInt());
-    remindDays_->setToolTip(tr("A notification when the newest system image in the folder is older than this (at most once a day)."));
-    rm->addWidget(new QLabel(tr("Remind me when the newest image is older than")));
-    rm->addWidget(remindDays_);
-    remindNote_ = new QLabel;
-    remindNote_->setProperty("role", "muted");
-    rm->addWidget(remindNote_, 1);
-    sv->addLayout(rm);
-    if (experimental) {
-        // One layout for both forms: the same lines at the same height, the names in one column, a list at the right and a
-        // note under it. Nothing but the words changes with the tab.
-        using namespace pageparts;
-        imageBar = new ActionBar(strip({restoreImage, verifyImage}), primary(imageNow), strip({previewRestoreButton, bDef}));
-        struct Line { QString name; QList<QWidget *> parts; QWidget *wide = nullptr; };
-        const auto words = [](const QString &text) { auto *l = new QLabel(text); l->setProperty("role", "muted"); return l; };
-        const auto browse = [](QHBoxLayout *row, QWidget *edit) { return row->itemAt(row->indexOf(edit) + 1)->widget(); };
-        auto *openImages = new QPushButton(tr("Open folder"));
-        glyphs::button(openImages, "folder");
-        connect(openImages, &QPushButton::clicked, this, [this] {
-            const QString path = sysDir_->text().trimmed();
-            if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-                status_->setText(tr("Could not open the backup folder."));
-        });
-        auto *origin = words(tr("The places it came from. The system profile is kept for reference only."));
-        QList<Line> config{
-            {tr("Folder"), {cfgDir_, browse(folder, cfgDir_), openConfigFolder_}, cfgDir_},
-            {{}, {cfgFree_}, cfgFree_},
-            {tr("Backup contents"), {cfgProfile_, cfgLogs_}},
-            {tr("Automatic backup"), {new QLabel(tr("Every")), autoDays_, new QLabel(tr("keep newest")), autoKeep_, autoNote_}, autoNote_},
-            {tr("Restore to"), {origin}, origin}};
-        if (systemConfig) config << Line{tr("Distribution"), {systemConfig}};
-        const QList<Line> image{
-            {tr("Folder"), {sysDir_, browse(fr, sysDir_), openImages}, sysDir_},
-            {{}, {free_}, free_},
-            {tr("Backup contents"), {home_, incr_, low_, verify_}},
-            {tr("Reminder"), {new QLabel(tr("After")), remindDays_, new QLabel(tr("keep newest")), keep_, remindNote_}, remindNote_},
-            {tr("Restore to"), {target_, browse(rr, target_)}, target_},
-            {tr("Compression"), {comp_, new QLabel(tr("Level")), level_}},
-            {tr("Encryption"), {encMode_, recipient_, keyGen_}, recipient_}};
-        int names = 0;
-        for (const auto &lines : {config, image}) for (const Line &line : lines) names = std::max(names, fontMetrics().horizontalAdvance(line.name));
-        const int tall = fontMetrics().height() + 16;
-        const auto form = [&](const QList<Line> &lines, const QString &listName, QPlainTextEdit *box, QLabel *note) {
-            auto *page = new QFrame;
-            page->setObjectName(QStringLiteral("healthCard"));
-            auto *grid = new QGridLayout;
-            grid->setHorizontalSpacing(theme::GAP_L);
-            grid->setVerticalSpacing(theme::GAP_XS);
-            grid->setColumnMinimumWidth(0, names + 4);
-            grid->setColumnStretch(1, 1);
-            for (int i = 0; i < lines.size(); ++i) {
-                const Line &line = lines.at(i);
-                if (!line.name.isEmpty()) {
-                    auto *name = new QLabel(line.name);
-                    name->setBuddy(line.parts.first());
-                    grid->addWidget(name, i, 0);
-                    grid->setRowMinimumHeight(i, tall);
-                }
-                auto *row = new QHBoxLayout;
-                row->setSpacing(theme::GAP_S);
-                for (QWidget *part : line.parts) row->addWidget(part, part == line.wide ? 1 : 0);
-                if (!line.wide || line.wide == recipient_) row->addStretch(line.wide ? 0 : 1);
-                grid->addLayout(row, i, 1);
-            }
-            auto *fields = new QWidget, *beside = new QWidget;
-            auto *left = new QVBoxLayout(fields);
-            left->setContentsMargins(0, 0, 0, 0);
-            left->addLayout(grid);
-            left->addStretch(1);
-            auto *right = new QVBoxLayout(beside);
-            right->setContentsMargins(0, 0, 0, 0);
-            right->setSpacing(theme::GAP_XS);
-            right->addWidget(new QLabel(listName));
-            box->setMinimumHeight(5 * fontMetrics().lineSpacing());
-            right->addWidget(box, 1);
-            // The list goes under the lines where it would be only a few letters wide.
-            auto *both = new Halves(fields, 3, beside, 2, grid->minimumSize().width() * 5 / 3 + theme::GAP_XL, theme::GAP_XL);
-            auto *all = new QVBoxLayout(page);
-            all->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
-            all->setSpacing(theme::GAP_S);
-            all->addWidget(both, 1);
-            note->setAlignment(Qt::AlignCenter);
-            note->setMinimumHeight(2 * fontMetrics().lineSpacing());
-            all->addWidget(note);
-            return page;
-        };
-        auto *included = new QPlainTextEdit;
-        included->setReadOnly(true);
-        included->setFont(excludes_->font());
-        const auto listContents = [this, included] {
-            QStringList lines{tr("Scenes and presets"), tr("CPU and GPU curves"), tr("Lighting"), tr("Boot profiles"), tr("Network-guard rules"), tr("Calibration")};
-            if (cfgLogs_->isChecked()) lines << QString() << cfgLogs_->toolTip();
-            if (cfgProfile_->isChecked()) lines << QString() << cfgProfile_->toolTip();
-            included->setPlainText(lines.join(QLatin1Char('\n')));
-        };
-        for (auto *box : {cfgProfile_, cfgLogs_}) connect(box, &QCheckBox::toggled, this, listContents);
-        listContents();
-        auto *forms = new QTabWidget;
-        const auto add = [forms](QWidget *page, const char *icon, const QString &title) {
-            auto *scroll = new QScrollArea;
-            scroll->setFrameShape(QFrame::NoFrame);
-            scroll->setWidgetResizable(true);
-            scroll->setWidget(page);
-            forms->addTab(scroll, glyphs::icon(QLatin1String(icon)), title);
-        };
-        add(form(config, tr("Included"), included, ci), "sliders", cb->title());
-        add(form(image, tr("Exclude"), excludes_, distroNote_), "disk", sb->title());
-        updateEncryptionUi();
-        // What is left in the two old boxes are names that the new lines have already.
-        delete cb;
-        delete sb;
-        v->addWidget(forms);
-        forms->setFixedHeight(FORM_LINES * (fontMetrics().height() + 20) + 56);
-        connect(forms, &QTabWidget::currentChanged, this, [configBar, imageBar](int index) {
-            configBar->setVisible(index == 0);
-            imageBar->setVisible(index == 1);
-        });
-        imageBar->hide();
-    } else {
-        v->addWidget(sb, 3);
+/// One line of a form: its name, its controls and the one that takes the spare width.
+struct BackupPage::FormLine { QString name; QList<QWidget *> parts; QWidget *wide = nullptr; };
+
+/// One layout for both forms: the same lines at the same height, the names in one column, a list at the right and a
+/// note under it. Nothing but the words changes with the tab. `names`: the width of the longest name.
+QWidget *BackupPage::buildForm(const QList<FormLine> &lines, int names, const QString &listName, QPlainTextEdit *box, QLabel *note) {
+    using namespace pageparts;
+    const int tall = fontMetrics().height() + 16;
+    auto *page = new QFrame;
+    page->setObjectName(QStringLiteral("healthCard"));
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(theme::GAP_L);
+    grid->setVerticalSpacing(theme::GAP_XS);
+    grid->setColumnMinimumWidth(0, names + 4);
+    grid->setColumnStretch(1, 1);
+    for (int i = 0; i < lines.size(); ++i) {
+        const FormLine &line = lines.at(i);
+        if (!line.name.isEmpty()) {
+            auto *name = new QLabel(line.name);
+            name->setBuddy(line.parts.first());
+            grid->addWidget(name, i, 0);
+            grid->setRowMinimumHeight(i, tall);
+        }
+        auto *row = new QHBoxLayout;
+        row->setSpacing(theme::GAP_S);
+        for (QWidget *part : line.parts) row->addWidget(part, part == line.wide ? 1 : 0);
+        if (!line.wide || line.wide == recipient_) row->addStretch(line.wide ? 0 : 1);
+        grid->addLayout(row, i, 1);
     }
+    auto *fields = new QWidget, *beside = new QWidget;
+    auto *left = new QVBoxLayout(fields);
+    left->setContentsMargins(0, 0, 0, 0);
+    left->addLayout(grid);
+    left->addStretch(1);
+    auto *right = new QVBoxLayout(beside);
+    right->setContentsMargins(0, 0, 0, 0);
+    right->setSpacing(theme::GAP_XS);
+    right->addWidget(new QLabel(listName));
+    box->setMinimumHeight(5 * fontMetrics().lineSpacing());
+    right->addWidget(box, 1);
+    // The list goes under the lines where it would be only a few letters wide.
+    auto *both = new Halves(fields, 3, beside, 2, grid->minimumSize().width() * 5 / 3 + theme::GAP_XL, theme::GAP_XL);
+    auto *all = new QVBoxLayout(page);
+    all->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+    all->setSpacing(theme::GAP_S);
+    all->addWidget(both, 1);
+    note->setAlignment(Qt::AlignCenter);
+    note->setMinimumHeight(2 * fontMetrics().lineSpacing());
+    all->addWidget(note);
+    return page;
+}
 
-    // ── Archives ──
+/// Experimental: the controls of both boxes as two forms, one tab each.
+QWidget *BackupPage::buildForms(Boxes &boxes) {
+    using namespace pageparts;
+    boxes.imageBar = new ActionBar(strip({boxes.restoreImage, boxes.verifyImage}), primary(boxes.imageNow), strip({boxes.previewImage, boxes.defaults}));
+    const auto words = [](const QString &text) { auto *l = new QLabel(text); l->setProperty("role", "muted"); return l; };
+    const auto browse = [](QHBoxLayout *row, QWidget *edit) { return row->itemAt(row->indexOf(edit) + 1)->widget(); };
+    auto *openImages = new QPushButton(tr("Open folder"));
+    glyphs::button(openImages, "folder");
+    connect(openImages, &QPushButton::clicked, this, [this] {
+        const QString path = sysDir_->text().trimmed();
+        if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            status_->setText(tr("Could not open the backup folder."));
+    });
+    auto *origin = words(tr("The places it came from. The system profile is kept for reference only."));
+    QList<FormLine> config{
+        {tr("Folder"), {cfgDir_, browse(boxes.configFolder, cfgDir_), openConfigFolder_}, cfgDir_},
+        {{}, {cfgFree_}, cfgFree_},
+        {tr("Backup contents"), {cfgProfile_, cfgLogs_}},
+        {tr("Automatic backup"), {new QLabel(tr("Every")), autoDays_, new QLabel(tr("keep newest")), autoKeep_, autoNote_}, autoNote_},
+        {tr("Restore to"), {origin}, origin}};
+    if (boxes.systemConfig) config << FormLine{tr("Distribution"), {boxes.systemConfig}};
+    const QList<FormLine> image{
+        {tr("Folder"), {sysDir_, browse(boxes.imageFolder, sysDir_), openImages}, sysDir_},
+        {{}, {free_}, free_},
+        {tr("Backup contents"), {home_, incr_, low_, verify_}},
+        {tr("Reminder"), {new QLabel(tr("After")), remindDays_, new QLabel(tr("keep newest")), keep_, remindNote_}, remindNote_},
+        {tr("Restore to"), {target_, browse(boxes.restoreFolder, target_)}, target_},
+        {tr("Compression"), {comp_, new QLabel(tr("Level")), level_}},
+        {tr("Encryption"), {encMode_, recipient_, keyGen_}, recipient_}};
+    int names = 0;
+    for (const auto &lines : {config, image}) for (const FormLine &line : lines) names = std::max(names, fontMetrics().horizontalAdvance(line.name));
+    auto *included = new QPlainTextEdit;
+    included->setReadOnly(true);
+    included->setFont(excludes_->font());
+    const auto listContents = [this, included] {
+        QStringList lines{tr("Scenes and presets"), tr("CPU and GPU curves"), tr("Lighting"), tr("Boot profiles"), tr("Network-guard rules"), tr("Calibration")};
+        if (cfgLogs_->isChecked()) lines << QString() << cfgLogs_->toolTip();
+        if (cfgProfile_->isChecked()) lines << QString() << cfgProfile_->toolTip();
+        included->setPlainText(lines.join(QLatin1Char('\n')));
+    };
+    for (auto *box : {cfgProfile_, cfgLogs_}) connect(box, &QCheckBox::toggled, this, listContents);
+    listContents();
+    auto *forms = new QTabWidget;
+    const auto add = [forms](QWidget *page, const char *icon, const QString &title) {
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(page);
+        forms->addTab(scroll, glyphs::icon(QLatin1String(icon)), title);
+    };
+    add(buildForm(config, names, tr("Included"), included, boxes.contents), "sliders", boxes.config->title());
+    add(buildForm(image, names, tr("Exclude"), excludes_, distroNote_), "disk", boxes.image->title());
+    updateEncryptionUi();
+    // What is left in the two old boxes are names that the new lines have already.
+    delete boxes.config;
+    delete boxes.image;
+    forms->setFixedHeight(FORM_LINES * (fontMetrics().height() + 20) + 56);
+    connect(forms, &QTabWidget::currentChanged, this, [configBar = boxes.configBar, imageBar = boxes.imageBar](int index) {
+        configBar->setVisible(index == 0);
+        imageBar->setVisible(index == 1);
+    });
+    boxes.imageBar->hide();
+    return forms;
+}
+
+void BackupPage::buildArchiveList() {
     list_ = new QTreeWidget;
     list_->setColumnCount(5);
     list_->setHeaderLabels({tr("Archive"), tr("Kind"), tr("Size"), tr("Written"), tr("Notes")});
@@ -553,9 +631,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     list_->setUniformRowHeights(true);
     for (int i = 0; i < 4; ++i) list_->header()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
     list_->header()->setStretchLastSection(true);
-    v->addWidget(list_, 2);
-    if (experimental) list_->setMinimumHeight(5 * (fontMetrics().height() + 10));  // its head and at least three archives
+}
 
+/// The progress, what is going on, "Add file…" and Cancel.
+void BackupPage::addStatusRow(QVBoxLayout *v) {
     auto *pr = new QHBoxLayout;
     bar_ = new QProgressBar;
     bar_->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 24);
@@ -567,7 +646,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     status_->setWordWrap(true);
     pr->addWidget(status_, 1);
-    auto *bAdd = action(tr("Add file…"), pr);
+    auto *bAdd = addAction(tr("Add file…"), pr);
     glyphs::button(bAdd, "plus");
     bAdd->setToolTip(tr("List an archive that lives somewhere else (to verify or restore it)."));
     connect(bAdd, &QPushButton::clicked, this, [this] {
@@ -583,55 +662,13 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     cancel_->setEnabled(false);
     connect(cancel_, &QPushButton::clicked, this, &BackupPage::cancel);
     pr->addWidget(cancel_);
-    if (experimental) {
+    if (theme::experimentalEnabled()) {
         delete pr;
         status_->setAlignment(Qt::AlignCenter);
         status_->setWordWrap(false);
         v->addWidget((new pageparts::ActionBar(bAdd, pageparts::strip({bar_, status_}), cancel_))->bare(pageparts::HEAD_ROW));
     } else
     v->addLayout(pr);
-
-    log_ = new QPlainTextEdit;
-    log_->setReadOnly(true);
-    log_->setMaximumBlockCount(400);
-    log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    log_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);
-    log_->setMaximumHeight(fontMetrics().lineSpacing() * 12 + 24);
-    if (experimental)
-        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
-    v->addWidget(log_);
-    {
-        // In a low window everything over the bar scrolls; the bar stays.
-        auto *body = new QWidget;
-        auto *column = new QVBoxLayout(body);
-        column->setContentsMargins(0, 0, 0, 0);
-        column->setSpacing(v->spacing());
-        while (v->count()) {
-            const int stretch = v->stretch(0);
-            QLayoutItem *item = v->takeAt(0);
-            if (QWidget *w = item->widget()) column->addWidget(w, stretch);
-            else if (QLayout *row = item->layout()) { row->setParent(nullptr); column->addLayout(row, stretch); continue; }
-            delete item;
-        }
-        v->addWidget(new pageparts::LowPage(body), 1);
-        if (experimental) for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
-    }
-
-    for (QLineEdit *e : {cfgDir_, sysDir_})
-        connect(e, &QLineEdit::editingFinished, this, [this] { saveSettings(); refreshList(); updateFree(); });
-    connect(target_, &QLineEdit::editingFinished, this, &BackupPage::saveSettings);
-    for (QSpinBox *s : {autoDays_, autoKeep_, remindDays_})
-        connect(s, &QSpinBox::valueChanged, this, [this] { saveSettings(); updateAutoNote(); });
-
-    autoTimer_ = new QTimer(this);
-    autoTimer_->setTimerType(Qt::VeryCoarseTimer);
-    autoTimer_->setInterval(6 * 3600 * 1000);
-    connect(autoTimer_, &QTimer::timeout, this, &BackupPage::autoTick);
-    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
-        autoTimer_->start();
-        QTimer::singleShot(3 * 60 * 1000, this, &BackupPage::autoTick);  // after login settles
-    }
-    updateAutoNote();
 }
 
 QDateTime BackupPage::newest(const QString &dir, bool image) const {
