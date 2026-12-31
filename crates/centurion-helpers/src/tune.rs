@@ -464,7 +464,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Floor of the uncore clock. Raising it (up to the max) removes the ramp-up delay of the ring/memory path after idle - a small but measurable win in frame-time consistency for latency-sensitive games, paid for with idle package power. Leave at the stock minimum on battery.",
       int(400_000, 8_000_000), NO, Target::Uncore("min_freq_khz"))),
     intel(t("cpu.rapl_pl1", "CPU", "RAPL PL1 · long term (W)",
-      "Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl', where it names one. The CPU follows the lower of the two interfaces.",
+      "Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl'; where it names none, the CPU's rated power or the value at startup, whichever is higher. The CPU follows the lower of the two interfaces.",
       int(5, 250), NO, Target::RaplWatts("long_term"))),
     intel(t("cpu.rapl_pl2", "CPU", "RAPL PL2 · short term (W)",
       "Package short-term (turbo burst) power limit on both RAPL interfaces. Same caveat as PL1: the EC's 'ppt_pl2_sppt' firmware attribute rewrites it on a profile change. Keep it >= PL1.",
@@ -5330,7 +5330,11 @@ pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
                 below(top, scheduler_key(t));
             },
         Target::PcieLinkCap(_) => if let Some(top) = fs.first().and_then(|f| read(&f.with_file_name("max_state"))).and_then(|r| parse_int(&r)) { below(top, "driver"); },
-        Target::RaplWatts(name) => if let Some(top) = rapl_ceiling(Path::new(FIRMWARE_ATTRIBUTES), name) { below(top, "firmware"); },
+        // Without a file there is nothing to compare with; the write itself decides.
+        Target::RaplWatts(name) => if !fs.is_empty() {
+            let (top, by) = rapl_top(Path::new(FIRMWARE_ATTRIBUTES), name, fs, rapl_boot_watts(t.key)).unwrap_or((min, "centurion"));
+            below(top, by);
+        },
         _ if is_clock_cap(t) => if let Some(top) = fs.iter().filter_map(|f| top_clock(f)).max().and_then(|n| i64::try_from(n).ok()) { l.max = top; l.by = "driver"; },
         _ if t.key == "net.tcp_ecn" && !accecn() => below(2, "kernel"),
         _ if t.key == "net.netdev_budget_usecs" => if let Some(hz) = kernel_hz() { l.min = l.min.max(netdev_budget_min_us(hz)); l.by = "kernel"; },
@@ -5340,6 +5344,21 @@ pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
 }
 
 const FIRMWARE_ATTRIBUTES: &str = "/sys/class/firmware-attributes";
+
+/// The most watts this row takes, and whose limit that is. Where the firmware names no range, the kernel would take any
+/// wattage: the rated power (TDP) or the value the computer started with is the most then, whichever is higher.
+/// None: neither is known, so there is nothing to judge a value by.
+fn rapl_top(base: &Path, constraint: &str, fs: &[PathBuf], boot: Option<i64>) -> Option<(i64, &'static str)> {
+    if let Some(top) = rapl_ceiling(base, constraint) { return Some((top, "firmware")); }
+    let tdp = rapl_sources(fs).into_iter().filter_map(|s| s.tdp).min();
+    Some((tdp.max(boot)?, "centurion"))
+}
+
+/// The limit before anything was tuned. A snapshot taken after a tool had written here says nothing about that.
+fn rapl_boot_watts(key: &str) -> Option<i64> {
+    let d = crate::defaults::load().filter(|d| d.untouched(key))?;
+    parse_int(d.values.get(key)?).filter(|w| *w > 0)
+}
 
 /// The most watts the laptop's firmware takes for this limit, where it names a range. Not the constraint's own
 /// max_power_uw: that is the CPU's rated power (TDP), and the kernel takes limits above it.
@@ -5546,8 +5565,11 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
         Target::RaplWatts(name) => {
             let w: i64 = value.parse().map_err(|_| format!("'{value}' is not a wattage"))?;
             // The kernel takes any wattage: refuse what the firmware itself would not take.
-            if let Some(max) = rapl_ceiling(Path::new(FIRMWARE_ATTRIBUTES), name).filter(|max| w > *max) {
-                return Err(format!("{w} W is above the {max} W this laptop's firmware allows"));
+            match rapl_top(Path::new(FIRMWARE_ATTRIBUTES), name, &fs, rapl_boot_watts(t.key)) {
+                Some((max, "firmware")) if w > max => return Err(format!("{w} W is above the {max} W this laptop's firmware allows")),
+                Some((max, _)) if w > max => return Err(format!("{w} W is above {max} W: the firmware names no range here, so the CPU's rated power or the value at startup is the most")),
+                Some(_) => {}
+                None => return Err("neither the firmware's range, the CPU's rated power nor the value at startup is known, so no limit can be judged safe".into()),
             }
             let uw = (w * 1_000_000).to_string();
             fs.into_iter().map(|f| (f, uw.clone())).collect()
@@ -7324,6 +7346,38 @@ mod tests {
         assert_eq!(rapl_ceiling(&dir.0, "peak_power"), None);
     }
     #[test]
+    fn without_a_firmware_range_a_power_limit_stays_at_the_rated_or_the_startup_power() {
+        let dir = Fixture::new("rapl-top");
+        let none = dir.0.join("no-firmware");
+        let pl1 = dir.put("intel-rapl:0/constraint_0_power_limit_uw", "45000000");
+        dir.put("intel-rapl:0/constraint_0_max_power_uw", "55000000");
+        let fs = std::slice::from_ref(&pl1);
+        assert_eq!(rapl_top(&none, "long_term", fs, None), Some((55, "centurion")));
+        assert_eq!(rapl_top(&none, "long_term", fs, Some(80)), Some((80, "centurion")), "a laptop that starts above its TDP can go back there");
+        assert_eq!(rapl_top(&none, "long_term", fs, Some(45)), Some((55, "centurion")));
+        // Many CPUs report no rated power for the short-term limit.
+        let pl2 = dir.put("intel-rapl:0/constraint_1_power_limit_uw", "157000000");
+        dir.put("intel-rapl:0/constraint_1_max_power_uw", "0");
+        assert_eq!(rapl_top(&none, "short_term", std::slice::from_ref(&pl2), Some(157)), Some((157, "centurion")));
+        assert_eq!(rapl_top(&none, "short_term", &[pl2], None), None);
+        // A range of the firmware decides alone.
+        dir.put("fw/lenovo-wmi-other-0/attributes/ppt_pl1_spl/max_value", "130");
+        assert_eq!(rapl_top(&dir.0.join("fw"), "long_term", fs, Some(200)), Some((130, "firmware")));
+    }
+    #[test]
+    fn a_wattage_no_one_vouches_for_is_not_written() {
+        // Only a computer without a range of its firmware and without a snapshot shows the fallback here.
+        if rapl_ceiling(Path::new(FIRMWARE_ATTRIBUTES), "long_term").is_some() || rapl_boot_watts("cpu.rapl_pl1").is_some() { return; }
+        let dir = Fixture::new("rapl-plan");
+        let t = find("cpu.rapl_pl1").unwrap();
+        let file = dir.put("intel-rapl:0/constraint_0_power_limit_uw", "45000000");
+        assert!(plan_with(t, "45", vec![file.clone()]).is_err(), "nothing to judge by");
+        dir.put("intel-rapl:0/constraint_0_max_power_uw", "55000000");
+        assert!(plan_with(t, "250", vec![file.clone()]).unwrap_err().contains("above 55 W"));
+        assert_eq!(plan_with(t, "55", vec![file.clone()]).unwrap(), [(file.clone(), "55000000".to_owned())]);
+        assert_eq!(limits(t, &[file]).map(|l| (l.max, l.by)), Some((55, "centurion")));
+    }
+    #[test]
     fn a_power_limit_reads_as_the_lower_of_its_two_interfaces() {
         let dir = Fixture::new("rapl-sources");
         let zone = |kind: &str, n: u8, uw: &str, enabled: &str| {
@@ -7375,10 +7429,6 @@ mod tests {
         dir.put("cooling/max_state", "4");
         assert_eq!(limits(find("pci.link_cap1").unwrap(), std::slice::from_ref(&cap)).map(|l| (l.max, l.by)), Some((4, "driver")));
         assert_eq!(check(find("pci.link_cap1").unwrap(), &json!("5"), &[cap]).unwrap_err().limit, Some((Some(0), Some(4))));
-        // The rated power of the CPU (TDP) is no limit: the kernel takes more, and so do we.
-        let rapl = dir.put("rapl/constraint_0_power_limit_uw", "45000000");
-        dir.put("rapl/constraint_0_max_power_uw", "55000000");
-        assert_ne!(limits(find("cpu.rapl_pl1").unwrap(), &[rapl]).map(|l| l.max), Some(55));
         // Without a scheduler the drive's queue is the limit; the same request may set one, so it is not held against the value.
         let queue = dir.put("nvme0n1/queue/nr_requests", "1023");
         dir.put("nvme0n1/mq/0/nr_tags", "1023");
