@@ -2582,13 +2582,7 @@ fn op_isolate_join(req: &Value) -> Value {
     })
 }
 
-fn preset_name(s: &str) -> Option<String> {
-    let ok = !s.is_empty() && s.len() <= 64 && s.chars().next().is_some_and(char::is_alphanumeric)
-        && s.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c)) && !s.contains("..");
-    ok.then(|| s.to_owned())
-}
-
-fn preset_file(name: &str) -> Option<String> { preset_name(name).map(|n| format!("{PRESET_DIR}/{n}.json")) }
+fn preset_file(name: &str) -> Option<String> { tune::valid_preset_name(name).then(|| format!("{PRESET_DIR}/{name}.json")) }
 
 /// The approved values of a preset; they are validated again knob by knob when applied.
 fn preset_omissions(record: &Value, approved: &Map<String, Value>) -> Vec<String> {
@@ -2820,7 +2814,7 @@ fn check_preset_entries(entries: impl IntoIterator<Item = std::io::Result<PathBu
             Err(error) => return json!({"ok": false, "error": format!("cannot enumerate the approved preset store: {error}")}),
         };
         if !path.extension().is_some_and(|extension| extension == "json") { continue; }
-        let Some(name) = path.file_stem().and_then(|s| s.to_str()).filter(|n| preset_name(n).as_deref() == Some(*n)) else { continue };
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()).filter(|n| tune::valid_preset_name(n)) else { continue };
         let text = path.to_str().and_then(|file| read_root_file(file, 256 * 1024));
         presets.insert(name.to_owned(), checked_preset(text.as_deref()));
     }
@@ -3814,8 +3808,8 @@ mod tests {
 
     #[test]
     fn preset_names() {
-        assert!(preset_name("Gaming 2").is_some());
+        assert!(preset_file("Gaming 2").is_some());
         let long = "a".repeat(65);
-        for bad in ["", ".x", "a/b", "a..b", "x\n", long.as_str()] { assert!(preset_name(bad).is_none(), "{bad:?}"); }
+        for bad in ["", ".x", "a/b", "a..b", "x\n", long.as_str()] { assert!(preset_file(bad).is_none(), "{bad:?}"); }
     }
 }

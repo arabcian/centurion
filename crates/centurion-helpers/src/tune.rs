@@ -6228,6 +6228,12 @@ fn describe_rules(t: &Tunable, fs: &[PathBuf], limits: Option<Limits>, off: &[&s
     }
 }
 
+/// A name the user may give a preset (the GUI's validPresetName) or a scene.
+pub fn valid_preset_name(n: &str) -> bool {
+    n.starts_with(char::is_alphanumeric) && n.len() <= 64
+        && n.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c)) && !n.contains("..")
+}
+
 /// Compare the exact key set using declared types. No live device reads or writes. Summaries are no values: a preset
 /// that says "mixed" equals its approved copy, which leaves that row out.
 pub fn same_preset_values(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {

@@ -54,7 +54,7 @@ macro_rules! log {
     ($($t:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($t)*); }};
 }
 
-use centurion_helpers::{lighting, tune};
+use centurion_helpers::{lighting, tune::{self, valid_preset_name as valid_name}};
 use centurion_helpers::calctx;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -119,10 +119,6 @@ fn config_dir() -> PathBuf { xdg_config().join("centurion") }
 fn ryzen_profiles_dir() -> PathBuf { xdg_config().join("ryzen-curve-optimizer/profiles") }
 fn presets_dir() -> PathBuf { config_dir().join("tune-presets") }
 
-fn valid_name(n: &str) -> bool {
-    n.chars().next().is_some_and(|c| c.is_alphanumeric()) && n.len() <= 64
-        && n.chars().all(|c| c.is_alphanumeric() || " _-.".contains(c)) && !n.contains("..")
-}
 
 fn read_json(p: &Path) -> Option<Value> {
     let m = std::fs::metadata(p).ok()?;
