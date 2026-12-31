@@ -28,9 +28,13 @@ assert 'iommu.strict=0' in gui('bootadvisor.cpp') and 'cpuhp.parallel=0' in gui(
 import re
 helper=read('crates/centurion-helpers/src/bin/tune-helper.rs')+read('crates/centurion-helpers/src/tune.rs')+read('crates/centurion-helpers/src/autotune.rs')
 said={x for x in re.findall(r'"((?:[^"\\\n]|\\.)*)"', helper) if ' ' in x and '{' not in x}
-for name in ('optimizetab.cpp','optimizestudio.cpp','optimizeviews.cpp','tuneissues.h','tunerefusal.h','tuneoutcome.h','tunehistory.h','tuneplan.h','tray.cpp','presetapprovals.cpp','scenes.cpp'):
+# By name pattern, so that a file split off from one of these is checked too.
+names=sorted({p.name for pattern in ('optimize*','autotune*','calibration*','tun*','tray*','presetapprovals*','scene*') for p in (root/'gui/src').glob(pattern)})
+assert {'optimizetab.cpp','optimizestudio.cpp','optimizeviews.cpp','tuneissues.h','tunerefusal.h','tuneoutcome.h','tunehistory.h','tuneplan.h','tray.cpp','presetapprovals.cpp','scenes.cpp'} <= set(names)
+for name in names:
     for m in re.finditer(r'(?:[=!]=\s*|(?:contains|startsWith|endsWith|indexOf|compare)\(\s*)(?:QLatin1String\(|QStringLiteral\()?"((?:[^"\\]|\\.)*)"', gui(name)):
         text=m.group(1)
         if text in ('More performance', 'Leaner memory'): continue  # names of a proposal's balances, no reasons
+        if (name, text) == ('scenestab.cpp', 'Set the '): continue  # the wording of a firmware attribute, not of the helper
         assert not (re.search(r'\w\w \w\w', text) and any(x.startswith(text) for x in said)), f'{name} compares a text of the helper: {text!r}'
 print('PASS: Tour 29 user-request source contracts (not Qt/Rust behavior tests)')
