@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include "memtestbox.h"
 #include "dimmtemperatures.h"
@@ -42,11 +43,6 @@ qint64 memlockBytes() {
     rlimit r{};
     if (getrlimit(RLIMIT_MEMLOCK, &r) != 0 || r.rlim_cur == RLIM_INFINITY) return -1;
     return static_cast<qint64>(r.rlim_cur);
-}
-
-QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
 }
 
 } // namespace
@@ -141,7 +137,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     connect(ticker_, &QTimer::timeout, this, &MemTestBox::tick);
 
     // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
-    const QJsonArray crashed = memtest::settle(bootId());
+    const QJsonArray crashed = memtest::settle(diagsrc::bootId());
     if (!crashed.isEmpty()) {
         const QString msg = tr("The machine went down during the memory test (%1). Do not trust these memory timings until a full test passes.")
                                 .arg(biosText(crashed.last().toObject().value(QStringLiteral("bios")).toObject()));
@@ -224,7 +220,7 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     firstErrorSecond_ = -1;
     stopped_ = cancelled_ = false;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    running_ = {{"id", now}, {"t", now}, {"boot", bootId()}, {"tool", memtest::toolName(tool_)}, {"mib", p.mib},
+    running_ = {{"id", now}, {"t", now}, {"boot", diagsrc::bootId()}, {"tool", memtest::toolName(tool_)}, {"mib", p.mib},
                 {"verdict", "running"}, {"bios", bios}};
     memtest::store(running_);  // left behind if the machine goes down
     proc_ = new QProcess(this);

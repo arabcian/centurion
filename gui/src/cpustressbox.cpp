@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include "cpustressbox.h"
 #include "consolelog.h"
@@ -44,11 +45,6 @@ QString findTool(const QString &name) {
     QString p = QStandardPaths::findExecutable(name);
     if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
     return p;
-}
-
-QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
 }
 
 /// The Curve Optimizer profile file behind a "profile:NAME" curve state, or "" (Intel undervolt, all-core, stock).
@@ -172,7 +168,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     connect(ticker_, &QTimer::timeout, this, &CpuStressBox::tick);
 
     // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
-    const QJsonArray crashed = cpustress::settle(bootId());
+    const QJsonArray crashed = cpustress::settle(diagsrc::bootId());
     if (!crashed.isEmpty()) {
         const QJsonObject c = crashed.last().toObject();
         const int cpu = c.value(QStringLiteral("cpu")).toInt(-1);
@@ -367,7 +363,7 @@ void CpuStressBox::start() {
 }
 
 QJsonObject CpuStressBox::record(const QString &verdict) const {
-    QJsonObject o{{"id", id_}, {"t", id_}, {"boot", bootId()}, {"verdict", verdict},
+    QJsonObject o{{"id", id_}, {"t", id_}, {"boot", diagsrc::bootId()}, {"verdict", verdict},
                   {"mode", cpustress::modeName(runMode_)}, {"load", load_name_}, {"seconds", seconds_}, {"cycles", cycles_n_},
                   {"transitions", cpustress::ownSchedule(load_name_) || plan_.args.contains(QStringLiteral("--transitions"))}, {"preset", presetApplied_},
                   {"vendor", sysinfo::isAmd() ? "amd" : sysinfo::isIntel() ? "intel" : "other"},

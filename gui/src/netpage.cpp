@@ -1994,8 +1994,7 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
         if (n <= 0 || n >= buf.size()) return QByteArray{};
         buf.resize(qsizetype(n)); return buf;
     };
-    QFile bootFile(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    const QByteArray boot = bootFile.open(QIODevice::ReadOnly) ? bootFile.read(64).trimmed() : QByteArray{};
+    const QByteArray boot = diagsrc::bootId().toLatin1();
     const auto expectedBoot = str(identity,"boot_id").toUtf8(), expectedTicks = str(identity,"process_start_ticks").toUtf8(), expectedExe = str(identity,"process_exe").toUtf8();
     const auto matches = [&](const ProcStat &stat, const QByteArray &actualExe) {
         return stat.ok && klogview::fullBootId(QString::fromLatin1(boot)) &&

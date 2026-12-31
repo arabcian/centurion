@@ -714,9 +714,9 @@ if(CENTURION_BUILD_TESTS)
     centurion_add_test(centurion-report-features-test TEST report-features LIBS Qt6::Core
         SOURCES tests/report_features_test.cpp src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp)
     centurion_add_test(centurion-memtest-test TEST memtest LIBS Qt6::Core
-        SOURCES tests/memtest_test.cpp src/memtest.cpp src/memtest.h)
+        SOURCES tests/memtest_test.cpp src/memtest.cpp src/memtest.h src/diagsources.cpp)
     centurion_add_test(centurion-gpustress-test TEST gpustress LIBS Qt6::Core
-        SOURCES tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h src/curvehistory.cpp src/curvehistory.h)
+        SOURCES tests/gpustress_test.cpp src/gpustress.cpp src/gpustress.h src/curvehistory.cpp src/curvehistory.h src/diagsources.cpp)
     centurion_add_test(centurion-lightingframes-test TEST lightingframes LIBS Qt6::Gui
         SOURCES tests/lightingframes_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
     centurion_add_test(centurion-screeneffects-test TEST screeneffects LIBS Qt6::Gui
@@ -858,14 +858,14 @@ if(CENTURION_BUILD_TESTS)
     centurion_add_test(centurion-cpuinventory-test TEST cpuinventory TIMEOUT 15 OFFSCREEN LIBS Qt6::Widgets
         SOURCES tests/cpuinventory_test.cpp)
     centurion_add_test(centurion-cpustress-test TEST cpustress LIBS Qt6::Core
-        SOURCES tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
+        SOURCES tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h src/diagsources.cpp)
     foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues vflive vfshape)
         centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
             SOURCES tests/${test}_test.cpp)
     endforeach()
     centurion_add_test(centurion-uvplan-test TEST uvplan LIBS Qt6::Core
         SOURCES tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
-        src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h)
+        src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/diagsources.cpp)
     foreach(test IN ITEMS coarchive tunejournal autotunehistory)
         target_sources(centurion-${test}-test PRIVATE src/diagsources.cpp)
     endforeach()
@@ -921,7 +921,7 @@ if(CENTURION_BUILD_TESTS)
     centurion_add_test(centurion-batteryadvice-test TEST batteryadvice LIBS Qt6::Core
         SOURCES tests/batteryadvice_test.cpp src/batteryadvice.cpp src/batteryadvice.h)
     centurion_add_test(centurion-dgpuusage-test LIBS Qt6::Core
-        SOURCES tests/dgpuusage_test.cpp src/dgpuusage.cpp src/dgpuusage.h
+        SOURCES tests/dgpuusage_test.cpp src/dgpuusage.cpp src/dgpuusage.h src/diagsources.cpp
         DEFINITIONS CENTURION_DGPU_TEST)
     add_test(NAME dgpuwriter COMMAND centurion-dgpuusage-test --writer)
     add_test(NAME batterywriter COMMAND centurion-hometab-test --writer)

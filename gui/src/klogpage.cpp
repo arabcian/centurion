@@ -249,8 +249,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
         for (const QString &k : st.value(QStringLiteral("klog/muted")).toStringList()) muted_.insert(k);
     }
 
-    QFile b(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    if (b.open(QIODevice::ReadOnly)) bootId_ = QString::fromLatin1(b.readAll().trimmed()).toLower();
+    bootId_ = diagsrc::bootId().toLower();
 
     // Resume point: highest seq of this boot in the tail of the file, so a
     // restart of the app does not write the same records twice.

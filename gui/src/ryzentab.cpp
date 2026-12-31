@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "smartwatch.h"
 #include "presetstorage.h"
 #include "consolelog.h"
@@ -170,14 +171,13 @@ static QString topoCachePath() {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     return dir.isEmpty() ? QString() : dir + QStringLiteral("/centurion-cpu-l3.json");
 }
-static QString bootId() { return pp::readText(QStringLiteral("/proc/sys/kernel/random/boot_id")).value_or(QString()); }
 
 static QMap<int, L3Info> loadTopoCache() {
     QMap<int, L3Info> out;
     QFile f(topoCachePath());
     if (topoCachePath().isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() > 65536) return out;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-    if (bootId().isEmpty() || o.value("boot_id").toString() != bootId()) return out;
+    if (diagsrc::bootId().isEmpty() || o.value("boot_id").toString() != diagsrc::bootId()) return out;
     const QJsonObject cpus = o.value("cpus").toObject();
     for (auto it = cpus.begin(); it != cpus.end(); ++it) {
         bool ok = false;
@@ -189,12 +189,12 @@ static QMap<int, L3Info> loadTopoCache() {
 }
 
 static void saveTopoCache(const QMap<int, L3Info> &m) {
-    if (topoCachePath().isEmpty() || bootId().isEmpty()) return;
+    if (topoCachePath().isEmpty() || diagsrc::bootId().isEmpty()) return;
     QJsonObject cpus;
     for (auto it = m.cbegin(); it != m.cend(); ++it) cpus[QString::number(it.key())] = QJsonArray{it->id, it->kib};
     QSaveFile f(topoCachePath());
     if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"boot_id", bootId()}, {"cpus", cpus}}).toJson(QJsonDocument::Compact));
+    f.write(QJsonDocument(QJsonObject{{"boot_id", diagsrc::bootId()}, {"cpus", cpus}}).toJson(QJsonDocument::Compact));
     f.commit();
 }
 

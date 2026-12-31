@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include <QPlainTextEdit>
 #include "unlock.h"
@@ -64,24 +65,18 @@
 
 // ── next-boot values: requested vs firmware read-back after the reboot ──────
 static QString nextBootFile() {
-    const QString base = qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + QStringLiteral("/.local/state")
-                                                                       : qEnvironmentVariable("XDG_STATE_HOME");
-    return base + QStringLiteral("/centurion/fw-nextboot.json");
-}
-static QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+    return diagsrc::stateDir() + QStringLiteral("/fw-nextboot.json");
 }
 static void savePendingNextBoot(const QJsonObject &vals) {
     QFile old(nextBootFile());
     QJsonObject o = old.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(old.readAll()).object() : QJsonObject();
     old.close();
-    QJsonObject req = o.value(QStringLiteral("boot")).toString() == bootId() ? o.value(QStringLiteral("requested")).toObject() : QJsonObject();
+    QJsonObject req = o.value(QStringLiteral("boot")).toString() == diagsrc::bootId() ? o.value(QStringLiteral("requested")).toObject() : QJsonObject();
     for (auto it = vals.begin(); it != vals.end(); ++it) req[it.key()] = it.value();
     QDir().mkpath(QFileInfo(nextBootFile()).absolutePath());
     QSaveFile f(nextBootFile());
     if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"boot", bootId()}, {"requested", req}}).toJson(QJsonDocument::Compact));
+    f.write(QJsonDocument(QJsonObject{{"boot", diagsrc::bootId()}, {"requested", req}}).toJson(QJsonDocument::Compact));
     f.commit();
 }
 /// `tunes`: the helper's fw_oc read ({key: {"value"}}). Empty = nothing pending.
@@ -96,7 +91,7 @@ static QString pendingNextBootReport(const QJsonObject &tunes) {
     for (auto it = tunes.begin(); it != tunes.end(); ++it)
         if (it.value().toObject().value(QStringLiteral("value")).isDouble())
             got[it.key().toStdString()] = it.value().toObject().value(QStringLiteral("value")).toInteger();
-    const auto rows = nextbootcheck::check(want, o.value(QStringLiteral("boot")).toString().toStdString(), bootId().toStdString(), got);
+    const auto rows = nextbootcheck::check(want, o.value(QStringLiteral("boot")).toString().toStdString(), diagsrc::bootId().toStdString(), got);
     QStringList parts;
     for (const auto &r : rows) {
         const QString key = QString::fromStdString(r.key);

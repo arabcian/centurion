@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "diagsources.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "backuppage.h"
@@ -97,9 +98,7 @@ QJsonObject readJson(const QString &path) {
 
 // $XDG_STATE_HOME/centurion/backup-verify.json: what this user's verifications found, per archive.
 QString verifyStatePath() {
-    const QString base = qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + QStringLiteral("/.local/state")
-                                                                        : qEnvironmentVariable("XDG_STATE_HOME");
-    return base + QStringLiteral("/centurion/backup-verify.json");
+    return diagsrc::stateDir() + QStringLiteral("/backup-verify.json");
 }
 
 QString shortDate(const QString &iso) { return iso.left(16).replace(QLatin1Char('T'), QLatin1Char(' ')); }

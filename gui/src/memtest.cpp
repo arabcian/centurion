@@ -1,4 +1,5 @@
 #include "memtest.h"
+#include "diagsources.h"
 
 #include <QDir>
 #include <QFile>
@@ -83,9 +84,7 @@ QString verdictName(Verdict v) {
 }
 
 QString stateFile() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/memtest.json");
+    return diagsrc::stateDir() + QStringLiteral("/memtest.json");
 }
 
 static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;

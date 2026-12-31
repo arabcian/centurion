@@ -734,18 +734,13 @@ static bool gameStarting() {
 /// A game runs, is starting, or left its scene on: automatic switching keeps its hands off.
 static bool gameOwnsMachine() { return gameSessions() > 0 || gameStarting() || gameSceneActive(); }
 
-static QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
-}
-
 QString bootGuardReason() {
     const QJsonObject o = readObject(QStringLiteral("/var/lib/centurion/boot-guard.json"));
     if (o.value("tripped").toBool()) return o.value("reason").toString(QCoreApplication::translate("SceneEngine", "boot presets are paused"));
     if (o.value("advanced_trial").isObject())
         return QCoreApplication::translate("SceneEngine", "Advanced Ryzen trial pending verified rollback");
     // Same rule as centurion-boot-guard check: the previous boot died armed.
-    if (o.value("state").toString() == QLatin1String("armed") && o.value("boot_id").toString() != bootId())
+    if (o.value("state").toString() == QLatin1String("armed") && o.value("boot_id").toString() != diagsrc::bootId())
         return QCoreApplication::translate("SceneEngine", "the previous boot did not stay up after the presets were applied");
     return {};
 }
@@ -765,7 +760,7 @@ void resumeLoginGuard() {
     const auto file = loginGuardFile();
     if (!QDir().mkpath(QFileInfo(file).absolutePath())) return;
     QLockFile lock(file + QStringLiteral(".lock"));
-    if (lock.tryLock()) writeObject(file, {{"state", "ok"}, {"boot_id", bootId()}}, nullptr);
+    if (lock.tryLock()) writeObject(file, {{"state", "ok"}, {"boot_id", diagsrc::bootId()}}, nullptr);
 }
 
 } // namespace scenes
@@ -923,7 +918,7 @@ void SceneEngine::startupApply() {
 /// automatic scenes (empty: the record could not be written).
 QString SceneEngine::armLoginGuard(QString *why) {
     const QString file = loginGuardFile();
-    const QString cur = bootId();
+    const QString cur = diagsrc::bootId();
     const QString attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (cur.isEmpty() || !QDir().mkpath(QFileInfo(file).absolutePath())) return {};
     QLockFile lock(file + QStringLiteral(".lock"));
@@ -963,7 +958,7 @@ QString SceneEngine::armLoginGuard(QString *why) {
 
 /// The timer, a clean exit and the end of a rule may clear only the record this engine armed.
 void SceneEngine::clearLoginGuard(const QString &attempt) {
-    const QString file = loginGuardFile(), cur = bootId();
+    const QString file = loginGuardFile(), cur = diagsrc::bootId();
     QLockFile guard(file + QStringLiteral(".lock"));
     if (attempt.isEmpty() || !guard.tryLock()) return;
     const QJsonObject o = readObject(file);
@@ -1222,7 +1217,7 @@ scenerules::Hold SceneEngine::ruleBlocked() const {
     // The login scene is still inside its window. A rule's own record does not hold back its return, and one left
     // by a crashed boot is judged when the next record is armed. A window that was killed cannot clear its record.
     const auto guard = readObject(loginGuardFile());
-    if (guard.value("state").toString() == QLatin1String("applying") && guard.value("boot_id").toString() == bootId()
+    if (guard.value("state").toString() == QLatin1String("applying") && guard.value("boot_id").toString() == diagsrc::bootId()
         && !(guardIsRule_ && guard.value("attempt").toString() == guardAttempt_) && clock_.elapsed() < LOGIN_WINDOW_MS)
         return Hold::Startup;
     const auto source = onAc();

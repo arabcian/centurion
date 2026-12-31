@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "tablefit.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -77,14 +78,10 @@
 
 using namespace cosearch;
 
-static QString stateDir() {
-    return (qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + "/.local/state"
-                                                           : qEnvironmentVariable("XDG_STATE_HOME")) + "/centurion";
-}
 /// Written before every trial, removed when the search ends: still there at the next start = it was interrupted.
-static QString journalPath() { return stateDir() + "/co-search-session.json"; }
-static QString crashGuardPath() { return stateDir() + "/co-search-crash-guards.json"; }
-static QString allCoreGuardPath() { return stateDir() + "/co-search-allcore-guard.json"; }
+static QString journalPath() { return diagsrc::stateDir() + "/co-search-session.json"; }
+static QString crashGuardPath() { return diagsrc::stateDir() + "/co-search-crash-guards.json"; }
+static QString allCoreGuardPath() { return diagsrc::stateDir() + "/co-search-allcore-guard.json"; }
 static QString settingsPath() { return QFileInfo(scenes::dir()).path() + "/co-search.json"; }
 /// BIOS version the firmware reports; CO behaviour changes with the AGESA a BIOS update brings.
 static QString biosVersion() {
@@ -95,10 +92,6 @@ static QString biosVersion() {
 static int ratedMhz(int cpu) {
     QFile f(QStringLiteral("/sys/devices/system/cpu/cpu%1/cpufreq/cpuinfo_max_freq").arg(cpu));
     return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.read(32)).trimmed().toInt() / 1000 : 0;
-}
-static QString readBootId() {
-    QFile boot(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return boot.open(QIODevice::ReadOnly) ? QString::fromUtf8(boot.readAll()).trimmed() : QString();
 }
 
 // The in-flight trial is written AFTER Search::next(), not reconstructed from a pre-trial
@@ -268,7 +261,7 @@ static bool saveCrashGuard(const Search &s, const Trial &t) {
         if (!old) return false;
         const int failed = old->isEmpty() ? *t.allCore : std::max(*t.allCore, old->value("failed").toInt());
         if (failed >= 0) return true;
-        QDir().mkpath(stateDir());
+        QDir().mkpath(diagsrc::stateDir());
         QSaveFile f(allCoreGuardPath());
         const QByteArray data = QJsonDocument(QJsonObject{{"version", 1}, {"failed", failed}, {"bios", biosVersion()}}).toJson();
         return f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit();
@@ -1069,7 +1062,7 @@ void CoSearchDialog::saveSettings() const {
 
 bool CoSearchDialog::writeJournal() {
     if (!search_ || bootId_.isEmpty()) return false;
-    QDir().mkpath(stateDir());
+    QDir().mkpath(diagsrc::stateDir());
     // v3 stores the ALREADY selected candidate and whether it is still pending. On reboot,
     // report(false) updates exactly that candidate. A resolved journal must NOT replay it.
     QJsonObject peaks;
@@ -1224,7 +1217,7 @@ void CoSearchDialog::showAttemptHistory() {
 }
 
 void CoSearchDialog::showSessionArchive() {
-    const QString archivePath = stateDir() + QStringLiteral("/co-search-runs.json");
+    const QString archivePath = diagsrc::stateDir() + QStringLiteral("/co-search-runs.json");
     auto entries = coarchive::read(archivePath);
     if (!entries) { QMessageBox::warning(this, tr("Session archive"), tr("The archive is unreadable, oversized or incompatible.")); return; }
     QDialog dlg(this); dlg.setObjectName(QStringLiteral("coSessionArchive")); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
@@ -1288,7 +1281,7 @@ void CoSearchDialog::showSessionArchive() {
         if (!QStringList{"json","xml","md"}.contains(QFileInfo(path).suffix().toLower()))
             path+=filter.contains("*.xml")?QStringLiteral(".xml"):filter.contains("*.md")?QStringLiteral(".md"):QStringLiteral(".json");
         // Never let an export overwrite recovery state (including aliases or links).
-        const auto target=QFileInfo(path); const auto state=QFileInfo(stateDir()).canonicalFilePath();
+        const auto target=QFileInfo(path); const auto state=QFileInfo(diagsrc::stateDir()).canonicalFilePath();
         const auto parent=QFileInfo(target.absolutePath()).canonicalFilePath();
         if (state.isEmpty() || parent.isEmpty() || parent==state || parent.startsWith(state+QLatin1Char('/')) || target.isSymLink() || target.exists()) {
             QMessageBox::warning(&dlg,tr("Session archive"),tr("Choose a new export file outside Centurion state.")); return;
@@ -2053,7 +2046,7 @@ void CoSearchDialog::offerResume() {
         return;
     }
     const auto j = snapshot ? QJsonDocument::fromJson(*snapshot).object() : QJsonObject{};
-    const QString currentBoot = readBootId();
+    const QString currentBoot = diagsrc::bootId();
     const bool sameBoot = corecovery::sameBoot(currentBoot, j);
     auto removeJournal = [this, snapshot, reviewed]() {
         if (corecovery::remove(journalPath(), snapshot, reviewed)) return true;
@@ -2249,7 +2242,7 @@ void CoSearchDialog::offerResume() {
         // Capability probing was asynchronous: the reviewed journal, guards,
         // boot and topology must still be the same before any recovery write.
         if (corecovery::readJournal(journalPath()) != snapshot
-            || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard || readBootId()!=currentBoot
+            || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard || diagsrc::bootId()!=currentBoot
             || topology(s->cores()) != topology(coresOf(ryzen::detect()))) {
             QMessageBox::warning(this,tr("Resume CO search"),tr("Recovery journal or crash guards changed during review. Reopen the preview.")); return;
         }
@@ -2428,7 +2421,7 @@ void CoSearchDialog::launch() {
         replay_.reset();
         QMessageBox::warning(this, tr("Search locked"), tr("Wait for active tuning, CPU tests, cooling tests, firmware updates and backups to finish before starting CO Search.")); return;
     }
-    bootId_ = readBootId();
+    bootId_ = diagsrc::bootId();
     if (QUuid(bootId_).isNull()) { replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
     auto inhibit = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
         QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("Inhibit"));
@@ -3200,8 +3193,8 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
     guard_->stop();
     watch_->stop();
     // Persist a bounded evidence record. "passed" means only the tests run here, not curve stability.
-    QDir().mkpath(stateDir());
-    const QString path = stateDir() + "/co-search-runs.json";
+    QDir().mkpath(diagsrc::stateDir());
+    const QString path = diagsrc::stateDir() + "/co-search-runs.json";
     QJsonArray values, topology;
     if (search_) {
         for (int x : search_->values()) values << x;

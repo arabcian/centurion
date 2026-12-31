@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include "gpustressbox.h"
 #include "consolelog.h"
@@ -227,7 +228,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     connect(ticker_, &QTimer::timeout, this, &GpuStressBox::tick);
 
     // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
-    const QJsonArray crashed = gpustress::settle(curvehistory::bootId());
+    const QJsonArray crashed = gpustress::settle(diagsrc::bootId());
     if (!crashed.isEmpty()) {
         const QJsonObject c = crashed.last().toObject();
         const QString curve = curvevalues::label(c.value(QStringLiteral("curve")).toString(), c.value(QStringLiteral("curve_fp")).toString());
@@ -467,7 +468,7 @@ void GpuStressBox::finished(int exitCode, bool crashed) {
 
 QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     QJsonObject result{
-        {QStringLiteral("id"), id_}, {QStringLiteral("boot"), curvehistory::bootId()},
+        {QStringLiteral("id"), id_}, {QStringLiteral("boot"), diagsrc::bootId()},
         {QStringLiteral("t"), QDateTime::currentSecsSinceEpoch()}, {QStringLiteral("mode"), gpustress::modeName(runMode_)},
         {QStringLiteral("pci"), pci_}, {QStringLiteral("device"), deviceName_},
         {QStringLiteral("mib"), run_state_.bytes / (1024 * 1024)}, {QStringLiteral("seconds"), seconds},

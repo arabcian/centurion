@@ -2,6 +2,7 @@
 #include "bootpage.h"
 #include "bootwidgets.h"
 #include "cardgrid.h"
+#include "diagsources.h"
 #include "homeparts.h"
 #include "i18n.h"
 #include "verdict.h"
@@ -694,9 +695,7 @@ void BootPage::setFlightInterval() {
 }
 
 QString BootPage::logPath() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/kernel.log");
+    return diagsrc::stateDir() + QStringLiteral("/kernel.log");
 }
 
 QStringList BootPage::kernelLogTail(const QString &bootId, int lines) {
