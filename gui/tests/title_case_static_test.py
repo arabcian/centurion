@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 from lxml import etree
 
+from sourcebody import whole
+
 root = Path(__file__).resolve().parents[1]
 src = root / 'src'
-h = (src / 'healthtab.cpp').read_text()
+h = whole(src / 'healthtab.cpp')
 tc = (src / 'toolcatalog.cpp').read_text()
 st = (src / 'systools.cpp').read_text()
 mw = (src / 'mainwindow.cpp').read_text()

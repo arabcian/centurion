@@ -7,8 +7,10 @@ Run: python3 gui/tests/health_ui_static_test.py
 from pathlib import Path
 import re
 
+from sourcebody import whole
+
 SRC = Path(__file__).resolve().parents[1] / "src"
-health = (SRC / "healthtab.cpp").read_text()
+health = whole(SRC / "healthtab.cpp")
 header = (SRC / "healthtab.h").read_text()
 overview = (SRC / "overviewpage.cpp").read_text()
 smart = (SRC / "smartpage.cpp").read_text()

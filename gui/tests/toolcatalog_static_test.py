@@ -4,10 +4,12 @@ keeps one navigation list. Run: python3 gui/tests/toolcatalog_static_test.py"""
 from pathlib import Path
 import re
 
+from sourcebody import whole
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 systools = (SRC / "systools.cpp").read_text()
 catalog = (SRC / "toolcatalog.cpp").read_text()
-health = (SRC / "healthtab.cpp").read_text()
+health = whole(SRC / "healthtab.cpp")
 mainwindow = (SRC / "mainwindow.cpp").read_text()
 
 specs = systools[systools.index("const Spec specs[]"):systools.index("for (const Spec &s : specs)")]

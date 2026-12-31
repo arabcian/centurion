@@ -105,7 +105,7 @@ set(CENTURION_GUI_SOURCES
     src/kblayout.cpp     src/kblayout.h
     src/amdgpu.cpp       src/amdgpu.h
     src/amdgputab.cpp    src/amdgputab.h
-    src/healthtab.cpp    src/healthtab.h
+    src/healthtab.cpp src/healthtab_tools.cpp src/healthtab_parts.h    src/healthtab.h
     src/monitorstatus.cpp src/monitorstatus.h
     src/healthsampler.cpp src/healthsampler.h
     src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
