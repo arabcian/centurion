@@ -31,6 +31,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Start at login:** Centurion asks its helper a second time, with more patience, before it takes a slow answer for an unsupported machine and closes.
 - **udev settings:** a new rule cannot open a device to the logged-in user (`TAG+="uaccess"`) or start a systemd unit. Rules a file already has stay.
 - **Game history:** the last 500 sessions are kept, older ones are removed.
+- **System backup:** the unfinished image a power cut or a kill leaves behind is removed when the next backup starts in that folder. It blocked every full image of the same day.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.

@@ -647,11 +647,12 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
         excludes.push(literal(Path::new(&f)));
     }
 
+    let mut notes: Vec<String> = swap_notes;
+    notes.extend(clear_leftovers(&dest));
     if free_bytes(&dest).is_some_and(|f| f < 1 << 30) {
         return Err(format!("less than 1 GiB free in {}", dest.display()));
     }
     // An increment continues from the snapshot of the newest image, when the chain allows it (see `continues`).
-    let mut notes: Vec<String> = swap_notes;
     let tip = if req["incremental"].as_bool().unwrap_or(false) {
         match chain_tip(&dest, &enc) {
             (Some(t), _) => match continues(&t, &enc, key.as_ref(), &rules)? { None => Some(t), Some(n) => { notes.push(n); None } },
@@ -669,7 +670,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let fin = dest.join(&name);
     let partial = dest.join(format!("{name}.partial"));
     let snar_fin = snar_of(&fin);
-    let snar_part = snar_fin.with_file_name(format!(".{}.partial", snar_fin.file_name().unwrap_or_default().to_string_lossy()));
+    let snar_part = partial_snar_of(&fin);
     if age.is_some() {
         crate::secure_dir("/var/lib/centurion")?;
         crate::secure_dir(PRIVATE_SNAR)?;
@@ -688,6 +689,7 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
         .map_err(|e| format!("{}: {e}", partial.display()))?;
     struct Partial<'a>(&'a Path, bool);
     impl Drop for Partial<'_> { fn drop(&mut self) { if !self.1 { let _ = fs::remove_file(self.0); } } }
+    hold_partial(&out, &partial)?;
     let mut guard = Partial(&partial, false);
     if enc == Enc::None && req["confirm_readable"].as_bool() != Some(true)
         && !owner_only(&out).map_err(|e| format!("{}: {e}", partial.display()))? {
@@ -842,6 +844,44 @@ const PRIVATE_SNAR: &str = "/var/lib/centurion/backup-snar";
 
 /// The root-owned snapshot of an image: GNU tar's listed-incremental file, which the next increment starts from.
 /// Next to the image, or for an encrypted image in PRIVATE_SNAR (moving such an image makes the next one full).
+/// The snapshot of `archive` while its image is being written.
+fn partial_snar_of(archive: &Path) -> PathBuf {
+    let snar = snar_of(archive);
+    snar.with_file_name(format!(".{}.partial", snar.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Marks a `.partial` image as being written: the lock lasts as long as this process or its compressor has the file.
+/// Where the filesystem has no locks nobody can take one either, and `clear_leftovers` leaves such files alone.
+fn hold_partial(out: &File, partial: &Path) -> Result<(), String> {
+    let busy = unsafe { libc::flock(out.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock;
+    // Another backup that starts now may have taken the new file for a leftover, before the lock.
+    let gone = !out.metadata().is_ok_and(|a| fs::symlink_metadata(partial).is_ok_and(|b| (a.dev(), a.ino()) == (b.dev(), b.ino())));
+    if busy || gone { Err("another backup is starting in this folder — try again".into()) } else { Ok(()) }
+}
+
+/// Deletes the `.partial` images a power cut or a kill left in `dir`, with their snapshots: they block a new image of
+/// the same day and cannot be continued. Only files with this program's name pattern, of this user (root), that no
+/// running backup holds. Returns a note for each.
+fn clear_leftovers(dir: &Path) -> Vec<String> {
+    let mut notes = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let file_name = e.file_name();
+        let Some(image) = file_name.to_str().and_then(|n| n.strip_suffix(".partial")).filter(|n| is_image_name(n)) else { continue };
+        let path = e.path();
+        let Ok(f) = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(&path) else { continue };
+        let Ok(m) = f.metadata() else { continue };
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } { continue; }
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { continue; }
+        // Finished and renamed since it was listed: the name is gone, and what it became stays.
+        if !fs::symlink_metadata(&path).is_ok_and(|n| (n.dev(), n.ino()) == (m.dev(), m.ino())) || fs::remove_file(&path).is_err() { continue; }
+        let _ = fs::remove_file(partial_snar_of(&dir.join(image)));
+        crate::wlog::log("backup", "removed the unfinished image of an interrupted backup");
+        notes.push(format!("removed {image}.partial, left by an interrupted backup ({} MiB)", m.len() >> 20));
+    }
+    notes
+}
+
 fn snar_of(archive: &Path) -> PathBuf {
     let name = archive.file_name().unwrap_or_default().to_string_lossy();
     if !name.ends_with(".age") { return PathBuf::from(format!("{}.snar", archive.display())); }
@@ -2652,6 +2692,32 @@ mod tests {
         std::os::unix::fs::chown(&img, Some(0), None).unwrap();
         assert_eq!(system_restore(&req)["ok"], true);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn leftovers_of_an_interrupted_backup_are_removed() {
+        let d = tmp("leftovers");
+        let left = d.join("backup-2026-10-01.tar.gz.partial");
+        let snar = partial_snar_of(&d.join("backup-2026-10-01.tar.gz"));
+        let running = d.join("backup-2026-10-02_100000-i1.tar.zst.partial");
+        let others = ["backup-2026-10-01.tar.gz", "backup-2026-10-01.tar.gz.snar", "notes.partial", "backup-mine.tar.gz.partial", "target"];
+        for p in [&left, &snar, &running] { fs::write(p, b"x").unwrap(); }
+        for n in others { fs::write(d.join(n), b"x").unwrap(); }
+        let link = d.join("backup-2026-10-03.tar.gz.partial");
+        std::os::unix::fs::symlink(d.join("target"), &link).unwrap();
+        let out = File::open(&running).unwrap();
+        hold_partial(&out, &running).unwrap();
+        let notes = clear_leftovers(&d);
+        assert!(notes.len() == 1 && notes[0].contains("backup-2026-10-01.tar.gz.partial"), "{notes:?}");
+        assert!(!left.exists() && !snar.exists() && running.exists() && link.is_symlink());
+        assert!(others.iter().all(|n| d.join(n).exists()));
+        // Held no longer: a leftover, too. A file somebody removed before it was locked is no place to write to.
+        drop(out);
+        assert_eq!(clear_leftovers(&d).len(), 1);
+        let out = File::create(&left).unwrap();
+        fs::remove_file(&left).unwrap();
+        assert!(hold_partial(&out, &left).is_err());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
