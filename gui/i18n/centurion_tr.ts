@@ -9055,6 +9055,9 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
         <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
         <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>This bundle changes settings when a game starts (scene: %1, CPU curve: %2, GPU curve: %3). Turn that on here?</source><translation>Bu paket oyun başlarken ayar değiştiriyor (sahne: %1, CPU eğrisi: %2, GPU eğrisi: %3). Bu burada da açılsın mı?</translation></message>
         <message><source>This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?</source><translation>Bu paket sahneleri otomatik değiştiriyor (adaptör: %1, pil: %2, uygulama kuralı: %3). Otomatik geçiş burada da açılsın mı?</translation></message>
         <message>
             <source>Copilot + F…</source>
