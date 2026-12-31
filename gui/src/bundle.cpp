@@ -251,6 +251,26 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         if (cb.clickedButton() == off) { o["auto"] = false; o["rules_on"] = false; }
     }
 
+    // The same for what a game start does by itself: a GPU curve made for another chip needs no further approval there.
+    for (auto &[file, o] : singleWrites) {
+        const QString scene = o.value("game_scene").toString();
+        const bool cpu = o.value("undervolt_cpu").toBool(), gpu = o.value("undervolt_gpu").toBool();
+        if (file != OptimizeTab::configFile() || !(cpu || gpu || !scene.isEmpty()) || (!replace && QFile::exists(file))) continue;
+        const auto onOff = [](bool on) { return on ? Text::tr("on") : Text::tr("off"); };
+        QMessageBox cb(QMessageBox::Question, Text::tr("Import settings"),
+                       Text::tr("This bundle changes settings when a game starts (scene: %1, CPU curve: %2, GPU curve: %3). Turn that on here?")
+                           .arg(scene.isEmpty() ? QStringLiteral("—") : scene.left(64), onOff(cpu), onOff(gpu)),
+                       QMessageBox::NoButton, parent);
+        cb.setTextFormat(Qt::PlainText);
+        QPushButton *off = cb.addButton(Text::tr("Import switched off"), QMessageBox::AcceptRole);
+        QPushButton *on = cb.addButton(Text::tr("Import and turn on"), QMessageBox::DestructiveRole);
+        cb.addButton(QMessageBox::Cancel);
+        cb.setDefaultButton(off);
+        cb.exec();
+        if (cb.clickedButton() != off && cb.clickedButton() != on) { done({}, true); return; }
+        if (cb.clickedButton() == off) { o["undervolt_cpu"] = false; o["undervolt_gpu"] = false; o.remove("game_scene"); }
+    }
+
     if (!unlock::Manager::instance().canWrite(session)) { done(Text::tr("Import failed: the window was locked."), false); return; }
 
     int written = 0, skipped = 0, failed = 0;
