@@ -68,8 +68,9 @@ private:
         if (auto hook = historytest::beforeWrite) hook();
 #endif
         QSaveFile file(path);
-        return bytes.size() < limit && QDir().mkpath(QFileInfo(path).absolutePath()) &&
-               file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+        if (bytes.size() >= limit || !QDir().mkpath(QFileInfo(path).absolutePath()) || !file.open(QIODevice::WriteOnly)) return false;
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);  // process names and times: for this user only
+        return file.write(bytes) == bytes.size() && file.commit();
     }
 
     bool active_ = false;

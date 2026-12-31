@@ -770,6 +770,7 @@ void KlogPage::saveView() {
     if (file.isEmpty()) return;
     QSaveFile f(file);
     bool ok = f.open(QIODevice::WriteOnly | QIODevice::Text);
+    if (ok) f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);  // the log is not readable by every user either
     for (auto block = text_->document()->begin(); ok && block.isValid(); block = block.next()) {
         // Match QTextDocument::toPlainText() for the log's paragraph text.
         QString line = block.text();

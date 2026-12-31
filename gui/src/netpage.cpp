@@ -3112,8 +3112,9 @@ void NetPage::exportTree(QTreeWidget *tree, const QString &name) {
     };
     for (int i = 0; i < tree->topLevelItemCount(); ++i) walk(tree->topLevelItem(i));
     QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)
-        || f.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8()) < 0 || !f.flush())
+    const bool open = f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+    if (open) f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);  // as the record it comes from
+    if (!open || f.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8()) < 0 || !f.flush())
         QMessageBox::warning(this, tr("Export"), tr("Cannot write %1: %2").arg(file, f.errorString()));
 }
 
