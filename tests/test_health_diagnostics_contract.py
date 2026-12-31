@@ -11,7 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / 'gui/src'
-DIAG = ['diagreport.cpp', 'diagreportview.cpp', 'diagsources.cpp', 'advanceddiagnostics.cpp', 'advancedhealth.cpp',
+DIAG = ['diagreport.cpp', 'diagreportview.cpp', 'diagreportview_tools.cpp', 'diagreporttools.cpp', 'edidinspector.cpp',
+        'diagsources.cpp', 'advanceddiagnostics.cpp', 'advancedhealth.cpp',
         'evidencereports.cpp', 'healthevidence.cpp', 'systemdiagnostics.cpp', 'diagnostictools.cpp']
 
 
@@ -30,7 +31,7 @@ class HealthDiagnosticsContract(unittest.TestCase):
 
     def test_files_are_written_only_through_the_private_store_or_a_user_save(self):
         for name in DIAG:
-            if name in ('diagsources.cpp', 'diagreportview.cpp'):
+            if name in ('diagsources.cpp', 'diagreportview_tools.cpp', 'edidinspector.cpp'):
                 continue
             self.assertNotIn('WriteOnly', src(name), f'{name} opens a file for writing')
         self.assertIn('ReadOwner | QFileDevice::WriteOwner', src('diagsources.cpp'))

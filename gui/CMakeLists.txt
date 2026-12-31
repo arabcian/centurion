@@ -124,7 +124,8 @@ set(CENTURION_GUI_SOURCES
     src/advancedhealth.cpp src/advancedhealth.h
     src/healthcenter.cpp src/healthcenter.h src/healthcenter_p.h src/healthcenter_incidents.cpp src/healthcenter_power.cpp src/healthcenter_system.cpp
     src/diagreport.cpp   src/diagreport.h
-    src/diagreportview.cpp src/diagreportview.h
+    src/diagreportview.cpp src/diagreportview_tools.cpp src/diagreportview.h src/diagreporttools.cpp src/diagreporttools.h
+    src/edidinspector.cpp src/edidinspector.h
     src/diagnostichistoryview.cpp src/diagnostichistoryview.h src/diagnostichistory.h src/diagnostichistorydata.h
     src/toolcatalog.cpp  src/toolcatalog.h
     src/diagsources.cpp  src/diagsources.h
