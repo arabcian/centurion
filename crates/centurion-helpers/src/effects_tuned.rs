@@ -65,7 +65,6 @@ const SCHED_CORE: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torval
 const FEATURES: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/sched/features.h";
 const MEMORY: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/mm/memory.c";
 const EC: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/acpi/ec.c";
-const BWCTRL: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/pci/pcie/bwctrl.c";
 const NPU: &str = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/accel/amdxdna/aie2_pm.c";
 const SUSE: &str = "https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html";
 const SCX: &str = "https://wiki.cachyos.org/configuration/sched-ext/";
@@ -288,8 +287,6 @@ pub const TUNED: &[Tuned] = &[
       &[mv(To, "l1", [-1, 0, 1, 0, -1, 0]), mv(To, "l1ss", [-1, 0, 2, 0, -1, 0])]),
     docs(ASPM, &["pci.aspm_nvme1", "pci.aspm_nvme2", "pci.aspm_network"], None,
       &[mv(To, "off", [1, 0, -1, 0, 0, 0]), mv(To, "l1", [-1, 0, 1, 0, 0, 0]), mv(To, "l1ss", [-1, 0, 2, 0, 0, 0])]),
-    docs(BWCTRL, &["pci.link_cap1", "pci.link_cap2", "pci.link_cap3", "pci.link_cap4"], Some("0"),
-      &[mv(Up, "1", [0, -1, 0, 0, 0, 0]), mv(Up, "2", [0, -2, 0, 0, 0, 0])]),
     docs(SLEEP, &["pm.mem_sleep"], None,
       &[mv(To, "deep", [0, 0, 1, 0, 0, 0]), mv(To, "s2idle", [0, 0, -1, 0, 0, 0])]),
     docs(EC, &["pm.ec_no_wakeup"], Some("0"),

@@ -324,7 +324,14 @@ impl State {
     }
 
     fn decode(text: &str) -> Result<State, String> {
-        let v: Value = serde_json::from_str(text).map_err(|_| "invalid optimization state JSON")?;
+        let mut v: Value = serde_json::from_str(text).map_err(|_| "invalid optimization state JSON")?;
+        // Written before an update that removed these settings, in this very boot: they must not make the record invalid.
+        // The next start lifts such a cap, and Health Center changes it until then.
+        for list in ["/baseline", "/game/prev"] {
+            if let Some(rows) = v.pointer_mut(list).and_then(Value::as_array_mut) {
+                rows.retain(|e| !e[0].as_str().is_some_and(|key| key.starts_with("pci.link_cap") && tune::RETIRED_KEYS.contains(&key)));
+            }
+        }
         let invalid = || "invalid optimization state schema; original records preserved".to_owned();
         // Never silently discard an original from a corrupted or newer state file.
         if v.get("version").is_some_and(|x| x.as_u64() != Some(2)) { return Err(invalid()); }
@@ -3691,6 +3698,16 @@ mod tests {
         assert_eq!(partial["ok"], false);
         assert_eq!(partial["state_error"], "disk full");
         assert_eq!(partial["results"][0]["refused"], 1);
+    }
+
+    #[test]
+    fn a_state_with_the_removed_link_caps_stays_usable() {
+        let cap = json!(["pci.link_cap1", "/sys/devices/virtual/thermal/cooling_device3/cur_state", "0"]);
+        let swap = json!(["vm.swappiness", "/proc/sys/vm/swappiness", "60"]);
+        let st = State::decode(&json!({"version": 2, "baseline": [cap, swap], "partial": ["pci.link_cap1"],
+            "game": {"fresh": [], "prev": [cap]}}).to_string()).unwrap();
+        assert_eq!(st.baseline, [("vm.swappiness".to_owned(), PathBuf::from("/proc/sys/vm/swappiness"), "60".to_owned())]);
+        assert!(st.partial.is_empty() && st.game.unwrap().prev.is_empty());
     }
 
     #[test]

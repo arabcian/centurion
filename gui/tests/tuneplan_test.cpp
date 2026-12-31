@@ -199,7 +199,7 @@ static void names(const QString &table) {
     const QString source = QString::fromUtf8(file.readAll());
     static const QRegularExpression row(QStringLiteral("\\bt\\(\\s*\"([a-z0-9_.]+)\",\\s*\"[A-Z][A-Za-z]+\","));
     // The helper names the very device in the label of these.
-    static const QRegularExpression labelled(QStringLiteral("^(pci\\.link_cap|disk\\.apm_)\\d$"));
+    static const QRegularExpression labelled(QStringLiteral("^disk\\.apm_\\d$"));
     QHash<QString, QString> owner;
     QSet<QString> used;
     int rows = 0;
@@ -211,7 +211,7 @@ static void names(const QString &table) {
         CHECK(good);
         owner.insert(name, key);
     }
-    CHECK(rows >= 594);
+    CHECK(rows >= 590);
     for (const Entry &e : ENTRIES) CHECK(used.contains(QLatin1String(e.key)));
     CHECK(title("f2fs.fs2.live.gc_idle") == "Cleaning while idle · F2FS 2" && title("zram.1_mem_limit_bytes") == "Most RAM used · zram 1");
     CHECK(baseKey("zram.writeback_batch") == "zram.writeback_batch" && baseKey("disk.apm_0") == "disk.apm" && section("f2fs.fs1.readdir_ra") == section("btrfs.discard_max_size"));

@@ -161,7 +161,6 @@ pub const SCOPES: &[Scope] = &[
     s("pci.*", &[Game, Idle], LINK_SLEEP),
     s("pci.aspm_nvme*", &[Storage, Idle], LINK_SLEEP),
     s("pci.aspm_network", &[Network, Idle], LINK_SLEEP),
-    s("pci.link_cap*", &[Game, Storage, Idle], "It limits the speed of a PCIe link."),
     s("pci.latency_timer", &[], "Only old PCI devices notice it, and Autotune cannot see whether one of them matters to you."),
     s("usb.*", &[Game, Desktop], "It concerns mice, keyboards, controllers and other USB devices."),
     s("usb.autosuspend*", &[Desktop, Idle], "USB devices sleep when they are not used."),

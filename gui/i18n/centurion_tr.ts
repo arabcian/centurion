@@ -21354,10 +21354,6 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Yukarıdaki genel politika, sürücü veya firmware tarafından kapatılmış PCIe bağlantılarında ASPM'yi yeniden açamaz; bu ayar uygun her bağlantıda bunu geçersiz kılar. l1 = her bağlantıda L1'e izin ver; l1ss = ayrıca L1.1/L1.2 alt durumları (boşta tüketim için asıl önemli olanlar; L1.2 kullanamayan Wi-Fi/NVMe, boşta ~0,5–1 W fazladan tüketebilir). Bazı aygıtlar ASPM'yi kasıtlı kapatır, çünkü çalışmasını bozar (bazı MediaTek firmware'lerinde Wi-Fi kopar, eski NVMe denetleyicileri duraklar). Deneyin; aygıt sorun çıkarırsa özgün değerleri geri yükleyin. Reddeden bağlantılar atlanır.</translation>
         </message>
         <message>
-            <source>Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).</source>
-            <translation>Bu aygıtın bağlı olduğu PCIe portunun en yüksek bağlantı hızını sınırlar (çekirdek 6.13+ PCIe bant genişliği denetleyicisi; portun PCIe_Port_Link_Speed soğutma aygıtı). 0 = sınır yok; her adım izin verilen hızı bir PCIe nesli düşürür (Gen5 port için: 1 = Gen4, 2 = Gen3, ...). Bağlantı hemen yeniden eğitilir, bu yüzden sürücü kısa süre duraklayabilir. İhtiyaç duymadığınız hızdaki bir Gen4/Gen5 NVMe'nin ısısını ve boşta gücünü azaltmak ya da bir hataya bağlantı hızının yol açıp açmadığını denemek için kullanışlıdır. Yalnızca NVMe sürücüleri ve ağ bağdaştırıcıları sunulur: GPU'nun kendi bağlantısına bilerek dokunulmaz (sürücü altındayken yeniden eğitmek GPU sıfırlamalarına yol açar). Slotlar port adreslerini izler; ön ayar kaydetmeden önce satırda adı geçen aygıtı kontrol edin. Geri yükleme her zaman 0 yazar (sınır yok).</translation>
-        </message>
-        <message>
             <source>What 'suspend' means. s2idle = modern standby: fast resume, firmware-managed, but the SoC and some devices stay partly powered, so overnight drain is higher and a laptop in a bag can warm up if something keeps waking it. deep = classic S3: everything but RAM powered off, lowest drain, slightly slower resume; only offered when the firmware advertises it. Put it in the boot preset to make it stick.</source>
             <translation>'Suspend' işleminin hangi uyku modu olduğu. s2idle = modern bekleme: hızlı uyanır, firmware tarafından yönetilir; fakat SoC ve bazı aygıtlar kısmen enerjili kalır. Gece boyunca daha çok pil tüketebilir; çantada bir şey sistemi sık uyandırırsa dizüstü ısınabilir. deep = klasik S3: RAM dışındaki her şey kapalı, en düşük tüketim, biraz daha yavaş uyanma; yalnızca firmware sunuyorsa listelenir. Kalıcı olması için açılış profiline ekleyin.</translation>
         </message>
@@ -22815,22 +22811,6 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message>
             <source>PCIe ASPM per link</source>
             <translation>Bağlantı başına PCIe ASPM</translation>
-        </message>
-        <message>
-            <source>PCIe link speed cap · device 1</source>
-            <translation>PCIe bağlantı hızı sınırı · aygıt 1</translation>
-        </message>
-        <message>
-            <source>PCIe link speed cap · device 2</source>
-            <translation>PCIe bağlantı hızı sınırı · aygıt 2</translation>
-        </message>
-        <message>
-            <source>PCIe link speed cap · device 3</source>
-            <translation>PCIe bağlantı hızı sınırı · aygıt 3</translation>
-        </message>
-        <message>
-            <source>PCIe link speed cap · device 4</source>
-            <translation>PCIe bağlantı hızı sınırı · aygıt 4</translation>
         </message>
         <message>
             <source>Suspend mode (mem_sleep)</source>
@@ -55060,7 +55040,6 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>1 helps when connections hang on a VPN or mobile network, 2 always tests</source><translation>1, VPN veya mobil ağda takılan bağlantılara yardım eder; 2 hep dener</translation></message>
         <message><source>Fast Open</source><translation>Hızlı açılış (Fast Open)</translation></message>
         <message><source>Sends data with the first packet to a server it already knows: 1 client, 2 server, 3 both</source><translation>Tanıdığı sunucuya ilk paketle veri gönderir: 1 istemci, 2 sunucu, 3 ikisi</translation></message>
-        <message><source>Limits how fast this link may run: 0 is no limit, each step is one PCIe generation less</source><translation>Bu bağlantının hızını sınırlar: 0 sınırsız, her basamak bir PCIe nesli daha yavaş</translation></message>
         <message><source>Laptop controller may not wake it</source><translation>Dizüstü denetleyicisi uyandırmasın</translation></message>
         <message><source>Stops battery and charger events from waking a suspended laptop; the lid may not wake it either</source><translation>Pil ve şarj olaylarının uyuyan dizüstünü uyandırmasını önler; kapak da uyandırmayabilir</translation></message>
         <message><source>Pause file systems before suspend</source><translation>Uykudan önce diskleri durdur</translation></message>
@@ -56370,7 +56349,6 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>It concerns suspend, hibernation and devices at rest.</source><translation>Askıya alma, hazırda bekletme ve boştaki aygıtlarla ilgilidir.</translation></message>
         <message><source>USB devices sleep when they are not used.</source><translation>USB aygıtları kullanılmayınca uyur.</translation></message>
         <message><source>How a PCIe link sleeps shows while its device is idle and when it wakes.</source><translation>PCIe bağlantısının nasıl uyuduğu, aygıt boştayken ve uyanırken fark edilir.</translation></message>
-        <message><source>It limits the speed of a PCIe link.</source><translation>PCIe bağlantısının hızını sınırlar.</translation></message>
         <message><source>Only old PCI devices notice it, and Autotune cannot see whether one of them matters to you.</source><translation>Yalnızca eski PCI aygıtlarında fark edilir ve otomatik ayar bunlardan birinin senin için önemli olup olmadığını göremez.</translation></message>
         <message><source>It concerns mice, keyboards, controllers and other USB devices.</source><translation>Fare, klavye, oyun kolu ve diğer USB aygıtlarıyla ilgilidir.</translation></message>
         <message><source>It is the wait after a USB drive is plugged in.</source><translation>USB disk takıldıktan sonraki bekleme süresidir.</translation></message>

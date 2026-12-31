@@ -1105,8 +1105,6 @@ inline constexpr Entry ENTRIES[] = {
     {"net.tcp_fastopen", 2, "net.tcp", QT_TRANSLATE_NOOP("Knobs", "Fast Open"), QT_TRANSLATE_NOOP("Knobs", "Sends data with the first packet to a server it already knows: 1 client, 2 server, 3 both"),
      "hızlı açılış fast open latency gecikme"},
     // Devices
-    {"pci.link_cap", 2, "dev.pcie", "", QT_TRANSLATE_NOOP("Knobs", "Limits how fast this link may run: 0 is no limit, each step is one PCIe generation less"),
-     "pcie link speed cap bağlantı hızı sınırı nvme heat ısı"},
     {"pm.ec_no_wakeup", 2, "dev.sleep", QT_TRANSLATE_NOOP("Knobs", "Laptop controller may not wake it"), QT_TRANSLATE_NOOP("Knobs", "Stops battery and charger events from waking a suspended laptop; the lid may not wake it either"),
      "dizüstü denetleyicisi uyandırmasın ec s2idle battery drain"},
     {"pm.freeze_filesystems", 2, "dev.sleep", QT_TRANSLATE_NOOP("Knobs", "Pause file systems before suspend"), QT_TRANSLATE_NOOP("Knobs", "Can help when suspend hangs on a network or FUSE folder; takes a little longer"),
@@ -1165,7 +1163,7 @@ inline QString baseKey(const QString &key, QString *device = nullptr) {
         {QLatin1String("blk.nvme"), QLatin1String("."), QLatin1String("blk."), "NVMe "}, {QLatin1String("pm.nvme"), QLatin1String("_"), QLatin1String("pm.nvme_"), "NVMe "},
         {QLatin1String("irq.nvme"), QLatin1String(), QLatin1String("irq.nvme"), "NVMe "}, {QLatin1String("pci.aspm_nvme"), QLatin1String(), QLatin1String("pci.aspm_links"), "NVMe "},
         {QLatin1String("nvme"), QLatin1String("."), QLatin1String("nvme."), "NVMe "}, {QLatin1String("f2fs.fs"), QLatin1String("."), QLatin1String("f2fs."), "F2FS "},
-        {QLatin1String("zram."), QLatin1String("_"), QLatin1String("zram."), "zram "}, {QLatin1String("pci.link_cap"), QLatin1String(), QLatin1String("pci.link_cap"), ""},
+        {QLatin1String("zram."), QLatin1String("_"), QLatin1String("zram."), "zram "},
         {QLatin1String("disk.apm_"), QLatin1String(), QLatin1String("disk.apm"), ""}};
     for (const auto &f : FORMS) {
         if (!key.startsWith(f.before)) continue;

@@ -225,49 +225,6 @@ fn shadows_cover_every_per_device_row() {
     }
 }
 #[test]
-fn pcie_link_cap_offers_only_nvme_and_network_ports() {
-    let root = std::env::temp_dir().join(format!("centurion-pcie-{}", std::process::id()));
-    let (thermal, pci) = (root.join("thermal"), root.join("pci"));
-    let mk = |n: usize, port: &str, child: &str, class: &str| {
-        let cd = thermal.join(format!("cooling_device{n}"));
-        std::fs::create_dir_all(&cd).unwrap();
-        std::fs::write(cd.join("type"), format!("PCIe_Port_Link_Speed_{port}\n")).unwrap();
-        std::fs::write(cd.join("cur_state"), "0\n").unwrap();
-        std::fs::write(cd.join("max_state"), "4\n").unwrap();
-        let c = pci.join(port).join(child);
-        std::fs::create_dir_all(&c).unwrap();
-        std::fs::write(c.join("class"), format!("{class}\n")).unwrap();
-    };
-    mk(0, "0000:00:01.1", "0000:01:00.0", "0x030000");  // GPU: never offered
-    mk(1, "0000:00:02.1", "0000:03:00.0", "0x010802");  // NVMe
-    mk(2, "0000:00:01.2", "0000:02:00.0", "0x010802");  // NVMe, lower address
-    mk(3, "0000:00:02.2", "0000:04:00.0", "0x028000");  // network
-    mk(4, "0000:00:08.1", "0000:08:00.0", "0x060400");  // bridge: not offered
-    std::fs::create_dir_all(thermal.join("cooling_device9")).unwrap();
-    std::fs::write(thermal.join("cooling_device9/type"), "Processor\n").unwrap();
-    let ports: Vec<String> = pcie_cap_ports_in(&thermal, &pci).into_iter().map(|p| p.port).collect();
-    assert_eq!(ports, ["0000:00:01.2", "0000:00:02.1", "0000:00:02.2"]);
-    std::fs::write(pci.join("0000:00:02.2/0000:04:00.0/class"), "0x028000\n").unwrap();
-    std::fs::create_dir_all(pci.join("0000:00:02.2/0000:04:00.0/power")).unwrap();
-    std::fs::write(pci.join("0000:00:02.2/0000:04:00.0/power/runtime_status"), "suspended\n").unwrap();
-    assert_eq!(pcie_cap_ports_in(&thermal, &pci).len(), 2, "a sleeping device is not woken by a link change");
-    std::fs::remove_dir_all(root).unwrap();
-}
-#[test]
-fn pcie_link_cap_steps_are_bounded_by_the_port() {
-    let root = std::env::temp_dir().join(format!("centurion-pcie-plan-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("cur_state"), "1").unwrap();
-    std::fs::write(root.join("max_state"), "4").unwrap();
-    let t = find("pci.link_cap1").unwrap();
-    assert_eq!(plan_with(t, "2", vec![root.join("cur_state")]).unwrap(), vec![(root.join("cur_state"), "2".to_owned())]);
-    assert!(plan_with(t, "5", vec![root.join("cur_state")]).is_err());
-    // The raw state, so that undoing it writes back what was there; the original is no cap at all.
-    assert_eq!(baseline_value(t, &root.join("cur_state")).as_deref(), Some("1"));
-    assert!(validate(t, &json!("9")).is_err());
-    std::fs::remove_dir_all(root).unwrap();
-}
-#[test]
 fn xps_needs_a_multi_queue_nic() {
     let root = std::env::temp_dir().join(format!("centurion-nic-{}", std::process::id()));
     let mk = |nic: &str, q: &str, f: &str| {
@@ -1048,23 +1005,6 @@ fn a_power_limit_reads_as_the_lower_of_its_two_interfaces() {
     assert_eq!(rapl_effective(&[]), None);
 }
 #[test]
-fn a_slow_device_in_a_fast_port_is_no_cap() {
-    let dir = Fixture::new("link-cap");
-    let state = dir.put("cool/cur_state", "1");
-    dir.put("cool/max_state", "4");
-    dir.put("cool/type", "PCIe_Port_Link_Speed_0000:00:06.0");
-    let pci = dir.0.join("pci");
-    assert_eq!(link_cap(&state, &pci), None, "no device to compare with");
-    dir.put("pci/0000:00:06.0/0000:02:00.0/class", "0x010802");
-    dir.put("pci/0000:00:06.0/0000:02:00.0/max_link_speed", "16.0 GT/s PCIe");
-    // A Gen5 port with a Gen4 drive at full speed.
-    assert_eq!((link_cap_offset(&state, &pci), link_cap(&state, &pci)), (Some(1), Some(0)));
-    dir.put("cool/cur_state", "2");
-    assert_eq!(link_cap(&state, &pci), Some(2));
-    dir.put("pci/0000:00:06.0/0000:02:00.0/max_link_speed", "Unknown");
-    assert_eq!(link_cap_offset(&state, &pci), None);
-}
-#[test]
 fn accurate_ecn_values_need_a_kernel_that_knows_them() {
     let t = find("net.tcp_ecn").unwrap();
     assert_eq!(limits(t, &[]).map(|l| (l.max, l.by)), Some(if accecn() { (5, "centurion") } else { (2, "kernel") }));
@@ -1074,10 +1014,6 @@ fn accurate_ecn_values_need_a_kernel_that_knows_them() {
 #[test]
 fn a_device_narrows_the_range_and_is_named() {
     let dir = Fixture::new("limits");
-    let cap = dir.put("cooling/cur_state", "0");
-    dir.put("cooling/max_state", "4");
-    assert_eq!(limits(find("pci.link_cap1").unwrap(), std::slice::from_ref(&cap)).map(|l| (l.max, l.by)), Some((4, "driver")));
-    assert_eq!(check(find("pci.link_cap1").unwrap(), &json!("5"), &[cap]).unwrap_err().limit, Some((Some(0), Some(4))));
     // Without a scheduler the drive's queue is the limit; the same request may set one, so it is not held against the value.
     let queue = dir.put("nvme0n1/queue/nr_requests", "1023");
     dir.put("nvme0n1/mq/0/nr_tags", "1023");
@@ -1323,7 +1259,7 @@ fn normal_rcu_waits_shadow_expedited_ones() {
     let m = |v: Value| v.as_object().unwrap().clone();
     assert_eq!(shadowed(&m(json!({"kernel.rcu_normal": "1", "kernel.rcu_expedited": "1"}))), [("kernel.rcu_expedited", "kernel.rcu_normal")]);
     assert!(shadowed(&m(json!({"kernel.rcu_normal": "0", "kernel.rcu_expedited": "1"}))).is_empty());
-    assert_eq!(TUNABLES.len(), 594);
+    assert_eq!(TUNABLES.len(), 590);
 }
 #[test]
 fn column_and_nvme_rows_change_only_their_number() {
