@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "mutedlabel.h"
 #include "smartwatch.h"
 #include "onscreen.h"
 #include "presetstorage.h"
@@ -83,12 +84,6 @@ static QGroupBox *box(const QString &title, const char *objName) {
     auto *b = new QGroupBox(title);
     b->setObjectName(QString::fromLatin1(objName));
     return b;
-}
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
 }
 static QDoubleSpinBox *dspin(double lo, double hi, double step, int dec, const QString &suffix) {
     auto *s = new QDoubleSpinBox;

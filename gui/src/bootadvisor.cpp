@@ -1,6 +1,7 @@
 #include "bootadvisor.h"
 #include "diagsources.h"
 #include "knobrow.h"
+#include "mutedlabel.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "userhelper.h"
@@ -71,13 +72,6 @@ static bool cpuFlag(const QString &f) {
         return QStringList();
     }();
     return flags.contains(f);
-}
-
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
 }
 
 namespace {

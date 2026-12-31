@@ -236,7 +236,7 @@ static void showEvidence(QWidget *parent, const QJsonObject &record) {
         detail->setPlainText(row>=0?profilediff::display(attempts.at(first+row)):QString());
     });
     QObject::connect(filter,&QLineEdit::textChanged,&dlg,[=](const QString &q){
-        for(int r=0;r<events->rowCount();++r){bool match=q.trimmed().isEmpty();for(int c=0;c<events->columnCount();++c)match|=events->item(r,c)->text().contains(q.trimmed(),Qt::CaseInsensitive);events->setRowHidden(r,!match);}
+        TableFit::filter(events, q.trimmed());
         if(events->currentRow()>=0&&events->isRowHidden(events->currentRow())){events->setCurrentItem(nullptr);detail->clear();}
     });
     if(events->rowCount()) events->selectRow(events->rowCount()-1);
@@ -1192,13 +1192,7 @@ void CoSearchDialog::showAttemptHistory() {
         history->item(i, 3)->setForeground(QColor(a.value("pass").toBool() ? theme::OK : theme::DANGER));
     }
     for (int c = 0; c < 4; ++c) history->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
-    connect(filter, &QLineEdit::textChanged, history, [history](const QString &q) {
-        for (int r = 0; r < history->rowCount(); ++r) {
-            bool match = q.trimmed().isEmpty();
-            for (int c = 0; c < history->columnCount(); ++c) match |= history->item(r, c)->text().contains(q.trimmed(), Qt::CaseInsensitive);
-            history->setRowHidden(r, !match);
-        }
-    });
+    connect(filter, &QLineEdit::textChanged, history, [history](const QString &q) { TableFit::filter(history, q.trimmed()); });
     layout->addWidget(history, 1);
     auto *evidenceBtn = new QPushButton(tr("CCD Evidence and Decision Timeline")); layout->addWidget(evidenceBtn);
     QJsonArray topology;

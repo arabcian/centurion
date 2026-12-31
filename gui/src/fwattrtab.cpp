@@ -2,6 +2,7 @@
 #include "diagsources.h"
 #include "glyphs.h"
 #include <QPlainTextEdit>
+#include "tablefit.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include <algorithm>
@@ -355,13 +356,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 wmi ? tr("WMI readback") : tr("sysfs snapshot"), known && !a.capturedAt.isEmpty() ? a.capturedAt : tr("Unknown")};
             for (int c = 0; c < cells.size(); ++c) { auto *item = new QTableWidgetItem(cells[c]); item->setToolTip(cells[c]); table->setItem(i, c, item); }
         }
-        connect(search, &QLineEdit::textChanged, table, [table](const QString &query) {
-            for (int r = 0; r < table->rowCount(); ++r) {
-                bool match = query.trimmed().isEmpty();
-                for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r, c)->text().contains(query.trimmed(), Qt::CaseInsensitive);
-                table->setRowHidden(r, !match);
-            }
-        });
+        connect(search, &QLineEdit::textChanged, table, [table](const QString &query) { TableFit::filter(table, query.trimmed()); });
         layout->addWidget(table, 1);
         const auto profile = pp::Watcher::instance().current();
         auto *profileLabel = new QLabel(tr("Platform profile (last observed): %1").arg(profile.value_or(tr("Unknown"))));

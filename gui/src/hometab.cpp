@@ -1,6 +1,7 @@
 #include "operationevents.h"
 #include "consolelog.h"
 #include "guisettings.h"
+#include "mutedlabel.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
@@ -359,13 +360,6 @@ void HomeTab::setHealthLevel(int level) {
     healthBadge_->setProperty("healthLevel", level);
     theme::setSheet(healthBadge_, QStringLiteral("color:%1").arg(QString::fromLatin1(color)));
     healthBadge_->setToolTip(tr("Health → Overview"));
-}
-
-static QLabel *muted(const QString &text, QWidget *parent = nullptr) {
-    auto *l = new QLabel(text, parent);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
 }
 
 static QPushButton *profileButton(const QString &label, const QString &profile) {

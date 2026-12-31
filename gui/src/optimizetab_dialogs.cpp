@@ -71,7 +71,7 @@ void OptimizeTab::showAutotuneHistory() {
     });
     connect(filter,&QLineEdit::textChanged,&dlg,[table,detail](const QString &q){
         table->clearSelection(); detail->clear();
-        for(int r=0;r<table->rowCount();++r){bool match=q.isEmpty();for(int c=0;c<table->columnCount();++c)match|=table->item(r,c)->text().contains(q,Qt::CaseInsensitive);table->setRowHidden(r,!match);}
+        TableFit::filter(table, q);
     });
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
     auto *compare=buttons->addButton(tr("Compare Solver Reports…"),QDialogButtonBox::ActionRole); compare->setEnabled(names.size()>=2);
@@ -147,7 +147,7 @@ void OptimizeTab::showTransactionJournal() {
     table->setColumnWidth(0, 230); table->setColumnWidth(1, 175); table->setColumnWidth(3, 170);
     table->setSortingEnabled(true); layout->addWidget(table,1);
     connect(filter,&QLineEdit::textChanged,table,[table](const QString &q) {
-        for (int r=0;r<table->rowCount();++r) { bool match=q.isEmpty(); for (int c=0;c<table->columnCount();++c) match |= table->item(r,c)->text().contains(q,Qt::CaseInsensitive); table->setRowHidden(r,!match); }
+        TableFit::filter(table, q);
     });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject); layout->addWidget(buttons);
     dialog.exec();
@@ -177,7 +177,7 @@ void OptimizeTab::sourceWorkspace() {
         for (int c = 0; c < cells.size(); ++c) table->setItem(n, c, new QTableWidgetItem(cells.at(c)));
     }
     TableFit::apply(table); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
-    connect(search, &QLineEdit::textChanged, table, [table](const QString &q) { for (int r = 0; r < table->rowCount(); ++r) { bool match = q.isEmpty(); for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r,c)->text().contains(q, Qt::CaseInsensitive); table->setRowHidden(r, !match); } });
+    connect(search, &QLineEdit::textChanged, table, [table](const QString &q) { TableFit::filter(table, q); });
     auto *relations = new QTableWidget(0, 3); relations->setHorizontalHeaderLabels({tr("Covering setting"),tr("Required value"),tr("Covered setting")}); relations->setEditTriggers(QAbstractItemView::NoEditTriggers);
     for (const auto &entry : shadows_) {
         const auto o = entry.toObject(); for (const auto &key : o.value("keys").toArray()) {

@@ -8,6 +8,7 @@
 #include "charts.h"
 #include "diagsources.h"
 #include "profilediff.h"
+#include "tablefit.h"
 
 #include <QAbstractItemView>
 #include <QCoreApplication>
@@ -81,7 +82,7 @@ void calibrationdata::show(QWidget *parent, const QString &path, bool live) {
         const QJsonObject evidence{{"session",selected.at(0)},{"phase",selected.at(1)},{"kernel",selected.at(2)},{"power_source",selected.at(3)},{"contexts",descriptors},{"same_session_baseline_candidates",baselines},{"rows",rows}};
         sessionDetail->setPlainText(profilediff::display(evidence));
     });
-    QObject::connect(sessionSearch,&QLineEdit::textChanged,&dlg,[table,sessionDetail](const QString &q){table->clearSelection();sessionDetail->clear();for(int r=0;r<table->rowCount();++r){bool match=q.isEmpty();for(int c=0;c<table->columnCount();++c)match|=table->item(r,c)->text().contains(q,Qt::CaseInsensitive);table->setRowHidden(r,!match);}});
+    QObject::connect(sessionSearch,&QLineEdit::textChanged,&dlg,[table,sessionDetail](const QString &q){table->clearSelection();sessionDetail->clear();TableFit::filter(table, q);});
     tabs->addTab(sessionPage,tr("Measurement Sessions"));
     auto *coverage = new QTableWidget; coverage->setColumnCount(12);
     coverage->setHorizontalHeaderLabels({tr("Phase ID"), tr("Kernel"), tr("Context"), tr("Power source"), tr("Records"), tr("Latency"), tr("Throughput"), tr("Power"), tr("Memory"), tr("Unknown / nonpositive weight"),tr("Latest record"),tr("Benchmark versions")});

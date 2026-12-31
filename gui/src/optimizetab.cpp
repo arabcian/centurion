@@ -1,4 +1,5 @@
 #include "decisionmargins.h"
+#include "mutedlabel.h"
 #include "operationevents.h"
 #include "onscreen.h"
 #include "glyphs.h"
@@ -397,13 +398,6 @@ static QGroupBox *box(const QString &title, const char *objName) {
     auto *b = new QGroupBox(title);
     b->setObjectName(QString::fromLatin1(objName));
     return b;
-}
-
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
 }
 
 // The two action groups retain their order when the available row becomes narrow.
