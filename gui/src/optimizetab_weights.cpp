@@ -127,6 +127,8 @@ QList<double> OptimizeTab::goalWeights(const QString &goal) const {
 void OptimizeTab::storeAutotuneWeights(const QString &goal, const QJsonObject &weights) {
     const QList<double> def = defaultWeights(goal);
     QJsonObject w;
+    // Only what was changed is stored and sent: a weight left at its default stays free to
+    // lean towards the machine's recorded history (the helper adapts footprint, storage, load).
     for (int i = 0; i < N_WEIGHTS; ++i)
         if (weights.contains(WEIGHT_KEYS[i]) && qAbs(weights.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = weights.value(WEIGHT_KEYS[i]).toDouble();
     const QString key = QStringLiteral("autotune/weights/") + goal;
@@ -329,17 +331,9 @@ void OptimizeTab::showAutotuneWeights() {
     form->addRow(bb);
     if (dlg.exec() != QDialog::Accepted) return;
     QJsonObject w;
-    bool custom = false;
-    for (int i = 0; i < N_WEIGHTS; ++i) {
-        // Only what was changed is stored and sent: a weight left at its default stays free to
-        // lean towards the machine's recorded history (the helper adapts footprint, storage, load).
-        if (qAbs(boxes[i]->value() - def[i]) <= 1e-6) continue;
-        w[WEIGHT_KEYS[i]] = boxes[i]->value();
-        custom = true;
-    }
-    const QString key = QStringLiteral("autotune/weights/") + goal;
-    if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
-    else QSettings().remove(key);
+    for (int i = 0; i < N_WEIGHTS; ++i) w[WEIGHT_KEYS[i]] = boxes[i]->value();
+    storeAutotuneWeights(goal, w);
+    const bool custom = !autotuneWeights(goal).isEmpty();
     if (researched) QSettings().setValue(QStringLiteral("autotune/estimates"), researched->isChecked());
     const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
     if (margins != savedMargins) {
