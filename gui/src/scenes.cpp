@@ -731,6 +731,9 @@ static bool gameStarting() {
     return busy;
 }
 
+/// A game runs, is starting, or left its scene on: automatic switching keeps its hands off.
+static bool gameOwnsMachine() { return gameSessions() > 0 || gameStarting() || gameSceneActive(); }
+
 static QString bootId() {
     QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
     return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
@@ -1214,7 +1217,7 @@ scenerules::Hold SceneEngine::ruleBlocked() const {
     if (!workloadBase_.isEmpty()) return Hold::Workload;
     if (operationActive() || !pending_.isEmpty() || privileged::coSearchActive()) return Hold::Busy;
     if (calibrationHold()) return Hold::Calibration;
-    if (gameSessions() > 0 || gameStarting() || gameSceneActive()) return Hold::GameLaunch;
+    if (gameOwnsMachine()) return Hold::GameLaunch;
     if (!bootGuardReason().isEmpty() || !loginGuardReason().isEmpty()) return Hold::CrashGuard;
     // The login scene is still inside its window. A rule's own record does not hold back its return, and one left
     // by a crashed boot is judged when the next record is armed. A window that was killed cannot clear its record.
@@ -1796,7 +1799,7 @@ void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &e
     // A game scene that is still set counts too: while the session is momentarily untracked (owner exited,
     // PRE only half done) a charger flap used to drop straight to the daily scene under the running game.
     // checkGameEnd() clears an orphaned game scene after ~15 s and applies the right scene itself.
-    if (sceneplan::sourceAction(false,false,gameSessions() > 0 || gameStarting() || gameSceneActive(),true,false,false)==sceneplan::SourceAction::GameDeferred) {
+    if (sceneplan::sourceAction(false,false,gameOwnsMachine(),true,false,false)==sceneplan::SourceAction::GameDeferred) {
         if (expectedGeneration.isNull() && !deferred_)
             deferredGeneration_ = readObject(stateFile()).value("scene_generation").toString(QStringLiteral(""));
         if (!expectedGeneration.isNull()) return;
@@ -1898,7 +1901,7 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
 
 bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
                                std::function<void(const QString &, bool)> done, bool restoring, const scenes::Before &before) {
-    if (!done || !cpuLease || operationActive() || !pending_.isEmpty() || gameSessions() > 0 || gameStarting() || gameSceneActive()) return false;
+    if (!done || !cpuLease || operationActive() || !pending_.isEmpty() || gameOwnsMachine()) return false;
     const auto draft = name.isEmpty() && restoring && before.known ? std::optional<Scene>(Scene{}) : load(name);
     auto s = draft ? resolve(*draft) : std::nullopt;
     if (!s) return false;
@@ -2767,7 +2770,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             // Reset to stock stays immediate. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
             QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, c, generation = transactionId_] {
                 if (readObject(stateFile()).value("scene_generation").toString() != generation
-                    || ((autoApply_ || trackedDone_) && (gameStarting() || gameSessions() > 0 || gameSceneActive()))) {
+                    || ((autoApply_ || trackedDone_) && gameOwnsMachine())) {
                     stepDisposition_ = QStringLiteral("skipped");
                     done(true, tr("skipped (scene ownership changed before GPU reset)"));
                     return;
@@ -3008,7 +3011,7 @@ void SceneEngine::next() {
 
     // A game owns the machine if it starts during an automatic scene switch.
     // Never undo power/firmware settings under the game's new tuning ownership.
-    if ((autoApply_ || trackedDone_) && !steps_.isEmpty() && (gameSessions() > 0 || gameStarting() || gameSceneActive())) {
+    if ((autoApply_ || trackedDone_) && !steps_.isEmpty() && gameOwnsMachine()) {
         const auto reason = tr("A game started; the game owns further changes");
         log_ << reason + tr("; remaining steps skipped");
         for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"), reason);
@@ -3049,7 +3052,7 @@ void SceneEngine::finish() {
     approveSteps_ = false;
     // Keep busy through terminal signals: a synchronous listener must not overwrite
     // the current transaction or steal its tracked completion.
-    const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && (gameSessions() > 0 || gameStarting() || gameSceneActive()));
+    const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && gameOwnsMachine());
     gameTookOver_ = false;
     QString n = std::exchange(deferGpu_, QString());
     const auto cancelGpu = [this, &n](const QString &reason) {
@@ -3282,7 +3285,7 @@ void SceneEngine::gpuDeferredFire() {
         if (st.value("scene_generation").toString() == gpuDeferTransactionId_
             && st.value("gpu_pending").toString() == gpuDeferTransactionId_
             && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)
-                                 && !gameStarting() && gameSessions() == 0 && !gameSceneActive()))) {
+                                 && !gameOwnsMachine()))) {
             ++waits;
             gpuDefer_->start(1000);
             return;
@@ -3294,7 +3297,7 @@ void SceneEngine::gpuDeferredFire() {
         const auto st=readObject(stateFile());
         if (st.value("scene_generation").toString()==gpuDeferTransactionId_ &&
             st.value("gpu_pending").toString()==gpuDeferTransactionId_ &&
-            !gameStarting() && gameSessions()==0 && !gameSceneActive() &&
+            !gameOwnsMachine() &&
             (!gpuDeferAuto_ || scenepolicy::deferredGpuAllowed(gpuDeferTrigger_,auto_.enabled,auto_.rulesEnabled,auto_.paused))) {
             ++gpuDeferSleepWaits_;
             gpuDefer_->start(5000);
@@ -3328,7 +3331,7 @@ void SceneEngine::gpuDeferredFire() {
         report(true, auto_.paused ? tr("skipped (automatic scenes paused)") : tr("skipped (automatic switching disabled)"));
         return;
     }
-    if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, tr("dropped, a game started")); return; }
+    if (gpuDeferAuto_ && gameOwnsMachine()) { report(true, tr("dropped, a game started")); return; }
     // Kept while this curve waited, whether the trial ended before the delay was over or held the curve back.
     if (win_->nvidia() && (win_->nvidia()->trialKeptSince(gpuDeferSince_) || (gpuDeferTrialWaits_ && win_->nvidia()->trialKept()))) {
         report(true, tr("skipped (you kept the GPU settings under trial)"));

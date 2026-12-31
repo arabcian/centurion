@@ -40,7 +40,7 @@ void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBl
     helper("tune-helper", req, [this, argv, gameBlocks, id = transactionId_, done](bool ok, const QString &m) mutable {
         if (!ok) { done(false, tr("command not approved: %1").arg(m)); return; }
         if (transactionId_ != id || readObject(stateFile()).value("scene_generation").toString() != id
-            || (gameBlocks && (gameSessions() || gameStarting() || gameSceneActive()))) {
+            || (gameBlocks && gameOwnsMachine())) {
             done(false, tr("scene ownership changed before launch; command not started")); return;
         }
         const auto program = argv.takeFirst();
@@ -63,6 +63,14 @@ void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
         launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, autoApply_ || trackedDone_, std::move(done));
     };
     steps_.append({"Hook · " + phase, std::move(step), phase == "before"});
+}
+
+/// Why a recovery step must leave the machine as it is; `game` names what a game stands in the way of.
+static QString recoveryHeld(const QString &game) {
+    if (gameOwnsMachine()) return game;
+    if (calibrationHold()) return SceneEngine::tr("Calibration is active");
+    if (privileged::coSearchActive()) return SceneEngine::tr("Curve search is active");
+    return {};
 }
 
 void SceneEngine::enqueueChecks(const Scene &s, QString before) {
@@ -166,9 +174,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
                 return;
             }
             QString reason;
-            if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game owns the power profile");
-            else if (calibrationHold()) reason = tr("Calibration is active");
-            else if (privileged::coSearchActive()) reason = tr("Curve search is active");
+            if (const auto held = recoveryHeld(tr("Game owns the power profile")); !held.isEmpty()) reason = held;
             else if (!current || current->isEmpty()) reason = tr("Cannot read the current power profile");
             else if (*current != want) reason = tr("Profile changed externally to %1 (expected %2)").arg(*current,want);
             else if (pp::tlpManagesProfile()) reason = tr("TLP manages the power profile");
@@ -196,9 +202,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
             }
             userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
                 QString reason;
-                if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game is active");
-                else if (calibrationHold()) reason = tr("Calibration is active");
-                else if (privileged::coSearchActive()) reason = tr("Curve search is active");
+                if (const auto held = recoveryHeld(tr("Game is active")); !held.isEmpty()) reason = held;
                 else if (readObject(stateFile()).value("scene_generation").toString() != transactionId_)
                     reason = tr("Another scene has taken over");
                 else if (!r.value("ok").toBool()) reason = tr("Cannot read screen brightness");
@@ -310,7 +314,7 @@ void SceneEngine::commitStudio(const QString &previous, bool success) {
 void SceneEngine::pushScene(const QString &name) {
     auto state = readObject(stateFile());
     const QString gen = state.value("scene_generation").toString();
-    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || gen.isEmpty()
+    if (operationActive() || gameOwnsMachine() || calibrationHold() || gen.isEmpty()
         || !validName(state.value("active").toString()) || active() == name || stack_.size() >= 16) {
         Q_EMIT finished({},false,{tr("Temporary scene needs an idle, different active scene (maximum depth 16)")}); return;
     }
@@ -319,7 +323,7 @@ void SceneEngine::pushScene(const QString &name) {
 }
 
 void SceneEngine::popScene() {
-    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold()
+    if (operationActive() || gameOwnsMachine() || calibrationHold()
         || (stack_.isEmpty() && workloadBase_.isEmpty())
         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
         Q_EMIT finished({},false,{tr("No owned temporary scene to restore")}); return;
@@ -344,7 +348,7 @@ bool SceneEngine::policyAllowed() const {
     return !operationActive() && !auto_.paused && !startupPending_ && !loginAfterCalibration_
         && !flapHold_ && !candidate_ && pending_.isEmpty()
         && !privileged::coSearchActive() && !calibrationHold() && bootGuardReason().isEmpty()
-        && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
+        && loginGuardReason().isEmpty() && !gameOwnsMachine()
         && onAc().value_or(false) && !partialBlocksPolicy(state)
         && state.value("scene_generation").toString() == activeGeneration_;
 }
