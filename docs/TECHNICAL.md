@@ -81,6 +81,7 @@ preset from the GUI — enabling the service early is harmless.
     /usr/bin/centurion-cooltest                            cooling test (user)
     /usr/bin/centurion-cpustress  centurion-gpustress      CPU and GPU stability tests (user)
     /usr/bin/centurion-safe-mode                           everything back to safe values
+    /usr/bin/centurion-purge                               deletes stored data, chosen by tool or kind
     /usr/bin/centurion-collect                             hardware report; runs collect/lpm-collect.sh below
     /usr/libexec/centurion/
         legion-profile-helper  fwattr-helper  ryzen-co-helper
