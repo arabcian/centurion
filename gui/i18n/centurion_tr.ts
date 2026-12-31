@@ -6274,6 +6274,14 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>%1 sahnesi</translation>
         </message>
         <message>
+            <source>Not applied with these values from the unlocked window</source>
+            <translation>Kilidi açık pencereden bu değerlerle uygulanmadı</translation>
+        </message>
+        <message>
+            <source>Game launches</source>
+            <translation>Oyun başlatmaları</translation>
+        </message>
+        <message>
             <source>Not approved with these values: %1</source>
             <translation>Bu değerlerle onaylanmadı: %1</translation>
         </message>
@@ -9103,6 +9111,9 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
         <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
         <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>This bundle changes settings when a game starts (scene: %1, CPU curve: %2, GPU curve: %3). Turn that on here?</source><translation>Bu paket oyun başlarken ayar değiştiriyor (sahne: %1, CPU eğrisi: %2, GPU eğrisi: %3). Bu burada da açılsın mı?</translation></message>
         <message><source>This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?</source><translation>Bu paket sahneleri otomatik değiştiriyor (adaptör: %1, pil: %2, uygulama kuralı: %3). Otomatik geçiş burada da açılsın mı?</translation></message>
         <message>
             <source>Copilot + F…</source>
@@ -15175,8 +15186,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Apply the selected saved profile to the GPU as-is. Available while the GUI is locked.</source>
-            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Arayüz kilitliyken de kullanılabilir.</translation>
+            <source>Apply the selected saved profile to the GPU as-is. While the window is locked, a new or changed profile asks for the unlock PIN.</source>
+            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Pencere kilitliyken yeni ya da değişmiş bir profil kilit PIN'ini sorar.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -20622,8 +20633,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Uncore saatinin alt frekans sınırı. Yükseltmek (üst sınıra kadar), boşta kaldıktan sonra ring/bellek yolunun yeniden hızlanma gecikmesini kaldırır; gecikmeye duyarlı oyunlarda kare süresi tutarlılığına küçük ama ölçülebilir katkı sağlar. Bedeli boşta paket gücüdür. Pilde fabrika minimumunda bırakın.</translation>
         </message>
         <message>
-            <source>Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl', where it names one. The CPU follows the lower of the two interfaces.</source>
-            <translation>Paketin sürekli güç sınırı; her iki RAPL arayüzüne de yazılır (MSR intel-rapl ve MMIO intel-rapl-mmio). Legion'da EC, PL1'i firmware'in 'ppt_pl1_spl' özniteliği üzerinden de programlar ve platform-profili her değiştiğinde yeniden yazar. Bu nedenle Firmware Attributes sekmesindeki Custom profili tercih edin; bu satırı testlerde veya bu özniteliği olmayan makinelerde kullanın. Daha düşük sınır = daha serin/sessiz; yeterli soğutma varsa daha yüksek sınır = daha yüksek sürekli tüm çekirdek frekansı. En yüksek değer, donanım yazılımının 'ppt_pl1_spl' için bildirdiği değerdir (bildiriyorsa). İşlemci iki arayüzden düşük olanına uyar.</translation>
+            <source>Package sustained power limit, written to both RAPL interfaces (MSR intel-rapl and MMIO intel-rapl-mmio). On a Legion the EC also programs PL1 through the firmware attribute 'ppt_pl1_spl' and re-programs it on every platform-profile change, so prefer the Firmware Attributes tab (Custom profile) and use this row for testing or on machines without that attribute. Lower = cooler and quieter, higher = more sustained all-core clock if cooling allows. The highest value is the one the firmware names for 'ppt_pl1_spl'; where it names none, the CPU's rated power or the value at startup, whichever is higher. The CPU follows the lower of the two interfaces.</source>
+            <translation>Paketin sürekli güç sınırı; her iki RAPL arayüzüne de yazılır (MSR intel-rapl ve MMIO intel-rapl-mmio). Legion'da EC, PL1'i firmware'in 'ppt_pl1_spl' özniteliği üzerinden de programlar ve platform-profili her değiştiğinde yeniden yazar. Bu nedenle Firmware Attributes sekmesindeki Custom profili tercih edin; bu satırı testlerde veya bu özniteliği olmayan makinelerde kullanın. Daha düşük sınır = daha serin/sessiz; yeterli soğutma varsa daha yüksek sınır = daha yüksek sürekli tüm çekirdek frekansı. En yüksek değer, donanım yazılımının 'ppt_pl1_spl' için bildirdiği değerdir; bildirmiyorsa işlemcinin anma gücü ile açılıştaki değerden büyük olanıdır. İşlemci iki arayüzden düşük olanına uyar.</translation>
         </message>
         <message><source>The firmware has switched turbo off, so the CPU stays at its base clock. Linux cannot switch it back on; another power profile or the BIOS setup may.</source><translation>Donanım yazılımı turboyu kapatmış, bu yüzden işlemci temel saatinde kalıyor. Linux bunu yeniden açamaz; başka bir güç profili veya BIOS ayarı açabilir.</translation></message>
         <message>
@@ -52444,14 +52455,16 @@ Kayıt kimliği: %6
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
 • Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
 • Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
-• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
+• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
+• GPU profile: apply it once on the GPU Curve page, and again after its values change.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
 • Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
 • Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
-• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
+• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır. GPU eğrisi varsa, eğri yazılana kadar (yaklaşık 20 sn) kilidi açık tutun.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
+• GPU profili: GPU Eğrisi sayfasında bir kez, değerleri değişirse yeniden uygulayın.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         </message>
         <message>
@@ -52465,6 +52478,14 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         <message>
             <source>Open Scenes</source>
             <translation>Sahneler'i aç</translation>
+        </message>
+        <message>
+            <source>GPU profile</source>
+            <translation>GPU profili</translation>
+        </message>
+        <message>
+            <source>Open GPU Curve</source>
+            <translation>GPU Eğrisi'ni aç</translation>
         </message>
         <message>
             <source>Open CPU Curve</source>
@@ -52554,8 +52575,8 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <translation>Sahneler: %1</translation>
         </message>
         <message>
-            <source>Startup and CPU settings: %1</source>
-            <translation>Açılış ve CPU ayarları: %1</translation>
+            <source>Startup, CPU and GPU settings: %1</source>
+            <translation>Açılış, CPU ve GPU ayarları: %1</translation>
         </message>
         <message>
             <source>Waiting for your approval. %1</source>

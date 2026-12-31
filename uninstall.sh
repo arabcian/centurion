@@ -53,6 +53,10 @@ if [[ -x "$PREFIX/libexec/centurion/tune-helper" ]]; then
     th="$PREFIX/libexec/centurion/tune-helper"
     if [[ ! -L $th && $(stat -c '%u' "$th") == 0 && $(( 0$(stat -c '%a' "$th") & 022 )) == 0 ]]; then
         printf '%s' '{"op":"restore"}' | "$th" >/dev/null || echo "warning: tune restore failed; some knobs may stay changed until reboot" >&2
+        # Health > Misc settings have a record of their own.
+        if [[ -e /var/lib/centurion/testing-changes.json ]]; then
+            printf '%s' '{"op":"testing_restore","all":true}' | "$th" >/dev/null || echo "warning: Misc restore failed; some settings may stay changed until reboot" >&2
+        fi
     else
         echo "warning: $th is not root-owned/safe — skipping restore" >&2
     fi

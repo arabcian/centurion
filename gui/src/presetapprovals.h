@@ -36,7 +36,7 @@ BootCopy boot();
 
 /// Something that waits for the user's approval.
 struct Waiting {
-    enum Kind { Preset, Startup, Scene, CpuTrial } kind = Preset;
+    enum Kind { Preset, Startup, Scene, CpuTrial, GameGpu } kind = Preset;
     QString name, reason, usedBy;
     bool approvable = false;  // its values are at hand: they can be approved from the list, without applying them
 };
@@ -47,7 +47,7 @@ struct Report {
 /// What the list can do; every one is needed.
 struct Actions {
     std::function<void(std::function<void(const Report &)>)> collect;
-    /// Gets the page id: "Optimizations", "Scenes" or "Ryzen Curve".
+    /// Gets the page id: "Optimizations", "Scenes", "Ryzen Curve" or "NVIDIA Curve".
     std::function<void(const QString &page)> openPage;
     std::function<void(const QString &name)> reviewPreset;
     /// Shows the values of these presets over `window` and approves the ones the user confirms, then calls `done`

@@ -95,6 +95,12 @@ check(len(installed) > 50 and '/etc/xdg/autostart/centurion.desktop' in installe
 for path in sorted(installed - removed):
     check(path.startswith('/usr/libexec/centurion/'), f'uninstall.sh leaves {path}')
 
+# Removing the program puts back what Optimize and Health > Misc changed, while the helper is still there.
+for recipe in (SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', 'packaging/arch/centurion-experimental-git/centurion.install'):
+    text = read(recipe)
+    for request in ('{"op":"restore"}', '{"op":"testing_restore","all":true}'):
+        check(request in text, f'{recipe} does not send {request} on removal')
+
 # The boot guard writes /run/centurion/debugfs.json, and stopping it must not take the state of the other services along.
 guard = read('packaging/systemd/centurion-boot-guard.service').splitlines()
 check({'RuntimeDirectory=centurion', 'RuntimeDirectoryPreserve=yes'} <= set(guard), 'centurion-boot-guard.service cannot write /run/centurion, or empties it')

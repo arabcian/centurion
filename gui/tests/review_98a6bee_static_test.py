@@ -22,7 +22,7 @@ def f02_a_scene_never_ends_or_overwrites_a_running_trial():
     # The engine's own start no longer cancels trials; only an external scene (already written) does.
     assert 'connect(scenes_, &SceneEngine::started, this, endTrials)' not in mainwindow
     assert 'connect(scenes_, &SceneEngine::activeSceneChanged' in mainwindow
-    gpu = body(scenes, 'addStep("GPU curve"', 'helper("nvcurve-root-helper", {{"op", "apply_named_profile"}')
+    gpu = body(scenes, 'addStep("GPU curve"', 'helper("nvcurve-root-helper", scenes::gpuCurveRequest(c.name)')
     assert 'win_->nvidia()->trialActive()' in gpu and 'stepDisposition_ = QStringLiteral("skipped")' in gpu
     deferred = body(scenes, 'the NVIDIA tab is still busy after waiting', '++deferredInFlight_')
     assert 'trialActive()' in deferred
