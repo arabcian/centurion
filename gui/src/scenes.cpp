@@ -2573,11 +2573,6 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     recoveryNeeded_ = false;
     deferGpu_ = waitingGpu;
     gpuDeferBlocker_.clear();
-    if (!ownsScene) {
-        gpuDeferBlocker_ = tr("Could not record scene ownership");
-        incomplete_ = true;
-        log_ << tr("Could not record scene ownership");
-    }
     if (!s.name.isEmpty()) Q_EMIT started(s.name);  // empty: only what a search changed is put back, no scene
     Q_EMIT transactionState(transactionId_, current_, {}, QStringLiteral("started"), {});
     if (!deferGpu_.isEmpty()) emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_pending"),
