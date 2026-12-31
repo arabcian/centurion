@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include "memtestbox.h"
 #include "dimmtemperatures.h"
@@ -32,12 +33,6 @@ namespace {
 constexpr int STUCK_GRACE_S = 120;  // stressapptest ends itself; one still running this long after is killed
 constexpr int SETTLE_MS = 3000;     // kernel events reach onFault ~1.5 s after they are logged (HealthTab debounce): wait for them
 
-QString findTool(const QString &name) {
-    QString p = QStandardPaths::findExecutable(name);
-    if (p.isEmpty()) p = QStandardPaths::findExecutable(name, {QStringLiteral("/usr/sbin"), QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-    return p;
-}
-
 qint64 memlockBytes() {
     rlimit r{};
     if (getrlimit(RLIMIT_MEMLOCK, &r) != 0 || r.rlim_cur == RLIM_INFINITY) return -1;
@@ -58,7 +53,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(frame);
 
     for (const auto t : {memtest::Tool::Stressapptest, memtest::Tool::Builtin, memtest::Tool::Memtester}) {
-        program_ = findTool(memtest::toolName(t));
+        program_ = testcard::findTool(memtest::toolName(t), {QStringLiteral("/usr/sbin")});
         if (!program_.isEmpty()) { tool_ = t; break; }
     }
     if (tool_ == memtest::Tool::None) {
@@ -134,6 +129,16 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
     connect(ticker_, &QTimer::timeout, this, &MemTestBox::tick);
+
+    // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
+    const QJsonArray crashed = memtest::settle(diagsrc::bootId());
+    if (!crashed.isEmpty()) {
+        const QString msg = tr("The machine went down during the memory test (%1). Do not trust these memory timings until a full test passes.")
+                                .arg(biosText(crashed.last().toObject().value(QStringLiteral("bios")).toObject()));
+        status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, msg.toHtmlEscaped()));
+        status_->setVisible(true);
+        QTimer::singleShot(0, this, [this, msg] { Q_EMIT alert(tr("Memory test: the machine went down"), msg); });
+    }
     fill();
 }
 
@@ -141,6 +146,11 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
 // process and emits finished() into them. Cut the slots first, as CoolingPage does.
 MemTestBox::~MemTestBox() {
     for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
+    if (proc_) {
+        running_[QStringLiteral("verdict")] = memtest::verdictName(memtest::Verdict::Incomplete);
+        running_[QStringLiteral("seconds")] = elapsed_.elapsed() / 1000;
+        memtest::store(running_);
+    }
 }
 
 void MemTestBox::setKernelLog(bool live) {
@@ -203,6 +213,10 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     dimmAtError_ = {};
     firstErrorSecond_ = -1;
     stopped_ = cancelled_ = false;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    running_ = {{"id", now}, {"t", now}, {"boot", diagsrc::bootId()}, {"tool", memtest::toolName(tool_)}, {"mib", p.mib},
+                {"verdict", "running"}, {"bios", bios}};
+    memtest::store(running_);  // left behind if the machine goes down
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
     operations::notifyChanged();
@@ -273,6 +287,7 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     settling_ = false;
     const memtest::Verdict v = memtest::verdict(run_state_, tool_, exitCode, crashed, stopped_, cancelled_, mce_);
     QJsonObject result{
+        {QStringLiteral("id"), running_.value("id")}, {QStringLiteral("boot"), running_.value("boot")},
         {QStringLiteral("t"), QDateTime::currentSecsSinceEpoch()}, {QStringLiteral("tool"), memtest::toolName(tool_)},
         {QStringLiteral("mib"), plan_.mib}, {QStringLiteral("seconds"), seconds},
         {QStringLiteral("verdict"), memtest::verdictName(v)}, {QStringLiteral("errors"), run_state_.errors},
@@ -292,7 +307,7 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
         result.insert("first_error_second", firstErrorSecond_);
         result.insert("dimm_near_error_c", dimmAtError_);
     }
-    const bool saved = memtest::append(result);
+    const bool saved = memtest::store(result);
     proc_->deleteLater();
     proc_ = nullptr;
     operations::notifyChanged();
@@ -344,13 +359,14 @@ void MemTestBox::fill() {
     for (qsizetype i = all.size() - 1; i >= 0; --i) {
         const QJsonObject o = all.at(i).toObject();
         const QString v = o.value(QStringLiteral("verdict")).toString();
-        const QString shown = v == QLatin1String("pass") ? tr("pass") : v == QLatin1String("fail") ? tr("fail") : tr("incomplete");
+        const QString shown = v == QLatin1String("pass") ? tr("pass") : v == QLatin1String("fail") ? tr("fail")
+                            : v == QLatin1String("crashed") ? tr("machine went down") : v == QLatin1String("running") ? tr("running") : tr("incomplete");
         auto *it = new QTreeWidgetItem({
             QDateTime::fromSecsSinceEpoch(o.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
             o.value(QStringLiteral("tool")).toString(), tr("%1 MiB").arg(o.value(QStringLiteral("mib")).toInteger()),
-            tr("%n min", nullptr, int(o.value(QStringLiteral("seconds")).toInteger() / 60)), shown,
+            v == QLatin1String("crashed") || v == QLatin1String("running") ? QStringLiteral("-") : tr("%n min", nullptr, int(o.value(QStringLiteral("seconds")).toInteger() / 60)), shown,
             biosText(o.value(QStringLiteral("bios")).toObject())});
-        const char *color = v == QLatin1String("pass") ? theme::OK : v == QLatin1String("fail") ? theme::DANGER : theme::MUTED;
+        const char *color = v == QLatin1String("pass") ? theme::OK : v == QLatin1String("fail") || v == QLatin1String("crashed") ? theme::DANGER : theme::MUTED;
         it->setForeground(4, QColor(QLatin1String(color)));
         QStringList thermal;
         const auto peaks = o.value("dimm_peak_c").toObject();

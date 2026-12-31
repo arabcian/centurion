@@ -1,7 +1,7 @@
 //! sysadmin-helper / sysadmin-config-helper: the system changes Health → System tools and the Health pages offer.
 //! The two binaries split the operations (see src/bin/sysadmin-helper.rs): CONFIG_OPS go through
 //! sysadmin-config-helper (com.centurion.sysadmin.config, the password every time), the rest through
-//! sysadmin-helper (com.centurion.sysadmin, the password then polkit's keep window).
+//! sysadmin-helper (com.centurion.sysadmin, the password every time too).
 //! Every operation has a fixed target:
 //!   - one-shot actions (TRIM, drop caches, a SMART self-test, load / unload a module);
 //!   - a fixed table of runtime sysfs knobs, each with its own value check (`sysfs_set`);
@@ -79,6 +79,20 @@ fn shell_assignment_ok(line: &str) -> bool {
             v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.,:/+=-".contains(&b)) && tail(t)
         }
     }
+}
+
+/// Whether a line added to OpenRC's conf.d/modules is one of its own settings with plain module arguments. OpenRC
+/// sources the file and runs the arguments through `eval`, so a `;` inside the quotes, PATH= or LD_PRELOAD= would
+/// run a command as root.
+fn openrc_modules_line_ok(line: &str) -> bool {
+    let Some((name, rest)) = line.split_once('=') else { return false };
+    let known = name == "modules" || name.starts_with("modules_")
+        || name.strip_prefix("module_").is_some_and(|n| n.ends_with("_args") || n.contains("_args_"));
+    let value = match rest.as_bytes().first() {
+        Some(&q @ (b'"' | b'\'')) => rest[1..].split(q as char).next().unwrap_or(""),
+        _ => rest.split(char::is_whitespace).next().unwrap_or(""),
+    };
+    known && value.bytes().all(|b| b.is_ascii_alphanumeric() || b" \t_.,:/+=@%-".contains(&b))
 }
 
 fn module_name_ok(s: &str) -> bool {
@@ -236,7 +250,7 @@ pub fn validate(kind: Kind, text: &str) -> Result<(), String> {
 const SYSCTL_DENY: &[&str] = &[
     "kernel.modprobe", "kernel.poweroff_cmd", "kernel.hotplug", "kernel.usermodehelper.", "kernel.kptr_restrict", "kernel.yama.ptrace_scope",
     "kernel.unprivileged_bpf_disabled", "kernel.perf_event_paranoid", "fs.protected_", "kernel.randomize_va_space",
-    "kernel.modules_disabled", "kernel.dmesg_restrict", "kernel.kexec_load_disabled", "fs.suid_dumpable",
+    "kernel.modules_disabled", "kernel.dmesg_restrict", "kernel.kexec_load_disabled", "fs.suid_dumpable", "fs.binfmt_misc.",
 ];
 
 /// The modprobe `install` / `remove` commands accepted: only the "never load this module" idiom.
@@ -272,7 +286,13 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
         let previous = config_lines(kind, old);
         let known: std::collections::HashSet<&str> = previous.iter().map(|(_, line)| line.trim()).collect();
         for (n, line) in config_lines(kind, new) {
-            if !known.contains(line.trim()) { check_modprobe_hook(n, line.trim())?; }
+            if known.contains(line.trim()) { continue; }
+            // modprobe drops a backslash and reads `in\stall` as `install`; only one that continues a line is needed.
+            if line.contains('\\') {
+                return Err(format!("line {n}: a backslash is accepted only at the end of a line, to continue it: {}",
+                                   line.chars().take(80).collect::<String>()));
+            }
+            check_modprobe_hook(n, line.trim())?;
         }
     }
     if kind == Kind::Udev {
@@ -292,7 +312,11 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
                 if sysctl_key_denied(k, v) { return bad("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"); }
             },
             Kind::Modprobe => check_modprobe_hook(n, line)?,
-            Kind::Udev | Kind::ModulesLoad | Kind::Fstab | Kind::ShellVars => {}
+            Kind::ShellVars => if !openrc_modules_line_ok(line) {
+                return bad("only modules, modules_*, module_*_args and module_*_args_* with plain module arguments are accepted here \
+                            (OpenRC runs this file as root)");
+            },
+            Kind::Udev | Kind::ModulesLoad | Kind::Fstab => {}
         }
     }
     Ok(())
@@ -311,7 +335,7 @@ fn check_modprobe_hook(n: usize, line: &str) -> Result<(), String> {
 fn current_text(c: &Conf) -> String { std::fs::read_to_string(c.path).unwrap_or_default() }
 
 fn find_bin(name: &str) -> Option<PathBuf> {
-    BIN_DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p))
+    crate::trusted_bin(BIN_DIRS, name)
 }
 
 /// Runs a trusted system binary with a clean environment; (success, stdout+stderr), killed after `secs`.
@@ -672,6 +696,7 @@ mod tests {
     #[test]
     fn a_denied_sysctl_key_in_another_spelling_is_denied() {
         for line in ["kernel//modprobe=/x", "kernel..modprobe=/x", "/kernel/modprobe=/x", ".kernel.modprobe=/x",
+                     "fs.binfmt_misc.register=:x:M::x::/x:C", "fs/binfmt_misc/register=:x:M::x::/x:C", "fs.binfmt*.register=x",
                      "net/../kernel/modprobe=/x", "net/ipv4/../../kernel/core_pattern=|/x"] {
             assert!(new_lines_allowed(Kind::Sysctl, "", line).is_err(), "{line}");
         }
@@ -743,6 +768,31 @@ mod tests {
                     "1x=\"a\"", "modules=\"a", "m='a'b", "modules=a&&b", "modules=\"a\\\"\""] {
             assert!(validate(Kind::ShellVars, bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn openrc_module_lines_cannot_carry_a_command() {
+        let ok = |o: &str, n: &str| new_lines_allowed(Kind::ShellVars, o, n).is_ok();
+        for good in ["modules=\"zenpower ryzen_smu\"", "modules_6_12=\"a\" # c", "modules=loop", "module_nvidia_args='NVreg_X=1 y=a,b:c'",
+                     "module_loop_args_6_12=\"max_loop=8\""] { assert!(ok("", good), "{good}"); }
+        for bad in ["module_loop_args=\"max_loop=8; touch /x\"", "module_loop_args='a|b'", "module_loop_args=\"a & b\"", "module_loop_args='$(id)'",
+                    "module_loop_args='`id`'", "module_loop_args='a > /etc/x'", "PATH=/tmp", "LD_PRELOAD=\"/tmp/x.so\"", "module_args_=a"] {
+            assert!(!ok("", bad), "{bad}");
+        }
+        // The file's own lines stay as they are.
+        assert!(ok("FOO=\"a;b\"\n", "FOO=\"a;b\"\nmodules=\"loop\"\n"));
+    }
+
+    #[test]
+    fn a_backslash_cannot_hide_a_modprobe_command() {
+        let ok = |o: &str, n: &str| new_lines_allowed(Kind::Modprobe, o, n).is_ok();
+        assert!(ok("", "options foo a=1 \\\n b=2\nblacklist bar\n"));
+        for bad in ["in\\stall foo /bin/sh -c id", "options foo bar\\\\\nin\\stall foo /bin/sh -c id", "# note\\\\\nin\\stall foo /bin/sh",
+                    "options foo bar\\\\\n"] { assert!(!ok("", bad), "{bad}"); }
+        // A backslash the file already had does not block another change, but nothing can be hung on it.
+        let old = "options foo path=a\\b\n";
+        assert!(ok(old, "options foo path=a\\b\nblacklist bar\n"));
+        assert!(!ok("options foo bar\\\\\nblacklist x\n", "options foo bar\\\\\nin\\stall foo /bin/sh\nblacklist x\n"));
     }
 
     #[test]

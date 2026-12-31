@@ -376,7 +376,7 @@ fn vr_read(m: &Msr, cmd: u64) -> io::Result<u64> {
     // Never overwrite a command another agent (BIOS/SMM, other tool) still has in flight.
     m.wait_idle(MSR_VR_MAILBOX_IF, VR_RUN)?;
     m.write(MSR_VR_MAILBOX_IF, cmd | VR_RUN)?;
-    m.wait_idle(MSR_VR_MAILBOX_IF, VR_RUN)?;
+    m.wait_done(MSR_VR_MAILBOX_IF, VR_RUN)?;
     m.read(MSR_VR_MAILBOX_DATA)
 }
 
@@ -485,7 +485,13 @@ impl Msr {
             if v & busy == 0 { return Ok(v); }
             if i < 100 { std::hint::spin_loop(); } else { std::thread::sleep(std::time::Duration::from_micros(10)); }
         }
-        Err(io::Error::new(io::ErrorKind::TimedOut, "mailbox stays busy (bit 63) — command not sent"))
+        Err(io::Error::new(io::ErrorKind::TimedOut, format!("mailbox stays busy (bit {}) — command not sent", busy.trailing_zeros())))
+    }
+    /// `wait_idle` for a command that is already sent: a timeout now must not read as "nothing written".
+    fn wait_done(&self, reg: u64, busy: u64) -> io::Result<u64> {
+        self.wait_idle(reg, busy).map_err(|e| if e.kind() == io::ErrorKind::TimedOut {
+            io::Error::new(io::ErrorKind::TimedOut, format!("mailbox did not complete the command (bit {} stays set) — result unknown", busy.trailing_zeros()))
+        } else { e })
     }
     /// One OC-mailbox transaction with the run/busy protocol (bit 63) the kernel's
     /// intel_turbo_max_3 driver uses: wait idle → write → wait for completion → response.
@@ -494,10 +500,7 @@ impl Msr {
     fn oc_cmd(&self, cmd: u64) -> io::Result<u64> {
         self.wait_idle(MSR_OC_MAILBOX, 1 << 63)?;
         self.write(MSR_OC_MAILBOX, cmd)?;
-        // The command is already sent here: a timeout now must not read as "nothing written".
-        self.wait_idle(MSR_OC_MAILBOX, 1 << 63).map_err(|e| if e.kind() == io::ErrorKind::TimedOut {
-            io::Error::new(io::ErrorKind::TimedOut, "mailbox did not complete the command (bit 63 stays set) — result unknown")
-        } else { e })
+        self.wait_done(MSR_OC_MAILBOX, 1 << 63)
     }
     /// One OC-mailbox round trip, atomic against every other user of this
     /// lock (GUI helper, daemon, CLI).
@@ -1685,20 +1688,56 @@ fn msr_cpus() -> Vec<usize> {
     v
 }
 
-fn step(results: &mut Vec<Value>, what: String, r: Result<String, String>) -> bool {
+fn result_row(what: String, r: Result<String, String>) -> Value {
     let ok = r.is_ok();
-    results.push(match r { Ok(m) => json!({"what": what, "ok": true, "message": m}),
-                           Err(m) => json!({"what": what, "ok": false, "message": m}) });
-    ok
+    json!({"what": what, "ok": ok, "message": r.unwrap_or_else(|e| e)})
 }
-
-/// The last result took effect only partly: still ok, but to be shown as a warning.
-fn mark_warning(results: &mut [Value]) { if let Some(r) = results.last_mut() { r["warn"] = json!(true); } }
 
 const VIA_KERNEL: &str = " (through the kernel driver: MSR writes are blocked)";
 
 /// What `apply_ex` must write back to undo one successful (or unverified) write.
 enum Undo { Volt(u64, u64), Icc(u64, u64), Msr(u64, u64), Mchbar(u64), MsrCpu(usize, u64, u64), File(std::path::PathBuf, String) }
+
+impl Undo {
+    /// Puts the old value back. A register that still holds it (the write was refused: locked by the firmware) is
+    /// not written again: that would be refused too, and a CPU nothing was changed on would be reported as being
+    /// in an unknown state.
+    fn revert(self, msr: &Msr) -> Result<String, String> {
+        match self {
+            Undo::Volt(idx, cur) => match msr.mailbox_rmw(uv_read_cmd(idx), |c| (c & 0xFFFF_FFFF != cur & 0xFFFF_FFFF).then(|| uv_write_cmd_keep(idx, offset_ticks(cur), c))).map_err(|e| err_str(&e)) {
+                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} mV unchanged", decode_mv(cur))),
+                Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & 0xFFFF_FFFF == cur & 0xFFFF_FFFF => Ok(format!("{:.2} mV restored", decode_mv(cur))),
+                Ok(Rmw::Done { back, .. }) => Err(format!("readback {:.2} mV, wanted {:.2} mV", decode_mv(back), decode_mv(cur))),
+                Ok(_) => Err("mailbox refused the undo".into()),
+                Err(e) => Err(e),
+            },
+            Undo::Icc(idx, cur) => match msr.mailbox_rmw(icc_read_cmd(idx), |c| ((c ^ cur) & (ICC_MAX_FIELD | ICC_UNLIMITED) != 0).then(|| icc_write_cmd(idx, cur) | (cur & ICC_UNLIMITED))).map_err(|e| err_str(&e)) {
+                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} A unchanged", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
+                Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & (ICC_MAX_FIELD | ICC_UNLIMITED) == cur & (ICC_MAX_FIELD | ICC_UNLIMITED) => Ok(format!("{:.2} A restored", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
+                Ok(_) => Err("readback differs after undo".into()),
+                Err(e) => Err(e),
+            },
+            Undo::Msr(reg, val) if msr.read(reg).is_ok_and(|v| v == val) => Ok(format!("{reg:#x} unchanged")),
+            Undo::Msr(reg, val) => msr.write(reg, val).map_err(|e| err_str(&e))
+                .and_then(|_| if msr.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("{reg:#x} restored")) } else { Err(format!("{reg:#x}: readback differs (locked?)")) }),
+            Undo::Mchbar(val) => mchbar_limits()
+                .and_then(|m| { m.write64(val); if m.read64() == val { Ok("MCHBAR restored".into()) } else { Err("MCHBAR readback differs".into()) } }),
+            Undo::MsrCpu(cpu, reg, val) => Msr::open_cpu(cpu, true).map_err(|e| err_str(&e))
+                .and_then(|m| {
+                    if m.read(reg).is_ok_and(|v| v == val) { return Ok(format!("cpu{cpu} {reg:#x} unchanged")); }
+                    m.write(reg, val).map_err(|e| err_str(&e))?;
+                    if m.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("cpu{cpu} {reg:#x} restored")) } else { Err(format!("cpu{cpu} {reg:#x}: readback differs")) } }),
+            Undo::File(f, old) if read_trim(&f).is_ok_and(|v| v == old) => Ok(format!("{old} unchanged")),
+            Undo::File(f, old) => crate::sysfs_write(&f, old.as_bytes()).map_err(|e| format!("{}: {e}", f.display()))
+                .and_then(|_| if read_trim(&f)? == old { Ok(format!("{old} restored")) } else { Err("readback differs".into()) }),
+        }
+    }
+}
+
+/// The MCHBAR copy of the package power limits, writable.
+fn mchbar_limits() -> Result<Mmio, String> {
+    mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))
+}
 
 /// Applies a pre-validated profile: voltage, IccMax, TCC offset, then power.
 /// Fields are independent here (the daemon re-applies every tick, so one locked field must not
@@ -1732,9 +1771,6 @@ fn apply_ex(p: &Profile, rollback: bool, whole: bool) -> Value {
         Ok(l) => l,
         Err(e) => return json!({"ok": false, "state": "original", "error": e}),
     };
-    let mut results = Vec::new();
-    let mut all = true;
-    let mut undo: Vec<(String, Undo)> = Vec::new();
     let msr = match Msr::open(true) {
         Ok(m) => m,
         Err(e) => return json!({"ok": false, "error": format!("/dev/cpu/0/msr: {}", err_str(&e))}),
@@ -1753,499 +1789,476 @@ fn apply_ex(p: &Profile, rollback: bool, whole: bool) -> Value {
         uv_stock = stock_load();
         if whole { full = with_every_plane(p); &full } else { p }
     };
-
-    // First, so that a field of this profile that covers only part of a group is written over the firmware's values.
     let firmware = if p.restore.is_empty() && p.pkg_cstate_limit.is_none() { Value::Null } else { stock_load() };
-    for &g in &p.restore {
-        let mut files: Vec<(std::path::PathBuf, String)> = Vec::new();
-        let mut warn = false;
-        let r = match g {
-            "cstate" => (|| {
+
+    let mut a = Applier { p, msr: &msr, stock, uv_stock, firmware, results: Vec::new(), undo: Vec::new(), warn: false };
+    a.write_all();
+    let Applier { results, undo, .. } = a;
+    let all = results.iter().all(|r| r["ok"] == true);
+    if all || !rollback { return json!({"ok": all, "results": results}); }
+    // Put back what was written, newest first; report each undo.
+    let rolled: Vec<Value> = undo.into_iter().rev().map(|(what, u)| result_row(what, u.revert(&msr))).collect();
+    let clean = rolled.iter().all(|r| r["ok"] == json!(true)) && !p.lock_power;
+    json!({"ok": false, "results": results, "rollback": rolled,
+           "state": if clean { "original" } else { "unknown" },
+           "note": if p.lock_power { "lock_power may already have locked the power limit: it stays until reset/reboot" } else { "" }})
+}
+
+/// One run of `apply_ex`: a function per field, which records what it is about to change in `undo` before it
+/// writes. The texts of the replies, the order of the fields and the order of `undo` are what the caller sees.
+struct Applier<'a> {
+    p: &'a Profile,
+    msr: &'a Msr,
+    stock: ProfileStock,
+    /// The recorded firmware voltage offsets; Null when the profile sets no voltage.
+    uv_stock: Value,
+    /// The recorded FIRMWARE_GROUPS; Null when the profile needs none.
+    firmware: Value,
+    results: Vec<Value>,
+    undo: Vec<(String, Undo)>,
+    /// Set by a field that took effect only partly: still ok, but to be shown as a warning.
+    warn: bool,
+}
+
+type Files = Vec<(std::path::PathBuf, String)>;
+
+impl Applier<'_> {
+    fn write_all(&mut self) {
+        let p = self.p;
+        // First, so that a field of this profile that covers only part of a group is written over the firmware's values.
+        for &g in &p.restore { self.field(format!("restore.{g}"), |a| a.restore(g)); }
+        for &(k, idx, mv) in &p.voltage { self.field(format!("voltage.{k}"), |a| a.voltage(k, idx, mv)); }
+        for &(k, idx, amps) in &p.iccmax { self.field(format!("iccmax.{k}"), |a| a.iccmax(k, idx, amps)); }
+        if let Some(off) = p.tjoffset { self.field("tjoffset".into(), |a| a.tjoffset(off)); }
+        if p.pl1.is_some() || p.pl2.is_some() { self.field("power".into(), Self::power); }
+        if let Some(dis) = p.disable_bdprochot { self.field("bdprochot".into(), |a| a.bdprochot(dis)); }
+        if let Some(level) = p.ctdp { self.field("ctdp".into(), |a| a.ctdp(level)); }
+        if let Some(cap) = p.turbo_ratio_max { self.field("turbo_ratio".into(), |a| a.turbo_ratio(cap)); }
+        if !p.turbo_ratios.is_empty() { self.field("turbo_ratios".into(), Self::turbo_ratios); }
+        // sysfs / powercap fields: their files are added last, so they are undone before every register.
+        let mut files = Files::new();
+        if let Some(w) = p.pl4 { self.field("power.pl4".into(), |a| a.pl4(w, &mut files)); }
+        if let Some(w) = p.pp0 { self.field("power.pp0".into(), |a| a.pp0(w, &mut files)); }
+        if p.mchbar_disable { self.field("power.mchbar_disable".into(), Self::mchbar_disable); }
+        if let Some(on) = p.c1e { self.field("c1e".into(), |a| a.c1e(on)); }
+        if let Some(limit) = p.pkg_cstate_limit { self.field("pkg_cstate_limit".into(), |a| a.pkg_cstate_limit(limit)); }
+        if let Some(h) = &p.hwp { self.field("hwp".into(), |_| write_hwp(h, &mut files)); }
+        if let Some((min, max)) = p.uncore { self.field("uncore".into(), |_| write_uncore(min, max, &mut files)); }
+        self.undo_files(files);
+    }
+
+    fn field(&mut self, what: String, write: impl FnOnce(&mut Self) -> Result<String, String>) {
+        let r = write(self);
+        let mut row = result_row(what, r);
+        if std::mem::take(&mut self.warn) { row["warn"] = json!(true); }
+        self.results.push(row);
+    }
+
+    fn undo_files(&mut self, files: Files) {
+        self.undo.extend(files.into_iter().map(|(f, old)| (f.display().to_string(), Undo::File(f, old))));
+    }
+
+    fn read(&self, reg: u64) -> Result<u64, String> { self.msr.read(reg).map_err(|e| err_str(&e)) }
+
+    /// Records `cur` for the undo, writes `new` and returns what the register holds then. A failed write is
+    /// recorded too: it may still have taken.
+    fn write_msr(&mut self, what: &str, reg: u64, cur: u64, new: u64) -> Result<u64, String> {
+        self.undo.push((what.into(), Undo::Msr(reg, cur)));
+        self.msr.write(reg, new).map_err(|e| err_str(&e))?;
+        self.read(reg)
+    }
+
+    /// `Msr::mailbox_rmw` that records the value read, `undo(value)`, once a write command was sent.
+    fn mailbox_rmw(&mut self, what: String, read: u64, undo: impl FnOnce(u64) -> Undo, build: impl FnOnce(u64) -> Option<u64>) -> Result<Rmw, String> {
+        let mut written = None;
+        let r = self.msr.mailbox_rmw(read, |cur| {
+            let cmd = build(cur);
+            if cmd.is_some() { written = Some(cur); }
+            cmd
+        });
+        if let Some(cur) = written { self.undo.push((what, undo(cur))); }
+        r.map_err(|e| err_str(&e))
+    }
+
+    fn restore(&mut self, g: &'static str) -> Result<String, String> {
+        match g {
+            "cstate" => {
                 let mut n = 0;
                 for cpu in msr_cpus() {
-                    let Some(want) = firmware[g][&cpu.to_string()].as_u64() else { continue };
+                    let Some(want) = self.firmware[g][&cpu.to_string()].as_u64() else { continue };
                     let e = |e: io::Error| format!("cpu{cpu}: {}", err_str(&e));
                     let m = Msr::open_cpu(cpu, true).map_err(e)?;
                     let cur = m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(e)?;
                     let new = cstate_set(cur, want, Some(want)).map_err(|e| format!("cpu{cpu}: {e}"))?;
                     if new != cur {
-                        undo.push(("restore.cstate".into(), Undo::MsrCpu(cpu, MSR_PKG_CST_CONFIG_CONTROL, cur)));
+                        self.undo.push(("restore.cstate".into(), Undo::MsrCpu(cpu, MSR_PKG_CST_CONFIG_CONTROL, cur)));
                         m.write(MSR_PKG_CST_CONFIG_CONTROL, new).map_err(e)?;
                         if m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(e)? != new { return Err(format!("cpu{cpu}: readback differs")); }
                     }
                     n += 1;
                 }
                 Ok(format!("firmware limit restored on {n} CPUs"))
-            })(),
-            "mchbar" => (|| {
-                let want = firmware[g].as_u64().ok_or("invalid recorded MCHBAR value")?;
-                let m = mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))?;
+            }
+            "mchbar" => {
+                let want = self.firmware[g].as_u64().ok_or("invalid recorded MCHBAR value")?;
+                let m = mchbar_limits()?;
                 let old = m.read64();
                 if old == want { return Ok("firmware values restored".into()); }
                 if old >> 63 == 0 && mmio_looks_like_pl(old) {
-                    undo.push(("restore.mchbar".into(), Undo::Mchbar(old)));
+                    self.undo.push(("restore.mchbar".into(), Undo::Mchbar(old)));
                     m.write64(want);
                     if m.read64() == want { return Ok("firmware values restored".into()); }
                 }
-                // Like the mirror below: a copy that cannot be written does not fail the profile.
-                warn = true;
+                // Like the mirror in `power`: a copy that cannot be written does not fail the profile.
+                self.warn = true;
                 Ok("the MCHBAR copy could not be put back to the firmware's values (locked, or the write did not stick)".into())
-            })(),
-            _ => restore_sysfs(g, &firmware[g], &mut files),
-        };
-        for (f, old) in files { undo.push((f.display().to_string(), Undo::File(f, old))); }
-        all &= step(&mut results, format!("restore.{g}"), r);
-        if warn { mark_warning(&mut results); }
-    }
-
-    for &(k, idx, mv) in &p.voltage {
-        let mut prior = None;
-        let r = (|| {
-            // Defence in depth: only domains this CPU has (parse_profile checks too, but
-            // Profiles are also built in code: reset, full_apply, hold).
-            if !uv_map_verified() { return Err(uv_map_refusal()); }
-            if !cpu_planes().any(|p| p.1 == idx) { return Err(format!("domain {idx} does not exist on this CPU — not written")); }
-            let floor = uv_floor_mv();
-            if mv < floor { return Err(format!("{mv} mV is below this CPU's {floor} mV floor — not written")); }
-            let ticks = if mv == 0.0 { mv_to_ticks_ex(stock_uv(&uv_stock, k), true)? } else { mv_to_ticks_ex(mv, p.allow_positive)? };
-            let (cmd, back) = match msr.mailbox_rmw(uv_read_cmd(idx), |cur| {
-                prior = Some(cur);
-                Some(uv_write_cmd_keep(idx, ticks, cur))
-            }).map_err(|e| err_str(&e))? {
-                Rmw::Absent(st) if ticks == 0 => return Ok(format!("not present on this CPU (status {st:#04x}, {}) — skipped", mb_status_name(st))),
-                Rmw::Absent(st) => return Err(format!("mailbox status {st:#04x} ({}) on read: domain not present or refused — nothing written", mb_status_name(st))),
-                Rmw::Done { cmd, back, .. } => (cmd, back),
-                Rmw::Vetoed(_) => unreachable!("voltage write is never vetoed"),
-            };
-            if mb_status(back) != 0 {
-                return Err(format!("mailbox status {:#04x} ({}) — write refused, voltage control locked", mb_status(back), mb_status_name(mb_status(back))));
             }
-            if back & 0xFFFF_FFFF != cmd & 0xFFFF_FFFF {
-                return Err(format!("readback {:.2} mV ≠ requested {:.2} mV (raw {back:#018x}) — voltage control \
-                    locked (Plundervolt/CVE-2019-11157 BIOS lock, or no OC mailbox on this CPU)",
-                    decode_mv(back), decode_mv(cmd)));
+            _ => {
+                let mut files = Files::new();
+                let r = restore_sysfs(g, &self.firmware[g], &mut files);
+                self.undo_files(files);
+                r
             }
-            Ok(format!("{:.2} mV", decode_mv(back)))
-        })();
-        if let Some(c) = prior { undo.push((format!("voltage.{k}"), Undo::Volt(idx, c))); }
-        all &= step(&mut results, format!("voltage.{k}"), r);
-    }
-
-    for &(k, idx, a) in &p.iccmax {
-        let mut prior = None;
-        let r = (|| {
-            if !uv_map_verified() { return Err(uv_map_refusal()); }
-            // Back to an "unlimited" stock value: the amps field that stood beside the bit may be anything, 0 included.
-            let unlimited = p.icc_unlimited.contains(&k);
-            let bit = if unlimited { ICC_UNLIMITED } else { 0 };
-            let f = if unlimited { (a * 4.0) as u64 & ICC_MAX_FIELD } else { amps_to_icc_field(a)? };
-            let cpu_name = cpu_id_ref().map_or("", |c| c.name.as_str());
-            let (stock_a, core_rail) = (stock.icc[k]["amps"].as_f64().unwrap_or(0.0), stock.icc[k]["core_rail"] == true);
-            let mut over = None;  // Some(ceiling) when the class / stock ceiling vetoed the write
-            // Bit 10 of the field is verified only on Arrow Lake-S/HX. Elsewhere a value above
-            // 255.75 A is written only if the CPU's own reading already has bit 10 set (a stock
-            // IccMax above 255.75 A proves the 11-bit field); otherwise a 10-bit part could take
-            // the low 10 bits alone (300 A → 44 A) or a reserved bit.
-            let resp = match msr.mailbox_rmw(icc_read_cmd(idx), |cur| {
-                prior = Some(cur);
-                let known = ((cur & ICC_MAX_FIELD) as f64 / 4.0).max(stock_a);
-                let ceil = icc_ceiling_a(cpu_name, known, core_rail);
-                if a > ceil { over = Some(ceil); return None; }
-                (f <= 0x3FF || is_arrow_lake() || known > 255.75).then(|| icc_write_cmd(idx, f) | bit)
-            }).map_err(|e| err_str(&e))? {
-                Rmw::Absent(st) => return Err(format!("mailbox status {st:#04x} on read: IccMax not available here — nothing written")),
-                Rmw::Vetoed(_) if over.is_some() => return Err(format!("{a} A is above the {:.2} A ceiling for this CPU \
-                    (its class limit on the core rail, or its stock value) — nothing written", over.unwrap_or(0.0))),
-                Rmw::Vetoed(cur) => return Err(format!("{a} A needs bit 10 of the IccMax field, which this CPU has not shown it uses \
-                    (current {:.2} A) — max 255.75 A here, nothing written", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
-                Rmw::Done { back, .. } => back,
-            };
-            if mb_status(resp) != 0 { return Err(format!("mailbox status {:#04x} after write", mb_status(resp))); }
-            let back = resp & ICC_MAX_FIELD;
-            if back != f { return Err(format!("readback {:.2} A ≠ requested {:.2} A", back as f64 / 4.0, f as f64 / 4.0)); }
-            if resp & bit != bit { return Err("readback lacks the firmware's \"unlimited\" bit".into()); }
-            Ok(format!("{:.2} A{}", back as f64 / 4.0, if unlimited { " (unlimited)" } else { "" }))
-        })();
-        // `prior` is also set when the build closure vetoed: only keep it if a write happened.
-        if let (Some(c), true) = (prior, r.is_ok() || !r.as_ref().err().is_some_and(|e| e.contains("nothing written"))) {
-            undo.push((format!("iccmax.{k}"), Undo::Icc(idx, c)));
         }
-        all &= step(&mut results, format!("iccmax.{k}"), r);
     }
 
-    if let Some(off) = p.tjoffset {
-        let mut prior = None;
-        let mut tcc_files = Vec::new();
-        let r = (|| {
-            // throttled checks PLATFORM_INFO bit 30 first; undervolt.py writes
-            // (100-T)<<24 blind (assumes TjMax 100, clobbers the register);
-            // intel-undervolt does a read-modify-write. RMW + the bit-30 check.
-            let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
-            if (pi >> 30) & 1 == 0 { return Err("temperature target is not programmable on this CPU".into()); }
-            let cur = msr.read(MSR_TEMPERATURE_TARGET).map_err(|e| err_str(&e))?;
-            let tjmax = (cur >> 16) & 0xFF;
-            // throttled keeps the trip point ≥ 40 °C.
-            if tjmax > 0 && tjmax.saturating_sub(off) < 40 { return Err(format!("offset {off} would put the target below 40 °C (TjMax {tjmax})")); }
-            // Haswell / Broadwell have a 4-bit offset (bits 27:24): above 15 °C would set reserved bits
-            // (intel-undervolt: "offsets higher than 15°C are allowed only on Skylake and newer").
-            if let Some(new) = tcc_with_offset(cur, off, tcc_mask())? {
-                match msr.write(MSR_TEMPERATURE_TARGET, new) {
-                    Err(e) if msr_blocked(&e) => {
-                        let f = tcc_file().ok_or_else(|| format!("{}; no kernel driver offers the TCC offset either", err_str(&e)))?;
-                        sysw(&f, &off.to_string(), &mut tcc_files)?;
-                    }
-                    w => { prior = Some(cur); w.map_err(|e| err_str(&e))?; }
-                }
-                let back = (msr.read(MSR_TEMPERATURE_TARGET).map_err(|e| err_str(&e))? >> 24) & tcc_mask();
-                if back != off { return Err(format!("readback offset {back} ≠ {off}")); }
-            }
-            Ok(format!("offset {off} °C → target {} °C{}", tjmax.saturating_sub(off), if tcc_files.is_empty() { "" } else { VIA_KERNEL }))
-        })();
-        for (f, old) in tcc_files { undo.push(("tjoffset".into(), Undo::File(f, old))); }
-        if let Some(c) = prior { undo.push(("tjoffset".into(), Undo::Msr(MSR_TEMPERATURE_TARGET, c))); }
-        all &= step(&mut results, "tjoffset".into(), r);
-    }
-
-    if p.pl1.is_some() || p.pl2.is_some() {
-        let (mut prior, mut prior_mm, mut warn) = (None, None, false);
-        let mut pl_files = Vec::new();
-        let r = (|| {
-            let units = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?);
-            let cur = msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))?;
-            if cur >> 63 == 1 { return Err("MSR_PKG_POWER_LIMIT is locked by firmware until reset".into()); }
-            let mut v = cur;
-            if let Some(t) = &p.pl1 { v = encode_pl_term(v, false, t.watts, t.seconds, units)?; }
-            if let Some(t) = &p.pl2 { v = encode_pl_term(v, true, t.watts, t.seconds, units)?; }
-            if let Some(c) = p.pl1.as_ref().and_then(|t| t.clamp) { v = set_clamp(v, false, c); }
-            if let Some(c) = p.pl2.as_ref().and_then(|t| t.clamp) { v = set_clamp(v, true, c); }
-            let mmio_val = v;  // the MMIO copy is never locked by us
-            if p.lock_power { v |= 1u64 << 63; }
-            let read = || msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e));
-            let mut back = None;
-            if v != cur {
-                match msr.write(MSR_PKG_POWER_LIMIT, v) {
-                    Err(e) if msr_blocked(&e) => back = Some(powercap_pl(RAPL_PKG, cur, v, units, &mut pl_files, read)?),
-                    w => { prior = Some(cur); w.map_err(|e| err_str(&e))?; }
-                }
-            }
-            let via = back.is_some();
-            let back = match back { Some(b) => b, None => read()? };
-            if back != v && !via { return Err(format!("MSR readback {back:#x} ≠ {v:#x}")); }
-            let (a, b, _) = decode_pl(back, units);
-            let mut msg = format!("MSR: PL1 {:.1} W / {:.3} s, PL2 {:.1} W / {:.4} s", a.watts, a.seconds, b.watts, b.seconds);
-            if via { msg += VIA_KERNEL; }
-            if back != v { warn = true; msg += "; the kernel rounded a time window"; }
-            if p.mchbar {
-                // Both originals mirror the same value to MCHBAR+0x59A0: the
-                // effective limit is the lower of the MSR and MMIO copies.
-                match mchbar_base().and_then(|base| Mmio::open(base + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}"))) {
-                    Ok(m) => {
-                        let old = m.read64();
-                        // What stays in a copy that did not take the value may still be the lower limit.
-                        let mut kept = |copy: u64| {
-                            let (c1, c2, _) = decode_pl(copy, units);
-                            mchbar_lower((a, b), (c1, c2)).map_or(String::new(), |l| {
-                                warn = true;
-                                format!(" and still limits to {l}")
-                            })
-                        };
-                        if old >> 63 == 1 { msg += &format!("; MCHBAR copy is locked, left alone{}", kept(old)); }
-                        else if !mmio_looks_like_pl(old) { msg += &format!("; MCHBAR+0x59A0 reads {old:#018x}, not a power-limit register — left alone"); }
-                        else if old == mmio_val { msg += "; MCHBAR mirrored"; }
-                        else {
-                            prior_mm = Some(old);
-                            m.write64(mmio_val);
-                            let mb = m.read64();
-                            msg += &if mb == mmio_val { "; MCHBAR mirrored".into() } else { format!("; MCHBAR write did not stick{}", kept(mb)) };
-                        }
-                    }
-                    Err(e) => {
-                        msg += &format!("; MCHBAR skipped ({e})");
-                        if let Some(l) = mmio_zone().and_then(|c| mchbar_lower((a, b), c)) {
-                            warn = true;
-                            msg += &format!("; it still limits to {l}");
-                        }
-                    }
-                }
-            }
-            if p.lock_power { msg += "; MSR LOCKED until reset"; }
-            Ok(msg)
-        })();
-        if let Some(c) = prior_mm { undo.push(("power.mchbar".into(), Undo::Mchbar(c))); }
-        if let Some(c) = prior { undo.push(("power".into(), Undo::Msr(MSR_PKG_POWER_LIMIT, c))); }
-        for (f, old) in pl_files { undo.push((f.display().to_string(), Undo::File(f, old))); }
-        all &= step(&mut results, "power".into(), r);
-        if warn { mark_warning(&mut results); }
-    }
-
-    if let Some(dis) = p.disable_bdprochot {
-        let mut prior = None;
-        let r = (|| {
-            let cur = msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))?;
-            let new = if dis { cur & !1 } else { cur | 1 };
-            if new != cur {
-                prior = Some(cur);
-                msr.write(MSR_POWER_CTL, new).map_err(|e| err_str(&e))?;
-            }
-            let back = msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))? & 1;
-            if back != new & 1 { return Err("readback differs (firmware keeps BD PROCHOT)".into()); }
-            Ok(if dis { "BD PROCHOT disabled".into() } else { "BD PROCHOT enabled".into() })
-        })();
-        if let Some(c) = prior { undo.push(("bdprochot".into(), Undo::Msr(MSR_POWER_CTL, c))); }
-        all &= step(&mut results, "bdprochot".into(), r);
-    }
-
-    if let Some(level) = p.ctdp {
-        let mut prior = None;
-        let r = (|| {
-            // throttled: needs PLATFORM_INFO bit 29 and enough extra levels
-            // (bits 34:33). It writes the level over the whole MSR; bit 31 is
-            // the lock, so read-modify-write and refuse when locked.
-            let cur = msr.read(MSR_CONFIG_TDP_CONTROL).map_err(|e| err_str(&e))?;
-            let msg = format!("cTDP level {level} ({})", ["nominal", "down", "up"][level as usize]);
-            if cur & 3 == level { return Ok(msg); }
-            let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
-            if (pi >> 29) & 1 == 0 { return Err("cTDP is not programmable on this CPU".into()); }
-            if (pi >> 33) & 3 < level { return Err(format!("cTDP level {level} not offered (only {} extra)", (pi >> 33) & 3)); }
-            if (cur >> 31) & 1 == 1 { return Err("MSR_CONFIG_TDP_CONTROL is locked".into()); }
-            prior = Some(cur);
-            msr.write(MSR_CONFIG_TDP_CONTROL, (cur & !3) | level).map_err(|e| err_str(&e))?;
-            let back = msr.read(MSR_CONFIG_TDP_CONTROL).map_err(|e| err_str(&e))? & 3;
-            if back != level { return Err(format!("readback level {back} ≠ {level}")); }
-            Ok(msg)
-        })();
-        if let Some(c) = prior { undo.push(("ctdp".into(), Undo::Msr(MSR_CONFIG_TDP_CONTROL, c))); }
-        all &= step(&mut results, "ctdp".into(), r);
-    }
-
-    if let Some(cap) = p.turbo_ratio_max {
-        let mut prior = None;
-        let r = (|| {
-            // Byte-per-group layout of 0x1AD verified only on the client models of the voltage map
-            // (Xeon Phi packs core counts into it). On hybrid parts it holds the P-core ratios only.
-            if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
-            let cur = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            let new = cap_turbo_ratios(stock.turbo.ok_or("missing stock turbo ratios")?, cap);
-            let msg = format!("max turbo ratio {} ({:.1} GHz)", max_turbo_ratio(new), max_turbo_ratio(new) as f64 / 10.0);
-            if new == cur { return Ok(msg); }
-            // PLATFORM_INFO bit 28: turbo ratio limits programmable (unlocked multiplier).
-            let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
-            if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
-            let base = (pi >> 8) & 0xFF;
-            if cap < base { return Err(format!("ratio {cap} is below the base (non-turbo) ratio {base}")); }
-            prior = Some(cur);
-            msr.write(MSR_TURBO_RATIO_LIMIT, new).map_err(|e| err_str(&e))?;
-            let back = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            if back != new { return Err(format!("readback {back:#018x} ≠ {new:#018x} (turbo ratios locked by firmware)")); }
-            Ok(msg)
-        })();
-        if let Some(c) = prior { undo.push(("turbo_ratio".into(), Undo::Msr(MSR_TURBO_RATIO_LIMIT, c))); }
-        all &= step(&mut results, "turbo_ratio".into(), r);
-    }
-
-    if !p.turbo_ratios.is_empty() {
-        let mut prior = None;
-        let r = (|| {
-            if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
-            let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
-            if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
-            let cur = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            let new = set_turbo_ratios(stock.turbo.ok_or("missing stock turbo ratios")?, &p.turbo_ratios, (pi >> 8) & 0xFF)?;
-            prior = Some(cur);
-            msr.write(MSR_TURBO_RATIO_LIMIT, new).map_err(|e| err_str(&e))?;
-            let back = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            if back != new { return Err(format!("readback {back:#018x} ≠ {new:#018x} (turbo ratios locked by firmware)")); }
-            Ok(format!("turbo ratios {:?}", (0..p.turbo_ratios.len()).map(|i| (new >> (8 * i)) & 0xFF).collect::<Vec<_>>()))
-        })();
-        if let Some(c) = prior { undo.push(("turbo_ratios".into(), Undo::Msr(MSR_TURBO_RATIO_LIMIT, c))); }
-        all &= step(&mut results, "turbo_ratios".into(), r);
-    }
-
-    // sysfs / powercap fields: every file written is recorded for rollback.
-    let mut files: Vec<(std::path::PathBuf, String)> = Vec::new();
-    if let Some(w) = p.pl4 {
-        let r = (|| {
-            let (_, f) = pl4_file(&[RAPL_PKG, RAPL_MMIO]).ok_or("no peak_power (PL4) constraint: kernel or CPU without PL4 support")?;
-            let stock = stock.pl4.ok_or("missing stock PL4")?;
-            pl4_check(stock, w)?;
-            let unit = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?).power_w;
-            rapl_write(&f, w, unit, &mut files)
-        })();
-        all &= step(&mut results, "power.pl4".into(), r);
-    }
-    if let Some(w) = p.pp0 {
-        let r = (|| {
-            if read_trim(&Path::new(RAPL_CORE).join("name"))? != "core" { return Err(format!("{RAPL_CORE} is not the core (PP0) zone")); }
-            let f = rapl_constraint(RAPL_CORE, "long_term").ok_or("core zone has no long_term constraint")?;
-            let unit = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?).power_w;
-            let msg = rapl_write(&f, w, unit, &mut files)?;
-            if sysw(&Path::new(RAPL_CORE).join("enabled"), "1", &mut files)? != "1" { return Err("PP0 limit did not enable (locked?)".into()); }
-            Ok(msg)
-        })();
-        all &= step(&mut results, "power.pp0".into(), r);
-    }
-
-    if p.mchbar_disable {
-        let mut prior = None;
-        let r = (|| {
-            let m = mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))?;
-            let old = m.read64();
-            let new = mmio_disable(old)?;
-            if new != old {
-                prior = Some(old);
-                m.write64(new);
-                if m.read64() != new { return Err("MCHBAR readback differs".into()); }
-            }
-            Ok("MCHBAR PL1/PL2 disabled (the MSR limits rule alone)".into())
-        })();
-        if let Some(c) = prior { undo.push(("power.mchbar_disable".into(), Undo::Mchbar(c))); }
-        all &= step(&mut results, "power.mchbar_disable".into(), r);
-    }
-
-    if let Some(on) = p.c1e {
-        let mut prior = None;
-        let r = (|| {
-            let cur = msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))?;
-            let new = if on { cur | 2 } else { cur & !2 };
-            if new != cur {
-                prior = Some(cur);
-                msr.write(MSR_POWER_CTL, new).map_err(|e| err_str(&e))?;
-            }
-            if msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))? & 2 != new & 2 { return Err("readback differs (firmware keeps C1E)".into()); }
-            Ok(if on { "C1E enabled".into() } else { "C1E disabled".into() })
-        })();
-        if let Some(c) = prior { undo.push(("c1e".into(), Undo::Msr(MSR_POWER_CTL, c))); }
-        all &= step(&mut results, "c1e".into(), r);
-    }
-
-    if let Some(limit) = p.pkg_cstate_limit {
-        let mut prior: Vec<(usize, u64)> = Vec::new();
-        let r = (|| {
-            // The encoding of bits 3:0 is per generation; checked only on the client parts the
-            // voltage map is verified for (Haswell .. Arrow Lake), where it is ordered shallow → deep.
-            if !uv_map_verified() { return Err("package C-state limit encoding not verified for this CPU — nothing written".into()); }
-            // Core-scoped: every CPU is checked before any is written.
-            let mut plan = Vec::new();
-            for cpu in msr_cpus() {
-                let m = Msr::open_cpu(cpu, true).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
-                let cur = m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
-                plan.push((cpu, m, cur, cstate_set(cur, limit, firmware["cstate"][&cpu.to_string()].as_u64()).map_err(|e| format!("cpu{cpu}: {e}"))?));
-            }
-            if plan.is_empty() { return Err("no /dev/cpu/*/msr".into()); }
-            for (cpu, m, cur, new) in &plan {
-                prior.push((*cpu, *cur));
-                m.write(MSR_PKG_CST_CONFIG_CONTROL, *new).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
-                if m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(|e| err_str(&e))? != *new { return Err(format!("cpu{cpu}: readback differs")); }
-            }
-            // Offline CPUs have no msr node: they keep their value until the next full apply after they come back.
-            let offline = read_trim(Path::new("/sys/devices/system/cpu/offline")).unwrap_or_default();
-            Ok(format!("package C-state limit {limit} on {} CPUs{}", plan.len(),
-                       if offline.is_empty() { String::new() } else { format!(" (offline, not written: {offline})") }))
-        })();
-        for (cpu, c) in prior { undo.push(("pkg_cstate_limit".into(), Undo::MsrCpu(cpu, MSR_PKG_CST_CONFIG_CONTROL, c))); }
-        all &= step(&mut results, "pkg_cstate_limit".into(), r);
-    }
-
-    if let Some(h) = &p.hwp {
-        let r = (|| {
-            let mut msg = Vec::new();
-            // Checked before the perf % write: passive mode / no HWP has no EPP file.
-            if h.epp.is_some() && !policies().first().is_some_and(|p| p.join("energy_performance_preference").exists()) {
-                return Err("no energy_performance_preference (intel_pstate passive/off or no HWP) — nothing written".into());
-            }
-            if h.min_pct.is_some() || h.max_pct.is_some() {
-                let dir = Path::new(PSTATE);
-                if !dir.join("max_perf_pct").exists() { return Err("intel_pstate is not active: min/max perf % unavailable".into()); }
-                for (k, v) in minmax_order(read_u64(&dir.join("min_perf_pct"))?, h.min_pct, h.max_pct) {
-                    let back = sysw(&dir.join(format!("{k}_perf_pct")), &v.to_string(), &mut files)?;
-                    if back != v.to_string() { return Err(format!("{k}_perf_pct readback {back} ≠ {v} (kernel limited it)")); }
-                }
-                msg.push(format!("perf {}..{} %", h.min_pct.map_or("–".into(), |v| v.to_string()), h.max_pct.map_or("–".into(), |v| v.to_string())));
-            }
-            if let Some(epp) = &h.epp {
-                let pols = policies();
-                if pols.is_empty() { return Err("no cpufreq policies".into()); }
-                for pol in pols {
-                    let back = sysw(&pol.join("energy_performance_preference"), epp, &mut files)?;
-                    if back != *epp { return Err(format!("{}: EPP readback {back}", pol.display())); }
-                }
-                msg.push(format!("EPP {epp}"));
-            }
-            Ok(msg.join(", "))
-        })();
-        all &= step(&mut results, "hwp".into(), r);
-    }
-
-    if let Some((min, max)) = p.uncore {
-        let r = (|| {
-            let doms = uncore_domains();
-            if doms.is_empty() { return Err("intel_uncore_frequency is not loaded (or has no writable domains)".into()); }
-            // Every domain is checked against its own initial (stock) range before any write.
-            for d in &doms {
-                let (lo, hi) = (read_u64(&d.join("initial_min_freq_khz"))?, read_u64(&d.join("initial_max_freq_khz"))?);
-                for v in [min, max].into_iter().flatten() {
-                    if v < lo || v > hi { return Err(format!("{}: {v} kHz is outside the stock range {lo}..{hi} kHz", d.display())); }
-                }
-                // One side alone must fit the other side's current value (the driver refuses min > max).
-                match (min, max) {
-                    (Some(a), None) if a > read_u64(&d.join("max_freq_khz"))? => return Err(format!("{}: min {a} kHz is above the current max", d.display())),
-                    (None, Some(b)) if b < read_u64(&d.join("min_freq_khz"))? => return Err(format!("{}: max {b} kHz is below the current min", d.display())),
-                    _ => {}
-                }
-            }
-            for d in &doms {
-                for (k, v) in minmax_order(read_u64(&d.join("min_freq_khz"))?, min, max) {
-                    let back = sysw(&d.join(format!("{k}_freq_khz")), &v.to_string(), &mut files)?;
-                    if back != v.to_string() { return Err(format!("{}: {k} readback {back} ≠ {v}", d.display())); }
-                }
-            }
-            Ok(format!("uncore {}..{} MHz on {} domain(s)", min.map_or("–".into(), |v| (v / 1000).to_string()),
-                       max.map_or("–".into(), |v| (v / 1000).to_string()), doms.len()))
-        })();
-        all &= step(&mut results, "uncore".into(), r);
-    }
-    for (f, old) in files { undo.push((f.display().to_string(), Undo::File(f, old))); }
-
-    if all || !rollback { return json!({"ok": all, "results": results}); }
-    // Put back what was written, newest first; report each undo. A register that still holds its old value (the
-    // write was refused: locked by the firmware) is not written again: that would be refused too, and a CPU
-    // nothing was changed on would be reported as being in an unknown state.
-    let mut rolled = Vec::new();
-    for (what, u) in undo.into_iter().rev() {
-        let r: Result<String, String> = match u {
-            Undo::Volt(idx, cur) => match msr.mailbox_rmw(uv_read_cmd(idx), |c| (c & 0xFFFF_FFFF != cur & 0xFFFF_FFFF).then(|| uv_write_cmd_keep(idx, offset_ticks(cur), c))).map_err(|e| err_str(&e)) {
-                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} mV unchanged", decode_mv(cur))),
-                Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & 0xFFFF_FFFF == cur & 0xFFFF_FFFF => Ok(format!("{:.2} mV restored", decode_mv(cur))),
-                Ok(Rmw::Done { back, .. }) => Err(format!("readback {:.2} mV, wanted {:.2} mV", decode_mv(back), decode_mv(cur))),
-                Ok(_) => Err("mailbox refused the undo".into()),
-                Err(e) => Err(e),
-            },
-            Undo::Icc(idx, cur) => match msr.mailbox_rmw(icc_read_cmd(idx), |c| ((c ^ cur) & (ICC_MAX_FIELD | ICC_UNLIMITED) != 0).then(|| icc_write_cmd(idx, cur) | (cur & ICC_UNLIMITED))).map_err(|e| err_str(&e)) {
-                Ok(Rmw::Vetoed(_)) => Ok(format!("{:.2} A unchanged", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
-                Ok(Rmw::Done { back, .. }) if mb_status(back) == 0 && back & (ICC_MAX_FIELD | ICC_UNLIMITED) == cur & (ICC_MAX_FIELD | ICC_UNLIMITED) => Ok(format!("{:.2} A restored", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
-                Ok(_) => Err("readback differs after undo".into()),
-                Err(e) => Err(e),
-            },
-            Undo::Msr(reg, val) if msr.read(reg).is_ok_and(|v| v == val) => Ok(format!("{reg:#x} unchanged")),
-            Undo::Msr(reg, val) => msr.write(reg, val).map_err(|e| err_str(&e))
-                .and_then(|_| if msr.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("{reg:#x} restored")) } else { Err(format!("{reg:#x}: readback differs (locked?)")) }),
-            Undo::Mchbar(val) => mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))
-                .and_then(|m| { m.write64(val); if m.read64() == val { Ok("MCHBAR restored".into()) } else { Err("MCHBAR readback differs".into()) } }),
-            Undo::MsrCpu(cpu, reg, val) => Msr::open_cpu(cpu, true).map_err(|e| err_str(&e))
-                .and_then(|m| {
-                    if m.read(reg).is_ok_and(|v| v == val) { return Ok(format!("cpu{cpu} {reg:#x} unchanged")); }
-                    m.write(reg, val).map_err(|e| err_str(&e))?;
-                    if m.read(reg).map_err(|e| err_str(&e))? == val { Ok(format!("cpu{cpu} {reg:#x} restored")) } else { Err(format!("cpu{cpu} {reg:#x}: readback differs")) } }),
-            Undo::File(f, old) if read_trim(&f).is_ok_and(|v| v == old) => Ok(format!("{old} unchanged")),
-            Undo::File(f, old) => crate::sysfs_write(&f, old.as_bytes()).map_err(|e| format!("{}: {e}", f.display()))
-                .and_then(|_| if read_trim(&f)? == old { Ok(format!("{old} restored")) } else { Err("readback differs".into()) }),
+    fn voltage(&mut self, k: &'static str, idx: u64, mv: f64) -> Result<String, String> {
+        // Defence in depth: only domains this CPU has (parse_profile checks too, but
+        // Profiles are also built in code: reset, full_apply, hold).
+        if !uv_map_verified() { return Err(uv_map_refusal()); }
+        if !cpu_planes().any(|p| p.1 == idx) { return Err(format!("domain {idx} does not exist on this CPU — not written")); }
+        let floor = uv_floor_mv();
+        if mv < floor { return Err(format!("{mv} mV is below this CPU's {floor} mV floor — not written")); }
+        let ticks = if mv == 0.0 { mv_to_ticks_ex(stock_uv(&self.uv_stock, k), true)? } else { mv_to_ticks_ex(mv, self.p.allow_positive)? };
+        let (cmd, back) = match self.mailbox_rmw(format!("voltage.{k}"), uv_read_cmd(idx), |cur| Undo::Volt(idx, cur),
+                                                 |cur| Some(uv_write_cmd_keep(idx, ticks, cur)))? {
+            Rmw::Absent(st) if ticks == 0 => return Ok(format!("not present on this CPU (status {st:#04x}, {}) — skipped", mb_status_name(st))),
+            Rmw::Absent(st) => return Err(format!("mailbox status {st:#04x} ({}) on read: domain not present or refused — nothing written", mb_status_name(st))),
+            Rmw::Done { cmd, back, .. } => (cmd, back),
+            Rmw::Vetoed(_) => unreachable!("voltage write is never vetoed"),
         };
-        step(&mut rolled, what, r);
+        if mb_status(back) != 0 {
+            return Err(format!("mailbox status {:#04x} ({}) — write refused, voltage control locked", mb_status(back), mb_status_name(mb_status(back))));
+        }
+        if back & 0xFFFF_FFFF != cmd & 0xFFFF_FFFF {
+            return Err(format!("readback {:.2} mV ≠ requested {:.2} mV (raw {back:#018x}) — voltage control \
+                locked (Plundervolt/CVE-2019-11157 BIOS lock, or no OC mailbox on this CPU)",
+                decode_mv(back), decode_mv(cmd)));
+        }
+        Ok(format!("{:.2} mV", decode_mv(back)))
     }
-    let clean = rolled.iter().all(|r| r["ok"] == json!(true)) && !p.lock_power;
-    json!({"ok": false, "results": results, "rollback": rolled,
-           "state": if clean { "original" } else { "unknown" },
-           "note": if p.lock_power { "lock_power may already have locked the power limit: it stays until reset/reboot" } else { "" }})
+
+    fn iccmax(&mut self, k: &'static str, idx: u64, a: f64) -> Result<String, String> {
+        if !uv_map_verified() { return Err(uv_map_refusal()); }
+        // Back to an "unlimited" stock value: the amps field that stood beside the bit may be anything, 0 included.
+        let unlimited = self.p.icc_unlimited.contains(&k);
+        let bit = if unlimited { ICC_UNLIMITED } else { 0 };
+        let f = if unlimited { (a * 4.0) as u64 & ICC_MAX_FIELD } else { amps_to_icc_field(a)? };
+        let cpu_name = cpu_id_ref().map_or("", |c| c.name.as_str());
+        let (stock_a, core_rail) = (self.stock.icc[k]["amps"].as_f64().unwrap_or(0.0), self.stock.icc[k]["core_rail"] == true);
+        let mut over = None;  // Some(ceiling) when the class / stock ceiling vetoed the write
+        // Bit 10 of the field is verified only on Arrow Lake-S/HX. Elsewhere a value above
+        // 255.75 A is written only if the CPU's own reading already has bit 10 set (a stock
+        // IccMax above 255.75 A proves the 11-bit field); otherwise a 10-bit part could take
+        // the low 10 bits alone (300 A → 44 A) or a reserved bit.
+        let resp = match self.mailbox_rmw(format!("iccmax.{k}"), icc_read_cmd(idx), |cur| Undo::Icc(idx, cur), |cur| {
+            let known = ((cur & ICC_MAX_FIELD) as f64 / 4.0).max(stock_a);
+            let ceil = icc_ceiling_a(cpu_name, known, core_rail);
+            if a > ceil { over = Some(ceil); return None; }
+            (f <= 0x3FF || is_arrow_lake() || known > 255.75).then(|| icc_write_cmd(idx, f) | bit)
+        })? {
+            Rmw::Absent(st) => return Err(format!("mailbox status {st:#04x} on read: IccMax not available here — nothing written")),
+            Rmw::Vetoed(_) if over.is_some() => return Err(format!("{a} A is above the {:.2} A ceiling for this CPU \
+                (its class limit on the core rail, or its stock value) — nothing written", over.unwrap_or(0.0))),
+            Rmw::Vetoed(cur) => return Err(format!("{a} A needs bit 10 of the IccMax field, which this CPU has not shown it uses \
+                (current {:.2} A) — max 255.75 A here, nothing written", (cur & ICC_MAX_FIELD) as f64 / 4.0)),
+            Rmw::Done { back, .. } => back,
+        };
+        if mb_status(resp) != 0 { return Err(format!("mailbox status {:#04x} after write", mb_status(resp))); }
+        let back = resp & ICC_MAX_FIELD;
+        if back != f { return Err(format!("readback {:.2} A ≠ requested {:.2} A", back as f64 / 4.0, f as f64 / 4.0)); }
+        if resp & bit != bit { return Err("readback lacks the firmware's \"unlimited\" bit".into()); }
+        Ok(format!("{:.2} A{}", back as f64 / 4.0, if unlimited { " (unlimited)" } else { "" }))
+    }
+
+    fn tjoffset(&mut self, off: u64) -> Result<String, String> {
+        // throttled checks PLATFORM_INFO bit 30 first; undervolt.py writes
+        // (100-T)<<24 blind (assumes TjMax 100, clobbers the register);
+        // intel-undervolt does a read-modify-write. RMW + the bit-30 check.
+        let pi = self.read(MSR_PLATFORM_INFO)?;
+        if (pi >> 30) & 1 == 0 { return Err("temperature target is not programmable on this CPU".into()); }
+        let cur = self.read(MSR_TEMPERATURE_TARGET)?;
+        let tjmax = (cur >> 16) & 0xFF;
+        // throttled keeps the trip point ≥ 40 °C.
+        if tjmax > 0 && tjmax.saturating_sub(off) < 40 { return Err(format!("offset {off} would put the target below 40 °C (TjMax {tjmax})")); }
+        let mut via = "";
+        // Haswell / Broadwell have a 4-bit offset (bits 27:24): above 15 °C would set reserved bits
+        // (intel-undervolt: "offsets higher than 15°C are allowed only on Skylake and newer").
+        if let Some(new) = tcc_with_offset(cur, off, tcc_mask())? {
+            match self.msr.write(MSR_TEMPERATURE_TARGET, new) {
+                Err(e) if msr_blocked(&e) => {
+                    let f = tcc_file().ok_or_else(|| format!("{}; no kernel driver offers the TCC offset either", err_str(&e)))?;
+                    let mut files = Files::new();
+                    let r = sysw(&f, &off.to_string(), &mut files);
+                    if !files.is_empty() { via = VIA_KERNEL; }
+                    self.undo.extend(files.into_iter().map(|(f, old)| ("tjoffset".into(), Undo::File(f, old))));
+                    r?;
+                }
+                w => {
+                    self.undo.push(("tjoffset".into(), Undo::Msr(MSR_TEMPERATURE_TARGET, cur)));
+                    w.map_err(|e| err_str(&e))?;
+                }
+            }
+            let back = (self.read(MSR_TEMPERATURE_TARGET)? >> 24) & tcc_mask();
+            if back != off { return Err(format!("readback offset {back} ≠ {off}")); }
+        }
+        Ok(format!("offset {off} °C → target {} °C{via}", tjmax.saturating_sub(off)))
+    }
+
+    /// PL1 / PL2 in the MSR (through powercap where the kernel blocks MSR writes), then their MCHBAR copy.
+    fn power(&mut self) -> Result<String, String> {
+        let p = self.p;
+        let first = self.undo.len();
+        let units = decode_units(self.read(MSR_RAPL_POWER_UNIT)?);
+        let cur = self.read(MSR_PKG_POWER_LIMIT)?;
+        if cur >> 63 == 1 { return Err("MSR_PKG_POWER_LIMIT is locked by firmware until reset".into()); }
+        let mut v = cur;
+        if let Some(t) = &p.pl1 { v = encode_pl_term(v, false, t.watts, t.seconds, units)?; }
+        if let Some(t) = &p.pl2 { v = encode_pl_term(v, true, t.watts, t.seconds, units)?; }
+        if let Some(c) = p.pl1.as_ref().and_then(|t| t.clamp) { v = set_clamp(v, false, c); }
+        if let Some(c) = p.pl2.as_ref().and_then(|t| t.clamp) { v = set_clamp(v, true, c); }
+        let mmio_val = v;  // the MMIO copy is never locked by us
+        if p.lock_power { v |= 1u64 << 63; }
+        let mut back = None;
+        if v != cur {
+            match self.msr.write(MSR_PKG_POWER_LIMIT, v) {
+                Err(e) if msr_blocked(&e) => {
+                    let mut files = Files::new();
+                    let r = powercap_pl(RAPL_PKG, cur, v, units, &mut files, || self.read(MSR_PKG_POWER_LIMIT));
+                    self.undo_files(files);
+                    back = Some(r?);
+                }
+                w => {
+                    self.undo.push(("power".into(), Undo::Msr(MSR_PKG_POWER_LIMIT, cur)));
+                    w.map_err(|e| err_str(&e))?;
+                }
+            }
+        }
+        let via = back.is_some();
+        let back = match back { Some(b) => b, None => self.read(MSR_PKG_POWER_LIMIT)? };
+        if back != v && !via { return Err(format!("MSR readback {back:#x} ≠ {v:#x}")); }
+        let (a, b, _) = decode_pl(back, units);
+        let mut msg = format!("MSR: PL1 {:.1} W / {:.3} s, PL2 {:.1} W / {:.4} s", a.watts, a.seconds, b.watts, b.seconds);
+        if via { msg += VIA_KERNEL; }
+        if back != v { self.warn = true; msg += "; the kernel rounded a time window"; }
+        if p.mchbar { msg += &self.mirror_power(mmio_val, (a, b), units, first); }
+        if p.lock_power { msg += "; MSR LOCKED until reset"; }
+        Ok(msg)
+    }
+
+    /// Both originals mirror the same value to MCHBAR+0x59A0: the effective limit is the lower of the MSR and
+    /// MMIO copies. `limits`: what the MSR holds now. `undo_at`: before the MSR's own entry, so
+    /// the copy goes back last. Never fails the profile; returns what to add to its text.
+    fn mirror_power(&mut self, val: u64, limits: (Term, Term), units: Units, undo_at: usize) -> String {
+        let m = match mchbar_limits() {
+            Ok(m) => m,
+            Err(e) => {
+                let mut msg = format!("; MCHBAR skipped ({e})");
+                if let Some(l) = mmio_zone().and_then(|c| mchbar_lower(limits, c)) {
+                    self.warn = true;
+                    msg += &format!("; it still limits to {l}");
+                }
+                return msg;
+            }
+        };
+        let old = m.read64();
+        if old >> 63 == 1 { return format!("; MCHBAR copy is locked, left alone{}", self.kept_limit(old, limits, units)); }
+        if !mmio_looks_like_pl(old) { return format!("; MCHBAR+0x59A0 reads {old:#018x}, not a power-limit register — left alone"); }
+        if old == val { return "; MCHBAR mirrored".into(); }
+        self.undo.insert(undo_at, ("power.mchbar".into(), Undo::Mchbar(old)));
+        m.write64(val);
+        let back = m.read64();
+        if back == val { "; MCHBAR mirrored".into() } else { format!("; MCHBAR write did not stick{}", self.kept_limit(back, limits, units)) }
+    }
+
+    /// What stays in a copy that did not take the value may still be the lower limit.
+    fn kept_limit(&mut self, copy: u64, limits: (Term, Term), units: Units) -> String {
+        let (c1, c2, _) = decode_pl(copy, units);
+        let Some(l) = mchbar_lower(limits, (c1, c2)) else { return String::new() };
+        self.warn = true;
+        format!(" and still limits to {l}")
+    }
+
+    fn bdprochot(&mut self, dis: bool) -> Result<String, String> {
+        if !self.power_ctl_bit("bdprochot", 1, !dis)? { return Err("readback differs (firmware keeps BD PROCHOT)".into()); }
+        Ok(if dis { "BD PROCHOT disabled".into() } else { "BD PROCHOT enabled".into() })
+    }
+
+    fn c1e(&mut self, on: bool) -> Result<String, String> {
+        if !self.power_ctl_bit("c1e", 2, on)? { return Err("readback differs (firmware keeps C1E)".into()); }
+        Ok(if on { "C1E enabled".into() } else { "C1E disabled".into() })
+    }
+
+    /// One bit of MSR_POWER_CTL; false = the register does not hold it.
+    fn power_ctl_bit(&mut self, what: &str, bit: u64, on: bool) -> Result<bool, String> {
+        let cur = self.read(MSR_POWER_CTL)?;
+        let new = if on { cur | bit } else { cur & !bit };
+        let back = if new == cur { self.read(MSR_POWER_CTL)? } else { self.write_msr(what, MSR_POWER_CTL, cur, new)? };
+        Ok(back & bit == new & bit)
+    }
+
+    fn ctdp(&mut self, level: u64) -> Result<String, String> {
+        // throttled: needs PLATFORM_INFO bit 29 and enough extra levels
+        // (bits 34:33). It writes the level over the whole MSR; bit 31 is
+        // the lock, so read-modify-write and refuse when locked.
+        let cur = self.read(MSR_CONFIG_TDP_CONTROL)?;
+        let msg = format!("cTDP level {level} ({})", ["nominal", "down", "up"][level as usize]);
+        if cur & 3 == level { return Ok(msg); }
+        let pi = self.read(MSR_PLATFORM_INFO)?;
+        if (pi >> 29) & 1 == 0 { return Err("cTDP is not programmable on this CPU".into()); }
+        if (pi >> 33) & 3 < level { return Err(format!("cTDP level {level} not offered (only {} extra)", (pi >> 33) & 3)); }
+        if (cur >> 31) & 1 == 1 { return Err("MSR_CONFIG_TDP_CONTROL is locked".into()); }
+        let back = self.write_msr("ctdp", MSR_CONFIG_TDP_CONTROL, cur, (cur & !3) | level)? & 3;
+        if back != level { return Err(format!("readback level {back} ≠ {level}")); }
+        Ok(msg)
+    }
+
+    fn turbo_ratio(&mut self, cap: u64) -> Result<String, String> {
+        // Byte-per-group layout of 0x1AD verified only on the client models of the voltage map
+        // (Xeon Phi packs core counts into it). On hybrid parts it holds the P-core ratios only.
+        if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
+        let cur = self.read(MSR_TURBO_RATIO_LIMIT)?;
+        let new = cap_turbo_ratios(self.stock.turbo.ok_or("missing stock turbo ratios")?, cap);
+        let msg = format!("max turbo ratio {} ({:.1} GHz)", max_turbo_ratio(new), max_turbo_ratio(new) as f64 / 10.0);
+        if new == cur { return Ok(msg); }
+        // PLATFORM_INFO bit 28: turbo ratio limits programmable (unlocked multiplier).
+        let pi = self.read(MSR_PLATFORM_INFO)?;
+        if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
+        let base = (pi >> 8) & 0xFF;
+        if cap < base { return Err(format!("ratio {cap} is below the base (non-turbo) ratio {base}")); }
+        self.write_turbo("turbo_ratio", cur, new)?;
+        Ok(msg)
+    }
+
+    fn turbo_ratios(&mut self) -> Result<String, String> {
+        let ratios = &self.p.turbo_ratios;
+        if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
+        let pi = self.read(MSR_PLATFORM_INFO)?;
+        if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
+        let cur = self.read(MSR_TURBO_RATIO_LIMIT)?;
+        let new = set_turbo_ratios(self.stock.turbo.ok_or("missing stock turbo ratios")?, ratios, (pi >> 8) & 0xFF)?;
+        self.write_turbo("turbo_ratios", cur, new)?;
+        Ok(format!("turbo ratios {:?}", (0..ratios.len()).map(|i| (new >> (8 * i)) & 0xFF).collect::<Vec<_>>()))
+    }
+
+    fn write_turbo(&mut self, what: &str, cur: u64, new: u64) -> Result<(), String> {
+        let back = self.write_msr(what, MSR_TURBO_RATIO_LIMIT, cur, new)?;
+        if back != new { return Err(format!("readback {back:#018x} ≠ {new:#018x} (turbo ratios locked by firmware)")); }
+        Ok(())
+    }
+
+    fn pl4(&mut self, w: f64, files: &mut Files) -> Result<String, String> {
+        let (_, f) = pl4_file(&[RAPL_PKG, RAPL_MMIO]).ok_or("no peak_power (PL4) constraint: kernel or CPU without PL4 support")?;
+        let stock = self.stock.pl4.ok_or("missing stock PL4")?;
+        pl4_check(stock, w)?;
+        rapl_write(&f, w, decode_units(self.read(MSR_RAPL_POWER_UNIT)?).power_w, files)
+    }
+
+    fn pp0(&mut self, w: f64, files: &mut Files) -> Result<String, String> {
+        if read_trim(&Path::new(RAPL_CORE).join("name"))? != "core" { return Err(format!("{RAPL_CORE} is not the core (PP0) zone")); }
+        let f = rapl_constraint(RAPL_CORE, "long_term").ok_or("core zone has no long_term constraint")?;
+        let msg = rapl_write(&f, w, decode_units(self.read(MSR_RAPL_POWER_UNIT)?).power_w, files)?;
+        if sysw(&Path::new(RAPL_CORE).join("enabled"), "1", files)? != "1" { return Err("PP0 limit did not enable (locked?)".into()); }
+        Ok(msg)
+    }
+
+    fn mchbar_disable(&mut self) -> Result<String, String> {
+        let m = mchbar_limits()?;
+        let old = m.read64();
+        let new = mmio_disable(old)?;
+        if new != old {
+            self.undo.push(("power.mchbar_disable".into(), Undo::Mchbar(old)));
+            m.write64(new);
+            if m.read64() != new { return Err("MCHBAR readback differs".into()); }
+        }
+        Ok("MCHBAR PL1/PL2 disabled (the MSR limits rule alone)".into())
+    }
+
+    fn pkg_cstate_limit(&mut self, limit: u64) -> Result<String, String> {
+        // The encoding of bits 3:0 is per generation; checked only on the client parts the
+        // voltage map is verified for (Haswell .. Arrow Lake), where it is ordered shallow → deep.
+        if !uv_map_verified() { return Err("package C-state limit encoding not verified for this CPU — nothing written".into()); }
+        // Core-scoped: every CPU is checked before any is written.
+        let mut plan = Vec::new();
+        for cpu in msr_cpus() {
+            let m = Msr::open_cpu(cpu, true).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
+            let cur = m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
+            plan.push((cpu, m, cur, cstate_set(cur, limit, self.firmware["cstate"][&cpu.to_string()].as_u64()).map_err(|e| format!("cpu{cpu}: {e}"))?));
+        }
+        if plan.is_empty() { return Err("no /dev/cpu/*/msr".into()); }
+        for (cpu, m, cur, new) in &plan {
+            self.undo.push(("pkg_cstate_limit".into(), Undo::MsrCpu(*cpu, MSR_PKG_CST_CONFIG_CONTROL, *cur)));
+            m.write(MSR_PKG_CST_CONFIG_CONTROL, *new).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
+            if m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(|e| err_str(&e))? != *new { return Err(format!("cpu{cpu}: readback differs")); }
+        }
+        // Offline CPUs have no msr node: they keep their value until the next full apply after they come back.
+        let offline = read_trim(Path::new("/sys/devices/system/cpu/offline")).unwrap_or_default();
+        Ok(format!("package C-state limit {limit} on {} CPUs{}", plan.len(),
+                   if offline.is_empty() { String::new() } else { format!(" (offline, not written: {offline})") }))
+    }
+}
+
+fn write_hwp(h: &HwpLimits, files: &mut Files) -> Result<String, String> {
+    let mut msg = Vec::new();
+    // Checked before the perf % write: passive mode / no HWP has no EPP file.
+    if h.epp.is_some() && !policies().first().is_some_and(|p| p.join("energy_performance_preference").exists()) {
+        return Err("no energy_performance_preference (intel_pstate passive/off or no HWP) — nothing written".into());
+    }
+    if h.min_pct.is_some() || h.max_pct.is_some() {
+        let dir = Path::new(PSTATE);
+        if !dir.join("max_perf_pct").exists() { return Err("intel_pstate is not active: min/max perf % unavailable".into()); }
+        for (k, v) in minmax_order(read_u64(&dir.join("min_perf_pct"))?, h.min_pct, h.max_pct) {
+            let back = sysw(&dir.join(format!("{k}_perf_pct")), &v.to_string(), files)?;
+            if back != v.to_string() { return Err(format!("{k}_perf_pct readback {back} ≠ {v} (kernel limited it)")); }
+        }
+        msg.push(format!("perf {}..{} %", h.min_pct.map_or("–".into(), |v| v.to_string()), h.max_pct.map_or("–".into(), |v| v.to_string())));
+    }
+    if let Some(epp) = &h.epp {
+        let pols = policies();
+        if pols.is_empty() { return Err("no cpufreq policies".into()); }
+        for pol in pols {
+            let back = sysw(&pol.join("energy_performance_preference"), epp, files)?;
+            if back != *epp { return Err(format!("{}: EPP readback {back}", pol.display())); }
+        }
+        msg.push(format!("EPP {epp}"));
+    }
+    Ok(msg.join(", "))
+}
+
+fn write_uncore(min: Option<u64>, max: Option<u64>, files: &mut Files) -> Result<String, String> {
+    let doms = uncore_domains();
+    if doms.is_empty() { return Err("intel_uncore_frequency is not loaded (or has no writable domains)".into()); }
+    // Every domain is checked against its own initial (stock) range before any write.
+    for d in &doms {
+        let (lo, hi) = (read_u64(&d.join("initial_min_freq_khz"))?, read_u64(&d.join("initial_max_freq_khz"))?);
+        for v in [min, max].into_iter().flatten() {
+            if v < lo || v > hi { return Err(format!("{}: {v} kHz is outside the stock range {lo}..{hi} kHz", d.display())); }
+        }
+        // One side alone must fit the other side's current value (the driver refuses min > max).
+        match (min, max) {
+            (Some(a), None) if a > read_u64(&d.join("max_freq_khz"))? => return Err(format!("{}: min {a} kHz is above the current max", d.display())),
+            (None, Some(b)) if b < read_u64(&d.join("min_freq_khz"))? => return Err(format!("{}: max {b} kHz is below the current min", d.display())),
+            _ => {}
+        }
+    }
+    for d in &doms {
+        for (k, v) in minmax_order(read_u64(&d.join("min_freq_khz"))?, min, max) {
+            let back = sysw(&d.join(format!("{k}_freq_khz")), &v.to_string(), files)?;
+            if back != v.to_string() { return Err(format!("{}: {k} readback {back} ≠ {v}", d.display())); }
+        }
+    }
+    Ok(format!("uncore {}..{} MHz on {} domain(s)", min.map_or("–".into(), |v| (v / 1000).to_string()),
+               max.map_or("–".into(), |v| (v / 1000).to_string()), doms.len()))
 }
 
 /// The part of a profile the daemon re-applies every interval (intel-undervolt

@@ -1,4 +1,5 @@
 #include "healthcenter.h"
+#include "guisettings.h"
 #include "healthcenter_p.h"
 
 #include "advanceddiagnostics.h"
@@ -16,6 +17,8 @@
 #include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
+#include <QStandardPaths>
 
 #include <algorithm>
 #include <functional>
@@ -468,6 +471,31 @@ QJsonArray processSample(const QString &root, int top) {
     for (int i = 0; i < std::min<int>(top, int(all.size())); ++i)
         out.append(QJsonObject{{"pid", all[i].pid}, {"start", all[i].start}, {"comm", all[i].comm.left(32)}, {"rss_kb", all[i].rss}});
     return out;
+}
+
+static QSettings guiSettings() {
+    return QSettings(guisettings::file(), QSettings::IniFormat);
+}
+static const QString COLLECT_KEY = QStringLiteral("health/collect_in_background");
+
+bool collectInBackground() { return guiSettings().value(COLLECT_KEY, true).toBool(); }
+
+bool setCollectInBackground(bool on) {
+    QSettings st = guiSettings();
+    st.setValue(COLLECT_KEY, on);
+    st.sync();
+    return st.status() == QSettings::NoError;
+}
+
+QStringList deleteCollected() {
+    QStringList stayed;
+    for (const char *name : {"rss-history", "power-limits", "audio-errors"}) {
+        const QString path = storePath(QString::fromLatin1(name));
+        if (!QFileInfo::exists(path)) continue;
+        QLockFile lock(path + QStringLiteral(".lock"));  // a sampler that has read the old record must not write it back
+        if (!lock.tryLock(3000) || !QFile::remove(path)) stayed << path;
+    }
+    return stayed;
 }
 
 bool sampleProcesses(const QString &boot, qint64 now, const QString &root) {

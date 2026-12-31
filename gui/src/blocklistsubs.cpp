@@ -1,4 +1,5 @@
 #include "blocklistsubs.h"
+#include "guisettings.h"
 
 #include <QCoreApplication>
 #include <QRegularExpression>
@@ -36,7 +37,7 @@ ParsedBlocklist parseBlocklist(const QByteArray &text) {
 }
 
 QString blocklistSettingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 QList<BlocklistSub> loadBlocklistSubs(const QString &path) {

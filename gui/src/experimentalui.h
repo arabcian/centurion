@@ -3,6 +3,7 @@ struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
 #include "glyphs.h"
+#include "guisettings.h"
 #include "refreshrate.h"
 #include "theme.h"
 #include <numeric>
@@ -235,14 +236,12 @@ inline QIcon dotIcon(const QColor &color) {
 // widgets nor operations; the caller puts its existing panel immediately after it.
 // Persisting disclosure state is intentionally left to the owning page.
 inline void rememberSplitter(QSplitter *splitter, const QString &key) {
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("centurion"), QStringLiteral("gui"));
+    QSettings settings = guisettings::open();
     const QByteArray state = settings.value(key).toByteArray();
     if (!state.isEmpty()) splitter->restoreState(state);
     QObject::connect(splitter, &QSplitter::splitterMoved, splitter,
                      [splitter, key](int, int) {
-        QSettings prefs(QSettings::IniFormat, QSettings::UserScope,
-                        QStringLiteral("centurion"), QStringLiteral("gui"));
+        QSettings prefs = guisettings::open();
         prefs.setValue(key, splitter->saveState());
     });
 }

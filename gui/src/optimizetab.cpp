@@ -1,7 +1,10 @@
 #include "decisionmargins.h"
+#include "mutedlabel.h"
 #include "operationevents.h"
 #include "onscreen.h"
 #include "glyphs.h"
+#include "optimizetab_builtins.h"
+#include "optimizetexts.h"
 #include "presetapprovals.h"
 #include "presetstorage.h"
 #include "trialbar.h"
@@ -11,32 +14,25 @@
 #include "consolelog.h"
 #include "autotuneprogress.h"
 #include "autotunehistory.h"
-#include "tuningsemantic.h"
 #include "draftidentity.h"
-#include "calibrationcoverage.h"
 #include "calibrationreportpage.h"
-#include "calibrationmath.h"
-#include "abverify.h"
+#include "calibrationdatadialog.h"
 #include "i18n.h"
-#include "insights.h"
 #include "optimizetab.h"
 #include "dials.h"
 #include "pageparts.h"
 #include "tunerail.h"
-#include "tablefit.h"
+#include "userhelper.h"
 #include "wraprow.h"
 #include "mangohud.h"
 #include "calibrationdialog.h"
 #include "calibrationjobstatus.h"
 #include <QResizeEvent>
 #include <QTabBar>
-#include "abcoverage.h"
 #include "profilediff.h"
 #include "frametime.h"
-#include "frametimepair.h"
 #include "charts.h"
 #include "tuningviewstate.h"
-#include "workspacestate.h"
 #include "tunejournal.h"
 #include "tuneoutcome.h"
 #include "tuneissues.h"
@@ -51,16 +47,12 @@
 #include "experimentalui.h"
 #include "knobcatalog.h"
 #include "optimizestudio.h"
-#include "autotunereport.h"
 #include "diagsources.h"
 #include "effectadvice.h"
-#include "workloadnote.h"
 #include "integerunits.h"
 
 #include <memory>
 #include <utility>
-#include <limits>
-#include <cmath>
 #include <QItemSelectionModel>
 #include <QElapsedTimer>
 #include <unistd.h>
@@ -80,9 +72,7 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QDateTime>
-#include <QProgressBar>
 #include <QHeaderView>
-#include <QTableWidget>
 #include <QMap>
 #include <QMenu>
 #include <QAction>
@@ -102,9 +92,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
-#include <QPainter>
-#include <QPaintEvent>
-#include <QPolygonF>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
@@ -116,34 +103,22 @@
 #include <QSet>
 #include <QSpacerItem>
 #include <QSpinBox>
-#include <QDoubleSpinBox>
-#include <QFormLayout>
 #include <QSettings>
 #include "int64spinbox.h"
 #include <QStandardPaths>
 #include <QStandardItemModel>
 #include <QTabWidget>
-#include <QSplitter>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
-#include <climits>
 
 static constexpr int POLL_MS = 4000, DESCRIBE_TIMEOUT_MS = 8000, PKEXEC_TIMEOUT_MS = 120000, AUTOTUNE_TIMEOUT_MS = 600000;
 static constexpr qint64 MAX_PRESET_BYTES = 256 * 1024;
-static const char *GROUPS[] = {"CPU", "Memory", "Scheduler", "Storage", "Network", "Devices", "Power", "Stability"};
 static const QString GAMEMODE = QStringLiteral("/usr/bin/centurion-gamemode");
 // centurion-calibrate is installed to bin/ (ebuild dobin, install-files.sh), not the helper dir.
 // A fixed path: pkexec runs it as root, so it is never resolved through $PATH.
 static const QString CALIBRATE = QStringLiteral("/usr/bin/centurion-calibrate");
-
-// Fixed pkexec locations, like privileged.cpp: never resolved through $PATH.
-static QString pkexecPath() {
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) return QString::fromLatin1(c);
-    return {};
-}
 // centurion-gamemode PRE/WRAP apply these curve profiles (exact name) when enabled.
 static const QString UNDERVOLT_PROFILE = QStringLiteral("GAMING");
 static QString nvcurveProfiles() {
@@ -155,6 +130,11 @@ static QString nvcurveProfiles() {
 }
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-helper")); }
+/// Where centurion-gamemode keeps its records.
+static QString gameStateDir() {
+    const QString base = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
+    return (base.startsWith('/') ? base : QDir::homePath() + QStringLiteral("/.local/state")) + QStringLiteral("/centurion");
+}
 static bool optimizationHelperActive() {
     return privileged::resourceActive(QStringLiteral("tune-helper")) || privileged::resourceActive(QStringLiteral("tune-profile-helper"));
 }
@@ -187,153 +167,6 @@ static bool storeHas(const QString &name) { return QFile::exists(storeFile(name)
 // state is not a default (rfkill is restored later by systemd-rfkill / NetworkManager), so no fill puts them
 // into a preset: they change only when the user checks the row.
 static bool isRadioSwitch(const QString &key) { return key.startsWith(QLatin1String("rf.")); }
-
-// ── built-in presets ────────────────────────────────────────────────────────
-// Templates only: values a machine does not offer are skipped on load. Keep
-// the names valid for centurion-gamemode (letters, digits, space, _ - .).
-
-// `vendor`: "amd" / "intel" = only listed on that CPU vendor, nullptr = everywhere.
-struct Builtin { const char *vendor, *name, *summary, *json; };
-static const Builtin BUILTINS[] = {
-    {"amd", "Gaming X3D",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Full lutris-game-tune set plus X3D placement: game on the V-Cache CCD, IRQs and kernel work on the other one."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"performance","cpu.epp_boost":"1",
-        "cpu.governor_ccd0":"powersave","cpu.governor_ccd1":"powersave","cpu.epp_ccd0":"performance","cpu.epp_ccd1":"balance_power",
-        "cpu.boost":"1","cpu.min_freq":"lowest_nonlinear","cpu.x3d_mode":"cache",
-        "thp.enabled":"madvise","thp.shmem_enabled":"advise","thp.defrag":"defer+madvise","thp.khugepaged_defrag":0,
-        "mm.lru_gen":7,"mm.lru_gen_min_ttl":1000,"mm.ksm_run":0,"vm.max_map_count":2147483642,
-        "vm.swappiness":10,"vm.compaction_proactiveness":5,"vm.watermark_boost_factor":15000,
-        "vm.watermark_scale_factor":50,"vm.min_free_kbytes":262144,"vm.zone_reclaim_mode":0,
-        "vm.page_lock_unfairness":1,"vm.stat_interval":10,"vm.page_cluster":0,
-        "kernel.split_lock_mitigate":0,"kernel.watchdog":0,"kernel.numa_balancing":0,
-        "kernel.sched_autogroup":1,"kernel.cfs_bandwidth_slice_us":3000,
-        "sched.preempt":"full","sched.base_slice_ns":1000000,"sched.min_base_slice_ns":1000000,"sched.migration_cost_ns":500000,"sched.nr_migrate":32,
-        "wq.cpumask":"frequency","irq.affinity":"frequency",
-        "blk.scheduler":"none","pci.aspm":"performance","pci.latency_timer":"tuned",
-        "snd.hda_power_save":0,"snd.hda_power_save_controller":"0","usb.autosuspend":-1,"gpu.amdgpu_dpm":"low"},
-      "run":{"nice":-5,"autogroup":true,"affinity":"cache"}})"},
-    {"amd", "Competitive",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Gaming X3D taken to the limit: frequency CCD parked (in game mode emptied, not taken offline), deep C-states off. Maximum determinism, most heat."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"performance","cpu.epp_boost":"1","cpu.boost":"1",
-        "cpu.governor_ccd0":"powersave","cpu.governor_ccd1":"powersave","cpu.epp_ccd0":"performance","cpu.epp_ccd1":"balance_power",
-        "cpu.min_freq":"lowest_nonlinear","cpu.x3d_mode":"cache","cpu.cstate_max":"1",
-        "thp.enabled":"madvise","thp.defrag":"defer+madvise","thp.khugepaged_defrag":0,"mm.lru_gen_min_ttl":1000,
-        "mm.ksm_run":0,"vm.max_map_count":2147483642,"vm.swappiness":10,"vm.stat_interval":10,"vm.page_cluster":0,
-        "kernel.split_lock_mitigate":0,"kernel.watchdog":0,"kernel.numa_balancing":0,"kernel.timer_migration":0,
-        "sched.preempt":"full","sched.base_slice_ns":1000000,"sched.min_base_slice_ns":1000000,"blk.scheduler":"none","pci.aspm":"performance","snd.hda_power_save":0,"usb.autosuspend":-1,
-        "gpu.amdgpu_dpm":"low","cpu.ccd_park":"frequency"},
-      "run":{"nice":-10,"autogroup":true,"affinity":"cache"}})"},
-    {"amd", "Low latency desktop",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Everyday responsiveness without the power cost: efficient floor clock, full preemption, no compaction stalls."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance",
-        "cpu.min_freq":"lowest_nonlinear","thp.enabled":"madvise","thp.defrag":"defer+madvise",
-        "mm.lru_gen":7,"mm.lru_gen_min_ttl":1000,"vm.max_map_count":2147483642,"vm.page_cluster":0,
-        "kernel.split_lock_mitigate":0,"sched.preempt":"full","snd.hda_power_save":0},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    {"amd", "Compile throughput",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Long parallel builds (emerge, kernel): frequency CCD preferred, throughput preemption, bigger slices."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance","cpu.epp_boost":"1","cpu.boost":"1",
-        "cpu.x3d_mode":"frequency","cpu.smt":"on","cpu.ccd_park":"none","cpu.cstate_max":"all",
-        "thp.enabled":"always","thp.defrag":"madvise","vm.swappiness":60,
-        "sched.preempt":"lazy","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
-        "wq.cpumask":"all","irq.affinity":"all","blk.scheduler":"mq-deadline"},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    {"amd", "CO validation",
-     QT_TRANSLATE_NOOP("OptimizeTab", "For proving Curve Optimizer offsets: boost on, every idle state on (idle-to-boost transitions are where CO fails), MCE polled every 10 s."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"performance","cpu.boost":"1",
-        "cpu.min_freq":"cpuinfo_min","cpu.cstate_max":"all","cpu.smt":"on","cpu.ccd_park":"none",
-        "kernel.watchdog":1,"mce.check_interval":10},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    {"amd", "Quiet battery",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Unplugged: power EPP, no turbo, lowest floor clock, aggressive device power saving."),
-     R"({"values":{
-        "cpu.pstate_status":"active","cpu.governor":"powersave","cpu.epp":"power","cpu.boost":"0",
-        "cpu.min_freq":"cpuinfo_min","cpu.cstate_max":"all","pci.aspm":"powersupersave",
-        "snd.hda_power_save":1,"snd.hda_power_save_controller":"1","usb.autosuspend":2,
-        "kernel.watchdog":1,"gpu.amdgpu_dpm":"auto","vm.stat_interval":10,
-        "net.wol":"0","gpu.amdgpu_abm":3,
-        "pm.ahci_runtime_timeout":15000,"pm.ahci_disk_runtime":"auto","pm.ahci_port_runtime":"auto","disk.apm_0":128,"disk.apm_1":128},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    // ── Intel (hybrid P/E-core) ──────────────────────────────────────────────
-    {"intel", "Intel gaming hybrid",
-     QT_TRANSLATE_NOOP("OptimizeTab", "lutris-game-tune set for a hybrid Intel CPU: P-cores on performance EPP, E-cores on balance_power, kernel work and IRQs steered to the E-cores."),
-     R"({"values":{
-        "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance",
-        "cpu.epp_pcore":"performance","cpu.epp_ecore":"balance_power","cpu.boost":"1","cpu.hwp_dynamic_boost":"1",
-        "thp.enabled":"madvise","thp.shmem_enabled":"advise","thp.defrag":"defer+madvise","thp.khugepaged_defrag":0,
-        "mm.lru_gen":7,"mm.lru_gen_min_ttl":1000,"mm.ksm_run":0,"vm.max_map_count":2147483642,
-        "vm.swappiness":10,"vm.compaction_proactiveness":5,"vm.watermark_boost_factor":15000,
-        "vm.watermark_scale_factor":50,"vm.min_free_kbytes":262144,"vm.zone_reclaim_mode":0,
-        "vm.page_lock_unfairness":1,"vm.stat_interval":10,"vm.page_cluster":0,
-        "kernel.split_lock_mitigate":0,"kernel.watchdog":0,"kernel.numa_balancing":0,
-        "kernel.sched_autogroup":1,"kernel.cfs_bandwidth_slice_us":3000,
-        "sched.preempt":"full","sched.base_slice_ns":1000000,"sched.min_base_slice_ns":1000000,"sched.migration_cost_ns":500000,"sched.nr_migrate":32,
-        "wq.cpumask":"ecore","irq.affinity":"ecore",
-        "blk.scheduler":"none","pci.aspm":"performance","pci.latency_timer":"tuned",
-        "snd.hda_power_save":0,"snd.hda_power_save_controller":"0","usb.autosuspend":-1,
-        "gpu.intel_slpc_profile":"power_saving"},
-      "run":{"nice":-5,"autogroup":true,"affinity":"none"}})"},
-    {"intel", "Intel competitive",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Intel gaming hybrid taken further: game pinned to the P-cores, every core on performance EPP, deep C-states off. Most deterministic, most heat."),
-     R"({"values":{
-        "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"performance",
-        "cpu.epp_pcore":"performance","cpu.epp_ecore":"balance_performance","cpu.boost":"1","cpu.hwp_dynamic_boost":"1",
-        "cpu.cstate_max":"1","thp.enabled":"madvise","thp.defrag":"defer+madvise","thp.khugepaged_defrag":0,
-        "mm.lru_gen_min_ttl":1000,"mm.ksm_run":0,"vm.max_map_count":2147483642,"vm.swappiness":10,"vm.stat_interval":10,
-        "vm.page_cluster":0,"kernel.split_lock_mitigate":0,"kernel.watchdog":0,"kernel.numa_balancing":0,
-        "kernel.timer_migration":0,"sched.preempt":"full","sched.base_slice_ns":1000000,"sched.min_base_slice_ns":1000000,"wq.cpumask":"ecore","irq.affinity":"ecore","blk.scheduler":"none","pci.aspm":"performance",
-        "snd.hda_power_save":0,"usb.autosuspend":-1,"gpu.intel_slpc_profile":"power_saving"},
-      "run":{"nice":-10,"autogroup":true,"affinity":"pcore"}})"},
-    {"intel", "Intel low latency desktop",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Everyday responsiveness on Intel: balance_performance EPP, HWP dynamic boost, full preemption, no compaction stalls."),
-     R"({"values":{
-        "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance","cpu.hwp_dynamic_boost":"1",
-        "thp.enabled":"madvise","thp.defrag":"defer+madvise","mm.lru_gen":7,"mm.lru_gen_min_ttl":1000,
-        "vm.max_map_count":2147483642,"vm.page_cluster":0,"kernel.split_lock_mitigate":0,"sched.preempt":"full",
-        "snd.hda_power_save":0},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    {"intel", "Intel compile throughput",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Long parallel builds: every P- and E-core busy, balance_performance EPP, throughput preemption, bigger slices."),
-     R"({"values":{
-        "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"balance_performance",
-        "cpu.epp_pcore":"balance_performance","cpu.epp_ecore":"balance_performance","cpu.boost":"1",
-        "cpu.ccd_park":"none","cpu.cstate_max":"all","thp.enabled":"always","thp.defrag":"madvise","vm.swappiness":60,
-        "sched.preempt":"lazy","sched.base_slice_ns":3000000,"sched.min_base_slice_ns":3000000,"sched.migration_cost_ns":500000,
-        "wq.cpumask":"all","irq.affinity":"all","blk.scheduler":"mq-deadline"},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-    {"intel", "Intel quiet battery",
-     QT_TRANSLATE_NOOP("OptimizeTab", "Unplugged: power EPP, no turbo, E-cores capped by EPP, iGPU power saving, aggressive device power saving."),
-     R"({"values":{
-        "cpu.intel_pstate_status":"active","cpu.governor":"powersave","cpu.epp":"power","cpu.epp_pcore":"balance_power",
-        "cpu.epp_ecore":"power","cpu.boost":"0","cpu.hwp_dynamic_boost":"0","cpu.min_freq":"cpuinfo_min",
-        "cpu.cstate_max":"all","pci.aspm":"powersupersave","snd.hda_power_save":1,"snd.hda_power_save_controller":"1",
-        "usb.autosuspend":2,"kernel.watchdog":1,"gpu.intel_slpc_profile":"power_saving",
-        "vm.stat_interval":10,"net.wol":"0",
-        "pm.ahci_runtime_timeout":15000,"pm.ahci_disk_runtime":"auto","pm.ahci_port_runtime":"auto","disk.apm_0":128,"disk.apm_1":128},
-      "run":{"nice":0,"autogroup":true,"affinity":"none"}})"},
-};
-
-static bool builtinForThisCpu(const Builtin &b) {
-    if (!b.vendor) return true;
-    const QLatin1String v(b.vendor);
-    return (v == QLatin1String("amd") && sysinfo::isAmd()) || (v == QLatin1String("intel") && sysinfo::isIntel());
-}
-
-static const Builtin *builtin(const QString &name) {
-    for (const Builtin &b : BUILTINS) if (builtinForThisCpu(b) && name == QLatin1String(b.name)) return &b;
-    return nullptr;
-}
-
-static QJsonObject builtinObject(const Builtin &b) {
-    QJsonObject o = QJsonDocument::fromJson(QByteArray(b.json)).object();
-    o["summary"] = QString::fromUtf8(b.summary);
-    return o;
-}
 
 QJsonObject OptimizeTab::builtinValues(const QString &name) {
     const Builtin *b = builtin(name);
@@ -413,14 +246,6 @@ static QGroupBox *box(const QString &title, const char *objName) {
     return b;
 }
 
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
-}
-
-
 // The two action groups retain their order when the available row becomes narrow.
 class AdaptiveActionRows final : public QWidget {
 public:
@@ -447,8 +272,6 @@ private:
 };
 
 OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
-    // Before anything (a login scene) applies a preset by name.
-    radioRepaired_ = repairRadioFill();
     buildUi();
     reloadPresets();
     poll_ = new QTimer(this);
@@ -719,356 +542,11 @@ void OptimizeTab::buildUi() {
     autoRow->addWidget(fieldBtn);
     autoRow->addWidget(calBtn);
     auto *calData = new QPushButton(tr("Calibration Data…"));
-    const auto viewCalibration = [this](const QString &path, bool live) {
-        QFile f(path);
-        if(!QFileInfo(path).isFile() || !f.open(QIODevice::ReadOnly) || f.size() > (8LL<<20)) { QMessageBox::warning(this,tr("Calibration Data"),tr("Signature unavailable or exceeds the 8 MiB limit.")); return; }
-        const auto bytes=f.read((8LL<<20)+1);
-        const auto doc=QJsonDocument::fromJson(bytes);
-        if(bytes.size()>(8LL<<20) || f.error()!=QFileDevice::NoError || !doc.isObject()) { QMessageBox::warning(this,tr("Calibration Data"),tr("Invalid signature.")); return; }
-        const auto sig=doc.object();
-        if(!calibrationcoverage::supportedSignature(sig)) { QMessageBox::warning(this,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
-        if(sig.value("rows").toArray().size()>20000) { QMessageBox::warning(this,tr("Calibration Data"),tr("Signature exceeds the viewer limit of 20,000 rows.")); return; }
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("calibrationData")); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
-        auto *layout=new QVBoxLayout(&dlg);
-        auto *hint=new QLabel(tr("Historical records only. This viewer does not establish current model validity or modify calibration data. File timestamp: %1").arg(QFileInfo(f).lastModified().toString(Qt::ISODate))); hint->setWordWrap(true); layout->addWidget(hint);
-        auto *origin = new QLabel(live ? tr("Live signature snapshot (read-only)") : tr("External signature snapshot (not installed)"));
-        layout->addWidget(origin);
-        auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
-        auto *summary=new QPlainTextEdit; summary->setReadOnly(true);
-        QJsonObject meta; for(const char *key:{"version","fingerprint","on_battery","strategies","contexts"}) meta.insert(QLatin1String(key),sig.value(QLatin1String(key)));
-        summary->setPlainText(profilediff::display(meta)); tabs->addTab(summary,tr("Metadata & Contexts"));
-        auto *table=new QTableWidget; table->setColumnCount(5); table->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Kernel"),tr("Power source"),tr("Records")}); table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        QMap<QString,int> counts; QMap<QString,QStringList> fields;
-        for(const auto &v:sig.value("rows").toArray()) { const auto r=v.toObject(); const QStringList cells{profilediff::display(r.value("s")),profilediff::display(r.value("ph")),r.value("k").toString(),r.value("ps").toString()}; const auto key=QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(cells)).toJson(QJsonDocument::Compact)); ++counts[key]; fields[key]=cells; }
-        for(auto it=counts.cbegin();it!=counts.cend();++it) { int row=table->rowCount(); table->insertRow(row); const auto cells=fields.value(it.key()); for(int c=0;c<4;++c)table->setItem(row,c,new QTableWidgetItem(cells[c])); table->setItem(row,4,new QTableWidgetItem(QString::number(it.value()))); }
-        auto *sessionPage=new QWidget; auto *sessionLayout=new QVBoxLayout(sessionPage);
-        auto *sessionSearch=new QLineEdit;sessionSearch->setPlaceholderText(tr("Filter session, phase, kernel or power source…"));sessionLayout->addWidget(sessionSearch);
-        table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::SingleSelection);table->setSortingEnabled(true);sessionLayout->addWidget(table,1);
-        auto *sessionDetail=new QPlainTextEdit;sessionDetail->setReadOnly(true);sessionLayout->addWidget(sessionDetail,1);
-        const auto frozenRows=sig.value("rows").toArray();
-        connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,sessionDetail,frozenRows,sig] {
-            const int r=table->currentRow();if(r<0 || !table->item(r,0)){sessionDetail->clear();return;}
-            const QStringList selected{table->item(r,0)->text(),table->item(r,1)->text(),table->item(r,2)->text(),table->item(r,3)->text()};
-            QJsonArray rows,baselines;QSet<QString> contexts;
-            for(const auto &v:frozenRows){const auto o=v.toObject();if(QStringList{profilediff::display(o.value("s")),profilediff::display(o.value("ph")),o.value("k").toString(),o.value("ps").toString()}!=selected)continue;rows.append(v);const auto cx=o.value("cx").toString();if(!cx.isEmpty())contexts.insert(cx);}
-            // Baselines carry session and named phase, not row kernel. Keep them
-            // separately labelled as same-session candidates, not exact matches.
-            for(const auto &v:sig.value("baselines").toArray())if(profilediff::display(v.toObject().value("sess"))==selected.at(0))baselines.append(v);
-            QJsonObject descriptors;for(const auto &cx:contexts)if(sig.value("contexts").toObject().contains(cx))descriptors.insert(cx,sig.value("contexts").toObject().value(cx));
-            const QJsonObject evidence{{"session",selected.at(0)},{"phase",selected.at(1)},{"kernel",selected.at(2)},{"power_source",selected.at(3)},{"contexts",descriptors},{"same_session_baseline_candidates",baselines},{"rows",rows}};
-            sessionDetail->setPlainText(profilediff::display(evidence));
-        });
-        connect(sessionSearch,&QLineEdit::textChanged,&dlg,[table,sessionDetail](const QString &q){table->clearSelection();sessionDetail->clear();for(int r=0;r<table->rowCount();++r){bool match=q.isEmpty();for(int c=0;c<table->columnCount();++c)match|=table->item(r,c)->text().contains(q,Qt::CaseInsensitive);table->setRowHidden(r,!match);}});
-        tabs->addTab(sessionPage,tr("Measurement Sessions"));
-        auto *coverage = new QTableWidget; coverage->setColumnCount(12);
-        coverage->setHorizontalHeaderLabels({tr("Phase ID"), tr("Kernel"), tr("Context"), tr("Power source"), tr("Records"), tr("Latency"), tr("Throughput"), tr("Power"), tr("Memory"), tr("Unknown / nonpositive weight"),tr("Latest record"),tr("Benchmark versions")});
-        coverage->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        coverage->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        for (const auto &g : calibrationcoverage::summarize(sig.value("rows").toArray())) {
-            const int row = coverage->rowCount(); coverage->insertRow(row);
-            QStringList cells; for (const auto &field : g.fields) cells << (field.isEmpty() ? tr("Unknown") : field);
-            cells << QString::number(g.rows);
-            for (auto n : g.measured) cells << QStringLiteral("%1 / %2").arg(n).arg(g.rows);
-            cells << QString::number(g.unknownWeight);
-            cells << (g.latest ? QDateTime::fromSecsSinceEpoch(g.latest).toString(Qt::ISODate) : tr("Unknown"));
-            auto versions=g.benchmarkVersions.values(); std::sort(versions.begin(),versions.end());
-            QStringList versionNames; for(int bv:versions) versionNames << QString::number(bv);
-            if(g.unknownBenchmark) versionNames << tr("Unknown (%1 records)").arg(g.unknownBenchmark);
-            cells << versionNames.join(QStringLiteral(", "));
-            for (int c = 0; c < cells.size(); ++c) coverage->setItem(row,c,new QTableWidgetItem(cells.at(c)));
-        }
-        auto *coveragePage = new QWidget; auto *coverageLayout = new QVBoxLayout(coveragePage);
-        auto *coverageHint = new QLabel(tr("Counts of recorded finite objective values, grouped by phase, kernel, context and power source. Null values are not measurements. These counts do not establish model validity or sufficient coverage."));
-        coverageHint->setWordWrap(true); coverageLayout->addWidget(coverageHint); coverageLayout->addWidget(coverage,1);
-        tabs->addTab(coveragePage,tr("Measurement Coverage"));
-
-        // Descriptive comparison only. Match the actual fingerprint tolerance, without claiming
-        // that a successful identity comparison means a usable fitted model.
-        auto *validity = new QPlainTextEdit; validity->setReadOnly(true);
-        const auto fp = sig.value("fingerprint").toObject();
-        const auto product = (diagsrc::read(QStringLiteral("/sys/class/dmi/id/product_name")) + QLatin1Char(' ') +
-            diagsrc::read(QStringLiteral("/sys/class/dmi/id/product_version"))).trimmed();
-        const auto bios = diagsrc::read(QStringLiteral("/sys/class/dmi/id/bios_version"));
-        const auto cpuMatch = QRegularExpression(QStringLiteral("(?m)^model name\\s*:\\s*([^\\r\\n]+)")).match(diagsrc::read(QStringLiteral("/proc/cpuinfo")));
-        const auto memMatch = QRegularExpression(QStringLiteral("(?m)^MemTotal:\\s*([0-9]+)\\s*kB")).match(diagsrc::read(QStringLiteral("/proc/meminfo")));
-        bool ramOk = false; const auto ram = memMatch.captured(1).toULongLong(&ramOk)/1024;
-        const double oldRam = fp.value("ram_mib").toDouble(-1);
-        QStringList checks;
-        const auto compareText = [&checks](const QString &label, const QString &saved, const QString &current) {
-            checks << tr("%1: saved %2 / current %3 — %4").arg(label,
-                saved.isEmpty()?tr("Unknown"):saved, current.isEmpty()?tr("Unknown"):current,
-                saved.isEmpty() || current.isEmpty()?tr("Unknown"):saved==current?tr("Match"):tr("Different"));
-        };
-        compareText(tr("Product"),fp.value("product").toString(),product);
-        compareText(tr("CPU"),fp.value("cpu").toString(),cpuMatch.captured(1).trimmed());
-        compareText(tr("BIOS"),fp.value("bios").toString(),bios);
-        if (ramOk && ram > 0 && oldRam > 0 && oldRam <= 9007199254740991. && std::trunc(oldRam)==oldRam)
-            checks << tr("RAM: saved %1 / current %2 MiB — %3 (saved RAM tolerance 2%)").arg(oldRam,0,'f',0).arg(ram).arg(calibrationmath::ramMatches(static_cast<quint64>(oldRam),ram)?tr("Match"):tr("Different"));
-        else checks << tr("RAM comparison unavailable.");
-        checks << tr("Current kernel: %1").arg(diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease")));
-        checks << tr("BIOS differences alone do not invalidate a signature. Kernel, benchmark version, context and power source affect model evidence; this view is not the solver's validity decision.");
-        validity->setPlainText(checks.join(QLatin1Char('\n'))); tabs->addTab(validity,tr("Compatibility"));
-
-        // predcheck is emitted by calib::note_predcheck_in. No inferred pairing across runs.
-        auto *predictionPage = new QWidget; auto *predictionLayout = new QVBoxLayout(predictionPage);
-        auto *predictionFilter = new QLineEdit; predictionFilter->setPlaceholderText(tr("Filter source, phase, goal or session"));
-        auto *predictionSummary = new QLabel; predictionSummary->setWordWrap(true);
-        auto *predictionTable = new QTableWidget; predictionTable->setColumnCount(10);
-        predictionTable->setHorizontalHeaderLabels({tr("Time"),tr("Session"),tr("Source"),tr("Phase"),tr("Goal"),tr("Predicted"),tr("Uncertainty (SD)"),tr("Measured"),tr("Error (measured − predicted)"),tr("Standardized error")});
-        predictionTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        predictionTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        auto *predictionChart = new LineChart;
-        predictionLayout->addWidget(predictionFilter); predictionLayout->addWidget(predictionSummary);
-        predictionLayout->addWidget(predictionTable,2); predictionLayout->addWidget(predictionChart,1);
-        const auto records = sig.value("predcheck").toArray();
-        auto refillPrediction = [records,predictionFilter,predictionSummary,predictionTable,predictionChart] {
-            predictionTable->setRowCount(0); QVector<LineChart::Point> points;
-            qsizetype valid=0, inside=0, invalid=0; bool gap=false; QStringList previousGroup;
-            const auto begin=std::max(qsizetype(0),records.size()-200);
-            const auto filter=predictionFilter->text().trimmed();
-            for (qsizetype i=begin;i<records.size();++i) {
-                const auto r=records.at(i).toObject();
-                const QStringList meta{profilediff::display(r.value("t")),profilediff::display(r.value("sess")),r.value("src").toString(),r.value("phase").toString(),r.value("goal").toString()};
-                if (!filter.isEmpty() && !meta.join(QLatin1Char(' ')).contains(filter,Qt::CaseInsensitive)) { gap=true; continue; }
-                const auto mu=r.value("mu"),sd=r.value("sd"),obs=r.value("obs");
-                const auto result = mu.isDouble() && sd.isDouble() && obs.isDouble() ? calibrationmath::prediction(mu.toDouble(),sd.toDouble(),obs.toDouble()) : std::optional<calibrationmath::Prediction>{};
-                QStringList cells=meta;
-                const auto displayNumber=[](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',12) : tr("Unknown"); };
-                cells << displayNumber(mu) << displayNumber(sd) << displayNumber(obs);
-                if (result) {
-                    ++valid; if(result->withinTwoSigma) ++inside;
-                    cells << QString::number(result->error,'g',12) << QString::number(result->z,'g',12);
-                    const QStringList group{meta.at(1),meta.at(2),meta.at(3),meta.at(4)};
-                    points.append({double(i+1),result->z,meta.join(QStringLiteral(" / ")),gap || group!=previousGroup}); gap=false; previousGroup=group;
-                } else { ++invalid; gap=true; cells << tr("Unknown") << tr("Unknown"); }
-                const int row=predictionTable->rowCount(); predictionTable->insertRow(row);
-                for(int c=0;c<cells.size();++c) predictionTable->setItem(row,c,new QTableWidgetItem(cells.at(c)));
-            }
-            predictionChart->setPoints(points,QStringLiteral(" SD"));
-            predictionSummary->setText(tr("Last 200 records at most; %1 valid, %2 invalid, %3 within ±2 SD. Historical objective utility, not FPS or a probability of success. Chart X is record order, not elapsed time.").arg(valid).arg(invalid).arg(inside));
-        };
-        connect(predictionFilter,&QLineEdit::textChanged,&dlg,refillPrediction); refillPrediction();
-        tabs->addTab(predictionPage,tr("Prediction Checks"));
-
-        // The historical signature stores actual paired ABBA measurements; retain the raw
-        // record as well. Never reconstruct a pair or infer that a saved result is valid today.
-        auto *abPage = new QWidget; auto *abLayout = new QVBoxLayout(abPage);
-        auto *abHint = new QLabel(tr("Historical paired benchmark evidence. Gains are objective utility differences, not FPS. The decision interval can differ from the nominal 95% interval for sequential runs. No benchmark or tuning is started."));
-        abHint->setWordWrap(true); abLayout->addWidget(abHint);
-        auto *abFilter = new QLineEdit; abFilter->setPlaceholderText(tr("Filter preset, goal, phase or context")); abLayout->addWidget(abFilter);
-        auto *abTable = new QTableWidget(0, 10);
-        abTable->setHorizontalHeaderLabels({tr("Time"),tr("Preset"),tr("Goal"),tr("Phase ID"),tr("Context"),tr("Complete blocks"),tr("Mean gain"),tr("Standard error"),tr("Decision interval"),tr("Historical result")});
-        abTable->setEditTriggers(QAbstractItemView::NoEditTriggers); abTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-        abTable->setSelectionMode(QAbstractItemView::SingleSelection); abTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        abLayout->addWidget(abTable,2);
-        auto *abDetails = new QPlainTextEdit; abDetails->setReadOnly(true); abLayout->addWidget(abDetails,1);
-        const auto verification = sig.value("verify").toArray();
-        const auto contexts = sig.value("contexts").toObject();
-        const auto number = [](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',8) : tr("Unknown"); };
-        const auto pair = [](const QJsonValue &v) -> std::optional<abverify::Pair> {
-            const auto a=v.toArray(); if(a.size()!=2 || !a[0].isDouble() || !a[1].isDouble()) return {};
-            const abverify::Pair p{a[0].toDouble(),a[1].toDouble()};
-            return abverify::finite(p) ? std::optional<abverify::Pair>(p) : std::nullopt;
-        };
-        const auto count = [](const QJsonValue &v) { const double n=v.toDouble(-1); return v.isDouble() && n>=0 && n<=INT_MAX && std::trunc(n)==n ? int(n) : -1; };
-        const auto refillAb = [=] {
-            abTable->setRowCount(0); abDetails->clear();
-            const auto filter=abFilter->text().trimmed();
-            const auto begin=std::max(qsizetype(0),verification.size()-200);
-            for(qsizetype i=begin;i<verification.size();++i) {
-                const auto r=verification.at(i).toObject();
-                const QStringList meta{profilediff::display(r.value("t")),r.value("preset").toString(),r.value("goal").toString(),r.value("phase").toString(),r.value("cx").toString()};
-                if(!filter.isEmpty() && !meta.join(QLatin1Char(' ')).contains(filter,Qt::CaseInsensitive)) continue;
-                abverify::Evidence e;
-                e.schema=r.value("verification_v").toDouble(-1)==1. || r.value("verification_v").toDouble(-1)==2. || r.value("verification_v").toDouble(-1)==3.; e.paired=r.value("paired").toBool();
-                e.complete=r.value("complete").toBool(); e.passed=r.value("passed").toBool();
-                e.ended=r.value("ended_early").isString();
-                e.validFlags=r.value("paired").isBool() && r.value("complete").isBool() && r.value("passed").isBool() && (e.ended || r.value("ended_early").isNull());
-                e.validContext=!meta.at(4).isEmpty() && contexts.value(meta.at(4)).isObject() && r.value("verified_values").isObject();
-                e.rounds=count(r.value("rounds")); e.skipped=r.value("skipped").isArray()?int(r.value("skipped").toArray().size()):-1;
-                e.presetOoms=count(r.value("oom_kills").toObject().value("preset"));
-                e.gain=pair(r.value("gain")); e.decision=pair(r.value("decision_ci"));
-                QString state;
-                switch(abverify::status(e)) {
-                case abverify::Status::ReportedPass: state=tr("Reported pass (historical)"); break;
-                case abverify::Status::NotPassed: state=tr("Not passed"); break;
-                case abverify::Status::Incomplete: state=tr("Incomplete measurement"); break;
-                case abverify::Status::Inconsistent: state=tr("Inconsistent record"); break;
-                default: state=tr("Unknown evidence"); break;
-                }
-                QStringList cells=meta;
-                cells << (e.rounds<0?tr("Unknown"):QString::number(e.rounds));
-                const bool gainOk=e.gain && abverify::validEstimate(*e.gain);
-                cells << (gainOk?QString::number(e.gain->first,'g',8):tr("Unknown")) << (gainOk?QString::number(e.gain->second,'g',8):tr("Unknown"));
-                cells << (e.decision && abverify::validInterval(*e.decision)?QStringLiteral("%1 … %2").arg(e.decision->first,0,'g',8).arg(e.decision->second,0,'g',8):tr("Unknown")) << state;
-                const int row=abTable->rowCount(); abTable->insertRow(row);
-                for(int c=0;c<cells.size();++c) { auto *item=new QTableWidgetItem(cells.at(c).isEmpty()?tr("Unknown"):cells.at(c)); item->setData(Qt::UserRole,qlonglong(i)); abTable->setItem(row,c,item); }
-            }
-            if(abTable->rowCount()) abTable->selectRow(abTable->rowCount()-1);
-        };
-        connect(abTable,&QTableWidget::itemSelectionChanged,&dlg,[=] {
-            const auto items=abTable->selectedItems(); if(items.isEmpty()) {abDetails->clear();return;}
-            const auto index=items.first()->data(Qt::UserRole).toLongLong();
-            if(index<0 || index>=verification.size()) return;
-            const auto r=verification.at(index).toObject();
-            QStringList lines{tr("Coverage:")};
-            for (const auto &l : abcoverage::lines(abcoverage::of(r))) lines << QStringLiteral("  ") + l;
-            lines << tr("Recorded context: %1").arg(profilediff::display(contexts.value(r.value("cx").toString())));
-            lines += QStringList{
-                tr("Nominal 95% interval: %1").arg(profilediff::display(r.value("ci95"))),
-                tr("Skipped settings: %1").arg(profilediff::display(r.value("skipped"))),
-                tr("OOM counts: %1").arg(profilediff::display(r.value("oom_kills"))),
-                tr("Early termination: %1").arg(profilediff::display(r.value("ended_early"))),
-                tr("Measured objective gain / SE:")};
-            const auto objectives=r.value("objectives").toObject();
-            for(auto it=objectives.constBegin();it!=objectives.constEnd();++it) {
-                const auto value=pair(it.value()); lines << QStringLiteral("%1: %2").arg(it.key(),value && abverify::validEstimate(*value)?QStringLiteral("%1 / %2").arg(value->first,0,'g',8).arg(value->second,0,'g',8):tr("Unknown"));
-            }
-            lines << tr("Verified settings (historical):") << profilediff::display(r.value("verified_values"));
-            abDetails->setPlainText(lines.join(QLatin1Char('\n')));
-        });
-        connect(abFilter,&QLineEdit::textChanged,&dlg,refillAb); refillAb();
-        tabs->addTab(abPage,tr("Measured ABBA History"));
-
-        auto *gamePage=new QWidget; auto *gameLayout=new QVBoxLayout(gamePage);
-        auto *gameHint=new QLabel(tr("Matched results use two reference launches with the same recorded conditions. The synthetic load prediction is shown in model units. Game results show frame-time change in percent."));
-        gameHint->setWordWrap(true); gameLayout->addWidget(gameHint);
-        auto *gameFilter=new QLineEdit; gameFilter->setPlaceholderText(tr("Filter game sessions")); gameLayout->addWidget(gameFilter);
-        auto *gameTabs=new QTabWidget; gameLayout->addWidget(gameTabs,1);
-        auto makeGameTable=[&](const QString &title) {
-            auto *table=new QTableWidget(0,8);
-            table->setHorizontalHeaderLabels({tr("Game"),tr("Start"),tr("Session ID"),tr("Median (ms)"),tr("Tail (ms)"),tr("Pacing (ms)"),tr("Frames"),tr("Comparison")});
-            table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-            table->setSelectionBehavior(QAbstractItemView::SelectRows);
-            table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-            gameTabs->addTab(table,title);
-            return table;
-        };
-        // Per game: the preset launches against the reference launches, all of them together.
-        auto *summaryTable=new QTableWidget(0,7);
-        summaryTable->setHorizontalHeaderLabels({tr("Game"),tr("Workload"),tr("Reference launches"),tr("Preset launches"),
-            tr("Median reduction (95% interval)"),tr("Worst 1% reduction (95% interval)"),tr("Pacing reduction (95% interval)")});
-        summaryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-        for(const auto &entry:sig.value("field_summary").toArray()) {
-            const auto s=entry.toObject();
-            const auto figure=[&](const char *key) {return autotunereport::frameReduction(s.value(QLatin1String(key)).toObject());};
-            const QStringList cells{s.value("game").toString(),s.value("workload").toString(),QString::number(s.value("a").toInt()),
-                QString::number(s.value("b").toInt()),figure("med"),figure("tail"),figure("pacing")};
-            const int row=summaryTable->rowCount(); summaryTable->insertRow(row);
-            for(int column=0;column<cells.size();++column) summaryTable->setItem(row,column,new QTableWidgetItem(cells.at(column)));
-        }
-        summaryTable->resizeColumnsToContents();
-        auto *matchedTable=makeGameTable(tr("Matched"));
-        auto *unmatchedTable=makeGameTable(tr("Unmatched"));
-        auto *gameDetails=new QPlainTextEdit; gameDetails->setReadOnly(true);
-        gameDetails->setMaximumHeight(180); gameLayout->addWidget(gameDetails);
-        const auto sessions=sig.value("fs").toArray();
-        QHash<QString,QJsonObject> comparisons;
-        QSet<QString> references;
-        for(const auto &entry:sig.value("field_comparisons").toArray()) {
-            const auto comparison=entry.toObject();
-            const auto id=comparison.value("id").toString();
-            if(id.isEmpty()) continue;
-            comparisons.insert(id,comparison);
-            for(const auto &reference:comparison.value("references").toArray())
-                if(reference.isString()) references.insert(reference.toString());
-        }
-        const auto refillGame=[=] {
-            matchedTable->setRowCount(0);
-            unmatchedTable->setRowCount(0);
-            gameDetails->clear();
-            const auto filter=gameFilter->text().trimmed();
-            const auto begin=std::max(qsizetype(0),sessions.size()-400);
-            for(qsizetype i=begin;i<sessions.size();++i) {
-                const auto record=sessions.at(i).toObject();
-                const QString game=record.value("game").toString(), id=record.value("id").toString();
-                if(!filter.isEmpty() && !game.contains(filter,Qt::CaseInsensitive)) continue;
-                const auto comparison=comparisons.value(id);
-                const bool reference=references.contains(id);
-                auto *table=comparison.isEmpty() && !reference ? unmatchedTable : matchedTable;
-                const auto format=[&](const QJsonValue &v) {return v.isDouble()?number(v):tr("Unknown");};
-                const auto start=record.value("start");
-                const auto prediction=comparison.value("prediction").toObject();
-                QString result, detail;
-                if(!comparison.isEmpty()) {
-                    result=tr("Median reduction %1%").arg(format(comparison.value("med")));
-                    detail=tr("Median reduction %1%, tail reduction %2%, pacing reduction %3%")
-                        .arg(format(comparison.value("med")),format(comparison.value("tail")),format(comparison.value("pacing")));
-                    const bool hasPrediction=prediction.value("mean").isDouble() && prediction.value("sd").isDouble();
-                    detail+=QLatin1Char('\n')+(hasPrediction
-                        ? tr("Synthetic gaming load prediction %1 ± %2").arg(format(prediction.value("mean")),format(prediction.value("sd")))
-                        : tr("No synthetic load prediction for these recorded conditions."));
-                    detail+=QLatin1Char('\n')+tr("Matching group %1").arg(comparison.value("group").toString());
-                    detail+=QLatin1Char('\n')+tr("Reference sessions %1").arg(profilediff::display(comparison.value("references")));
-                } else if(reference) {
-                    result=tr("Reference launch");
-                }
-                const QStringList cells{game.isEmpty()?tr("Unknown"):game,format(start),id.isEmpty()?tr("Unknown"):id,
-                    format(record.value("med")),format(record.value("tail")),format(record.value("pacing")),format(record.value("n")),result};
-                const int row=table->rowCount(); table->insertRow(row);
-                for(int column=0;column<cells.size();++column) {
-                    auto *item=new QTableWidgetItem(cells.at(column));
-                    if(column==0) item->setData(Qt::UserRole,detail+QLatin1Char('\n')+profilediff::display(record));
-                    table->setItem(row,column,item);
-                }
-            }
-        };
-        for(auto *table:{matchedTable,unmatchedTable}) {
-            connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,gameDetails] {
-                const auto *item=table->item(table->currentRow(),0);
-                gameDetails->setPlainText(item?item->data(Qt::UserRole).toString().trimmed():QString());
-            });
-        }
-        connect(gameTabs,&QTabWidget::currentChanged,&dlg,[=](int index) {
-            if(index>1) { gameDetails->clear(); return; }
-            auto *table=index==0?matchedTable:unmatchedTable;
-            const auto *item=table->item(table->currentRow(),0);
-            gameDetails->setPlainText(item?item->data(Qt::UserRole).toString().trimmed():QString());
-        });
-        connect(gameFilter,&QLineEdit::textChanged,&dlg,refillGame); refillGame();
-        if(matchedTable->rowCount()==0) gameTabs->setCurrentIndex(1);
-        gameTabs->addTab(summaryTable,tr("Per game"));
-        tabs->addTab(gamePage,tr("Measured Game Sessions"));
-        auto *qualityPage=new QWidget; auto *qualityLayout=new QVBoxLayout(qualityPage);
-        auto *qualityTable=new QTableWidget(0,8);
-        qualityTable->setHorizontalHeaderLabels({tr("Session"),tr("Phase ID"),tr("Runs"),tr("Reference runs"),tr("Weak measurements"),tr("Dropped measurements"),tr("Refused measurements"),tr("Ended early")});
-        qualityTable->setEditTriggers(QAbstractItemView::NoEditTriggers); qualityTable->setSelectionBehavior(QAbstractItemView::SelectRows); qualityTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        qualityLayout->addWidget(qualityTable,1);
-        auto *qualityDetails=new QPlainTextEdit; qualityDetails->setReadOnly(true); qualityLayout->addWidget(qualityDetails,1);
-        const auto quality=sig.value("quality").toArray();
-        for(qsizetype i=std::max(qsizetype(0),quality.size()-1000);i<quality.size();++i) {
-            const auto record=quality.at(i).toObject(); const int r=qualityTable->rowCount(); qualityTable->insertRow(r); int c=0;
-            for(const char *key:{"sess","phase","runs","refs","weak","dropped","refused","ended_early"}) {
-                auto *item=new QTableWidgetItem(profilediff::display(record.value(QLatin1String(key))));
-                if(c==0) item->setData(Qt::UserRole,qlonglong(i));
-                qualityTable->setItem(r,c++,item);
-            }
-        }
-        connect(qualityTable,&QTableWidget::itemSelectionChanged,&dlg,[qualityTable,qualityDetails,quality]{
-            const auto *item=qualityTable->item(qualityTable->currentRow(),0); qualityDetails->setPlainText(item?profilediff::display(quality.at(item->data(Qt::UserRole).toLongLong())):QString());
-        });
-        qualityTable->setSortingEnabled(true); tabs->addTab(qualityPage,tr("Quality"));
-        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
-        auto *exportSnapshot=buttons->addButton(tr("Export Snapshot…"),QDialogButtonBox::ActionRole);
-        connect(exportSnapshot,&QPushButton::clicked,&dlg,[&dlg,bytes] {
-            if(QMessageBox::question(&dlg,tr("Export Snapshot"),tr("This copies the complete historical signature, including hardware and game metadata. Export does not anonymize it. Continue?"))!=QMessageBox::Yes) return;
-            const auto chosen=QFileDialog::getExistingDirectory(&dlg,tr("Choose a directory inside your home folder"),QDir::homePath());
-            if(chosen.isEmpty()) return;
-            const auto dir=QFileInfo(chosen).canonicalFilePath(), home=QFileInfo(QDir::homePath()).canonicalFilePath();
-            if(dir.isEmpty() || home.isEmpty() || dir==QStringLiteral("/var/lib/centurion") || dir.startsWith(QStringLiteral("/var/lib/centurion/")) || (dir!=home && !dir.startsWith(home+QLatin1Char('/')))) { QMessageBox::warning(&dlg,tr("Export Snapshot"),tr("Choose a directory inside your home folder.")); return; }
-            const auto target=QDir(dir).filePath(QStringLiteral("centurion-signature-%1.json").arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
-            QSaveFile out(target); out.setDirectWriteFallback(false);
-            if(QFileInfo::exists(target) || !out.open(QIODevice::WriteOnly) || !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || out.write(bytes)!=bytes.size() || !out.commit()) { QMessageBox::warning(&dlg,tr("Export Snapshot"),tr("Snapshot could not be saved.")); return; }
-            QMessageBox::information(&dlg,tr("Export Snapshot"),tr("Saved %1\nSHA-256: %2").arg(target,QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())));
-        });
-        connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); layout->addWidget(buttons); dlg.exec();
-    };
     auto *calDataMenu=new QMenu(calData);
-    calDataMenu->addAction(tr("Inspect Live Signature"),this,[viewCalibration] { viewCalibration(QStringLiteral("/var/lib/centurion/signature.json"),true); });
-    calDataMenu->addAction(tr("Inspect External Snapshot…"),this,[this,viewCalibration] {
+    calDataMenu->addAction(tr("Inspect Live Signature"),this,[this] { calibrationdata::show(this, QStringLiteral("/var/lib/centurion/signature.json"),true); });
+    calDataMenu->addAction(tr("Inspect External Snapshot…"),this,[this] {
         const auto path=QFileDialog::getOpenFileName(this,tr("Inspect External Snapshot"),QDir::homePath(),tr("JSON files (*.json)"));
-        if(!path.isEmpty()) viewCalibration(path,false);
+        if(!path.isEmpty()) calibrationdata::show(this,path,false);
     });
     calData->setMenu(calDataMenu);
 
@@ -1329,10 +807,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         "Set CENTURION_GAME_WORKLOAD to the same label for a fixed benchmark route and graphics setup. "
         "Import frame-time logs after both reference launches and a preset launch finish."));
     connect(fieldAb_, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["field_ab"] = true; else cfg.remove("field_ab");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("field_ab"), on)) return;
         showStatus(on ? tr("A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.")
                       : tr("A/B comparison off."), theme::OK, 6000);
     });
@@ -1348,10 +823,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         : tr("MangoHud is not installed."));
     connect(fieldAb_, &QCheckBox::toggled, fieldLog, [fieldLog](bool on) { fieldLog->setEnabled(on && mangohud::available()); });
     connect(fieldLog, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["field_log"] = true; else cfg.remove("field_log");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("field_log"), on)) return;
         showStatus(on ? tr("Frame times of the next A/B launches are recorded.") : tr("Frame-time recording off."), theme::OK, 6000);
     });
     if (studio_) studio_->setFieldSwitches(fieldAb_, fieldLog);  // with the results of the game measurements
@@ -1364,10 +836,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                                 "Costs a process-name sweep every 15 s; game processes are only looked at while Heroic or Bottles runs.\n"
                                                 "Games you already wrap with centurion-gamemode WRAP are left alone."));
     connect(detectLaunchers_, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["detect_launchers"] = true; else cfg.remove("detect_launchers");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("detect_launchers"), on)) return;
         Q_EMIT detectLaunchersChanged(on);
         showStatus(on ? tr("Heroic / Bottles games now start game mode on their own.")
                       : tr("Heroic / Bottles detection off."), theme::OK, 6000);
@@ -1381,10 +850,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
                                       "WRAP / RUN (Steam launch options) set it for the game, unless the launch options already do. Lutris\n"
                                       "starts the game itself (PRE / POST hooks): set the variable in the game's environment there."));
     connect(ntsync, &QCheckBox::toggled, this, [this](bool on) {
-        QJsonObject cfg = readJsonFile(configFile());
-        if (on) cfg["ntsync"] = true; else cfg.remove("ntsync");
-        QString err;
-        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        if (!setConfigFlag(QStringLiteral("ntsync"), on)) return;
         showStatus(on ? tr("NTSYNC on for games started through centurion-gamemode WRAP / RUN.") : tr("NTSYNC variable off."), theme::OK, 6000);
     });
     ug->addWidget(ntsync, 6, 0, 1, 2);
@@ -1399,6 +865,20 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ntsyncState->setTextFormat(Qt::RichText);
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
+    auto *forget = new QPushButton(tr("Delete game history…"));
+    glyphs::button(forget, "trash");
+    forget->setObjectName(QStringLiteral("deleteGameHistory"));
+    forget->setToolTip(tr("Centurion notes which game started and ended when (game-sessions.jsonl), for the A/B comparison."));
+    connect(forget, &QPushButton::clicked, this, [this] {
+        const QString file = gameStateDir() + QStringLiteral("/game-sessions.jsonl");
+        if (!QFileInfo::exists(file)) { showStatus(tr("There is no game history."), theme::OK, 6000); return; }
+        if (QMessageBox::question(this, tr("Delete game history"),
+                tr("Delete the record of which games were played when? The A/B comparison can then no longer use earlier launches.")) != QMessageBox::Yes) return;
+        QFile f(file);
+        if (f.remove()) showStatus(tr("Game history deleted."), theme::OK, 6000);
+        else showStatus(tr("Could not delete %1: %2").arg(file, f.errorString()), theme::DANGER);
+    });
+    ug->addWidget(forget, 7, 0);
     ug->setColumnStretch(2, 1);
     v->addWidget(uvBox);
     fillGameScenes();
@@ -1527,9 +1007,8 @@ OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
     return {cfg.value("game_scene").toString(), cfg.value("detect_launchers").toBool()};
 }
 
-// Merge only the wizard's edits. Never replace a broken or unreadable tune.json
-// with an empty configuration, or change preset, undervolt or A/B preferences.
-bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+// Every change of tune.json. Never replace a broken or unreadable file with an empty configuration.
+bool OptimizeTab::editConfig(const std::function<void(QJsonObject &)> &edit, QString *error) {
     QJsonObject cfg;
     QFile file(configFile());
     if (file.exists()) {
@@ -1542,15 +1021,23 @@ bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &aft
         }
         cfg = doc.object();
     }
-    if (before.scene != after.scene) {
-        if (after.scene.isEmpty()) cfg.remove("game_scene");
-        else cfg["game_scene"] = after.scene;
-    }
-    if (before.detectLaunchers != after.detectLaunchers) {
-        if (after.detectLaunchers) cfg["detect_launchers"] = true;
-        else cfg.remove("detect_launchers");
-    }
-    if (!writeJsonFile(configFile(), cfg, error)) return false;
+    edit(cfg);
+    return writeJsonFile(configFile(), cfg, error);
+}
+
+// Merge only the wizard's edits: preset, undervolt and A/B preferences stay.
+bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+    const auto merge = [&](QJsonObject &cfg) {
+        if (before.scene != after.scene) {
+            if (after.scene.isEmpty()) cfg.remove("game_scene");
+            else cfg["game_scene"] = after.scene;
+        }
+        if (before.detectLaunchers != after.detectLaunchers) {
+            if (after.detectLaunchers) cfg["detect_launchers"] = true;
+            else cfg.remove("detect_launchers");
+        }
+    };
+    if (!editConfig(merge, error)) return false;
     fillGameScenes();
     updateLaunchPreview();
     if (before.detectLaunchers != after.detectLaunchers) {
@@ -1575,25 +1062,31 @@ void OptimizeTab::fillGameScenes() {
     gameScene_->setCurrentIndex(std::max(0, gameScene_->findData(sel)));
 }
 
-void OptimizeTab::forgetGameScene(const QString &name) {
-    QJsonObject cfg = readJsonFile(configFile());
-    if (name.isEmpty() || cfg.value("game_scene").toString() != name) return;
-    cfg.remove("game_scene");
+bool OptimizeTab::setConfigFlag(const QString &key, bool on) {
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
+    if (editConfig([&](QJsonObject &cfg) { if (on) cfg[key] = true; else cfg.remove(key); }, &err)) return true;
+    showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
+    return false;
+}
+
+void OptimizeTab::forgetGameScene(const QString &name) {
+    if (name.isEmpty() || readJsonFile(configFile()).value("game_scene").toString() != name) return;
+    QString err;
+    if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_scene"); }, &err)) { showStatus(tr("Could not clear the game scene: %1").arg(err), theme::DANGER); return; }
     fillGameScenes();
     updateLaunchPreview();
 }
 
 void OptimizeTab::saveUndervolt() {
     if (!uvCpu_) return;
-    QJsonObject cfg = readJsonFile(configFile());
-    cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
-    cfg["undervolt_gpu"] = uvGpu_->isChecked();
     const QString scene = gameScene_ ? gameScene_->currentData().toString() : QString();
-    if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    const auto edit = [&](QJsonObject &cfg) {
+        cfg["undervolt_cpu"] = uvCpu_->isChecked() && (sysinfo::isAmd() || sysinfo::isIntel());
+        cfg["undervolt_gpu"] = uvGpu_->isChecked();
+        if (scene.isEmpty()) cfg.remove("game_scene"); else cfg["game_scene"] = scene;
+    };
     QString err;
-    if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
+    if (!editConfig(edit, &err)) { showStatus(tr("Could not save the game start setting: %1").arg(err), theme::DANGER); return; }
     updateLaunchPreview();
     QStringList on;
     if (uvCpu_->isChecked()) on << "CPU";
@@ -1759,12 +1252,12 @@ void OptimizeTab::refresh(bool fromPoll) {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, light, gen = opGen_](int exitCode, QProcess::ExitStatus exitStatus) {
         describing_ = false;
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
         // Started before an apply/restore: it read the values from before that write. Shown, they became the
         // editors' values (touched is cleared after an apply) and a second Apply wrote the old values back.
         if (gen != opGen_) { needFull_ = true; refresh(); return; }
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (exitStatus != QProcess::NormalExit || exitCode != 0 || !d.value("ok").toBool()) { needFull_ = true; setReadbackStale(true); return; }
         onDescribe(d, light);
         if (needFull_) refresh();  // asked for while this one was under way, or found necessary by it
@@ -1799,49 +1292,11 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
     reportedConflicts_ = d.value("conflicts").toArray();
-    {
-        QStringList issues;
-        for (const QJsonValue &v : d.value("conflicts").toArray()) {
-            const QString message = v.toObject().value("message").toString();
-            if (!message.isEmpty()) issues << message;
-        }
-        QStringList swap;
-        for (const QJsonValue &v : d.value("swap_tiers").toArray()) {
-            const QJsonObject o = v.toObject();
-            swap << QStringLiteral("%1 (prio %2, %3 MiB used)")
-                .arg(o.value("device").toString())
-                .arg(o.value("priority").toInt())
-                .arg(o.value("used_kib").toVariant().toLongLong() / 1024);
-        }
-        const QJsonObject fw = d.value("firmware_limits").toObject();
-        QString firmware;
-        if (!fw.isEmpty()) {
-            QStringList values;
-            struct Item { const char *label; const char *key; const char *unit; };
-            for (const Item &item : { Item{"PL1", "ppt_pl1_spl", "W"}, Item{"PL2", "ppt_pl2_sppt", "W"},
-                    Item{"PL3", "ppt_pl3_fppt", "W"}, Item{"CPU CL", "ppt_cpu_cl", "W"},
-                    Item{"GPU cTGP", "gpu_nv_ctgp", "W"}, Item{"CPU temp", "cpu_temp", "°C"},
-                    Item{"GPU temp", "gpu_temp", "°C"} }) {
-                if (fw.contains(QLatin1String(item.key))) values << QString::fromLatin1(item.label) + QLatin1Char(' ')
-                    + QString::number(fw.value(QLatin1String(item.key)).toInt()) + QString::fromUtf8(item.unit);
-            }
-            firmware_ = values.join(QStringLiteral(" · "));
-            firmware = tr("Firmware limits (readback): ") + firmware_;
-        }
-        swapTiers_ = swap.join(QLatin1Char('\n'));
-        QString report;
-        if (!issues.isEmpty()) report = tr("Optimization conflicts: ") + issues.join(QStringLiteral(" | "));
-        if (!firmware.isEmpty()) {
-            if (!report.isEmpty()) report += QLatin1Char('\n');
-            report += firmware;
-        }
-        if (!swap.isEmpty()) {
-            if (!report.isEmpty()) report += QLatin1Char('\n');
-            report += tr("Swap tiers (read-only): ") + swap.join(QStringLiteral(" → "));
-        }
-        conflictBanner_->setText(report);
-        if (!studio_) conflictBanner_->setVisible(!report.isEmpty());
-    }
+    if (!d.value("firmware_limits").toObject().isEmpty()) firmware_ = optimizetexts::firmwareLimits(d);
+    swapTiers_ = optimizetexts::swapTiers(d).join(QLatin1Char('\n'));
+    const QString report = optimizetexts::conflictReport(d);
+    conflictBanner_->setText(report);
+    if (!studio_) conflictBanner_->setVisible(!report.isEmpty());
     if (!light) {
         discovered_ = d.value("discovered").toArray();
         shadows_ = d.value("shadows").toArray();
@@ -1913,39 +1368,7 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
         const int k = affinity_->findData(keep);
         affinity_->setCurrentIndex(k < 0 ? 0 : k);
     }
-    if (topoLabel_ && topoChanged) {
-        QStringList lines;
-        const int cache = topology_.value("cache_ccd").toInt(-1), freq = topology_.value("frequency_ccd").toInt(-1);
-        for (const auto &cv : topology_.value("ccds").toArray()) {
-            const QJsonObject c = cv.toObject();
-            const int i = c.value("index").toInt();
-            QString role = i == cache ? QStringLiteral(" <b style='color:%1'>V-Cache</b>").arg(theme::OK)
-                         : i == freq ? QStringLiteral(" <b style='color:%1'>frequency</b>").arg(theme::ACCENT) : QString();
-            lines << QStringLiteral("<b>CCD%1</b> · CPUs %2 · %3 MB L3 · max %4 MHz%5").arg(i)
-                         .arg(c.value("cpus").toString()).arg(c.value("l3_kib").toInt() / 1024)
-                         .arg(c.value("max_khz").toInt() / 1000).arg(role);
-        }
-        const QJsonObject hy = topology_.value("hybrid").toObject();
-        if (!hy.isEmpty()) {
-            // Intel hybrid: one shared L3, the useful split is P-cores vs E-cores.
-            lines.clear();
-            const QJsonArray cc = topology_.value("ccds").toArray();
-            const int l3 = cc.isEmpty() ? 0 : cc.first().toObject().value("l3_kib").toInt() / 1024;
-            lines << QStringLiteral("<b style='color:%1'>P-cores</b> · CPUs %2 · max %3 MHz")
-                         .arg(theme::ACCENT, hy.value("pcores").toString()).arg(hy.value("pcore_max_khz").toInt() / 1000);
-            lines << QStringLiteral("<b style='color:%1'>E-cores</b> · CPUs %2 · max %3 MHz")
-                         .arg(theme::OK, hy.value("ecores").toString()).arg(hy.value("ecore_max_khz").toInt() / 1000);
-            if (l3 > 0) lines << QStringLiteral("Shared L3 · %1 MB").arg(l3);
-        }
-        if (lines.isEmpty()) lines << "No L3 topology found.";
-        if (topology_.value("online").toString() != topology_.value("present").toString())
-            lines << QStringLiteral("<span style='color:%1'>Online CPUs: %2 of %3 — %4 parked or SMT is off.</span>")
-                         .arg(theme::WARN, topology_.value("online").toString(), topology_.value("present").toString(),
-                              hy.isEmpty() ? QStringLiteral("a CCD is") : QStringLiteral("E-cores are"));
-        else if (hy.isEmpty() && topology_.value("ccds").toArray().size() < 2)
-            lines << QStringLiteral("<span style='color:%1'>Single CCD: affinity, workqueue/IRQ steering and CCD parking do not apply.</span>").arg(theme::MUTED);
-        topoLabel_->setText(lines.join("<br>"));
-    }
+    if (topoLabel_ && topoChanged) topoLabel_->setText(optimizetexts::topologyText(topology_));
     if (studio_) {
         startupDraftChecked_ = true;  // the page offers what waited there
         studio_->setTrial(d.value("trial").toObject());
@@ -1964,8 +1387,6 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
         const QString shown = presetCombo_->currentData().toString();
         if (shown.isEmpty() || shown == before) presetCombo_->setCurrentIndex(active.isEmpty() ? -1 : presetCombo_->findData(active));
     }
-    // Out of the describe callback: it may open a question.
-    if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
 
 bool OptimizeTab::focusSettingKey(const QString &key) {
@@ -2514,44 +1935,9 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         theme::setLiveSheet(r.cur, [bootDiffers, readable=r.available && !rootOnly] { return QStringLiteral("color:%1; background:transparent;")
                                 .arg(bootDiffers ? theme::WARN : readable ? theme::FG_DIM : theme::MUTED); });
     }
-    QString liveTip = r.available ? tr("%1 file(s)").arg(o.value("files").toInt())
-                                  : tr("Not present on this kernel/hardware");
-    if (r.available && o.value("zone_reclaim_off").toBool()) {
-        if (r.cur) r.cur->setText(tr("%1 (inactive)").arg(r.current));
-        liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
-    }
-    if (const auto irqs = o.value("irqs").toObject(); irqs.value("kept").toInt() > 0) {
-        const int kept = irqs.value("kept").toInt(), movable = irqs.value("movable").toInt();
-        liveTip += QLatin1Char('\n') + (movable ? tr("%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.").arg(movable).arg(movable + kept).arg(kept)
-                                                : tr("None of the %1 interrupts can be moved: the kernel places them itself.").arg(kept));
-        if (r.key.startsWith(QLatin1String("irq.nvme"))) liveTip += QLatin1Char(' ') + tr("They belong to the disk queues and answer on the core that asked for the data.");
-    }
-    if (r.available && o.value("pressure_denom").isDouble() && !r.current.isEmpty())
-        liveTip += QLatin1Char('\n') + tr("VFS cache pressure ratio %1 / %2").arg(r.current).arg(o.value("pressure_denom").toInteger());
-    if (r.available && o.contains("gc_context")) {
-        const auto gc = o.value("gc_context").toObject();
-        const auto counter = [&](const char *key, const QString &label) {
-            const auto n = gc.value(QLatin1String(key));
-            if (n.isDouble()) liveTip += QLatin1Char('\n') + label.arg(n.toInteger());
-        };
-        counter("gc_min_sleep_time", tr("Minimum GC sleep (ms)  %1"));
-        counter("free_segments", tr("Free segments  %1"));
-        counter("dirty_segments", tr("Dirty segments  %1"));
-        counter("pending_discard", tr("Pending discard commands  %1"));
-    }
-    if (r.available && o.contains("npu")) {
-        const auto npu = o.value("npu").toObject();
-        const auto value = [&](const char *key) { return npu.value(QLatin1String(key)).toVariant().toString(); };
-        const auto line = [&](const char *key, const QString &label) { if (npu.contains(QLatin1String(key))) liveTip += QLatin1Char('\n') + label; };
-        line("name", tr("NPU  %1").arg(value("name")));
-        line("firmware", tr("NPU firmware  %1").arg(value("firmware")));
-        line("columns", tr("NPU size  %1 columns × %2 rows").arg(value("columns"), value("rows")));
-        line("npu_mhz", tr("NPU clocks  %1 / %2 MHz").arg(value("npu_mhz"), value("h_mhz")));
-        line("watts", tr("NPU power  %1 W").arg(value("watts")));
-        line("tops", tr("NPU load  %1 of %2 TOPS, %3 of %4 tasks").arg(value("tops"), value("tops_max"), value("tasks"), value("tasks_max")));
-    }
-    r.liveTip = liveTip;
-    if (r.cur) r.cur->setToolTip(liveTip);
+    if (r.cur && r.available && o.value("zone_reclaim_off").toBool()) r.cur->setText(tr("%1 (inactive)").arg(r.current));
+    r.liveTip = optimizetexts::liveTip(r.key, r.available, r.current, o);
+    if (r.cur) r.cur->setToolTip(r.liveTip);
 
     // Keep a user edit; otherwise follow the live value. A spin box mid-edit
     // (has focus, keyboard tracking off so no valueChanged yet) is left alone
@@ -2906,8 +2292,7 @@ void OptimizeTab::updateStateBanner() {
 // ── presets ─────────────────────────────────────────────────────────────────
 
 QStringList OptimizeTab::presetNames() const {
-    QStringList out;
-    for (const Builtin &b : BUILTINS) if (builtinForThisCpu(b)) out << QString::fromLatin1(b.name);
+    QStringList out = builtinNames();
     QStringList user = QDir(presetsDir()).entryList({"*.json"}, QDir::Files, QDir::Name);
     for (QString &s : user) { s.chop(5); if (validPresetName(s) && !out.contains(s)) out << s; }
     return out;
@@ -3249,104 +2634,17 @@ QJsonObject OptimizeTab::collectRun() const {
     return run;
 }
 
-QJsonObject OptimizeTab::bootDefaults() {
+/// What centurion-boot-guard captured at the start of this boot, as it is in its file.
+static QJsonObject bootSnapshot() {
     QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
     if (f.size() > 512 * 1024 || !f.open(QIODevice::ReadOnly)) return {};
-    QJsonObject v = QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+QJsonObject OptimizeTab::bootDefaults() {
+    QJsonObject v = bootSnapshot().value("values").toObject();
     for (const QString &k : v.keys()) if (isRadioSwitch(k)) v.remove(k);
     return v;
-}
-
-static const QString RADIO_REPAIR_DONE = QStringLiteral("migrations/radioFill1");
-static const QString RADIO_REPAIR_PENDING = QStringLiteral("migrations/radioFill1Pending");
-
-QStringList OptimizeTab::repairRadioFill() {
-    QSettings st;
-    if (st.value(RADIO_REPAIR_DONE).toBool()) return {};
-    // The raw snapshot, radio rows included (older captures stored them): a radio value equal to it in a
-    // preset is what the fill put there.
-    QJsonObject raw;
-    {
-        QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
-        if (f.size() <= 512 * 1024 && f.open(QIODevice::ReadOnly)) raw = QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
-    }
-    QStringList fixed;
-    const QDir dir(presetsDir());
-    for (const QString &fn : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
-        const QString path = dir.filePath(fn);
-        QJsonObject p = readJsonFile(path);
-        QJsonObject values = p.value("values").toObject();
-        // Autotune never decides a radio: in an autotuned preset every radio row came from the fill.
-        const bool autotuned = p.value("autotune").isObject();
-        bool changed = false;
-        for (const QString &k : values.keys()) {
-            if (!isRadioSwitch(k)) continue;
-            const QJsonValue snap = raw.value(k);
-            if (autotuned || (!snap.isUndefined() && jsonText(snap) == jsonText(values.value(k)))) { values.remove(k); changed = true; }
-        }
-        if (!changed) continue;
-        p["values"] = values;
-        if (writeJsonFile(path, p, nullptr)) fixed << QFileInfo(fn).completeBaseName();
-    }
-    st.setValue(RADIO_REPAIR_DONE, true);
-    if (!fixed.isEmpty()) {
-        QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-        for (const QString &n : fixed) if (!pending.contains(n)) pending << n;
-        st.setValue(RADIO_REPAIR_PENDING, pending);
-    }
-    return fixed;
-}
-
-void OptimizeTab::offerRadioRepairApproval() {
-    if (radioRepairOffered_ || busy_ || !isVisible()) return;
-    radioRepairOffered_ = true;
-    QSettings st;
-    const QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
-    if (pending.isEmpty()) return;
-    // Root-owned copies (scenes, centurion-gamemode) that still hold the radio rows.
-    QJsonObject presets, targets;
-    for (const QString &n : pending) {
-        const auto preset = presetObject(n);
-        const auto values = preset.value("values").toObject();
-        if (!values.isEmpty() && storeHas(n) && !storeFresh(n, preset)) {
-            presets[n] = values;
-            targets[n] = preset.value("storage_targets").toObject();
-        }
-    }
-    // The boot preset, when it was stored from one of the repaired presets.
-    QJsonObject bootValues = boot_.value("values").toObject();
-    const auto bootTargets = boot_.value("storage_targets");
-    const QString bootName = boot_.value("preset").toString();
-    bool bootFix = false;
-    if (pending.contains(bootName))
-        for (const QString &k : bootValues.keys()) if (isRadioSwitch(k)) { bootValues.remove(k); bootFix = true; }
-    if (presets.isEmpty() && !bootFix) { st.remove(RADIO_REPAIR_PENDING); return; }
-    QStringList what;
-    if (!presets.isEmpty()) what << tr("the approved copies of: %1").arg(presets.keys().join(QStringLiteral(", ")));
-    if (bootFix) what << tr("the boot preset \"%1\"").arg(bootName);
-    const QString msg = tr(
-        "Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken "
-        "before the radios are switched on — so these presets turned Wi-Fi off at every scene change.\n\n"
-        "Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.\n\n"
-        "Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, "
-        "and the game preset and boot preset keep the old values until you save them again.)").arg(what.join(QStringLiteral("; ")));
-    if (QMessageBox::question(this, tr("Presets switched Wi-Fi off"), msg) != QMessageBox::Yes) { st.remove(RADIO_REPAIR_PENDING); return; }
-    auto fixBoot = [this, bootFix, bootValues, bootName, bootTargets] {
-        if (!bootFix) { QSettings().remove(RADIO_REPAIR_PENDING); return; }
-        runOp({{"op", "set_boot"}, {"values", bootValues}, {"preset", bootName}, {"storage_targets", bootTargets}}, tr("Boot preset"), [this](const QJsonObject &res) {
-            if (!res.value("ok").toBool()) return;
-            QSettings().remove(RADIO_REPAIR_PENDING);
-            showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        });
-    };
-    if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}, {"preset_storage_targets", targets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
-        if (!res.value("ok").toBool()) return;
-        Q_EMIT presetApprovalCheckRequested();
-        showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
-        // runOp has cleared busy_ before calling back: the boot preset can follow right away.
-        fixBoot();
-    });
 }
 
 QString OptimizeTab::bootValueFor(const Row &r, const QJsonObject &defs, bool *live) const {
@@ -3519,6 +2817,28 @@ QJsonObject OptimizeTab::draftPreset(const QJsonObject &values) const {
     return p;
 }
 
+QString OptimizeTab::askPresetName(const QString &title, const QString &suggested, quint64 session) {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, title,
+        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, suggested, &ok).trimmed();
+    if (!ok || name.isEmpty()) return {};
+    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return {}; }
+    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
+        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return {};
+    return unlock::Manager::instance().canWrite(session) ? name : QString();
+}
+
+void OptimizeTab::storePresetAs(const QString &name, const QJsonObject &preset, std::function<void()> approved) {
+    QString err;
+    if (!writeUserPreset(name, preset, &err)) {
+        QMessageBox::critical(this, tr("Save preset"), err);
+        return;
+    }
+    loadedPreset_ = name;
+    reloadPresets(name);
+    approvePreset(name, preset, std::move(approved));
+}
+
 void OptimizeTab::saveAs() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
@@ -3543,22 +2863,9 @@ void OptimizeTab::saveAs() {
             QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Save)
         return;
     if (values.isEmpty()) { QMessageBox::information(this, tr("Save preset"), tr("Check at least one row first.")); return; }
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Save preset"),
-        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, loadedPreset_, &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
-    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
-    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
-        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().canWrite(session)) return;
-    QString err;
-    if (!writeUserPreset(name, preset, &err)) {
-        QMessageBox::critical(this, tr("Save preset"), err);
-        return;
-    }
-    loadedPreset_ = name;
-    reloadPresets(name);
-    approvePreset(name, preset, [this, name, n = values.size()] {
+    const QString name = askPresetName(tr("Save preset"), loadedPreset_, session);
+    if (name.isEmpty()) return;
+    storePresetAs(name, preset, [this, name, n = values.size()] {
         showStatus(tr("Saved \"%1\" (%2 settings)").arg(name).arg(n), theme::OK);
     });
 }
@@ -3595,9 +2902,8 @@ void OptimizeTab::deleteSelected() {
         return;
     }
     if (gamePreset() == name && !builtin(name)) {
-        QJsonObject cfg = readJsonFile(configFile());
-        cfg.remove("game_preset");
-        writeJsonFile(configFile(), cfg, nullptr);
+        QString err;
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) showStatus(tr("Could not save: %1").arg(err), theme::DANGER);
     }
     reloadPresets();
     updateLaunchPreview();
@@ -3609,10 +2915,8 @@ void OptimizeTab::useForGames() {
     const QString name = presetCombo_->currentData().toString();
     if (name.isEmpty()) return;
     QString err;
-    QJsonObject cfg = readJsonFile(configFile());
-    if (cfg.value("game_preset").toString() == name) {
-        cfg.remove("game_preset");
-        if (!writeJsonFile(configFile(), cfg, &err)) {
+    if (readJsonFile(configFile()).value("game_preset").toString() == name) {
+        if (!editConfig([](QJsonObject &cfg) { cfg.remove("game_preset"); }, &err)) {
             QMessageBox::critical(this, tr("★ Clear game preset"), err);
             return;
         }
@@ -3637,10 +2941,8 @@ void OptimizeTab::useForGames() {
             showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
             return;
         }
-        auto config = readJsonFile(configFile());
-        config["game_preset"] = name;
         QString error;
-        if (!writeJsonFile(configFile(), config, &error)) {
+        if (!editConfig([&](QJsonObject &cfg) { cfg["game_preset"] = name; }, &error)) {
             QMessageBox::critical(this, tr("Use for games"), error);
             return;
         }
@@ -3714,57 +3016,9 @@ void OptimizeTab::clearBoot() {
 }
 
 // ── autotune ────────────────────────────────────────────────────────────────
-static QString autotuneHistoryPath() {
+QString OptimizeTab::autotuneHistoryPath() {
     const auto dir=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     return dir.isEmpty()?QString():dir+QStringLiteral("/centurion/autotune-runs-v1.json");
-}
-
-void OptimizeTab::showAutotuneHistory() {
-    QDialog dlg(this); dlg.setObjectName(QStringLiteral("autotuneRunHistory")); dlg.setWindowTitle(tr("Autotune Run History")); dlg.resize(1060,650);
-    auto *layout=new QVBoxLayout(&dlg);
-    auto *hint=new QLabel(tr("Local solver reports and staging outcomes, not applied settings or measured A/B results. Pending means no terminal response was recorded. Up to 100 runs / 4 MiB are retained."));
-    hint->setWordWrap(true); layout->addWidget(hint);
-    const auto path=autotuneHistoryPath();
-    const auto data=path.isEmpty()?std::optional<QJsonArray>{}:tunejournal::read(path);
-    if(!data) hint->setText(tr("The journal is unreadable or invalid; it has not been overwritten."));
-    auto *filter=new QLineEdit; filter->setPlaceholderText(tr("Filter run ID, goal, mode or outcome…")); layout->addWidget(filter);
-    auto *table=new QTableWidget(0,7); table->setHorizontalHeaderLabels({tr("Time"),tr("Goal"),tr("Mode"),tr("Outcome"),tr("Elapsed (ms)"),tr("Boot ID"),tr("Run ID")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows); table->setSelectionMode(QAbstractItemView::SingleSelection);
-    QMap<QString,QJsonObject> byId; QStringList names;
-    if(data) for(qsizetype i=data->size();i>0;--i) {
-        const auto record=data->at(i-1).toObject(); const auto req=record.value("request").toObject(); const auto id=record.value("id").toString();
-        byId.insert(id,record);
-        const auto outcome=record.value("outcome").toString();
-        const auto report=record.value("report").toObject();
-        if((outcome=="staged" || outcome=="explore_only" || outcome=="draft_changed" || outcome=="context_changed") && report.value("ok").toBool() && report.value("preset").isObject())names<<id;
-        const auto label=outcome=="pending"?tr("Pending / interrupted"):outcome=="staged"?tr("Staged in editor"):outcome=="explore_only"?tr("Explore only"):outcome=="draft_changed"?tr("Draft changed; result read-only"):outcome=="context_changed"?tr("Power profile changed; result read-only"):outcome=="timeout"?tr("Timed out"):outcome=="cancelled"?tr("Cancelled"):outcome=="output_limit"?tr("Output limit exceeded"):outcome=="failed_to_start"?tr("Helper failed to start"):outcome=="failed"?tr("Request failed"):tr("Unknown");
-        const QStringList cells{record.value("started").toString(),req.value("goal").toString(),req.value("mode").toString(),label,profilediff::display(record.value("elapsed_ms")),record.value("boot").toString(),id};
-        const int r=table->rowCount(); table->insertRow(r); for(int c=0;c<cells.size();++c)table->setItem(r,c,new QTableWidgetItem(cells.at(c)));
-    }
-    TableFit::apply(table); table->setSortingEnabled(true); layout->addWidget(table,1);
-    auto *detail=new QPlainTextEdit; detail->setReadOnly(true); layout->addWidget(detail,1);
-    connect(table,&QTableWidget::itemSelectionChanged,&dlg,[table,detail,byId] {
-        const int r=table->currentRow(); if(r<0 || !table->item(r,6)) {detail->clear();return;}
-        detail->setPlainText(profilediff::display(byId.value(table->item(r,6)->text())));
-    });
-    connect(filter,&QLineEdit::textChanged,&dlg,[table,detail](const QString &q){
-        table->clearSelection(); detail->clear();
-        for(int r=0;r<table->rowCount();++r){bool match=q.isEmpty();for(int c=0;c<table->columnCount();++c)match|=table->item(r,c)->text().contains(q,Qt::CaseInsensitive);table->setRowHidden(r,!match);}
-    });
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
-    auto *compare=buttons->addButton(tr("Compare Solver Reports…"),QDialogButtonBox::ActionRole); compare->setEnabled(names.size()>=2);
-    connect(compare,&QPushButton::clicked,&dlg,[&dlg,names,byId] {
-        profilediff::show(&dlg,names,[&byId](const QString &id)->std::optional<QJsonObject>{
-            const auto record=byId.value(id); const auto report=record.value("report").toObject();
-            const auto outcome=record.value("outcome").toString();
-            if((outcome!="staged" && outcome!="explore_only" && outcome!="draft_changed" && outcome!="context_changed") || report.isEmpty() || !report.value("ok").toBool() || !report.value("preset").isObject()) return std::nullopt;
-            auto request=record.value("request").toObject(); request.remove("progress_run_id");
-            QJsonObject comparable{{"request",request},{"boot",record.value("boot")}};
-            for(const char *k:{"preset","weights","profile","prefit_context","calibration_evidence","predicted","constraints","decisions","skipped"}) if(report.contains(QLatin1String(k))) comparable.insert(QLatin1String(k),report.value(QLatin1String(k)));
-            return comparable;
-        });
-    });
-    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); layout->addWidget(buttons); dlg.exec();
 }
 
 void OptimizeTab::runAutotune(bool exploreOnly) {
@@ -3867,7 +3121,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         const QByteArray out = output->trimmed();
         const QByteArray err = (*errorLog + p->readAllStandardError()).trimmed();
         p->deleteLater();
-        const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const QJsonObject d = userhelper::lastJsonLine(out);
         if (autoCancelled_) {
             autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(tr("Cancelled"));
             finishHistory(QStringLiteral("cancelled"), {}, code);
@@ -3958,319 +3212,6 @@ QJsonObject OptimizeTab::autotuneOptions(const QString &goal) const {
             {"mode", autoMode_ ? autoMode_->currentData().toString() : QString()}, {"estimates", decisionmargins::estimates()}};
 }
 
-static const char *const WEIGHT_KEYS[] = {"latency", "throughput", "power", "footprint", "stability", "storage", "load", "heat", "budget"};
-static constexpr int N_WEIGHTS = int(sizeof(WEIGHT_KEYS) / sizeof(WEIGHT_KEYS[0]));
-
-// Normalized weight comparison. Missing helper values leave an open segment,
-// not a false zero. Numeric table in the same dialog is the accessible equivalent.
-class WeightRadar final : public QWidget {
-public:
-    WeightRadar(QList<double> base, QList<double> effective, QWidget *parent=nullptr)
-        : QWidget(parent), base_(std::move(base)), effective_(std::move(effective)) { setMinimumSize(270,260); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
-        const QPointF center(width()/2.,height()/2.);
-        const double radius=std::max(10.,std::min(width(),height())/2.-fontMetrics().height()*2.);
-        const auto point=[&](int i,double fraction) {
-            const double angle=6.283185307179586*i/N_WEIGHTS-1.5707963267948966;
-            return center+QPointF(std::cos(angle)*radius*fraction,std::sin(angle)*radius*fraction);
-        };
-        p.setPen(QPen(QColor(theme::BORDER),1));
-        for(double f:{0.25,0.5,0.75,1.0}) {
-            QPolygonF ring; for(int i=0;i<N_WEIGHTS;++i) ring << point(i,f); p.drawPolygon(ring);
-        }
-        for(int i=0;i<N_WEIGHTS;++i) {
-            p.setPen(QColor(theme::BORDER)); p.drawLine(center,point(i,1));
-            p.setPen(QColor(theme::FG)); const QPointF label=point(i,1.18);
-            p.drawText(QRectF(label.x()-15,label.y()-12,30,24),Qt::AlignCenter,QString::number(i+1));
-        }
-        const auto series=[&](const QList<double> &values,const QColor &color,Qt::PenStyle style) {
-            p.setPen(QPen(color,2,style));
-            for(int i=0;i<N_WEIGHTS;++i) {
-                const int j=(i+1)%N_WEIGHTS;
-                if(!calibrationmath::validWeight(i,values.at(i))) continue;
-                const auto a=point(i,values.at(i)/calibrationmath::high(i));
-                p.drawEllipse(a,2.5,2.5);
-                if(calibrationmath::validWeight(j,values.at(j))) p.drawLine(a,point(j,values.at(j)/calibrationmath::high(j)));
-            }
-        };
-        series(base_,QColor(theme::FG_DIM),Qt::DashLine); series(effective_,QColor(theme::ACCENT),Qt::SolidLine);
-    }
-private:
-    QList<double> base_,effective_;
-};
-
-// Fallback copy of centurion_helpers::autotune::Weights::for_goal, used only when tune-helper cannot
-// answer "autotune_defaults" (not installed yet, too old, timed out).
-static QList<double> fallbackWeights(const QString &goal) {
-    if (goal == QLatin1String("gaming")) return {1.0, 0.6, 0.15, 0.4, 1.0, 0.5, 0.6, 0.5, 1.0};
-    if (goal == QLatin1String("throughput")) return {0.2, 1.0, 0.2, 0.5, 1.0, 0.7, 0.7, 0.6, 0.0};
-    if (goal == QLatin1String("powersave")) return {0.2, 0.1, 1.0, 0.5, 1.0, 0.4, 0.2, 0.0, 0.0};
-    return {0.7, 0.3, 0.7, 0.6, 1.0, 0.6, 0.4, 0.15, 0.0};
-}
-
-// tune-helper's "autotune_defaults" reply (read-only op, no authentication; asked once per run of the GUI).
-struct HelperWeights { QJsonObject goals, adapted; QStringList keys; };
-static HelperWeights &helperWeights() {
-    static HelperWeights h;
-    return h;
-}
-
-// Weight row (helper key order) mapped onto WEIGHT_KEYS; keys the helper does not send keep `base`.
-static QList<double> weightRow(const QJsonArray &row, QList<double> base) {
-    const QStringList &keys = helperWeights().keys;
-    for (int i = 0; i < N_WEIGHTS; ++i) {
-        const qsizetype j = keys.indexOf(QString::fromLatin1(WEIGHT_KEYS[i]));
-        if (j >= 0 && j < row.size() && row.at(j).isDouble() && calibrationmath::validWeight(i,row.at(j).toDouble())) base[i] = row.at(j).toDouble();
-    }
-    return base;
-}
-
-// The goal's default weights as the helper defines them; the fallback copy when it cannot answer.
-static QList<double> defaultWeights(const QString &goal) {
-    return weightRow(helperWeights().goals.value(goal).toArray(), fallbackWeights(goal));
-}
-
-QJsonObject OptimizeTab::autotuneWeights(const QString &goal) const {
-    const QByteArray raw = QSettings().value(QStringLiteral("autotune/weights/") + goal).toByteArray();
-    return QJsonDocument::fromJson(raw).object();
-}
-
-QList<double> OptimizeTab::goalWeights(const QString &goal) const {
-    QList<double> all = defaultWeights(goal);
-    const QJsonObject own = autotuneWeights(goal);
-    for (int i = 0; i < N_WEIGHTS; ++i)
-        if (const QJsonValue v = own.value(QLatin1String(WEIGHT_KEYS[i])); v.isDouble() && calibrationmath::validWeight(i, v.toDouble())) all[i] = v.toDouble();
-    return all;
-}
-
-void OptimizeTab::storeAutotuneWeights(const QString &goal, const QJsonObject &weights) {
-    const QList<double> def = defaultWeights(goal);
-    QJsonObject w;
-    for (int i = 0; i < N_WEIGHTS; ++i)
-        if (weights.contains(WEIGHT_KEYS[i]) && qAbs(weights.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = weights.value(WEIGHT_KEYS[i]).toDouble();
-    const QString key = QStringLiteral("autotune/weights/") + goal;
-    if (w.isEmpty()) QSettings().remove(key); else QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
-}
-
-void OptimizeTab::editAutotuneWeights() {
-    if (weightsPending_ || busy_) return;
-    if (!helperWeights().goals.isEmpty()) { showAutotuneWeights(); return; }
-    weightsPending_ = true;
-    const QString goal = autoGoal_->currentData().toString();
-    auto *p = new QProcess(QCoreApplication::instance());
-    consolelog::watch(p);
-    const QPointer<OptimizeTab> alive(this);
-    auto complete = [p, alive, goal](bool success) {
-        const auto bytes = p->readAllStandardOutput();
-        p->deleteLater();
-        if (!alive) return;
-        alive->weightsPending_ = false;
-        if (success && bytes.size() <= 1024 * 1024) {
-            const auto r = QJsonDocument::fromJson(bytes).object();
-            if (r.value(QStringLiteral("ok")).toBool()) {
-                HelperWeights h;
-                h.goals = r.value(QStringLiteral("goals")).toObject();
-                h.adapted = r.value(QStringLiteral("adapted")).toObject();
-                for (const auto &k : r.value(QStringLiteral("keys")).toArray()) h.keys << k.toString();
-                helperWeights() = h;
-            }
-        }
-        if (alive->isVisible() && !alive->busy() && alive->autoGoal_->currentData().toString() == goal)
-            alive->showAutotuneWeights();
-    };
-    connect(p, &QProcess::finished, p, [complete](int code, QProcess::ExitStatus status) {
-        complete(code == 0 && status == QProcess::NormalExit);
-    });
-    connect(p, &QProcess::errorOccurred, p, [complete](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart) complete(false);
-    });
-    QTimer::singleShot(5000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
-    p->start(helperPath(), {});
-    p->write(R"({"op":"autotune_defaults"})");
-    p->closeWriteChannel();
-}
-
-void OptimizeTab::showAutotuneWeights() {
-    const QString goal = autoGoal_->currentData().toString();
-    const QList<double> def = defaultWeights(goal);
-    const QJsonObject cur = autotuneWeights(goal);
-    // What autotune uses for a weight left at its default: leaned towards this machine's history.
-    const QJsonObject adapted = helperWeights().adapted.value(goal).toObject();
-    const QList<double> eff = weightRow(adapted.value(QStringLiteral("weights")).toArray(), def);
-    const QJsonObject effWhy = adapted.value(QStringLiteral("why")).toObject();
-    QList<bool> effectiveKnown;
-    const auto adaptedRow=adapted.value(QStringLiteral("weights")).toArray();
-    for(int i=0;i<N_WEIGHTS;++i) {
-        const auto j=helperWeights().keys.indexOf(QString::fromLatin1(WEIGHT_KEYS[i]));
-        effectiveKnown << (j>=0 && j<adaptedRow.size() && adaptedRow.at(j).isDouble() && calibrationmath::validWeight(i,adaptedRow.at(j).toDouble()));
-    }
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("autotuneWeights"));
-    dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
-    auto *form = new QFormLayout(&dlg);
-    if (studio_) {
-        dlg.setWindowTitle(tr("Weights and thresholds — %1").arg(autoGoal_->currentText()));
-        form->setHorizontalSpacing(24);
-        form->setVerticalSpacing(10);
-        auto *intro = muted(tr("How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only."));
-        intro->setWordWrap(true);
-        intro->setMinimumWidth(560);
-        form->addRow(intro);
-    } else form->addRow(muted(tr("0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.\n"
-                                      "Stability cannot go below 0.5. Saved per goal.\n"
-                                      "Storage: how much the calibrated disk benchmarks count (Storage rows, dirty window);\n"
-                                      "their latency/throughput/power/footprint are weighed with the weights above times this.\n"
-                                      "Load share (0-1): how much the calibration's loaded-machine phase (memory short, half the CPUs busy)\n"
-                                      "counts against the quiet-machine phase. Left at the defaults, footprint, storage and load share\n"
-                                      "lean towards what this machine's recorded history shows (see the report's notes).\n"
-                                      "Heat share (0-1): how much the calibration's heat-soaked runs count (long games and builds run hot).\n"
-                                      "GPU budget (0-1): credit CPU power savings as GPU clock where the GPU takes what the CPU leaves\n"
-                                      "(NVIDIA Dynamic Boost; gaming only).")));
-    const auto savedMargins = decisionmargins::settings();
-    auto *marginHint = muted(tr("Win thresholds apply to all goals. Lower values accept smaller score gains and may be more sensitive to noise; safety checks still apply."));
-    marginHint->setWordWrap(true);
-    form->addRow(marginHint);
-    const auto marginBox = [&](const QString &label, const QString &name, const char *key) {
-        auto *box = new QDoubleSpinBox;
-        box->setObjectName(name);
-        box->setAccessibleName(label);
-        box->setDecimals(3);
-        box->setRange(decisionmargins::MIN, decisionmargins::MAX);
-        box->setSingleStep(0.001);
-        box->setValue(savedMargins.value(key).toDouble());
-        form->addRow(label, box);
-        return box;
-    };
-    auto *estimate = marginBox(tr("Autotune win threshold (estimated)"), QStringLiteral("autotuneEstimateMargin"), "estimate");
-    auto *measured = marginBox(tr("Calibration win threshold (measured)"), QStringLiteral("autotuneMeasuredMargin"), "measured");
-    QCheckBox *researched = nullptr;
-    if (studio_) {
-        researched = new QCheckBox(tr("Also choose settings on researched estimates"));
-        researched->setObjectName(QStringLiteral("autotuneEstimates"));
-        researched->setToolTip(tr("Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals."));
-        researched->setChecked(decisionmargins::estimates());
-        form->addRow(researched);
-    }
-    const QStringList labels = {tr("Latency / smoothness"), tr("Throughput"), tr("Power / heat"),
-                                tr("Memory footprint"), tr("Stability"), tr("Storage (I/O) relevance"),
-                                tr("Load share (loaded vs quiet machine)"), tr("Heat share (heat-soaked vs cool)"),
-                                tr("CPU→GPU power budget")};
-    const QStringList plain = {tr("Steady frames and quick reactions."), tr("Work done per second: builds, encodes, averages."),
-                               tr("Less power drawn, less heat and noise, longer battery life."), tr("More memory left free for programs."),
-                               tr("Fewer risky values. It cannot go below 0.5."), tr("Speed and power of the drives, as far as they were measured."),
-                               tr("0 trusts the measurements of the quiet computer, 1 those taken under load with little free memory."),
-                               tr("0 trusts the measurements of the cool computer, 1 those taken after it had warmed up."),
-                               tr("For games: power the processor saves counts as speed of the graphics card (NVIDIA Dynamic Boost).")};
-    QList<QDoubleSpinBox *> boxes;
-    for (int i = 0; i < N_WEIGHTS; ++i) {
-        auto *b = new QDoubleSpinBox;
-        b->setRange(calibrationmath::low(i), calibrationmath::high(i));
-        b->setSingleStep(0.1);
-        b->setDecimals(2);
-        const auto saved=cur.value(WEIGHT_KEYS[i]);
-        b->setValue(saved.isDouble() && calibrationmath::validWeight(i,saved.toDouble()) ? saved.toDouble() : def[i]);
-        if (studio_) {
-            auto *about = new QWidget;
-            auto *lines = new QVBoxLayout(about);
-            lines->setContentsMargins(0, 0, 0, 0);
-            lines->setSpacing(1);
-            lines->addWidget(new QLabel(labels[i]));
-            QString text = plain[i];
-            if (qAbs(eff[i] - def[i]) > 1e-6) text += QLatin1Char(' ') + tr("Left at %1, the history of this computer makes it %2.").arg(QLocale().toString(def[i], 'f', 2), QLocale().toString(eff[i], 'f', 2));
-            auto *detail = muted(text);
-            detail->setWordWrap(true);
-            detail->setFixedWidth(480);
-            detail->ensurePolished();
-            detail->setMinimumHeight(detail->heightForWidth(480));  // the form gives a label one height for every width
-            detail->setToolTip(effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString());
-            lines->addWidget(detail);
-            b->setAccessibleName(labels[i]);
-            b->setMinimumWidth(96);
-            form->addRow(about, b);
-            boxes << b;
-            continue;
-        }
-        auto *row = new QWidget;
-        auto *h = new QHBoxLayout(row);
-        h->setContentsMargins(0, 0, 0, 0);
-        h->addWidget(b);
-        auto *meter = new QProgressBar;
-        meter->setRange(0, int(b->maximum() * 100));
-        meter->setValue(qRound(b->value() * 100));
-        meter->setTextVisible(false);
-        meter->setAccessibleName(labels[i]);
-        meter->setToolTip(tr("Configured weight relative to its allowed maximum; not a measured performance effect."));
-        connect(b, &QDoubleSpinBox::valueChanged, meter, [meter](double value) { meter->setValue(qRound(value * 100)); });
-        h->addWidget(meter, 1);
-        auto *effective = new QLabel;
-        effective->setTextFormat(Qt::PlainText);
-        auto updateEffective = [b,effective,i,def,eff,effectiveKnown] {
-            const auto value=calibrationmath::effectiveWeight(i,b->value(),def[i],eff[i]);
-            if (!value || (qAbs(b->value()-def[i])<=1e-6 && !effectiveKnown.at(i))) effective->setText(tr("Effective weight: unknown"));
-            else effective->setText(tr("Effective preview: %1 / %2").arg(*value,0,'g',12).arg(calibrationmath::high(i),0,'g',12));
-        };
-        connect(b,&QDoubleSpinBox::valueChanged,effective,updateEffective); updateEffective();
-        h->addWidget(effective);
-        if (qAbs(eff[i] - def[i]) > 1e-6) {
-            auto *hint = muted(tr("default %1 → in effect %2").arg(def[i], 0, 'f', 2).arg(eff[i], 0, 'f', 2));
-            const QString why = effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString();
-            hint->setToolTip(why);
-            b->setToolTip(why);
-            h->addWidget(hint, 1);
-        }
-        form->addRow(labels[i], row);
-        boxes << b;
-    }
-    auto *compareWeights=new QPushButton(tr("Compare Weight Profiles…")); form->addRow(compareWeights);
-    connect(compareWeights,&QPushButton::clicked,&dlg,[&dlg,boxes,def,eff,effectiveKnown,labels] {
-        QDialog comparison(&dlg); comparison.setObjectName(QStringLiteral("autotuneWeightComparison")); comparison.setWindowTitle(tr("Weight Comparison")); comparison.resize(680,530);
-        auto *layout=new QVBoxLayout(&comparison);
-        auto *hint=new QLabel(tr("Dashed: goal defaults. Solid: effective preview using the last helper response. Each axis is weight / legal maximum; stability retains its 0.5 minimum. Missing helper evidence leaves a gap. These are weights, not measured gains."));
-        hint->setWordWrap(true); layout->addWidget(hint);
-        QList<double> actual;
-        auto *table=new QTableWidget(N_WEIGHTS,4); table->setHorizontalHeaderLabels({tr("Objective"),tr("Default"),tr("Edited"),tr("Effective preview")});
-        table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-        table->horizontalHeader()->setStretchLastSection(true);
-        for(int i=0;i<N_WEIGHTS;++i) {
-            auto value=calibrationmath::effectiveWeight(i,boxes[i]->value(),def[i],eff[i]);
-            if(qAbs(boxes[i]->value()-def[i])<=1e-6 && !effectiveKnown.at(i)) value.reset();
-            actual << value.value_or(std::numeric_limits<double>::quiet_NaN());
-            const QStringList cells{QStringLiteral("%1. %2").arg(i+1).arg(labels.at(i)),QString::number(def[i],'g',12),QString::number(boxes[i]->value(),'g',12),value?QString::number(*value,'g',12):tr("Unknown")};
-            for(int c=0;c<cells.size();++c) table->setItem(i,c,new QTableWidgetItem(cells.at(c)));
-        }
-        auto *radar=new WeightRadar(def,actual,&comparison); radar->setAccessibleName(tr("Weight Comparison")); layout->addWidget(radar,1); layout->addWidget(table,1);
-        auto *close=new QDialogButtonBox(QDialogButtonBox::Close); connect(close,&QDialogButtonBox::rejected,&comparison,&QDialog::reject); layout->addWidget(close); comparison.exec();
-    });
-    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dlg, [&] { for (int i = 0; i < N_WEIGHTS; ++i) boxes[i]->setValue(def[i]); estimate->setValue(decisionmargins::DEFAULT); measured->setValue(decisionmargins::DEFAULT); if (researched) researched->setChecked(true); });
-    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    form->addRow(bb);
-    if (dlg.exec() != QDialog::Accepted) return;
-    QJsonObject w;
-    bool custom = false;
-    for (int i = 0; i < N_WEIGHTS; ++i) {
-        // Only what was changed is stored and sent: a weight left at its default stays free to
-        // lean towards the machine's recorded history (the helper adapts footprint, storage, load).
-        if (qAbs(boxes[i]->value() - def[i]) <= 1e-6) continue;
-        w[WEIGHT_KEYS[i]] = boxes[i]->value();
-        custom = true;
-    }
-    const QString key = QStringLiteral("autotune/weights/") + goal;
-    if (custom) QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
-    else QSettings().remove(key);
-    if (researched) QSettings().setValue(QStringLiteral("autotune/estimates"), researched->isChecked());
-    const QJsonObject margins{{"estimate", estimate->value()}, {"measured", measured->value()}};
-    if (margins != savedMargins) {
-        QSettings().setValue(QStringLiteral("autotune/decision_margins"), QJsonDocument(margins).toJson(QJsonDocument::Compact));
-        showStatus(tr("Win thresholds saved; run Autotune again to use them."), theme::OK, 6000);
-    } else showStatus(custom ? tr("Custom weights saved for %1; run Autotune to use them.").arg(autoGoal_->currentText())
-                      : tr("%1 uses its default weights.").arg(autoGoal_->currentText()), theme::OK, 6000);
-    if (studio_) studio_->optionsChanged();
-}
-
 void OptimizeTab::fillAutotuneContexts() {
     if (!autoCtx_) return;
     const QString sel = autoCtx_->currentData().toString();
@@ -4286,6 +3227,11 @@ void OptimizeTab::fillAutotuneContexts() {
     autoCtx_->setCurrentIndex(std::max(0, autoCtx_->findData(sel)));
 }
 
+/// The calibration or verification started by hand that runs now or ran last.
+static calibrationjob::Status currentCalibration() {
+    return calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+}
+
 static const QString REST_DISCARDED = QStringLiteral("optimization/calibration_rest_discarded");
 
 /// The interrupted calibration that can go on: none while one runs or waits, or after "Discard".
@@ -4298,64 +3244,16 @@ static calibrationplan::Rest unfinishedCalibration(const calibrationjob::Status 
 
 void OptimizeTab::refreshCalibrationStatus() {
     if (!calLabel_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (calNowAction_) calNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (verifyNowAction_) verifyNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (calStopAction_) calStopAction_->setEnabled(!calRequest_ && job.active && (job.state != "stopping" || job.stale));
     calLabel_->setToolTip({});
-    if (job.valid && job.active) {
-        QString phase;
-        if (job.phase == "idle") phase = tr("Idle");
-        else if (job.phase == "load") phase = tr("Load");
-        else if (job.phase == "io") phase = tr("Storage");
-        else if (job.phase == "dev") phase = tr("Devices");
-        else if (job.phase == "restoring") phase = tr("Restoring / saving");
-        else phase = tr("Preparing");
-        if (job.verify) {
-            if (job.stale) calLabel_->setText(tr("Verification status is stale — check recovery before restarting."));
-            else if (job.state == "stopping") calLabel_->setText(tr("Stopping verification safely… waiting for restoration."));
-            else if (job.phase == "restoring") calLabel_->setText(tr("Verifying %1: restoring / saving results").arg(job.preset));
-            else calLabel_->setText(tr("Verifying %1: ABBA block %2/%3 · %4").arg(job.preset).arg(std::max(1,job.session)).arg(job.sessions).arg(phase));
-            return;
-        }
-        if (job.stale) calLabel_->setText(tr("Calibration status is stale — check recovery; start/stop rechecks the active run."));
-        else if (job.state == "stopping") calLabel_->setText(tr("Stopping calibration safely… waiting for restoration."));
-        else if (job.session == 0) calLabel_->setText(tr("Calibration: preparing session 1 of %1").arg(job.sessions));
-        else calLabel_->setText(tr("Calibration: session %1/%2 · %3").arg(job.session).arg(job.sessions).arg(phase)
-                                + (job.minutesLeft > 0 ? QStringLiteral(" · ") + tr("about %1 min left").arg(job.minutesLeft) : QString()));
-        return;
-    }
-    const QJsonObject st = readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json"));
-    const QJsonObject flag = readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json"));
-    const QString state = st.value("state").toString();
-    QString t;
-    if (job.valid && job.verify && !job.active &&
-        (job.state == "recovery_required" || job.state == "failed" || (state != "running" && state != "waiting"))) {
-        if (job.state == "done") t = tr("Verification completed: %1 — see Verification results; no preset applied.").arg(job.preset);
-        else if (job.state == "stopped") t = tr("Verification stopped: %1 — recovery journals clear.").arg(job.preset);
-        else if (job.state == "recovery_required") t = tr("Verification needs recovery: sudo centurion-calibrate --restore");
-        else t = tr("Verification failed or incomplete: %1 — see status and results.").arg(job.preset);
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-    } else if (job.valid && (job.state == "recovery_required" || job.state == "failed")) {
-        t = job.state == "recovery_required" ? tr("Calibration needs recovery: sudo centurion-calibrate --restore") : tr("Calibration failed — see status details.");
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-    } else if (state == QLatin1String("waiting")) t = tr("boot calibration: %1").arg(st.value("why").toString());
-    else if (state == QLatin1String("running")) t = tr("boot calibration: session %1 of %2 running").arg(st.value("session").toInt()).arg(st.value("sessions").toInt());
-    else if (job.valid) {
-        if (job.state == "done") t = tr("Calibration completed — recovery journals clear.");
-        else if (job.state == "stopped") t = tr("Calibration stopped — recovery journals clear.");
-        else if (job.state == "recovery_required") t = tr("Calibration needs recovery: sudo centurion-calibrate --restore");
-        else t = tr("Calibration failed — see status details.");
-        if (job.writeLimited && job.state == "done") t += QLatin1Char(' ') + tr("The storage tests ended at the daily write limit, the others got their time.");
-        if (job.reapplied == 1) t += QLatin1Char(' ') + tr("“%1” is active again.").arg(job.reapply);
-        else if (job.reapplied == 0) t += QLatin1Char(' ') + tr("“%1” could not be applied again.").arg(job.reapply);
-        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
-        if (!flag.isEmpty()) calLabel_->setToolTip(calLabel_->toolTip() + QStringLiteral("<br>") + tr("Another calibration is scheduled for the next boot."));
-    } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
-    else if (state == QLatin1String("done") || state == QLatin1String("incomplete") || state == QLatin1String("stopped"))
-        t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
-    else t = studio_ ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
-                     : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    if (job.valid && job.active) { calLabel_->setText(optimizetexts::runningCalibration(job)); return; }
+    const auto text = optimizetexts::calibrationText(job, readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json")),
+                                                     readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")), studio_ != nullptr);
+    calLabel_->setToolTip(text.toolTip);
+    QString t = text.text;
     if (const auto rest = unfinishedCalibration(job); rest.valid()) t += QLatin1Char(' ') + tr("An unfinished calibration with %1 min left can be resumed.").arg(rest.minutes);
     calLabel_->setText(t);
 }
@@ -4369,7 +3267,7 @@ static int changedForCalibration(const QJsonObject &state) {
 
 void OptimizeTab::openCalibration(bool atBoot) {
     if (calRequest_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     CalibrationDialog::Setup setup;
     setup.atBoot = atBoot;
     setup.scheduled = !readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")).isEmpty();
@@ -4412,7 +3310,7 @@ void OptimizeTab::startCalibration(QJsonObject req) {
         QMessageBox::information(this, title, tr("A game is running. Close it first: it would disturb every measurement, and its settings are in use."));
         return;
     }
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (job.state == QLatin1String("recovery_required") || job.stale) {
         if (QMessageBox::question(this, title, tr("The last calibration ended before every setting was back at its place. Put them back now and then start?"),
                                   QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes) != QMessageBox::Yes) return;
@@ -4472,7 +3370,7 @@ void OptimizeTab::watchCalibration(const QString &id) {
     if (!calWatch_) {
         calWatch_ = new QTimer(this);
         connect(calWatch_, &QTimer::timeout, this, [this] {
-            const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+            const auto job = currentCalibration();
             refreshCalibrationStatus();
             if (job.valid && job.id == calWatched_ && job.active) { calWatch_->setInterval(job.session > 0 ? 5000 : 1500); return; }
             calWatch_->stop();
@@ -4496,7 +3394,7 @@ void OptimizeTab::watchCalibration(const QString &id) {
 
 void OptimizeTab::stopCalibrationNow() {
     if (calRequest_) return;
-    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    const auto job = currentCalibration();
     if (!job.active || !job.valid) { refreshCalibrationStatus(); return; }
     if (QMessageBox::question(this, job.verify ? tr("Stop verification") : tr("Stop calibration"),
         tr("Request a graceful stop? Wait for restoration to finish; completed measurements are retained. Do not force-kill the calibration.")) != QMessageBox::Yes) return;
@@ -4571,7 +3469,7 @@ void OptimizeTab::startPresetVerification(const QString &name,const QJsonObject 
         QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying."));
         return;
     }
-    const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+    const auto job=currentCalibration();
     if (job.active && !job.stale) { refreshCalibrationStatus(); return; }
     if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(),theme::WARN); return; }
     if (!validPresetName(name) || values.isEmpty() || !storeFresh(name,presetObject(name)) ||
@@ -4610,7 +3508,7 @@ void OptimizeTab::showVerificationHistory() {
         if (studio_) studio_->openVerification(); else groups_->setCurrentIndex(i);
         if (auto *lazy=dynamic_cast<LazyWidget*>(tab))
             if (auto *report=qobject_cast<CalibrationReportPage*>(lazy->content())) {
-                const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+                const auto job=currentCalibration();
                 report->showVerifyHistory(job.valid && job.verify?job.id:QString());
             }
         return;
@@ -4620,9 +3518,7 @@ void OptimizeTab::showVerificationHistory() {
 void OptimizeTab::importFieldData() {
     if (busy_ || autoRunning_) return;
     // Where centurion-gamemode records A/B launches, once there is a recording.
-    QString recorded = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
-    if (!recorded.startsWith('/')) recorded = QDir::homePath() + QStringLiteral("/.local/state");
-    recorded += QStringLiteral("/centurion/frametimes");
+    const QString recorded = gameStateDir() + QStringLiteral("/frametimes");
     const QStringList files = QFileDialog::getOpenFileNames(this, tr("Import game telemetry"),
         QDir(recorded).exists() ? recorded : QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
         tr("Frame-time logs (*.csv *.log *.txt);;All files (*)"));
@@ -4631,7 +3527,7 @@ void OptimizeTab::importFieldData() {
         QMessageBox::warning(this, tr("Import game telemetry"), tr("Select at most four logs per import."));
         return;
     }
-    const QString pkexec = pkexecPath();
+    const QString pkexec = privileged::pkexecPath();
     if (!QFileInfo(CALIBRATE).isExecutable() || pkexec.isEmpty()) {
         QMessageBox::warning(this, tr("Import game telemetry"), tr("centurion-calibrate or pkexec is not installed."));
         return;
@@ -4667,475 +3563,6 @@ void OptimizeTab::importFieldData() {
     QStringList args{CALIBRATE, QStringLiteral("--field")};
     args.append(files);
     proc->start(pkexec, args);
-}
-
-// Below this stability score a decision counts as risky (application_advice in autotune.rs).
-static constexpr double RISK_FLAG = -0.05;
-
-void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
-    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
-    const QJsonObject preset = d.value("preset").toObject();
-    const QJsonObject values = preset.value("values").toObject();
-    const QJsonObject why = d.value("rationale").toObject();
-    const QString goal = d.value("goal").toString();
-
-    const auto session = unlock::Manager::instance().writeSession();
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("autotuneProgress"));
-    dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
-    dlg.resize(980, 650);
-    auto *root = new QVBoxLayout(&dlg);
-    auto *tabs = new QTabWidget;
-    root->addWidget(tabs, 1);
-    const auto scrollPage = [this, tabs](const QString &title) {
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        auto *page = new QWidget;
-        auto *layout = new QVBoxLayout(page);
-        layout->setSpacing(6);
-        scroll->setWidget(page);
-        tabs->addTab(scroll, QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        return layout;
-    };
-    auto *v = scrollPage(tr("Summary & evidence"));
-    if (exploreOnly && !studio_) {  // the Experimental page keeps the proposal and decides beside its list
-        auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
-            ? tr("Autotune finished, but the power profile changed during the request. "
-                          "The result is read-only; run Autotune again before applying.")
-            : tr("Explore is a read-only report. Values below come from this result, not the editable optimization table. Use these weights to run a new Autotune before saving or applying."));
-        notice->setWordWrap(true);
-        v->addWidget(notice);
-    }
-    auto *head = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Machine</b>&nbsp; %1").arg(d.value("profile_summary").toString().toHtmlEscaped()));
-    head->setWordWrap(true);
-    head->setTextFormat(Qt::RichText);
-    head->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(head);
-    const auto masked = d.value(QStringLiteral("calibration_evidence")).toObject()
-        .value(QStringLiteral("masked_battery_power_rows")).toInteger();
-    if (masked > 0) {
-        auto *note = new QLabel(tr("%1 old battery power measurements were excluded. Run the Idle phase again on battery to refresh the power objective.").arg(masked));
-        note->setWordWrap(true);
-        v->addWidget(note);
-    }
-    const QJsonObject timings = d.value(QStringLiteral("timings_ms")).toObject();
-    if (!timings.isEmpty()) {
-        const QString mode = d.value(QStringLiteral("explore_mode")).toString(QStringLiteral("fast"));
-        auto *perf = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>%1</b> · Inputs %2 ms · Model %3 ms · Decision %4 ms · Total %5 ms")
-            .arg(mode.toHtmlEscaped())
-            .arg(timings.value("inputs").toInteger())
-            .arg(timings.value("model").toInteger())
-            .arg(timings.value("decision").toInteger())
-            .arg(timings.value("total").toInteger()));
-        perf->setTextFormat(Qt::RichText);
-        perf->setWordWrap(true);
-        v->addWidget(perf);
-    }
-    if (d.value(QStringLiteral("explore_available")).toBool()) {
-        auto *hint = new QLabel(studio_ ? tr("Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.")
-            : QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
-        hint->setWordWrap(true);
-        v->addWidget(hint);
-    }
-    if (const QJsonObject a = d.value(QStringLiteral("application_advice")).toObject(); !a.isEmpty()) {
-        // Proposed, different from the boot value, different from the live value and added by the editor are
-        // four numbers: one count of "settings" read as if all of them were changes.
-        const auto n = [&a](const char *k) { return a.value(QLatin1String(k)).toInt(); };
-        QStringList lines{tr("Suggested next step: %1").arg(QCoreApplication::translate("OptimizeTab", a.value(QStringLiteral("text")).toString().toUtf8().constData()))};
-        if (a.contains(QStringLiteral("differs_from_boot"))) {
-            int unknownBoot = 0, unknownLive = 0;
-            for (const auto &x : d.value(QStringLiteral("decisions")).toArray()) {
-                unknownBoot += x.toObject().value(QStringLiteral("differs_from_boot")).isNull();
-                unknownLive += x.toObject().value(QStringLiteral("differs_from_live")).isNull();
-            }
-            lines << tr("Proposed: %1 · differ from the boot value: %2 (unknown: %3) · differ from the live value: %4 (unknown: %5)")
-                         .arg(n("settings")).arg(n("differs_from_boot")).arg(unknownBoot).arg(n("differs_from_live")).arg(unknownLive);
-            if (!exploreOnly) {
-                int filled = 0;
-                for (const auto &k : collectValues().keys()) filled += !values.contains(k);
-                if (filled) lines << tr("The editor also checked %1 setting(s) Autotune did not propose, at their boot or live value.").arg(filled);
-            }
-            lines << tr("Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured")
-                         .arg(n("uncertain_effects")).arg(n("no_effect_seen")).arg(n("effect_unknown")).arg(n("not_modelled"));
-        }
-        auto *label = new QLabel(lines.join(QLatin1Char('\n')));
-        label->setWordWrap(true);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(label);
-    }
-    if (const QString ev = d.value(QStringLiteral("evidence_summary")).toString(); !ev.isEmpty()) {
-        auto *evl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Observed</b>&nbsp; %1").arg(ev.toHtmlEscaped()));
-        evl->setWordWrap(true);
-        evl->setTextFormat(Qt::RichText);
-        evl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(evl);
-    }
-
-    {
-        QStringList w;
-        const QJsonObject wo = d.value(QStringLiteral("weights")).toObject();
-        for (const char *k : WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(autotunereport::objectiveName(QLatin1String(k))).arg(wo.value(k).toDouble(), 0, 'f', 2);
-        QStringList extra;
-        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << tr("constraint: %1").arg(c.toString());
-        for (const auto &i : d.value(QStringLiteral("live_issues")).toArray()) {
-            const QJsonObject o = i.toObject();
-            extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
-        }
-        auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
-            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
-        wl->setWordWrap(true);
-        wl->setTextFormat(Qt::RichText);
-        wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(wl);
-        if (const auto margins = d.value("margins").toObject(); !margins.isEmpty()) {
-            auto *thresholds = muted(tr("Win thresholds: Autotune %1 · Calibration %2")
-                .arg(margins.value("estimate").toDouble(), 0, 'f', 3).arg(margins.value("measured").toDouble(), 0, 'f', 3));
-            v->addWidget(thresholds);
-        }
-        // Context, joint-model and evidence messages (older reports mixed them into "constraints").
-        if (const QJsonArray notes = d.value(QStringLiteral("notes")).toArray(); !notes.isEmpty()) {
-            QStringList nl;
-            for (const auto &n : notes) nl << n.toString().toHtmlEscaped();
-            auto *btn = new QToolButton;
-            btn->setText(tr("Notes / Evidence (%1)").arg(notes.size()));
-            btn->setCheckable(true);
-            btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            btn->setArrowType(Qt::RightArrow);
-            auto *body = new QLabel(nl.join(QStringLiteral("<br>")));
-            body->setWordWrap(true);
-            body->setTextFormat(Qt::RichText);
-            body->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            body->hide();
-            connect(btn, &QToolButton::toggled, body, [btn, body](bool on) { body->setVisible(on); btn->setArrowType(on ? Qt::DownArrow : Qt::RightArrow); });
-            v->addWidget(btn);
-            v->addWidget(body);
-        }
-    }
-    v->addStretch();
-    auto *recommendations = new QWidget;
-    v = new QVBoxLayout(recommendations);
-    tabs->addTab(recommendations, tr("Recommendations"));
-    // Source / confidence columns only when the report carries "decisions" (older helpers: old layout).
-    const QHash<QString, QJsonObject> dec = autotunereport::decisionsByKey(d);
-    const QJsonObject scores = d.value(QStringLiteral("scores")).toObject();
-    const bool rich = !dec.isEmpty();
-    const QHash<QString, QString> since = autotunereport::changedSinceLast(d);
-    auto *evidence = new QPushButton(tr("Calibration Confidence Explorer…"));
-    evidence->setToolTip(tr("Inspect sample coverage, uncertainty and which knob needs more evidence; read-only."));
-    connect(evidence, &QPushButton::clicked, &dlg, [this, d] { insights::show(this, tr("Calibration Confidence"), insights::confidence(d)); });
-    v->addWidget(evidence);
-    auto *onlyChanges = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Only changes"));
-    auto *filters = new QHBoxLayout;
-    filters->addWidget(onlyChanges);
-    auto *search = new QLineEdit;
-    search->setPlaceholderText(tr("Search settings, sources and rationale…"));
-    filters->addWidget(search, 1);
-    v->addLayout(filters);
-    auto *table = new QTableWidget(0, rich ? 6 : 4);
-    if (rich) table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Source"), tr("Confidence"), tr("Why (for this machine)")});
-    else table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Why (for this machine)")});
-    table->verticalHeader()->hide();
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionMode(exploreOnly ? QAbstractItemView::SingleSelection : QAbstractItemView::ExtendedSelection);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setWordWrap(true);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    for (int c = 3; c < table->columnCount() - 1; ++c) table->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(table->columnCount() - 1, QHeaderView::Stretch);
-    // What-if: the user's current weights for this goal against the weights this report was computed with.
-    // The scores were made with `weights_used`: `weights` plus the CPU-GPU budget credit on power.
-    const QJsonObject adapted = d.value(QStringLiteral("weights")).toObject();
-    const QJsonObject reportWeights = d.contains(QStringLiteral("weights_used")) ? d.value(QStringLiteral("weights_used")).toObject() : adapted;
-    QJsonObject nowWeights = reportWeights;
-    if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) for (auto it = w.begin(); it != w.end(); ++it) nowWeights[it.key()] = it.value();
-    if (const double credit = reportWeights.value("power").toDouble() - adapted.value("power").toDouble(); credit > 0 && autotuneWeights(goal).contains("power"))
-        nowWeights["power"] = std::min(3.0, nowWeights.value("power").toDouble() + credit);
-    auto add = [table, rich, &dec, &scores, reportWeights, nowWeights](const QString &key, const QString &g, const QString &name, const QString &val, const QString &reason, bool changes, const QStringList &facts = {}) {
-        const int r = table->rowCount();
-        table->insertRow(r);
-        auto *a = new QTableWidgetItem(g), *b = new QTableWidgetItem(name), *c = new QTableWidgetItem(val), *e = new QTableWidgetItem(reason);
-        if (changes) { QFont f = c->font(); f.setBold(true); c->setFont(f); }
-        else c->setToolTip(QCoreApplication::translate("OptimizeTab", "Already the live value."));
-        for (auto *it : {a, b, c, e}) it->setToolTip(reason);
-        a->setData(Qt::UserRole, changes);
-        a->setData(Qt::UserRole + 1, key);
-        a->setData(Qt::UserRole + 2, facts);
-        table->setItem(r, 0, a); table->setItem(r, 1, b); table->setItem(r, 2, c);
-        if (!rich) { table->setItem(r, 3, e); return; }
-        const QJsonObject o = dec.value(key);
-        auto *s = new QTableWidgetItem(autotunereport::badge(o.value(QStringLiteral("source")).toString()));
-        auto *k = new QTableWidgetItem(autotunereport::confidence(o));
-        const QJsonArray traceArr = scores.value(key).toArray();
-        const QString trace = autotunereport::scoreTrace(traceArr);
-        QString tip = trace.isEmpty() ? reason : tr("Scores (value → U): %1").arg(trace);
-        // One row per candidate: what it does to latency, throughput and power (before weighting).
-        for (const auto &cv : traceArr) {
-            const QJsonObject co = cv.toObject();
-            if (const QString t = autotunereport::tradeoff(co); !t.isEmpty()) {
-                const QJsonValue v = co.value(QStringLiteral("value"));
-                tip += QStringLiteral("\n  %1: %2").arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), t);
-            }
-        }
-        if (nowWeights != reportWeights) {
-            const int w = autotunereport::winnerUnder(traceArr, nowWeights);
-            const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
-            if (w >= 0 && !by.isEmpty()) {
-                const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
-                tip += QLatin1Char('\n') + tr("With your current weights: %1 would probably win (decided by the %2 weight). Approximate: this setting alone, without the joint search.")
-                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
-            }
-        }
-        for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, !trace.isEmpty()); }
-        table->setItem(r, 3, s); table->setItem(r, 4, k); table->setItem(r, 5, e);
-    };
-    // Risk, support, readback and undo of one recommendation, for the details under the table.
-    const QJsonArray owned = state_.value(QStringLiteral("keys")).toArray();
-    const auto actionFacts = [this, &owned, &dec](const Row &r, double penalty, bool known, bool changes) {
-        const QJsonValue boot = dec.value(r.key).value(QStringLiteral("differs_from_boot"));
-        QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
-        if (r.risky()) risk << tr("May adversely affect stability, temperature or idle power consumption.");
-        if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
-        if (!r.conflict.isEmpty()) risk << r.conflict;
-        if (!r.shadowedBy.isEmpty()) support << tr("Covered by %1").arg(r.shadowedBy);
-        const QString undo = !r.available ? tr("Nothing is written.")
-            : owned.contains(r.key) ? tr("Restore originals returns the value saved before Centurion first changed it.")
-            : !known ? tr("The helper reads and saves the value first; a value it cannot read is not overwritten.")
-            : !changes ? tr("Already the live value.")
-            : tr("Restore originals returns the value held just before Apply (now %1).").arg(r.current);
-        return QStringList{tr("Risk: %1").arg(risk.isEmpty() ? tr("not flagged") : risk.join(QLatin1Char(' '))),
-                           tr("Support: %1").arg(support.join(QStringLiteral(" · "))),
-                           tr("Live value: %1 (%2)").arg(r.current.isEmpty() ? tr("Unknown") : r.current, readbackQuality(r)),
-                           tr("Against the boot value: %1").arg(!boot.isBool() ? tr("Unknown") : boot.toBool() ? tr("differs") : tr("the same")),
-                           tr("Undo: %1").arg(undo)};
-    };
-    int changing = 0;
-    for (const char *gname : GROUPS) {
-        for (const Row &r : rows_) {
-            if (r.group != QLatin1String(gname) || !values.contains(r.key) || notLoaded.contains(r.key)) continue;
-            const QString proposed = tuningview::valueText(values.value(r.key));
-            const QString shown = exploreOnly ? proposed : (r.combo ? r.combo->currentText() : editorValue(r));
-            const bool known = r.available && !r.cached && !readbackStale_ && !r.current.isEmpty();
-            const bool ch = !known || (exploreOnly ? proposed != r.current : differs(r));
-            changing += ch;
-            const QString was = since.value(r.key);
-            const double penalty = dec.value(r.key).value(QStringLiteral("risk")).toDouble();
-            const bool flagged = r.risky() || !r.conflict.isEmpty() || penalty < RISK_FLAG;
-            add(r.key, r.group, (flagged ? QStringLiteral("⚠ ") : QString()) + r.label, shown + (!known ? QStringLiteral(" (%1)").arg(readbackQuality(r)) : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
-                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch, actionFacts(r, penalty, known, ch));
-        }
-    }
-    const QJsonObject run = preset.value("run").toObject();
-    if (why.contains("run"))
-        add(QStringLiteral("run"), tr("Launch"), tr("Game launch boost"),
-            QStringLiteral("nice %1 · %2%3").arg(run.value("nice").toInt()).arg(run.value("affinity").toString(),
-                run.value("timerslack_ns").toInt(0) > 0 ? tr(" · precise timers") : QString())
-                + (run.value("slice_us").toInt(0) > 0 ? tr(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
-    table->resizeRowsToContents();
-    // Again with the width the last column has on screen: the text in it wraps.
-    QTimer::singleShot(0, table, &QTableWidget::resizeRowsToContents);
-    onlyChanges->setText(tr("Changes or unverified"));
-    auto *count = new QLabel;
-    filters->addWidget(count);
-    const auto filter = [table, search, onlyChanges, count] {
-        int visible = 0;
-        for (int r = 0; r < table->rowCount(); ++r) {
-            const QString q = search->text().trimmed();
-            bool match = q.isEmpty();
-            for (int c = 0; c < table->columnCount(); ++c) {
-                auto *item = table->item(r, c);
-                if (item) match |= item->text().contains(q, Qt::CaseInsensitive) || item->toolTip().contains(q, Qt::CaseInsensitive);
-            }
-            const bool show = match && (!onlyChanges->isChecked() || table->item(r, 0)->data(Qt::UserRole).toBool());
-            table->setRowHidden(r, !show);
-            visible += show;
-        }
-        count->setText(tr("%1 / %2").arg(visible).arg(table->rowCount()));
-    };
-    connect(onlyChanges, &QCheckBox::toggled, table, filter);
-    connect(search, &QLineEdit::textChanged, table, filter);
-    filter();
-    auto *split = new QSplitter(Qt::Vertical);
-    split->addWidget(table);
-    auto *detail = new QPlainTextEdit;
-    detail->setReadOnly(true);
-    detail->setPlaceholderText(tr("Select a recommendation to inspect its rationale and candidate scores."));
-    detail->setAccessibleName(tr("Recommendation details"));
-    split->addWidget(detail);
-    split->setStretchFactor(0, 4); split->setStretchFactor(1, 1);
-    connect(table, &QTableWidget::currentCellChanged, detail, [table, detail](int r, int, int, int) {
-        QStringList lines;
-        if (r >= 0) lines << table->item(r, 0)->data(Qt::UserRole + 2).toStringList();
-        if (r >= 0) for (int c = 0; c < table->columnCount(); ++c) {
-            const auto *item = table->item(r, c);
-            if (!item) continue;
-            lines << table->horizontalHeaderItem(c)->text() + QStringLiteral(": ") + item->text();
-            if (c >= 3 && item->data(Qt::UserRole).toBool()) lines << item->toolTip();
-        }
-        detail->setPlainText(lines.join(QStringLiteral("\n")));
-    });
-    v->addWidget(split, 1);
-    if (!exploreOnly) {
-        const auto initialSelection = collectValues();
-        auto *stage = new QPushButton(tr("Keep only selected recommendations checked"));
-        stage->setToolTip(tr("Select rows with Ctrl or Shift. Only the selected setting rows remain checked in the draft; nothing is applied. Launch configuration is unchanged."));
-        v->addWidget(stage);
-        connect(stage, &QPushButton::clicked, &dlg, [this, &dlg, table, values, initialSelection] {
-            QSet<QString> keys;
-            for (const auto &index : table->selectionModel()->selectedRows()) {
-                const QString key = table->item(index.row(), 0)->data(Qt::UserRole + 1).toString();
-                if (!values.contains(key) || !initialSelection.contains(key) || table->isRowHidden(index.row())) {
-                    QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("Select only available setting recommendations, not launch or unavailable rows.")); return;
-                }
-                keys.insert(key);
-            }
-            if (keys.isEmpty()) return;
-            if (busy_ || autoRunning_ || initialSelection != collectValues()) {
-                QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("The draft changed during review. Reopen the report before selecting recommendations.")); return;
-            }
-            for (const auto &key : keys) {
-                const Row *r = row(key);
-                if (!r || !r->available || !r->include || !r->shadowedBy.isEmpty() || !validFor(*r, editorValue(*r)) || wouldShadow(key, editorValue(*r), keys)) {
-                    QMessageBox::warning(&dlg, tr("Recommendation selection"), tr("A selected setting is no longer available or overlaps another selected setting.")); return;
-                }
-            }
-            // Only selection changes. Keep the existing Apply checked and autotune verification path.
-            for (Row &r : rows_) if (r.include) { const QSignalBlocker blocker(r.include); r.include->setChecked(keys.contains(r.key)); }
-            applyShadows(); for (Row &r : rows_) markRow(r);
-            showStatus(tr("Selected recommendations staged; no settings applied.")); dlg.reject();
-        });
-    }
-    v = scrollPage(tr("Predictions & trade-offs"));
-    auto *predictionNote = new QLabel(tr("Model estimates and uncertainty are not measured benchmark gains. Missing predictions mean unavailable evidence, not zero effect."));
-    predictionNote->setWordWrap(true);
-    v->addWidget(predictionNote);
-
-    // What the calibrated part is predicted to do, other trade-offs on the same data, and the
-    // decisions a small change of the weights would flip.
-    const auto objectives = [](const QJsonObject &o) {
-        QStringList p;
-        for (const char *k : {"latency", "throughput", "power", "memory"}) {
-            const QJsonArray a = o.value(QLatin1String(k)).toArray();
-            if (a.size() == 2 && a[0].isDouble() && a[1].isDouble() && std::isfinite(a[0].toDouble()) && std::isfinite(a[1].toDouble()) && a[1].toDouble() >= 0) p << QStringLiteral("%1 %2 % ± %3").arg(autotunereport::objectiveName(QLatin1String(k))).arg(a[0].toDouble() * 100.0, 0, 'f', 1).arg(a[1].toDouble() * 100.0, 0, 'f', 1);
-        }
-        return p.join(QStringLiteral(" · "));
-    };
-    if (const QJsonObject pr = d.value(QStringLiteral("predicted")).toObject(); !pr.isEmpty()) {
-        auto *l = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Predicted</b>&nbsp; (calibrated settings, against the boot state) %1").arg(objectives(pr).toHtmlEscaped()));
-        l->setTextFormat(Qt::RichText);
-        l->setWordWrap(true);
-        v->addWidget(l);
-    }
-    if (d.value(QStringLiteral("explore_truncated")).toBool()) {
-        auto *l = new QLabel(QCoreApplication::translate("OptimizeTab", "Trade-offs / sensitivity cut short (time budget): the list below is partial."));
-        l->setWordWrap(true);
-        v->addWidget(l);
-    }
-    const QJsonArray alts = d.value(QStringLiteral("alternatives")).toArray();
-    bool rerun = false;
-    if (!alts.isEmpty()) {
-        auto *ab = new QGroupBox(QCoreApplication::translate("OptimizeTab", "Other trade-offs on the same measurements"));
-        auto *al = new QVBoxLayout(ab);
-        al->setSpacing(4);
-        for (const auto &x : alts) {
-            const QJsonObject a = x.toObject();
-            QStringList ch;
-            for (const auto &c : a.value(QStringLiteral("changes")).toArray()) {
-                const QJsonObject o = c.toObject();
-                ch << QStringLiteral("%1 %2 → %3").arg(o.value("key").toString(), o.value("from").toString(QStringLiteral("(leave)")), o.value("value").toString(QStringLiteral("(leave)")));
-            }
-            auto *row = new QHBoxLayout;
-            auto *l = new QLabel(QStringLiteral("<b>%1</b><br>%2<br><span style='color:gray'>%3</span>").arg(a.value("label").toString().toHtmlEscaped(),
-                                    ch.join(QStringLiteral(" · ")).toHtmlEscaped(), objectives(a.value(QStringLiteral("predicted")).toObject()).toHtmlEscaped()));
-            l->setTextFormat(Qt::RichText);
-            l->setWordWrap(true);
-            l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            row->addWidget(l, 1);
-            auto *use = new QPushButton(QCoreApplication::translate("OptimizeTab", "Use these weights"));
-            use->setToolTip(QCoreApplication::translate("OptimizeTab", "Saves this trade-off's weights for the goal and runs Autotune again."));
-            const QJsonObject wts = a.value(QStringLiteral("weights")).toObject();
-            connect(use, &QPushButton::clicked, &dlg, [&dlg, &rerun, goal, wts] {
-                storeAutotuneWeights(goal, wts);
-                rerun = true;
-                dlg.reject();
-            });
-            row->addWidget(use, 0, Qt::AlignTop);
-            al->addLayout(row);
-        }
-        v->addWidget(ab);
-    }
-    if (const QJsonArray sens = d.value(QStringLiteral("sensitivity")).toArray(); !sens.isEmpty()) {
-        QStringList lines;
-        for (const auto &x : sens) {
-            const QJsonObject o = x.toObject();
-            QStringList f;
-            for (const auto &y : o.value(QStringLiteral("flips")).toArray()) f << y.toString();
-            lines << QStringLiteral("%1 = %2: %3").arg(o.value("key").toString(), o.value("value").toString(QStringLiteral("(leave)")), f.join(QStringLiteral("; ")));
-        }
-        QStringList untried;
-        for (const auto &x : d.value(QStringLiteral("sensitivity_untried")).toArray()) untried << autotunereport::objectiveName(x.toString());
-        if (!untried.isEmpty()) lines << tr("Not tried: the weights of %1.").arg(untried.join(QStringLiteral(", ")));
-        auto *l = muted(tr("Close calls (a weight 30 % lower / higher changes them):") + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
-        l->setWordWrap(true);
-        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        v->addWidget(l);
-    }
-
-    QStringList off, forGoal;
-    const auto unneeded = autotunereport::leftOut(d, true);
-    for (const auto &s : d.value("skipped").toArray()) {
-        const QString key = s.toObject().value("key").toString(), reason = s.toObject().value("why").toString();
-        if (unneeded.contains(key)) { forGoal << key; continue; }
-        const Row *r = row(key);
-        off << (reason.isEmpty() || !r || !r->available ? key : QStringLiteral("%1 (%2)").arg(key, reason));
-    }
-    off << notLoaded;
-    off.removeDuplicates();
-    auto *foot = muted((studio_ ? tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
-                                  : exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
-                                  : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
-                           .arg(values.size() - notLoaded.size()).arg(changing)
-                           .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));
-    if (!forGoal.isEmpty()) foot->setText(foot->text() + QLatin1Char('\n') + workloadnote::tr(QT_TRANSLATE_NOOP("WorkloadNote", "Left out for this goal: %1")).arg(forGoal.join(QStringLiteral(", "))));
-    v->addWidget(foot);
-    v->addStretch();
-    tabs->setCurrentWidget(recommendations);
-
-    auto *bb = new QDialogButtonBox;
-    auto *save = exploreOnly || !session ? nullptr : bb->addButton(tr("Save as preset…"), QDialogButtonBox::AcceptRole);
-    QPushButton *saveGame = !exploreOnly && session && goal == QLatin1String("gaming") ? bb->addButton(tr("Save + ★ use for games"), QDialogButtonBox::AcceptRole) : nullptr;
-    bb->addButton(tr("Close"), QDialogButtonBox::RejectRole);
-    root->addWidget(bb);
-    bool forGames = false;
-    if (save) connect(save, &QPushButton::clicked, &dlg, &QDialog::accept);
-    if (saveGame) connect(saveGame, &QPushButton::clicked, &dlg, [&] { forGames = true; dlg.accept(); });
-    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    if (dlg.exec() != QDialog::Accepted) {
-        if (rerun) QTimer::singleShot(0, this, [this] { runAutotune(); });
-        return;
-    }
-
-    if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Save autotuned preset"),
-        tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, d.value("name").toString(), &ok).trimmed();
-    if (!ok || name.isEmpty()) return;
-    if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
-    if (QFile::exists(presetsDir() + '/' + name + ".json") &&
-        QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().canWrite(session)) return;
-    // What is saved is what the tab now holds (the user may have edited rows
-    // while the report was open), plus the autotune record and summary.
-    const QJsonObject p = draftPreset(collectValues());
-    QString err;
-    if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Save preset"), err); return; }
-    loadedPreset_ = name;
-    reloadPresets(name);
-    approvePreset(name, p, [this, name, forGames] {
-        if (forGames) useForGames();
-        else showStatus(tr("Saved \"%1\".").arg(name), theme::OK);
-    });
 }
 
 // Only a *matching*, recent ABBA proof can authorize a high-risk autotuned
@@ -5407,8 +3834,7 @@ void OptimizeTab::restoreAll(bool confirm) {
 void OptimizeTab::returnToBootDefaults() {
     if (busy_) return;
     const QString title = tr("Return to boot-guard defaults");
-    QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
-    const QJsonObject snap = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    const QJsonObject snap = bootSnapshot();
     if (snap.value("values").toObject().isEmpty()) {
         QMessageBox::warning(this, title, tr("centurion-boot-guard has not captured boot defaults yet. Enable the centurion-boot-guard service and reboot once."));
         return;
@@ -5624,71 +4050,9 @@ void OptimizeTab::approveNext(quint64 session, QList<Approval> left, QStringList
           }, next);
 }
 
-static QString tuneJournalPath() {
+QString OptimizeTab::tuneJournalPath() {
     const auto dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     return dir.isEmpty() ? QString() : dir + QStringLiteral("/centurion/optimization-transactions-v1.json");
-}
-static QString tuneReceiptLabel(const QJsonObject &o) {
-    using tunereceipt::Status;
-    switch (tunejournal::status(o)) {
-    case Status::Failed: return QCoreApplication::translate("OptimizeTab", "Reported failure");
-    case Status::Partial: return QCoreApplication::translate("OptimizeTab", "Partial result");
-    case Status::Skipped: return QCoreApplication::translate("OptimizeTab", "Skipped");
-    case Status::Unverified: return QCoreApplication::translate("OptimizeTab", "Not fully verified");
-    case Status::Mismatch: return QCoreApplication::translate("OptimizeTab", "Readback mismatch");
-    case Status::Match: return QCoreApplication::translate("OptimizeTab", "Checked values matched at helper readback");
-    default: return QCoreApplication::translate("OptimizeTab", "Unknown");
-    }
-}
-void OptimizeTab::showTransactionJournal() {
-    QDialog dialog(this); dialog.setObjectName(QStringLiteral("optimizationTransactionJournal")); dialog.setWindowTitle(tr("Optimization Transaction Journal")); dialog.resize(1050, 620);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *note = new QLabel(tr("Local historical evidence only. Pending records have no recorded reply. A helper readback is not proof of the current state. Restore summaries without per-key receipts are unverified. Up to 100 transactions are retained (4 MiB limit); unresolved records are not evicted."));
-    note->setWordWrap(true); layout->addWidget(note);
-    const auto path = tuneJournalPath();
-    const std::optional<QJsonArray> data = path.isEmpty() ? std::optional<QJsonArray>{} : tunejournal::read(path);
-    if (!data) { note->setText(tr("The journal is unreadable or invalid; it has not been overwritten.")); }
-    auto *filter = new QLineEdit; filter->setPlaceholderText(tr("Filter transaction ID, operation, setting or result…")); layout->addWidget(filter);
-    auto *table = new QTableWidget(0, 9);
-    table->setHorizontalHeaderLabels({tr("Transaction"),tr("Time"),tr("Operation"),tr("Setting"),tr("Requested"),tr("Result"),tr("Helper reply"),tr("Boot ID"),tr("Helper receipt")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    auto add = [&](const QJsonObject &tx, const QString &key, const QJsonValue &requested, const QJsonObject &receipt, const QString &result) {
-        QString operation = tx.value("op").toString();
-        if (tx.contains("preset")) operation += " · " + tx.value("preset").toString();
-        if (tx.value("failure_stage") == "restore_previous") operation += tr(" · original settings blocked the switch");
-        if (tx.contains("rolled_back")) operation += tx.value("rolled_back").toBool() ? tr(" · rolled back") : tr(" · rollback incomplete");
-        const QStringList cells{tx.value("id").toString(), tx.value("started").toString(), operation,key,
-            requested.isUndefined() || requested.isNull() ? QStringLiteral("—") : tuningview::valueText(requested), result, tx.value("reply").toString(), tx.value("boot").toString(),
-            profilediff::display(receipt)};
-        const int row = table->rowCount(); table->insertRow(row);
-        for (int c = 0; c < cells.size(); ++c) {
-            auto *item = new QTableWidgetItem(cells.at(c));
-            item->setToolTip(cells.at(c).toHtmlEscaped());
-            table->setItem(row, c, item);
-        }
-    };
-    if (data) for (qsizetype i = data->size(); i > 0; --i) {
-        const auto tx = data->at(i-1).toObject(); const auto requested = tx.value("requested").toObject();
-        const auto reply = tx.value("reply").toString();
-        const auto receipts = tx.value("receipts").toArray(); QSet<QString> reported;
-        for (const auto &v : receipts) {
-            const auto o = v.toObject(); const auto key = o.value("key").toString();
-            if (!key.isEmpty()) reported.insert(key);
-            add(tx,key,requested.value(key),o,key.isEmpty() ? tr("Aggregate receipt; per-key result unknown") : tuneReceiptLabel(o));
-        }
-        const auto unknown = reply == QStringLiteral("pending") ? tr("Pending / interrupted") : tr("No per-key receipt");
-        for (auto it = requested.constBegin(); it != requested.constEnd(); ++it)
-            if (!reported.contains(it.key())) add(tx,it.key(),it.value(),{},unknown);
-        if (receipts.isEmpty() && requested.isEmpty()) add(tx,{},QJsonValue(),{},unknown);
-    }
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive); table->horizontalHeader()->setStretchLastSection(true);
-    table->setColumnWidth(0, 230); table->setColumnWidth(1, 175); table->setColumnWidth(3, 170);
-    table->setSortingEnabled(true); layout->addWidget(table,1);
-    connect(filter,&QLineEdit::textChanged,table,[table](const QString &q) {
-        for (int r=0;r<table->rowCount();++r) { bool match=q.isEmpty(); for (int c=0;c<table->columnCount();++c) match |= table->item(r,c)->text().contains(q,Qt::CaseInsensitive); table->setRowHidden(r,!match); }
-    });
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject); layout->addWidget(buttons);
-    dialog.exec();
 }
 
 void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then,
@@ -5739,28 +4103,9 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     privileged::runUntilExit(helperForOp(op), req, this, [this, snapshot, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
-            QJsonArray receipts;
-            const auto results = r.json.value("results").toArray();
             if (tuneissues::restoreBlocked(r.json)) tx.insert("failure_stage", "restore_previous");
             if (r.json.contains("rolled_back")) tx.insert("rolled_back", r.json.value("rolled_back"));
-            for (const auto &row : r.json.value("restored").toObject().value("per_key").toArray()) {
-                auto receipt = tunejournal::receipt(row.toObject());
-                receipt["phase"] = "restore";
-                receipts.append(receipt);
-            }
-            for (const auto &v : results) if (v.isObject()) {
-                const auto o = v.toObject();
-                receipts.append(tunejournal::receipt(o));
-                for (const auto &row : o.value("per_key").toArray())
-                    if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
-            }
-            if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
-            for (const auto &v : r.json.value("rollback_per_key").toArray()) {
-                auto receipt = tunejournal::receipt(v.toObject());
-                receipt["phase"] = "rollback";
-                receipts.append(receipt);
-            }
-            tx.insert("receipts",receipts);
+            tx.insert("receipts",tunejournal::receipts(op, r.json));
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");
             if (!tunejournal::store(path,tx,true)) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record the reply. The earlier pending record was preserved."));
@@ -6031,191 +4376,4 @@ void OptimizeTab::setDrift(const QStringList &lines, const QString &culprits, st
 
 QString OptimizeTab::readbackQuality(const Row &r) const {
     return readbackStale_ ? tr("Stale readback") : !r.available ? tr("Unavailable") : r.cached ? tr("Cached readback") : r.current.isEmpty() ? tr("Unreadable") : tr("Last helper readback");
-}
-
-void OptimizeTab::sourceWorkspace() {
-    buildAllRows();  // reads or sets the editors of rows on any page
-    QDialog dlg(this); dlg.setObjectName(QStringLiteral("optimizationSourcesConflicts")); dlg.setWindowTitle(tr("Optimization Sources & Conflicts")); dlg.resize(1040, 650);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *note = new QLabel(tr("Snapshot of the last helper report and current draft. Saved originals show Centurion ownership history, not proof of the current writer. Running services are candidates only.")); note->setWordWrap(true); note->setTextFormat(Qt::PlainText); layout->addWidget(note);
-    auto *tabs = new QTabWidget; layout->addWidget(tabs, 1);
-    auto *page = new QWidget; auto *v = new QVBoxLayout(page);
-    auto *search = new QLineEdit; search->setPlaceholderText(tr("Filter setting keys and sources…")); v->addWidget(search);
-    auto *table = new QTableWidget(0, 7); table->setHorizontalHeaderLabels({tr("Setting"),tr("Live"),tr("Boot preset"),tr("Draft"),tr("Readback quality"),tr("Recorded ownership"),tr("Policy conflict / coverage")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    const auto saved = boot_.value("values").toObject(); const auto owned = state_.value("keys").toArray(); const auto tlp = state_.value("tlp_originals").toArray();
-    for (const Row &r : rows_) {
-        QStringList owner;
-        if (owned.contains(r.key)) owner << tr("Centurion saved original");
-        if (tlp.contains(r.key)) owner << tr("TLP candidate at capture (not verified)");
-        if (saved.contains(r.key)) owner << tr("Boot configuration");
-        const QString unknown = tr("Unknown");
-        const QString quality = readbackQuality(r);
-        QStringList policy; if (!r.conflict.isEmpty()) policy << r.conflict; if (!r.shadowedBy.isEmpty()) policy << tr("Covered by %1").arg(r.shadowedBy);
-        const QStringList cells{r.key, r.current.isEmpty() ? unknown : r.current, saved.contains(r.key) ? tuningview::valueText(saved.value(r.key)) : tr("Not saved"), r.include ? editorValue(r) : unknown, quality, owner.isEmpty() ? unknown : owner.join(QStringLiteral(" · ")), policy.join(QStringLiteral(" · "))};
-        const int n = table->rowCount(); table->insertRow(n);
-        for (int c = 0; c < cells.size(); ++c) table->setItem(n, c, new QTableWidgetItem(cells.at(c)));
-    }
-    TableFit::apply(table); table->setSortingEnabled(true); v->addWidget(table, 1); tabs->addTab(page, tr("Setting sources"));
-    connect(search, &QLineEdit::textChanged, table, [table](const QString &q) { for (int r = 0; r < table->rowCount(); ++r) { bool match = q.isEmpty(); for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r,c)->text().contains(q, Qt::CaseInsensitive); table->setRowHidden(r, !match); } });
-    auto *relations = new QTableWidget(0, 3); relations->setHorizontalHeaderLabels({tr("Covering setting"),tr("Required value"),tr("Covered setting")}); relations->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    for (const auto &entry : shadows_) {
-        const auto o = entry.toObject(); for (const auto &key : o.value("keys").toArray()) {
-            int r = relations->rowCount(); relations->insertRow(r); const QStringList cells{o.value("global").toString(),o.value("when").isString() ? o.value("when").toString() : tr("Any value"),key.toString()};
-            for (int c = 0; c < cells.size(); ++c) relations->setItem(r,c,new QTableWidgetItem(cells.at(c)));
-        }
-    }
-    TableFit::apply(relations); tabs->addTab(relations,tr("Coverage rules"));
-    auto *conflicts = new QPlainTextEdit; conflicts->setReadOnly(true); QStringList lines;
-    for (const auto &entry : reportedConflicts_) { const auto o = entry.toObject(); lines << o.value("kind").toString() + QStringLiteral(": ") + o.value("message").toString(); }
-    if (lines.isEmpty()) lines << tr("No conflict messages in the last response; this does not prove there are no conflicts.");
-    if (!reportedDrift_.isEmpty()) { lines << QString() << tr("Last observed drift:") << reportedDrift_; if (!reportedDriftCandidates_.isEmpty()) lines << tr("Possible competing services: %1").arg(reportedDriftCandidates_); }
-    conflicts->setPlainText(lines.join(QLatin1Char('\n'))); tabs->addTab(conflicts,tr("Conflict & drift").replace(QLatin1Char('&'), QStringLiteral("&&")));
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    auto *semantic = buttons->addButton(tr("Live / Boot / Preset Diff…"),QDialogButtonBox::ActionRole);
-    connect(semantic,&QPushButton::clicked,this,&OptimizeTab::showSemanticDiff);
-    auto *journal = buttons->addButton(tr("Transaction Journal…"),QDialogButtonBox::ActionRole);
-    connect(journal,&QPushButton::clicked,this,&OptimizeTab::showTransactionJournal);
-    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); layout->addWidget(buttons); dlg.exec();
-}
-
-void OptimizeTab::showSemanticDiff() {
-    buildAllRows();  // reads or sets the editors of rows on any page
-    using namespace tuningsemantic;
-    // Freeze all values, including the editor's checked subset. No refresh or
-    // writes are initiated by viewing, changing filters, or comparing presets.
-    struct Entry { Kind kind=Kind::Unknown; QString live; bool readable=false; bool available=false; QString draft; bool checked=false; QString coverage; };
-    QMap<QString,Entry> entries;
-    for(const auto &r:rows_) {
-        auto kind=r.kind=="int"?Kind::Integer:r.kind=="bool"?Kind::Boolean:r.kind=="choice"?Kind::Choice:Kind::Unknown;
-        entries.insert(r.key,Entry{kind,r.current,!readbackStale_ && !r.cached && r.available && !r.current.isEmpty(),r.available,editorValue(r),r.include && r.include->isChecked(),r.shadowedBy});
-    }
-    const auto boot=boot_.value("values").toObject(); const bool bootReadable=!readbackStale_;
-    const auto topology=topology_;
-    const auto normalizeRole=[topology](const QString &v){ if(v=="cache" || v=="frequency"){const int i=topology.value(v=="cache"?"cache_ccd":"frequency_ccd").toInt(-1);if(i>=0)return QStringLiteral("ccd%1").arg(i);}return v;};
-    const auto names=presetNames(); QMap<QString,QJsonObject> presets;
-    for(const auto &name:names) { const auto p=presetObject(name); if(p.value("values").isObject()) presets.insert(name,p.value("values").toObject()); }
-    QDialog dlg(this); dlg.setObjectName(QStringLiteral("optimizationPresetDiff")); dlg.setWindowTitle(tr("Live / Boot / Preset Diff")); dlg.resize(1120,650);
-    auto *layout=new QVBoxLayout(&dlg);
-    auto *hint=new QLabel(tr("Frozen last helper snapshot, saved boot configuration and checked draft only. Missing values do not mean reset; stale live values cannot prove a match. This view cannot apply or merge settings.")); hint->setWordWrap(true); layout->addWidget(hint);
-    auto *controls=new QHBoxLayout; auto *preset=new QComboBox;
-    for (const QString &name : presets.keys()) preset->addItem(presetDisplayName(name), name);
-    if (const int index = preset->findData(loadedPreset_); index >= 0) preset->setCurrentIndex(index);
-    auto *filter=new QLineEdit; filter->setPlaceholderText(tr("Filter keys or values…"));
-    auto *different=new QCheckBox(tr("Hide verified equal rows")); auto *checked=new QCheckBox(tr("Checked draft only"));
-    controls->addWidget(preset,1);controls->addWidget(filter,2);controls->addWidget(different);controls->addWidget(checked);layout->addLayout(controls);
-    auto *table=new QTableWidget(0,9);table->setHorizontalHeaderLabels({tr("Setting"),tr("Live"),tr("Boot preset"),tr("Selected preset"),tr("Checked draft"),tr("Live / Boot"),tr("Live / Preset"),tr("Boot / Preset"),tr("Scope / Coverage")});
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);table->horizontalHeader()->setStretchLastSection(true);layout->addWidget(table,1);
-    auto *summary=new QLabel;layout->addWidget(summary);
-    const auto relation=[](Relation r){switch(r){case Relation::Equal:return tr("Match");case Relation::Different:return tr("Different");case Relation::LeftMissing:return tr("Left missing");case Relation::RightMissing:return tr("Right missing");case Relation::BothMissing:return tr("Both missing");case Relation::Invalid:return tr("Invalid value");default:return tr("Unknown");}};
-    // JSON integers are converted losslessly by Qt, never through double or QVariant rounding.
-    const auto text=[](const QJsonValue &v){ if(v.isString())return v.toString(); if(v.isDouble() && v.toInteger(0)==v.toInteger(1))return QString::number(v.toInteger());return QString(); };
-    const auto refill=[=] {
-        table->setSortingEnabled(false);table->setRowCount(0);
-        const bool hasPreset=preset->currentIndex()>=0;const auto values=presets.value(preset->currentData().toString());
-        QSet<QString> keys;for(auto it=entries.cbegin();it!=entries.cend();++it)keys.insert(it.key());for(const auto &k:boot.keys())keys.insert(k);for(const auto &k:values.keys())keys.insert(k);
-        auto sorted=keys.values();std::sort(sorted.begin(),sorted.end());int total=0,shown=0;
-        for(const auto &key:sorted) {
-            const auto e=entries.value(key); if(checked->isChecked() && !e.checked)continue;
-            auto lv=e.live,bv=text(boot.value(key)),pv=text(values.value(key));
-            if(ccdRole(key)){lv=normalizeRole(lv);bv=normalizeRole(bv);pv=normalizeRole(pv);}
-            const auto a=lv.toUtf8(),b=bv.toUtf8(),c=pv.toUtf8();
-            const auto roleKnown=[&key](const QString &v){return !ccdRole(key) || (v!=QStringLiteral("cache") && v!=QStringLiteral("frequency"));};
-            const Value live{entries.contains(key),e.readable && roleKnown(lv),std::string_view(a.constData(),std::size_t(a.size()))};
-            const Value bootV{boot.contains(key),bootReadable && roleKnown(bv),std::string_view(b.constData(),std::size_t(b.size()))};
-            const Value presetV{values.contains(key),hasPreset && roleKnown(pv),std::string_view(c.constData(),std::size_t(c.size()))};
-            const auto lb=bootReadable?compare(e.kind,live,bootV):Relation::Unknown;
-            const auto lp=hasPreset?compare(e.kind,live,presetV):Relation::Unknown;
-            const auto bp=bootReadable && hasPreset?compare(e.kind,bootV,presetV):Relation::Unknown;
-            ++total;
-            if(different->isChecked() && lb==Relation::Equal && lp==Relation::Equal && bp==Relation::Equal)continue;
-            const QStringList cells{key,entries.contains(key)?(e.readable?e.live:tr("Unknown")):tr("Unavailable"),boot.contains(key)?profilediff::display(boot.value(key)):bootReadable?tr("Not saved"):tr("Unknown"),values.contains(key)?profilediff::display(values.value(key)):hasPreset?tr("Not specified"):tr("Unknown"),e.checked?e.draft:tr("Not checked"),relation(lb),relation(lp),relation(bp),!e.available?tr("Unavailable"):e.coverage.isEmpty()?tr("Available"):tr("Covered by %1").arg(e.coverage)};
-            bool match=filter->text().isEmpty();for(const auto &cell:cells)match|=cell.contains(filter->text(),Qt::CaseInsensitive);if(!match)continue;
-            const int r=table->rowCount();table->insertRow(r);++shown;for(int i=0;i<cells.size();++i){auto *item=new QTableWidgetItem(cells.at(i));item->setToolTip(cells.at(i));table->setItem(r,i,item);}
-        }
-        table->setSortingEnabled(true);summary->setText(tr("%1 of %2 setting keys shown.").arg(shown).arg(total));
-    };
-    connect(preset,&QComboBox::currentIndexChanged,&dlg,refill);connect(filter,&QLineEdit::textChanged,&dlg,refill);connect(different,&QCheckBox::toggled,&dlg,refill);connect(checked,&QCheckBox::toggled,&dlg,refill);refill();
-    const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("optimization/semantic-diff"));const auto state=workspace::read(stateKey);
-    auto *header=table->horizontalHeader();const int count=table->columnCount();const auto order=workspace::integers(state.value("order")),widths=workspace::integers(state.value("widths"));
-    if(workspacefields::permutation(order,count))for(int i=0;i<count;++i)header->moveSection(header->visualIndex(order[i]),i);
-    // Names and values whole at first; a very long value stops at a third of the window. The last column takes what is left.
-    const auto ownWidths=[=]{table->resizeColumnsToContents();for(int i=0;i<count;++i)table->setColumnWidth(i,std::max(header->sectionSizeHint(i),std::min(table->columnWidth(i),360)));};
-    if(workspacefields::widths(widths,count,header->minimumSectionSize()))for(int i=0;i<count;++i)table->setColumnWidth(i,widths[i]);else ownWidths();
-    const auto optionalColumn=[](int i){return (i>=1 && i<=4)||i==8;};
-    const auto hidden=state.value("hidden").toArray();if(hidden.size()==count)for(int i=1;i<count;++i)if(optionalColumn(i)&&hidden.at(i).isBool())table->setColumnHidden(i,hidden.at(i).toBool());
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);auto *columnButton=buttons->addButton(tr("Columns"),QDialogButtonBox::ActionRole);auto *menu=new QMenu(columnButton);
-    QList<QAction*> columnActions;
-    for(int i=1;i<count;++i){if(!optionalColumn(i))continue;auto *action=menu->addAction(table->horizontalHeaderItem(i)->text());columnActions<<action;action->setCheckable(true);action->setChecked(!table->isColumnHidden(i));connect(action,&QAction::toggled,table,[table,i](bool on){table->setColumnHidden(i,!on);});}columnButton->setMenu(menu);
-    menu->addSeparator();auto *reset=menu->addAction(tr("Reset columns"));connect(reset,&QAction::triggered,&dlg,[=]{for(auto *action:columnActions)action->setChecked(true);for(int i=0;i<count;++i){header->moveSection(header->visualIndex(i),i);}ownWidths();});
-    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);layout->addWidget(buttons);dlg.exec();
-    if(!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")){QJsonArray o,w,h;for(int i=0;i<count;++i){o.append(header->logicalIndex(i));w.append(table->isColumnHidden(i)?std::max(header->minimumSectionSize(),header->defaultSectionSize()):table->columnWidth(i));h.append(table->isColumnHidden(i));}workspace::write(stateKey,QJsonObject{{"order",o},{"widths",w},{"hidden",h}});}
-}
-
-void OptimizeTab::showFrametimePair() {
-    QDialog dlg(this); dlg.setObjectName(QStringLiteral("compareFrametimeLogs"));dlg.setWindowTitle(tr("Compare Frametime Logs"));dlg.resize(880,600);
-    auto *layout=new QVBoxLayout(&dlg);
-    auto *hint=new QLabel(tr("Select measured A and B logs from the same game, workload, resolution, graphics settings, kernel, firmware and power context. The tuning configuration may differ. This is a user-declared comparison, not a controlled experiment or model input."));hint->setWordWrap(true);layout->addWidget(hint);
-    struct Capture {
-        std::size_t accepted, rejected;
-        std::optional<frametime::Stats> stats;
-        QByteArray fileHash, sampleHash;
-    };
-    std::array<std::optional<Capture>,2> captures;
-    std::array<QLabel*,2> descriptions{};
-    auto *context=new QLineEdit;context->setMaxLength(512);context->setPlaceholderText(tr("Describe common game, workload, resolution, kernel and power context"));
-    auto *configA=new QLineEdit;configA->setMaxLength(512);configA->setPlaceholderText(tr("A configuration / baseline"));
-    auto *configB=new QLineEdit;configB->setMaxLength(512);configB->setPlaceholderText(tr("B configuration / candidate"));
-    auto *same=new QCheckBox(tr("I confirm the recorded conditions are comparable except for the declared tuning change."));
-    auto *result=new QTableWidget(0,4);result->setHorizontalHeaderLabels({tr("Metric"),tr("Reference A"),tr("Candidate B"),tr("B vs A (%)")});result->setEditTriggers(QAbstractItemView::NoEditTriggers);result->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    auto *status=new QLabel;status->setWordWrap(true);
-    const auto refresh=[&] {
-        result->setRowCount(0);
-        const auto validContext=same->isChecked()&&!context->text().trimmed().isEmpty()&&!configA->text().trimmed().isEmpty()&&!configB->text().trimmed().isEmpty()&&configA->text().trimmed()!=configB->text().trimmed();
-        std::optional<frametimepair::Comparison> comparison;
-        if (validContext && captures[0] && captures[1]) {
-            const auto &a = *captures[0], &b = *captures[1];
-            if (a.stats && b.stats && a.fileHash != b.fileHash && a.sampleHash != b.sampleHash)
-                comparison = frametimepair::compareStats(*a.stats, *b.stats);
-        }
-        const auto add=[&](const QString &metric,const QString &a,const QString &b,const QString &diff){int r=result->rowCount();result->insertRow(r);const QStringList cells{metric,a,b,diff};for(int c=0;c<cells.size();++c)result->setItem(r,c,new QTableWidgetItem(cells.at(c)));};
-        const auto count=[&](int i,bool rejected){return captures[i]?QString::number(qulonglong(rejected?captures[i]->rejected:captures[i]->accepted)):tr("Unknown");};
-        add(tr("Accepted samples"),count(0,false),count(1,false),tr("Not applicable"));add(tr("Rejected samples"),count(0,true),count(1,true),tr("Not applicable"));
-        if(!comparison){status->setText(tr("No paired delta. Two distinct logs, at least 300 valid samples each, no more than 5% rejected samples, distinct configuration labels and a confirmed common context are required."));return;}
-        const auto &a=comparison->a,&b=comparison->b;
-        const auto metric=[&](const QString &label,double x,double y,int i){add(label,QString::number(x,'f',3),QString::number(y,'f',3),QString::number(comparison->delta[i],'f',2));};
-        metric(tr("Mean frametime (ms)"),a.mean,b.mean,0);metric(tr("P50 (ms)"),a.p50,b.p50,1);metric(tr("P95 (ms)"),a.p95,b.p95,2);metric(tr("P99 (ms)"),a.p99,b.p99,3);metric(tr("FPS (1000 / mean ms)"),a.fps,b.fps,4);
-        QString verdict;
-        switch(frametimepair::direction(*comparison)){
-        case frametimepair::Direction::MeanBetterTailWorse: verdict=tr("Average frame time improved (%1 %), but P99 got worse (%2 %): more stutter despite the higher average speed. ").arg(comparison->delta[0],0,'f',1).arg(comparison->delta[3],0,'f',1); break;
-        case frametimepair::Direction::MeanWorseTailBetter: verdict=tr("Average frame time got worse (%1 %), but P99 improved (%2 %): fewer stutters at a lower average speed. ").arg(comparison->delta[0],0,'f',1).arg(comparison->delta[3],0,'f',1); break;
-        default: break;
-        }
-        status->setText(verdict+tr("Descriptive differences only. Negative frametime and positive FPS changes indicate lower observed frame times. Repeated controlled runs are required to assess variability or causation. No data has been written to calibration."));
-    };
-    for(int i=0;i<2;++i){auto *row=new QHBoxLayout;auto *pick=new QPushButton(i==0?tr("Select Reference A…"):tr("Select Candidate B…"));descriptions[i]=new QLabel(tr("No log selected"));descriptions[i]->setTextFormat(Qt::PlainText);descriptions[i]->setWordWrap(true);row->addWidget(pick);row->addWidget(descriptions[i],1);layout->addLayout(row);
-        connect(pick,&QPushButton::clicked,&dlg,[&,i]{const auto path=QFileDialog::getOpenFileName(&dlg,tr("Open frametime log"),QDir::homePath(),tr("Frametime logs (*.csv *.txt);;All files (*)"));if(path.isEmpty())return;
-            captures[i].reset();same->setChecked(false);descriptions[i]->setText(tr("No log selected"));
-            QFile f(path);constexpr qint64 cap=16LL<<20;if(!QFileInfo(path).isFile()||!f.open(QIODevice::ReadOnly)||f.size()>cap){refresh();return;}
-            auto bytes=f.read(cap+1);if(bytes.size()>cap||f.error()!=QFileDevice::NoError){refresh();return;}
-            auto log = frametime::parse(std::string_view(bytes.constData(), std::size_t(bytes.size())));
-            const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
-            bytes.clear();
-            Capture capture{log.ms.size(), log.rejected, {}, hash, {}};
-            if (frametimepair::eligible(log)) {
-                // Hash the ordered positive finite samples before stats sorts them.
-                const QByteArrayView samples(reinterpret_cast<const char *>(log.ms.data()),
-                                             qsizetype(log.ms.size() * sizeof(double)));
-                capture.sampleHash = QCryptographicHash::hash(samples, QCryptographicHash::Sha256);
-                capture.stats = frametime::stats(std::move(log.ms));
-            }
-            captures[i] = std::move(capture);
-            descriptions[i]->setText(QFileInfo(path).fileName() + QStringLiteral(" · SHA-256 ") + QString::fromLatin1(hash));
-            refresh();
-        });
-    }
-    layout->addWidget(context);layout->addWidget(configA);layout->addWidget(configB);layout->addWidget(same);layout->addWidget(result,1);layout->addWidget(status);
-    for(auto *edit:{context,configA,configB})connect(edit,&QLineEdit::textChanged,&dlg,[&]{same->setChecked(false);refresh();});
-    connect(same,&QCheckBox::toggled,&dlg,refresh);refresh();
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);dlg.exec();
 }

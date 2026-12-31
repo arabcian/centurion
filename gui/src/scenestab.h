@@ -1,6 +1,7 @@
 #pragma once
 // Scenes tab: edit scenes (which saved profile each component uses), apply
 // one, and pick the scenes for automatic AC / battery switching.
+#include "sceneevents.h"
 #include "scenes.h"
 #include <QJsonObject>
 #include <QWidget>
@@ -22,10 +23,9 @@ public:
 
 private:
     friend class ScenesTab;
-    struct StepEvent { QString time, id, scene, step, state, detail; };
     void updateLastApply(const QString &scene);
     SceneEngine *engine_;
-    QList<StepEvent> history_;
+    QList<sceneevents::Event> history_;
     QString status_, lastApply_;
     QString rejected_;  // why nothing of the last apply ran
     const char *statusColor_ = nullptr;
@@ -72,10 +72,12 @@ private:
     void reloadAuto();
     void storeAuto();
     void editRules();
-    bool storeRules(scenes::Auto a, bool applyAc, QString *err);
+    bool storeRules(scenes::Auto a, QString *err);
     void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
+    void showPreview();
+    void showExecutionLog();
     bool matchesDisk();
     void importSettings(const QString &path);
     void newScene(bool duplicate);

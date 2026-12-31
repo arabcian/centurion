@@ -617,16 +617,6 @@ fn apply_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     Ok(out)
 }
 
-/// Intentionally no automatic retries: repeating a failed OC write on an Xid
-/// GPU or while GSP recovers can turn a transient error into a fatal one.
-/// This wrapper is retained for existing autoload callers.
-pub fn apply_with_retry(gpu_index: usize, name: &str, cfg: &Config, _max_retries: u32) -> bool {
-    match crate::ops::apply_profile_verified(gpu_index, name, cfg, 1) {
-        Ok(msg) => { info!("Autoload {msg}"); true },
-        Err(e) => { warn!("Autoload failed on GPU {gpu_index} without retry: {e}"); false },
-    }
-}
-
 /// Exit status of `run_autoload` when a GPU write failed. The systemd unit lists it in
 /// RestartPreventExitStatus=: a failed write is never repeated by a restart.
 pub const AUTOLOAD_WRITE_FAILED: i32 = 70;

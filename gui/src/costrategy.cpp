@@ -72,6 +72,27 @@ int Search::Walk::coreCandidate(int limit, Tuning tuning) const {
     return std::clamp(c, deepest, pass - 1);
 }
 
+void Search::Walk::report(int candidate, bool passed, bool refine) {
+    seeded = true;
+    if (passed) {
+        pass = candidate;
+        if (up) { done = !refine || pass <= floor + 1; if (!done) up = false; }  // first pass above a failed start
+    } else {
+        floor = std::max(floor, candidate);
+        // The result is the last pass; nothing more negative is tried. A failed start (nothing
+        // passed yet) climbs from the failure towards stock instead.
+        if (pass < 0) done = !refine || pass <= floor + 1;
+        else up = true;
+    }
+}
+
+void Search::Walk::guard(int failed) {
+    // Example: -25 triggered a reboot => -25 and below are forbidden; -24 is the deepest
+    // candidate permitted, not automatically accepted as stable.
+    floor = std::max(floor, failed);
+    if (pass <= floor) pass = std::min(0, floor + 1);
+}
+
 Search::Search(Mode mode, Level level, int limit, QList<Core> cores, Tuning tuning)
     : mode_(mode), level_(level), limit_(limit), tuning_(tuning.valid() ? tuning : Tuning{}) {
     // Alternate between CCDs (slot order within each): consecutive turns heat different dies.
@@ -380,11 +401,7 @@ bool Search::guardAgainstCrash(int ccd, int slot, const QList<int> &cpus, int fa
         // Physical CCD/slot is the stable identity; Linux logical CPU IDs can shift when
         // SMT/parking configuration changes. Keeping the guard is safer than losing it.
         if (cores_[i].ccd != ccd || cores_[i].slot != slot) continue;
-        Walk &w = per_[i];
-        // Example: -25 triggered a reboot => -25 and below are forbidden; -24 is the deepest
-        // candidate permitted, not automatically accepted as stable.
-        w.floor = std::max(w.floor, failed);
-        if (w.pass <= w.floor) w.pass = std::min(0, w.floor + 1);
+        per_[i].guard(failed);
         return true;
     }
     return false;
@@ -392,8 +409,7 @@ bool Search::guardAgainstCrash(int ccd, int slot, const QList<int> &cpus, int fa
 
 bool Search::guardAllCore(int failed) {
     if (mode_ != Mode::AllCore || failed >= 0 || failed < limit_) return false;
-    all_.floor = std::max(all_.floor, failed);
-    if (all_.pass <= all_.floor) all_.pass = std::min(0, all_.floor + 1);
+    all_.guard(failed);
     return true;
 }
 
@@ -437,23 +453,11 @@ void Search::report(const Outcome &o) {
             if (all_.pass < 0 || tuning_.refine) all_.coarse = false;
         }
         break;
-    case Stage::PerCore: {
+    case Stage::PerCore:
         if (tested_ < 0) return;
-        Walk &w = per_[tested_];
-        w.seeded = true;
-        if (o.pass) {
-            w.pass = cand_;
-            if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }  // first pass above a failed start
-        } else {
-            w.floor = std::max(w.floor, cand_);
-            // The result is the last pass; nothing more negative is tried. A failed start (nothing
-            // passed yet) climbs from the failure towards stock instead.
-            if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;
-            else w.up = true;
-        }
+        per_[tested_].report(cand_, o.pass, tuning_.refine);
         tested_ = -1;
         break;
-    }
     case Stage::Confirm: {
         if (o.pass) { stage_ = Stage::Done; break; }
         if (mode_ == Mode::AllCore) {

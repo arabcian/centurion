@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the real EDID field map, including every CTA offset/length and corrupt captures."""
-from pathlib import Path
-import subprocess, tempfile, os
-root = Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code = r'''
 #include "edidfields.h"
 #include <cassert>
@@ -157,9 +156,4 @@ int main(){
  std::mt19937 rng(123);for(int i=0;i<30000;i++){std::vector<uint8_t> b(rng()%4200);for(auto& x:b)x=uint8_t(rng());auto v=inspect(b);bounds(v,b.size()); if(b.size()<128)assert(!trusted(v));}
  std::puts("PASS: 8192 CTA boundary combinations + 30000 random captures + detailed, compact, nominal, invalid and interlaced timing fixtures");
 }'''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(tmp)/'test'
-        subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [[], ['-O2'], ['-O1', *SANITIZE]])

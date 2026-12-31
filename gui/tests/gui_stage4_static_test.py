@@ -2,8 +2,9 @@
 """Stage 4 source contracts. Native Qt tests and hardware QA are separate."""
 from pathlib import Path
 import unittest
+from sourcebody import whole
 R=Path(__file__).resolve().parents[1]/'src'
-def s(name): return (R/name).read_text()
+def s(name): return whole(R/name)
 class Stage4(unittest.TestCase):
     def test_runtime_mode_frozen(self):
         t=s('theme.cpp')

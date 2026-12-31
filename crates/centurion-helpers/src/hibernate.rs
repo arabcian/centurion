@@ -42,7 +42,7 @@ pub fn readings(root: &Path) -> Value {
     let swaps: Vec<Value> = text(&root.join("proc/swaps")).unwrap_or_default().lines().skip(1).filter_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
         let (name, kind, size) = (*f.first()?, *f.get(1)?, f.get(2)?.parse::<u64>().ok()?);
-        let name = name.replace("\\040", " ");
+        let name = crate::distro::unescape_octal(name);
         Some(json!({"name": name, "type": kind, "kib": size, "zram": name.starts_with("/dev/zram"), "crypt": crypt_kind(root, &name)}))
     }).collect();
     let cmdline = text(&root.join("proc/cmdline")).unwrap_or_default();

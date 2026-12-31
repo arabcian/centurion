@@ -134,7 +134,9 @@ fn update_outcomes(change: impl FnOnce(&mut BTreeMap<String, Outcome>)) {
     // An apply and the detached guard's rollback both record outside the tune lock: without this lock the
     // second read-modify-write could drop the first one's count. Best effort, as the record itself.
     let Ok(_lock) = crate::helper_lock("outcomes") else { return };
-    let mut all = load_outcomes();
+    let all = read_json(OUTCOMES_FILE).filter(Value::is_object);
+    if all.is_none() { crate::set_aside(OUTCOMES_FILE); }
+    let mut all = all.map(|v| parse_outcomes(&v)).unwrap_or_default();
     change(&mut all);
     let body: Map<String, Value> = all.iter().map(|(k, o)| (k.clone(), json!({"applies": o.applies, "rollbacks": o.rollbacks,
         "pressure_events": o.pressure_events, "failed_restores": o.failed_restores}))).collect();

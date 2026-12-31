@@ -66,8 +66,7 @@ fn fs_mounts(content: &str, types: &BTreeSet<String>) -> (Vec<Value>, bool) {
                 complete = false;
                 break;
             }
-            // /proc/mounts escapes spaces and tabs in paths as octal (\040, \011).
-            let unescape = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
+            let unescape = crate::distro::unescape_octal;
             mounts.push(json!({"source":unescape(fields[0]),"mount":unescape(fields[1]),"fstype":fields[2],"options":fields[3]}));
         }
     }

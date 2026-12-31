@@ -46,6 +46,11 @@ void restartPipewire(QObject *ctx, Done cb) {
         cb(ok, ok ? tr("PipeWire, pipewire-pulse and WirePlumber restarted.") : QString::fromUtf8(p->readAll()).trimmed());
         p->deleteLater();
     });
+    QObject::connect(p, &QProcess::errorOccurred, ctx, [p, cb](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;  // finished() reports the rest
+        cb(false, tr("systemctl could not be started: %1").arg(p->errorString()));
+        p->deleteLater();
+    });
     p->start(program, args);
 }
 

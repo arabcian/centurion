@@ -154,14 +154,7 @@ impl Experiment {
     #[allow(clippy::too_many_arguments)]
     fn dispatch(&self, d: &ash::Device, cmd: vk::CommandBuffer, pipeline: vk::Pipeline,
                 set: usize, slot: usize, params: [u32; 12], groups: u32) {
-        // SAFETY: recording into a command buffer `Ctx::send` has begun, with handles made by `new`.
-        unsafe {
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
-            d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0,
-                &[self.sets[set]], &[slot as u32 * REGION as u32]);
-            d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &ctx::bytes(params));
-            d.cmd_dispatch(cmd, groups, 1, 1);
-        }
+        ctx::dispatch(d, cmd, self.layout, pipeline, self.sets[set], &[slot as u32 * REGION as u32], params, (groups, 1));
     }
     fn check(&self, d: &ash::Device, cmd: vk::CommandBuffer, slot: usize, params: [u32; 12]) {
         let groups = self.invocations / GROUP;

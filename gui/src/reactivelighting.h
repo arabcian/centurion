@@ -15,7 +15,9 @@
 #include <optional>
 
 class LightingAccess;
+class QGroupBox;
 class QMenu;
+class QScrollArea;
 class QWidget;
 class ScreenPortal;
 class SoundOutput;
@@ -101,7 +103,16 @@ private:
     bool canSelect(Mode mode) const;
     void startPending();
     QWidget *statusLine(QWidget *parent);
-    QList<QPair<Mode, QString>> modes() const;
+    // The Live effects page, built in this order (reactivelighting_page.cpp).
+    struct LivePage;
+    void buildControls(LivePage &ui);
+    void fillEffectList(LivePage &ui, QGroupBox *box, bool sound);
+    void fillGallery(LivePage &ui, QGroupBox *box, bool sound);
+    void buildScreenArea(LivePage &ui);
+    QGroupBox *buildPreview(LivePage &ui);
+    QWidget *arrangeStudio(LivePage &ui, QScrollArea *scroll, QGroupBox *keyboard, QWidget *parent);
+    void refreshLivePage(const LivePage &ui);
+    bool canDim() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
             (helper_->state() != QProcess::NotRunning || sound_->running());

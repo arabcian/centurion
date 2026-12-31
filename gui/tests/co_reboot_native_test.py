@@ -7,40 +7,23 @@ after the reboot, with the tuning changed), and not in a NEW search with any sta
 """
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tempfile
+
+from native_runner import run
+from sourcebody import body
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'src/costrategy.cpp').read_text()
 header = (root / 'src/costrategy.h').read_text()
-function = re.search(r'int Search::Walk::coreCandidate\(int limit, Tuning tuning\) const \{.*?\n\}', source, re.S)
+functions = '\n'.join(body(source, signature) for signature in (
+    'int Search::Walk::coreCandidate(', 'void Search::Walk::report(', 'void Search::Walk::guard('))
 tuning = re.search(r'struct Tuning \{.*?\n\};', header, re.S)
 walk = re.search(r'    struct Walk \{.*?\n    \};', header, re.S)
-assert function and tuning and walk, 'native test could not locate current search implementation'
-# Mirrored below: Search::report() (Stage::PerCore) and guardAgainstCrash(); fail if they change.
-for fragment in ['if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }', 'w.floor = std::max(w.floor, cand_);',
-                 'if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;\n            else w.up = true;',
-                 'w.floor = std::max(w.floor, failed);\n        if (w.pass <= w.floor) w.pass = std::min(0, w.floor + 1);']:
-    assert fragment in source, f'costrategy.cpp changed: {fragment!r}'
-compiler = shutil.which('g++')
-if compiler is None:
-    print('SKIP: g++ not installed')
-    raise SystemExit(0)
+assert tuning and walk, 'native test could not locate current search implementation'
 code = '#include <algorithm>\n#include <cassert>\n#include <cstdio>\n#include <set>\n' + tuning.group() + '''
 struct Search {
 ''' + walk.group() + '''
 };
-''' + function.group() + r'''
-static void report(Search::Walk &w, int cand, bool pass, bool refine) {
-    w.seeded = true;
-    if (pass) { w.pass = cand; if (w.up) { w.done = !refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; } }
-    else { w.floor = std::max(w.floor, cand); if (w.pass < 0) w.done = !refine || w.pass <= w.floor + 1; else w.up = true; }
-}
-static void guard(Search::Walk &w, int failed) {
-    w.floor = std::max(w.floor, failed);
-    if (w.pass <= w.floor) w.pass = std::min(0, w.floor + 1);
-}
+''' + functions + r'''
 /// Runs a walk to the end; every probe must stay above `crash` (0 = none recorded).
 /// `crashAt` >= 0: that probe crashes the machine; returns the crashed value (0 = no crash happened).
 static int run(Search::Walk &w, int limit, Tuning t, int stable, int crashAt, int crash, Tuning after) {
@@ -55,10 +38,10 @@ static int run(Search::Walk &w, int limit, Tuning t, int stable, int crashAt, in
         assert((crashed == 0 || c > crashed) && "crash value retried after the reboot");
         if (n++ == crashAt) {
             crashed = c;
-            report(w, c, false, t.refine);  // the resumed search counts it as failed ...
-            guard(w, c);          // ... and the persistent guard holds it
+            w.report(c, false, t.refine);  // the resumed search counts it as failed ...
+            w.guard(c);          // ... and the persistent guard holds it
             t = after;            // settings changed after the reboot
-        } else report(w, c, c >= stable, t.refine);
+        } else w.report(c, c >= stable, t.refine);
         assert(n < 100 && w.floor < w.pass);
         if (w.done) break;
     }
@@ -86,7 +69,7 @@ int main() {
                             for (int s2 : {0, -50, c, c + 1}) {
                                 Search::Walk fresh{0, limit - 1, true, false, false};
                                 fresh.start = std::clamp(s2, limit, 0);
-                                guard(fresh, c);
+                                fresh.guard(c);
                                 run(fresh, limit, n, stable, -1, c, n);
                                 assert(fresh.pass > c);
                             }
@@ -94,9 +77,4 @@ int main() {
     std::printf("PASS: %ld crash scenarios + %ld clean scenarios; guard survives manual tuning and new searches\n", crashes, clean);
 }
 '''
-with tempfile.TemporaryDirectory(prefix='centurion-co-crash-tuning-') as tmp:
-    src = Path(tmp) / 'test.cpp'
-    exe = Path(tmp) / 'test'
-    src.write_text(code)
-    subprocess.run([compiler, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+run(code, [['-O2']])

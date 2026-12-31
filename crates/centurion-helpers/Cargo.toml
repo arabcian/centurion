@@ -31,7 +31,7 @@ name = "tune-admin-helper"
 path = "src/bin/tune-admin-helper.rs"
 
 # Same pattern for the system tools (see src/bin/sysadmin-helper.rs):
-#   sysadmin-helper         runtime actions (password, then polkit's keep window)
+#   sysadmin-helper         runtime actions (password every time)
 #   sysadmin-config-helper  configuration files, modules, driver options (password every time)
 [[bin]]
 name = "sysadmin-helper"

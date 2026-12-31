@@ -93,12 +93,7 @@ impl Coverage {
             for (stage,pipeline) in [self.first,self.second].into_iter().enumerate() {
                 if stage==1 {ctx::shader_barrier(d,cmd);}
                 let offset=(slot*2+stage) as u32*REGION as u32;
-                unsafe {
-                    d.cmd_bind_pipeline(cmd,vk::PipelineBindPoint::COMPUTE,pipeline);
-                    d.cmd_bind_descriptor_sets(cmd,vk::PipelineBindPoint::COMPUTE,self.layout,0,&[self.set],&[offset,offset]);
-                    d.cmd_push_constants(cmd,self.layout,vk::ShaderStageFlags::COMPUTE,0,&ctx::bytes([rounds,seed,fault,groups]));
-                    d.cmd_dispatch(cmd,groups,1,1);
-                }
+                ctx::dispatch(d,cmd,self.layout,pipeline,self.set,&[offset,offset],[rounds,seed,fault,groups],(groups,1));
             }
         })
     }

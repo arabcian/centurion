@@ -8,6 +8,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
+#include "nvidiastatus.h"
 #include "refreshrate.h"
 #include "vfcoveragehistory.h"
 #include "vflive.h"
@@ -27,7 +28,6 @@
 #include <QElapsedTimer>
 #include <QThread>
 #include <memory>
-#include <atomic>
 #include <utility>
 #include <QUuid>
 #include "curvereadback.h"
@@ -57,7 +57,6 @@
 #include <QCoreApplication>
 #include <QProcess>
 #include <QPushButton>
-#include "nvml.h"
 #include "nvregdialog.h"
 #include <QSlider>
 #include <QSplitter>
@@ -69,13 +68,10 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <array>
 #include <tuple>
 #include <optional>
-#include <vector>
 #include <cmath>
 #include <cstring>
-#include <dlfcn.h>
 
 static const QString SCRATCH = QStringLiteral("_live");
 static const QString STAR = QStringLiteral(" ★");
@@ -87,212 +83,6 @@ static constexpr int CORE_MIN = -500, CORE_MAX = 500;
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("nvcurve-root-helper")); }
 static int floorDiv(qint64 a, int b) { return int(std::floor(double(a) / b)); }  // Python //
-
-// ── NvAPI temperatures (hotspot, VRAM) — in-process, only while visible ─────
-// Same sources as `nvcurve sensors` (crates/nvcurve/src/hal/sensors.rs):
-// thermal channel 9 = hotspot up to Ada, channel 15 = GDDR6/6X memory,
-// channel 10 = GDDR7 memory; Blackwell's hotspot and per-partition GDDR7
-// temperatures come from GPU registers. All values are range-checked.
-class NvApiTemps {
-public:
-    static NvApiTemps *open() {
-        void *h = dlopen("libnvidia-api.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (!h) return nullptr;
-        auto *t = new NvApiTemps(h);
-        if (!t->gpu_) { delete t; return nullptr; }
-        return t;
-    }
-    ~NvApiTemps() {
-        if (auto unload = fn<int (*)()>(0xD22BDD7E); unload && gpu_) unload();
-        dlclose(lib_);
-    }
-    std::optional<int> hotspot(bool blackwell) { return blackwell ? regTemp(0x00AD0AA0) : channel(9); }
-    std::optional<int> vram(bool blackwell) {
-        if (!blackwell) return channel(15);
-        if (auto p = partitionsMax()) return p;
-        return channel(10);
-    }
-private:
-    struct Therm { unsigned version; int mask; int values[40]; };
-    struct RegOp { unsigned short flags, status; unsigned offset; unsigned long long writeMask, value; };
-    struct RegOps { unsigned version, count; RegOp op[256]; };
-    static_assert(sizeof(Therm) == 168 && sizeof(RegOp) == 24 && sizeof(RegOps) == 6152);
-
-    template <typename F> F fn(unsigned id) { return qi_ ? reinterpret_cast<F>(qi_(id)) : nullptr; }
-    explicit NvApiTemps(void *h) : lib_(h) {
-        qi_ = reinterpret_cast<void *(*)(unsigned)>(dlsym(lib_, "nvapi_QueryInterface"));
-        auto init = fn<int (*)()>(0x0150E828);
-        auto enumGpus = fn<int (*)(void **, unsigned *)>(0xE5AC921F);
-        if (!init || !enumGpus || init() != 0) return;
-        void *gpus[64] = {};
-        unsigned n = 0;
-        if (enumGpus(gpus, &n) == 0 && n > 0) gpu_ = gpus[0];
-        therm_ = fn<int (*)(void *, Therm *)>(0x65FE3AAD);
-        reg_ = fn<int (*)(void *, RegOps *)>(0x2EB3C140);
-    }
-    bool thermRead(int mask, Therm &t) {
-        t = Therm{};
-        t.version = unsigned(sizeof(Therm)) | (2u << 16);
-        t.mask = mask;
-        return therm_ && therm_(gpu_, &t) == 0;
-    }
-    std::optional<int> channel(int i) {
-        if (!therm_) return std::nullopt;
-        if (mask_ == 0) {  // widest channel mask the driver accepts, probed once
-            Therm t;
-            if (!thermRead(1, t)) { therm_ = nullptr; return std::nullopt; }
-            mask_ = 1;
-            for (int b = 1; b < 31 && thermRead(mask_ | (1 << b), t); ++b) mask_ |= 1 << b;
-        }
-        Therm t;
-        if (!thermRead(mask_, t)) return std::nullopt;
-        const int c = t.values[i] / 256;
-        return c > 0 && c < 255 ? std::optional(c) : std::nullopt;
-    }
-    std::optional<unsigned long long> reg(unsigned offset) {
-        if (!reg_) return std::nullopt;
-        auto *ops = new RegOps{};
-        ops->version = unsigned(sizeof(RegOps)) | (1u << 16);
-        ops->count = 1;
-        ops->op[0].flags = 1 | 4 | 16;  // read, 32-bit, global
-        ops->op[0].offset = offset;
-        const bool ok = reg_(gpu_, ops) == 0 && ops->op[0].status == 0;
-        const unsigned long long v = ops->op[0].value;
-        delete ops;
-        if (!ok) return std::nullopt;
-        return v;
-    }
-    std::optional<int> regTemp(unsigned offset) {
-        auto v = reg(offset);
-        if (!v) return std::nullopt;
-        const int c = int((*v & 0xFFFF) / 256);
-        return c > 0 && c < 255 ? std::optional(c) : std::nullopt;
-    }
-    std::optional<int> partitionsMax() {
-        std::optional<int> best;
-        auto parse = [](unsigned long long v) { return 2 * int(std::min<unsigned long long>(v, 0x50)) - 40; };
-        auto poisoned = [](unsigned long long v) { return (v & 0xFFFF0000ull) == 0xBADF0000ull; };
-        // Probe the partition layout once (see hal/sensors.rs partition_layout): absent /
-        // floorswept partitions are not read again on every poll. An empty result is kept too
-        // (all reads poisoned): re-probing it every poll is the PRI-error stream itself.
-        if (!partsProbed_) {
-            partsProbed_ = true;
-            clamshell_ = reg(0x00900200).value_or(0) >> 22 & 1;
-            for (unsigned p = 0; p <= 8; ++p)
-                if (auto st = reg(0x009024D0 + p * 0x4000); st && !poisoned(*st)) parts_.push_back(p);
-        }
-        if (parts_.empty()) return std::nullopt;
-        const bool clamshell = clamshell_;
-        for (unsigned p : parts_) {
-            auto st = reg(0x009024D0 + p * 0x4000);
-            if (!st || poisoned(*st)) continue;
-            for (const auto &pair : {std::array{std::pair{0x0u, 24u}, std::pair{0x8u, 26u}},
-                                     std::array{std::pair{0x4u, 25u}, std::pair{0xCu, 27u}}}) {
-                for (const auto &[slot, bit] : pair) {
-                    if (!(*st >> bit & 1)) continue;
-                    auto d = reg(0x009024C0 + p * 0x4000 + slot);
-                    if (!d || *d == 0 || *d == 0xFFFFFFFFull || poisoned(*d)) continue;
-                    const unsigned long long pc0 = *d >> 16 & 0xFF, pc1 = *d >> 24 & 0xFF;
-                    if (pc0 == 0 || pc0 == 0xFF) continue;
-                    for (unsigned long long raw : {pc0, clamshell ? pc1 : 0ull}) {
-                        if (raw == 0 || raw == 0xFF) continue;
-                        const int c = parse(raw);
-                        if (c > 0 && c < 150 && (!best || c > *best)) best = c;
-                    }
-                    break;
-                }
-            }
-        }
-        return best;
-    }
-    void *lib_, *gpu_ = nullptr;
-    void *(*qi_)(unsigned) = nullptr;
-    int (*therm_)(void *, Therm *) = nullptr;
-    int (*reg_)(void *, RegOps *) = nullptr;
-    int mask_ = 0;
-    std::vector<unsigned> parts_;
-    bool partsProbed_ = false;
-    bool clamshell_ = false;
-};
-
-// A single worker owns both driver sessions. All opens, queries and shutdowns
-// run off the GUI thread; the page only consumes immutable snapshots.
-struct NvidiaStatusSample {
-    bool available = false, tempsAvailable = false, blackwell = false, pmQueried = false, tempsQueried = false;
-    QString uuid;
-    unsigned clock = 0;
-    std::optional<unsigned> temp, power, limit, memClock, state;
-    std::optional<Nvml::Usage> usage;
-    std::optional<unsigned long long> reasons;
-    std::optional<Nvml::PowerMizer> pm;
-    std::optional<int> hotspot, vram;
-};
-Q_DECLARE_METATYPE(NvidiaStatusSample)
-
-class NvidiaStatusWorker final : public QObject {
-    Q_OBJECT
-public:
-    void invalidate(quint64 generation) { wantedGeneration_.store(generation); }
-    void sample(quint64 generation, bool readPm, bool readTemps) {
-        if (generation != wantedGeneration_.load()) return;
-        NvidiaStatusSample s;
-        s.pmQueried = readPm;
-        // A missing driver at first show is not a permanent failure. The GUI
-        // applies a bounded delay between attempts and only polls an awake GPU.
-        if (!attempted_) { attempted_ = true; nvml_.reset(Nvml::open()); }
-        if (!nvml_) attempted_ = false;
-        if (generation != wantedGeneration_.load()) return;
-        if (nvml_) {
-            s.available = true;
-            s.uuid = nvml_->uuid();
-            s.usage = nvml_->usage();
-            s.state = nvml_->state();
-            s.temp = nvml_->temp();
-            s.power = nvml_->powerMw();
-            s.limit = nvml_->enforcedLimitMw();
-            s.clock = nvml_->clock(0).value_or(0);
-            s.memClock = nvml_->clock(2);
-            s.reasons = nvml_->eventReasons();
-            if (readPm) s.pm = nvml_->powerMizer();
-            if (generation != wantedGeneration_.load()) return;
-            if (!tempsTried_) {
-                tempsTried_ = true;
-                blackwell_ = nvml_->architecture().value_or(0) >= 10;
-                // Blackwell private-register reads are exclusively owned by the
-                // root sensor stream, which serializes with GPU writes.
-                if (!blackwell_) temps_.reset(NvApiTemps::open());
-            }
-            s.blackwell = blackwell_;
-            s.tempsAvailable = bool(temps_);
-            if (temps_ && readTemps) {
-                s.tempsQueried = true;
-                s.hotspot = temps_->hotspot(blackwell_);
-                s.vram = temps_->vram(blackwell_);
-            }
-        }
-        if (generation == wantedGeneration_.load()) Q_EMIT sampled(generation, s);
-    }
-    void voltageClock(quint64 generation, quint64 token) {
-        // Read the frequency *after* the voltage subprocess completes, as before.
-        if (generation != wantedGeneration_.load()) return;
-        Q_EMIT voltageClockReady(generation, token, nvml_ ? nvml_->clock(0).value_or(0) : 0);
-    }
-    void close() {
-        temps_.reset();
-        nvml_.reset();
-        attempted_ = tempsTried_ = blackwell_ = false;
-        Q_EMIT closed();
-    }
-Q_SIGNALS:
-    void sampled(quint64 generation, NvidiaStatusSample sample);
-    void closed();
-    void voltageClockReady(quint64 generation, quint64 token, unsigned clock);
-private:
-    std::atomic<quint64> wantedGeneration_{0};
-    std::unique_ptr<Nvml> nvml_;
-    std::unique_ptr<NvApiTemps> temps_;
-    bool attempted_ = false, tempsTried_ = false, blackwell_ = false;
-};
 
 // ── UI ──────────────────────────────────────────────────────────────────────
 
@@ -1298,9 +1088,7 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
 
 void NvidiaTab::startSensorStream() {
     if (retiringSensorStream_ || sensorStream_) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     const QString helper = privileged::helperPath(QStringLiteral("nvcurve-sensors"));
     if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) {
         streamFailed_ = true;
@@ -1952,9 +1740,7 @@ void NvidiaTab::validateDraft() {
     }
     if (readGpuDevice_.isEmpty()) { log(tr("GPU UUID identity unavailable; edited Apply and Validate are disabled.")); return; }
     const auto data = draftProfileData();
-    QJsonArray expectedPoints;
-    for (qsizetype i = 0; i < pointIds_.size(); ++i)
-        expectedPoints.append(QJsonArray{pointIds_.at(i), pointVoltages_.at(i)});
+    const QJsonArray expectedPoints = voltageLayout();
     const auto ids = pointIds_; const auto volts = pointVoltages_; const auto gpu = readGpuName_; const auto device = readGpuDevice_;
     vf_->setInvalidPoints({});
     setBusy(true);
@@ -2032,9 +1818,7 @@ void NvidiaTab::applyOffsets() {
     for (int i = 0; i < base_.size(); ++i) requested.insert(i, offsetOf(i));
     const QVector<QPointF> baseBefore = base_;
     const auto idsBefore = pointIds_; const auto voltsBefore = pointVoltages_; const auto gpuBefore = readGpuName_; const auto deviceBefore = readGpuDevice_;
-    QJsonArray expectedPoints;
-    for (qsizetype i = 0; i < pointIds_.size(); ++i)
-        expectedPoints.append(QJsonArray{pointIds_.at(i), pointVoltages_.at(i)});
+    const QJsonArray expectedPoints = voltageLayout();
     runHelper({{"op", "apply_gpu_offsets"}, {"request_id", t0}, {"expected_gpu", gpuBefore},
                {"expected_points", expectedPoints}, {"expected_device",deviceBefore}, {"profile_name", SCRATCH}, {"profile_data", data}, {"trial",trial_->wanted()}},
               tr("Helper reported Apply completed; checking fresh readback."), "Apply failed", [this, t0, requested, baseBefore, flatFrom, idsBefore, voltsBefore, gpuBefore, deviceBefore](bool ok, const QJsonObject &) {
@@ -2124,10 +1908,6 @@ void NvidiaTab::checkTrialResult(quint64 id, int attempt) {
         log(tr("Trial result: %1. %2").arg(state,owner.value("detail").toString()));
         if ((restored || state == QStringLiteral("stock")) && !busy_) readCurve();
     }
-}
-
-void NvidiaTab::revertTrial(quint64 id) {
-    if (id == trialId_) checkTrialResult(id);
 }
 
 bool nvidiaLockReleased(const QJsonObject &reply) {
@@ -2445,19 +2225,12 @@ void NvidiaTab::saveProfileAs() {
         log(tr("The GPU state or the draft changed while the profile was being named; nothing was saved."));
         return;
     }
-    const QJsonObject deltas = exactDeltas();
-    const int lmax = lockMaxSpin_->value(), lmin = lockMinSpin_->value() ? lockMinSpin_->value() : lmax;
+    QJsonObject data = draft;
+    data["name"] = name;
+    data["gpu_name"] = readGpuName_;
     // The tab has no power limit box: a replaced profile keeps the one it has.
     const QJsonValue power = replace ? profilediff::read(file).value_or(QJsonObject()).value("power_limit_w") : QJsonValue();
-    const QJsonObject data{{"name", name}, {"gpu_name", readGpuName_}, {"curve_deltas", deltas},
-                           {"gpu_uuid",readGpuDevice_.value("uuid")},{"voltage_layout",voltageLayout()}, {"mem_offset_mhz", memSpin_->value()},
-                           {"power_limit_w", power.isDouble() ? power : QJsonValue()},
-                           {"mem_locked_min_mhz", lmax ? QJsonValue(lmin) : QJsonValue()},
-                           {"mem_locked_max_mhz", lmax ? QJsonValue(lmax) : QJsonValue()},
-                           {"gpu_clock_cap_mhz", coreCapSpin_->value() >= 210 ? QJsonValue(coreCapSpin_->value()) : QJsonValue()},
-                           {"gpu_clock_comp_mhz", sentComp()},
-                           {"flatten_from", flattenPending() ? QJsonValue(pointIds_.at(flatFrom_)) : QJsonValue()},
-                           {"flatten_mhz", flattenPending() ? QJsonValue(flatMhz_) : QJsonValue()}};
+    if (power.isDouble()) data["power_limit_w"] = power;
     runHelper({{"op", "write_nvcurve_profile"}, {"name", name}, {"replace_existing", replace},
                {"content", QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented))}},
               "Profile '" + name + "' saved.", "Profile '" + name + "' could not be saved", [this, name](bool ok, const QJsonObject &) {
@@ -2855,5 +2628,3 @@ void NvidiaTab::planUndervolt() {
     recompute();
     log(tr("Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.").arg(dlg.clock()).arg(volts[step.point] / 1000.));
 }
-
-#include "nvidiatab.moc"

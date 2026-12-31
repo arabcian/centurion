@@ -40,10 +40,10 @@ Centurion README'sine göre en az Rust **1.89**, C++20, CMake **3.19**, Qt **6.4
 İndirdiğiniz arşivi bir dizine açıp proje kökünde:
 
 ```bash
-./verify-build.sh
+scripts/ci-local.sh
 ```
 
-komutunu çalıştırın. Kontrol logları `build-verification/` klasörüne kaydedilir; başarısız adımlarda betik **sıfır olmayan** durum koduyla çıkar. Derleme aşamalarının başarısızlığı giderilmeden `install.sh` ile sisteme kurmayın. Donanım denemelerinde önce yalnızca okuma/dry-run ve düşük riskli geçici değişiklikleri deneyin; NV eğrisi, fan/EC, BIOS ve undervolt kalıcı ayarlarına geçmeden önce mevcut profilleri yedekleyin. `DISCLAIMER.md` ve `docs/HANDBOOK.md` dosyalarını izleyin.
+komutunu çalıştırın (bu rapordaki `verify-build.sh` sonradan kaldırıldı, aynı işi bu betik yapıyor). Başarısız adımlarda betik **sıfır olmayan** durum koduyla çıkar. Derleme aşamalarının başarısızlığı giderilmeden `install.sh` ile sisteme kurmayın. Donanım denemelerinde önce yalnızca okuma/dry-run ve düşük riskli geçici değişiklikleri deneyin; NV eğrisi, fan/EC, BIOS ve undervolt kalıcı ayarlarına geçmeden önce mevcut profilleri yedekleyin. `DISCLAIMER.md` ve `docs/HANDBOOK.md` dosyalarını izleyin.
 
 ## Bilinen kısıtlamalar
 

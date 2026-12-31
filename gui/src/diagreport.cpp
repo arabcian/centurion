@@ -116,7 +116,12 @@ QString redactPrivateText(QString text) {
         QRegularExpression(QStringLiteral(R"((?im)\b(?:serial(?: number)?|hostname|host name|user name|username|seri numarası|makine adı|kullanıcı adı)[ \t]*[:=][ \t]*[^\r\n]+)")),
         QRegularExpression(QStringLiteral(R"((?i)\b(?:PARTUUID|UUID|GPU UUID|machine[- ]id|boot[- ]id)[ \t]*[:=][ \t]*(?:GPU-)?(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[0-9a-f]{4}-[0-9a-f]{4})\b)")),
         QRegularExpression(QStringLiteral(R"((?i)\bGPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)")),
-        QRegularExpression(QStringLiteral(R"((?i)(?:/run/media/|/media/)[^/\s]+)")),
+        QRegularExpression(QStringLiteral(R"((?i)(?:/run|(?<![\w.-]))/media/[^/\s]+)")),
+        QRegularExpression(QStringLiteral(R"(\bHostname set to [^\s]+)")),
+        // An unlabelled UUID names a disk or an installation; on a line about WMI or a GUID it does not, nor
+        // in upper case, as the WMI table shows its GUIDs. A text that is only an id is a field: the history
+        // tells boots apart by it.
+        QRegularExpression(QStringLiteral(R"((?m)\A[0-9a-f-]{36}\z(*SKIP)(*FAIL)|^.*(?i:wmi|guid).*$(*SKIP)(*FAIL)|(?<![0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?![0-9a-z]))")),
         QRegularExpression(QStringLiteral(R"((?im)^[ \t]*(?:SSID|BSSID|ID_SERIAL(?:_SHORT)?|ID_FS_UUID|ID_PART_ENTRY_UUID|POWER_SUPPLY_SERIAL_NUMBER|DMI_PRODUCT_UUID|PRETTY_HOSTNAME)[ \t]*[:=][ \t]*[^\r\n]+)"))
     };
     // Preserve PCI addresses: IPv6 detection is deliberately conservative and excludes BDF suffixes.

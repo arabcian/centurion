@@ -447,6 +447,27 @@ int main(int argc, char **argv) {
         CHECK(er::fsGuard(fsScan(ext), {ext}, {old}).verdict() == Level::Attention);
     }
 
+    // The saved log writes the whole boot id, older records its first 8 digits: both are this boot.
+    {
+        const QString full = QStringLiteral("0a1b2c3d-1111-2222-3333-444455556666");
+        er::FsVolume fat{"/dev/nvme0n1p1", "vfat", "rw,fmask=0077", "nvme0n1p1", {"/boot/efi"}, {}, 1000, 900};
+        for (const QString &saved : {full, full.left(8)}) {
+            diagsrc::LogLine line;
+            line.boot = saved; line.kind = QStringLiteral("fs"); line.text = QStringLiteral("exFAT-fs (sdc1): error, invalid access to FAT");
+            const auto fs = er::fsGuard(QJsonObject{{"boot_id", full}}, {fat}, {line});
+            CHECK(has(fs, Level::Attention, QStringLiteral("in this boot")) && !has(fs, Level::Review, QStringLiteral("earlier boot")));
+            line.kind = QStringLiteral("wifi"); line.title = QStringLiteral("Wi-Fi firmware crash"); line.text = QStringLiteral("iwlwifi 0000:02:00.0: firmware crash");
+            const auto radio = er::radioLedger(QJsonObject{{"boot_id", full}, {"radio_events", QJsonArray{
+                QJsonObject{{"kind", "wifi"}, {"title", line.title}, {"text", line.text}}}}}, {line});
+            CHECK(radio.tables.first().rows.size() == 1 && radio.tables.first().rows.first().at(3) == QStringLiteral("1"));
+        }
+        // One earlier boot under both forms of its id counts once.
+        diagsrc::LogLine a, b;
+        a.kind = b.kind = QStringLiteral("fs"); a.boot = QStringLiteral("99999999-1111-2222-3333-444455556666"); b.boot = a.boot.left(8);
+        a.text = QStringLiteral("exFAT-fs (sdc1): error, invalid access to FAT"); b.text = QStringLiteral("exFAT-fs (sdd1): error, invalid access to FAT");
+        CHECK(has(er::fsGuard(QJsonObject{{"boot_id", full}}, {fat}, {a, b}), Level::Review, QStringLiteral("1 earlier boot")));
+    }
+
     // An empty or partial data source is insufficient for an OK verdict.
     {
         er::FsVolume healthy{"/dev/sda1", "ext4", "rw", "sda1", {"/home"}, {{"errors_count", "0"}}, 1000, 900};

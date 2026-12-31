@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exact monotonic SMART counters; independent of Qt and physical drives."""
-from pathlib import Path
-import tempfile, subprocess
-root = Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code = r'''
 #include "smarttrend.h"
 #include <cassert>
@@ -22,9 +21,4 @@ int main() {
     Interval missing; missing.observe(0); missing.observe({}); assert(missing.delta(0)==0);
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code); exe=Path(tmp)/'test'
-    for flags in [['-O2'], ['-O3','-flto=auto','-fno-fat-lto-objects'], ['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
-        print('PASS:', ' '.join(flags))
+run(code, [['-O2'], ['-O3', '-flto=auto', '-fno-fat-lto-objects'], ['-O1', *SANITIZE]])

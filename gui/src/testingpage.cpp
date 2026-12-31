@@ -1,5 +1,6 @@
 #include "testingpage.h"
 #include "glyphs.h"
+#include "guisettings.h"
 #include "testingknobdialog.h"
 #include "unlock.h"
 
@@ -64,7 +65,7 @@ void readInBackground(QObject *owner, Work work, Complete complete) {
 }
 
 QSettings testingSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 QJsonObject savedObject(const char *key) {

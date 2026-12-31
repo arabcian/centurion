@@ -4,6 +4,8 @@
     python3 tests/packaging_static_test.py
 """
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,37 @@ for recipe in (LAYOUT, SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', '
     text = read(recipe)
     for unit in sorted(units):
         check(names(text, unit), f'{recipe} does not know the service {unit}')
+
+# uninstall.sh removes every file install-files.sh installs. The layout is installed with empty binaries into a
+# temporary directory; of uninstall.sh only the list of what it removes is run.
+with tempfile.TemporaryDirectory() as tmp:
+    tree, dest = Path(tmp, 'tree'), Path(tmp, 'dest')
+    for name in bins:
+        path = tree / 'target/release' / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    for name in ('packaging', 'lpm-collect.sh', 'centurion-monitor.py'):
+        (tree / name).symlink_to(ROOT / name)
+    layout = read(LAYOUT)
+    gui_install = 'cmake --install gui/build --strip'
+    check(gui_install in layout, f'{LAYOUT} does not install the GUI')
+    (tree / 'layout.sh').write_text(layout.replace(gui_install, 'true'), encoding='utf-8')
+    # Sourced, as install.sh does: run by path it would leave the tree above.
+    subprocess.run(['bash', '-euo', 'pipefail', '-c', '. ./layout.sh'], cwd=tree, check=True, stdin=subprocess.DEVNULL, env={
+        'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'DESTDIR': str(dest), 'PREFIX': '/usr', 'LIBEXEC': '/usr/libexec/centurion',
+        'UNITDIR': '/usr/lib/systemd/system', 'SYSTEMD_SLEEP': '/usr/lib/systemd/system-sleep', 'ELOGIND_SLEEP': '/usr/lib/elogind/system-sleep'})
+    installed = {'/' + str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()}
+gui_dirs = {'${CMAKE_INSTALL_BINDIR}': '/usr/bin', '${CMAKE_INSTALL_DATADIR}': '/usr/share', '${CMAKE_INSTALL_FULL_SYSCONFDIR}': '/etc'}
+for source, base, rest, name in re.findall(r'^install\((?:TARGETS|FILES) (\S+) (?:RUNTIME )?DESTINATION (\$\{\w+\})([^\s)]*)(?:\s+RENAME (\S+?))?\)',
+                                          read('gui/CMakeLists.txt'), re.M):
+    installed.add(f'{gui_dirs[base]}{rest}/{name or Path(source).name}')
+script = read('uninstall.sh')
+lists = script[script.index('PREFIX='):script.index('for s in "${services[@]}"')]
+removed = set(subprocess.run(['bash', '-c', lists + 'printf "%s\\n" "${files[@]}"; printf "$UNITDIR/%s.service\\n" "${services[@]}"'],
+                             check=True, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env={}).stdout.splitlines())
+check(len(installed) > 50 and '/etc/xdg/autostart/centurion.desktop' in installed, f'only {len(installed)} installed files were found')
+for path in sorted(installed - removed):
+    check(path.startswith('/usr/libexec/centurion/'), f'uninstall.sh leaves {path}')
 
 # Removing the program puts back what Optimize and Health > Misc changed, while the helper is still there.
 for recipe in (SPEC, EBUILD, 'uninstall.sh', 'packaging/debian/prerm', 'packaging/arch/centurion-experimental-git/centurion.install'):

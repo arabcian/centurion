@@ -10,6 +10,7 @@
 // ask the running copy to show its window. A second launch with --window
 // raises the running one, without it exits quietly; if the lock cannot be
 // taken for any other reason the program refuses to start.
+#include "guisettings.h"
 #include "operationevents.h"
 #include "perfprobe.h"
 #include "quickpanel.h"
@@ -270,8 +271,7 @@ static void warnUnknownModel() {
                               .value_or(sysinfo::dmiClean(QStringLiteral("product_family"))
                                             .value_or(sysinfo::dmiClean(QStringLiteral("product_name")).value_or(QStringLiteral("unknown"))));
     std::fprintf(stderr, "centurion: model %s is not in the supported-model list; please report it on GitHub\n", qPrintable(model));
-    QSettings st(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                 QSettings::IniFormat);
+    QSettings st(guisettings::file(), QSettings::IniFormat);
     if (st.value(QStringLiteral("unknown_model/dismissed")).toString() == model) return;
 
     const QString info = sysinfo::reportInfo();
@@ -331,6 +331,17 @@ protected:
     }
 };
 
+/// What every window of the application follows, in this order. The isolated simulation of the real window has it too.
+static void installAppBehaviour(QApplication &app) {
+    app.installEventFilter(new NoComboWheel(&app));  // deliberate, see NoComboWheel — keep it
+    app.installEventFilter(new SpinSelectAll(&app));
+    app.installEventFilter(new DialogSizes(&app));
+    app.installEventFilter(new SteadyBars(&app));
+    app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
+    dialoglook::install(app);
+    if (theme::experimentalEnabled()) pindialog::install();
+}
+
 int main(int argc, char **argv) {
     perfprobe::mark("main");
     // The unlocked window holds the PIN grant (unlock.rs): unlock::sealProcess(). The other entries below seal at
@@ -352,13 +363,7 @@ int main(int argc, char **argv) {
         app.setApplicationName("Centurion Simulation");
         app.setApplicationVersion(CENTURION_VERSION);
         theme::load(); i18n::install(app);
-        app.installEventFilter(new NoComboWheel(&app));
-        app.installEventFilter(new SpinSelectAll(&app));
-        app.installEventFilter(new DialogSizes(&app));
-        app.installEventFilter(new SteadyBars(&app));
-        app.installEventFilter(new ComboPopupDefer(&app));
-        dialoglook::install(app);
-        if (theme::experimentalEnabled()) pindialog::install();
+        installAppBehaviour(app);
         return simulation::runRealShell(app);
     }
     // Dispatch before settings, device checks, sockets, tray or MainWindow.
@@ -398,13 +403,7 @@ int main(int argc, char **argv) {
     i18n::install(app);  // before any widget or dialog text exists
     app.setWindowIcon(appIcon());
     app.setQuitOnLastWindowClosed(false);  // the window is a view onto a tray app
-    app.installEventFilter(new NoComboWheel(&app));  // deliberate, see NoComboWheel — keep it
-    app.installEventFilter(new SpinSelectAll(&app));
-    app.installEventFilter(new DialogSizes(&app));
-    app.installEventFilter(new SteadyBars(&app));
-    app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
-    dialoglook::install(app);
-    if (theme::experimentalEnabled()) pindialog::install();
+    installAppBehaviour(app);
 
     const QStringList args = app.arguments();
     if (args.contains("--version") || args.contains("-V")) { std::printf("centurion-experimental %s\n", CENTURION_VERSION); return 0; }

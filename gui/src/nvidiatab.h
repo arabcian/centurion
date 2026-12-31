@@ -255,7 +255,6 @@ private:
     TrialBar *trial_ = nullptr;  // "Trial apply": auto-revert unless kept
     void startTrial(const QString &requestId = {});
     QString trialRequestId_;
-    void revertTrial(quint64 id);
     void checkTrialResult(quint64 id, int attempt = 0);
     bool managedTrialKept_ = false;
     qint64 keepPressedAt_ = 0;  // TrialBar::nowMs()

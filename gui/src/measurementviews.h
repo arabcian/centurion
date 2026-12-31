@@ -87,7 +87,6 @@ public:
 private:
     Trend *trend_;
     CoreGrid *cores_;
-    QLabel *remark_;
     List *programs_, *wakers_, *softirqs_, *waits_, *work_;
     QWidget *waitsCard_, *workCard_;
 };

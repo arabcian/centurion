@@ -27,12 +27,6 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-/// Same rule as the GUI's validPresetName / centurion-gamemode's valid_name.
-fn valid_name(n: &str) -> bool {
-    let mut ch = n.chars();
-    let first_ok = ch.next().is_some_and(char::is_alphanumeric);
-    first_ok && n.len() <= 64 && !n.contains("..") && n.chars().all(|c| c.is_alphanumeric() || " _.-".contains(c))
-}
 
 fn config_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
@@ -161,7 +155,7 @@ fn goal_cmd(args: &[String]) {
         }
     }
     if let Some(name) = save {
-        if !valid_name(&name) { eprintln!("invalid preset name '{name}' (letters, digits, space, _ - .)"); std::process::exit(1); }
+        if !centurion_helpers::tune::valid_preset_name(&name) { eprintln!("invalid preset name '{name}' (letters, digits, space, _ - .)"); std::process::exit(1); }
         let Some(dir) = config_dir().map(|d| d.join("tune-presets")) else { eprintln!("cannot find the config directory ($HOME unset)"); std::process::exit(1) };
         let mut preset = out["preset"].clone();
         preset["version"] = Value::from(1);

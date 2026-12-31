@@ -182,9 +182,28 @@ private:
     QWidget *buildSettings();
     void fillGroups();
     void listRows(bool keep);
+    /// What the list shows: a caption and its keys, and how many settings stay out of it, by reason.
+    struct Listing { QList<std::pair<QString, QStringList>> parts; int left = 0, absent = 0, elsewhere = 0; };
+    Listing searched(const QString &query) const;
+    Listing changedSettings() const;
+    Listing groupSettings() const;
+    QList<QWidget *> remarks(const QString &query, const Listing &listing);
+    static QString driftedCaption();
     void setLevel(Level level);
     void choose(const QString &key, bool pressed);
     void about();
+    struct Tally { bool searching = false, all = false; int there = 0, changed = 0, waiting = 0; };  ///< `all`: no group is open
+    Tally tally() const;
+    QString aboutPrint(const Row *r, const Tally &t, const Shown &shownPlan, const QStringList &proposal) const;
+    void aboutGroup(const Tally &t, const Shown &shownPlan);
+    void aboutHelp(const Row &r, const QString &wanted);
+    void aboutMeasured(const Row &r, const QString &wanted, const QString &stock);
+    void aboutAdvice(const Row &r, const QString &wanted);
+    void aboutOrigin(const Row &r, const QString &wanted, const QString &stock);
+    void aboutParts(const QStringList &parts);
+    void aboutPresets(const Row &r);
+    void aboutFiles(const Row &r);
+    void aboutBack(const Row &r, const QString &wanted, const QString &stock);
     void aboutWeights(const Row &r);     ///< the bars of one setting, and what they come to under the weights of the goal
     void aboutWaiting(QVBoxLayout *to, const Shown &waiting, const QString &title);  ///< the same for all waiting changes, each effect by the name of its setting
     weightgraph::Estimate guess(const Row &r, const QString &value) const;
@@ -200,6 +219,32 @@ private:
     QWidget *buildAutotune();
     void fillGoals();
     void fillReport();
+    /// The report, weighed against what this computer has now.
+    struct Proposal {
+        Shown all;
+        QJsonObject values;
+        QJsonArray excluded;
+        QHash<QString, QString> source;  ///< by key: what decided it
+        QStringList placed;              ///< right already
+        int byMeasurement = 0, byEstimate = 0, proposed = 0;
+        QHash<QString, QJsonObject> decided, unneeded;
+        bool measured(const QString &key) const { const QString s = source.value(key); return s == QLatin1String("measured") || s == QLatin1String("joint"); }
+        bool estimated(const QString &key) const { return source.value(key) == QLatin1String("researched"); }
+    };
+    Proposal proposal() const;
+    QString proposalPrint(const Proposal &p) const;
+    void tellWeights();
+    void tellProposal(const Proposal &p);
+    void reportTouched();
+    knobs::ChangeRow *changeRow(const Proposal &p, const tuneplan::Change &c);
+    knobs::ChangeRow *offered(const Proposal &p, const Row &r, const QString &to, const QString &why, const QJsonObject &effects);
+    QWidget *passage(const QString &id, const QStringList &lines);
+    bool part(QList<QWidget *> &order, const QString &id, const QString &name, int count, bool Page::*flag);
+    QString settingLine(const QString &key, const QString &value, const QString &why) const;
+    void addDetails(QList<QWidget *> &order, const Proposal &p);
+    QSet<QString> addByHand(QList<QWidget *> &order, const Proposal &p);
+    QSet<QString> addUnneeded(QList<QWidget *> &order, const Proposal &p, const QSet<QString> &advised);
+    void addWeighed(QList<QWidget *> &order, const Proposal &p, const QSet<QString> &told);
     void aboutReport();
     QString flip(const QString &key, const QString &said) const;
     QString launchBoost() const;

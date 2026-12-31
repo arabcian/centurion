@@ -1,6 +1,7 @@
 #include "firstrunwizard.h"
 #include "consolelog.h"
 #include "backuppage.h"
+#include "guisettings.h"
 #include "healthtab.h"
 #include "uinavigator.h"
 #include "lighting.h"
@@ -43,8 +44,7 @@ static const QString DEFAULT_SCENE = QStringLiteral("Default");
 static const QString HANDBOOK_URL = QStringLiteral("https://github.com/arabcian/centurion/blob/experimental/docs/HANDBOOK.md");
 
 static QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                     QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 static void markDone() { guiSettings().setValue(QStringLiteral("first_run/done"), true); }

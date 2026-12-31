@@ -8,7 +8,7 @@
        The password-less grant (wheel, local active session) comes only from
        /etc/polkit-1/rules.d/49-centurion.rules; the defaults below
        are the safe fallback when that file is absent (the read-only
-       nvcurve.sensors, ec.sensors and health.read stay allow_active=yes).
+       nvcurve.sensors and ec.sensors stay allow_active=yes; health.read asks).
        com.centurion.firmware.write is never granted silently: it
        covers changes that persist in firmware (BIOS memory timings, BIOS CPU OC,
        GPU MUX mode) and asks for the administrator password every time. -->
@@ -169,7 +169,8 @@
     <description xml:lang="tr">Centurion'ın Sağlık araçlarından sistem ayarlarını ve yapılandırma dosyalarını değiştir</description>
     <message>Authentication is required to change system settings or configuration files</message>
     <message xml:lang="tr">Sistem ayarlarını veya yapılandırma dosyalarını değiştirmek için kimlik doğrulama gerekiyor</message>
-    <!-- Never silent (see the rules file): it edits /etc/fstab, sysctl, modprobe and udev configuration. -->
+    <!-- Never silent, never cached (see the rules file): it changes runtime system settings; the configuration files
+         belong to com.centurion.sysadmin.config. -->
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/sysadmin-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>

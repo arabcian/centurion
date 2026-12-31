@@ -21,6 +21,7 @@ class LightingTab;
 class Zone4Tab;
 class ReactiveLighting;
 class LightingAccess;
+class LightingPages;
 class NvidiaTab;
 class OptimizeTab;
 class RyzenTab;
@@ -100,6 +101,9 @@ protected:
 private:
     void fitTabs();
     void assignPageIds();
+    /// The tab with this canonical page id, or -1.
+    int pageIndex(const QString &id) const;
+    void addReactivePages(LightingPages *pages);
     void arrangeTabs();
     void showNavigationPreferences();
     void installExperimentalShell();
@@ -124,10 +128,8 @@ private:
     QList<QWidget *> pageHistory_;
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;
-    void placeHeaderControls();
     QTabWidget *tabs_ = nullptr;
     int tabW_ = -1;
-    QToolButton *sectionsButton_ = nullptr;  // Classic legacy positioning helper
     shell::Backdrop *expShell_ = nullptr;    // Experimental: the window behind the pages
     shell::TopBar *expBar_ = nullptr;        // brand, page keys, state chips, tools
     QPushButton *expOperations_ = nullptr, *expFavorites_ = nullptr;

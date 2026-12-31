@@ -2,12 +2,13 @@
 """Centurion: read-only dump of /sys (debugfs included) and /proc/sys.
 
 Run as root:  sudo python3 centurion-sysdump.py
-Output:       ./centurion-sysdump-<host>.jsonl.gz   (send this file back)
+Output:       ./centurion-sysdump.jsonl.gz   (look through it, then send it back)
 
 Read-only: it never writes to any sysfs/debugfs/procfs file, never follows
 symlinks, skips write-only and binary files, and refuses trees whose read has
 side effects (GPU recover, hardware register reads, blocking pipes) or that
-hold secrets/serials. Each read has a 2 s timeout. Typical run: under a minute.
+hold secrets/serials. MAC addresses, UUIDs and the host name are replaced where they
+appear in what is left. Each read has a 2 s timeout. Typical run: under a minute.
 """
 import gzip, json, os, platform, re, signal, stat, sys, time
 
@@ -27,9 +28,28 @@ DENY_PREFIXES = [
     "/sys/fs/selinux", "/sys/firmware/efi/efivars", "/sys/firmware/acpi/tables",
     "/sys/firmware/dmi", "/sys/class/drm", "/sys/devices/virtual/powercap/intel-rapl-mmio",
 ]
-DENY_NAMES = re.compile(r"^(.*serial.*|uuid|address|hostname|boot_id|sections|notes|uevent|modalias|vpd|rom|config|"
+DENY_NAMES = re.compile(r"^(.*serial.*|uuid|address|addresses|macaddress|perm_address|wwid|nguid|eui|.*asset_tag|(?:sub|host).*nqn|hostid|phys_(?:port|switch)_id|hostname|boot_id|sections|notes|uevent|modalias|vpd|rom|config|"
                         r"trace_pipe.*|raw_trace|snapshot|kmsg|kcore|mem)$", re.I)
 ADDR = re.compile(r"\b(?:0x)?ffff[0-9a-f]{12}\b", re.I)
+MAC = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])", re.I)
+MAC_NAME = re.compile(r"\benx[0-9a-f]{12}\b", re.I)
+UUID = re.compile(r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", re.I)
+# Kernel parameters whose value names a disk, a file or a network.
+CMDLINE_HIDE = re.compile(r"^(BOOT_IMAGE|initrd|root|rootflags|resume|crypt.*|rd\..*|luks\..*|dolvm|real_.*|ip|nfs.*|netdev|hostname|systemd\..*)=", re.I)
+
+
+def hide(text, host, wmi=False):
+    """Replaces what identifies this computer. WMI interfaces are named by GUIDs, the same on every machine of a model."""
+    text = MAC_NAME.sub("enx<mac>", MAC.sub("<mac>", ADDR.sub("<addr>", text)))
+    if not wmi and "/wmi_bus/" not in text:
+        text = UUID.sub("<uuid>", text)
+    if len(host) >= 3 and host.lower() != "localhost":
+        text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(host) + r"(?![A-Za-z0-9])", "<host>", text, flags=re.I)
+    return text
+
+
+def clean_cmdline(line, host):
+    return " ".join(w.split("=", 1)[0] + "=<hidden>" if CMDLINE_HIDE.match(w) else hide(w, host) for w in line.split())
 
 
 class Timeout(Exception):
@@ -58,8 +78,8 @@ def main():
         print("Run as root (sudo), otherwise debugfs cannot be read.", file=sys.stderr)
         sys.exit(1)
     signal.signal(signal.SIGALRM, _alarm)
-    host = platform.node() or "host"
-    out = f"centurion-sysdump-{host}.jsonl.gz"
+    host = platform.node()
+    out = "centurion-sysdump.jsonl.gz"
     start = time.time()
     n = 0
     skipped = {"binary": 0, "unreadable": 0, "denied": 0, "writeonly": 0}
@@ -71,12 +91,12 @@ def main():
             os.unlink(out)
     except FileNotFoundError:
         pass
-    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(fd, "wb") as raw, gzip.open(raw, "wt", encoding="utf-8") as f:
         meta = {"meta": {"kernel": platform.release(), "version": platform.version(),
                          "machine": platform.machine(), "date": time.strftime("%F %T"),
                          "debugfs_mounted": os.path.isdir("/sys/kernel/debug/sched"),
-                         "cmdline": open("/proc/cmdline").read().strip()}}
+                         "cmdline": clean_cmdline(open("/proc/cmdline").read(), host)}}
         f.write(json.dumps(meta) + "\n")
         stack = list(reversed(ROOTS))
         while stack:
@@ -118,8 +138,8 @@ def main():
                     except UnicodeDecodeError:
                         skipped["binary"] += 1
                         continue
-                    v = ADDR.sub("<addr>", v.rstrip("\n"))
-                    f.write(json.dumps({"p": p, "v": v, "w": bool(st.st_mode & 0o222)},
+                    v = hide(v.rstrip("\n"), host, wmi="/wmi_bus/" in p)
+                    f.write(json.dumps({"p": hide(p, host), "v": v, "w": bool(st.st_mode & 0o222)},
                                        ensure_ascii=False) + "\n")
                     n += 1
                     if n >= MAX_ENTRIES:
@@ -131,7 +151,8 @@ def main():
         f.write(json.dumps({"end": {"entries": n, "skipped": skipped, "truncated": truncated,
                                     "seconds": round(time.time() - start, 1)}}) + "\n")
     print(f"{n} entries -> {out}  skipped={skipped} truncated={truncated or 'no'}")
-    print("Send this file back.")
+    print("Look through it before you share it (zless): names and addresses are replaced, but not everything can be recognised.")
+    print("It is readable by root only; to send it: sudo chown $USER " + out)
 
 
 if __name__ == "__main__":

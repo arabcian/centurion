@@ -91,6 +91,7 @@ QJsonObject gpuCurveRequest(const QString &name);
 
 QString dir();
 bool locked(const QString &name);
+void setLocked(const QString &name, bool on);
 /// The scene with everything it inherits. `origin`: which scene each of settings() comes from.
 std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr, QMap<QString, QString> *origin = nullptr);
 /// What a scene sets, one entry per value: "platform_profile", "firmware/ppt_pl1_spl", "display/brightness", "studio/scale", …
@@ -102,6 +103,7 @@ Scene trackedSubset(const Scene &resolved);
 /// The whole resolved scene can run as a tracked apply (nothing would be left out by trackedSubset).
 bool trackable(const Scene &resolved);
 QStringList cardOrder();
+void setCardOrder(const QStringList &order);
 bool validName(const QString &name);
 QStringList names();
 /// The read-only scene CO Search offers for testing offsets: the highest power level this computer offers below Custom's
@@ -229,9 +231,8 @@ public:
     QString ruleStatusText() const;
     /// The platform profile temperature control lowered the active scene to; empty = not lowered.
     QString coolingProfile() const { return adaptiveProfile_; }
-    /// Persists settings and applies the matching scene when enabled. The rule
-    /// editor can also request application of the current AC scene.
-    bool setAuto(const scenes::Auto &a, QString *err = nullptr, bool applyAcBaseline = false);
+    /// Persists settings and applies the matching scene when they are switched on.
+    bool setAuto(const scenes::Auto &a, QString *err = nullptr);
     bool paused() const { return auto_.paused; }
     bool setPaused(bool on, QString *err = nullptr);
     std::optional<bool> powerSource() const { return ac_; }
@@ -276,10 +277,42 @@ private:
     void enqueueHook(const QString &phase, const QString &command);
     void launchCommand(const QString &command, QJsonObject request, bool gameBlocks, Done done);
     void enqueueChecks(const scenes::Scene &scene, QString before);
+    // The steps enqueueChecks() adds: what was set is read back, and after a failure put back.
+    void verifyPower(const scenes::Scene &s, Done done);
+    void verifyFan(bool want, Done done);
+    void verifyDisplay(const scenes::Scene &s, Done done);
+    void verifyBrightness(int want, Done done);
+    void recoverPower(const QString &before, const QString &want, Done done);
+    void recoverBrightness(int want, Done done);
     using Step = std::function<void(Done)>;
 
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});
     void start(const scenes::Scene &s, const QString &expectedGeneration = {});
+    // start() in parts: each adds one step of the scene, in the order start() calls them.
+    void waitForLock(const scenes::Scene &s, const QString &expectedGeneration);
+    void rejectStart(const scenes::Scene &s, const QString &expectedGeneration);
+    void addBrightnessCapture();
+    void addHookApprovals(const scenes::Scene &s);
+    void addFanBoost(const scenes::Scene &s);
+    void addPowerProfile(const scenes::Scene &s);
+    void addFanBoostCheck(const scenes::Scene &s);
+    void addFirmwareLimits(const scenes::Scene &s);
+    void addRyzenCurve(const scenes::Scene &s);
+    void addIntelUndervolt(const scenes::Scene &s);
+    void skipCpuTuning();
+    void addGpuCurve(const scenes::Scene &s, bool cpuStep);
+    void addOptimizations(const scenes::Scene &s);
+    void addFanCurve(const scenes::Scene &s);
+    void addSpectrumLighting(const scenes::Scene &s);
+    void addZone4Lighting(const scenes::Scene &s);
+    void addKeyboardLight(const scenes::Scene &s);
+    void addPanelOverDrive(const scenes::Scene &s);
+    void runDisplay(const QStringList &args, Done done);
+    void addAmdGpu(const scenes::Scene &s);
+    void addLiveEffect(const scenes::Scene &s);
+    void addDisplaySteps(const scenes::Scene &s);
+    void addCommand(const scenes::Scene &s);
+    void addScreenBrightness(const scenes::Scene &s);
     void addStep(const QString &what, Step step);
     void addSoftStep(const QString &what, Step step);
     void emitStep(const QString &step, const QString &state, const QString &detail = {});

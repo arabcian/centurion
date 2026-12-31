@@ -589,6 +589,16 @@ static void window() {
     const auto targetsAre = [](const char *v) { return get("fans/fan1_target") == v && get("fans/fan2_target") == v; };
     reset(h);
     CHECK(w.prepareForSignalExit() && writes().isEmpty());  // nothing fixed: nothing written, no wait
+    {   // A firmware update being written holds the exit until it ends.
+        QProcess update(&w);
+        update.setObjectName("firmwareUpdateProcess");
+        update.start("sleep", {"60"});
+        CHECK(update.waitForStarted());
+        CHECK(w.activeOperations().contains("Firmware update") && !w.prepareForSignalExit());
+        update.kill();
+        CHECK(update.waitForFinished());
+        CHECK(!w.activeOperations().contains("Firmware update") && w.prepareForSignalExit());
+    }
     w.fanReturn_.reset();
     armLow(h);
     CHECK(!w.prepareForSignalExit() && !w.prepareForSignalExit());

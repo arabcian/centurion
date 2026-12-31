@@ -55,11 +55,8 @@ pub fn readings(root: &Path) -> Value {
         .collect();
 
     // The NVIDIA display adapter (vendor 0x10de, class 0x03xxxx) and whether it is powered now.
-    let dgpu = entries(&at("sys/bus/pci/devices")).into_iter().find_map(|a| {
-        let dev = at(&format!("sys/bus/pci/devices/{a}"));
-        let is_nvidia_display = text(&dev.join("vendor")).as_deref() == Some("0x10de") && text(&dev.join("class")).is_some_and(|c| c.starts_with("0x03"));
-        is_nvidia_display.then(|| json!({"address": a, "status": text(&dev.join("power/runtime_status"))}))
-    });
+    let dgpu = crate::dgpu::cards_in(root).into_iter().min()
+        .map(|d| json!({"address": d.file_name().map(|n| n.to_string_lossy()), "status": text(&d.join("power/runtime_status"))}));
 
     let dbg = at("sys/kernel/debug");
     let counters = json!({

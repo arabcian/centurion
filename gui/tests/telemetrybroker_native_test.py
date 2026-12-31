@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Independent native flight bookkeeping/cache test; no Qt or hardware."""
-from pathlib import Path
-import os, subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import CHOSEN, run
+
 code=r'''
 #include "telemetrybroker.h"
 #include <cassert>
@@ -22,9 +21,5 @@ int main() {
     for(std::size_t i=0;i<6;++i) assert(!f.begin(i));
 }
 '''
-with tempfile.TemporaryDirectory() as d:
-    p=Path(d)/'test.cpp'; p.write_text(code)
-    flags=os.environ.get('CENTURION_TEST_CXXFLAGS','-O2').split()
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(Path(d)/'test')],check=True)
-    subprocess.run([str(Path(d)/'test')],check=True)
+run(code, [CHOSEN])
 print('PASS shared telemetry flight tokens')
