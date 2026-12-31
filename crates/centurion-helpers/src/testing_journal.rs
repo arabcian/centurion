@@ -121,6 +121,16 @@ impl Journal {
         Ok(())
     }
 
+    /// Before a new write: ends a trial whose time is over. Err: one is still running, or its rollback failed.
+    /// Ok(true): there was one, and its previous value is back.
+    pub fn finish_trial(&mut self, hw: &dyn Hardware, save: &dyn Fn(&Journal) -> Result<(), String>) -> Result<bool, String> {
+        let Some(trial) = &self.trial else { return Ok(false) };
+        if trial.deadline_ms > boot_ms() { return Err("Keep or revert the previous change first".into()); }
+        let result = self.revert_trial(hw);
+        save(self)?;
+        result.map(|()| true)
+    }
+
     /// Restores the originals, newest change first: all of them, or only `target`. A value that something else has set
     /// since is reported once and is then no longer Testing's. One row per setting, whatever became of the others:
     /// {"kind", "label", "original", "applied", "live": the value now, null when unreadable, "error"?}.
@@ -273,6 +283,28 @@ mod tests {
         hw.change(&mut j, "a", 2, true);
         j.revert_trial(&hw).unwrap();
         assert!(j.changes.is_empty());
+    }
+
+    #[test]
+    fn a_new_write_ends_an_expired_trial_and_waits_for_a_running_one() {
+        let saved = RefCell::new(Vec::new());
+        let save = |j: &Journal| { saved.borrow_mut().push(j.trial.is_some()); Ok(()) };
+        let (hw, mut j) = (Fake::with(&[("a", 4)]), Journal::default());
+        assert_eq!(j.finish_trial(&hw, &save), Ok(false));
+        hw.change(&mut j, "a", 1, true);
+        assert_eq!(j.finish_trial(&hw, &save).unwrap_err(), "Keep or revert the previous change first");
+        assert!(j.trial.is_some() && saved.borrow().is_empty() && hw.get("a") == json!([1]));
+        j.trial.as_mut().unwrap().deadline_ms = boot_ms();
+        assert_eq!(j.finish_trial(&hw, &save), Ok(true));
+        assert_eq!((hw.get("a"), &*saved.borrow()), (json!([4]), &vec![false]));
+        // The rollback failed: the trial is over all the same, and that is on disk.
+        let (hw, mut j) = (Fake { stuck: true, ..Fake::with(&[("a", 4)]) }, Journal::default());
+        hw.change(&mut j, "a", 1, true);
+        j.trial.as_mut().unwrap().deadline_ms = boot_ms();
+        hw.set("a", 1);
+        assert!(j.finish_trial(&hw, &save).is_err());
+        assert_eq!((j.trial.is_none(), saved.borrow().len()), (true, 2));
+        assert_eq!(j.finish_trial(&hw, &|_| Err("disk".into())), Ok(false));
     }
 
     #[test]

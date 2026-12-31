@@ -687,11 +687,7 @@ fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Resul
     } else { req["values"].clone() };
 
     let mut journal = Journal::load();
-    if let Some(trial) = &journal.trial {
-        if trial.deadline_ms > journal::boot_ms() { return Err("Keep or revert the previous change first".into()); }
-        let result = journal.revert_trial(&Sysfs);
-        journal.save()?;
-        result?;
+    if journal.finish_trial(&Sysfs, &Journal::save)? {
         return Err("The previous change was not kept and has been reverted. Refresh before applying.".into());
     }
     let trial_ms = trial_ms(&req["trial_s"])?;

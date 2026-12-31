@@ -147,12 +147,7 @@ fn enable_service() -> bool {
 fn open() -> Result<(impl Sized, Journal), String> {
     let lock = crate::helper_lock(LOCK)?;
     let mut journal = Journal::load();
-    if let Some(trial) = &journal.trial {
-        if trial.deadline_ms > journal::boot_ms() { return Err("Keep or revert the previous change first".into()); }
-        let result = journal.revert_trial(&knobs::Sysfs);
-        journal.save()?;
-        result?;
-    }
+    journal.finish_trial(&knobs::Sysfs, &Journal::save)?;
     Ok((lock, journal))
 }
 
