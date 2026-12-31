@@ -2,7 +2,6 @@ pub mod gpu;
 pub mod flatten_guard;
 pub mod limits;
 pub mod monitoring;
-pub mod ranges;
 pub mod sensors;
 pub mod snapshot;
 pub mod vfcurve;

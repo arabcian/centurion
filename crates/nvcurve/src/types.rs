@@ -54,22 +54,6 @@ pub struct CurveState {
     pub gpu_name: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct MonitoringSample {
-    pub timestamp: f64,
-    pub voltage_uv: Option<u32>,
-    pub clock_mhz: Option<f64>,
-    pub temp_c: Option<f64>,
-    pub power_w: Option<f64>,
-    pub fan_pct: Option<f64>,
-    pub pstate: Option<u32>,
-    pub mem_used_bytes: Option<u64>,
-    pub mem_total_bytes: Option<u64>,
-    pub gpu_util_pct: Option<f64>,
-    pub mem_util_pct: Option<f64>,
-    pub mem_clock_mhz: Option<f64>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct GpuInfo {
     pub name: String,

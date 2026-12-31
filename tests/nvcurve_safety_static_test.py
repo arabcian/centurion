@@ -20,7 +20,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('unique_bus_inventory_only',g)
         self.assertIn('capture()? != ml',g)
         self.assertNotIn('nv.handle(i as u32)',g)
-        body=a[a.index('pub fn apply_profile_checked('):a.index('pub fn apply_with_retry(')]
+        body=a[a.index('pub fn apply_profile_checked('):a.index('const AUTOLOAD_FAILURE_FILE')]
         self.assertLess(body.index('gpu::require_single_profile_target(gpu_index)?'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
         self.assertIn('out.point_plan = state.points.iter()',body)
         self.assertIn('"points":out.point_plan',root)
@@ -70,9 +70,8 @@ class Invariants(unittest.TestCase):
     def test_shared_apply_path_and_no_blind_retries(self):
         cli=src('crates/nvcurve/src/bin/nvcurve.rs'); ops=src('crates/nvcurve/src/ops.rs')
         app=src('crates/nvcurve/src/profiles/apply.rs'); root=src('crates/nvcurve/src/bin/nvcurve-root-helper.rs')
-        self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg, 1)',cli)
+        self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg)',cli)
         self.assertIn('let out = apply_profile(gpu_index, name, cfg)?;',ops)
-        self.assertIn('match crate::ops::apply_profile_verified(gpu_index, name, cfg, 1)',app)
         self.assertEqual(root.count('apply_profile_checked(0'),1)
         self.assertEqual(root.count('apply_with_trial(p, &profile'),2)  # the drawn curve and a stored profile
         self.assertNotIn('vfcurve::reset_all_offsets(g, false);\n    if rc != 0 { return Err(format!("Reset failed',ops)
@@ -96,7 +95,7 @@ class Invariants(unittest.TestCase):
 
     def test_scene_switch_touches_only_what_the_profile_sets(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile('):a.index('pub fn apply_with_retry(')]
+        body=a[a.index('pub fn apply_profile('):a.index('const AUTOLOAD_FAILURE_FILE')]
         # No VRAM-lock reset and no NVML power-limit default on an apply that does not ask for them.
         self.assertNotIn('reset_mem_locked_clocks',body)
         self.assertNotIn('.or(power.default_power_limit_w)',body)
@@ -111,7 +110,7 @@ class Invariants(unittest.TestCase):
 
     def test_core_curve_survives_the_memory_offset(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile_checked('):a.index('pub fn apply_with_retry(')]
+        body=a[a.index('pub fn apply_profile_checked('):a.index('const AUTOLOAD_FAILURE_FILE')]
         # The driver can drop the core offsets with the NVML memory offset: written again before the old cap goes.
         self.assertLess(body.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),body.index('rewrite_dropped_core(&core'))
         self.assertLess(body.index('rewrite_dropped_core(&core'),body.index('if cap.is_none() {'))

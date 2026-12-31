@@ -488,7 +488,7 @@ fn cmd_profile(a: &Args, cfg: &Config) {
                 return;
             }
             require_root();
-            let msg = ops::apply_profile_verified(a.gpu(), n, cfg, 1)
+            let msg = ops::apply_profile_verified(a.gpu(), n, cfg)
                 .unwrap_or_else(|e| die(1, format!("Profile '{n}': {e}")));
             if let Some(path) = profile_path(&cfg.profile_dir, n) { nvcurve::ocjournal::record_profile(n, &path); }
             println!("{msg}");
