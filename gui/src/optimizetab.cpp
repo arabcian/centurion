@@ -121,7 +121,13 @@ static const QString GAMEMODE = QStringLiteral("/usr/bin/centurion-gamemode");
 static const QString CALIBRATE = QStringLiteral("/usr/bin/centurion-calibrate");
 // centurion-gamemode PRE/WRAP apply these curve profiles (exact name) when enabled.
 static const QString UNDERVOLT_PROFILE = QStringLiteral("GAMING");
-static const QString NVCURVE_PROFILES = QStringLiteral("/etc/nvcurve/profiles");
+static QString nvcurveProfiles() {
+#ifdef CENTURION_HOME_TEST
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/fixture-nvcurve";
+#else
+    return QStringLiteral("/etc/nvcurve/profiles");
+#endif
+}
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-helper")); }
 /// Where centurion-gamemode keeps its records.
@@ -1131,7 +1137,7 @@ void OptimizeTab::updateLaunchPreview() {
                              : part("CPU", sc, true, uvCpu_->isChecked()) + " &nbsp;·&nbsp; " + part("GPU", sc, false, uvGpu_->isChecked()));
     } else if (uvInfo_) {
         const bool cpu = QFileInfo((sysinfo::isIntel() ? inteluv::profilesDir() : ryzen::profilesDir()) + '/' + UNDERVOLT_PROFILE + ".json").isFile();
-        const bool gpu = QFileInfo(NVCURVE_PROFILES + '/' + UNDERVOLT_PROFILE + ".json").isFile();
+        const bool gpu = QFileInfo(nvcurveProfiles() + '/' + UNDERVOLT_PROFILE + ".json").isFile();
         auto tag = [](const char *what, bool found, bool on) {
             const char *c = !on ? theme::MUTED : found ? theme::OK : theme::WARN;
             return QStringLiteral("<span style='color:%1'>%2 %3</span>").arg(c, what, found ? tr("✓ found") : tr("✗ missing"));
@@ -2368,6 +2374,16 @@ QList<presetapprovals::Waiting> OptimizeTab::waitingApprovals(const QMap<QString
     }
     if (!why.isEmpty()) out.append({Waiting::Startup, boot.preset.isEmpty() ? tr("unnamed") : boot.preset, why, tr("Startup")});
     return out;
+}
+
+QString OptimizeTab::gameGpuProfile() {
+    const auto cfg = readJsonFile(configFile());
+    const bool used = cfg.value("undervolt_gpu").toBool() && cfg.value("game_scene").toString().isEmpty();
+    return used && QFile::exists(nvcurveProfiles() + '/' + UNDERVOLT_PROFILE + ".json") ? UNDERVOLT_PROFILE : QString();
+}
+
+void OptimizeTab::setOtherApprovals(int count) {
+    if (std::exchange(otherApprovals_, count) != count && studio_) studio_->refreshed();
 }
 
 void OptimizeTab::reviewPreset(const QString &name) {
