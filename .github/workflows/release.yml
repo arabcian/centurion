@@ -63,6 +63,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'schedule' && 'experimental' || '' }}
+          persist-credentials: false
       - name: Build, then install and start it in a clean container
         run: bash packaging/build-package.sh docker '${{ matrix.image }}' out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

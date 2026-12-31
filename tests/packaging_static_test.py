@@ -107,6 +107,9 @@ check(described <= flags, f'metadata.xml describes USE flags the ebuild does not
 # Flags with a description in Gentoo's own use.desc.
 check(flags - described <= {'X', 'clang', 'test', 'vulkan'}, f'USE flags without a description: {sorted(flags - described)}')
 
+package_job = read('.github/workflows/release.yml').split('\n  package:\n')[1].split('\n  draft-release:\n')[0]
+check('persist-credentials: false' in package_job, 'the package job leaves the checkout token where the containers can read it')
+
 if problems:
     raise SystemExit('\n'.join(problems))
 print(f'PASS: {len(bins)} binaries, {len(units)} services and {len(wanted)} documents are in every recipe, version {version}')
