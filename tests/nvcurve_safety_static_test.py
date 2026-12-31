@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """GPU-free source contract checks. Not a Rust compiler or hardware test."""
 from pathlib import Path
+import sys
 import unittest
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'gui/tests'))
+from sourcebody import body  # noqa: E402
 def src(p): return (ROOT / p).read_text()
 class Invariants(unittest.TestCase):
     def test_autoload_journal_requires_a_verified_apply(self):
@@ -20,9 +23,9 @@ class Invariants(unittest.TestCase):
         self.assertIn('unique_bus_inventory_only',g)
         self.assertIn('capture()? != ml',g)
         self.assertNotIn('nv.handle(i as u32)',g)
-        body=a[a.index('pub fn apply_profile_checked('):a.index('const AUTOLOAD_FAILURE_FILE')]
-        self.assertLess(body.index('gpu::require_single_profile_target(gpu_index)?'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
-        self.assertIn('out.point_plan = state.points.iter()',body)
+        fn=body(a,'fn apply_checked(')
+        self.assertLess(fn.index('gpu::require_single_profile_target(gpu_index)?'),fn.index('vfcurve::write_prepared_offsets(g, &changes'))
+        self.assertIn('out.point_plan = state.points.iter()',fn)
         self.assertIn('"points":out.point_plan',root)
         self.assertIn('device_before.is_none() || device_before != device_after',ops)
         self.assertIn('curveplan::validate(layout,points)',j)
@@ -95,26 +98,26 @@ class Invariants(unittest.TestCase):
 
     def test_scene_switch_touches_only_what_the_profile_sets(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile('):a.index('const AUTOLOAD_FAILURE_FILE')]
+        fn=body(a,'fn apply_checked(')
         # No VRAM-lock reset and no NVML power-limit default on an apply that does not ask for them.
-        self.assertNotIn('reset_mem_locked_clocks',body)
-        self.assertNotIn('.or(power.default_power_limit_w)',body)
+        self.assertNotIn('reset_mem_locked_clocks',fn)
+        self.assertNotIn('.or(power.default_power_limit_w)',fn)
         # Unchanged CT points are not re-sent; the core cap must be active before the new curve.
-        self.assertIn('let mut changes = changed_points(&deltas, &previous_offsets);',body)
-        self.assertLess(body.index('limits::set_gpu_locked_clocks(0, max, idx)'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
+        self.assertIn('let mut changes = changed_points(&deltas, &previous_offsets);',fn)
+        self.assertLess(fn.index('limits::set_gpu_locked_clocks(0, max, idx)'),fn.index('vfcurve::write_prepared_offsets(g, &changes'))
         # A rollback that changed the core cap goes to stock first, never to the old curve uncapped.
-        rev=a[a.index('fn revert_profile('):a.index('pub fn apply_profile(')]
+        rev=body(a,'fn revert_profile(')
         self.assertLess(rev.index('crate::ops::reset_vf_offsets_verified(t.nvapi, None)'),rev.index('limits::reset_gpu_locked_clocks(idx)'))
         # The previous curve returns only after its recorded cap is active again.
         self.assertLess(rev.index('limits::set_gpu_locked_clocks(min, max, idx)'),rev.index('vfcurve::restore_offsets_verified(g, previous)'))
 
     def test_core_curve_survives_the_memory_offset(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
-        body=a[a.index('pub fn apply_profile_checked('):a.index('const AUTOLOAD_FAILURE_FILE')]
+        fn=body(a,'fn apply_checked(')
         # The driver can drop the core offsets with the NVML memory offset: written again before the old cap goes.
-        self.assertLess(body.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),body.index('rewrite_dropped_core(&core'))
-        self.assertLess(body.index('rewrite_dropped_core(&core'),body.index('if cap.is_none() {'))
-        self.assertIn('vfcurve::verify_readback(&core, &offs)',body)
+        self.assertLess(fn.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),fn.index('rewrite_dropped_core(&core'))
+        self.assertLess(fn.index('rewrite_dropped_core(&core'),fn.index('if cap.is_none() {'))
+        self.assertIn('vfcurve::verify_readback(&core, &offs)',fn)
 
     def test_register_probe_on_by_default_and_locked(self):
         for f in ['crates/nvcurve/src/hal/sensors.rs','crates/nvcurve/src/bin/nvcurve-sensors.rs',
@@ -145,7 +148,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('pub fn reset_vf_offsets_verified(',s)
         self.assertIn('vfcurve::verify_readback(&zero, &now)',s)
         self.assertIn('ops::reset_vf_offsets_verified(a.gpu(), domain)',src('crates/nvcurve/src/bin/nvcurve.rs'))
-        reset_all=s.split('pub fn reset_everything_with(',1)[1].split('\n}\n',1)[0]
+        reset_all=body(s,'pub fn reset_everything_with(')
         curve_err=reset_all.split('Err(e) => {',1)[1].split('}\n    }',1)[0]
         self.assertIn('format!("V/F reset: {e}',curve_err); self.assertIn('return r;',curve_err)
         self.assertLess(reset_all.index('hw.curve()'),reset_all.index('hw.all_clock_offsets()'))

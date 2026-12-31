@@ -3,10 +3,13 @@
 These assert that important safety decisions remain wired in. They are NOT a
 substitute for cargo test or privileged / hardware integration tests.
 """
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'gui/tests'))
+from sourcebody import body  # noqa: E402
 
 def source(relative):
     return (ROOT / relative).read_text(encoding='utf-8')
@@ -49,7 +52,7 @@ class Audit20261119(unittest.TestCase):
 
     def test_cen02_queue_opens_before_rules_are_replaced(self):
         s = source(NET)
-        run = s[s.index('pub fn run_daemon()'):s.index('// ── helper ops')]
+        run = body(s, 'pub fn run_daemon()')
         self.assertLess(run.index('let queue = match Queue::open()'),
                         run.index('match load_or_degrade(&cfg'))
         self.assertNotIn('nft_remove();', run[:run.index('let queue = match Queue::open()')])
@@ -58,7 +61,7 @@ class Audit20261119(unittest.TestCase):
         s = source(TUNE)
         self.assertIn('const FIRMWARE_WRITE_LOCK:', s)
         self.assertIn('libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)', s)
-        writer = s[s.index('fn forked_firmware_write('):s.index('/// CCD topology for the GUI')]
+        writer = body(s, 'fn forked_firmware_write(')
         self.assertIn('libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32', writer)
         self.assertIn('libc::SYS_close_range, lock_fd as u32 + 1, u32::MAX, 0u32', writer)
         self.assertLess(writer.index('libc::_exit(libc::EIO)'), writer.index('libc::open(path.as_ptr()'))
@@ -84,7 +87,7 @@ class Audit20261119(unittest.TestCase):
 
     def test_cen07_reload_only_commits_policy_after_nft_transaction(self):
         s = source(NET)
-        block = s[s.index('if RELOAD.swap(false, Ordering::SeqCst) {'):s.index('// Pending log lines')]
+        block = body(s, 'if RELOAD.swap(false, Ordering::SeqCst)')
         self.assertLess(block.index('nft_load(&c, log_blocked)'), block.index('g.cfg = c;'))
         self.assertNotIn('std::mem::replace(&mut g.cfg, c)', block)
 
@@ -92,14 +95,14 @@ class Audit20261119(unittest.TestCase):
         s = source(TPROF)
         # A request that holds as a whole or not at all: nothing is written before every value has passed and the way
         # back is known, and one that does not hold takes everything back.
-        block = s[s.index('fn apply_whole('):s.index('fn apply_with(')]
+        block = body(s, 'fn apply_whole(')
         order = ['vet(ask.values', 'if results.iter().any(failed)', 'snapshot_replace(st, &plan, true)', 'trial::start(',
                  'restore_obsolete(st, ask.values)', 'write_rows(st, rows, false, Rule::Whole(&saved)', 'if !ok { return back(st, before,']
         self.assertEqual(sorted(order, key=block.index), order)
         self.assertIn('rollback_replace(st, before, &saved, out)', block)
         self.assertIn('if strict { apply_whole(st, ask) } else { apply_each(st, ask) }', s)
         # Risky settings of any other request: on record and with the timer running before the first of them is written.
-        block = s[s.index('fn try_rows('):s.index('fn mark_whole(')]
+        block = body(s, 'fn try_rows(')
         order = ['snapshot_replace(st, &plan, false)', 'trial::start(', 'write_rows(st, rows, false, Rule::Whole(&saved)', 'rollback_replace(st, before, &saved']
         self.assertEqual(sorted(order, key=block.index), order)
         self.assertIn('if out.get("rolled_back").is_some() { return out; }', s)
@@ -112,14 +115,14 @@ class Audit20261119(unittest.TestCase):
 
     def test_cen10_v3_requires_independent_reference_points(self):
         s = source(NV)
-        block = s[s.index('fn v3_agrees('):s.index('// ── Writers')]
+        block = body(s, 'fn v3_agrees(')
         self.assertIn('independent.len() >= 2', block)
         self.assertIn('anchors.iter().all(', block)
 
     def test_cen11_reload_error_is_separate_status(self):
         s = source(NET)
         self.assertIn('enum ReloadState { Applied, Failed, Pending }', s)
-        reply = s[s.index('fn reload_state('):s.index('pub fn run_daemon()')]
+        reply = body(s, 'fn reload_state(')
         self.assertRegex(reply, r'if a\["revision"\] != revision\s*\{\s*ReloadState::Pending')
         self.assertRegex(reply, r'if a\["error"\].is_string\(\)\s*\{\s*ReloadState::Failed')
         self.assertIn('v["reload_state"] = json!(', s)
