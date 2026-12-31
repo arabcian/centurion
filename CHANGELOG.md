@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Added: back and forward on the Optimizations page
+- An arrow at each side of the Apply key goes back to the view, group or preset you came from, and forward again, in both looks. It also leads back to
+  the page you opened Optimizations from. Changes that wait stay as they are, and nothing is written. *Alt+Left* and *Alt+Right* take the same steps now;
+  they went from page to page only.
+
 ### Security: a locked window applies approved NVIDIA profiles only
 - **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
   applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for

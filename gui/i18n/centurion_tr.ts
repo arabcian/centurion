@@ -16059,6 +16059,14 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message>
+            <source>Back to the page you came from (Alt+Left)</source>
+            <translation>Geldiğiniz sayfaya geri döner (Alt+Sol)</translation>
+        </message>
+        <message>
+            <source>Forward again (Alt+Right)</source>
+            <translation>Yeniden ileri gider (Alt+Sağ)</translation>
+        </message>
         <message><source>Also choose settings on researched estimates</source><translation>Araştırılmış tahminlerle de ayar seç</translation></message>
         <message><source>Some settings show in no benchmark. Autotune then weighs what documentation and published tests say, counts it less the more seldom it shows, and never trades stability for it. Applies to all goals.</source><translation>Bazı ayarların etkisi hiçbir testte görünmez. Otomatik ayar o zaman belgelerin ve yayımlanmış testlerin söylediğini tartar, seyrek görülen etkiyi daha az sayar ve bunun için kararlılıktan ödün vermez. Bütün hedefler için geçerlidir.</translation></message>
         <message><source>about %1 min left</source><translation>yaklaşık %1 dk kaldı</translation></message>

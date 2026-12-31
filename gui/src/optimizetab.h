@@ -58,6 +58,10 @@ public:
     QString presetDisplayName(const QString &name, bool *approved = nullptr) const;
     /// The same about an entry that shows the plain name: why it cannot be applied, or that a built-in one was changed.
     QString presetNote(const QString &name, bool *approved) const;
+    /// What is open on this page, for the history of the window; empty while the page has no rows yet.
+    QJsonObject place() const;
+    void openPlace(const QJsonObject &place);  ///< shows it again; writes nothing and drops nothing that waits
+    void setSteps(bool back, bool forward);    ///< whether there is a place to go to
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// The System tools page that has the setting ("network", "storage", "kernel"); empty: this tab.
@@ -122,6 +126,8 @@ Q_SIGNALS:
     void sceneRequested(const QString &name);  ///< show this scene on its page
     void settingRequested(const QString &key); ///< show this setting, on this page or in System tools
     void attentionRequested();                 ///< this page waits for an answer: bring the window up
+    void moved();                              ///< another view, group or preset may be open now: see place()
+    void stepRequested(int delta);             ///< back (-1) or forward (1) through the places the window remembers
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -131,6 +137,7 @@ protected:
 private:
     static constexpr const char *GROUPS[] = {"CPU", "Memory", "Scheduler", "Storage", "Network", "Devices", "Power", "Stability"};
     friend class optimizestudio::Page;
+    QPushButton *back_ = nullptr, *forward_ = nullptr;  // beside the key that applies
     optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
     bool settingsShown() const;
     static bool onBattery();

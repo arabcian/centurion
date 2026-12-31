@@ -1,6 +1,7 @@
 #pragma once
 #include <QDeadlineTimer>
 #include <QMainWindow>
+#include <QJsonObject>
 #include <QList>
 #include <QStringList>
 #include <functional>
@@ -115,6 +116,11 @@ private:
     void showQuickNavigator();
     void syncStatusChips();
     void refreshStatusChipTheme();
+    /// A page, and what was open on it (Optimizations only).
+    struct Visit { QWidget *page = nullptr; QJsonObject place; bool operator==(const Visit &) const = default; };
+    Visit currentVisit() const;
+    void recordVisit();
+    void syncHistoryKeys();              ///< the back and forward keys of Optimizations
     void stepPageHistory(int delta);
     void refreshCoSearchLock();
     QStringList activeOperations() const;
@@ -125,7 +131,8 @@ private:
     bool safeModeRunning_ = false;
     bool safeModePending_ = false;
     bool coSearchNavigationLocked_ = false;
-    QList<QWidget *> pageHistory_;
+    QList<Visit> pageHistory_;
+    QTimer *historyTimer_ = nullptr;
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;
     QTabWidget *tabs_ = nullptr;

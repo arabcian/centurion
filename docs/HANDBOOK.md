@@ -130,6 +130,8 @@ The new interface has four views: **Settings**, **Autotune**, **Presets** and **
 ### 7.1 Settings and presets
 **Change something:** *Settings* → pick a group at the left → change a value. It waits; nothing is written before **Apply**. *Essential* shows what most people need, *Changed* what waits or differs from stock, *All* everything this computer offers. A press on a name opens its panel at the right: what it does, the value now, stock, range and risk. *Discard* drops what waits.
 
+**Finding the way back:** the arrows at both sides of **Apply** (Classic: *Apply checked*) go back to the page, group or preset you came from, and forward again, also to another page of Centurion (*Alt+Left*, *Alt+Right*). They only show pages: what waits stays, and nothing is written.
+
 **Risky settings.** Every setting has a risk level: low, medium, high or critical. Low and medium ones are written at once and stay. High and critical ones are asked for first, each with what can happen, and a critical one needs its own tick (*I want to try this one*), else it is left out. They are tried for **20 seconds**: press **Keep** if sound, picture and mouse are fine, or *Take back now*. Without an answer the old values return; the harmless ones stay. A trial shows only what goes wrong at once, not what happens in sleep or under long load.
 
 **If the computer freezes in a trial,** the value is remembered as suspect. Scenes, games and startup do not write it any more, and its panel says so. They write a risky value only if you kept it once on this computer.
