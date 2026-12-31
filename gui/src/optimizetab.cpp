@@ -2622,15 +2622,15 @@ QJsonObject OptimizeTab::collectRun() const {
     return run;
 }
 
-/// The values centurion-boot-guard captured at the start of this boot, as they are in its file.
-static QJsonObject bootSnapshotValues() {
+/// What centurion-boot-guard captured at the start of this boot, as it is in its file.
+static QJsonObject bootSnapshot() {
     QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
     if (f.size() > 512 * 1024 || !f.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(f.readAll()).object().value("values").toObject();
+    return QJsonDocument::fromJson(f.readAll()).object();
 }
 
 QJsonObject OptimizeTab::bootDefaults() {
-    QJsonObject v = bootSnapshotValues();
+    QJsonObject v = bootSnapshot().value("values").toObject();
     for (const QString &k : v.keys()) if (isRadioSwitch(k)) v.remove(k);
     return v;
 }
@@ -2643,7 +2643,7 @@ QStringList OptimizeTab::repairRadioFill() {
     if (st.value(RADIO_REPAIR_DONE).toBool()) return {};
     // The raw snapshot, radio rows included (older captures stored them): a radio value equal to it in a
     // preset is what the fill put there.
-    const QJsonObject raw = bootSnapshotValues();
+    const QJsonObject raw = bootSnapshot().value("values").toObject();
     QStringList fixed;
     const QDir dir(presetsDir());
     for (const QString &fn : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
@@ -3910,8 +3910,7 @@ void OptimizeTab::restoreAll(bool confirm) {
 void OptimizeTab::returnToBootDefaults() {
     if (busy_) return;
     const QString title = tr("Return to boot-guard defaults");
-    QFile f(QStringLiteral("/var/lib/centurion/defaults.json"));
-    const QJsonObject snap = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    const QJsonObject snap = bootSnapshot();
     if (snap.value("values").toObject().isEmpty()) {
         QMessageBox::warning(this, title, tr("centurion-boot-guard has not captured boot defaults yet. Enable the centurion-boot-guard service and reboot once."));
         return;

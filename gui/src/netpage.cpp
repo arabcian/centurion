@@ -12,6 +12,7 @@
 #include "netfirewall.h"
 #include "netlookup.h"
 #include "netparts.h"
+#include "netrules.h"
 #include "privileged.h"
 #include "systools.h"
 #include "trafficchartdialog.h"
@@ -44,7 +45,6 @@
 #include <QHeaderView>
 #include <QHash>
 #include <QHideEvent>
-#include <QHostAddress>
 #include <QHostInfo>
 #include <QJsonDocument>
 #include <QLabel>
@@ -2104,22 +2104,6 @@ void NetPage::exportRules() {
     if (f.write((out.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8()) < 0 || !f.flush())
         QMessageBox::warning(this, tr("Export rules"), tr("Cannot write %1: %2").arg(file, f.errorString()));
 }
-
-namespace {
-// What netguard's parse_nets accepts: an address, a CIDR block, or "a - b" / "a-b" of one family.
-bool validNetEntry(const QString &e) {
-    QHostAddress a;
-    if (a.setAddress(e)) return true;
-    if (e.contains(QLatin1Char('/'))) {
-        const auto net = QHostAddress::parseSubnet(e);
-        return !net.first.isNull() && net.second >= 0;
-    }
-    const int dash = e.indexOf(QLatin1Char('-'));
-    if (dash <= 0) return false;
-    QHostAddress lo, hi;
-    return lo.setAddress(e.left(dash).trimmed()) && hi.setAddress(e.mid(dash + 1).trimmed()) && lo.protocol() == hi.protocol();
-}
-}  // namespace
 
 void NetPage::importRules() {
     const QString file = QFileDialog::getOpenFileName(this, tr("Import rules"), QDir::homePath(), tr("Text files (*.txt);;All files (*)"));
