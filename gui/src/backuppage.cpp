@@ -1782,61 +1782,69 @@ void BackupPage::previewRestore() {
     if (archive.isEmpty()) {
         QMessageBox::information(this, tr("Restore Preview"), tr("Select an archive first.")); return;
     }
-    if (kind == QLatin1String("config")) {
-        const auto identity = archiveIdentity(archive);
-        if (identity.isEmpty()) { finished(tr("Archive identity unavailable: %1").arg(archive), false); return; }
-        const auto show=[this, archive, identity](const QJsonObject &r) {
-            if (archiveIdentity(archive) != identity) { finished(tr("Archive changed or result identity unmatched: %1").arg(archive), false); return; }
-            if (!r.value("ok").toBool()) { finished(tr("Manifest unavailable: %1").arg(str(r,"error")),false); return; }
-            const auto manifest = r.value("manifest").toObject();
-            const auto contents = manifest.value("contents").toObject();
-            finished(tr("Manifest read; archive contents not verified."),true);
-            QDialog dlg(this); dlg.setObjectName(QStringLiteral("backupConfigurationRestore")); dlg.setWindowTitle(tr("Configuration Restore Preview")); dlg.resize(960,620);
-            auto *layout = new QVBoxLayout(&dlg);
-            const bool listed=r.value("advisory").toBool() && r.value("members").isArray();
-            auto *hint = new QLabel(listed?tr("Archive members only; candidates are not verified restore actions. Archive modes are not target permissions. No target access or extraction was performed. Existing files absent from the archive are not deleted by configuration restore."):tr("Read-only manifest. File-level replacement and permissions are not established by this manifest. Existing files not present in the archive are not deleted by configuration restore."));
-            hint->setWordWrap(true); layout->addWidget(hint);
-            auto *tree = new QTreeWidget; tree->setHeaderLabels({tr("Scope"),tr("Declared entries"),tr("Restore target")});
-            auto *root = new QTreeWidgetItem(tree,{QFileInfo(archive).fileName()});
-            const auto add = [&](const char *key, const QString &scope, const QString &target) {
-                const auto count = contents.value(QLatin1String(key));
-                new QTreeWidgetItem(root,{scope,count.isDouble() ? QString::number(count.toInteger()) : tr("Unknown"),target});
-            };
-            add("user_config",tr("User configuration"),QStringLiteral("~/.config"));
-            add("user_state",tr("User state"),tr("Not restored"));
-            add("system",tr("System configuration"),tr("System configuration directories"));
-            add("system_profile",tr("System profile"),tr("Not restored"));
-            root->setExpanded(true); tree->header()->setSectionResizeMode(QHeaderView::ResizeToContents); layout->addWidget(tree);
-            if(listed){
-                auto *search=new QLineEdit;search->setPlaceholderText(tr("Filter archive members…"));layout->addWidget(search);
-                auto *members=new QTreeWidget;members->setHeaderLabels({tr("Archive path"),tr("Type"),tr("Bytes"),tr("Archive mode"),tr("Restore scope")});
-                members->setAlternatingRowColors(true);members->setUniformRowHeights(true);members->header()->setSectionResizeMode(0,QHeaderView::Stretch);
-                const auto rows=r.value("members").toArray();
-                for(const auto &v:rows){const auto m=v.toObject();const auto scope=str(m,"scope"),kind=str(m,"kind");
-                    const auto label=scope==QLatin1String("user_candidate")?tr("User candidate"):scope==QLatin1String("system_candidate")?tr("System candidate"):tr("Not restored");
-                    const auto type=kind==QLatin1String("file")?tr("File"):kind==QLatin1String("directory")?tr("Directory"):tr("Link (not followed)");
-                    auto *row=new QTreeWidgetItem(members,{str(m,"path"),type,QString::number(m.value("bytes").toInteger()),str(m,"archive_mode"),label});row->setToolTip(0,str(m,"path"));
-                }
-                connect(search,&QLineEdit::textChanged,members,[members](const QString &q){for(int i=0;i<members->topLevelItemCount();++i){auto *row=members->topLevelItem(i);row->setHidden(!row->text(0).contains(q,Qt::CaseInsensitive)&&!row->text(4).contains(q,Qt::CaseInsensitive));}});
-                layout->addWidget(members,3);
-            }
-            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
-            connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); dlg.exec();
-        };
-        run({{"op","config_preview"},{"archive",archive}},false,tr("Reading archive members…"),[this,archive,identity,show](const QJsonObject &r){
-            if(r.value("ok").toBool()){show(r);return;}
-            if(archiveIdentity(archive)!=identity){show(r);return;}
-            // Preserve compatibility with the old helper, not a fallback for
-            // unsafe archives, cancelled jobs or a failed integrity check.
-            const QString error=str(r,"error");
-            const bool legacy=error==QLatin1String("unknown op: config_preview")||error==QLatin1String("configuration preview supports gzip or uncompressed tar");
-            if(legacy && QMessageBox::question(this,tr("File-level preview unavailable"),tr("%1\nRead the declared manifest only instead?").arg(error))==QMessageBox::Yes)
-                run({{"op","config_inspect"},{"archive",archive}},false,tr("Reading configuration manifest…"),show);
-            else finished(tr("Manifest unavailable: %1").arg(str(r,"error")),false);
-        });
-        return;
+    if (kind == QLatin1String("config")) previewConfig(archive);
+    else if (kind == QLatin1String("system")) previewImageChain(archive);
+}
+
+void BackupPage::previewConfig(const QString &archive) {
+    const auto identity = archiveIdentity(archive);
+    if (identity.isEmpty()) { finished(tr("Archive identity unavailable: %1").arg(archive), false); return; }
+    const auto show=[this, archive, identity](const QJsonObject &r) {
+        if (archiveIdentity(archive) != identity) { finished(tr("Archive changed or result identity unmatched: %1").arg(archive), false); return; }
+        if (!r.value("ok").toBool()) { finished(tr("Manifest unavailable: %1").arg(str(r,"error")),false); return; }
+        showConfigPreview(archive, r);
+    };
+    run({{"op","config_preview"},{"archive",archive}},false,tr("Reading archive members…"),[this,archive,identity,show](const QJsonObject &r){
+        if(r.value("ok").toBool()){show(r);return;}
+        if(archiveIdentity(archive)!=identity){show(r);return;}
+        // Preserve compatibility with the old helper, not a fallback for
+        // unsafe archives, cancelled jobs or a failed integrity check.
+        const QString error=str(r,"error");
+        const bool legacy=error==QLatin1String("unknown op: config_preview")||error==QLatin1String("configuration preview supports gzip or uncompressed tar");
+        if(legacy && QMessageBox::question(this,tr("File-level preview unavailable"),tr("%1\nRead the declared manifest only instead?").arg(error))==QMessageBox::Yes)
+            run({{"op","config_inspect"},{"archive",archive}},false,tr("Reading configuration manifest…"),show);
+        else finished(tr("Manifest unavailable: %1").arg(str(r,"error")),false);
+    });
+}
+
+void BackupPage::showConfigPreview(const QString &archive, const QJsonObject &r) {
+    const auto manifest = r.value("manifest").toObject();
+    const auto contents = manifest.value("contents").toObject();
+    finished(tr("Manifest read; archive contents not verified."),true);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("backupConfigurationRestore")); dlg.setWindowTitle(tr("Configuration Restore Preview")); dlg.resize(960,620);
+    auto *layout = new QVBoxLayout(&dlg);
+    const bool listed=r.value("advisory").toBool() && r.value("members").isArray();
+    auto *hint = new QLabel(listed?tr("Archive members only; candidates are not verified restore actions. Archive modes are not target permissions. No target access or extraction was performed. Existing files absent from the archive are not deleted by configuration restore."):tr("Read-only manifest. File-level replacement and permissions are not established by this manifest. Existing files not present in the archive are not deleted by configuration restore."));
+    hint->setWordWrap(true); layout->addWidget(hint);
+    auto *tree = new QTreeWidget; tree->setHeaderLabels({tr("Scope"),tr("Declared entries"),tr("Restore target")});
+    auto *root = new QTreeWidgetItem(tree,{QFileInfo(archive).fileName()});
+    const auto add = [&](const char *key, const QString &scope, const QString &target) {
+        const auto count = contents.value(QLatin1String(key));
+        new QTreeWidgetItem(root,{scope,count.isDouble() ? QString::number(count.toInteger()) : tr("Unknown"),target});
+    };
+    add("user_config",tr("User configuration"),QStringLiteral("~/.config"));
+    add("user_state",tr("User state"),tr("Not restored"));
+    add("system",tr("System configuration"),tr("System configuration directories"));
+    add("system_profile",tr("System profile"),tr("Not restored"));
+    root->setExpanded(true); tree->header()->setSectionResizeMode(QHeaderView::ResizeToContents); layout->addWidget(tree);
+    if(listed){
+        auto *search=new QLineEdit;search->setPlaceholderText(tr("Filter archive members…"));layout->addWidget(search);
+        auto *members=new QTreeWidget;members->setHeaderLabels({tr("Archive path"),tr("Type"),tr("Bytes"),tr("Archive mode"),tr("Restore scope")});
+        members->setAlternatingRowColors(true);members->setUniformRowHeights(true);members->header()->setSectionResizeMode(0,QHeaderView::Stretch);
+        const auto rows=r.value("members").toArray();
+        for(const auto &v:rows){const auto m=v.toObject();const auto scope=str(m,"scope"),kind=str(m,"kind");
+            const auto label=scope==QLatin1String("user_candidate")?tr("User candidate"):scope==QLatin1String("system_candidate")?tr("System candidate"):tr("Not restored");
+            const auto type=kind==QLatin1String("file")?tr("File"):kind==QLatin1String("directory")?tr("Directory"):tr("Link (not followed)");
+            auto *row=new QTreeWidgetItem(members,{str(m,"path"),type,QString::number(m.value("bytes").toInteger()),str(m,"archive_mode"),label});row->setToolTip(0,str(m,"path"));
+        }
+        connect(search,&QLineEdit::textChanged,members,[members](const QString &q){for(int i=0;i<members->topLevelItemCount();++i){auto *row=members->topLevelItem(i);row->setHidden(!row->text(0).contains(q,Qt::CaseInsensitive)&&!row->text(4).contains(q,Qt::CaseInsensitive));}});
+        layout->addWidget(members,3);
     }
-    if (kind != QLatin1String("system")) return;
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); dlg.exec();
+}
+
+void BackupPage::previewImageChain(const QString &archive) {
     // Metadata is advisory only; the privileged restore helper validates the actual chain again.
     QHash<QString,QString> capturedIdentities;
     const auto safeInfo = [&capturedIdentities](const QString &path) -> QJsonObject {

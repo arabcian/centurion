@@ -113,6 +113,9 @@ private:
     void systemRestore();
     void runSystemRestore(QJsonObject req, const QString &target, const QString &name);
     void previewRestore();
+    void previewConfig(const QString &archive);
+    void showConfigPreview(const QString &archive, const QJsonObject &r);
+    void previewImageChain(const QString &archive);
     void verifySelected();
     // Automatic configuration backup + system image reminder (the GUI lives in the tray, so no scheduler is needed).
     void autoTick();
