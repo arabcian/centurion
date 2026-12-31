@@ -64,7 +64,9 @@
  * ryzen-co-helper, amdgpu-helper, legion-gpu-helper, legion-profile-helper, nvcurve-root-helper,
  * fwattr-helper) stay password-free here, but refuse those writes themselves unless the Centurion window
  * that runs them was unlocked with the user's PIN (centurion_helpers::unlock). That includes the preset store
- * (preset_save / preset_delete in tune-helper). Reads, stored presets (tune-profile-helper) and the boot services are not affected.
+ * (preset_save / preset_delete in tune-helper). A stored preset or
+ * profile applied by hand needs the unlocked window too; scenes and game mode apply approved ones without it. Reads,
+ * resets and the boot services are not affected.
  *
  * Single tier (no install-time choice): a wheel or sudo admin, local and
  * active, runs the helpers without a password. There is no longer a "security

@@ -460,10 +460,10 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bDef->setToolTip(tr("Toggle this profile as the boot-time auto-load profile"));
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
     auto *bApplyProf = new QPushButton(tr("Apply Profile"));
-    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is. Available while the GUI is locked."));
+    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is. Asks for the unlock PIN while the window is locked."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
         const QString n = profiles_->currentData().toString();
-        if (!n.isEmpty()) applyNamedProfile(n);
+        if (!n.isEmpty()) unlock::Manager::instance().requestUnlockFor(this, [this, n] { applyNamedProfile(n); });
     });
     auto *bDel = new QPushButton(tr("Delete"));
     bDel->setObjectName("btnDanger");

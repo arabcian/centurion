@@ -830,7 +830,8 @@ Port of `nvcurve_gui.py` (embedded mode), same nvcurve-root-helper ops and
   constants, so they always read N/A).
 - The first curve read (which may raise a polkit prompt) happens on first
   show, not at startup.
-- "Apply Profile" button applies a saved profile directly (`apply_named_profile`);
+- "Apply Profile" button applies a saved profile directly (`apply_named_profile`), only from the window unlocked with the PIN.
+  That also approves the profile for scenes and game mode, which send `"scene": true` and get no other profile;
   selecting a profile in the combo only loads it into the editor, as before.
 - Ctrl+click toggles a point, Shift+click selects the range from the last clicked point
   (Ctrl+Shift adds it), Ctrl/Shift+drag on empty space box-selects (added to the selection), Ctrl+A selects all, Shift+↑/↓ steps 15 MHz.
@@ -851,7 +852,8 @@ came up during the sysfs review, as one tab backed by a Rust root helper.
     crates/centurion-helpers/src/bin/tune-helper  pkexec target: apply / restore / boost / boot
     crates/centurion-helpers/src/bin/tune-helper.rs is also built as tune-profile-helper (Cargo [[bin]]): only
     apply_preset (values from the root-owned store /etc/centurion/presets, by name) / restore / release /
-    boost / boot / tools. Raw values and driver options stay in tune-helper, which accepts them through pkexec
+    boost / boot / tools. apply_preset by hand (any mode but "game") needs the unlocked window like a raw value; game mode
+    and scenes apply approved presets without it. Raw values and driver options stay in tune-helper, which accepts them through pkexec
     only from the Centurion window unlocked with the user's PIN (crates/centurion-helpers/src/unlock.rs).
     It is also built as tune-admin-helper (polkit com.centurion.tune.admin, password every time): set_boot,
     calibrate_now, calibrate_on_boot, wakeup_set, set_wireless_pm_lock and pin_set. preset_save/delete stay in tune-helper,
