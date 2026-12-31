@@ -25,6 +25,8 @@
 //!     unlocked window (the GUI does that only for an apply the user started: Scenes tab, tray) adds its digest;
 //!     every other scene step (power source, login, resume, D-Bus, shortcut, or any step while the window is
 //!     closed) is accepted only if its digest is already in the list.
+//!   * So a locked window writes nothing the user has not approved, and everything they have, also by hand: Optimizations
+//!     presets from the root-owned store, CPU and NVIDIA profiles by digest (`gpu_profile_request`). Resets stay open.
 //!     "scene_approvals" (tune-profile-helper) tells the user which of their steps are in it, without changing it.
 //!   * Not through pkexec (boot services, the daemon, root-run centurion-calibrate, sudo): nothing to gate.
 
@@ -43,6 +45,8 @@ const LOCK_NAME: &str = "unlock";
 const APPROVED_FILE: &str = "/etc/centurion/scene-approved.json";
 /// Newest digests kept per user (each scene has a handful of steps; edits add new ones).
 const MAX_APPROVED: usize = 512;
+/// The saved NVIDIA profiles (nvcurve-root-helper writes them).
+pub const GPU_PROFILES: &str = "/etc/nvcurve/profiles";
 const ROUNDS: u32 = 20_000;
 /// Free tries before the waits start.
 const FREE_FAILURES: u32 = 4;
@@ -171,6 +175,15 @@ pub fn payload_digest(req: &Value) -> String {
     hex(&crate::bootlogo::sha256(v.to_string().as_bytes()))
 }
 
+/// A saved NVIDIA profile as the gate and the approval list see it: named by the request, with the digest of the values in
+/// the root-owned file, so that a profile saved again with other values waits for approval again. Null: no such file.
+pub fn gpu_profile_request(dir: &str, name: &Value) -> Value {
+    let values = name.as_str().filter(|n| !n.starts_with('.') && !n.contains('/'))
+        .and_then(|n| crate::read_root_file(&format!("{dir}/{n}.json"), 256 * 1024))
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    values.map_or(Value::Null, |v| json!({"op": "apply_named_profile", "name": name, "values": payload_digest(&v)}))
+}
+
 const APPROVAL_REQUIRED: &str = "this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window";
 
 #[derive(Debug, PartialEq)]
@@ -282,7 +295,10 @@ fn approvals_in(store: &Value, uid: u32, req: &Value) -> Value {
     };
     if !store.is_object() { return json!({"ok": false, "error": "existing scene approvals could not be read"}); }
     let known: std::collections::HashSet<&str> = store[uid.to_string()].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    json!({"ok": true, "approved": payloads.iter().map(|p| known.contains(payload_digest(p).as_str())).collect::<Vec<_>>()})
+    json!({"ok": true, "approved": payloads.iter().map(|p| {
+        let digest = if p["op"] == "apply_named_profile" { payload_digest(&gpu_profile_request(GPU_PROFILES, &p["name"])) } else { payload_digest(p) };
+        known.contains(digest.as_str())
+    }).collect::<Vec<_>>()})
 }
 
 /// {"op":"unlock","pin":"1234"} through pkexec: the process that ran pkexec gets the grant.
@@ -435,6 +451,25 @@ mod tests {
         assert_eq!(approvals_in(&json!([]), 1000, &query)["ok"], false);
         assert_eq!(approvals_in(&store, 1000, &json!({"payloads": ["x"]}))["ok"], false);
         assert_eq!(approvals_in(&store, 1000, &json!({}))["ok"], false);
+    }
+
+    #[test]
+    fn a_gpu_profile_is_approved_with_its_values() {
+        if unsafe { libc::geteuid() } != 0 { return; }  // only root-owned files count
+        let dir = std::env::temp_dir().join(format!("centurion-gpu-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (at, name) = (dir.to_str().unwrap(), json!("GAMING"));
+        let save = |text: &str| {
+            let file = dir.join("GAMING.json");
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            payload_digest(&gpu_profile_request(at, &name))
+        };
+        let approved = save(r#"{"name":"GAMING","mem_offset_mhz":500}"#);
+        assert_eq!(approved, save(r#"{ "mem_offset_mhz": 500, "name": "GAMING" }"#), "saved again unchanged");
+        assert_ne!(approved, save(r#"{"name":"GAMING","mem_offset_mhz":900}"#), "edited");
+        for bad in [json!("other"), json!("../GAMING"), json!(1), Value::Null] { assert_eq!(gpu_profile_request(at, &bad), Value::Null); }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

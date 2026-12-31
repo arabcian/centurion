@@ -460,7 +460,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bDef->setToolTip(tr("Toggle this profile as the boot-time auto-load profile"));
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
     auto *bApplyProf = new QPushButton(tr("Apply Profile"));
-    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is. Available while the GUI is locked."));
+    bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is. While the window is locked, a new or changed profile asks for the unlock PIN."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
         const QString n = profiles_->currentData().toString();
         if (!n.isEmpty()) applyNamedProfile(n);
@@ -1480,7 +1480,7 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         const bool hardwareWrite = apply || op.startsWith(QStringLiteral("reset_")) ||
             op == QStringLiteral("set_gpu_clocklock") || op == QStringLiteral("set_vram_memlock") ||
             op == QStringLiteral("set_powermizer") || op == QStringLiteral("keep_gpu_trial");
-        if (hardwareWrite && !r.ok()) {
+        if (hardwareWrite && !r.ok() && !r.json.value("locked").toBool()) {  // refused for the PIN: nothing was written
             curveReadbackValid_ = false;
             log(tr("GPU state is not verified after the failed operation. Read Curve before editing again."));
         }
@@ -2493,7 +2493,13 @@ void NvidiaTab::applyNamedProfile(const QString &name, Told done) {
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "apply_named_profile"}, {"request_id", t0}, {"name", name}, {"trial",trial_->wanted()}}, QString(), "Could not apply '" + name + "'",
               [this, t0, name, done](bool ok, const QJsonObject &reply) {
-        if (!ok) { if (done) done(false, reply.value("error").toString()); return; }
+        if (!ok) {
+            if (done) done(false, reply.value("error").toString());
+            // From this page: only root knows whether the profile is approved, so the PIN is asked for once it said no.
+            else if (reply.value("locked").toBool() && !unlock::Manager::instance().unlocked())
+                QTimer::singleShot(0, this, [this, name] { unlock::Manager::instance().requestUnlockFor(this, [this, name] { applyNamedProfile(name); }); });
+            return;
+        }
         curveReadbackValid_ = false;
         startTrial(t0);
         if (done) done(true, {});

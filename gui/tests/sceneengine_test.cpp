@@ -1464,6 +1464,10 @@ int sceneEngineTest(int argc, char **argv) {
             "command":"/bin/true c","studio":{"before":"/bin/true b","after":"/bin/true a","exit":"/bin/true x"}})");
         scene("K", R"({"studio":{"parent":"B"}})");  // what a child inherits needs the same approvals
         scene("T", R"({"tuning":{"profile":"Mine"}})");
+        scene("G", R"({"gpu_curve":{"profile":"UV"}})");
+        const auto curve = e.approvalRequests(*scenes::load("G"), {});
+        CHECK(curve.size() == 1 && curve.first().step == "GPU curve"
+              && curve.first().payload == QJsonObject({{"op", "apply_named_profile"}, {"name", "UV"}}));
         const auto needed = e.approvalRequests(*scenes::resolve(*scenes::load("B")), FwattrTab::discover());
         QStringList steps;
         for (const auto &request : needed) steps << request.step;
@@ -1500,6 +1504,23 @@ int sceneEngineTest(int argc, char **argv) {
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":60},"cpu_curve":{"profile":"UV"},"command":"/bin/true c"})");
         const auto changed = find(collect(), Waiting::Scene, "B");
         CHECK(changed.contains("Firmware limits") && !changed.contains("CPU curve") && !changed.contains("Command"));
+        // Root decides what a locked window may write. The GPU curve that waits asks for the approval like the other steps.
+        CHECK(find(report, Waiting::Scene, "G").contains("GPU curve"));
+        e.apply("G", "manual");
+        CHECK(e.approveSteps_);
+        idle(e);
+        CHECK(e.gpuDeferApprove_);
+        // The GPU profile of a game start is listed only while a game start would apply it, and until it was applied by hand.
+        CHECK(find(collect(), Waiting::GameGpu, "GAMING").isEmpty());
+        put(root + "/config/fixture-nvcurve/GAMING.json", "{}");
+        put(OptimizeTab::configFile(), R"({"undervolt_gpu":true,"game_scene":"B"})");
+        CHECK(find(collect(), Waiting::GameGpu, "GAMING").isEmpty());
+        put(OptimizeTab::configFile(), R"({"undervolt_gpu":true})");
+        report = collect();
+        CHECK(!find(report, Waiting::GameGpu, "GAMING").isEmpty());
+        // The count on the Presets page takes in everything but the presets, which the page counts itself.
+        CHECK(window.optimize_->otherApprovals() == std::count_if(report.waiting.cbegin(), report.waiting.cend(), [](const Waiting &w) { return w.kind != Waiting::Preset && w.kind != Waiting::Startup; }));
+        CHECK(window.optimize_->otherApprovals() > 1);
         // The window: opens once, lists the rows and names the page of the chosen one.
         window.showApprovalList();
         window.showApprovalList();
@@ -1514,7 +1535,8 @@ int sceneEngineTest(int argc, char **argv) {
         for (int i = 0; i < table->topLevelItemCount(); ++i) {
             table->setCurrentItem(table->topLevelItem(i));
             const auto kind = table->topLevelItem(i)->data(0, Qt::UserRole).toInt();
-            CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve" : "Open Optimizations"));
+            CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve"
+                                  : kind == Waiting::GameGpu ? "Open GPU Curve" : "Open Optimizations"));
         }
     } else if (test == "optionswindow") {  // Scene options of the Experimental interface
         scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80},"fan_table":[1,1,2,2,3,4,5,6,7,8]})");

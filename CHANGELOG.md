@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Security: a locked window applies approved NVIDIA profiles only
+- **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
+  applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for
+  the page, the tray, scenes and game mode. A profile saved with other values waits for approval again.
+- **After this update, apply each NVIDIA profile you use once from the unlocked window**: the ones in scenes, and "GAMING" for game mode. *Waiting for
+  approval…* lists both, and its count in Optimizations → Presets includes them. Apply Profile asks for the PIN when the profile is not approved.
+
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
 

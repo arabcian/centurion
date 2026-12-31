@@ -835,7 +835,8 @@ Port of `nvcurve_gui.py` (embedded mode), same nvcurve-root-helper ops and
   constants, so they always read N/A).
 - The first curve read (which may raise a polkit prompt) happens on first
   show, not at startup.
-- "Apply Profile" button applies a saved profile directly (`apply_named_profile`);
+- "Apply Profile" button applies a saved profile directly (`apply_named_profile`). From the window unlocked with the PIN
+  that approves the profile's values; until they change it can be applied while locked too, by hand, by scenes and by game mode;
   selecting a profile in the combo only loads it into the editor, as before.
 - Ctrl+click toggles a point, Shift+click selects the range from the last clicked point
   (Ctrl+Shift adds it), Ctrl/Shift+drag on empty space box-selects (added to the selection), Ctrl+A selects all, Shift+↑/↓ steps 15 MHz.
