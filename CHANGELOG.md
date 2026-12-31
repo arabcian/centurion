@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed: packages and the clang build
+- **`install-clang.sh` works again.** It stopped with "Permission denied" before it built anything, because `install.sh` is not marked as executable.
+- **Clang PGO:** when the training leaves a profile that `llvm-profdata` cannot read, the installer builds without it, as it already does when there is
+  no profile. It used to stop.
+- **`centurion-health-collector`** gets the same hardening as the window: stack protector, FORTIFY, full RELRO, CET. Only the Arch, Fedora and Gentoo
+  packages had some of it, from the distribution's own flags.
+- **Arch:** the `centurion` package builds the current main (22e41bc). Neither package makes an empty `-debug` package any more.
+- **Fedora:** the helpers are built without the debug information that rpm removed again.
+- **Arch, Fedora, Debian:** Python 3, which the hardware report (`centurion-collect`) needs, is an optional or recommended package now.
+- **Gentoo:** `metadata.xml` describes `USE=clang` and is valid again.
+
 ### Backported from experimental
 
 #### Security: a locked window applies approved NVIDIA profiles only

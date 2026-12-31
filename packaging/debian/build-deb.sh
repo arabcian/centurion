@@ -34,7 +34,7 @@ Priority: optional
 Homepage: https://github.com/arabcian/centurion
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $libs, polkitd, pkexec, hicolor-icon-theme
-Recommends: qt6-wayland, nftables, pigz, zstd, libvulkan1, pulseaudio-utils
+Recommends: qt6-wayland, nftables, pigz, zstd, libvulkan1, pulseaudio-utils, python3
 Suggests: mangohud, age, mosquitto-clients, libkscreen-bin, wlr-randr, x11-xserver-utils, x11-xkb-utils, brightnessctl, iw, ethtool, traceroute, whois, lm-sensors, dmidecode, smartmontools, nvme-cli, pciutils, usbutils, linux-cpupower | linux-tools-generic, numactl, fwupd, mokutil, memtester, vulkan-tools, mesa-utils
 Description: power, fan, undervolt and lighting control for Lenovo Legion laptops
  Qt 6 tray application with Rust root helpers for Lenovo Legion (and related)

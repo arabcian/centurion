@@ -2,11 +2,13 @@
 <!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
 <pkgmetadata>
 	<maintainer type="person">
+		<email>arabcian@users.noreply.github.com</email>
 		<name>Cihan</name>
 	</maintainer>
 	<use>
 		<flag name="acpi-call">Pull in <pkg>sys-power/acpi_call</pkg> for GPU power limits, the custom fan curve, GPU mode and EC sensors</flag>
 		<flag name="backup">Pull in <pkg>app-arch/pigz</pkg>, <pkg>app-arch/zstd</pkg> and <pkg>app-crypt/age</pkg> for fast and encrypted Health → Backups</flag>
+		<flag name="clang">Build the GUI with <pkg>llvm-core/clang</pkg> and <pkg>llvm-core/lld</pkg> instead of GCC, and link the Rust helpers with them</flag>
 		<flag name="diagnostics">Pull in the tools behind Health → System tools (dmidecode, smartmontools, nvme-cli, pciutils, usbutils, cpupower, numactl, fwupd, mokutil, memtester, vulkan-tools, mesa-progs)</flag>
 		<flag name="kde">Pull in <pkg>kde-plasma/libkscreen</pkg> for the refresh rate in Scenes and place Quick Settings on Plasma Wayland with <pkg>kde-plasma/layer-shell-qt</pkg></flag>
 		<flag name="lto">Enable link-time optimization for the GUI and Rust helpers</flag>

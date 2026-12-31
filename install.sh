@@ -123,10 +123,11 @@ if (( BUILD )); then
         rm -rf "$rt"
         prof=gui/build-pgo/profile
         if compgen -G "$prof/*.profraw" >/dev/null; then    # clang
-            as_user "$PROFDATA" merge -o "$prof/default.profdata" "$prof"/*.profraw
+            # An unreadable profile (killed run, llvm-profdata of another version) counts as none.
+            as_user "$PROFDATA" merge -o "$prof/default.profdata" "$prof"/*.profraw || rm -rf "$prof"
         fi
         if [[ -z $(find "$prof" -type f 2>/dev/null | head -1) ]]; then
-            echo "!! training produced no profile — building without PGO" >&2
+            echo "!! training produced no usable profile — building without PGO" >&2
             gui_cmake gui/build ""
         else
             gui_cmake gui/build use

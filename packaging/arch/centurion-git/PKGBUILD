@@ -28,6 +28,7 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'xorg-setxkbmap: keyboard layout of the lighting preview on X11'
             'brightnessctl: Scenes → screen brightness without logind'
             'vulkan-icd-loader: GPU test'
+            'python: hardware report (centurion-collect)'
             'iw: Wi-Fi settings in Optimize and Health → Network'
             'ethtool: Ethernet settings in Optimize'
             'traceroute: Health → Network lookups'
@@ -47,7 +48,9 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'vulkan-tools: Health → System tools'
             'mesa-utils: Health → System tools')
 install=centurion.install
-options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
+# !lto: the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers.
+# !debug: the binaries are stripped before makepkg sees them, so a -debug package would be empty.
+options=('!lto' '!debug')
 source=("centurion::git+$url.git")
 sha256sums=('SKIP')
 
