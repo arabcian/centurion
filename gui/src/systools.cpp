@@ -194,6 +194,50 @@ QString findExe(const QString &name) {
     return p;
 }
 
+struct Captured {
+    QString text;             // stdout and stderr, at most MAX_OUT bytes
+    bool started = true;
+    bool succeeded = false;   // ended by itself with code 0
+    bool truncated = false;
+};
+
+/// Runs one read-only command and hands over what it printed. It is killed after CMD_TIMEOUT_MS; `done` is not called
+/// once `owner` is gone. `plainLocale`: in the C locale, for output that is parsed or quoted.
+void captureCommand(QObject *owner, const QString &exe, const QStringList &args, bool plainLocale, std::function<void(const Captured &)> done) {
+    auto *p = new QProcess(owner);
+    consolelog::watch(p);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    if (plainLocale) {
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+        p->setProcessEnvironment(env);
+    }
+    struct Output { QByteArray bytes; bool truncated = false; };
+    const auto output = std::make_shared<Output>();
+    auto drain = [p, output] {
+        while (p->bytesAvailable() > 0) {
+            const QByteArray chunk = p->read(65536);
+            if (chunk.isEmpty()) break;
+            const auto room = qMax<qsizetype>(0, MAX_OUT - output->bytes.size());
+            output->bytes.append(chunk.left(room));
+            if (chunk.size() > room) output->truncated = true;
+        }
+    };
+    QObject::connect(p, &QProcess::readyRead, owner, drain);
+    QObject::connect(p, &QProcess::finished, owner, [p, output, drain, done](int code, QProcess::ExitStatus status) {
+        drain();
+        p->deleteLater();
+        done({QString::fromUtf8(output->bytes), true, code == 0 && status == QProcess::NormalExit, output->truncated});
+    });
+    QObject::connect(p, &QProcess::errorOccurred, owner, [p, done](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        p->deleteLater();
+        done({{}, false, false, false});
+    });
+    QTimer::singleShot(CMD_TIMEOUT_MS, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
+    p->start(exe, args);
+}
+
 QString readFile(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("(cannot read %1)\n").arg(path);
@@ -397,28 +441,17 @@ void showModuleInfo(QWidget *parent, const QString &input) {
         if (!guardDlg) return;
         if (i >= names.size()) { text->moveCursor(QTextCursor::Start); return; }
         const QString name = names.at(i);
-        auto *p = new QProcess(guardDlg);
-        consolelog::watch(p);
-        p->setProcessChannelMode(QProcess::MergedChannels);
-        auto env = QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
-        p->setProcessEnvironment(env);
-        QPointer<QProcess> guard(p);
-        QObject::connect(p, &QProcess::finished, guardDlg, [text, p, name, params, next, i](int code, QProcess::ExitStatus st) {
-            QString out = QStringLiteral("$ modinfo %1\n").arg(name) + QString::fromUtf8(p->readAll().left(MAX_OUT)).trimmed() + QLatin1Char('\n');
-            if (st != QProcess::NormalExit || code != 0) out += tl("(modinfo failed: no such module on this kernel?)") + QLatin1Char('\n');
-            out += params(name);
-            text->appendPlainText(out);
-            p->deleteLater();
+        captureCommand(guardDlg, exe, {QStringLiteral("--"), name}, true, [text, name, params, next, i](const Captured &c) {
+            if (!c.started) {
+                text->appendPlainText(QStringLiteral("$ modinfo %1\n(failed to start)\n").arg(name));
+            } else {
+                QString out = QStringLiteral("$ modinfo %1\n").arg(name) + c.text.trimmed() + QLatin1Char('\n');
+                if (!c.succeeded) out += tl("(modinfo failed: no such module on this kernel?)") + QLatin1Char('\n');
+                out += params(name);
+                text->appendPlainText(out);
+            }
             (*next)(i + 1);
         });
-        QObject::connect(p, &QProcess::errorOccurred, guardDlg, [text, p, name, next, i](QProcess::ProcessError e) {
-            if (e != QProcess::FailedToStart) return;
-            text->appendPlainText(QStringLiteral("$ modinfo %1\n(failed to start)\n").arg(name));
-            p->deleteLater();
-            (*next)(i + 1);
-        });
-        QTimer::singleShot(CMD_TIMEOUT_MS, p, [guard] { if (guard && guard->state() != QProcess::NotRunning) guard->kill(); });
-        p->start(exe, {QStringLiteral("--"), name});
     };
     // Breaks the self-reference once the dialog is gone.
     QObject::connect(dlg, &QObject::destroyed, [next] { *next = nullptr; });
@@ -1077,50 +1110,23 @@ private:
             step(i + 1);
             return;
         }
-        auto *p = new QProcess(this);
-        consolelog::watch(p);
-        p->setProcessChannelMode(QProcess::MergedChannels);
-        if (shown == QLatin1String("lspci -nnk") || shown == QLatin1String("lscpu -e") ||
-            shown == QLatin1String("lsmod") || shown == QLatin1String("lsusb") || shown == QLatin1String("free -b")) {
-            auto env = QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
-            p->setProcessEnvironment(env);
-        }
-        QPointer<QProcess> guard(p);
-        struct Capture { QByteArray bytes; bool truncated = false; };
-        const auto captured = std::make_shared<Capture>();
-        auto drain = [p,captured] {
-            while (p->bytesAvailable() > 0) {
-                const QByteArray chunk = p->read(65536);
-                if (chunk.isEmpty()) break;
-                const auto room = qMax<qsizetype>(0, MAX_OUT-captured->bytes.size());
-                captured->bytes.append(chunk.left(room));
-                if (chunk.size() > room) captured->truncated = true;
+        const bool structured = shown == QLatin1String("lspci -nnk") || shown == QLatin1String("lscpu -e") ||
+            shown == QLatin1String("lsmod") || shown == QLatin1String("lsusb") || shown == QLatin1String("free -b");
+        captureCommand(this, exe, c.mid(1), structured, [this, i, shown, structured](const Captured &result) {
+            if (!result.started) {
+                out_ += "$ " + shown + "\n(failed to start)\n\n";
+                step(i + 1);
+                return;
             }
-        };
-        connect(p, &QProcess::readyRead, this, drain);
-        connect(p, &QProcess::finished, this, [this, p, i, shown, captured, drain](int code, QProcess::ExitStatus status) {
-            drain();
-            const QString output = QString::fromUtf8(captured->bytes);
-            out_ += "$ " + shown + '\n' + output + '\n';
-            const bool valid = code == 0 && status == QProcess::NormalExit && !captured->truncated;
+            out_ += "$ " + shown + '\n' + result.text + '\n';
+            const bool valid = result.succeeded && !result.truncated;
             if (!valid) out_ += QCoreApplication::translate("systools", "(command failed or output was truncated)") + QLatin1Char('\n');
             // Only the successful actual command section feeds an adapter. A
             // forged delimiter in arbitrary raw command output cannot create one.
-            if (valid && (shown == QLatin1String("lspci -nnk") || shown == QLatin1String("lscpu -e") ||
-                shown == QLatin1String("lsmod") || shown == QLatin1String("lsusb") || shown == QLatin1String("free -b")) &&
-                !output.startsWith(QStringLiteral("$ ")) && !output.contains(QStringLiteral("\n$ ")))
-                structuredCapture_ = QStringLiteral("$ ") + shown + QLatin1Char('\n') + output;
-            p->deleteLater();
+            if (valid && structured && !result.text.startsWith(QStringLiteral("$ ")) && !result.text.contains(QStringLiteral("\n$ ")))
+                structuredCapture_ = QStringLiteral("$ ") + shown + QLatin1Char('\n') + result.text;
             step(i + 1);
         });
-        connect(p, &QProcess::errorOccurred, this, [this, p, i, shown](QProcess::ProcessError e) {
-            if (e != QProcess::FailedToStart) return;
-            out_ += "$ " + shown + "\n(failed to start)\n\n";
-            p->deleteLater();
-            step(i + 1);
-        });
-        QTimer::singleShot(CMD_TIMEOUT_MS, p, [guard] { if (guard && guard->state() != QProcess::NotRunning) guard->kill(); });
-        p->start(exe, c.mid(1));
     }
 
     Spec spec_;
@@ -1264,34 +1270,13 @@ private:
         const QString key = c.join(QLatin1Char(' '));
         const QString exe = findExe(c.first());
         if (exe.isEmpty()) { outputs_.insert(key, QString()); step(i + 1); return; }
-        auto *p = new QProcess(this);
-        consolelog::watch(p);
-        p->setProcessChannelMode(QProcess::MergedChannels);
-        auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("LC_ALL"),QStringLiteral("C")); p->setProcessEnvironment(env);
-        QPointer<QProcess> guard(p);
-        struct Capture { QByteArray bytes; bool truncated=false; };
-        const auto capture=std::make_shared<Capture>();
-        auto drain=[p,capture]{while(p->bytesAvailable()>0){const auto chunk=p->read(65536);if(chunk.isEmpty())break;
-            const auto room=qMax<qsizetype>(0,MAX_OUT-capture->bytes.size());capture->bytes+=chunk.left(room);
-            if(chunk.size()>room)capture->truncated=true;}};
-        connect(p,&QProcess::readyRead,this,drain);
-        connect(p, &QProcess::finished, this, [this, p, i, key, capture, drain](int code, QProcess::ExitStatus st) {
-            drain();
-            const bool valid=st==QProcess::NormalExit&&code==0&&!capture->truncated;
-            const auto output=QString::fromUtf8(capture->bytes);
-            outputs_.insert(key,valid?output:QString());
-            rawOutputs_.insert(key,valid?output:output+QLatin1Char('\n')+QCoreApplication::translate("systools","(command failed or output was truncated)"));
-            p->deleteLater();
+        captureCommand(this, exe, c.mid(1), true, [this, i, key](const Captured &result) {
+            const bool valid = result.succeeded && !result.truncated;
+            outputs_.insert(key, valid ? result.text : QString());
+            if (result.started)
+                rawOutputs_.insert(key, valid ? result.text : result.text + QLatin1Char('\n') + QCoreApplication::translate("systools", "(command failed or output was truncated)"));
             step(i + 1);
         });
-        connect(p, &QProcess::errorOccurred, this, [this, p, i, key](QProcess::ProcessError e) {
-            if (e != QProcess::FailedToStart) return;
-            outputs_.insert(key, QString());
-            p->deleteLater();
-            step(i + 1);
-        });
-        QTimer::singleShot(CMD_TIMEOUT_MS, p, [guard] { if (guard && guard->state() != QProcess::NotRunning) guard->kill(); });
-        p->start(exe, c.mid(1));
     }
     void finish() {
         if (code_ == QLatin1String("S18")) {  // kernelConfig() may wait for zcat: not on the GUI thread
