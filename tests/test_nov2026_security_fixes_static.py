@@ -77,9 +77,13 @@ class Audit20261119(unittest.TestCase):
     def test_cen05_failed_intel_profile_does_not_commit_applied(self):
         s = source(UV)
         self.assertIn('fn fully_applied(', s)
-        self.assertIn('if fully_applied(&result) { rebase_alarm(&mut alarm_saved, p); hold_live = true; hold_retry.reset(); }', s)
-        for written in ('full', 'reset'):
-            self.assertIn('if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &%s); applied = Some(ac); retry.reset(); }' % written, s)
+        write = body(s, 'fn apply_and_record(')
+        self.assertIn('let applied = fully_applied(&result);', write)
+        self.assertIn('if applied { rebase_alarm(&mut self.alarm_saved, p); retry.reset(); } else { retry.failed(&result); }', write)
+        # Only a full write in force counts: the scene's profile, and the source of the boot configuration.
+        self.assertIn('self.hold_live = self.writes.apply_and_record(p, ', body(s, 'fn serve_scene('))
+        boot = body(s, 'if self.writes.apply_and_record(&full, src, ')
+        self.assertIn('self.applied = Some(ac);', boot)
         self.assertIn('self.exhausted = self.n >= Self::TRIES || result["state"] == "unknown";', s)
 
     def test_cen06_restore_tar_nonzero_is_error(self):
