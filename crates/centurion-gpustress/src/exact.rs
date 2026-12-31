@@ -120,13 +120,7 @@ impl Known {
 
     fn record(&self, d: &ash::Device, cmd: vk::CommandBuffer, pipeline: vk::Pipeline, slot: usize, params: [u32; 9], groups: (u32, u32)) {
         let offset = slot as u32 * REGION as u32;
-        // SAFETY: recording into a command buffer `Ctx::send` has begun, with handles made by `new`.
-        unsafe {
-            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
-            d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[self.set], &[offset, offset]);
-            d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &ctx::bytes(params));
-            d.cmd_dispatch(cmd, groups.0, groups.1, 1);
-        }
+        ctx::dispatch(d, cmd, self.layout, pipeline, self.set, &[offset, offset], params, groups);
     }
 
     /// Writes the table (`mask` + 1 words) unless told to stop. Nothing else may be in flight.
