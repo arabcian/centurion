@@ -684,29 +684,37 @@ fn parse_power_limits(text: &str) -> Option<(i64, i64, Option<f64>)> {
 /// fallback for an attribute that has disappeared from sysfs.
 const VERIFIED_FILE: &str = "/var/lib/centurion/wmae-verified.json";
 
-/// Key tying a WMAE verification to this exact machine + BIOS.
-/// This model and BIOS. The GUI marks its range cache with the same text (fwattrtab.cpp rangeCacheMachine).
+/// This model and BIOS: ties a recorded firmware observation to them. The GUI marks its range cache with the same text (fwattrtab.cpp rangeCacheMachine).
 pub fn verify_key() -> String {
     let d = |n: &str| std::fs::read_to_string(format!("/sys/class/dmi/id/{n}")).map(|s| s.trim().to_owned()).unwrap_or_default();
     format!("{}|{}", d("product_name"), d("bios_version"))
 }
 
+/// The list `field` of a root-owned record; empty when the file was written on another machine or BIOS.
+fn keyed_list(file: &str, field: &str) -> Vec<Value> {
+    crate::read_root_file(file, 4096).and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|v| v["key"].as_str() == Some(verify_key().as_str()))
+        .and_then(|v| v[field].as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn write_keyed_list(file: &str, field: &str, list: Value) {
+    let rec = json!({"key": verify_key(), field: list});
+    let _ = crate::secure_dir("/var/lib/centurion")
+        .and_then(|_| crate::write_root_file(file, rec.to_string().as_bytes()));
+}
+
 /// Feature ids whose WMAE read-back matched sysfs on this machine/BIOS.
 /// Recorded by the helper itself (root-owned), never taken from the GUI.
 fn verified_ids() -> Vec<u32> {
-    crate::read_root_file(VERIFIED_FILE, 4096).and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(|v| v["key"].as_str() == Some(verify_key().as_str()))
-        .and_then(|v| v["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect()))
-        .unwrap_or_default()
+    keyed_list(VERIFIED_FILE, "ids").iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect()
 }
 
 fn record_verified(id: u32) {
     let mut ids = verified_ids();
     if ids.contains(&id) { return; }
     ids.push(id);
-    let rec = json!({"key": verify_key(), "ids": ids});
-    let _ = crate::secure_dir("/var/lib/centurion")
-        .and_then(|_| crate::write_root_file(VERIFIED_FILE, rec.to_string().as_bytes()));
+    write_keyed_list(VERIFIED_FILE, "ids", json!(ids));
 }
 
 fn use_wmae(f: &Feat) -> bool { owned_by_wmae(f) || (f.id != 0 && sysfs_read(f.attr).is_none()) }
@@ -828,6 +836,22 @@ fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
     zero_firmware_range(min, max) || read_i64(&dir.join("current_value")) == Some(live)
 }
 
+/// Every instance of a data block (its query path and instance count), parsed. None with no instance or more than
+/// `max`. One unreadable instance voids the whole list: a feature could then look "not listed" only because its
+/// entry failed to parse.
+fn wmi_instances<T>((path, n): (String, u32), max: u32, parse: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+    if n == 0 || n > max { return None; }
+    (0..n).map(|i| parse(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)).collect()
+}
+
+/// wmi_instances() of a firmware table by GUID, read through acpi_call.
+fn wmi_table<T>(guid: &str, load_module: bool, parse: fn(&str) -> Option<T>) -> Option<Vec<T>> {
+    let block = crate::wmi::wmi_query_path(guid).ok()?;
+    if load_module && !acpi_available() { modprobe_acpi_call(); }
+    if !acpi_available() { return None; }
+    wmi_instances(block, 256, parse)
+}
+
 /// LENOVO_DISCRETE_DATA: the values the firmware accepts for a limit it gives no range for, one
 /// {u32 id, u32 value} per instance; ids carry the Custom mode (0xFF) in their second byte.
 const DISCRETE_GUID: &str = "91433B17-B7B7-4640-BB40-34C67349FBEC";
@@ -853,11 +877,7 @@ fn discrete_values() -> Option<&'static [(u32, i64)]> {
     D.get_or_init(|| {
         let cached = crate::read_root_file(DISCRETE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<(u32, i64)>>(&t).ok());
         if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
-        let (path, n) = crate::wmi::wmi_query_path(DISCRETE_GUID).ok()?;
-        if !acpi_available() { modprobe_acpi_call(); }
-        if !acpi_available() || n == 0 || n > 256 { return None; }
-        // One unreadable entry voids the list, as in read_capdata00().
-        let list = (0..n).map(|i| parse_discrete(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)).collect::<Option<Vec<_>>>()?;
+        let list = wmi_table(DISCRETE_GUID, true, parse_discrete)?;
         let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(DISCRETE_CACHE, json!(list).to_string().as_bytes()));
         Some(list)
     }).as_deref()
@@ -898,11 +918,7 @@ fn range_list() -> Option<&'static [RangeRow]> {
     R.get_or_init(|| {
         let cached = crate::read_root_file(RANGE_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Vec<RangeRow>>(&t).ok());
         if cached.as_ref().is_some_and(|v| !v.is_empty()) { return cached; }
-        let (path, n) = crate::wmi::wmi_query_path(RANGE_GUID).ok()?;
-        if !acpi_available() { modprobe_acpi_call(); }
-        if !acpi_available() || n == 0 || n > 256 { return None; }
-        // One unreadable entry voids the list, as in read_capdata00().
-        let list = (0..n).map(|i| parse_range(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)).collect::<Option<Vec<_>>>()?;
+        let list = wmi_table(RANGE_GUID, true, parse_range)?;
         let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(RANGE_CACHE, json!(list).to_string().as_bytes()));
         Some(list)
     }).as_deref()
@@ -1493,15 +1509,7 @@ fn parse_capdata00(reply: &str) -> Option<Cap> {
 }
 
 fn read_capdata00(load_module: bool) -> Option<Vec<Cap>> {
-    let (path, n) = crate::wmi::wmi_query_path(CAPDATA00_GUID).ok()?;
-    if load_module && !acpi_available() { modprobe_acpi_call(); }
-    if !acpi_available() || n == 0 || n > 256 { return None; }
-    let mut v = Vec::with_capacity(n as usize);
-    for i in 0..n {
-        // One unreadable instance makes the whole list untrustworthy: a feature
-        // could then look "not listed" only because its entry failed to parse.
-        v.push(parse_capdata00(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)?);
-    }
+    let v = wmi_table(CAPDATA00_GUID, load_module, parse_capdata00)?;
     // An all-zero table is a firmware stub, not a list.
     if v.iter().all(|c| c.id == 0) { return None; }
     Some(v)
@@ -1642,19 +1650,14 @@ const KEY_FLIP: &str = "flip_to_start";
 const UNSUPPORTED_FILE: &str = "/var/lib/centurion/toggle-unsupported.json";
 
 fn unsupported_keys() -> Vec<String> {
-    crate::read_root_file(UNSUPPORTED_FILE, 4096).and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(|v| v["key"].as_str() == Some(verify_key().as_str()))
-        .and_then(|v| v["keys"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()))
-        .unwrap_or_default()
+    keyed_list(UNSUPPORTED_FILE, "keys").iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()
 }
 
 fn record_unsupported(key: &str) {
     let mut keys = unsupported_keys();
     if keys.iter().any(|k| k == key) { return; }
     keys.push(key.to_owned());
-    let rec = json!({"key": verify_key(), "keys": keys});
-    let _ = crate::secure_dir("/var/lib/centurion")
-        .and_then(|_| crate::write_root_file(UNSUPPORTED_FILE, rec.to_string().as_bytes()));
+    write_keyed_list(UNSUPPORTED_FILE, "keys", json!(keys));
 }
 
 fn wmae_toggle_offered(t: &WmaeToggle) -> bool {
@@ -1767,13 +1770,12 @@ const LIGHTING_DATA_GUID: &str = "4DD5BD84-15A9-47E2-AD65-CC61A5C62FD0";
 
 /// (id, control, type) of the lights; None when the table is missing or not fully readable.
 fn lights_listed() -> Option<Vec<[u8; 3]>> {
-    let (path, n) = if acpi_fake().is_some() { (format!("{FALLBACK_DEV}.WQA4"), 4) }
+    let block = if acpi_fake().is_some() { (format!("{FALLBACK_DEV}.WQA4"), 4) }
                     else { crate::wmi::wmi_query_path(LIGHTING_DATA_GUID).ok()? };
-    if n == 0 || n > 32 { return None; }
-    (0..n).map(|i| match parse_buf(&acpi_raw_read(&format!("{path} 0x{i:x}")).ok()?)[..] {
+    wmi_instances(block, 32, |reply| match parse_buf(reply)[..] {
         [id, control, kind, ..] => Some([id, control, kind]),
         _ => None,
-    }).collect()
+    })
 }
 
 /// Whether to offer a firmware light. The white keyboard backlight needs the table's word, and is never
