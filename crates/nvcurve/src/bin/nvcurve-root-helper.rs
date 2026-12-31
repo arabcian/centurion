@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const PROFILES_DIR: &str = "/etc/nvcurve/profiles";
+const PROFILES_DIR: &str = centurion_helpers::unlock::GPU_PROFILES;
 const RESULT_DIR: &str = "/run/nvcurve-gui";
 const READ_RESULT: &str = "nvcurve_read.json";
 const APPLY_RESULT: &str = "nvcurve_apply_result.json";
@@ -403,16 +403,21 @@ fn dispatch(op: &str) -> Option<fn(&Obj) -> OpResult> {
 }
 
 /// Ops that put a new value on the GPU or change what loads at boot: only from the Centurion window that was
-/// unlocked with the PIN (centurion_helpers::unlock). Reads and resets are not. A scene or game mode may repeat a stored
-/// profile that was applied from the unlocked window before (`authorization`). The boot service is `nvcurve autoload`.
+/// unlocked with the PIN (centurion_helpers::unlock). Reads and resets are not. A stored profile
+/// that was applied from the unlocked window before is approved (`authorization`). The boot service is `nvcurve autoload`.
 const NEW_VALUE_OPS: &[&str] = &["apply_gpu_offsets", "apply_named_profile", "run_gpu_autoload", "set_powermizer", "set_vram_memlock",
                                  "set_gpu_clocklock", "write_nvcurve_profile", "set_default_gpu_profile"];
 
-/// What the PIN gate is asked about. A stored profile is approved by its name alone (its values change only through the
-/// unlocked window); applying it by hand needs that window and approves it for scenes, like a saved CPU profile.
+/// What the PIN gate is asked about. A stored profile counts with its values: applying it by hand from the unlocked window
+/// approves them, and until they change it can be applied while locked too, by hand or by a scene, like a saved CPU profile.
 fn authorization(op: &str, payload: &Value) -> Value {
     if op != "apply_named_profile" { return payload.clone(); }
-    json!({"op": op, "name": payload["name"], "scene": true, "approve": payload["scene"] != true || payload["approve"] == true})
+    let mut request = centurion_helpers::unlock::gpu_profile_request(PROFILES_DIR, &payload["name"]);
+    if request.is_object() {
+        request["scene"] = json!(true);
+        request["approve"] = json!(payload["scene"] != true || payload["approve"] == true);
+    }
+    request
 }
 
 /// Ops that change the GPU's live state. While centurion-calibrate holds the machine
@@ -549,16 +554,8 @@ mod tests {
     fn stored_profiles_need_the_window_or_an_approval() {
         assert!(NEW_VALUE_OPS.contains(&"apply_named_profile") && NEW_VALUE_OPS.contains(&"run_gpu_autoload"));
         assert!(!NEW_VALUE_OPS.iter().any(|op| op.starts_with("reset") || op.starts_with("keep") || op.starts_with("read")));
-        // By hand: needs the unlocked window, whatever else the request says.
-        let by_hand = authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"A","trial":true,"request_id":"x"}));
-        assert_eq!(by_hand, json!({"op":"apply_named_profile","name":"A","scene":true,"approve":true}));
-        // A scene: only a profile that was applied from the unlocked window before.
-        let scene = authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"A","scene":true}));
-        assert_eq!(scene["approve"], false);
-        let digest = centurion_helpers::unlock::payload_digest;
-        assert_eq!(digest(&by_hand), digest(&scene));
-        assert_eq!(digest(&scene), digest(&json!({"op":"apply_named_profile","name":"A"})), "what the window asks scene_approvals about");
-        assert_ne!(digest(&scene), digest(&authorization("apply_named_profile", &json!({"name":"B","scene":true}))));
+        // No such file: nothing to approve, so only the unlocked window gets past the gate.
+        assert_eq!(authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"centurion test, no such profile","scene":true})), Value::Null);
         let typed = json!({"op":"set_powermizer","mode":"auto"});
         assert_eq!(authorization("set_powermizer", &typed), typed);
     }

@@ -23,10 +23,10 @@
 //!     user's home, so another program could edit one and wait for it to be applied automatically. Root keeps a
 //!     per-user list of approved payload digests (APPROVED_FILE): a step sent with "approve": true from the
 //!     unlocked window (the GUI does that only for an apply the user started: Scenes tab, tray) adds its digest;
-//!     that needs the unlocked window even for approved values. Every other scene step (power source, login, resume,
-//!     D-Bus, shortcut, or any step while the window is closed) is accepted only if its digest is already in the list.
-//!   * A stored preset or profile applied by hand (tune-helper "apply_preset", nvcurve-root-helper
-//!     "apply_named_profile") is a write like any other: only from the unlocked window.
+//!     every other scene step (power source, login, resume, D-Bus, shortcut, or any step while the window is
+//!     closed) is accepted only if its digest is already in the list.
+//!   * So a locked window writes nothing the user has not approved, and everything they have, also by hand: Optimizations
+//!     presets from the root-owned store, CPU and NVIDIA profiles by digest (`gpu_profile_request`). Resets stay open.
 //!     "scene_approvals" (tune-profile-helper) tells the user which of their steps are in it, without changing it.
 //!   * Not through pkexec (boot services, the daemon, root-run centurion-calibrate, sudo): nothing to gate.
 
@@ -45,6 +45,8 @@ const LOCK_NAME: &str = "unlock";
 const APPROVED_FILE: &str = "/etc/centurion/scene-approved.json";
 /// Newest digests kept per user (each scene has a handful of steps; edits add new ones).
 const MAX_APPROVED: usize = 512;
+/// The saved NVIDIA profiles (nvcurve-root-helper writes them).
+pub const GPU_PROFILES: &str = "/etc/nvcurve/profiles";
 const ROUNDS: u32 = 20_000;
 /// Free tries before the waits start.
 const FREE_FAILURES: u32 = 4;
@@ -173,6 +175,15 @@ pub fn payload_digest(req: &Value) -> String {
     hex(&crate::bootlogo::sha256(v.to_string().as_bytes()))
 }
 
+/// A saved NVIDIA profile as the gate and the approval list see it: named by the request, with the digest of the values in
+/// the root-owned file, so that a profile saved again with other values waits for approval again. Null: no such file.
+pub fn gpu_profile_request(dir: &str, name: &Value) -> Value {
+    let values = name.as_str().filter(|n| !n.starts_with('.') && !n.contains('/'))
+        .and_then(|n| crate::read_root_file(&format!("{dir}/{n}.json"), 256 * 1024))
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    values.map_or(Value::Null, |v| json!({"op": "apply_named_profile", "name": name, "values": payload_digest(&v)}))
+}
+
 const APPROVAL_REQUIRED: &str = "this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window";
 
 #[derive(Debug, PartialEq)]
@@ -183,11 +194,12 @@ enum Verdict { Allow, Approve(String) }
 fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u64) -> bool, req: &Value,
           approved: impl Fn(&str) -> bool) -> Result<Verdict, &'static str> {
     if !pin_set { return Err("no unlock PIN is set: set one in Centurion (the lock button), then unlock to write new values"); }
-    // The root-owned approval belongs to the authenticated uid and survives GUI restarts. It serves automatic steps
-    // only: "approve" marks an apply the user started, and that needs the unlocked window even for approved values.
+    // The root-owned approval belongs to the authenticated uid and survives GUI restarts.
+    // A manual apply can request approval too: replay an existing entry before checking the PIN grant.
     let scene_digest = (req["scene"] == true).then(|| payload_digest(req));
     if let Some(digest) = &scene_digest {
-        if req["approve"] != true { return if approved(digest) { Ok(Verdict::Allow) } else { Err(APPROVAL_REQUIRED) }; }
+        if approved(digest) { return Ok(Verdict::Allow); }
+        if req["approve"] != true { return Err(APPROVAL_REQUIRED); }
     }
     let Some(g) = grant else { return Err("Centurion is locked: unlock it with your PIN (the lock button) to write new values") };
     let (Some(gpid), Some(gstart), Some(guid)) = (g["pid"].as_i64(), g["start"].as_u64(), g["uid"].as_u64()) else {
@@ -198,7 +210,7 @@ fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u6
     }
     let window_open = g["scenes_only"] != true;
     if !window_open { return Err("Centurion is locked (the window was closed): unlock it with your PIN to write new values"); }
-    Ok(scene_digest.filter(|d| !approved(d)).map_or(Verdict::Allow, Verdict::Approve))
+    Ok(scene_digest.map_or(Verdict::Allow, Verdict::Approve))
 }
 
 fn approved_list(uid: u32) -> Vec<String> {
@@ -283,7 +295,10 @@ fn approvals_in(store: &Value, uid: u32, req: &Value) -> Value {
     };
     if !store.is_object() { return json!({"ok": false, "error": "existing scene approvals could not be read"}); }
     let known: std::collections::HashSet<&str> = store[uid.to_string()].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    json!({"ok": true, "approved": payloads.iter().map(|p| known.contains(payload_digest(p).as_str())).collect::<Vec<_>>()})
+    json!({"ok": true, "approved": payloads.iter().map(|p| {
+        let digest = if p["op"] == "apply_named_profile" { payload_digest(&gpu_profile_request(GPU_PROFILES, &p["name"])) } else { payload_digest(p) };
+        known.contains(digest.as_str())
+    }).collect::<Vec<_>>()})
 }
 
 /// {"op":"unlock","pin":"1234"} through pkexec: the process that ran pkexec gets the grant.
@@ -439,6 +454,25 @@ mod tests {
     }
 
     #[test]
+    fn a_gpu_profile_is_approved_with_its_values() {
+        if unsafe { libc::geteuid() } != 0 { return; }  // only root-owned files count
+        let dir = std::env::temp_dir().join(format!("centurion-gpu-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (at, name) = (dir.to_str().unwrap(), json!("GAMING"));
+        let save = |text: &str| {
+            let file = dir.join("GAMING.json");
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            payload_digest(&gpu_profile_request(at, &name))
+        };
+        let approved = save(r#"{"name":"GAMING","mem_offset_mhz":500}"#);
+        assert_eq!(approved, save(r#"{ "mem_offset_mhz": 500, "name": "GAMING" }"#), "saved again unchanged");
+        assert_ne!(approved, save(r#"{"name":"GAMING","mem_offset_mhz":900}"#), "edited");
+        for bad in [json!("other"), json!("../GAMING"), json!(1), Value::Null] { assert_eq!(gpu_profile_request(at, &bad), Value::Null); }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn scene_steps_need_approved_values() {
         let open = json!({"pid": 4242, "start": 99, "uid": 1000});
         let closed = json!({"pid": 4242, "start": 99, "uid": 1000, "scenes_only": true});
@@ -455,10 +489,7 @@ mod tests {
         assert_eq!(decide(true, Some(&closed), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, Some(&open), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &step, known), Ok(Verdict::Allow));
-        // Started by the user: approved or not, only while the window is unlocked.
-        assert!(decide(true, None, 1000, gui, &user_started, known).is_err());
-        assert!(decide(true, Some(&closed), 1000, gui, &user_started, known).is_err());
-        assert_eq!(decide(true, Some(&open), 1000, gui, &user_started, known), Ok(Verdict::Allow));
+        assert_eq!(decide(true, None, 1000, gui, &user_started, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &edited, known), Err(APPROVAL_REQUIRED));
         assert!(decide(true, None, 1001, gui, &step, none).is_err());
         // Someone edited the file: new values, not approved, refused even while the window is open.

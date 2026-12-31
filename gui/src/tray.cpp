@@ -922,25 +922,14 @@ void Tray::rebuild() {
         });
     }
 
-    // Saved profiles and presets write to the hardware: like a fan speed, only from the unlocked window (unlock.rs).
-    const bool canApply = unlock::Manager::instance().unlocked();
-    const auto unlockEntry = [this, canApply](QMenu *menu, const QString &page) {
-        if (canApply) return;
-        QAction *locked = menu->addAction(sessionLockIcon(false), tr("Unlock in the window to apply"), this, [this, page] { win_->showTab(page); });
-        locked->setProperty(TrayMenu::CLOSES, true);
-    };
-
     // Ryzen (AMD only — the window has no Ryzen tab on Intel)
     if (RyzenTab *ryzen = win_->ryzen()) {
     QMenu *rm = menu_->addMenu(curveIcon(glyph::CPU, "Ryzen Curve", "wrench"), tr("CPU Curve"));
     rm->setEnabled(!privileged::coSearchActive());
     const QStringList rnames = ryzen->savedProfileNames();
     if (rnames.isEmpty()) disabledEntry(rm, tr("(no saved profiles)"));
-    else unlockEntry(rm, QStringLiteral("Ryzen Curve"));
-    for (const QString &n : rnames) {
-        QAction *entry = rm->addAction(entryIcon(trayicons::CURVE, "wrench"), savedName(n));
-        entry->setEnabled(canApply);
-        connect(entry, &QAction::triggered, this, [this, n] {
+    for (const QString &n : rnames)
+        connect(rm->addAction(entryIcon(trayicons::CURVE, "wrench"), savedName(n)), &QAction::triggered, this, [this, n] {
             // Straight from the profile file, like a scene: loading it into the tab first replaced
             // unsaved values in the editor and could open a modal box behind the hidden window.
             if (!claimCooldown()) return;
@@ -948,7 +937,6 @@ void Tray::rebuild() {
                 notify(tr("CPU Curve"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
             });
         });
-    }
     rm->addSeparator();
     connect(rm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset curve")), &QAction::triggered, this, [this, ryzen] {
         if (privileged::coSearchActive()) { notify(tr("CPU Curve"), privileged::coSearchUnavailable()); return; }
@@ -964,17 +952,13 @@ void Tray::rebuild() {
         QMenu *im = menu_->addMenu(areaIcon(glyph::CPU, theme::INFO, "lens"), tr("CPU Undervolt (Intel)"));
         const QStringList inames = intel->savedProfileNames();
         if (inames.isEmpty()) disabledEntry(im, tr("(no saved profiles)"));
-        else unlockEntry(im, QStringLiteral("Intel Undervolt"));
-        for (const QString &n : inames) {
-            QAction *entry = im->addAction(entryIcon(trayicons::CURVE, "lens"), savedName(n));
-            entry->setEnabled(canApply);
-            connect(entry, &QAction::triggered, this, [this, n] {
+        for (const QString &n : inames)
+            connect(im->addAction(entryIcon(trayicons::CURVE, "lens"), savedName(n)), &QAction::triggered, this, [this, n] {
                 if (!claimCooldown()) return;
                 win_->scenes()->applyCpuProfile(n, false, [this, n](bool ok, const QString &m) {
                     notify(tr("CPU undervolt"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
                 });
             });
-        }
         im->addSeparator();
         connect(im->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset voltages")), &QAction::triggered, this, [this, intel] {
             if (intel->operationActive()) { notify(tr("CPU undervolt"), tr("Still applying the previous change — try again in a moment.")); return; }
@@ -990,14 +974,10 @@ void Tray::rebuild() {
     const QStringList nnames = nv->profileNames();
     const QString def = nv->defaultProfileName();
     if (nnames.isEmpty()) disabledEntry(nm, tr("(no saved profiles)"));
-    else unlockEntry(nm, QStringLiteral("NVIDIA Curve"));
-    for (const QString &n : nnames) {
-        QAction *entry = nm->addAction(entryIcon(trayicons::CURVE, "card"), savedName(n) + (n == def ? QStringLiteral("  ★") : QString()));
-        entry->setEnabled(canApply);
-        connect(entry, &QAction::triggered, this, [this, n] {
+    for (const QString &n : nnames)
+        connect(nm->addAction(entryIcon(trayicons::CURVE, "card"), savedName(n) + (n == def ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, n] {
             if (claimCooldown()) applyGpuProfile(tr("GPU Curve"), n);
         });
-    }
     nm->addSeparator();
     connect(nm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset All")), &QAction::triggered, this, [this, nv] {
         if (!claimCooldown()) return;
@@ -1013,7 +993,6 @@ void Tray::rebuild() {
     QMenu *om = menu_->addMenu(areaIcon(glyph::TUNE, theme::FG_DIM, "disk"), tr("Optimizations"));
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
-    unlockEntry(om, QStringLiteral("Optimizations"));
     for (const QString &n : opt->presetNames()) {
         bool approved = false;
         QAction *action;
@@ -1028,7 +1007,7 @@ void Tray::rebuild() {
             if (n == game) label += QStringLiteral("  ★");
             action = om->addAction(label);
         }
-        action->setEnabled(approved && canApply);
+        action->setEnabled(approved);
         connect(action, &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
             const auto applied = opt->applyNamedPreset(n);

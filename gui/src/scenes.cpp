@@ -819,10 +819,6 @@ bool scenes::profileInUse() {
 }
 
 SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadAuto()) {
-    // Locked while a scene runs or its GPU curve waits: what is left goes on with approved values only.
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool unlocked) {
-        if (!unlocked) approveSteps_ = gpuDeferApprove_ = false;
-    });
     powerTimer_ = new QTimer(this);
     powerTimer_->setInterval(POWER_POLL_MS);
     connect(powerTimer_, &QTimer::timeout, this, [this] { pollPower(true); });
@@ -2562,8 +2558,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     trigger_ = std::exchange(nextTrigger_, QString());
     if (trigger_.isEmpty()) trigger_ = QStringLiteral("manual");
     // The built-in scene brings only a preset that ships with Centurion, and runs because the user just chose it in CO Search.
-    // Locked: the scene still runs, with approved values only (unlock.rs refuses "approve" without the PIN).
-    approveSteps_ = !autoApply_ && unlock::Manager::instance().unlocked() && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray")
+    approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray")
                                     || (trackedDone_ && trigger_ == QLatin1String("co-search") && scenes::builtin(s.name)));
     summary_ = {};
     expectedProfile_ = s.platformProfile;

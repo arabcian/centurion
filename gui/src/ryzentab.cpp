@@ -536,11 +536,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     pl->addWidget(verified_);
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, &RyzenTab::updateVerified);
     auto *applySaved = new QPushButton(tr("Apply profile"));
-    applySaved->setToolTip(tr("Apply the saved profile. Asks for the unlock PIN while the window is locked.\n"
+    applySaved->setToolTip(tr("Apply the saved profile. New or changed offsets need a one-time approval while unlocked.\n"
                                "This applies directly: Trial apply is not used."));
-    connect(applySaved, &QPushButton::clicked, this, [this] {
-        unlock::Manager::instance().requestUnlockFor(this, [this, name = profileCombo_->currentData().toString()] { applyNamedProfile(name); });
-    });
+    connect(applySaved, &QPushButton::clicked, this, [this] { applyNamedProfile(profileCombo_->currentData().toString()); });
     pl->addWidget(applySaved);
     pl->addWidget(bLoad);
     if (experimental) pl->addStretch(0);

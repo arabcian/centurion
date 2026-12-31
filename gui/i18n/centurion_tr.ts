@@ -6238,8 +6238,8 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>%1 sahnesi</translation>
         </message>
         <message>
-            <source>Never applied from the unlocked window</source>
-            <translation>Kilidi açık pencereden hiç uygulanmadı</translation>
+            <source>Not applied with these values from the unlocked window</source>
+            <translation>Kilidi açık pencereden bu değerlerle uygulanmadı</translation>
         </message>
         <message>
             <source>Game launches</source>
@@ -10328,7 +10328,6 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
         <message><source>Turn lights on</source><translation>Işıkları aç</translation></message>
         <message><source>Lights on / off</source><translation>Işıkları aç / söndür</translation></message>
         <message><source>Keyboard not read — try again</source><translation>Klavye okunamadı — yeniden dene</translation></message>
-        <message><source>Unlock in the window to apply</source><translation>Uygulamak için pencerede kilidi açın</translation></message>
         <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
         <message><source>not applied</source><translation>uygulanmadı</translation></message>
         <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
@@ -15064,8 +15063,8 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
-            <source>Apply the selected saved profile to the GPU as-is. Asks for the unlock PIN while the window is locked.</source>
-            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Pencere kilitliyse kilit PIN'ini sorar.</translation>
+            <source>Apply the selected saved profile to the GPU as-is. While the window is locked, a new or changed profile asks for the unlock PIN.</source>
+            <translation>Seçili kayıtlı profili GPU'ya olduğu gibi uygula. Pencere kilitliyken yeni ya da değişmiş bir profil kilit PIN'ini sorar.</translation>
         </message>
         <message>
             <location filename="../src/nvidiatab.cpp"/>
@@ -18402,11 +18401,10 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>State</source><translation>Durum</translation></message>
         <message><source>Apply preset</source><translation>Ön ayarı uygula</translation></message>
         <message><source>Approve and apply the saved values of '%1'?</source><translation>'%1' ön ayarının kayıtlı değerleri onaylanıp uygulansın mı?</translation></message>
-        <message><source>Apply the selected preset's approved values. Asks for the unlock PIN while the window is locked; a preset that was never approved asks for approval first.</source><translation>Seçili ön ayarın onaylı değerlerini uygular. Pencere kilitliyse kilit PIN'ini sorar; hiç onaylanmamış bir ön ayar önce onay ister.</translation></message>
+        <message><source>Apply the selected preset's approved values. Works while the window is locked; a preset that was never approved asks for approval first.</source><translation>Seçili ön ayarın onaylı değerlerini uygular. Pencere kilitliyken de çalışır; hiç onaylanmamış bir ön ayar önce onay ister.</translation></message>
         <message><source>Coverage:</source><translation>Kapsam:</translation></message>
-        <message><source>Unlock the window to apply a preset.</source><translation>Ön ayarı uygulamak için pencerenin kilidini açın.</translation></message>
         <message><source>The saved preset needs approval before it can be applied.</source><translation>Kayıtlı ön ayarın uygulanabilmesi için önce onaylanması gerekiyor.</translation></message>
-        <message><source>Locked: unlock to write edited values. "Apply preset" asks for the PIN.</source><translation>Kilitli: düzenlenen değerleri yazmak için kilidi açın. "Ön ayarı uygula" PIN sorar.</translation></message>
+        <message><source>Locked: unlock to write edited values. An approved preset can still be applied with "Apply preset".</source><translation>Kilitli: düzenlenen değerleri yazmak için kilidi açın. Onaylı bir ön ayar yine de "Ön ayarı uygula" ile uygulanabilir.</translation></message>
         <message><source>Average frame time improved (%1 %), but P99 got worse (%2 %): more stutter despite the higher average speed. </source><translation>Ortalama kare süresi iyileşti (%1 %), ama P99 kötüleşti (%2 %): ortalama hız yükselse de takılma arttı. </translation></message>
         <message><source>Average frame time got worse (%1 %), but P99 improved (%2 %): fewer stutters at a lower average speed. </source><translation>Ortalama kare süresi kötüleşti (%1 %), ama P99 iyileşti (%2 %): daha düşük ortalama hızda daha az takılma. </translation></message>
         <message>
@@ -19657,9 +19655,9 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <translation>Alanlar etkin eğriden farklı olabilir. Okumak için 'Canlı CO’yu yenile' düğmesine tıklayın.</translation>
         </message>
         <message>
-            <source>Apply the saved profile. Asks for the unlock PIN while the window is locked.
+            <source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.
 This applies directly: Trial apply is not used.</source>
-            <translation>Kayıtlı profili uygular. Pencere kilitliyse kilit PIN'ini sorar.
+            <translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.
 Doğrudan uygulanır: deneme uygulaması kullanılmaz.</translation>
         </message>
         <message>
@@ -52308,14 +52306,14 @@ Kayıt kimliği: %6
 • Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
 • Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
-• GPU profile: apply it once on the GPU Curve page.
+• GPU profile: apply it once on the GPU Curve page, and again after its values change.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
 • Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
 • Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
 • Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır. GPU eğrisi varsa, eğri yazılana kadar (yaklaşık 20 sn) kilidi açık tutun.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
-• GPU profili: GPU Eğrisi sayfasında bir kez uygulayın.
+• GPU profili: GPU Eğrisi sayfasında bir kez, değerleri değişirse yeniden uygulayın.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
         </message>
         <message>

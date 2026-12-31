@@ -1495,20 +1495,12 @@ int sceneEngineTest(int argc, char **argv) {
         scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":60},"cpu_curve":{"profile":"UV"},"command":"/bin/true c"})");
         const auto changed = find(collect(), Waiting::Scene, "B");
         CHECK(changed.contains("Firmware limits") && !changed.contains("CPU curve") && !changed.contains("Command"));
-        // Locked, the same scene by hand approves nothing, and neither does the GPU curve it leaves waiting.
+        // Root decides what a locked window may write. The GPU curve that waits asks for the approval like the other steps.
         CHECK(find(report, Waiting::Scene, "G").contains("GPU curve"));
         e.apply("G", "manual");
         CHECK(e.approveSteps_);
         idle(e);
         CHECK(e.gpuDeferApprove_);
-        unlock::Manager::instance().setUnlocked(false);
-        CHECK(!e.gpuDeferApprove_);
-        e.apply("B", "manual");
-        CHECK(!e.approveSteps_);
-        idle(e);
-        CHECK(find(collect(), Waiting::Scene, "B").contains("Firmware limits"));
-        unlock::Manager::instance().unlocked_ = true;
-        unlock::Manager::instance().session_ = 1;
         // The GPU profile of a game start is listed only while a game start would apply it, and until it was applied by hand.
         CHECK(find(collect(), Waiting::GameGpu, "GAMING").isEmpty());
         put(root + "/config/fixture-nvcurve/GAMING.json", "{}");

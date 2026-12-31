@@ -5,14 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### Security: a locked window no longer applies saved presets
-- **NVIDIA curve profiles, Curve Optimizer and Intel undervolt profiles, and Optimizations presets applied by hand need the unlocked window.** The root
-  helpers refuse them otherwise, from the page, the tray, a notification or another program. The Apply buttons ask for the PIN; the tray entries are grey.
-- **A scene or game mode applies an NVIDIA profile only if it was applied from the unlocked window before**, like the CPU profiles. After this update, apply
-  each scene that has a GPU curve once from the unlocked window, and for game mode the "GAMING" profile. *Waiting for approval…* lists both, and
-  its count in Optimizations → Presets includes them.
-- `centurion-gamemode APPLY` is refused, because it does not come from the window. Scenes, game mode, automatic switching, the boot services, resets and
-  *Restore originals* work as before, also while the window is locked.
+### Security: a locked window applies approved NVIDIA profiles only
+- **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
+  applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for
+  the page, the tray, scenes and game mode. A profile saved with other values waits for approval again.
+- **After this update, apply each NVIDIA profile you use once from the unlocked window**: the ones in scenes, and "GAMING" for game mode. *Waiting for
+  approval…* lists both, and its count in Optimizations → Presets includes them. Apply Profile asks for the PIN when the profile is not approved.
 
 ### Fixed: a missing button in the Firmware parameter inspector
 - "Read Power Limit Sources…" was never added to the window; it now shows under the platform profile line.
