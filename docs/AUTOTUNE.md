@@ -516,7 +516,7 @@ Run the ordinary `--verify` separately for the selected preset. No IO/device cha
 
 ## Field evidence: real games (A/B)
 
-Centurion records game launches in `~/.local/state/centurion/game-sessions.jsonl`. Enable
+Centurion records the last 500 game launches in `~/.local/state/centurion/game-sessions.jsonl`. Enable
 *A/B field comparison* under Optimizations → Game launch to alternate between skipping
 the game preset (A) and applying it (B). Set `CENTURION_GAME_WORKLOAD` in the launcher to
 the same label when repeating the same game build, test route, resolution and graphics

@@ -1678,6 +1678,7 @@ static QJsonObject ryzenAdvancedRequest(const QString &mode, const QJsonObject &
     return {{"op", "advanced_preset"}, {"params", QJsonObject{{"mode", mode}, {"target", targets}}}};
 }
 static QJsonObject intelCurveRequest(const QJsonObject &profile) { return {{"op", "apply"}, {"profile", profile}}; }
+QJsonObject scenes::gpuCurveRequest(const QString &name) { return {{"op", "apply_named_profile"}, {"name", name}}; }
 static QJsonObject commandRequest(const QString &command) { return {{"op", "scene_command"}, {"command", command}}; }
 static QJsonObject wmiLimitsRequest(const QJsonObject &values) { return {{"op", "apply"}, {"values", values}}; }
 static QJsonObject fanTableRequest(const QVector<int> &levels) {
@@ -1861,6 +1862,9 @@ QList<scenes::ApprovalRequest> SceneEngine::approvalRequests(const Scene &s, con
         if (!profile.isEmpty()) out.append({"CPU undervolt", intelCurveRequest(profile)});
         break;
     }
+    case PlanStep::Gpu:
+        if (s.gpu.kind == Choice::Profile) out.append({"GPU curve", scenes::gpuCurveRequest(s.gpu.name)});
+        break;
     case PlanStep::FanCurve: out.append({"Fan curve", fanTableRequest(s.fanTable)}); break;
     case PlanStep::Spectrum:
         if (lighting::present()) out.append({"Lighting", spectrumRequest(s.lightProfile, usesLiveLighting(s) ? -1 : s.lightBrightness)});
@@ -1869,8 +1873,8 @@ QList<scenes::ApprovalRequest> SceneEngine::approvalRequests(const Scene &s, con
         if (lighting::zone4Present()) out.append({"4-zone lighting", zone4Request(s.zone4)});
         break;
     case PlanStep::Command: out.append({"Command", commandRequest(s.command)}); break;
-    // Written without an approval: fan boost, power profile, keyboard backlight, Over Drive, display; a GPU curve
-    // is approved when it is saved. The Optimizations preset has a root copy of its own (OptimizeTab::storeFresh).
+    // Written without an approval: fan boost, power profile, keyboard backlight, Over Drive, display. The
+    // Optimizations preset has a root copy of its own (OptimizeTab::storeFresh).
     default: break;
     }
     for (const auto phase : {"before", "after", "exit", "restore", "failure"}) {
@@ -2475,7 +2479,7 @@ void SceneEngine::addGpuCurve(const Scene &s, bool cpuStep) {
                 return;
             }
             if (c.kind == Choice::Profile) {
-                helper("nvcurve-root-helper", {{"op", "apply_named_profile"}, {"name", c.name}}, done);
+                helper("nvcurve-root-helper", scenes::gpuCurveRequest(c.name), done);
                 return;
             }
             helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}, {"origin", "scene"}}, [done](bool ok, const QString &m) {
@@ -2729,7 +2733,7 @@ void SceneEngine::next() {
 }
 
 void SceneEngine::finish() {
-    approveSteps_ = false;
+    const bool approve = std::exchange(approveSteps_, false);
     // Keep busy through terminal signals: a synchronous listener must not overwrite
     // the current transaction or steal its tracked completion.
     const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && gameOwnsMachine());
@@ -2780,6 +2784,7 @@ void SceneEngine::finish() {
         gpuDeferScene_ = current_;
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
+        gpuDeferApprove_ = approve;
         gpuDeferTrigger_ = trigger_;
         gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = 0;
         gpuDeferSince_ = TrialBar::nowMs();
@@ -3025,7 +3030,9 @@ void SceneEngine::gpuDeferredFire() {
     if (win_->nvidia() && win_->nvidia()->trialActive()) { report(true, tr("skipped (a GPU trial apply is still running)")); return; }
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
-    helper("nvcurve-root-helper", QJsonObject{{"op", "apply_named_profile"}, {"name", name}},
+    auto request = scenes::gpuCurveRequest(name);
+    request["approve"] = gpuDeferApprove_;
+    helper("nvcurve-root-helper", request,
            [this, report, writeLock = std::move(writeLock)](bool ok, const QString &m) mutable {
                writeLock.reset();
                --deferredInFlight_;

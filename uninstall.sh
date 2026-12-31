@@ -1,8 +1,18 @@
 #!/bin/bash
+# sudo bash uninstall.sh [--purge [options of packaging/centurion-purge]]
+# --purge also deletes stored data: it asks about each group, or takes --delete LIST / --keep LIST / --yes.
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 PREFIX=${PREFIX:-/usr}
 UNITDIR=${UNITDIR:-$PREFIX/lib/systemd/system}
+purge=
+if [[ ${1:-} == --purge ]]; then
+    shift
+    purge=$(dirname "$0")/packaging/centurion-purge
+    bash "$purge" --list "$@" >/dev/null  # a wrong option stops here, before anything is removed
+elif (( $# )); then
+    echo "usage: uninstall.sh [--purge [--delete LIST] [--keep LIST] [--yes]]" >&2; exit 2
+fi
 if [[ -d /run/systemd/system ]]; then
     systemctl disable nvcurve-autoload.service centurion-tune.service centurion-intel-uv.service centurion-boot-guard.service 2>/dev/null || true
     systemctl disable --now centurion-netguard.service 2>/dev/null || true
@@ -20,11 +30,20 @@ else
     rc-update -a del centurion-netguard 2>/dev/null || true
     rc-update -a del centurion-calibrate-boot 2>/dev/null || true
 fi
+if [[ -n $purge ]]; then
+    # Still running until the next boot otherwise, and it writes its history at the end.
+    if [[ -d /run/systemd/system ]]; then systemctl stop centurion-boot-guard.service 2>/dev/null || true
+    else rc-service centurion-boot-guard stop 2>/dev/null || true; fi
+fi
 # Put every tuned value back before the helper disappears.
 if [[ -x "$PREFIX/libexec/centurion/tune-helper" ]]; then
     th="$PREFIX/libexec/centurion/tune-helper"
     if [[ ! -L $th && $(stat -c '%u' "$th") == 0 && $(( 0$(stat -c '%a' "$th") & 022 )) == 0 ]]; then
         printf '%s' '{"op":"restore"}' | "$th" >/dev/null || echo "warning: tune restore failed; some knobs may stay changed until reboot" >&2
+        # Health > Misc settings have a record of their own.
+        if [[ -e /var/lib/centurion/testing-changes.json ]]; then
+            printf '%s' '{"op":"testing_restore","all":true}' | "$th" >/dev/null || echo "warning: Misc restore failed; some settings may stay changed until reboot" >&2
+        fi
     else
         echo "warning: $th is not root-owned/safe — skipping restore" >&2
     fi
@@ -32,7 +51,7 @@ fi
 rm -rf "$PREFIX/libexec/centurion"
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/60-centurion-amdgpu {/usr/lib,/lib}/systemd/system-sleep/centurion-amdgpu
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/40-centurion-sleep-log {/usr/lib,/lib}/systemd/system-sleep/centurion-sleep-log "$PREFIX/bin/centurion-display" "$PREFIX/bin/centurion-export"
-rm -f "$PREFIX/bin/centurion-cooltest" "$PREFIX/bin/centurion-gpustress" "$PREFIX/bin/centurion-cpustress" "$PREFIX/bin/centurion-safe-mode" "$PREFIX/bin/centurion-collect" \
+rm -f "$PREFIX/bin/centurion-cooltest" "$PREFIX/bin/centurion-gpustress" "$PREFIX/bin/centurion-cpustress" "$PREFIX/bin/centurion-safe-mode" "$PREFIX/bin/centurion-purge" "$PREFIX/bin/centurion-collect" \
       /etc/logrotate.d/centurion "$PREFIX/share/metainfo/io.github.arabcian.centurion.metainfo.xml"
 rm -f "$PREFIX/bin/centurion" "$PREFIX/bin/centurion-health-collector" "$PREFIX/bin/nvcurve" "$PREFIX/bin/centurion-gamemode" "$PREFIX/bin/centurion-intel-uv" "$PREFIX/bin/centurion-autotune" "$PREFIX/bin/centurion-calibrate" "$PREFIX/bin/centurion-netguard" /etc/init.d/centurion-netguard "$UNITDIR/centurion-netguard.service" /etc/init.d/centurion-calibrate-boot "$UNITDIR/centurion-calibrate-boot.service" \
       /etc/init.d/centurion-tune /etc/init.d/centurion-intel-uv /etc/init.d/centurion-intel-uv-daemon /etc/init.d/centurion-boot-guard {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/50-centurion-intel-uv \
@@ -58,8 +77,11 @@ fi
 rmdir /var/lib/centurion 2>/dev/null || true
 [[ -d /run/systemd/system ]] && systemctl daemon-reload 2>/dev/null || true
 [[ -L /run/centurion ]] && rm -f /run/centurion || rm -rf /run/centurion
+if [[ -n $purge ]]; then
+    bash "$purge" "$@" || echo "warning: the stored data was not (fully) deleted; run: sudo bash $purge" >&2
+fi
 # Everything that is left on purpose, with what it is, so nothing stays behind unnoticed.
-echo "Removed. Left in place (delete by hand if you do not want them):"
+echo "Removed. Left in place (to choose what to delete: sudo bash packaging/centurion-purge):"
 left() { [[ -e $1 ]] && printf '  %-34s %s\n' "$1" "$2"; return 0; }
 left /etc/nvcurve                  "NVIDIA curve profiles and the default-profile setting"
 left /etc/centurion     "boot presets, approved Optimizations presets, network guard rules"

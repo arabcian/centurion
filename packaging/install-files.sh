@@ -66,6 +66,7 @@ done
 install "${own[@]}" -D -m 0644 packaging/logrotate/centurion "$DESTDIR/etc/logrotate.d/centurion"
 subst packaging/centurion-safe-mode > "$DESTDIR$PREFIX/bin/centurion-safe-mode"
 chmod 0755 "$DESTDIR$PREFIX/bin/centurion-safe-mode"
+install "${own[@]}" -m 0755 packaging/centurion-purge "$DESTDIR$PREFIX/bin/"
 # Hardware report (README, "Help improve Centurion"): the script and the monitor it starts stay side by side.
 install -d "${own[@]}" -m 0755 "$DESTDIR$LIBEXEC/collect"
 install "${own[@]}" -m 0755 lpm-collect.sh centurion-monitor.py "$DESTDIR$LIBEXEC/collect/"

@@ -110,7 +110,8 @@ The installer builds the Rust helpers and GUI, installs to `/usr` and sets up th
 - LLVM/Clang: `sudo bash install-clang.sh` (requires clang; uses lld and llvm-profdata when available).
 - Faster build: `sudo bash install.sh --no-pgo`. Portable build: add `--no-native`.
 - Update from the same branch: `git pull --ff-only`, then run the installer again.
-- Uninstall: `sudo bash uninstall.sh`.
+- Uninstall: `sudo bash uninstall.sh`. Settings, histories and logs stay; with `--purge` it asks about each group of them.
+- Delete stored data at any time: `sudo centurion-purge` asks group by group; `--list` shows the groups with their tool and kind, and `--delete history,logs --keep games` picks by either. BIOS memory backups and system images are never deleted.
 
 ### Distribution packages
 
@@ -257,6 +258,7 @@ Details: [Health Center](docs/HEALTH_CENTER_FEATURES.md) · [Health diagnostics]
 | `centurion-intel-uv` | Intel undervolt operations |
 | `centurion-display` | Display mode, brightness and audio controls |
 | `centurion-netguard` | Network guard service and lookups |
+| `centurion-purge` | Delete stored data, chosen by tool or by kind (settings, history, logs…) |
 | `centurion-safe-mode` | Attempt to restore safe runtime settings |
 | `centurion-export` | Prometheus/MQTT metrics, including supported headless metrics |
 

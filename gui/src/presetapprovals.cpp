@@ -166,11 +166,13 @@ static QString kindLabel(Waiting::Kind kind) {
     case Waiting::Startup: return QCoreApplication::translate("PresetApprovals", "Startup preset");
     case Waiting::Scene: return QCoreApplication::translate("PresetApprovals", "Scene");
     case Waiting::CpuTrial: return QCoreApplication::translate("PresetApprovals", "Advanced CPU settings");
+    case Waiting::GameGpu: return QCoreApplication::translate("PresetApprovals", "GPU profile");
     }
     return {};
 }
 static QString pageFor(int kind) {
-    return kind == Waiting::Scene ? QStringLiteral("Scenes") : kind == Waiting::CpuTrial ? QStringLiteral("Ryzen Curve") : QStringLiteral("Optimizations");
+    return kind == Waiting::Scene ? QStringLiteral("Scenes") : kind == Waiting::CpuTrial ? QStringLiteral("Ryzen Curve")
+        : kind == Waiting::GameGpu ? QStringLiteral("NVIDIA Curve") : QStringLiteral("Optimizations");
 }
 
 void showList(QWidget *parent, const Actions &actions) {
@@ -209,8 +211,9 @@ void showList(QWidget *parent, const Actions &actions) {
         "How to approve: unlock Centurion with your PIN (the lock button at the top), then:\n"
         "• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.\n"
         "• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.\n"
-        "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.\n"
+        "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included. With a GPU curve, stay unlocked until the curve is written (about 20 s).\n"
         "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
+        "• GPU profile: apply it once on the GPU Curve page, and again after its values change.\n"
         "Built-in presets that you have not used are not listed."));
     steps->setWordWrap(true);
     layout->addWidget(steps);
@@ -228,6 +231,7 @@ void showList(QWidget *parent, const Actions &actions) {
         const auto kind = selected();
         open->setText(kind == Waiting::Scene ? QCoreApplication::translate("PresetApprovals", "Open Scenes")
                       : kind == Waiting::CpuTrial ? QCoreApplication::translate("PresetApprovals", "Open CPU Curve")
+                      : kind == Waiting::GameGpu ? QCoreApplication::translate("PresetApprovals", "Open GPU Curve")
                       : QCoreApplication::translate("PresetApprovals", "Open Optimizations"));
     };
     const auto fill = [table, state, again, approve, retitle](const Report &report) {

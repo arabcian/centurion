@@ -99,6 +99,11 @@ public:
     /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().
     /// `sceneUse`: preset name -> scenes that use it. Built-in presets nobody edited or uses are left out.
     QList<presetapprovals::Waiting> waitingApprovals(const QMap<QString, QStringList> &sceneUse) const;
+    /// The GPU profile a game start applies when no scene is chosen for games; empty: none.
+    static QString gameGpuProfile();
+    /// How many scenes and other profiles wait besides waitingApprovals(): only root can tell (MainWindow::collectApprovals).
+    void setOtherApprovals(int count);
+    int otherApprovals() const { return otherApprovals_; }
     /// presetapprovals::Actions::approve: unlocks first when needed, then shows every value and approves without applying.
     void approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done);
 
@@ -113,6 +118,7 @@ Q_SIGNALS:
     void detectLaunchersChanged(bool on);
     void presetApprovalCheckRequested();
     void waitingApprovalsRequested();
+    void approvalCountRequested();  ///< the Presets view was opened: count what waits again
     void sceneRequested(const QString &name);  ///< show this scene on its page
     void settingRequested(const QString &key); ///< show this setting, on this page or in System tools
     void attentionRequested();                 ///< this page waits for an answer: bring the window up
@@ -386,6 +392,7 @@ private:
     QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
     QPushButton *presetApprovalCheck_ = nullptr;
     QPushButton *presetApprovalList_ = nullptr;
+    int otherApprovals_ = 0;
     QPushButton *presetLoad_ = nullptr, *presetDelete_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;
