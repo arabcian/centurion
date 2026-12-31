@@ -3576,6 +3576,7 @@ static void studioWidgetsTest() {
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
 
+void healthAlertTest();  // healthalert_test.cpp
 void healthNavigationTest();  // healthnavigation_test.cpp
 void systemInfoTest();
 int homeGuardHelper(char **argv);  // homeguard_test.cpp
@@ -3601,6 +3602,7 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
+    else if (app.arguments().contains("--health-alert")) healthAlertTest();
     else if (app.arguments().contains("--health-nav")) healthNavigationTest();
     else if (app.arguments().contains("--system-info")) systemInfoTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
