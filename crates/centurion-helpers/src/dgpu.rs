@@ -326,3 +326,26 @@ pub fn awake_op(on: Option<bool>) -> Value {
         Err(e) => json!({"ok": false, "on": on, "error": e}),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_gpu_names_who_holds_it_and_what_the_compositor_needs() {
+        let held = |names: &[&str]| names.iter().zip(1..).map(|(n, pid)| json!({"pid": pid, "comm": n})).collect::<Vec<_>>();
+        assert_eq!(holders_text(&held(&["kwin_wayland", "steam"])), "kwin_wayland (pid 1), steam (pid 2)");
+        assert_eq!(holders_text(&[json!({"pid": 7})]), "? (pid 7)");
+        assert_eq!(holders_text(&held(&["x"; 9])).matches("pid").count(), 8);
+        for (comm, hint) in [("kwin_wayland", "KWIN_DRM_DEVICES"), ("Xorg", "AutoAddGPU"), ("gnome-shell", "GNOME"), ("mutter", "GNOME")] {
+            assert!(compositor_hint(&held(&["steam", comm])).contains(hint), "{comm}");
+        }
+        assert_eq!(compositor_hint(&held(&["steam"])), "");
+    }
+
+    #[test]
+    fn a_step_that_hangs_is_given_up_and_its_exit_code_is_kept() {
+        assert_eq!(in_child(5, || 3), Ok(3));
+        assert_eq!(in_child(0, || { std::thread::sleep(Duration::from_secs(20)); 0 }), Err("timed out after 0 s".into()));
+    }
+}
