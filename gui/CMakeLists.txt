@@ -77,7 +77,7 @@ set(CENTURION_GUI_SOURCES
     src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
     src/effectwords.h src/weightgraph.h src/effectadvice.h src/workloadnote.h src/tuneplan.h src/tunehistory.h src/tunerefusal.h src/knobcatalog.h
-    src/optimizetab.cpp  src/optimizetab_builtins.cpp src/optimizetab_builtins.h src/optimizetab_dialogs.cpp src/optimizetab_weights.cpp src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationdatadialog.cpp src/calibrationdatadialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
+    src/optimizetab.cpp  src/optimizetab_builtins.cpp src/optimizetab_builtins.h src/optimizetab_dialogs.cpp src/optimizetab_report.cpp src/optimizetab_weights.cpp src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationdatadialog.cpp src/calibrationdatadialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
     src/insights.cpp src/insights.h

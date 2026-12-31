@@ -122,6 +122,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    static constexpr const char *GROUPS[] = {"CPU", "Memory", "Scheduler", "Storage", "Network", "Devices", "Power", "Stability"};
     friend class optimizestudio::Page;
     optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
     bool settingsShown() const;
