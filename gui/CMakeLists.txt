@@ -85,7 +85,7 @@ set(CENTURION_GUI_SOURCES
     src/int64spinbox.cpp src/int64spinbox.h
     src/tray.cpp         src/tray.h
     src/scenes.cpp src/scenes_store.cpp src/scenes_files.h src/scenes.h src/scenepolicy.h
-    src/scenestab.cpp    src/scenestab.h
+    src/scenestab.cpp src/scenestab_log.cpp src/scenestab.h
     src/scenechecks.cpp  src/scenechecks.h
     src/scenerulesdialog.cpp src/scenerulesdialog.h
     src/sceneoptionsdialog.cpp src/sceneoptionsdialog.h src/sceneparts.h

@@ -7,8 +7,10 @@ also hold the order and wiring they rely on. Static checks: no Qt, no hardware.
 import re
 from pathlib import Path
 
+from sourcebody import whole
+
 src = Path(__file__).resolve().parents[1] / 'src'
-scenes, tab, studio, editor = ((src / n).read_text() for n in
+scenes, tab, studio, editor = (whole(src / n) for n in
                                ('scenes.cpp', 'scenestab.cpp', 'scenestudio.inc', 'scenestudioeditor.inc'))
 
 

@@ -76,6 +76,8 @@ private:
     void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
+    void showPreview();
+    void showExecutionLog();
     bool matchesDisk();
     void importSettings(const QString &path);
     void newScene(bool duplicate);
