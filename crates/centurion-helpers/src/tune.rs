@@ -200,7 +200,6 @@ pub enum Target {
     /// cur_state of one PCIe_Port_Link_Speed_<port> cooling device (kernel 6.13+ bandwidth
     /// controller): the Nth port, sorted by address, whose downstream function is an NVMe
     /// drive or a network adapter. 0 = no cap, each step lowers the highest link speed by one generation.
-    PcieLinkCap(usize),
     /// sched_ext BPF scheduler: starts / stops an scx_* binary (value = its name or "none").
     SchedExt,
     /// Mode of the scheduler; shares the scheduler transaction and original.
@@ -1953,18 +1952,6 @@ pub const TUNABLES: &[Tunable] = &[
     t("pci.aspm_network", "Devices", "Network · PCIe ASPM",
       "Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.",
       Kind::Choice, Options::Special, Target::PciAspmNetwork),
-    t("pci.link_cap1", "Devices", "PCIe link speed cap · device 1",
-      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(0)),
-    t("pci.link_cap2", "Devices", "PCIe link speed cap · device 2",
-      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(1)),
-    t("pci.link_cap3", "Devices", "PCIe link speed cap · device 3",
-      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(2)),
-    t("pci.link_cap4", "Devices", "PCIe link speed cap · device 4",
-      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
-      int(0, 8), NO, Target::PcieLinkCap(3)),
     t("pm.mem_sleep", "Devices", "Suspend mode (mem_sleep)",
       "What 'suspend' means. s2idle = modern standby: fast resume, firmware-managed, but the SoC and some devices stay partly powered, so overnight drain is higher and a laptop in a bag can warm up if something keeps waking it. deep = classic S3: everything but RAM powered off, lowest drain, slightly slower resume; only offered when the firmware advertises it. Put it in the boot preset to make it stick.",
       Kind::Choice, BR, Target::File("/sys/power/mem_sleep")),
@@ -2198,6 +2185,11 @@ pub const RETIRED_KEYS: &[&str] = &[
     "f2fs.fs2.gc_idle",
     "f2fs.fs2.iostat_enable",
     "f2fs.fs2.min_gc_sleep_time",
+    // The PCIe generation of a port is set in Health Center (testing_knobs).
+    "pci.link_cap1",
+    "pci.link_cap2",
+    "pci.link_cap3",
+    "pci.link_cap4",
 ];
 
 pub fn find(key: &str) -> Option<&'static Tunable> {
@@ -2848,7 +2840,7 @@ fn is_irq(t: &Tunable) -> bool { matches!(t.target, Target::Irq | Target::Device
 fn is_aspm(t: &Tunable) -> bool { matches!(t.target, Target::PciAspm | Target::PciAspmNvme(_) | Target::PciAspmNetwork) }
 
 pub fn best_effort(t: &Tunable) -> bool {
-    is_irq(t) || is_aspm(t) || matches!(t.target, Target::NetQueueMask(_) | Target::PciLatency | Target::PciLinkClkpm | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
+    is_irq(t) || is_aspm(t) || matches!(t.target, Target::NetQueueMask(_) | Target::PciLatency | Target::PciLinkClkpm | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
 }
 
 // ── command-backed targets (Wi-Fi power save, sched_ext) ─────────────────
@@ -3227,9 +3219,6 @@ pub fn row_label(t: &Tunable) -> String {
             return format!("{} · {}", t.label, name.to_string_lossy());
         }
     }
-    if let Target::PcieLinkCap(slot) = t.target {
-        if let Some(name) = pcie_cap_name(slot) { return format!("PCIe link speed cap · {name}"); }
-    }
     if let Target::DiskApm(i) = t.target {
         if let Some((n, d)) = apm_disks().into_iter().nth(i) {
             let model = read(&d.join("device/model")).unwrap_or_default();
@@ -3426,70 +3415,6 @@ fn nvme_pci(slot: usize) -> Option<PathBuf> {
 fn nvme_slot_path(slot: usize, subfile: &str) -> Vec<PathBuf> {
     nvme_namespaces().get(slot).map(|(_, d)| d.join(subfile)).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
-}
-/// One PCIe port whose bandwidth-controller cooling device may cap its link: the port, the
-/// function behind it and the file to write.
-struct PcieCapPort { port: String, child: String, class: u32, state: PathBuf }
-
-/// Ports (sorted by address) with a `PCIe_Port_Link_Speed_<port>` cooling device whose downstream
-/// function is an NVMe drive or a network adapter and is awake. Display devices are never offered:
-/// retraining a GPU link under its driver is not something to do from a tuning row.
-fn pcie_cap_ports_in(thermal: &Path, pci: &Path) -> Vec<PcieCapPort> {
-    let bdf_ok = |b: &str| b.len() <= 16 && b.contains(':') && b.bytes().all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.');
-    let mut out = Vec::new();
-    for e in std::fs::read_dir(thermal).into_iter().flatten().flatten() {
-        let dir = e.path();
-        let Some(port) = read(&dir.join("type")).and_then(|t| t.strip_prefix("PCIe_Port_Link_Speed_").map(str::to_owned)) else { continue };
-        let state = dir.join("cur_state");
-        if !bdf_ok(&port) || !state.is_file() || !dir.join("max_state").is_file() { continue; }
-        for c in std::fs::read_dir(pci.join(&port)).into_iter().flatten().flatten() {
-            let child = c.file_name().to_string_lossy().to_string();
-            if !bdf_ok(&child) { continue; }
-            let class = read(&c.path().join("class")).and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-            let wanted = class >> 8 == 0x0108 || class >> 16 == 0x02;
-            if !wanted || read(&c.path().join("power/runtime_status")).as_deref() == Some("suspended") { continue; }
-            out.push(PcieCapPort { port: port.clone(), child, class, state: state.clone() });
-            break;
-        }
-    }
-    out.sort_by(|a, b| a.port.cmp(&b.port));
-    out
-}
-fn pcie_cap_ports() -> Vec<PcieCapPort> { pcie_cap_ports_in(Path::new("/sys/class/thermal"), Path::new(PCI_DEVICES)) }
-
-/// "16.0 GT/s PCIe" -> 4.
-fn pcie_generation(speed: &str) -> Option<i64> {
-    ["2.5", "5.0", "8.0", "16.0", "32.0", "64.0"].iter().position(|s| speed.split_whitespace().next() == Some(s)).map(|i| i as i64 + 1)
-}
-
-/// How many generations the fastest function behind the port stays below the port by itself. None: not to be told.
-fn link_cap_offset(state: &Path, pci: &Path) -> Option<i64> {
-    let port = read(&state.with_file_name("type"))?.strip_prefix("PCIe_Port_Link_Speed_")?.to_owned();
-    let top = parse_int(&read(&state.with_file_name("max_state"))?)? + 1;
-    let device = std::fs::read_dir(pci.join(port)).ok()?.flatten()
-        .filter(|e| e.file_name().to_string_lossy().contains(':') && e.path().join("class").is_file())
-        .filter_map(|e| pcie_generation(&read(&e.path().join("max_link_speed"))?)).max()?;
-    Some((top - device).max(0))
-}
-
-/// Steps the link runs below what port and device can both do. cur_state alone counts from the port's own highest
-/// speed, so a slower device in a fast port reads like a cap that nobody set.
-fn link_cap(state: &Path, pci: &Path) -> Option<i64> {
-    let own = link_cap_offset(state, pci)?;
-    parse_int(&read(state)?).map(|now| if now <= own { 0 } else { now })
-}
-fn pcie_cap_files(slot: usize) -> Vec<PathBuf> {
-    pcie_cap_ports().get(slot).and_then(|p| canonical_in_sysfs(&p.state)).into_iter().collect()
-}
-/// "NVMe SAMSUNG … (0000:02:00.0)" for the row of one capped port.
-fn pcie_cap_name(slot: usize) -> Option<String> {
-    let p = pcie_cap_ports().into_iter().nth(slot)?;
-    let dev = Path::new("/sys/bus/pci/devices").join(&p.child);
-    let what = if p.class >> 8 == 0x0108 {
-        let model = std::fs::read_dir(dev.join("nvme")).ok().and_then(|d| d.flatten().find_map(|e| read(&e.path().join("model")))).unwrap_or_default();
-        format!("NVMe {}", model.trim()).trim().to_owned()
-    } else { "network".to_owned() };
-    Some(format!("{what} ({})", p.child))
 }
 // Resolve the same slots for every attribute, including when an optional file is absent.
 // Global features/ and tuning/ are not mounted filesystems.
@@ -3949,7 +3874,6 @@ fn find_files(t: &Tunable) -> Vec<PathBuf> {
             .filter(|f| aspm_device(f).and_then(|d| read(&d.join("class"))).is_some_and(|c| c.starts_with("0x02"))).collect(),
         Target::PciLinkClkpm => pci_link_files(CLKPM_FILES),
         Target::Glob(patterns) => glob_files(Path::new("/"), patterns).iter().filter_map(|p| canonical_in_sysfs(p)).collect::<BTreeSet<_>>().into_iter().take(GLOB_MAX).collect(),
-        Target::PcieLinkCap(slot) => pcie_cap_files(slot),
         Target::SchedExt | Target::SchedExtMode => if crate::scx::available().is_empty() && !crate::scx::active() { vec![] } else { vec![PathBuf::from(crate::scx::STATE)] },
         Target::CcdPark => {
             // Stays available while a CCD is parked, so "none" can bring it back.
@@ -4403,7 +4327,6 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         Target::RaplWatts(_) => return rapl_effective(&rapl_sources(fs)),
         // no_turbo says what Linux asked for; the firmware's own switch stands above it.
         Target::Boost if turbo_off_in_firmware(fs) => return Some("0".into()),
-        Target::PcieLinkCap(_) => return link_cap(fs.first()?, Path::new(PCI_DEVICES)).map(|n| n.to_string()),
         _ => {}
     }
     let mut vals = fs.iter().filter_map(|p| read(p).map(|r| (p, r))).map(|(p, raw)| match t.kind {
@@ -4546,7 +4469,6 @@ pub fn limits(t: &Tunable, fs: &[PathBuf]) -> Option<Limits> {
             if let Some(top) = fs.iter().map(|f| drive_queue(f).filter(|_| no_disk_scheduler(f))).collect::<Option<Vec<_>>>().and_then(|v| v.into_iter().max()) {
                 below(top, scheduler_key(t));
             },
-        Target::PcieLinkCap(_) => if let Some(top) = fs.first().and_then(|f| read(&f.with_file_name("max_state"))).and_then(|r| parse_int(&r)) { below(top, "driver"); },
         // Without a file there is nothing to compare with; the write itself decides.
         Target::RaplWatts(name) => if !fs.is_empty() {
             let (top, by) = rapl_top(Path::new(FIRMWARE_ATTRIBUTES), name, fs, rapl_boot_watts(t.key)).unwrap_or((min, "centurion"));
@@ -4764,15 +4686,6 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             let on = if f.ends_with("l1_aspm") { value != "off" } else { value == "l1ss" };
             (f, if on { "1" } else { "0" }.to_owned())
         }).collect(),
-        Target::PcieLinkCap(_) => {
-            let n: i64 = value.parse().map_err(|_| format!("'{value}' is not a step count"))?;
-            let max = read(&fs[0].with_file_name("max_state")).and_then(|r| parse_int(&r)).unwrap_or(0);
-            if n > max { return Err(format!("{n} is above this port's {max} steps below its highest speed")); }
-            if let Some(own) = link_cap_offset(&fs[0], Path::new(PCI_DEVICES)).filter(|own| (1..=*own).contains(&n)) {
-                return Err(format!("{n} changes nothing: the device itself is {own} steps slower than this port"));
-            }
-            vec![(fs[0].clone(), n.to_string())]
-        }
         Target::SchedExt => vec![(fs[0].clone(), crate::scx::plan(value)?)],
         Target::SchedExtMode => {
             let name=crate::scx::current().filter(|n|n!="none").ok_or("active scheduler required")?;
@@ -4822,7 +4735,6 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::DiskApm(_) => return apm_get(f),
         Target::ZramMemLimit(_) => return zram_limit(f),
         Target::SchedExt | Target::SchedExtMode => return crate::scx::baseline(),
-        Target::PcieLinkCap(_) => return link_cap(f, Path::new(PCI_DEVICES)).map(|n| n.to_string()).or_else(|| read(f)),
         Target::SchedFeature(n) => return read(f).and_then(|raw| sched_feature_state(&raw, n)).map(|v| if v == "1" { n.to_owned() } else { format!("NO_{n}") }),
         Target::DirtyBytes { ratio, .. } if read(f).as_deref() == Some("0") => return read(Path::new(ratio)).map(|r| format!("ratio:{r}")),
         _ => {}
@@ -4838,9 +4750,6 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
 /// with boost off the maximum reads as the nominal clock, and a minimum cannot read above the maximum. Written back
 /// later as it reads, it would stay a cap that nobody set. `baseline_value` stays what the file holds now.
 pub fn original_value(t: &Tunable, f: &Path) -> Option<String> {
-    // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed it ran at then:
-    // going back means no cap.
-    if matches!(t.target, Target::PcieLinkCap(_)) { return Some("0".into()); }
     let live = baseline_value(t, f)?;
     Some(uncapped_request(f, &live).unwrap_or(live))
 }

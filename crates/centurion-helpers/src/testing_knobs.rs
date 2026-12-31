@@ -272,6 +272,16 @@ fn downstream_functions(path: &Path) -> Vec<String> {
     functions
 }
 
+/// The running target generation of a port and the ones it can be set to: those both ends support.
+/// `code`: the Target Link Speed register; `max`: the port's highest generation; `speeds`: the common speeds, bit n = generation n.
+fn port_generations(code: i64, max: i64, speeds: u64) -> (i64, Vec<i64>) {
+    let generations: Vec<i64> = (1..=max).filter(|generation| speeds & (1 << generation) != 0).collect();
+    // A register above what the device can do (its usual value after a boot) acts like the highest common speed. The kernel
+    // writes no more than that one, so the register's own number could never be set again: neither chosen nor undone.
+    let running = generations.last().map_or(code, |top| code.min(*top));
+    (running, generations)
+}
+
 fn matching_ports() -> Vec<(String, Port)> {
     let data = crate::tools::pcie_targets();
     let Some(targets) = data["targets"].as_object() else { return vec![] };
@@ -288,10 +298,9 @@ fn matching_ports() -> Vec<(String, Port)> {
         let Some(dev) = target["dev"].as_str() else { continue };
         let Some(ino) = target["ino"].as_str() else { continue };
         let Some(path) = target["path"].as_str().map(PathBuf::from) else { continue; };
-        let speeds = target["speeds"].as_u64().unwrap_or(0);
-        let generations = (1..=max).filter(|generation| speeds & (1 << generation) != 0).collect::<Vec<_>>();
+        let (target, generations) = port_generations(code, max, target["speeds"].as_u64().unwrap_or(0));
         let stamp = format!("{}:{dev}:{ino}", state.stamp);
-        out.push((id.to_owned(), Port { state, stamp, target: code, max, generations, path }));
+        out.push((id.to_owned(), Port { state, stamp, target, max, generations, path }));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -780,6 +789,19 @@ mod tests {
         assert_eq!(pcie_change_outcome(Ok(()), Some(1), 1), (String::new(), None));
         assert!(!pcie_change_outcome(Ok(()), Some(4), 1).0.is_empty());
         assert!(!pcie_change_outcome(Ok(()), None, 1).0.is_empty());
+    }
+
+    #[test]
+    fn the_running_generation_of_a_port_can_always_be_set_again() {
+        // A Gen5 port starts with target 5, whatever is plugged in. Behind it a Gen4 drive, a Gen1 network adapter, a Gen5 drive.
+        for (common, expected) in [(0b1_1110, 4), (0b10, 1), (0b11_1110, 5)] {
+            let (running, generations) = port_generations(5, 5, common);
+            assert_eq!(running, expected);
+            assert!(generations.contains(&running), "no way back to {running} among {generations:?}");
+        }
+        // A target somebody lowered is shown as it is, and a port whose device could not be read offers nothing.
+        assert_eq!(port_generations(3, 5, 0b1_1110), (3, vec![1, 2, 3, 4]));
+        assert_eq!(port_generations(5, 5, 0), (5, vec![]));
     }
 
     #[test]

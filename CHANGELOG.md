@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed: the PCIe link speed is set in Health Center only
+- **Optimize no longer has *PCIe link speed cap · device 1–4*.** When the kernel refused a value, the row gave the same message for every choice and
+  dropped the reason. It also offered steps that a device slower than its port cannot use. Health Center → Misc → PCIe → *Edit settings…* sets the
+  same thing as a PCIe generation: only those both ends support, with the kernel's error, a read-back and an automatic way back.
+- Saved presets, scenes and the startup preset may still contain the old settings; they are skipped. An approved preset with one asks for approval again.
+- **Fixed in Health Center:** the generation of a port that is faster than its device could not be set back. After a boot such a port asks for more than
+  the device can do; that number was then refused by Undo and by the automatic way back.
+
 ### Security: a locked window applies approved NVIDIA profiles only
 - **While the window is locked, the curve tools reset, and apply what you approved; nothing else.** NVIDIA profiles were the gap: any saved one could be
   applied. Now the root helper accepts a profile only with values that were applied from the unlocked window before, like the CPU profiles. This holds for
