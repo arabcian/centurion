@@ -138,7 +138,7 @@ void setApprovals(QWidget *parent, const presetapprovals::Report &report) {
     QStringList parts;
     if (presets) parts << WhatsNew::tr("Presets: %1").arg(presets);
     if (scenes) parts << WhatsNew::tr("Scenes: %1").arg(scenes);
-    if (others) parts << WhatsNew::tr("Startup and CPU settings: %1").arg(others);
+    if (others) parts << WhatsNew::tr("Startup, CPU and GPU settings: %1").arg(others);
     state->setText(approvalText(!parts.isEmpty() ? WhatsNew::tr("Waiting for your approval. %1").arg(parts.join(QStringLiteral(" · ")))
                                 : report.notes.isEmpty() ? WhatsNew::tr("Everything is approved. Nothing to do here.")
                                 : WhatsNew::tr("Not everything could be checked. Open the list to see why.")));

@@ -1509,6 +1509,17 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(find(collect(), Waiting::Scene, "B").contains("Firmware limits"));
         unlock::Manager::instance().unlocked_ = true;
         unlock::Manager::instance().session_ = 1;
+        // The GPU profile of a game start is listed only while a game start would apply it, and until it was applied by hand.
+        CHECK(find(collect(), Waiting::GameGpu, "GAMING").isEmpty());
+        put(root + "/config/fixture-nvcurve/GAMING.json", "{}");
+        put(OptimizeTab::configFile(), R"({"undervolt_gpu":true,"game_scene":"B"})");
+        CHECK(find(collect(), Waiting::GameGpu, "GAMING").isEmpty());
+        put(OptimizeTab::configFile(), R"({"undervolt_gpu":true})");
+        report = collect();
+        CHECK(!find(report, Waiting::GameGpu, "GAMING").isEmpty());
+        // The count on the Presets page takes in everything but the presets, which the page counts itself.
+        CHECK(window.optimize_->otherApprovals() == std::count_if(report.waiting.cbegin(), report.waiting.cend(), [](const Waiting &w) { return w.kind != Waiting::Preset && w.kind != Waiting::Startup; }));
+        CHECK(window.optimize_->otherApprovals() > 1);
         // The window: opens once, lists the rows and names the page of the chosen one.
         window.showApprovalList();
         window.showApprovalList();
@@ -1523,7 +1534,8 @@ int sceneEngineTest(int argc, char **argv) {
         for (int i = 0; i < table->topLevelItemCount(); ++i) {
             table->setCurrentItem(table->topLevelItem(i));
             const auto kind = table->topLevelItem(i)->data(0, Qt::UserRole).toInt();
-            CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve" : "Open Optimizations"));
+            CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve"
+                                  : kind == Waiting::GameGpu ? "Open GPU Curve" : "Open Optimizations"));
         }
     } else if (test == "optionswindow") {  // Scene options of the Experimental interface
         scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80},"fan_table":[1,1,2,2,3,4,5,6,7,8]})");

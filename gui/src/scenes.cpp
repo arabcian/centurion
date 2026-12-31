@@ -2047,7 +2047,7 @@ static QJsonObject ryzenAdvancedRequest(const QString &mode, const QJsonObject &
     return {{"op", "advanced_preset"}, {"params", QJsonObject{{"mode", mode}, {"target", targets}}}};
 }
 static QJsonObject intelCurveRequest(const QJsonObject &profile) { return {{"op", "apply"}, {"profile", profile}}; }
-static QJsonObject gpuCurveRequest(const QString &name) { return {{"op", "apply_named_profile"}, {"name", name}}; }
+QJsonObject scenes::gpuCurveRequest(const QString &name) { return {{"op", "apply_named_profile"}, {"name", name}}; }
 static QJsonObject commandRequest(const QString &command) { return {{"op", "scene_command"}, {"command", command}}; }
 static QJsonObject wmiLimitsRequest(const QJsonObject &values) { return {{"op", "apply"}, {"values", values}}; }
 static QJsonObject fanTableRequest(const QVector<int> &levels) {
@@ -2232,7 +2232,7 @@ QList<scenes::ApprovalRequest> SceneEngine::approvalRequests(const Scene &s, con
         break;
     }
     case PlanStep::Gpu:
-        if (s.gpu.kind == Choice::Profile) out.append({"GPU curve", gpuCurveRequest(s.gpu.name)});
+        if (s.gpu.kind == Choice::Profile) out.append({"GPU curve", scenes::gpuCurveRequest(s.gpu.name)});
         break;
     case PlanStep::FanCurve: out.append({"Fan curve", fanTableRequest(s.fanTable)}); break;
     case PlanStep::Spectrum:
@@ -2802,7 +2802,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     return;
                 }
                 if (c.kind == Choice::Profile) {
-                    helper("nvcurve-root-helper", gpuCurveRequest(c.name), done);
+                    helper("nvcurve-root-helper", scenes::gpuCurveRequest(c.name), done);
                     return;
                 }
                 helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}, {"origin", "scene"}}, [done](bool ok, const QString &m) {
@@ -3352,7 +3352,7 @@ void SceneEngine::gpuDeferredFire() {
     if (win_->nvidia() && win_->nvidia()->trialActive()) { report(true, tr("skipped (a GPU trial apply is still running)")); return; }
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
-    auto request = gpuCurveRequest(name);
+    auto request = scenes::gpuCurveRequest(name);
     request["approve"] = gpuDeferApprove_;
     helper("nvcurve-root-helper", request,
            [this, report, writeLock = std::move(writeLock)](bool ok, const QString &m) mutable {

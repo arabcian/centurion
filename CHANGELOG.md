@@ -9,7 +9,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **NVIDIA curve profiles, Curve Optimizer and Intel undervolt profiles, and Optimizations presets applied by hand need the unlocked window.** The root
   helpers refuse them otherwise, from the page, the tray, a notification or another program. The Apply buttons ask for the PIN; the tray entries are grey.
 - **A scene or game mode applies an NVIDIA profile only if it was applied from the unlocked window before**, like the CPU profiles. After this update, apply
-  each scene that has a GPU curve once from the unlocked window, and for game mode the "GAMING" profile. *Waiting for approval…* lists the scenes.
+  each scene that has a GPU curve once from the unlocked window, and for game mode the "GAMING" profile. *Waiting for approval…* lists both, and
+  its count in Optimizations → Presets includes them.
 - `centurion-gamemode APPLY` is refused, because it does not come from the window. Scenes, game mode, automatic switching, the boot services, resets and
   *Restore originals* work as before, also while the window is locked.
 

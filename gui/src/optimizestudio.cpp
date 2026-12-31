@@ -303,6 +303,7 @@ void Page::showSide(QWidget *from) {
 }
 
 void Page::setView(View view) {
+    if (view == View::Presets && view_ != view) Q_EMIT tab_->approvalCountRequested();
     view_ = view;
     { const QSignalBlocker b(tabs_); tabs_->setCurrentIndex(int(view)); }
     left_->setCurrentIndex(int(view));
