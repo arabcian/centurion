@@ -2,8 +2,9 @@
 """Source contracts only; native tests and GUI integration remain required."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 R = Path(__file__).resolve().parents[1] / 'src'
-S = (R / 'optimizetab.cpp').read_text()
+S = whole(R / 'optimizetab.cpp')
 class Stage1(unittest.TestCase):
     def test_explicit_state_columns(self):
         self.assertIn('"Live value", "Boot default", "Saved for boot", "New value", "State"', S)
@@ -22,7 +23,7 @@ class Stage1(unittest.TestCase):
         apply = S.split('void OptimizeTab::applySelected(',1)[1]
         self.assertLess(apply.index('preview.exec()'), apply.index('applyValues('))
     def test_firmware_query_async(self):
-        section = (R/'systools.cpp').read_text().split('key == QLatin1String("Firmware updates")',1)[1]
+        section = (R/'systools.cpp').read_text().split('struct FirmwareUpdate {',1)[1].split('QWidget *actionBar(',1)[0]
         self.assertNotIn('list.waitForFinished', section)
         self.assertIn('QProgressDialog::canceled', section)
         self.assertIn('Remaining updates were not started.', section)

@@ -1,6 +1,7 @@
 #pragma once
 // UI preferences only. No helper invocation, tuning writes or opaque Qt state blobs.
 #include "workspacefields.h"
+#include "guisettings.h"
 #include <QHeaderView>
 #include <QCoreApplication>
 #include <memory>
@@ -18,7 +19,7 @@
 #include <cmath>
 namespace workspace {
 inline QSettings settings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 inline QString key(bool experimental, const QString &view) {
     return QStringLiteral("workspace/v1/") + (experimental ? QStringLiteral("experimental/") : QStringLiteral("classic/")) + view;

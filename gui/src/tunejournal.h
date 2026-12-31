@@ -75,4 +75,25 @@ inline QJsonObject receipt(const QJsonObject &o) {
     if (o.value("errors").isArray()) out.insert("error_count",o.value("errors").toArray().size());
     return out;
 }
+/// Every receipt in the reply to `op`: what was restored first, what was written, and what was rolled back.
+inline QJsonArray receipts(const QString &op, const QJsonObject &reply) {
+    QJsonArray out;
+    const auto inPhase = [&](const QJsonArray &rows, const char *phase) {
+        for (const auto &row : rows) {
+            auto r = receipt(row.toObject());
+            r["phase"] = QLatin1String(phase);
+            out.append(r);
+        }
+    };
+    inPhase(reply.value("restored").toObject().value("per_key").toArray(), "restore");
+    for (const auto &v : reply.value("results").toArray()) if (v.isObject()) {
+        const auto o = v.toObject();
+        out.append(receipt(o));
+        for (const auto &row : o.value("per_key").toArray()) if (row.isObject()) out.append(receipt(row.toObject()));
+    }
+    if (op == QLatin1String("restore_defaults"))
+        for (const auto &v : reply.value("applied").toArray()) if (v.isObject()) out.append(receipt(v.toObject()));
+    inPhase(reply.value("rollback_per_key").toArray(), "rollback");
+    return out;
+}
 }

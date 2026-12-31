@@ -2,6 +2,7 @@
 #include "tuneissues.h"
 #include "consolelog.h"
 #include "privileged.h"
+#include "userhelper.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -66,7 +67,7 @@ std::optional<Entry> readEntry(const QJsonObject &record) {
 CheckResult cacheReply(const QByteArray &out) {
     auto &scan = lastScan();
     scan.available = false;
-    const QJsonObject reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+    const QJsonObject reply = userhelper::lastJsonLine(out);
     const auto records = reply.value(QStringLiteral("presets"));
     if (!reply.value(QStringLiteral("ok")).toBool() || !records.isObject()) return CheckResult::Failed;
 
@@ -112,7 +113,7 @@ void check(QObject *context, std::function<void(CheckResult)> done) {
     };
     QObject::connect(p, &QProcess::finished, context, [p, complete, timedOut](int code, QProcess::ExitStatus status) {
         const bool success = !*timedOut && code == 0 && status == QProcess::NormalExit;
-        complete(success ? p->readAllStandardOutput().trimmed() : QByteArray{});
+        complete(success ? p->readAllStandardOutput() : QByteArray{});
     });
     QObject::connect(p, &QProcess::errorOccurred, context, [complete](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) complete({});

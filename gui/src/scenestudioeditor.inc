@@ -211,7 +211,7 @@ void ScenesTab::editStudio() {
         const auto resolved = scenes::resolve(draft,&error);
         if (o.contains("color") && !QColor(o.value("color").toString()).isValid()) error = tr("Choose a valid accent color.");
         if (scale->value()>0 && scale->value()<0.5) error = tr("Minimum scale is 0.5.");
-        if (o.contains("mode") && !QRegularExpression(QStringLiteral("^[0-9]{3,5}x[0-9]{3,5}@[0-9]{2,3}(?:[.][0-9]{1,4})?$")).match(o.value("mode").toString()).hasMatch())
+        if (o.contains("mode") && scenepolicy::displayMode(o.value("mode").toString()).isEmpty())
             error = tr("Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.");
         if (!resolved || !error.isEmpty()) { QMessageBox::warning(&dialog,tr("Scene options"),error); return; }
         studio_ = o;

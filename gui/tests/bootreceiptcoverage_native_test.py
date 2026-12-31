@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Actual receipt coverage algorithm, no privileged operations."""
-from pathlib import Path
-import tempfile, subprocess
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "bootreceiptcoverage.h"
 #include <cassert>
@@ -25,9 +24,5 @@ int main(){
  }
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
- p=Path(tmp)/'test.cpp';p.write_text(code);exe=Path(tmp)/'test'
- for flags in [['-O2'],['-O2','-flto'],['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-  subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-  subprocess.run([str(exe)],check=True)
+run(code, [['-O2'], ['-O2', '-flto'], ['-O1', *SANITIZE]])
 print('PASS: coverage, missing/duplicate/unrequested keys and 10000 random fixtures in normal/LTO/sanitizer modes')

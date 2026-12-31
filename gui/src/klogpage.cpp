@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "guisettings.h"
 #include "klogpage.h"
 #include "glyphs.h"
 #include "monitorstatus.h"
@@ -10,6 +11,7 @@
 #include "kmsgwake.h"
 #include "privileged.h"
 #include "theme.h"
+#include "userhelper.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -89,7 +91,7 @@ static const char *const LEVELS[] = {"EMERG", "ALERT", "CRIT", "ERR", "WARN"};
 static constexpr int LEVEL_MAX[] = {4, 3, 2, 1, 0};
 
 static QString guiIniPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
@@ -249,8 +251,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
         for (const QString &k : st.value(QStringLiteral("klog/muted")).toStringList()) muted_.insert(k);
     }
 
-    QFile b(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    if (b.open(QIODevice::ReadOnly)) bootId_ = QString::fromLatin1(b.readAll().trimmed()).toLower();
+    bootId_ = diagsrc::bootId().toLower();
 
     // Resume point: highest seq of this boot in the tail of the file, so a
     // restart of the app does not write the same records twice.
@@ -370,7 +371,7 @@ void KlogPage::capture() {
         privileged::run(helperPath(), req, this, [this](const privileged::Result &r) {
             busy_ = false;
             if (!r.reached) { info_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message()); return; }
-            onReply(r.json, true);
+            onReply(r.json);
         });
         return;
     }
@@ -379,15 +380,15 @@ void KlogPage::capture() {
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int exitCode, QProcess::ExitStatus status) {
         busy_ = false;
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        const auto reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+        const auto reply = userhelper::lastJsonLine(out);
         if (status != QProcess::NormalExit || !reply.value(QStringLiteral("ok")).isBool()
             || (exitCode != 0 && reply.value(QStringLiteral("ok")).toBool())) {
             info_->setText(tr("Kernel log capture failed or timed out."));
             return;
         }
-        onReply(reply, false);
+        onReply(reply);
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
@@ -401,7 +402,7 @@ void KlogPage::capture() {
     p->closeWriteChannel();
 }
 
-void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
+void KlogPage::onReply(const QJsonObject &r) {
     if (!r.value(QStringLiteral("ok")).toBool()) {
         if (r.value(QStringLiteral("needs_root")).toBool() && !needsRoot_) { needsRoot_ = true; updateInfo(); return; }
         info_->setText(tr("Capture failed: ") + r.value(QStringLiteral("error")).toString());
@@ -421,7 +422,6 @@ void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
     }
     if (!persist(records,replyBoot)) { monitorstatus::noteKernelLog(false, 0, false); return; }
     lastSeq_ = std::max(lastSeq_,quint64(seq));
-    Q_UNUSED(viaRoot);
     // B2/B3: a full page is followed at once by the next one; overwritten records are a coverage gap.
     const qint64 lost = std::max<qint64>(0, r.value(QStringLiteral("lost")).toInteger(0));
     const bool overrun = r.value(QStringLiteral("overrun")).toBool();

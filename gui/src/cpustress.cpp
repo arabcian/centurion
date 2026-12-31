@@ -1,4 +1,5 @@
 #include "cpustress.h"
+#include "diagsources.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -139,9 +140,7 @@ bool ramSuspect(const QJsonObject &record) {
 }
 
 QString stateFile() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/cpustress.json");
+    return diagsrc::stateDir() + QStringLiteral("/cpustress.json");
 }
 
 static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;

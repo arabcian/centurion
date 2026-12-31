@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Test metadata identity without opening or extracting archives."""
-from pathlib import Path
-import subprocess,tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code=r'''
 #include "archiveidentity.h"
 #include <cassert>
@@ -24,9 +23,4 @@ int main(int argc,char**argv){
     std::cout<<"PASS: missing, symlink, directory, same-size replacement with preserved mtime, changed metadata\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        binary=Path(tmp)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary),tmp],check=True)
+run(code)

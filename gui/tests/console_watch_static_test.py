@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import sys
 
+from sourcebody import whole
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 CREATE = re.compile(r'(?:\b(\w+)\s*=\s*new QProcess\b|^\s*QProcess\s+(\w+)\s*;)')
 failures = []
@@ -59,7 +61,7 @@ for path in sorted([*SRC.glob("*.cpp"), *SRC.glob("*.h"), *SRC.glob("*.inc")]):
 main = (SRC / "main.cpp").read_text()
 if "consolelog::installMessageHandler();" not in main:
     failures.append("main.cpp: the Qt message handler is not installed")
-health = (SRC / "healthtab.cpp").read_text()
+health = whole(SRC / "healthtab.cpp")
 if 'addPage(advanced, new LazyWidget([] { return new ConsolePage; }), tr("Console"), QStringLiteral("console"));' not in health:
     failures.append("healthtab.cpp: Console is not an Advanced page")
 

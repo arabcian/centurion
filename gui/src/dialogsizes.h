@@ -1,6 +1,8 @@
 #pragma once
 // Every dialog: its last size, never larger than the screen, and never so small that its texts and keys are cut.
 
+#include "guisettings.h"
+
 #include <QBoxLayout>
 #include <QDialog>
 #include <QEvent>
@@ -34,7 +36,7 @@ protected:
                                                         : dialog->objectName();
         if (id == QLatin1String("QDialog")) { if (type == QEvent::Show) dialog->resize(dialog->size().boundedTo(room(dialog))); return false; }
         const QString key = QStringLiteral("ui/dialog_sizes/") + id;
-        QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+        QSettings settings = guisettings::open();
         if (type == QEvent::Show) {
             const QSize saved = settings.value(key).toSize();
             if (saved.isValid() && !saved.isEmpty()) {

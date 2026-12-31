@@ -4,6 +4,7 @@
 #include <QEvent>
 #include <QHeaderView>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTreeView>
 
 #include <algorithm>
@@ -13,6 +14,14 @@ public:
     /// `grow` takes what is left over; -1 is the last column.
     static void apply(QTableView *view, int grow = -1) { new TableFit(view, view->horizontalHeader(), grow); }
     static void apply(QTreeView *view, int grow = -1) { new TableFit(view, view->header(), grow); }
+    /// Shows only the rows with `text` in one of their cells; all of them when it is empty.
+    static void filter(QTableWidget *table, const QString &text) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            bool match = text.isEmpty();
+            for (int column = 0; column < table->columnCount(); ++column) match |= table->item(row, column)->text().contains(text, Qt::CaseInsensitive);
+            table->setRowHidden(row, !match);
+        }
+    }
 
 protected:
     bool eventFilter(QObject *, QEvent *e) override {

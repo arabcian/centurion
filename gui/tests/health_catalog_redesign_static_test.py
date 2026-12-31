@@ -6,8 +6,10 @@ Run: python3 gui/tests/health_catalog_redesign_static_test.py
 """
 from pathlib import Path
 
+from sourcebody import whole
+
 src = Path(__file__).resolve().parents[1] / 'src'
-health = (src / 'healthtab.cpp').read_text()
+health = whole(src / 'healthtab.cpp')
 header = (src / 'healthtab.h').read_text()
 overview = (src / 'overviewpage.cpp').read_text()
 triage = (src / 'advanceddiagnostics.cpp').read_text()

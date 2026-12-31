@@ -5,10 +5,11 @@ Static checks do not replace a compile or a real hardware regression run.
 """
 from pathlib import Path
 import re
+from sourcebody import whole
 
 ROOT = Path(__file__).resolve().parents[2]
 def source(path):
-    return (ROOT / path).read_text(encoding='utf-8')
+    return whole(ROOT / path)
 
 def check(title, condition):
     if not condition:
@@ -21,7 +22,7 @@ theme = source('gui/src/theme.cpp')
 home = source('gui/src/hometab.cpp')
 optimize = source('gui/src/optimizetab.cpp')
 studio_views = source('gui/src/optimizeviews.cpp')
-studio_list = studio_views[studio_views.index('void Page::listRows('):studio_views.index('bool Page::reveal(')]
+studio_list = studio_views[studio_views.index('Page::Listing Page::searched('):studio_views.index('bool Page::reveal(')]
 studio_reveal = studio_views[studio_views.index('bool Page::reveal('):].split('\n}\n', 1)[0]
 cmake = source('gui/CMakeLists.txt')
 check('all original top-level pages remain constructed', all(

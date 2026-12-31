@@ -4,7 +4,6 @@
 // tests/klogview_test.cpp covers it.
 //
 // Saved line: "<local time>  boot=<UUID or legacy 8 chars> seq=<n>  <LEVEL>  [<s>.<us>] <message>".
-#include <QHash>
 #include <QString>
 #include <QStringView>
 #include <QRegularExpression>
@@ -72,9 +71,5 @@ private:
 
 /// One row per key when `groupRepeats`, otherwise one per line. Rows keep the order of first occurrence.
 std::vector<Row> group(const std::deque<Line> &lines, bool groupRepeats);
-
-/// Key → boot tag of its first occurrence. `all` must be in file (time) order and unfiltered, so
-/// "first seen in this boot" is judged on the whole saved log.
-QHash<QString, QString> firstBoots(const std::vector<Line> &all);
 
 }  // namespace klogview

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source contracts, not hardware or Rust/Qt execution."""
 from pathlib import Path
+from sourcebody import body
 root = Path(__file__).resolve().parents[2]
 def read(p): return (root / p).read_text()
 c = read('crates/centurion-helpers/src/bin/centurion-calibrate.rs')
@@ -10,9 +11,9 @@ s = read('crates/centurion-helpers/src/calctx.rs')
 g = read('gui/src/costrategy.cpp')
 n = read('crates/nvcurve/src/bin/nvcurve-root-helper.rs')
 o = read('crates/nvcurve/src/ops.rs')
-assert c.index('self.entries.extend(pending)') < c.index('self.save() { self.entries.truncate') < c.index('for (f, data, stamp) in &writes { Self::write')
-restore = c[c.index("fn restore_with("):c.index("/// Knob group")]
-assert restore.index("match write(entry)") < restore.index("!confirm(entry)") < restore.index("if errs.is_empty()") < restore.index("match unlink()")
+assert c.index('self.entries.extend(pending)') < c.index('self.save() { self.entries.truncate') < c.index('for (f, data, stamp) in &writes {') < c.index('Self::write(t, f, data, stamp.as_ref())')
+restore = body(c, "fn restore_with(")
+assert restore.index("match write(entry)") < restore.index("unsettled(wrote.len(), |i| confirm(wrote[i])") < restore.index("restore readback not confirmed") < restore.index("if errs.is_empty()") < restore.index("match unlink()")
 assert "Ok(()) => self.entries.clear()" in restore and "else if let Err(e) = persist(self)" in restore
 assert 'duplicate journal path' in c and 'write_scoped_storage(t, path, data' in c
 assert c.index('Some(calibration_lock()') < c.index('Calibration::load_checked()')

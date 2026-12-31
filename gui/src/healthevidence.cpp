@@ -5,6 +5,7 @@
 #include "diagreportview.h"
 #include "diagsources.h"
 #include "evidencereports.h"
+#include "guisettings.h"
 #include "incidentfocus.h"
 #include "privileged.h"
 #include "theme.h"
@@ -24,7 +25,7 @@
 #include <QVBoxLayout>
 
 static const QString FOCUS_KEY = QStringLiteral("health/evidenceFocus");
-static QSettings guiIni() { return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")); }
+static QSettings guiIni() { return guisettings::open(); }
 static QString samplePath() { return diagsrc::dataDir() + QStringLiteral("/aer-last-sample.json"); }
 
 // Reports, one per component, in the order a reader looks for a fault: CPU and memory, buses and disks,

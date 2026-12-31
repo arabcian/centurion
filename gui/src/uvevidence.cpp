@@ -1,4 +1,5 @@
 #include "uvevidence.h"
+#include "diagsources.h"
 #include "gpustress.h"
 #include <cmath>
 #include <QRegularExpression>
@@ -142,7 +143,7 @@ QVector<uvplan::Evidence> fromUse(const QMap<QString, curvehistory::Stat> &stats
 
 QVector<uvplan::Evidence> collect(const Gpu &gpu, const curvehistory::Sources &sources) {
     QVector<uvplan::Evidence> out = fromUse(curvehistory::stats(nullptr, sources), gpu);
-    const QString boot = curvehistory::bootId();
+    const QString boot = diagsrc::bootId();
     for (const auto &record : gpustress::load())
         if (const auto one = fromTest(record.toObject(), gpu, boot)) out.append(*one);
     return out;

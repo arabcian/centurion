@@ -2,6 +2,7 @@
 #include "bootpage.h"
 #include "bootwidgets.h"
 #include "cardgrid.h"
+#include "diagsources.h"
 #include "homeparts.h"
 #include "i18n.h"
 #include "verdict.h"
@@ -258,7 +259,6 @@ void BootPage::buildStudio(QVBoxLayout *root, QWidget *panel, QWidget *left, QWi
     root->addWidget(choice);
 
     auto *tiles = new ReadingTiles;
-    tileRow_ = tiles;
     auto *ring = new dials::Ring(theme::OK, 50);
     cleanRing_ = [ring](double share) { ring->setValue(share < 0 ? std::nullopt : std::optional(share), share < 0 ? QString() : QStringLiteral("%1%").arg(int(share * 100 + 0.5))); };
     for (const auto &[name, picture] : {std::pair<QString, QWidget *>{tr("Boots recorded"), nullptr}, {tr("Shut down normally"), ring}, {tr("Ended without shutdown"), nullptr},
@@ -694,9 +694,7 @@ void BootPage::setFlightInterval() {
 }
 
 QString BootPage::logPath() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/kernel.log");
+    return diagsrc::stateDir() + QStringLiteral("/kernel.log");
 }
 
 QStringList BootPage::kernelLogTail(const QString &bootId, int lines) {

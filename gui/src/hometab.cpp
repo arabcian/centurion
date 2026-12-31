@@ -1,8 +1,11 @@
 #include "operationevents.h"
 #include "consolelog.h"
+#include "guisettings.h"
+#include "mutedlabel.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
+#include "appearancedialogs.h"
 #include "refreshrate.h"
 #include "onscreen.h"
 #include "smartwatch.h"
@@ -25,12 +28,12 @@
 #include "privileged.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
+#include "temperaturemonitor.h"
 #include "theme.h"
 #include "themepicker.h"
 #include "experimentalui.h"
 #include "homeparts.h"
 
-#include <QApplication>
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -39,12 +42,10 @@
 #include <QPointer>
 #include <QThreadPool>
 #include <QGridLayout>
-#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QFileInfo>
 #include <QComboBox>
 #include <QDir>
-#include <QStyle>
 #include <QGroupBox>
 #include <QIntValidator>
 #include <QJsonDocument>
@@ -59,15 +60,8 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QAction>
-#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDialog>
-#include <QFileDialog>
-#include <QSaveFile>
-#include <QJsonArray>
-#include <QTableWidget>
-#include <QStyledItemDelegate>
-#include <QHeaderView>
 #include <cmath>
 #include <QWidgetAction>
 #include <QProcess>
@@ -79,8 +73,6 @@
 #include <QDBusConnection>
 #include <QCompleter>
 #include <QFormLayout>
-#include <QFontComboBox>
-#include <QFontDatabase>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextDocumentFragment>
@@ -100,57 +92,6 @@
 
 namespace {
 
-class PaletteColorDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        const QString hex = index.siblingAtColumn(1).data().toString().trimmed();
-        if (!(option.state & QStyle::State_Selected) || !theme::validPaletteColor(hex)) {
-            QStyledItemDelegate::paint(painter, option, index);
-            return;
-        }
-
-        // The application stylesheet sets one selection color for every other table.
-        // Paint the selected palette row here so it shows the exact draft RGB value.
-        const QColor color(hex);
-        painter->save();
-        painter->setClipRect(option.rect, Qt::IntersectClip);
-        painter->fillRect(option.rect, color);
-        painter->setPen(theme::contrastingTextColor(color));
-        painter->setFont(option.font);
-        const QStyle *style = option.widget ? option.widget->style() : QApplication::style();
-        const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, option.widget) + 2;
-        const QRect textArea = option.rect.adjusted(margin, 0, -margin, 0);
-        const QString text = option.fontMetrics.elidedText(index.data().toString(), option.textElideMode, textArea.width());
-        painter->drawText(textArea, Qt::AlignVCenter | Qt::AlignLeading | Qt::TextSingleLine, text);
-        if (option.state & QStyle::State_HasFocus) {
-            painter->setPen(QPen(painter->pen().color(), 1, Qt::DotLine));
-            painter->drawRect(option.rect.adjusted(1, 1, -2, -2));
-        }
-        painter->restore();
-    }
-
-protected:
-    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
-        QStyledItemDelegate::initStyleOption(option, index);
-        if (index.column() != 1) return;
-        const QString hex = index.data().toString().trimmed();
-        if (!theme::validPaletteColor(hex)) return;
-
-        const int size = qMax(1, option->fontMetrics.height() - 4);
-        QPixmap swatch(size, size);
-        swatch.fill(QColor(hex));
-        {
-            QPainter border(&swatch);
-            border.setPen(option->palette.color(QPalette::Mid));
-            border.drawRect(swatch.rect().adjusted(0, 0, -1, -1));
-        }
-        option->icon = QIcon(swatch);
-        option->decorationSize = swatch.size();
-        option->features |= QStyleOptionViewItem::HasDecoration;
-    }
-};
 // This single-line notice gets the space left between Turbo and the actions.
 // Its text must never participate in the dashboard's two-column breakpoint.
 class FanModeLabel final : public QLabel {
@@ -360,13 +301,6 @@ void HomeTab::setHealthLevel(int level) {
     healthBadge_->setToolTip(tr("Health → Overview"));
 }
 
-static QLabel *muted(const QString &text, QWidget *parent = nullptr) {
-    auto *l = new QLabel(text, parent);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
-}
-
 static QPushButton *profileButton(const QString &label, const QString &profile) {
     if (theme::experimentalEnabled()) return new homeparts::GemButton(label, pp::meaning(profile));
     auto *b = new QPushButton(label);
@@ -457,7 +391,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     themeBox->completer()->setCaseSensitivity(Qt::CaseInsensitive);
     themeBox->completer()->setFilterMode(Qt::MatchContains);
     themeBox->setMaxVisibleItems(16);
-    const QSettings uiSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    const QSettings uiSettings = guisettings::open();
     // Show the running palette, not a pending or invalid preference.
     const auto syncThemePicker = [themeBox] {
         const QSignalBlocker blocker(themeBox);
@@ -487,125 +421,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     });
     auto *themeGallery = new QPushButton(tr("Theme Gallery…"));
     connect(themeGallery, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(712, 560);
-        auto *layout = new QVBoxLayout(&dlg);
-        auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
-        auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), theme::experimentalEnabled() ? tr("Futuristic themes") : tr("Pastel themes")}); layout->addWidget(family);
-        auto *list = new QListWidget; layout->addWidget(list, 1);
-        list->setViewMode(QListView::IconMode); list->setMovement(QListView::Static); list->setResizeMode(QListView::Adjust);
-        list->setUniformItemSizes(true); list->setMouseTracking(true); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        list->setItemDelegate(new themepicker::CardDelegate(list));
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); layout->addWidget(buttons);
-        const auto rebuild = [=] {
-            const auto previous = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : themeBox->currentData().toString();
-            list->clear();
-            for (const auto &[id, name] : theme::themes()) {
-                if (!name.contains(search->text(), Qt::CaseInsensitive) && !id.contains(search->text(), Qt::CaseInsensitive)) continue;
-                const bool light = QColor(theme::paletteColors(id).at(0)).lightnessF() > 0.62;
-                if ((family->currentIndex()==1 && light) || (family->currentIndex()==2 && !light) || (family->currentIndex()==3 && !id.startsWith(QStringLiteral("pastel-")))) continue;
-                auto *item = new QListWidgetItem(name, list); item->setData(Qt::UserRole, id); item->setToolTip(name);
-                item->setData(themepicker::CardDelegate::ColorsRole, theme::paletteColors(id));
-                if (id==previous) list->setCurrentItem(item);
-            }
-            if (!list->currentItem() && list->count()) list->setCurrentRow(0);
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(list->currentItem()!=nullptr);
-        };
-        connect(search, &QLineEdit::textChanged, &dlg, rebuild); connect(family, &QComboBox::currentIndexChanged, &dlg, rebuild);
-        connect(list, &QListWidget::currentItemChanged, &dlg, [=](QListWidgetItem *item) { buttons->button(QDialogButtonBox::Ok)->setEnabled(item!=nullptr); });
-        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-        connect(list, &QListWidget::itemDoubleClicked, &dlg, &QDialog::accept);
-        rebuild(); QTimer::singleShot(0, list, [list] { list->scrollToItem(list->currentItem(), QAbstractItemView::PositionAtCenter); });
-        if (dlg.exec()!=QDialog::Accepted || !list->currentItem()) return;
-        const QString id = list->currentItem()->data(Qt::UserRole).toString();
+        const QString id = appearance::pickTheme(this, themeBox->currentData().toString());
+        if (id.isEmpty()) return;
         if (!theme::applyLivePreference(*qApp, id)) { showStatus(tr("Could not save the theme choice."),6000); return; }
         showStatus(tr("Theme applied."), 4000);
     });
     auto *contrastAudit = new QPushButton(tr("Palette Contrast Audit…"));
-    connect(contrastAudit, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("paletteContrastAudit")); dlg.setWindowTitle(tr("Palette Contrast Audit")); dlg.resize(840, 560);
-        auto *layout = new QVBoxLayout(&dlg);
-        const bool studio = theme::experimentalEnabled();
-        auto *hint = new QLabel(tr("Opaque token-pair audit: 4.5:1 for normal text and 3:1 for indicators. Disabled controls are exempt. Derived gradients, alpha blending and actual rendered controls require separate visual testing."));
-        hint->setWordWrap(true); layout->addWidget(hint);
-        auto *picker = new QComboBox; picker->addItem(tr("All palettes"), QString());
-        for (const auto &[id, name] : theme::themes()) picker->addItem(name, id);
-        auto *onlyFail = new QCheckBox(tr("Show only below-target pairs")); onlyFail->setChecked(true);
-        // The numbers first: a palette without a problem is not an empty window.
-        auto *tiles = new pageparts::ReadingTiles;
-        auto *pairs = tiles->add(tr("Pairs checked")), *failing = tiles->add(tr("Below target")), *lowest = tiles->add(tr("Lowest contrast")), *exempt = tiles->add(tr("Exempt"));
-        auto *table = new QTableWidget; table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        table->setColumnCount(6); table->setHorizontalHeaderLabels({tr("Palette"), tr("Role"), tr("Foreground"), tr("Background"), tr("Contrast / target"), tr("Result")});
-        table->verticalHeader()->hide();
-        table->setSelectionBehavior(QAbstractItemView::SelectRows);
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        auto *fine = new QWidget;
-        auto *fineColumn = new QVBoxLayout(fine);
-        auto *fineText = new QLabel; fineText->setAlignment(Qt::AlignCenter); fineText->setWordWrap(true); fineText->setProperty("role", "cardTitle");
-        auto *showAll = new QPushButton(tr("Show all pairs"));
-        showAll->setAutoDefault(false);
-        connect(showAll, &QPushButton::clicked, onlyFail, [onlyFail] { onlyFail->setChecked(false); });
-        fineColumn->addStretch(1);
-        if (studio) fineColumn->addWidget(new dials::GlyphTile(QStringLiteral("ok"), 56), 0, Qt::AlignHCenter);
-        fineColumn->addWidget(fineText);
-        fineColumn->addWidget(showAll, 0, Qt::AlignHCenter);
-        fineColumn->addStretch(1);
-        auto *stack = new QStackedWidget; stack->addWidget(table); stack->addWidget(fine);
-        if (studio) {
-            picker->setMinimumWidth(260);
-            layout->addWidget(new pageparts::FoldRow({picker, onlyFail}, theme::GAP_XL), 0, Qt::AlignHCenter);
-            layout->addWidget(tiles);
-            layout->addWidget(stack, 1);
-        } else {
-            tiles->setParent(&dlg); tiles->hide();
-            layout->addWidget(picker); layout->addWidget(stack, 1); layout->addWidget(onlyFail);
-        }
-        // Sorted by the number, not by its text: "10.2" stands after "4.5".
-        struct Ratio final : QTableWidgetItem {
-            explicit Ratio(const QString &text, double value) : QTableWidgetItem(text), value(value) {}
-            bool operator<(const QTableWidgetItem &o) const override { const auto *r = dynamic_cast<const Ratio *>(&o); return r ? value < r->value : QTableWidgetItem::operator<(o); }
-            double value;
-        };
-        const auto swatch = [](const QString &hex) {
-            QPixmap chip(28, 28); chip.fill(Qt::transparent);
-            QPainter p(&chip); p.setRenderHint(QPainter::Antialiasing);
-            p.setPen(QPen(QColor(theme::MUTED), 1.5)); p.setBrush(QColor(hex)); p.drawRoundedRect(QRectF(2, 2, 24, 24), 7, 7);
-            return QIcon(chip);
-        };
-        auto rebuild = [=] {
-            table->setSortingEnabled(false); table->setRowCount(0);
-            const auto selected = picker->currentData().toString();
-            int all = 0, below = 0, free = 0;
-            double least = 0;
-            for (const auto &[id, name] : theme::themes()) {
-                if (!selected.isEmpty() && selected != id) continue;
-                for (const auto &c : theme::contrastChecks(theme::paletteColors(id))) {
-                    ++all;
-                    const bool fails = !c.exempt && c.ratio < c.target;
-                    below += fails; free += c.exempt;
-                    if (!c.exempt && (least == 0 || c.ratio < least)) least = c.ratio;
-                    if (onlyFail->isChecked() && !fails) continue;
-                    const int row = table->rowCount(); table->insertRow(row);
-                    const QStringList values{name, QCoreApplication::translate("theme", c.role.toUtf8().constData()), c.foreground, c.background, QStringLiteral("%1 / %2").arg(c.ratio, 0, 'f', 2).arg(c.target, 0, 'f', 1), c.exempt ? tr("Exempt") : fails ? tr("Below target") : tr("Pass")};
-                    for (int col = 0; col < values.size(); ++col) {
-                        auto *item = col == 4 ? new Ratio(values.at(col), c.ratio) : new QTableWidgetItem(values.at(col));
-                        item->setTextAlignment(Qt::AlignCenter);
-                        if (col == 2 || col == 3) item->setIcon(swatch(values.at(col)));
-                        if (col == 5) item->setForeground(QColor(QLatin1String(c.exempt ? theme::MUTED : fails ? theme::DANGER : theme::OK)));
-                        table->setItem(row, col, item);
-                    }
-                }
-            }
-            table->setSortingEnabled(true);
-            pairs->setText(QString::number(all)); failing->setText(QString::number(below)); exempt->setText(QString::number(free));
-            lowest->setText(least > 0 ? QStringLiteral("%1 : 1").arg(least, 0, 'f', 2) : QStringLiteral("—"));
-            failing->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(below ? theme::DANGER : theme::OK)));
-            fineText->setText(selected.isEmpty() ? tr("Every pair of every palette meets its target.") : tr("Every pair of %1 meets its target.").arg(picker->currentText()));
-            stack->setCurrentWidget(table->rowCount() ? static_cast<QWidget *>(table) : fine);
-        };
-        connect(picker, &QComboBox::currentIndexChanged, &dlg, rebuild); connect(onlyFail, &QCheckBox::toggled, &dlg, rebuild);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons);
-        picker->setCurrentIndex(qMax(0, picker->findData(themeBox->currentData()))); rebuild(); dlg.exec();
-    });
+    connect(contrastAudit, &QPushButton::clicked, this, [this, themeBox] { appearance::auditContrast(this, themeBox->currentData().toString()); });
     auto *density = new QCheckBox(tr("Compact controls"));
     density->setChecked(uiSettings.value(QStringLiteral("ui/compact_density"), theme::compactDensity()).toBool());
     density->setToolTip(tr("Reduce control padding and default layout spacing at the next start. Font sizes do not change."));
@@ -621,128 +443,11 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     QWidget *preferences = nullptr;
     auto *customTheme = new QPushButton(tr("Edit Palette…"));
     connect(customTheme, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("customTheme")); dlg.setWindowTitle(tr("Custom Theme")); dlg.resize(620, 620);
-        auto *layout = new QVBoxLayout(&dlg);
-        auto *hint = new QLabel(tr("Edit opaque RGB colors. Saving applies the palette immediately. Contrast is checked for the main text and panel surfaces."));
-        hint->setWordWrap(true); layout->addWidget(hint);
-        auto *table = new QTableWidget(19, 2);
-        table->setSelectionMode(QAbstractItemView::SingleSelection);
-        table->setSelectionBehavior(QAbstractItemView::SelectRows);
-        table->setItemDelegate(new PaletteColorDelegate(table));
-        table->setHorizontalHeaderLabels({tr("Token"), tr("Color (#RRGGBB)")});
-        table->verticalHeader()->hide(); table->horizontalHeader()->setStretchLastSection(true);
-        const auto tokens = theme::paletteTokenNames();
-        for (int i = 0; i < tokens.size(); ++i) {
-            auto *name = new QTableWidgetItem(tokens[i]); name->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-            table->setItem(i, 0, name); table->setItem(i, 1, new QTableWidgetItem);
-        }
-        auto readColors = [table] { QStringList out; for (int i = 0; i < 19; ++i) out << table->item(i, 1)->text().trimmed(); return out; };
-        auto fillColors = [table](const QStringList &colors) { for (int i = 0; i < 19; ++i) table->item(i, 1)->setText(colors[i]); };
-        auto *contrast = new QLabel; contrast->setWordWrap(true);
-        auto updateContrast = [readColors, contrast] {
-            const auto colors = readColors();
-            if (!theme::validCustomPalette(colors)) { contrast->setText(tr("Invalid RGB color.")); return; }
-            double worst = 21.0; int below = 0;
-            for (const auto &check : theme::contrastChecks(colors)) {
-                if (check.role == QStringLiteral("Text")) worst = qMin(worst, check.ratio);
-                if (!check.exempt && check.ratio < check.target) ++below;
-            }
-            contrast->setText(tr("Minimum main-text contrast: %1:1; %2 token pairs below target. This is not a rendered-control audit.").arg(worst, 0, 'f', 2).arg(below));
-        };
-        fillColors(theme::paletteColors(themeBox->currentData().toString())); updateContrast();
-        connect(table, &QTableWidget::cellChanged, &dlg, [table, updateContrast](int row, int column) {
-            if (column != 1) return;
-            if (row == table->currentRow()) table->viewport()->update();
-            updateContrast();
-        });
-        auto *tools = new QHBoxLayout;
-        auto *pick = new QPushButton(tr("Pick Color…")); auto *import = new QPushButton(tr("Import JSON…")); auto *exportBtn = new QPushButton(tr("Export JSON…"));
-        tools->addWidget(pick); tools->addWidget(import); tools->addWidget(exportBtn); tools->addStretch();
-        auto *repair = new QPushButton(tr("Improve Token Contrast"));
-        repair->setToolTip(tr("Adjust only failing foreground tokens. Surface colors are kept; changes stay in this draft until saved."));
-        connect(repair, &QPushButton::clicked, &dlg, [&dlg, readColors, fillColors, updateContrast, table] {
-            const auto colors=readColors();
-            if (!theme::validCustomPalette(colors)) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("Invalid RGB color.")); return; }
-            const auto fixed=theme::repairPaletteContrast(colors);
-            if (!fixed) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("No correction found without changing the surfaces. Edit the surface colors and try again.")); return; }
-            { const QSignalBlocker blocker(table); fillColors(*fixed); }
-            table->viewport()->update();
-            updateContrast();
-        });
-        connect(pick, &QPushButton::clicked, &dlg, [table, &dlg] {
-            const int row = table->currentRow(); if (row < 0) return;
-            const QColor c = QColorDialog::getColor(QColor(table->item(row,1)->text()), &dlg);
-            if (c.isValid()) table->item(row,1)->setText(c.name());
-        });
-        connect(import, &QPushButton::clicked, &dlg, [&dlg, fillColors] {
-            const QString path = QFileDialog::getOpenFileName(&dlg, tr("Import Palette"), {}, tr("JSON files (*.json)")); if (path.isEmpty()) return;
-            QFile f(path); QStringList colors;
-            if (f.open(QIODevice::ReadOnly) && f.size() <= 16384) {
-                const auto o = QJsonDocument::fromJson(f.read(16385)).object();
-                if (o.value("version").toInt() == 1) for (const auto &v : o.value("colors").toArray()) colors << v.toString();
-            }
-            if (!theme::validCustomPalette(colors)) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("Invalid palette file.")); return; }
-            fillColors(colors);
-        });
-        connect(exportBtn, &QPushButton::clicked, &dlg, [&dlg, readColors] {
-            const auto colors = readColors(); if (!theme::validCustomPalette(colors)) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("Invalid RGB color.")); return; }
-            const auto path = QFileDialog::getSaveFileName(&dlg, tr("Export Palette"), {}, tr("JSON files (*.json)")); if (path.isEmpty()) return;
-            const auto bytes = QJsonDocument(QJsonObject{{"version",1},{"colors",QJsonArray::fromStringList(colors)}}).toJson();
-            QSaveFile f(path); if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) QMessageBox::warning(&dlg, tr("Custom Theme"), f.errorString());
-        });
-        layout->addWidget(table,1); layout->addLayout(tools); layout->addWidget(repair); layout->addWidget(contrast);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, &dlg, [&dlg, readColors] {
-            if (!theme::applyLiveCustomPreference(*qApp, readColors())) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("Could not save the palette.")); return; }
-            dlg.accept();
-        });
-        layout->addWidget(buttons);
-        if (dlg.exec() != QDialog::Accepted) return;
-        showStatus(tr("Theme applied."), 4000);
+        if (appearance::editPalette(this, themeBox->currentData().toString())) showStatus(tr("Theme applied."), 4000);
     });
     QFormLayout *preferencesRow = nullptr;
     auto *typography = new QPushButton(tr("Typography…"));
-    connect(typography, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("typography")); dlg.setWindowTitle(tr("Typography"));
-        auto *layout = new QVBoxLayout(&dlg); auto *form = new QFormLayout;
-        const auto pref = theme::typographyPreference(); const auto installed = QFontDatabase::families();
-        auto *system = new QCheckBox(tr("Use system interface font")); system->setChecked(pref.family.isEmpty() || !installed.contains(pref.family));
-        auto *family = new QFontComboBox; family->setCurrentFont(QFont(pref.family.isEmpty() || !installed.contains(pref.family) ? QFontDatabase::systemFont(QFontDatabase::GeneralFont).family() : pref.family));
-        auto *mono = new QCheckBox(tr("Use a fixed-width numeric editor font")); mono->setChecked(!pref.numericFamily.isEmpty());
-        auto *numeric = new QFontComboBox; numeric->setFontFilters(QFontComboBox::MonospacedFonts); numeric->setCurrentFont(QFont(installed.contains(pref.numericFamily) ? pref.numericFamily : QFontDatabase::systemFont(QFontDatabase::FixedFont).family()));
-        auto *points = new QSpinBox; points->setRange(8,14); points->setValue(pref.points); points->setSuffix(QStringLiteral(" pt"));
-        auto *sample = new QLabel(tr("Temperature · Fan Speed · Configuration")); sample->setWordWrap(true);
-        auto *number = new QLabel(QStringLiteral("0123456789  −125.75  2560 × 1600")); number->setWordWrap(true);
-        QLabel *heading = nullptr;
-        if (theme::experimentalEnabled()) {
-            dlg.resize(560, 480);
-            // One line per choice, each with its switch or field in the same column; then what it looks like.
-            auto *fonts = new QGroupBox(tr("Fonts")); glyphs::title(fonts, "sliders"); fonts->setLayout(form);
-            form->setHorizontalSpacing(theme::GAP_XL); form->setVerticalSpacing(theme::GAP_M);
-            form->addRow(tr("Point Size"), points); form->addRow(tr("Interface Font"), family); form->addRow(QString(), system);
-            form->addRow(tr("Numeric Font"), numeric); form->addRow(QString(), mono);
-            layout->addWidget(fonts);
-            auto *preview = new QGroupBox(tr("Preview")); glyphs::title(preview, "lens");
-            auto *lines = new QVBoxLayout(preview); lines->setSpacing(theme::GAP_S);
-            heading = new QLabel(tr("Power Profile"));
-            lines->addStretch(1); for (QLabel *l : {heading, sample, number}) { l->setAlignment(Qt::AlignCenter); lines->addWidget(l); } lines->addStretch(1);
-            layout->addWidget(preview, 1);
-            auto *when = new QLabel(tr("The new fonts are used after a restart of Centurion.")); when->setProperty("role", "muted"); when->setAlignment(Qt::AlignCenter); layout->addWidget(when);
-        } else {
-            layout->addLayout(form);
-            form->addRow(system); form->addRow(tr("Interface Font"), family); form->addRow(tr("Point Size"),points); form->addRow(mono); form->addRow(tr("Numeric Font"),numeric);
-            layout->addWidget(sample); layout->addWidget(number);
-        }
-        auto refresh = [=] { family->setEnabled(!system->isChecked()); numeric->setEnabled(mono->isChecked()); QFont f = system->isChecked() ? QFontDatabase::systemFont(QFontDatabase::GeneralFont) : family->currentFont(); f.setPointSize(points->value()); sample->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); sample->setFont(f); if (heading) { QFont h = f; h.setPointSize(points->value() + 5); h.setWeight(QFont::DemiBold); heading->setStyleSheet(QStringLiteral("font-size:%1pt; font-weight:600;").arg(points->value() + 5)); heading->setFont(h); } QFont n = mono->isChecked() ? numeric->currentFont() : f; n.setPointSize(points->value()); number->setStyleSheet(QStringLiteral("font-size:%1pt;").arg(points->value())); number->setFont(n); };
-        connect(system,&QCheckBox::toggled,&dlg,refresh); connect(mono,&QCheckBox::toggled,&dlg,refresh); connect(family,&QFontComboBox::currentFontChanged,&dlg,refresh); connect(numeric,&QFontComboBox::currentFontChanged,&dlg,refresh); connect(points,&QSpinBox::valueChanged,&dlg,refresh);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel|QDialogButtonBox::Reset); layout->addWidget(buttons);
-        connect(buttons->button(QDialogButtonBox::Reset),&QPushButton::clicked,&dlg,[=]{system->setChecked(true);mono->setChecked(false);points->setValue(theme::FONT_PT);refresh();});
-        connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
-        connect(buttons,&QDialogButtonBox::accepted,&dlg,[&]{ if (!theme::saveTypography({system->isChecked()?QString():family->currentFont().family(),mono->isChecked()?numeric->currentFont().family():QString(),points->value()})) { QMessageBox::warning(&dlg,tr("Typography"),tr("Could not save typography preferences.")); return; } dlg.accept(); });
-        refresh();
-        if (dlg.exec() == QDialog::Accepted && QMessageBox::question(this,tr("Typography"),tr("Restart Centurion to apply typography preferences?")) == QMessageBox::Yes) theme::requestRestart();
-    });
+    connect(typography, &QPushButton::clicked, this, [this] { appearance::typography(this); });
     if (theme::experimentalEnabled()) {
         preferences = new QWidget;
         preferencesRow = new QFormLayout(preferences);
@@ -970,8 +675,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
             detailTabs->setCurrentWidget(hardware);
         connect(detailTabs, &QTabWidget::currentChanged, this, [detailTabs, hardware](int) {
-            QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
+            guisettings::open().setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
         if (sceneStatus_) sceneStatus_->setProperty("tone", "warn");
         panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
@@ -1069,8 +773,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             setVisible(action->isChecked());
             QObject::connect(action, &QAction::toggled, panelMenu, [=](bool visible) {
                 setVisible(visible);
-                QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                    .setValue(key, visible);
+                guisettings::open().setValue(key, visible);
                 arrange(scroll->viewport()->width());
             });
             return action;
@@ -1091,93 +794,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                     [detailTabs, hardware](bool visible) { detailTabs->setTabVisible(detailTabs->indexOf(hardware), visible); });
             }
             // Keep the historical chart available on demand, outside the dashboard.
-            panelMenu->addAction(tr("Monitoring"), this, [this, plotPanel = QPointer<QDialog>()]() mutable {
-                if (!plotPanel) {
-                    plotPanel = new QDialog(this);
-                    plotPanel->setObjectName(QStringLiteral("temperatureMonitor"));
-                    plotPanel->setWindowTitle(tr("Monitoring"));
-                    plotPanel->resize(820, 480);
-                    onscreen::whenShown(plotPanel, [this] {
-                        if (!liveContext_) liveContext_ = std::make_shared<QObject>();
-                        if (monitorTimer_) monitorTimer_->start();
-                        refreshLive();
-                    });
-                    auto *chartLayout = new QVBoxLayout(plotPanel);
-                    chartLayout->setSpacing(theme::GAP_M);
-                    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-                    const int wanted = prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt();
-                    if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
-                    temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, temperatureLog_);
-                    auto *tiles = new pageparts::ReadingTiles;
-                    QLabel *numbers[4];
-                    const auto spanTip = tr("Lowest, mean and highest reading of the shown range.");
-                    numbers[0] = tiles->add(tr("CPU now"));
-                    numbers[1] = tiles->add(tr("CPU low · mean · high"), nullptr, spanTip);
-                    numbers[2] = tiles->add(tr("GPU low · mean · high"), nullptr, spanTip);
-                    numbers[3] = tiles->add(tr("GPU now"), nullptr, tr("The EC's reading while the graphics processor is awake. It is not woken for this chart."));
-                    temperatureSummary_ = [this, a = numbers[0], b = numbers[1], c = numbers[2], d = numbers[3]] {
-                        const auto now = [this](bool cpu) {
-                            const auto value = temperaturePlot_->latest(cpu);
-                            return value ? pageparts::figure(QStringLiteral("%1 °C").arg(qRound(*value))) : QStringLiteral("—");
-                        };
-                        const auto span = [this](bool cpu) {
-                            const auto s = temperaturePlot_->span(cpu);
-                            return s ? QStringLiteral("%1 · %2 · %3°").arg(qRound(s->low)).arg(qRound(s->mean)).arg(qRound(s->high)) : QStringLiteral("—");
-                        };
-                        a->setText(now(true)); b->setText(span(true)); c->setText(span(false)); d->setText(now(false));
-                    };
-                    chartLayout->addWidget(tiles);
-                    auto *card = new QGroupBox(tr("Temperatures"));
-                    glyphs::title(card, "temp");
-                    auto *inside = new QVBoxLayout(card);
-                    inside->addWidget(temperaturePlot_, 1);
-                    chartLayout->addWidget(card, 1);
-                    // The range in the middle under the chart, as one choice.
-                    auto *range = pageparts::rail({});
-                    range->setAccessibleName(tr("Monitoring time range"));
-                    auto *choice = new QButtonGroup(range);
-                    for (const int minutes : {1, 5, 15, 30, 60}) {
-                        auto *key = new QPushButton(tr("%1 min").arg(minutes));
-                        key->setObjectName(QStringLiteral("segmentKey"));
-                        key->setCheckable(true);
-                        key->setAutoDefault(false);
-                        choice->addButton(key, minutes);
-                        range->layout()->addWidget(key);
-                    }
-                    (choice->button(wanted) ? choice->button(wanted) : choice->button(5))->setChecked(true);
-                    temperaturePlot_->setRangeMinutes(choice->checkedId());
-                    connect(choice, &QButtonGroup::idClicked, this, [this](int minutes) {
-                        temperaturePlot_->setRangeMinutes(minutes);
-                        temperatureSummary_();
-                        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                            .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
-                    });
-                    chartLayout->addWidget(range, 0, Qt::AlignHCenter);
-                }
-                temperatureSummary_();
-                plotPanel->show();  // beside Home, not in front of it: the pages stay usable while it runs
-                plotPanel->raise();
-                plotPanel->activateWindow();
-                if (!monitorTimer_) {
-                    monitorTimer_ = new QTimer(this);
-                    refreshrate::follow(monitorTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
-                    connect(monitorTimer_, &QTimer::timeout, this, [this] {
-                        if (!monitorVisible()) {
-                            monitorTimer_->stop();
-                            if (!onscreen::visible(this)) {
-                                liveContext_.reset();
-                                if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
-                                if (!keepEcStream()) stopEcStream();
-                            }
-                            return;
-                        }
-                        if (!onscreen::visible(this)) refreshLive();
-                    });
-                }
-                if (!liveContext_) liveContext_ = std::make_shared<QObject>();
-                monitorTimer_->start();
-                refreshLive();
-            });
+            panelMenu->addAction(tr("Monitoring"), this, &HomeTab::showMonitor);
         }
         auto *reorder=panelMenu->addAction(tr("Reorder panels…"));
         connect(reorder,&QAction::triggered,this,[this,order,panels,scroll,arrange,orderKey,defaultOrder] {
@@ -1196,14 +813,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept); connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
             if(dialog.exec()!=QDialog::Accepted)return;
             order->clear(); for(int i=0;i<list->count();++i) order->append(list->item(i)->data(Qt::UserRole).toString());
-            QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); for (const auto &id : defaultOrder) if (!order->contains(id)) order->append(id);
+            QSettings s = guisettings::open(); for (const auto &id : defaultOrder) if (!order->contains(id)) order->append(id);
             s.setValue(orderKey,*order);
             arrange(scroll->viewport()->width());
         });
         auto *reset=panelMenu->addAction(tr("Reset dashboard layout"));
         connect(reset,&QAction::triggered,this,[=] {
             *order=defaultOrder;
-            QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); s.remove(orderKey);
+            QSettings s = guisettings::open(); s.remove(orderKey);
             liveAction->setChecked(true);
             if (hardwareAction) hardwareAction->setChecked(true);
             if (detailTabs) detailTabs->setCurrentIndex(0);
@@ -1641,6 +1258,43 @@ QGroupBox *HomeTab::buildLiveBox() {
 static QHash<QString, int> firmwareLimits();
 // The targets are read again after 15 s. Shown a little longer, so that they do not blink until the next sweep has them.
 static constexpr qint64 FW_LIMITS_VALID_MS = 30000;
+
+void HomeTab::showMonitor() {
+    if (!monitor_) {
+        if (!temperatureLog_) temperatureLog_ = std::make_shared<experimentalui::TemperatureLog>();
+        monitor_ = new TemperatureMonitor(this, temperatureLog_);
+        onscreen::whenShown(monitor_, [this] {
+            if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+            if (monitorTimer_) monitorTimer_->start();
+            refreshLive();
+        });
+        temperaturePlot_ = monitor_->plot();
+        temperatureSummary_ = [this] { monitor_->summarise(); };
+    }
+    temperatureSummary_();
+    monitor_->show();  // beside Home, not in front of it: the pages stay usable while it runs
+    monitor_->raise();
+    monitor_->activateWindow();
+    if (!monitorTimer_) {
+        monitorTimer_ = new QTimer(this);
+        refreshrate::follow(monitorTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
+        connect(monitorTimer_, &QTimer::timeout, this, [this] {
+            if (!monitorVisible()) {
+                monitorTimer_->stop();
+                if (!onscreen::visible(this)) {
+                    liveContext_.reset();
+                    if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
+                    if (!keepEcStream()) stopEcStream();
+                }
+                return;
+            }
+            if (!onscreen::visible(this)) refreshLive();
+        });
+    }
+    if (!liveContext_) liveContext_ = std::make_shared<QObject>();
+    monitorTimer_->start();
+    refreshLive();
+}
 
 bool HomeTab::monitorVisible() const {
     return temperaturePlot_ && onscreen::visible(temperaturePlot_);
@@ -2173,9 +1827,7 @@ void HomeTab::invalidateEc() {
 
 void HomeTab::startEcStream(bool interactive) {
     if (sleeping_ || ecStream_ || ecGaveUp_ || monoMs() < ecRetryAt_ || (!interactive && !silentAccess())) return;
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    const QString pkexec = privileged::pkexecPath();
     const QString helper = privileged::helperPath(QStringLiteral("legion-ec-sensors"));
     if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) { ecRetryAt_ = monoMs() + 60000; return; }
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
@@ -2395,10 +2047,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 metrics.horizontalAdvance(tr("Camera blocked")), metrics.horizontalAdvance(tr("Camera unblocked"))}));
             cameraSwitch_->setToolTip(tr("The status appears after Linux reports a physical switch change."));
             cameraNotify_ = new QCheckBox(tr("Notify on change"));
-            QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+            QSettings settings = guisettings::open();
             cameraNotify_->setChecked(settings.value(QStringLiteral("home/camera_switch_notifications"), false).toBool());
             connect(cameraNotify_, &QCheckBox::toggled, this, [this](bool enabled) {
-                QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+                QSettings settings = guisettings::open();
                 settings.setValue(QStringLiteral("home/camera_switch_notifications"), enabled);
                 if (enabled && onscreen::visible(this)) startCameraStream();
                 updateCameraDemand();

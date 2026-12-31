@@ -1,4 +1,5 @@
 #include "healthcenter.h"
+#include "guisettings.h"
 #include "healthcenter_p.h"
 
 #include "advanceddiagnostics.h"
@@ -473,7 +474,7 @@ QJsonArray processSample(const QString &root, int top) {
 }
 
 static QSettings guiSettings() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 static const QString COLLECT_KEY = QStringLiteral("health/collect_in_background");
 

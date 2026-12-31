@@ -5,13 +5,13 @@
 #include <unistd.h>
 #include <thread>
 #include <vector>
+#include "testcheck.h"
 #include "../src/diagnostictools.h"
 #include "../src/diagsources.h"
 #include "../src/systemdiagnostics.h"
 #include "../src/hierarchyviewmodel.h"
 
 #include <QCoreApplication>
-#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -21,11 +21,11 @@
 #include <QTemporaryDir>
 #include <QSysInfo>
 
-#define CHECK(x) do { if (!(x)) { qCritical() << "FAILED" << #x << "line" << __LINE__; return 1; } } while (false)
-
 using diag::Level;
 
 static QString root;
+static const QByteArray header = QByteArray::fromHex("00ffffffffffff00");  // of an EDID
+static const QString gpu = QStringLiteral("/sys/devices/pci0000:00/0000:01:00.0");
 static void put(const QString &path, const QByteArray &data) {
     QDir().mkpath(QFileInfo(root + path).path());
     QFile f(root + path);
@@ -42,13 +42,8 @@ static void checksum(QByteArray &b, int block) {
     b[block * 128 + 127] = char((256 - sum % 256) % 256);
 }
 
-int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
-    QTemporaryDir tmp;
-    CHECK(tmp.isValid());
-    root = tmp.path();
-
-    // Sparse CPU numbering, canonicalized SMT siblings and conflicting offline state.
+// Sparse CPU numbering, canonicalized SMT siblings and conflicting offline state.
+static void cpuTopologyRows() {
     const QString cpuBase = QStringLiteral("/sys/devices/system/cpu/");
     put(cpuBase + "online", "0,8");
     for (const QString &id : {QStringLiteral("cpu0"), QStringLiteral("cpu8"), QStringLiteral("cpu10")}) {
@@ -69,6 +64,9 @@ int main(int argc, char **argv) {
     }
     CHECK(parent0 >= 0 && parent0 == parent8 && parent10 >= 0 && parent10 != parent0);
     QDir(root + cpuBase).removeRecursively();
+}
+
+static void powerLimitSources() {
     const QString fwBase = QStringLiteral("/sys/class/firmware-attributes/test/attributes/ppt_pl1_spl/");
     put(fwBase + "type", "integer"); put(fwBase + "current_value", "140");
     put(fwBase + "default_value", "120"); put(fwBase + "min_value", "30");
@@ -100,12 +98,11 @@ int main(int argc, char **argv) {
     QDir(root + QStringLiteral("/proc/4242")).removeRecursively();
     QDir(root + QStringLiteral("/sys/class/firmware-attributes")).removeRecursively();
     QDir(root + QStringLiteral("/sys/bus/event_source")).removeRecursively();
+}
 
-
-
-    // ── EDID: identity, preferred timing, range limits with the +255 offset, FreeSync block in a CTA extension.
+// ── EDID: identity, preferred timing, range limits with the +255 offset, FreeSync block in a CTA extension.
+static void edidPanel() {
     QByteArray e(256, '\0');
-    const QByteArray header = QByteArray::fromHex("00ffffffffffff00");
     for (int i = 0; i < 8; ++i) e[i] = header[i];
     e[8] = char(0x4c); e[9] = char(0x83);   // "SDC": 5-bit letters 19, 4, 3
     e[17] = char(33);                        // 2023
@@ -180,8 +177,15 @@ int main(int argc, char **argv) {
     CHECK(foundBinary && foundTimings && foundKernelModes);
     QByteArray shortCta=e; shortCta[130]=7; checksum(shortCta,1);
     CHECK(diagnostictools::decodeEdid(shortCta).vrrMin<=0);
-    // A Type IX nominal mode is listed even when a same-resolution
-    // interlaced declaration and the kernel's progressive name differ.
+    put(QStringLiteral("/sys/class/drm/card1-eDP-1/edid"), broken);
+    const diag::Report badDisp = diagnostictools::displays(root);
+    CHECK(badDisp.tables.size() >= 3 && badDisp.tables.at(2).levels.value(1) == Level::Review);
+    put(QStringLiteral("/sys/class/drm/card1-eDP-1/edid"), e);
+}
+
+// A Type IX nominal mode is listed even when a same-resolution
+// interlaced declaration and the kernel's progressive name differ.
+static void displayIdTimings() {
     QByteArray displayId(256, '\0');
     const auto didConnector = QStringLiteral("/sys/class/drm/card2-DP-1/");
     put(didConnector + "status", "connected\n");
@@ -239,6 +243,9 @@ int main(int argc, char **argv) {
     CHECK(vendor.vrrMin == 48 && vendor.vrrMax == 240 && vendor.vrrSource == QStringLiteral("FreeSync (AMD VSDB)"));
     const auto fast = section("2b000627003cf30100");  // the maximum has ten bits
     CHECK(fast.vrrMin == 60 && fast.vrrMax == 500);
+}
+
+static void redaction() {
     const auto redacted=diag::redactPrivateText(QStringLiteral("192.168.1.42 aa:bb:cc:dd:ee:ff 0000:01:00.0 Xid 154\nSerial: secret-123\n/home/private/file"));
     CHECK(!redacted.contains(QStringLiteral("192.168.1.42")) && !redacted.contains(QStringLiteral("aa:bb:cc:dd:ee:ff")) && !redacted.contains(QStringLiteral("secret-123")) && !redacted.contains(QStringLiteral("/home/private")));
     CHECK(redacted.contains(QStringLiteral("0000:01:00.0")) && redacted.contains(QStringLiteral("Xid 154")));
@@ -285,12 +292,10 @@ int main(int argc, char **argv) {
     diag::redactPrivateFields(sourceScoped);
     CHECK(!sourceScoped.raw.contains(QStringLiteral("private-volume")));
     CHECK(sourceScoped.tables.first().rows.first() == QStringList({QStringLiteral("[redacted]"), QStringLiteral("Xid 154")}));
-    put(QStringLiteral("/sys/class/drm/card1-eDP-1/edid"), broken);
-    const diag::Report badDisp = diagnostictools::displays(root);
-    CHECK(badDisp.tables.size() >= 3 && badDisp.tables.at(2).levels.value(1) == Level::Review);
-    put(QStringLiteral("/sys/class/drm/card1-eDP-1/edid"), e);
+}
 
-    // ── NVIDIA options: hex and decimal, Y and 1 are the same value.
+// ── NVIDIA options: hex and decimal, Y and 1 are the same value.
+static void nvidiaOptions() {
     CHECK(diagnostictools::sameValue(QStringLiteral("0x02"), QStringLiteral("2")));
     CHECK(diagnostictools::sameValue(QStringLiteral("Y"), QStringLiteral("1")));
     CHECK(!diagnostictools::sameValue(QStringLiteral("1"), QStringLiteral("0")));
@@ -320,8 +325,10 @@ int main(int argc, char **argv) {
     }));
     put(QStringLiteral("/proc/driver/nvidia/params"), "DynamicPowerManagement: 3\n");
     CHECK(has(diagnostictools::nvidiaParams(root), Level::Review, QStringLiteral("runs with 3")));
+}
 
-    // ── Hardware snapshot: a device that lost its driver.
+// ── Hardware snapshot: a device that lost its driver.
+static void hardwareSnapshots() {
     const QJsonObject before{{"host/kernel", "6.12"}, {"pci/0000:01:00.0/vendor", "0x10de"}, {"pci/0000:01:00.0/device", "0x2c58"},
                              {"pci/0000:01:00.0/driver", "nvidia"}, {"pci/0000:01:00.0/current_link_speed", "2.5 GT/s PCIe"}, {"module/nvidia", "580"}};
     QJsonObject after = before;
@@ -364,9 +371,10 @@ int main(int argc, char **argv) {
         if (row.value(0) == "btusb") sawBt = row.value(3) == "in-tree (kernel 6.13)";
     }
     CHECK(sawZen && !sawAhci && sawBt);
+}
 
-    // ── S04: a GPU trained narrower than both ends allow.
-    const QString gpu = QStringLiteral("/sys/devices/pci0000:00/0000:01:00.0");
+// ── S04: a GPU trained narrower than both ends allow.
+static void pcieLinkState() {
     put(gpu + QStringLiteral("/power/runtime_status"), "active\n");
     put(gpu + QStringLiteral("/vendor"), "0x10de\n");
     put(gpu + QStringLiteral("/device"), "0x2c58\n");
@@ -418,9 +426,11 @@ int main(int argc, char **argv) {
     put(gpu + QStringLiteral("/power/runtime_status"), "active\n");
     put(QStringLiteral("/proc/sys/kernel/random/boot_id"), "new-boot\n");
     CHECK(systemdiagnostics::pcieLinks(root, sample).tables.size() == 3);
+}
 
-    // Link Control 2 is an optional privileged reading. The port and cooling
-    // state still belong to the same upstream device and must be active.
+// Link Control 2 is an optional privileged reading. The port and cooling
+// state still belong to the same upstream device and must be active.
+static void pciePortDetails() {
     const QString portId = QStringLiteral("0000:00:01.1");
     const QString upstream = QStringLiteral("/sys/devices/pci0000:00/") + portId;
     const QString portDevice = upstream + QStringLiteral("/0000:01:00.0");
@@ -502,8 +512,10 @@ int main(int argc, char **argv) {
     CHECK(QFile::remove(pciBus + portId));
 
     CHECK(QFile::remove(nvmeClass + QStringLiteral("/nvme0")));
+}
 
-    // ── S10: zram and zswap together.
+// ── S10: zram and zswap together.
+static void memoryAndSwap() {
     put(QStringLiteral("/proc/meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   20000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 8000000 kB\n");
     put(QStringLiteral("/sys/block/zram0/disksize"), "8589934592\n");
     put(QStringLiteral("/sys/block/zram0/mm_stat"), "1000000 250000 300000 0 0 0 0 0\n");
@@ -529,6 +541,9 @@ int main(int argc, char **argv) {
     auto memory=systemdiagnostics::memory(root); bool cacheFound=false,dimmFound=false;
     for(const auto &t:memory.tables){if(t.title==QStringLiteral("CPU Cache Sharing Domains")){CHECK(t.rows.first().value(3)==QStringLiteral("0-3"));cacheFound=true;}if(t.title==QStringLiteral("SMBIOS Memory Devices")){CHECK(t.rows.first().value(2)==QStringLiteral("8192"));dimmFound=true;}}
     CHECK(cacheFound&&dimmFound);
+}
+
+static void firmwareTables() {
     QByteArray acpi(36,0);acpi.replace(0,4,"DSDT");acpi[4]=36;acpi[8]=2;
     put(QStringLiteral("/sys/firmware/acpi/tables/DSDT"),acpi);
     bool acpiFound=false;const auto firmware=systemdiagnostics::firmware(root);
@@ -588,8 +603,10 @@ int main(int argc, char **argv) {
     CHECK(treeFound);
     // Restore the fixture boot used by subsequent topology tests.
     put(QStringLiteral("/proc/sys/kernel/random/boot_id"), "new-boot\n");
+}
 
-    // ── S13: the charger's PD profiles.
+// ── S13: the charger's PD profiles.
+static void chargerProfiles() {
     put(QStringLiteral("/sys/class/typec/port0/power_role"), "[sink] source\n");
     put(QStringLiteral("/sys/class/typec/port0-partner/usb_power_delivery_revision"), "3.0\n");
     put(QStringLiteral("/sys/class/usb_power_delivery/pd1/source-capabilities/1:fixed_supply/voltage"), "5000mV\n");
@@ -633,9 +650,10 @@ int main(int argc, char **argv) {
     const auto disconnected=systemdiagnostics::charging(root);
     for(const auto &table:disconnected.tables) CHECK(table.viewKind!=QStringLiteral("pd-profiles"));
     CHECK(typec.rename(QStringLiteral("detached-partner"),QStringLiteral("port0-partner")));
+}
 
-
-    // New topology and measurement fixtures: explicit relationships, port measurements and independent AER.
+// New topology and measurement fixtures: explicit relationships, port measurements and independent AER.
+static void deviceTree() {
     const QString bridge = QStringLiteral("/sys/devices/pci0000:00/0000:00:1c.0");
     const QString endpoint = bridge + QStringLiteral("/0000:06:00.0");
     put(bridge + QStringLiteral("/vendor"), "0x8086");
@@ -681,6 +699,9 @@ int main(int argc, char **argv) {
     CHECK(childIndex.isValid()); CHECK(childIndex.parent().data().toString() == QStringLiteral("0000:00:1c.0"));
     auto duplicate = tree; duplicate.rowKeys[tree.parents.at(child)] = tree.rowKeys.at(child);
     HierarchyViewModel ambiguous(duplicate); CHECK(!ambiguous.byKey(tree.rowKeys.at(child)).isValid());
+}
+
+static void supplyMeasurements() {
     put(QStringLiteral("/sys/class/power_supply/USB0/type"), "USB_PD");
     put(QStringLiteral("/sys/class/power_supply/USB0/online"), "1");
     put(QStringLiteral("/sys/class/power_supply/USB0/voltage_now"), "20000000");
@@ -689,11 +710,17 @@ int main(int argc, char **argv) {
     CHECK(chargeRow(systemdiagnostics::charging(root)).value(5) == QStringLiteral("unknown"));
     put(QStringLiteral("/sys/class/power_supply/USB0/current_now"), "-1000000");
     CHECK(chargeRow(systemdiagnostics::charging(root)).value(5) == QStringLiteral("-20"));
+}
+
+static void emptyMachine() {
     QTemporaryDir empty;
     CHECK(empty.isValid());
     CHECK(systemdiagnostics::memory(empty.path()).verdict() == Level::Unknown);
     CHECK(systemdiagnostics::powerLimits(empty.path()).verdict() == Level::Unknown);
-    // Structured history ignores row ordering, preserves multiplicity and does not retain raw/fix or binary data.
+}
+
+// Structured history ignores row ordering, preserves multiplicity and does not retain raw/fix or binary data.
+static void archivedReports() {
     diag::Report saved; saved.code = QStringLiteral("fixture"); saved.raw = QStringLiteral("private raw marker");
     saved.add(Level::Review, QStringLiteral("Example")).setFix(QStringLiteral("fix"), QJsonObject{{"secret", "private fix marker"}});
     diag::Table history; history.title = QStringLiteral("Values"); history.headers = {QStringLiteral("Serial Number"), QStringLiteral("Value")};
@@ -706,16 +733,20 @@ int main(int argc, char **argv) {
     saved.tables[0].rows[0][1] = QStringLiteral("three");
     CHECK(diag::archiveDiff(record, diag::archiveSnapshot(saved)).size() == 2);
     CHECK(!diag::archiveDiff({}, record).isEmpty());
+}
 
-    // ── S15: two PulseAudio servers.
+// ── S15: two PulseAudio servers.
+static void soundServers() {
     put(QStringLiteral("/proc/asound/cards"), " 0 [Generic        ]: HDA-Intel - HD-Audio Generic\n");
     put(QStringLiteral("/proc/101/comm"), "pulseaudio\n");
     put(QStringLiteral("/proc/102/comm"), "pipewire-pulse\n");
     put(QStringLiteral("/proc/103/comm"), "pipewire\n");
     put(QStringLiteral("/proc/104/comm"), "wireplumber\n");
     CHECK(has(systemdiagnostics::audio({}, root), Level::Attention, QStringLiteral("both running")));
+}
 
-    // ── S18: zstd firmware with a kernel that cannot read it; an option Centurion needs is off.
+// ── S18: zstd firmware with a kernel that cannot read it; an option Centurion needs is off.
+static void kernelDependencies() {
     put(QStringLiteral("/lib/firmware/mediatek/x.bin.zst"), "z");
     const QString config = QStringLiteral("CONFIG_PCIEAER=y\n# CONFIG_PSTORE is not set\nCONFIG_NFT_QUEUE=m\n");
     CHECK(systemdiagnostics::configValue(config, QStringLiteral("CONFIG_NFT_QUEUE")) == QStringLiteral("m"));
@@ -728,9 +759,11 @@ int main(int argc, char **argv) {
     CHECK(has(k, Level::Review, QStringLiteral("not installed")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Unknown, QStringLiteral("not readable")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Review, QStringLiteral("no driver")));  // the fake GPU above
+}
 
-    // ── Device names are asked for by report workers and the window at the same time. The names depend on the
-    // host's pci.ids, if it has one; every thread must get the same ones. Vendor 0001 is at the top of that file.
+// ── Device names are asked for by report workers and the window at the same time. The names depend on the
+// host's pci.ids, if it has one; every thread must get the same ones. Vendor 0001 is at the top of that file.
+static void pciNamesFromThreads() {
     std::vector<std::thread> readers;
     std::vector<QStringList> names(8);
     for (QStringList &mine : names)
@@ -740,5 +773,32 @@ int main(int argc, char **argv) {
         });
     for (auto &reader : readers) reader.join();
     for (const QStringList &mine : names) CHECK(mine == names.front() && !mine.contains(QString()));
-    return 0;
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 1;
+    root = tmp.path();
+    // In this order: the later parts read the machine the earlier ones have built.
+    cpuTopologyRows();
+    powerLimitSources();
+    edidPanel();
+    displayIdTimings();
+    redaction();
+    nvidiaOptions();
+    hardwareSnapshots();
+    pcieLinkState();
+    pciePortDetails();
+    memoryAndSwap();
+    firmwareTables();
+    chargerProfiles();
+    deviceTree();
+    supplyMeasurements();
+    emptyMachine();
+    archivedReports();
+    soundServers();
+    kernelDependencies();
+    pciNamesFromThreads();
+    return testFailures != 0;
 }

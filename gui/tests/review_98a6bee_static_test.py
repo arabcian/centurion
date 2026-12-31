@@ -35,8 +35,8 @@ def f03_a_stale_revert_never_resets_a_newer_write():
     assert revert.index('id != trialId_') < revert.index('busy_')
     assert '[this, id] { revertTrial(id); }' in revert
     # NVIDIA: the root worker reverts; the tab only reads the result of its own trial (audit NV-01/39).
-    revert = body(nvidia, 'void NvidiaTab::revertTrial(quint64 id)', '\n}\n')
-    assert 'if (id == trialId_) checkTrialResult(id);' in revert and 'resetAll' not in revert
+    result = body(nvidia, 'void NvidiaTab::checkTrialResult(quint64 id, int attempt)', '\n}\n')
+    assert result.startswith(' {\n    if (id != trialId_) return;\n') and 'resetAll' not in result
     helper = (src.parents[1] / 'crates/nvcurve/src/trial.rs').read_text()
     assert 'if v["request_id"]!=id || v["owner"]!=caller()?' in helper
     # A reset keeps the trial until it is confirmed (a cancelled password prompt or a failure keeps the revert).

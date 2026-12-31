@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-from pathlib import Path
-import subprocess, tempfile, os
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "hardwarefields.h"
 #include <cassert>
@@ -22,9 +21,4 @@ int main(){
  std::mt19937 rng(81);for(int i=0;i<30000;i++){std::vector<uint8_t>b(rng()%100);for(auto&x:b)x=uint8_t(rng());(void)memoryDevice(b);(void)acpiHeader(b);}
  std::puts("PASS: cache list, SMBIOS numeric fields, ACPI headers, strict PD units + 30000 random buffers");
 }'''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O2'],['-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(tmp)/'test'
-        subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [[], ['-O2'], ['-O1', *SANITIZE]])
