@@ -527,12 +527,18 @@ void Page::aboutWaiting(QVBoxLayout *to, const Shown &waiting, const QString &ti
     }
 }
 
-void Page::about() {
-    const Row *r = tab_->row(chosen_);
-    const bool searching = !search_->text().trimmed().isEmpty(), all = searching || level_ == Level::Changed;  // no group is open
-    int there = 0, changed = 0, waiting = 0;
-    for (const Row &x : std::as_const(tab_->rows_)) if (x.available && x.home.isEmpty() && (all || x.group == group_)) { ++there; changed += away(x); waiting += pending(x); }
-    QStringList signature{chosen_, group_, QString::number(int(all) + int(searching)), QString::number(listed_.size()), QString::number(there), QString::number(changed), QString::number(waiting), QString::number(longHelp_), QString::number(table_.size()), QString::number(tab_->reportedConflicts_.size()), QString::number(tab_->busy_)};
+/// How many settings of what is open are there, away from stock and waiting.
+Page::Tally Page::tally() const {
+    Tally t;
+    t.searching = !search_->text().trimmed().isEmpty();
+    t.all = t.searching || level_ == Level::Changed;
+    for (const Row &x : std::as_const(tab_->rows_)) if (x.available && x.home.isEmpty() && (t.all || x.group == group_)) { ++t.there; t.changed += away(x); t.waiting += pending(x); }
+    return t;
+}
+
+/// Everything the panel shows, so that it is built again only when some of it changed.
+QString Page::aboutPrint(const Row *r, const Tally &t, const Shown &shownPlan, const QStringList &proposal) const {
+    QStringList signature{chosen_, group_, QString::number(int(t.all) + int(t.searching)), QString::number(listed_.size()), QString::number(t.there), QString::number(t.changed), QString::number(t.waiting), QString::number(longHelp_), QString::number(table_.size()), QString::number(tab_->reportedConflicts_.size()), QString::number(tab_->busy_)};
     signature << QString::fromUtf8(QJsonDocument(tab_->reportedConflicts_).toJson(QJsonDocument::Compact)) << tab_->firmware_ << tab_->swapTiers_;
     if (r) for (const QString &part : tab_->narrower(r->key)) if (const Row *x = tab_->row(part)) signature << x->current;
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
@@ -540,46 +546,78 @@ void Page::about() {
     if (r) signature << QString::number(r->available) << QString::number(r->min) << QString::number(r->max) << QString::number(r->cached) << r->storageTarget
                      << tunerefusal::sentence(checked_.value(r->key)) << QString::number(r->risk) << QString::fromUtf8(QJsonDocument(QJsonArray{r->blocked, r->limits, r->confirmed, r->suspects}).toJson(QJsonDocument::Compact))
                      << QString::number(QFileInfo(OptimizeTab::presetsDir()).lastModified().toMSecsSinceEpoch());  // a preset was saved or deleted
-    const Shown shownPlan = resolve(rowsPlan({}));
     const QJsonObject asked = question(shownPlan);
     const QString goal = tab_->autoGoal_->currentData().toString();
     signature << goal << QString::fromUtf8(QJsonDocument(asked.value("values").toObject()).toJson(QJsonDocument::Compact)) << QString::number(int(forecast_.state))
               << QString::number(!shownPlan.changes.isEmpty() && forecast_.key == QJsonDocument(asked).toJson(QJsonDocument::Compact)) << forecast_.unknown;
     for (const double w : tab_->goalWeights(goal)) signature << QString::number(w);
-    const QStringList proposal = r ? proposalWords(r->key) : QStringList();
     signature << goal_ << proposal;
-    const QString print = signature.join(QLatin1Char('\n'));
+    return signature.join(QLatin1Char('\n'));
+}
+
+void Page::about() {
+    const Row *r = tab_->row(chosen_);
+    const Tally t = tally();
+    const Shown shownPlan = resolve(rowsPlan({}));
+    const QStringList proposal = r ? proposalWords(r->key) : QStringList();
+    const QString print = aboutPrint(r, t, shownPlan, proposal);
     if (print == aboutSignature_) return;
     aboutSignature_ = print;
     const Refill refill(about_, r ? chosen_ : QStringLiteral("@") + group_);
     if (!r) {
-        if (searching) {
-            head(about_, QStringLiteral("lens"), tr("Search"), tr("%n setting(s) found", nullptr, int(listed_.size())));
-            words(about_, tr("Every group is searched, by name and by problem: try “stutter”, “battery” or “sound”."));
-        } else {
-            const QString off = changed ? tr("%n away from stock", nullptr, changed) : tr("all at stock");
-            const QString under = all ? (waiting ? tr("%n waiting", nullptr, waiting) + QStringLiteral(" · ") + off : off) : tr("%n setting(s)", nullptr, there) + QStringLiteral(" · ") + off;
-            head(about_, all ? QStringLiteral("sliders") : picture(group_), all ? tr("Changed settings") : groupName(group_), under);
-            words(about_, all ? tr("What waits for Apply and what differs from stock, from every group.") : introduction(group_));
-        }
-        if (!shownPlan.changes.isEmpty()) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
-        if (!tab_->reportedConflicts_.isEmpty()) {
-            caption(about_, tr("Conflicts"));
-            for (const auto &c : std::as_const(tab_->reportedConflicts_)) words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), QCoreApplication::translate("OptimizationBackend", c.toObject().value("message").toString().toUtf8().constData()).toHtmlEscaped()));
-        }
-        if (!all && group_ == QLatin1String("CPU") && !tab_->firmware_.isEmpty()) { caption(about_, tr("Limits set by the firmware")); words(about_, tab_->firmware_)->setTextFormat(Qt::PlainText); }
-        if (!all && group_ == QLatin1String("Memory") && !tab_->swapTiers_.isEmpty()) { caption(about_, tr("Swap, in the order of use")); words(about_, tab_->swapTiers_)->setTextFormat(Qt::PlainText); }
-        about_->addSpacing(theme::GAP_S);
-        words(about_, tr("Press a setting to see what it does, what was measured here and where its value comes from."), "muted");
-        readAgain();
-        about_->addStretch(1);
+        aboutGroup(t, shownPlan);
         return;
     }
-    const QString stock = stockOf(*r), wanted = pending(*r) ? tab_->editorValue(*r) : r->current, id = r->key;
+    const QString stock = stockOf(*r), wanted = pending(*r) ? tab_->editorValue(*r) : r->current;
     head(about_, picture(r->group), title(*r), r->key);
     aboutWeights(*r);
     about_->addSpacing(theme::GAP_S);
-    QString help = r->help.isEmpty() ? brief(*r) : r->help;
+    aboutHelp(*r, wanted);
+    if (!proposal.isEmpty()) {
+        caption(about_, tr("Autotune for “%1”").arg(goalName(goal_)));
+        for (const QString &line : proposal) words(about_, line)->setTextFormat(Qt::PlainText);
+    }
+
+    aboutMeasured(*r, wanted, stock);
+    if (!r->effects.isEmpty()) aboutAdvice(*r, wanted);
+    aboutOrigin(*r, wanted, stock);
+    aboutParts(tab_->narrower(r->key));
+    if (shownPlan.changes.size() > 1) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
+
+    aboutPresets(*r);
+    aboutFiles(*r);
+    about_->addStretch(1);
+    aboutBack(*r, wanted, stock);
+}
+
+/// Nothing is chosen: the open group, the search or the changed settings.
+void Page::aboutGroup(const Tally &t, const Shown &shownPlan) {
+if (t.searching) {
+    head(about_, QStringLiteral("lens"), tr("Search"), tr("%n setting(s) found", nullptr, int(listed_.size())));
+    words(about_, tr("Every group is searched, by name and by problem: try “stutter”, “battery” or “sound”."));
+} else {
+    const QString off = t.changed ? tr("%n away from stock", nullptr, t.changed) : tr("all at stock");
+    const QString under = t.all ? (t.waiting ? tr("%n waiting", nullptr, t.waiting) + QStringLiteral(" · ") + off : off) : tr("%n setting(s)", nullptr, t.there) + QStringLiteral(" · ") + off;
+    head(about_, t.all ? QStringLiteral("sliders") : picture(group_), t.all ? tr("Changed settings") : groupName(group_), under);
+    words(about_, t.all ? tr("What waits for Apply and what differs from stock, from every group.") : introduction(group_));
+}
+if (!shownPlan.changes.isEmpty()) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
+if (!tab_->reportedConflicts_.isEmpty()) {
+    caption(about_, tr("Conflicts"));
+    for (const auto &c : std::as_const(tab_->reportedConflicts_)) words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), QCoreApplication::translate("OptimizationBackend", c.toObject().value("message").toString().toUtf8().constData()).toHtmlEscaped()));
+}
+if (!t.all && group_ == QLatin1String("CPU") && !tab_->firmware_.isEmpty()) { caption(about_, tr("Limits set by the firmware")); words(about_, tab_->firmware_)->setTextFormat(Qt::PlainText); }
+if (!t.all && group_ == QLatin1String("Memory") && !tab_->swapTiers_.isEmpty()) { caption(about_, tr("Swap, in the order of use")); words(about_, tab_->swapTiers_)->setTextFormat(Qt::PlainText); }
+about_->addSpacing(theme::GAP_S);
+words(about_, tr("Press a setting to see what it does, what was measured here and where its value comes from."), "muted");
+readAgain();
+about_->addStretch(1);
+}
+
+/// What it does, and what stands against writing it.
+void Page::aboutHelp(const Row &r, const QString &wanted) {
+    const QString id = r.key;
+    QString help = r.help.isEmpty() ? brief(r) : r.help;
     const bool cut = !longHelp_ && help.size() > HELP + 60;
     if (cut) {
         help = help.left(help.lastIndexOf(QLatin1Char(' '), HELP));
@@ -589,34 +627,32 @@ void Page::about() {
     linkWords(about_, help.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) + (cut ? linked(QStringLiteral("more"), tr("More")) : QString()), this, [this] { longHelp_ = true; about(); });
     const auto warn = [this](const QString &t) { words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), t.toHtmlEscaped()))->setTextFormat(Qt::RichText); };
     if (refused_.contains(id)) warn(tr("The last write failed: %1").arg(refused_.value(id)));
-    if (pending(*r) && checked_.contains(id)) {
+    if (pending(r) && checked_.contains(id)) {
         const QJsonObject row = checked_.value(id);
         if (tunerefusal::stands(tunerefusal::code(row))) words(about_, tunerefusal::sentence(row, wording(), true))->setTextFormat(Qt::PlainText);
         else warn(tunerefusal::sentence(row, wording(), true));
     }
-    if (!r->blocked.isEmpty() && r->available) {
-        QJsonObject row = r->blocked;
+    if (!r.blocked.isEmpty() && r.available) {
+        QJsonObject row = r.blocked;
         row["key"] = id;
         warn(tunerefusal::sentence(row, wording()));
-        if (const auto way = tunerefusal::way(row, r->risk, wording()); way.kind != tunerefusal::Way::None && way.key != id) {
+        if (const auto way = tunerefusal::way(row, r.risk, wording()); way.kind != tunerefusal::Way::None && way.key != id) {
             linkWords(about_, linked(QStringLiteral("way"), way.label), this, [this, way] { take(way); });
         }
     }
-    for (const auto &v : r->suspects) warn(tr("%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.").arg(shownOf(id, v)));
-    if (!r->shadowedBy.isEmpty()) warn(tr("“%1” decides over this setting while it waits.").arg(r->shadowedBy));
-    if (!r->conflict.isEmpty()) warn(QCoreApplication::translate("OptimizationBackend", r->conflict.toUtf8().constData()));
-    if (r->riskOf(pending(*r) ? typed(*r, wanted) : QJsonValue()) >= tuneplan::High) warn(riskText(*r) + QLatin1Char(' ') + tr("It is tried for 20 seconds first."));
-    if (!r->confirmed.isEmpty()) {
+    for (const auto &v : r.suspects) warn(tr("%1: the computer did not shut down properly the last time this value was tried. It may have been the reason, so it is not written by itself any more.").arg(shownOf(id, v)));
+    if (!r.shadowedBy.isEmpty()) warn(tr("“%1” decides over this setting while it waits.").arg(r.shadowedBy));
+    if (!r.conflict.isEmpty()) warn(QCoreApplication::translate("OptimizationBackend", r.conflict.toUtf8().constData()));
+    if (r.riskOf(pending(r) ? typed(r, wanted) : QJsonValue()) >= tuneplan::High) warn(riskText(r) + QLatin1Char(' ') + tr("It is tried for 20 seconds first."));
+    if (!r.confirmed.isEmpty()) {
         QStringList kept;
-        for (const auto &v : r->confirmed) kept << shownOf(id, v);
+        for (const auto &v : r.confirmed) kept << shownOf(id, v);
         words(about_, tr("Tried and kept on this computer: %1").arg(kept.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
     }
+}
 
-    if (!proposal.isEmpty()) {
-        caption(about_, tr("Autotune for “%1”").arg(goalName(goal_)));
-        for (const QString &line : proposal) words(about_, line)->setTextFormat(Qt::PlainText);
-    }
-
+void Page::aboutMeasured(const Row &r, const QString &wanted, const QString &stock) {
+    const QString id = r.key;
     caption(about_, tr("On this computer"));
     const knobs::Known measured = known(id, wanted, stock);
     switch (measured.kind) {
@@ -647,121 +683,133 @@ void Page::about() {
             return first(a) != first(b) ? first(a) : size(a) > size(b);
         });
         names = names.mid(0, VALUES);
-        std::stable_sort(names.begin(), names.end(), [r](const QString &a, const QString &b) {
-            if (r->kind == QLatin1String("int")) return a.toLongLong() < b.toLongLong();
-            const auto at = [r](const QString &v) { for (int i = 0; i < r->options.size(); ++i) if (r->options.at(i).value == v) return i; return 999; };
+        std::stable_sort(names.begin(), names.end(), [&r](const QString &a, const QString &b) {
+            if (r.kind == QLatin1String("int")) return a.toLongLong() < b.toLongLong();
+            const auto at = [&r](const QString &v) { for (int i = 0; i < r.options.size(); ++i) if (r.options.at(i).value == v) return i; return 999; };
             return at(a) < at(b);
         });
         for (const QString &v : std::as_const(names)) {
-            auto *k = new ValueKey(shown(*r, v), v == stock ? tr("(stock)") : QString(), v == stock ? effectwords::Effects{} : values.value(v), v == wanted);
-            k->setEnabled(tab_->validFor(*r, v));
+            auto *k = new ValueKey(shown(r, v), v == stock ? tr("(stock)") : QString(), v == stock ? effectwords::Effects{} : values.value(v), v == wanted);
+            k->setEnabled(tab_->validFor(r, v));
             connect(k, &QAbstractButton::clicked, this, [this, id, v] { stage(id, v); });
             about_->addWidget(k);
         }
     }
+}
 
-    if (!r->effects.isEmpty()) {
-        const auto say = [this, r](const QString &v) { return shown(*r, v); };
-        caption(about_, effectadvice::heading());
-        const QString origin = effectadvice::origin(r->effects), source = effectadvice::source(r->effects);
-        QLabel *basisLine = words(about_, (effectadvice::estimate() + (origin.isEmpty() ? QString() : QStringLiteral(" · ") + origin)).toHtmlEscaped()
-                                              + (source.isEmpty() ? QString() : QStringLiteral(" · ") + linked(source.toHtmlEscaped(), tr("Source"))), "muted");
-        basisLine->setTextFormat(Qt::RichText);
-        basisLine->setOpenExternalLinks(true);
-        if (!source.isEmpty()) basisLine->setToolTip(source.toHtmlEscaped());
-        if (const QString reach = effectadvice::reach(r->effects, QLocale(i18n::effective())); !reach.isEmpty()) words(about_, reach, "muted")->setTextFormat(Qt::PlainText);
-        for (const auto &m : r->effects.value("moves").toArray()) {
-            const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
-            const bool can = r->available && to != wanted && r->shadowedBy.isEmpty() && tab_->validFor(*r, to);
-            linkWords(about_, (can ? linked(QStringLiteral("to"), what) : what.toHtmlEscaped()) + QStringLiteral(" · ") + does.toHtmlEscaped(), this, [this, id, to] { stage(id, to); });
-        }
-        if (const QString hand = effectadvice::byHand(r->effects); !hand.isEmpty()) words(about_, hand, "muted")->setTextFormat(Qt::PlainText);
-        if (const QString off = effectadvice::whenOff(r->effects); !off.isEmpty()) words(about_, off, "muted")->setTextFormat(Qt::PlainText);
-        if (const QString basis = effectadvice::basis(r->effects, r->current, say); !basis.isEmpty()) words(about_, basis, "muted")->setTextFormat(Qt::PlainText);
+/// The researched estimates of the catalog.
+void Page::aboutAdvice(const Row &r, const QString &wanted) {
+    const QString id = r.key;
+    const auto say = [this, &r](const QString &v) { return shown(r, v); };
+    caption(about_, effectadvice::heading());
+    const QString origin = effectadvice::origin(r.effects), source = effectadvice::source(r.effects);
+    QLabel *basisLine = words(about_, (effectadvice::estimate() + (origin.isEmpty() ? QString() : QStringLiteral(" · ") + origin)).toHtmlEscaped()
+                                          + (source.isEmpty() ? QString() : QStringLiteral(" · ") + linked(source.toHtmlEscaped(), tr("Source"))), "muted");
+    basisLine->setTextFormat(Qt::RichText);
+    basisLine->setOpenExternalLinks(true);
+    if (!source.isEmpty()) basisLine->setToolTip(source.toHtmlEscaped());
+    if (const QString reach = effectadvice::reach(r.effects, QLocale(i18n::effective())); !reach.isEmpty()) words(about_, reach, "muted")->setTextFormat(Qt::PlainText);
+    for (const auto &m : r.effects.value("moves").toArray()) {
+        const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
+        const bool can = r.available && to != wanted && r.shadowedBy.isEmpty() && tab_->validFor(r, to);
+        linkWords(about_, (can ? linked(QStringLiteral("to"), what) : what.toHtmlEscaped()) + QStringLiteral(" · ") + does.toHtmlEscaped(), this, [this, id, to] { stage(id, to); });
     }
+    if (const QString hand = effectadvice::byHand(r.effects); !hand.isEmpty()) words(about_, hand, "muted")->setTextFormat(Qt::PlainText);
+    if (const QString off = effectadvice::whenOff(r.effects); !off.isEmpty()) words(about_, off, "muted")->setTextFormat(Qt::PlainText);
+    if (const QString basis = effectadvice::basis(r.effects, r.current, say); !basis.isEmpty()) words(about_, basis, "muted")->setTextFormat(Qt::PlainText);
+}
 
+void Page::aboutOrigin(const Row &r, const QString &wanted, const QString &stock) {
+    const QString id = r.key;
     caption(about_, tr("Where the value comes from"));
-    if (!r->available && !r->last.value("irqs").toObject().value("kept").toInt()) words(about_, tr("Not present on this kernel or hardware."));
+    if (!r.available && !r.last.value("irqs").toObject().value("kept").toInt()) words(about_, tr("Not present on this kernel or hardware."));
     // A numbered drive: which one that is. The label ends with its model and its name.
-    if (const QString base = r->last.value("base_label").toString(), name = r->last.value("label").toString(); !base.isEmpty() && name.startsWith(base + QStringLiteral(" · ")))
-        fact(about_, r->key.contains(QLatin1String("nvme")) ? tr("Drive") : tr("Device"), name.mid(base.size() + 3));
-    if (!stock.isEmpty()) fact(about_, tr("Stock"), shown(*r, stock));
-    if (!r->current.isEmpty()) fact(about_, tr("Now"), shown(*r, r->current));
-    else if (r->debugfs && r->available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }
+    if (const QString base = r.last.value("base_label").toString(), name = r.last.value("label").toString(); !base.isEmpty() && name.startsWith(base + QStringLiteral(" · ")))
+        fact(about_, r.key.contains(QLatin1String("nvme")) ? tr("Drive") : tr("Device"), name.mid(base.size() + 3));
+    if (!stock.isEmpty()) fact(about_, tr("Stock"), shown(r, stock));
+    if (!r.current.isEmpty()) fact(about_, tr("Now"), shown(r, r.current));
+    else if (r.debugfs && r.available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }
     // A power limit stands in two places, and the CPU follows the lower one; its rated power is no limit.
-    const QJsonObject rapl = r->last.value("rapl").toObject();
+    const QJsonObject rapl = r.last.value("rapl").toObject();
     for (const auto &s : rapl.value("sources").toArray()) {
         const QJsonObject source = s.toObject();
         const QString watts = tr("%1 W").arg(source.value("watts").toInteger());
         fact(about_, source.value("name").toString(), source.value("enabled").toBool(true) ? watts : tr("%1, switched off").arg(watts));
     }
     if (const qint64 tdp = rapl.value("tdp").toInteger(); tdp > 0) fact(about_, tr("Rated power (TDP)"), tr("%1 W").arg(tdp));
-    if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
-    if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
-    if (tab_->ownStock(*r)) fact(about_, tr("Stock"), tr("each device its own"));
-    if (r->kind == QLatin1String("int") && r->available) {
-        const auto limit = [&](qint64 n) { return shown(*r, QString::number(n)); };
-        const QString unit = unitOf(*r);
-        fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(limit(r->min), limit(r->max)) + (unit.isEmpty() || r->spin->hasExplicitUnits() ? QString() : QStringLiteral(" ") + unit));
-        const QString by = r->limits.value("by").toString();
+    if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(r, boot));
+    if (pending(r)) fact(about_, tr("Waiting"), shown(r, wanted));
+    if (tab_->ownStock(r)) fact(about_, tr("Stock"), tr("each device its own"));
+    if (r.kind == QLatin1String("int") && r.available) {
+        const auto limit = [&](qint64 n) { return shown(r, QString::number(n)); };
+        const QString unit = unitOf(r);
+        fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(limit(r.min), limit(r.max)) + (unit.isEmpty() || r.spin->hasExplicitUnits() ? QString() : QStringLiteral(" ") + unit));
+        const QString by = r.limits.value("by").toString();
         QStringList more;
         if (!by.isEmpty()) more << (by == QLatin1String("kernel") ? tunerefusal::tr("The limit comes from the kernel.") : by == QLatin1String("driver") ? tunerefusal::tr("The limit comes from the driver.")
                                     : by == QLatin1String("firmware") ? tunerefusal::tr("The limit comes from the firmware.")
                                     : by == QLatin1String("centurion") ? tr("The limit is the safety check of Centurion.") : tunerefusal::tr("The limit comes from “%1”.").arg(titleOf(by)));
-        if (r->step.isString()) more << tr("The kernel takes powers of two.");
-        else if (r->step.toInteger() > 1) more << tr("In steps of %1.").arg(r->step.toInteger());
+        if (r.step.isString()) more << tr("The kernel takes powers of two.");
+        else if (r.step.toInteger() > 1) more << tr("In steps of %1.").arg(r.step.toInteger());
         if (!more.isEmpty()) words(about_, more.join(QLatin1Char(' ')), "muted")->setTextFormat(Qt::PlainText);
-        if (r->spin->hasExplicitUnits() && !unit.isEmpty())
-            words(about_, (OptimizeTab::inBytes(r->key) ? tr("A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.")
+        if (r.spin->hasExplicitUnits() && !unit.isEmpty())
+            words(about_, (OptimizeTab::inBytes(r.key) ? tr("A number without a unit counts as bytes. You can also type “512 MiB” or “4 GiB”.")
                                                        : tr("A number without a unit counts as %1. You can also type “500 us”, “20 ms” or “2 s”.").arg(unit)), "muted")->setTextFormat(Qt::PlainText);
     }
-    if (r->liveTip.contains(QLatin1Char('\n'))) words(about_, r->liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
+    if (r.liveTip.contains(QLatin1Char('\n'))) words(about_, r.liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
+}
 
-    if (const QStringList parts = tab_->narrower(id); !parts.isEmpty()) {
-        caption(about_, tr("One by one"));
-        words(about_, tr("These set a part of it each. A value here is for all of them; “Mixed” leaves it to them."), "muted");
-        for (const QString &part : parts) {
-            const Row *x = tab_->row(part);
-            linkWords(about_, linked(QStringLiteral("p"), titleOf(part)) + (x && !x->current.isEmpty() ? QStringLiteral(" · ") + shown(*x, x->current).toHtmlEscaped() : QString()), this, [this, part] { reveal(part); });
-        }
+/// The settings that each set a part of this one.
+void Page::aboutParts(const QStringList &parts) {
+    if (parts.isEmpty()) return;
+    caption(about_, tr("One by one"));
+    words(about_, tr("These set a part of it each. A value here is for all of them; “Mixed” leaves it to them."), "muted");
+    for (const QString &part : parts) {
+        const Row *x = tab_->row(part);
+        linkWords(about_, linked(QStringLiteral("p"), titleOf(part)) + (x && !x->current.isEmpty() ? QStringLiteral(" · ") + shown(*x, x->current).toHtmlEscaped() : QString()), this, [this, part] { reveal(part); });
     }
+}
 
-    if (shownPlan.changes.size() > 1) aboutWaiting(about_, shownPlan, tr("%n waiting change(s) together", nullptr, int(shownPlan.changes.size())));
-
-    // Which presets set it, and to what: one line per value, in the order of the presets.
+/// Which presets set it, and to what: one line per value, in the order of the presets.
+void Page::aboutPresets(const Row &r) {
+    const QString id = r.key;
     QStringList given;
     QHash<QString, QStringList> givers;
     for (const QString &name : tab_->presetNames()) {
         const QJsonObject preset = tab_->presetObject(name);
         QString v = text(preset.value("values").toObject().value(id));
         // A stored value of a drive belongs to the drive it was saved for, not to whatever has its name now.
-        if (v.isEmpty() || (r->storageBound && (r->storageTarget.isEmpty() || preset.value("storage_targets").toObject().value(id).toString() != r->storageTarget))) continue;
+        if (v.isEmpty() || (r.storageBound && (r.storageTarget.isEmpty() || preset.value("storage_targets").toObject().value(id).toString() != r.storageTarget))) continue;
         v = tab_->canonicalCcd(v);
         if (!givers.contains(v)) given << v;
         givers[v] << name;
     }
     caption(about_, tr("Value in the presets"));
     if (given.isEmpty()) words(about_, tr("No preset sets this."), "muted");
-    for (const QString &v : std::as_const(given)) fact(about_, givers.value(v).join(QStringLiteral(", ")), shown(*r, v), true);
+    for (const QString &v : std::as_const(given)) fact(about_, givers.value(v).join(QStringLiteral(", ")), shown(r, v), true);
+}
 
+void Page::aboutFiles(const Row &r) {
     QStringList paths;
-    for (const auto &p : r->last.value("paths").toArray()) paths << p.toString();
+    for (const auto &p : r.last.value("paths").toArray()) paths << p.toString();
     if (!paths.isEmpty()) {
         caption(about_, tr("Written to"));
         QLabel *path = words(about_, breakable(paths.first()), "muted");
         path->setTextFormat(Qt::PlainText);
-        const int files = r->last.value("files").toInt();
+        const int files = r.last.value("files").toInt();
         linkWords(about_, linked(QStringLiteral("copy"), tr("Copy the path")) + (files > 1 ? QStringLiteral(" · ") + tr("%n file(s)", nullptr, files).toHtmlEscaped() : QString()), this, [path = paths.first()] { QGuiApplication::clipboard()->setText(path); });
     }
-    if (r->storageBound)
-        words(about_, r->storageInstance.isEmpty() || r->cached ? tr("The drive behind this setting could not be identified, so it is not written.")
-              : r->storageTarget.startsWith(QLatin1String("session-")) ? tr("The drive is known for this boot only. A preset asks again after a restart.") : tr("Bound to this very drive, also after a restart."), "muted");
-    about_->addStretch(1);
-    auto *back = key(away(*r) || pending(*r) ? tr("Back to stock") : tr("At its stock value"), "undo");
+    if (r.storageBound)
+        words(about_, r.storageInstance.isEmpty() || r.cached ? tr("The drive behind this setting could not be identified, so it is not written.")
+              : r.storageTarget.startsWith(QLatin1String("session-")) ? tr("The drive is known for this boot only. A preset asks again after a restart.") : tr("Bound to this very drive, also after a restart."), "muted");
+}
+
+void Page::aboutBack(const Row &r, const QString &wanted, const QString &stock) {
+    auto *back = key(away(r) || pending(r) ? tr("Back to stock") : tr("At its stock value"), "undo");
     // Devices that each had a value of their own go back to it.
-    const QString home = tab_->ownStock(*r) ? OptimizeTab::STOCK : stock;
-    back->setEnabled(r->available && !home.isEmpty() && (wanted != home || away(*r)) && r->shadowedBy.isEmpty());
-    connect(back, &QPushButton::clicked, this, [this, id, home] { stage(id, home); });
+    const QString home = tab_->ownStock(r) ? OptimizeTab::STOCK : stock;
+    back->setEnabled(r.available && !home.isEmpty() && (wanted != home || away(r)) && r.shadowedBy.isEmpty());
+    connect(back, &QPushButton::clicked, this, [this, id = r.key, home] { stage(id, home); });
     about_->addSpacing(theme::GAP_S);
     about_->addWidget(back);
 }

@@ -185,6 +185,18 @@ private:
     void setLevel(Level level);
     void choose(const QString &key, bool pressed);
     void about();
+    struct Tally { bool searching = false, all = false; int there = 0, changed = 0, waiting = 0; };  ///< `all`: no group is open
+    Tally tally() const;
+    QString aboutPrint(const Row *r, const Tally &t, const Shown &shownPlan, const QStringList &proposal) const;
+    void aboutGroup(const Tally &t, const Shown &shownPlan);
+    void aboutHelp(const Row &r, const QString &wanted);
+    void aboutMeasured(const Row &r, const QString &wanted, const QString &stock);
+    void aboutAdvice(const Row &r, const QString &wanted);
+    void aboutOrigin(const Row &r, const QString &wanted, const QString &stock);
+    void aboutParts(const QStringList &parts);
+    void aboutPresets(const Row &r);
+    void aboutFiles(const Row &r);
+    void aboutBack(const Row &r, const QString &wanted, const QString &stock);
     void aboutWeights(const Row &r);     ///< the bars of one setting, and what they come to under the weights of the goal
     void aboutWaiting(QVBoxLayout *to, const Shown &waiting, const QString &title);  ///< the same for all waiting changes, each effect by the name of its setting
     weightgraph::Estimate guess(const Row &r, const QString &value) const;
