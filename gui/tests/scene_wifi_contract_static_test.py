@@ -37,7 +37,7 @@ class Contract(unittest.TestCase):
         reset=s.split('void NetPage::resetWifiAdapterView()',1)[1].split('void NetPage::refreshWifi()',1)[0]
         self.assertIn('++wifiAdapterRevision_',reset)
         self.assertIn('++wifiScanRevision_',reset)
-        self.assertIn('CLOCK_BOOTTIME',s)
+        self.assertIn('CLOCK_BOOTTIME',src('netparts.h'))
     def test_channel_interval_and_adapter_contract(self):
         gui=src('netpage.cpp')
         helper=(ROOT/'crates/centurion-helpers/src/wifi.rs').read_text()

@@ -146,7 +146,7 @@ set(CENTURION_GUI_SOURCES
     src/batteryadvice.cpp src/batteryadvice.h
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
-    src/netpage.cpp      src/netpage.h src/blacklistmodel.h
+    src/netpage.cpp      src/netpage.h src/netparts.h src/blacklistmodel.h
     src/wifichannelview.cpp src/wifichannelview.h src/wifichannels.h
     src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h

@@ -14,6 +14,7 @@
 #include "diagsources.h"
 #include "netfirewall.h"
 #include "netlookup.h"
+#include "netparts.h"
 #include "privileged.h"
 #include "systools.h"
 #include "theme.h"
@@ -28,7 +29,6 @@
 #include <sys/stat.h>
 
 #include <QCheckBox>
-#include <QCollator>
 #include <QComboBox>
 #include <QClipboard>
 #include <QDateTime>
@@ -37,7 +37,6 @@
 #include <QDateEdit>
 #include <QSpinBox>
 #include <QSignalBlocker>
-#include <QMetaType>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -56,7 +55,6 @@
 #include <QHideEvent>
 #include <QHostAddress>
 #include <QHostInfo>
-#include <QLocale>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QStackedLayout>
@@ -88,13 +86,12 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <memory>
 #include <deque>
-#include <time.h>
 #include <unistd.h>
 #include <pwd.h>
+
+using namespace netparts;
 
 static constexpr int POLL_MS = 3000;
 #ifndef CENTURION_CONN_LOG  // tests read their own file
@@ -103,10 +100,7 @@ static constexpr int POLL_MS = 3000;
 static const char *const CONN_LOG = CENTURION_CONN_LOG;
 static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
 static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
-enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole, ArrivalRole };
 
-static QString helper() { return privileged::helperPath(QStringLiteral("netguard-helper")); }
-static QString str(const QJsonObject &o, const char *k) { return o.value(QLatin1String(k)).toString(); }
 static QString endpoint(const QString &ip, int port) {
     return (ip.contains(QLatin1Char(':')) ? QLatin1Char('[') + ip + QLatin1Char(']') : ip) + QLatin1Char(':') + QString::number(port);
 }
@@ -117,79 +111,6 @@ static QString userName(uint uid) {
 static QString baseName(const QString &path) {
     return path.mid(std::max(path.lastIndexOf(QLatin1Char('/')), path.lastIndexOf(QLatin1Char('\\'))) + 1);
 }
-
-// Row that sorts by what the column holds, not by its text: numbers (PID, port) numerically,
-// "ip", "ip:port" and "[v6]:port" by address then port, a SortRole value (the log's time) by that value.
-// The parsed text of the column last sorted on is kept with the row, so a sort parses each row once.
-class SortItem : public QTreeWidgetItem {
-public:
-    using QTreeWidgetItem::QTreeWidgetItem;
-    bool operator<(const QTreeWidgetItem &o) const override {
-        const int c = treeWidget() ? treeWidget()->sortColumn() : 0;
-        const QVariant a = data(c, SortRole), b = o.data(c, SortRole);
-        if (a.isValid() && b.isValid()) {
-            if (a.metaType().id() == QMetaType::LongLong && b.metaType().id() == QMetaType::LongLong) {
-                if (a.toLongLong() != b.toLongLong()) return a.toLongLong() < b.toLongLong();
-                return data(c, ArrivalRole).toULongLong() < o.data(c, ArrivalRole).toULongLong();
-            }
-            return a.toDouble() < b.toDouble();
-        }
-        const auto *other = dynamic_cast<const SortItem *>(&o);
-        Key parsed;
-        const Key &x = keyOf(c), &y = other ? other->keyOf(c) : (parsed = key(o.text(c)));
-        if (x.rank != y.rank) return x.rank < y.rank;
-        if (x.rank == 0) return x.num < y.num;
-        if (x.rank == 1) {
-            if (x.v6 != y.v6) return !x.v6;
-            const int r = std::memcmp(x.bytes.data(), y.bytes.data(), x.v6 ? 16 : 4);
-            return r ? r < 0 : x.port < y.port;
-        }
-        static QCollator col = [] { QCollator k; k.setNumericMode(true); k.setCaseSensitivity(Qt::CaseInsensitive); return k; }();
-        return col.compare(text(c), o.text(c)) < 0;
-    }
-    void setData(int column, int role, const QVariant &value) override {
-        if (column == keyColumn_ && (role == Qt::DisplayRole || role == Qt::EditRole)) keyColumn_ = -1;
-        QTreeWidgetItem::setData(column, role, value);
-    }
-
-private:
-    struct Key { int rank = 2; double num = 0; bool v6 = false; std::array<uchar, 16> bytes{}; int port = 0; };
-    mutable Key key_;
-    mutable int keyColumn_ = -1;
-    const Key &keyOf(int c) const {
-        if (keyColumn_ != c) { key_ = key(text(c)); keyColumn_ = c; }
-        return key_;
-    }
-    static Key key(const QString &t) {
-        Key k;
-        bool ok = false;
-        k.num = t.toDouble(&ok);
-        if (ok) { k.rank = 0; return k; }
-        QString ip = t;
-        if (t.startsWith(QLatin1Char('['))) {
-            const int e = t.indexOf(QStringLiteral("]:"));
-            if (e > 0) { ip = t.mid(1, e - 1); k.port = t.mid(e + 2).toInt(); }
-        } else if (t.count(QLatin1Char(':')) == 1) {
-            const int e = t.indexOf(QLatin1Char(':'));
-            ip = t.left(e);
-            k.port = t.mid(e + 1).toInt();
-        }
-        QHostAddress h;
-        if (!h.setAddress(ip)) return k;
-        k.rank = 1;
-        k.v6 = h.protocol() == QAbstractSocket::IPv6Protocol;
-        if (k.v6) {
-            const Q_IPV6ADDR a = h.toIPv6Address();
-            std::memcpy(k.bytes.data(), a.c, 16);
-        } else {
-            const quint32 a = h.toIPv4Address();
-            for (int i = 0; i < 4; ++i) k.bytes[i] = uchar((a >> (8 * (3 - i))) & 0xff);
-        }
-        return k;
-    }
-};
-
-static QString humanBytes(qint64 bytes) { return QLocale::c().formattedDataSize(bytes, 1, QLocale::DataSizeIecFormat); }
 
 // A tuple, not concatenated strings: distinct processes and endpoints must not
 // inherit each other's selection during a refresh. This is a snapshot identity,
@@ -202,26 +123,6 @@ static QString connectionKey(const QJsonObject &c) {
     for (const char *field : {"boot_id", "netns", "family", "socket_cookie", "socket_inode", "process_start_ticks", "process_exe"})
         key.append(c.value(QLatin1String(field)));
     return QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact));
-}
-
-static void rememberColumns(QTreeWidget *tree, const QString &id) {
-    // Old global widths are migration input only; subsequent preferences are shell-local.
-    const auto legacy = workspace::settings().value(QStringLiteral("network/columns/v1/") + id).toList();
-    // Traffic changes its column semantics with aggregation mode; do not restore a sort for it.
-    workspace::rememberHeader(tree, workspace::key(theme::experimentalEnabled(), QStringLiteral("network/") + id),
-                              id != QStringLiteral("traffic") && tree->isSortingEnabled(), legacy);
-}
-
-static QTreeWidget *makeTree(const QStringList &cols) {
-    auto *t = new QTreeWidget;
-    t->setColumnCount(cols.size());
-    t->setHeaderLabels(cols);
-    t->setRootIsDecorated(false);
-    t->setAlternatingRowColors(true);
-    t->setUniformRowHeights(true);
-    t->header()->setStretchLastSection(true);
-    t->setContextMenuPolicy(Qt::CustomContextMenu);
-    return t;
 }
 
 static QString wifiAdapterStamp(const QString &iface) {
@@ -240,13 +141,6 @@ static QString wifiAdapterStamp(const QString &iface) {
     return QStringLiteral("%1:%2:%3").arg(qulonglong(before.st_dev)).arg(qulonglong(before.st_ino)).arg(index);
 }
 
-static std::optional<wifiage::Tick> wifiBootTick() {
-    timespec ts{};
-    if (::clock_gettime(CLOCK_BOOTTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000) return {};
-    const auto sec = static_cast<wifiage::Tick>(ts.tv_sec);
-    if (sec > (std::numeric_limits<wifiage::Tick>::max() - 999) / 1000) return {};
-    return sec * 1000 + static_cast<wifiage::Tick>(ts.tv_nsec / 1000000);
-}
 static std::optional<wifiage::Tick> wifiSeen(const QJsonValue &value) {
     return value.isDouble() ? wifiage::integer(value.toDouble()) : std::nullopt;
 }
@@ -658,7 +552,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
         const bool changed = !stamp.isEmpty() && stamp != wifiAdapterStamp(str(wifiScanSnapshot_, "iface"));
         const QJsonObject snapshot = changed ? QJsonObject{} : wifiScanSnapshot_;
-        const auto now = wifiBootTick();
+        const auto now = bootTick();
         const auto dump = wifiSeen(snapshot.value(QStringLiteral("dump_completed_boottime_ms")));
         auto ageOf = [&](const QJsonObject &o) { return wifiage::ageFromSnapshot(
             wifiSeen(o.value(QStringLiteral("seen_ms"))),wifiSeen(o.value(QStringLiteral("seen_boottime_ms"))),dump,wifiScanTick_,now); };
@@ -1143,7 +1037,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     });
     connect(bAll, &QPushButton::clicked, this, [this] {
         const auto generation = connViewGeneration_, request = ++connRootGeneration_;
-        const auto started = wifiBootTick();
+        const auto started = bootTick();
         privileged::run(helper(), QJsonObject{{"op", "list"}}, this, [this, generation, request, started](const privileged::Result &r) {
             if (generation != connViewGeneration_ || request != connRootGeneration_ || !isVisible()) return;
             if (!r.ok() || !r.json.value(QLatin1String("conns")).isArray()) { connSnapshotError_ = tr("Helper failed"); showConns(); QMessageBox::warning(this, "Network", r.message()); return; }
@@ -1611,7 +1505,7 @@ void NetPage::refreshConns() {
     if (busy_) return;
     busy_ = true;
     const auto generation = connViewGeneration_;
-    const auto started = wifiBootTick();
+    const auto started = bootTick();
     runUser({{"op", "list"}}, [this, generation, started](const QJsonObject &r) {
         busy_ = false;
         if (generation != connViewGeneration_ || !isVisible() || viaRoot_) return;   // a root snapshot arrived meanwhile: it names more
@@ -1630,7 +1524,7 @@ void NetPage::refreshConns() {
 }
 
 bool NetPage::connSnapshotFresh() const {
-    const auto now = wifiBootTick();
+    const auto now = bootTick();
     return connSnapshotError_.isEmpty() && connSnapshotTick_ && now && processidentity::fresh(*connSnapshotTick_, *now, 15000);
 }
 
@@ -2259,7 +2153,7 @@ wifichannels::Scan NetPage::wifiChannels() const {
     }
     out.iface = str(wifiScanSnapshot_, "iface");
     out.received = wifiScanReceived_;
-    const auto now = wifiBootTick(), dump = wifiSeen(wifiScanSnapshot_.value(QStringLiteral("dump_completed_boottime_ms")));
+    const auto now = bootTick(), dump = wifiSeen(wifiScanSnapshot_.value(QStringLiteral("dump_completed_boottime_ms")));
     for (const QJsonValue &v : wifiScanSnapshot_.value(QStringLiteral("networks")).toArray()) {
         const QJsonObject o = v.toObject();
         wifichannels::Net n;
@@ -2555,7 +2449,7 @@ void NetPage::refreshWifiNets() {
         if (usable && reportedStamp.isEmpty() && !expected.isEmpty())
             wifiScanSnapshot_.insert(QStringLiteral("adapter_stamp"), expected);
         wifiScanReceived_ = wifiScanSnapshot_.isEmpty() ? QDateTime() : QDateTime::currentDateTimeUtc();
-        wifiScanTick_ = wifiScanSnapshot_.isEmpty() ? std::nullopt : wifiBootTick();
+        wifiScanTick_ = wifiScanSnapshot_.isEmpty() ? std::nullopt : bootTick();
         using wifichannels::Scan;
         const bool answered = n.value(QStringLiteral("ok")).toBool();
         wifiScanState_ = usable ? Scan::Ready : wrongAdapter ? Scan::Changed : !answered ? Scan::Failed
