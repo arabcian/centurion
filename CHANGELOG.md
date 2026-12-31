@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed: Health Center, Throttling reasons
 - A CPU that reports a core thermal throttle counter but no package counter no longer gets a made-up package reading; the row is left out.
 
+### Fixed: power limits without a firmware range
+- **Optimize, RAPL PL1/PL2:** where the laptop's firmware names no range, a value up to 250 W was accepted. The CPU's rated power or the value at
+  startup, whichever is higher, is the most now. Where neither is known, nothing is written. Laptops whose firmware names a range are unchanged.
+
 ### Fixed: ways back that could be lost
 - **GPU trial:** a trial whose apply failed, and whose own rollback failed too, is no longer treated as over. The GPU goes back to stock if the
   previous settings are not in place, and other GPU writes are refused until that has worked. Reset All stays available.
