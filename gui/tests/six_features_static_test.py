@@ -3,10 +3,11 @@
 Run: python3 gui/tests/six_features_static_test.py
 """
 from pathlib import Path
+from sourcebody import whole
 root = Path(__file__).resolve().parents[1]
 src = root / 'src'
 cmake = (root / 'CMakeLists.txt').read_text()
-read = lambda name: (src / name).read_text()
+read = lambda name: whole(src / name)
 scene = read('scenes.cpp')
 ins = read('insights.cpp')
 co = read('cosearchdialog.cpp')

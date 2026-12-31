@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Source-only regression contracts for the user-requested Tour 29 changes."""
 from pathlib import Path
+from sourcebody import whole
 root=Path(__file__).resolve().parents[2]
 def read(p): return (root/p).read_text()
-def gui(p): return read('gui/src/'+p)
+def gui(p): return whole(root/'gui/src'/p)
 assert '#include "sysinfo.h"' in gui('hometab.h')
 assert 'PresentationReading' in gui('sysinfo.h')
 assert 'new shell::TopBar' in gui('mainwindow.cpp') and 'minimumSizeHint() const override { return {480, HEIGHT}; }' in gui('shell.h')
@@ -32,7 +33,7 @@ said={x for x in re.findall(r'"((?:[^"\\\n]|\\.)*)"', helper) if ' ' in x and '{
 names=sorted({p.name for pattern in ('optimize*','autotune*','calibration*','tun*','tray*','presetapprovals*','scene*') for p in (root/'gui/src').glob(pattern)})
 assert {'optimizetab.cpp','optimizestudio.cpp','optimizeviews.cpp','tuneissues.h','tunerefusal.h','tuneoutcome.h','tunehistory.h','tuneplan.h','tray.cpp','presetapprovals.cpp','scenes.cpp'} <= set(names)
 for name in names:
-    for m in re.finditer(r'(?:[=!]=\s*|(?:contains|startsWith|endsWith|indexOf|compare)\(\s*)(?:QLatin1String\(|QStringLiteral\()?"((?:[^"\\]|\\.)*)"', gui(name)):
+    for m in re.finditer(r'(?:[=!]=\s*|(?:contains|startsWith|endsWith|indexOf|compare)\(\s*)(?:QLatin1String\(|QStringLiteral\()?"((?:[^"\\]|\\.)*)"', read('gui/src/'+name)):
         text=m.group(1)
         if text in ('More performance', 'Leaner memory'): continue  # names of a proposal's balances, no reasons
         if (name, text) == ('scenestab.cpp', 'Set the '): continue  # the wording of a firmware attribute, not of the helper

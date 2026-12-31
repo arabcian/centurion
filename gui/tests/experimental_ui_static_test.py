@@ -5,10 +5,11 @@ Static checks do not replace a compile or a real hardware regression run.
 """
 from pathlib import Path
 import re
+from sourcebody import whole
 
 ROOT = Path(__file__).resolve().parents[2]
 def source(path):
-    return (ROOT / path).read_text(encoding='utf-8')
+    return whole(ROOT / path)
 
 def check(title, condition):
     if not condition:

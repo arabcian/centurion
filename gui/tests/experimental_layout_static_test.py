@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Source-only regression guards, NOT a substitute for Qt compilation or device QA."""
 from pathlib import Path
+from sourcebody import whole
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / 'gui/src'
-read = lambda name: (BASE / name).read_text()
+read = lambda name: whole(BASE / name)
 files = {n: read(n) for n in ('hometab.cpp', 'ryzentab.cpp', 'nvidiatab.cpp',
         'optimizetab.cpp', 'overviewpage.cpp', 'healthtab.cpp', 'scenestab.cpp',
         'lightingtab.cpp', 'fwattrtab.cpp', 'experimentalui.h', 'theme.cpp', 'ryzenadvanced.cpp')}

@@ -2,11 +2,12 @@
 """Source-contract checks only; not execution of Qt or Rust helpers."""
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from sourcebody import whole
 root = Path(__file__).resolve().parents[2]
 t = (root/'crates/centurion-helpers/src/bin/tune-helper.rs').read_text()
 s = (root/'crates/centurion-helpers/src/tune.rs').read_text()
 c = (root/'crates/centurion-helpers/src/bin/centurion-calibrate.rs').read_text()
-g = (root/'gui/src/optimizetab.cpp').read_text()
+g = whole(root/'gui/src/optimizetab.cpp')
 j = (root/'gui/src/tunejournal.h').read_text()
 assert 'fn load() -> Result<State, String>' in t and 'fn restore_scope' in t
 assert 'RestoreEvidence::WrittenUnknown' in t and 'restore readback missing or different' in t

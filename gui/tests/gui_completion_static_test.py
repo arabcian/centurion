@@ -2,8 +2,9 @@
 """Source-contract smoke tests; do not establish GUI runtime correctness."""
 from pathlib import Path
 import unittest
+from sourcebody import whole
 root = Path(__file__).resolve().parents[1]
-def src(name): return (root / 'src' / name).read_text()
+def src(name): return whole(root / 'src' / name)
 class Completion(unittest.TestCase):
     def test_startup_draft_qjsonobject_const_iteration(self):
         body=src('optimizetab.cpp').split('void OptimizeTab::restoreStartupDraft() {',1)[1].split('void OptimizeTab::draftWorkspace()',1)[0]

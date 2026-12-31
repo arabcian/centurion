@@ -2,8 +2,9 @@
 """Stage 3 source contracts, not a substitute for compiled/native GUI tests."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 R=Path(__file__).resolve().parents[1]/'src'
-def src(n): return (R/n).read_text()
+def src(n): return whole(R/n)
 class Stage3(unittest.TestCase):
     def test_filter_does_not_mutate_report(self):
         s=src('diagreportview.cpp')

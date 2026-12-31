@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Cross-page source checks only: Qt compilation and device interaction remain mandatory."""
 from pathlib import Path
+from sourcebody import whole
 ROOT = Path(__file__).resolve().parents[2] / 'gui' / 'src'
-read = lambda f: (ROOT / f).read_text()
+read = lambda f: whole(ROOT / f)
 main, health, intel, scenes = [read(f) for f in ('mainwindow.cpp', 'healthtab.cpp', 'inteltab.cpp', 'scenestab.cpp')]
 fw, ryzen, nvidia, home, optimize, amd, lighting, ui = [read(f) for f in ('fwattrtab.cpp', 'ryzentab.cpp', 'nvidiatab.cpp', 'hometab.cpp', 'optimizetab.cpp', 'amdgputab.cpp', 'lightingtab.cpp', 'experimentalui.h')]
 checks = {

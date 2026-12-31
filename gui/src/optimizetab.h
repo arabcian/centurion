@@ -208,6 +208,8 @@ private:
     void updateGameSceneNote();
     void saveUndervolt();
     static QString draftFile();
+    static QString autotuneHistoryPath();
+    static QString tuneJournalPath();
     void draftWorkspace();
     void restoreStartupDraft();
     bool startupDraftChecked_ = false;

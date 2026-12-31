@@ -2,8 +2,9 @@
 """Source contracts only; native tests and GUI integration remain required."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 R = Path(__file__).resolve().parents[1] / 'src'
-S = (R / 'optimizetab.cpp').read_text()
+S = whole(R / 'optimizetab.cpp')
 class Stage1(unittest.TestCase):
     def test_explicit_state_columns(self):
         self.assertIn('"Live value", "Boot default", "Saved for boot", "New value", "State"', S)

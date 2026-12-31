@@ -2,8 +2,9 @@
 """Stage 2 source contracts; these do not exercise Qt rendering or hardware."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 R=Path(__file__).resolve().parents[1]/'src'
-def src(name): return (R/name).read_text()
+def src(name): return whole(R/name)
 class Stage2(unittest.TestCase):
     def test_co_history_is_snapshot(self):
         body=src('cosearchdialog.cpp').split('void CoSearchDialog::showAttemptHistory()',1)[1].split('void CoSearchDialog::refreshTable()',1)[0]
