@@ -94,33 +94,15 @@ constexpr qsizetype MAX_OUT = 1 << 20;
 //   @tainted          /proc/sys/kernel/tainted decoded into its flags
 //   @microcode        distinct microcode revisions of the CPUs
 struct Spec {
-    const char *title, *about;
+    const char *title;  // Title Case caption
+    const char *key;    // persistent identifier, never changed: it indexes the catalog, favorites, recent
+                        // tools, related diagnostics and the system-action bar
+    const char *about;
     QList<QStringList> cmds;
     const char *rootTool = nullptr;  // tune-helper {"op":"tool"} instead of cmds
     bool manual = false;             // runs only on "Run again" (it may reach the network)
     bool search = true;             // a find box for the output (pages with long reports)
 };
-
-// GUI captions are Title Case, but historic tool keys are persistent identifiers.
-// Keep those keys unchanged: they index the catalog, favorites, recent tools,
-// related diagnostics and the system-action bar (SMART, PCIe ASPM, fwupd).
-QString stableToolKey(const char *caption) {
-    const QString display = QString::fromLatin1(caption);
-    if (display == QLatin1String("Hardware Snapshot")) return QStringLiteral("Hardware snapshot");
-    if (display == QLatin1String("NVIDIA Module Parameters")) return QStringLiteral("NVIDIA module parameters");
-    if (display == QLatin1String("PCIe Detail")) return QStringLiteral("PCIe detail");
-    if (display == QLatin1String("SMART Details")) return QStringLiteral("SMART details");
-    if (display == QLatin1String("Firmware Updates")) return QStringLiteral("Firmware updates");
-    if (display == QLatin1String("PCIe Link Check")) return QStringLiteral("PCIe Link Negotiation Lab");
-    if (display == QLatin1String("Wi-Fi & Bluetooth Check")) return QStringLiteral("Wi-Fi / Bluetooth Firmware Doctor");
-    if (display == QLatin1String("Power Limits")) return QStringLiteral("Power Limit Source Map");
-    if (display == QLatin1String("Memory Layout")) return QStringLiteral("Memory Architecture Explorer");
-    if (display == QLatin1String("ACPI & WMI Firmware")) return QStringLiteral("ACPI / WMI Firmware Browser");
-    if (display == QLatin1String("USB-C Charger")) return QStringLiteral("USB-C PD / Charger Inspector");
-    if (display == QLatin1String("Audio (PipeWire)")) return QStringLiteral("PipeWire Audio Doctor");
-    if (display == QLatin1String("Kernel Features & Firmware")) return QStringLiteral("Kernel Feature & Firmware Check");
-    return display;
-}
 
 // The package that provides each tool, per distribution family (Gentoo first: it is the project's own).
 struct ToolPkg { const char *tool, *gentoo, *arch, *fedora, *debian; };
@@ -785,7 +767,7 @@ public:
         glyphs::button(copy, "copy");
         top->addWidget(run);
         top->addWidget(copy);
-        const QString key = stableToolKey(s.title);
+        const QString key = QString::fromLatin1(s.key);
         if (structuredtools::supported(key)) {
             structured_ = new QPushButton(QCoreApplication::translate("systools", "Structured…"));
             glyphs::button(structured_, "table");
@@ -893,7 +875,7 @@ public:
             });
         }
         v->addLayout(top);
-        if (QWidget *bar = actionBar(stableToolKey(s.title), this, [this] { ran_ = false; start(); })) v->addWidget(bar);
+        if (QWidget *bar = actionBar(QString::fromLatin1(s.key), this, [this] { ran_ = false; start(); })) v->addWidget(bar);
         text_ = new QTextBrowser;
         text_->setOpenLinks(false);  // anchors are serial toggles, not links
         text_->setLineWrapMode(QTextEdit::NoWrap);
@@ -1363,66 +1345,66 @@ QString installCommand(const QString &tool) { return installHint(tool); }
 
 void addPages(QTabWidget *tabs) {
     const Spec specs[] = {
-        {QT_TRANSLATE_NOOP("systools", "PCIe Link Check"),
+        {QT_TRANSLATE_NOOP("systools", "PCIe Link Check"), "PCIe Link Negotiation Lab",
          QT_TRANSLATE_NOOP("systools", "The link each PCIe device trained at against what it and its slot can do, with its error counters. Never retrains a link or changes ASPM."),
          {{"@diag", "S04"}}},
-        {QT_TRANSLATE_NOOP("systools", "Wi-Fi & Bluetooth Check"),
+        {QT_TRANSLATE_NOOP("systools", "Wi-Fi & Bluetooth Check"), "Wi-Fi / Bluetooth Firmware Doctor",
          QT_TRANSLATE_NOOP("systools", "Wireless adapters, their drivers and radio switches, and firmware files the kernel could not load. No driver reload."),
          {{"@diag", "S07"}}},
-        {QT_TRANSLATE_NOOP("systools", "Power Limits"),
+        {QT_TRANSLATE_NOOP("systools", "Power Limits"), "Power Limit Source Map",
          QT_TRANSLATE_NOOP("systools", "Firmware power targets (PPT), platform profile, cpufreq caps, RAPL and the power source. Nothing is written or woken."),
          {{"@diag", "S08"}}},
-        {QT_TRANSLATE_NOOP("systools", "Memory Layout"),
+        {QT_TRANSLATE_NOOP("systools", "Memory Layout"), "Memory Architecture Explorer",
          QT_TRANSLATE_NOOP("systools", "RAM, swap, zram / zswap, huge pages, memory pressure, NUMA and L3 domains, with what to change."),
          {{"@diag", "S10"}}},
-        {QT_TRANSLATE_NOOP("systools", "ACPI & WMI Firmware"),
+        {QT_TRANSLATE_NOOP("systools", "ACPI & WMI Firmware"), "ACPI / WMI Firmware Browser",
          QT_TRANSLATE_NOOP("systools", "WMI objects and their drivers, firmware settings and ACPI tables. Never calls a firmware method or reads a password."),
          {{"@diag", "S11"}}},
-        {QT_TRANSLATE_NOOP("systools", "USB-C Charger"),
+        {QT_TRANSLATE_NOOP("systools", "USB-C Charger"), "USB-C PD / Charger Inspector",
          QT_TRANSLATE_NOOP("systools", "The power profiles the charger offers, what the laptop draws, and the battery's condition."),
          {{"@diag", "S13"}}},
-        {QT_TRANSLATE_NOOP("systools", "Audio (PipeWire)"),
+        {QT_TRANSLATE_NOOP("systools", "Audio (PipeWire)"), "PipeWire Audio Doctor",
          QT_TRANSLATE_NOOP("systools", "Sound cards and codecs, which sound servers run (and whether two fight), PipeWire's view. The report restarts nothing; Settings… edits PipeWire / WirePlumber options and restarts the sound servers when you apply."),
          {{"@diag", "S15"}, {"wpctl", "status"}, {"pactl", "info"}}},
-        {QT_TRANSLATE_NOOP("systools", "Kernel Features & Firmware"),
+        {QT_TRANSLATE_NOOP("systools", "Kernel Features & Firmware"), "Kernel Feature & Firmware Check",
          QT_TRANSLATE_NOOP("systools", "Kernel options Centurion relies on, firmware the kernel could not load or decompress, devices without a driver."),
          {{"@diag", "S18"}}},
-        {QT_TRANSLATE_NOOP("systools", "Hardware Snapshot"),
+        {QT_TRANSLATE_NOOP("systools", "Hardware Snapshot"), "Hardware snapshot",
          QT_TRANSLATE_NOOP("systools", "Compare PCI devices, drivers, modules, kernel, BIOS, microcode and boot parameters with a baseline you saved."),
          {{"@diag", "S01"}}},
-        {QT_TRANSLATE_NOOP("systools", "EDID / VRR"),
+        {QT_TRANSLATE_NOOP("systools", "EDID / VRR"), "EDID / VRR",
          QT_TRANSLATE_NOOP("systools", "Each connected display's identity, modes and variable-refresh range, size, bit depth, HDR and colour support from its EDID; damaged EDIDs; backlight devices. Panel controls… sets the built-in screen's brightness and refresh rate."),
          {{"@diag", "S03"}}},
-        {QT_TRANSLATE_NOOP("systools", "NVIDIA Module Parameters"),
+        {QT_TRANSLATE_NOOP("systools", "NVIDIA Module Parameters"), "NVIDIA module parameters",
          QT_TRANSLATE_NOOP("systools", "NVIDIA options configured against the values in effect, with what they do. Never wakes the GPU."),
          {{"@diag", "S06"}}},
-        {QT_TRANSLATE_NOOP("systools", "Sensors"), QT_TRANSLATE_NOOP("systools", "lm-sensors: temperatures, fan speeds, voltages and power of every hwmon chip."), {{"sensors"}}},
-        {QT_TRANSLATE_NOOP("systools", "CPU"), QT_TRANSLATE_NOOP("systools", "Topology, caches, frequencies and the active cpufreq driver/governor."),
+        {QT_TRANSLATE_NOOP("systools", "Sensors"), "Sensors", QT_TRANSLATE_NOOP("systools", "lm-sensors: temperatures, fan speeds, voltages and power of every hwmon chip."), {{"sensors"}}},
+        {QT_TRANSLATE_NOOP("systools", "CPU"), "CPU", QT_TRANSLATE_NOOP("systools", "Topology, caches, frequencies and the active cpufreq driver/governor."),
          {{"lscpu"}, {"lscpu", "-e"}, {"cpupower", "frequency-info"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Memory"), QT_TRANSLATE_NOOP("systools", "Usage, swap/zram and NUMA layout."), {{"free", "-h"}, {"free", "-b"}, {"swapon", "--show"}, {"numactl", "-H"}}},
-        {QT_TRANSLATE_NOOP("systools", "DMI"), QT_TRANSLATE_NOOP("systools", "dmidecode (root): firmware/BIOS, board, and every memory module with its part number and speed."), {}, "dmidecode", false, true},
-        {QT_TRANSLATE_NOOP("systools", "PCI"), QT_TRANSLATE_NOOP("systools", "Devices with their kernel drivers, the bus tree, and the live PCIe link of GPUs and NVMe drives."),
+        {QT_TRANSLATE_NOOP("systools", "Memory"), "Memory", QT_TRANSLATE_NOOP("systools", "Usage, swap/zram and NUMA layout."), {{"free", "-h"}, {"free", "-b"}, {"swapon", "--show"}, {"numactl", "-H"}}},
+        {QT_TRANSLATE_NOOP("systools", "DMI"), "DMI", QT_TRANSLATE_NOOP("systools", "dmidecode (root): firmware/BIOS, board, and every memory module with its part number and speed."), {}, "dmidecode", false, true},
+        {QT_TRANSLATE_NOOP("systools", "PCI"), "PCI", QT_TRANSLATE_NOOP("systools", "Devices with their kernel drivers, the bus tree, and the live PCIe link of GPUs and NVMe drives."),
          {{"lspci", "-nnk"}, {"lspci", "-tv"}, {"@pcilink"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "PCIe Detail"), QT_TRANSLATE_NOOP("systools", "lspci -vv (root): link capabilities/status, ASPM and AER capability of every device."), {}, "pcie", false, true},
-        {QT_TRANSLATE_NOOP("systools", "USB"), QT_TRANSLATE_NOOP("systools", "Connected USB devices and the port tree."), {{"lsusb"}, {"lsusb", "-t"}}},
-        {QT_TRANSLATE_NOOP("systools", "Storage"), QT_TRANSLATE_NOOP("systools", "Block devices, schedulers and mounted filesystems."),
+        {QT_TRANSLATE_NOOP("systools", "PCIe Detail"), "PCIe detail", QT_TRANSLATE_NOOP("systools", "lspci -vv (root): link capabilities/status, ASPM and AER capability of every device."), {}, "pcie", false, true},
+        {QT_TRANSLATE_NOOP("systools", "USB"), "USB", QT_TRANSLATE_NOOP("systools", "Connected USB devices and the port tree."), {{"lsusb"}, {"lsusb", "-t"}}},
+        {QT_TRANSLATE_NOOP("systools", "Storage"), "Storage", QT_TRANSLATE_NOOP("systools", "Block devices, schedulers and mounted filesystems."),
          {{"lsblk", "-o", "NAME,MODEL,SIZE,TYPE,FSTYPE,MOUNTPOINTS,ROTA,SCHED"}, {"df", "-hT", "-x", "tmpfs", "-x", "devtmpfs"}}},
-        {QT_TRANSLATE_NOOP("systools", "SMART Details"), QT_TRANSLATE_NOOP("systools", "Drive health (root): smartctl -a, or nvme smart-log, for every disk."), {}, "smart", false, true},
-        {QT_TRANSLATE_NOOP("systools", "NVIDIA"), QT_TRANSLATE_NOOP("systools", "nvidia-smi -q: the full driver/GPU report. Wakes the dGPU if it is powered down."),
+        {QT_TRANSLATE_NOOP("systools", "SMART Details"), "SMART details", QT_TRANSLATE_NOOP("systools", "Drive health (root): smartctl -a, or nvme smart-log, for every disk."), {}, "smart", false, true},
+        {QT_TRANSLATE_NOOP("systools", "NVIDIA"), "NVIDIA", QT_TRANSLATE_NOOP("systools", "nvidia-smi -q: the full driver/GPU report. Wakes the dGPU if it is powered down."),
          {{"@file", "/proc/driver/nvidia/version"}, {"nvidia-smi", "-q"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Graphics"), QT_TRANSLATE_NOOP("systools", "DRM devices, driver and memory details, followed by Vulkan and OpenGL diagnostics (may wake the dGPU)."),
+        {QT_TRANSLATE_NOOP("systools", "Graphics"), "Graphics", QT_TRANSLATE_NOOP("systools", "DRM devices, driver and memory details, followed by Vulkan and OpenGL diagnostics (may wake the dGPU)."),
          {{"@drm"}, {"vulkaninfo", "--summary"}, {"glxinfo", "-B"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Kernel"), QT_TRANSLATE_NOOP("systools", "Kernel version, boot command line and loaded modules."),
+        {QT_TRANSLATE_NOOP("systools", "Kernel"), "Kernel", QT_TRANSLATE_NOOP("systools", "Kernel version, boot command line and loaded modules."),
          {{"uname", "-a"}, {"@file", "/proc/cmdline"}, {"lsmod"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Battery"), QT_TRANSLATE_NOOP("systools", "Every power supply as the kernel reports it (capacity, cycles, charge limits)."),
+        {QT_TRANSLATE_NOOP("systools", "Battery"), "Battery", QT_TRANSLATE_NOOP("systools", "Every power supply as the kernel reports it (capacity, cycles, charge limits)."),
          {{"@glob", "/sys/class/power_supply/*/uevent"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Thermal"),
+        {QT_TRANSLATE_NOOP("systools", "Thermal"), "Thermal",
          QT_TRANSLATE_NOOP("systools", "Every thermal zone: its type, current temperature and trip points. Temperatures are in millidegrees Celsius, as the kernel reports them."),
          {{"@glob", "/sys/class/thermal/thermal_zone*/type"}, {"@glob", "/sys/class/thermal/thermal_zone*/temp"}, {"@glob", "/sys/class/thermal/thermal_zone*/trip_point_*"}}},
-        {QT_TRANSLATE_NOOP("systools", "Security"),
+        {QT_TRANSLATE_NOOP("systools", "Security"), "Security",
          QT_TRANSLATE_NOOP("systools", "Mitigations for CPU vulnerabilities, kernel lockdown, Secure Boot, the kernel taint flags and the microcode revision."),
          {{"@dir", "/sys/devices/system/cpu/vulnerabilities"}, {"@file", "/sys/kernel/security/lockdown"}, {"mokutil", "--sb-state"}, {"@tainted"}, {"@microcode"}}},
-        {QT_TRANSLATE_NOOP("systools", "Firmware Updates"),
+        {QT_TRANSLATE_NOOP("systools", "Firmware Updates"), "Firmware updates",
          QT_TRANSLATE_NOOP("systools", "fwupd: the devices it can update and the firmware updates it finds. Finding updates contacts the LVFS server on the internet, so this page runs only on \"Run again\"."),
          {{"fwupdmgr", "get-devices"}, {"fwupdmgr", "get-updates"}}, nullptr, true, true},
     };
@@ -1446,7 +1428,7 @@ void addPages(QTabWidget *tabs) {
             if (diagPage) return new DiagToolPage(s.cmds.first().at(1), s.cmds, QCoreApplication::translate("systools", s.about));
             return new ToolPage(s);
         });
-        page->setProperty("toolKey", stableToolKey(s.title));
+        page->setProperty("toolKey", QString::fromLatin1(s.key));
         page->setProperty("toolAbout", QCoreApplication::translate("systools", s.about));  // the catalog's tooltip
         tabs->addTab(page, title);
     }
