@@ -646,23 +646,9 @@ Report radios(const QList<diagsrc::LogLine> &kernel, const QString &root) {
 
 // ── S08 Power Limit Source Map ────────────────────────────────────────────────
 
-Report powerLimits(const QString &root) {
-    Report r;
-    r.code = QStringLiteral("S08");
-    r.title = tr("Power Limits");
-    r.about = tr("Every place a CPU / platform power limit is visible without waking anything: firmware power settings (PPT), the platform "
-                 "profile, cpufreq caps, RAPL, and the power source.");
-    r.limits << tr("The SMU's live limits (STAPM, fast / slow PPT in effect) are not exported by the kernel; the firmware settings here are the targets it was given.")
-             << tr("The NVIDIA GPU's power limit needs nvidia-smi, which wakes the GPU: see the NVIDIA tab.");
-    // One table, grouped by source. Firmware rows also carry the reported default and what the reading proves.
-    Table t;
-    t.title = tr("Limits and Their Sources");
-    t.headers = {tr("Source"), tr("Setting"), tr("Value"), tr("Range"), tr("Reported default"), tr("Evidence")};
-    const QString profile = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"));
-    if (!profile.isEmpty()) t.add({tr("ACPI platform profile"), QStringLiteral("platform_profile"), profile, rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile_choices"))});
-    QString fwNote;
+/// Firmware power attributes (lenovo-wmi-other, asus-armoury, …): integers only, never authentication. Returns how many.
+static int addFirmwareLimits(const QString &root, Table &t) {
     int fwRows = 0;
-    // Firmware power attributes (lenovo-wmi-other, asus-armoury, …): integers only, never authentication.
     for (const QString &prov : ls(root, QStringLiteral("/sys/class/firmware-attributes"))) {
         const QString base = QStringLiteral("/sys/class/firmware-attributes/") + prov + QStringLiteral("/attributes/");
         for (const QString &a : ls(root, base)) {
@@ -689,44 +675,50 @@ Report powerLimits(const QString &root) {
                    factory ? def : tr("unknown"), evidence}, !current || outside ? Level::Unknown : Level::Info);
         }
     }
-    const QString profileAfter = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"));
-    if (fwRows) {
-        fwNote = tr("Firmware native units unless explicitly reported. A default is metadata, not a measured stock limit. A target is not evidence of enforcement. No direct WMI commands are issued.");
-        if (profile.isEmpty() || profileAfter.isEmpty() || profileAfter != profile)
-            fwNote += QLatin1Char(' ') + tr("Platform profile unavailable or changed during capture; do not compare these targets as a single profile.");
-    }
-    // cpufreq: a scaling cap below the hardware maximum.
-    const qint64 hwMax = rd(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")).toLongLong();
-    qint64 capMin = 0, biosMin = 0;
-    int capped = 0, cpus = 0, readableCpus = 0;
+    return fwRows;
+}
+
+/// What cpufreq reports: the clocks in kHz, 0 where unknown.
+struct ClockCaps {
+    qint64 hwMax = 0, biosMin = 0;
+    int cpus = 0, readable = 0;  // policies
+    QString boost;
+    bool byFirmware() const { return hwMax > 0 && biosMin > 0 && biosMin < hwMax * 98 / 100; }
+};
+/// cpufreq: a scaling cap below the hardware maximum.
+static ClockCaps addClockCaps(const QString &root, Table &t, Report &r) {
+    ClockCaps out;
+    const qint64 hwMax = out.hwMax = rd(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")).toLongLong();
+    qint64 capMin = 0;
+    int capped = 0;
     for (const QString &c : ls(root, QStringLiteral("/sys/devices/system/cpu/cpufreq"), {QStringLiteral("policy*")})) {
         const qint64 m = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/scaling_max_freq")).toLongLong();
         const qint64 hm = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/cpuinfo_max_freq")).toLongLong();
-        ++cpus;
+        ++out.cpus;
         const qint64 fw = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/bios_limit")).toLongLong();
-        if (fw > 0) biosMin = biosMin ? std::min(biosMin, fw) : fw;
-        if (m > 0 && hm > 0) ++readableCpus;
+        if (fw > 0) out.biosMin = out.biosMin ? std::min(out.biosMin, fw) : fw;
+        if (m > 0 && hm > 0) ++out.readable;
         if (m > 0 && hm > 0 && m < hm * 98 / 100) { ++capped; capMin = capMin ? std::min(capMin, m) : m; }
     }
     if (hwMax) t.add({tr("cpufreq"), tr("highest clock (hardware)"), QStringLiteral("%1 MHz").arg(hwMax / 1000), QString()});
     if (capped) {
-        t.add({tr("cpufreq"), tr("scaling_max_freq cap"), QStringLiteral("%1 MHz").arg(capMin / 1000), tr("%1 of %2 policies").arg(capped).arg(cpus)}, Level::Review);
+        t.add({tr("cpufreq"), tr("scaling_max_freq cap"), QStringLiteral("%1 MHz").arg(capMin / 1000), tr("%1 of %2 policies").arg(capped).arg(out.cpus)}, Level::Review);
         r.add(Level::Review, tr("%1 CPU policies are capped below their top clock (lowest cap %2 MHz)").arg(capped).arg(capMin / 1000),
               tr("Something set scaling_max_freq: a power daemon (TLP, power-profiles-daemon, auto-cpufreq), a thermal tool or a script."),
               tr("If it is not deliberate, find the tool that writes it; Optimizations shows Centurion's own settings."))
             .setFix(tr("Raise the cap to the hardware maximum"), QJsonObject{{QStringLiteral("op"), QStringLiteral("sysfs_set")}, {QStringLiteral("key"), QStringLiteral("cpu_uncap")}});
     }
-    const QString boost = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"));
+    const QString boost = out.boost = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"));
     if (boost == QStringLiteral("0") || boost == QStringLiteral("1")) {
         t.add({tr("cpufreq"), QStringLiteral("boost"), boost == QStringLiteral("1") ? tr("on") : tr("off")}, boost == QStringLiteral("1") ? Level::Info : Level::Review);
         if (boost != QStringLiteral("1"))
             r.add(Level::Review, tr("CPU boost is off"), tr("The CPU stays at its base clock: much slower, cooler, less power."))
                 .setFix(tr("Turn CPU boost on"), QJsonObject{{QStringLiteral("op"), QStringLiteral("sysfs_set")}, {QStringLiteral("key"), QStringLiteral("cpu_boost")}, {QStringLiteral("value"), QStringLiteral("1")}});
     }
-    const QString pstate = rd(root, QStringLiteral("/sys/devices/system/cpu/amd_pstate/status"));
-    if (!pstate.isEmpty()) t.add({tr("amd-pstate"), QStringLiteral("status"), pstate, QString()});
-    const QString epp = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference"));
-    if (!epp.isEmpty()) t.add({tr("amd-pstate"), tr("energy preference (EPP)"), epp, rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences"))});
+    return out;
+}
+
+static void addRaplLimits(const QString &root, Table &t) {
     for (const QString &z : ls(root, QStringLiteral("/sys/class/powercap"))) {
         const QString b = QStringLiteral("/sys/class/powercap/") + z + QLatin1Char('/');
         const QString name = rd(root, b + QStringLiteral("name"));
@@ -738,7 +730,9 @@ Report powerLimits(const QString &root) {
                    number(lim) && *number(lim) >= 0 ? watts(*number(lim) / 1e6) : tr("unknown"), known(rd(root, b + QStringLiteral("enabled")))});
         }
     }
-    // Power source.
+}
+
+static void addPowerSource(const QString &root, Table &t, Report &r) {
     bool ac = false, onBattery = false;
     for (const QString &ps : ls(root, QStringLiteral("/sys/class/power_supply"))) {
         const QString b = QStringLiteral("/sys/class/power_supply/") + ps + QLatin1Char('/');
@@ -748,25 +742,28 @@ Report powerLimits(const QString &root) {
     }
     t.add({tr("Power source"), tr("now"), ac ? tr("AC adapter") : onBattery ? tr("battery") : tr("unknown"), QString()}, onBattery ? Level::Review : Level::Info);
     if (onBattery) r.add(Level::Info, tr("Running on battery"), tr("Firmware applies its battery power limits (often less than half the AC limits); measurements taken now do not hold on AC."));
-    // NVIDIA Dynamic Boost moves power between CPU and GPU.
+}
+
+/// Fills `tools`; returns whether nvidia-powerd runs.
+static bool runningPowerTools(const QString &root, QStringList &tools) {
     bool powerd = false;
     // comm is cut to 15 characters. The daemons of DriftWatch::culprits() that set clocks or power limits.
     static const QStringList TOOLS{QStringLiteral("power-profiles-"), QStringLiteral("tuned"), QStringLiteral("auto-cpufreq"),
         QStringLiteral("thermald"), QStringLiteral("system76-power"), QStringLiteral("laptop_mode"), QStringLiteral("gamemoded"),
         QStringLiteral("asusd")};
-    QStringList tools;
     for (const QString &pid : ls(root, QStringLiteral("/proc"), {QStringLiteral("[0-9]*")})) {
         const QString comm = rd(root, QStringLiteral("/proc/") + pid + QStringLiteral("/comm"), 64);
         if (comm == QStringLiteral("nvidia-powerd")) powerd = true;
         for (const QString &tool : TOOLS) if (comm.startsWith(tool) && !tools.contains(comm)) tools << comm;
     }
-    t.add({tr("NVIDIA Dynamic Boost"), QStringLiteral("nvidia-powerd"), powerd ? tr("running") : tr("not running"), QString()});
-    if (powerd) r.add(Level::Info, tr("NVIDIA Dynamic Boost is active"),
-                      tr("nvidia-powerd shifts the shared power budget between CPU and GPU: CPU limits measured under a GPU load are lower than at a CPU-only load."));
+    return powerd;
+}
+
+/// The same rows, each under its source.
+static Table groupedBySource(const Table &t) {
     Table hierarchy; hierarchy.title = t.title;
     hierarchy.headers = t.headers;
     hierarchy.note = tr("Grouped by reported source, not a causal enforcement order. Firmware attribute units are not inferred; live SMU limits may differ.");
-    if (!fwNote.isEmpty()) hierarchy.note += QLatin1Char(' ') + fwNote;
     QMap<QString, int> sourceRows;
     for (qsizetype i = 0; i < t.rows.size(); ++i) {
         const QStringList &row = t.rows.at(i);
@@ -777,30 +774,73 @@ Report powerLimits(const QString &root) {
         }
         hierarchy.parents << sourceRows.value(source); hierarchy.add(row, t.levels.at(i));
     }
-    r.tables << hierarchy;
-    // Who can move these limits while Centurion is not writing them.
+    return hierarchy;
+}
+
+/// Who can move these limits while Centurion is not writing them.
+static Table limitActors(const QString &root, const ClockCaps &caps, const QString &ignorePpc, bool powerd, const QStringList &tools) {
     Table who; who.title = tr("What Can Change These Limits");
     who.headers = {tr("Actor"), tr("State"), tr("What it does")};
     who.note = tr("Present means it can change a limit, not that it did. The embedded controller and the firmware's own ACPI code "
                   "change power limits too, on fan, temperature and charger events; the kernel does not report when they do.");
-    const bool fwCap = hwMax > 0 && biosMin > 0 && biosMin < hwMax * 98 / 100;
-    const QString ignorePpc = rd(root, QStringLiteral("/sys/module/processor/parameters/ignore_ppc"));
-    who.add({tr("Firmware clock limit (_PPC, bios_limit)"), biosMin > 0 ? QStringLiteral("%1 MHz").arg(biosMin / 1000) : tr("not reported"),
+    who.add({tr("Firmware clock limit (_PPC, bios_limit)"), caps.biosMin > 0 ? QStringLiteral("%1 MHz").arg(caps.biosMin / 1000) : tr("not reported"),
              ignorePpc == QStringLiteral("1") ? tr("The kernel ignores it (processor.ignore_ppc=1).")
-                                              : tr("The kernel keeps every CPU clock at or below it.")}, fwCap ? Level::Review : Level::Info);
+                                              : tr("The kernel keeps every CPU clock at or below it.")}, caps.byFirmware() ? Level::Review : Level::Info);
     const bool pmf = QFileInfo::exists(root + QStringLiteral("/sys/module/amd_pmf"));
     who.add({tr("AMD Platform Management Framework (amd_pmf)"), pmf ? tr("loaded") : tr("not loaded"),
              tr("On supported laptops it sets STAPM, fast and slow limits by itself, by profile and load.")}, Level::Info);
     who.add({QStringLiteral("nvidia-powerd"), powerd ? tr("running") : tr("not running"), tr("Moves power between CPU and GPU.")});
     who.add({tr("Power tools"), tools.isEmpty() ? tr("none running") : tools.join(QStringLiteral(", ")),
              tr("They write clock caps, EPP, profiles or power limits on their own events.")}, Level::Info);
-    r.tables << who;
-    if (fwCap && ignorePpc != QStringLiteral("1"))
-        r.add(Level::Review, tr("The firmware limits the CPU clock to %1 MHz").arg(biosMin / 1000),
+    return who;
+}
+
+Report powerLimits(const QString &root) {
+    Report r;
+    r.code = QStringLiteral("S08");
+    r.title = tr("Power Limits");
+    r.about = tr("Every place a CPU / platform power limit is visible without waking anything: firmware power settings (PPT), the platform "
+                 "profile, cpufreq caps, RAPL, and the power source.");
+    r.limits << tr("The SMU's live limits (STAPM, fast / slow PPT in effect) are not exported by the kernel; the firmware settings here are the targets it was given.")
+             << tr("The NVIDIA GPU's power limit needs nvidia-smi, which wakes the GPU: see the NVIDIA tab.");
+    // One table, grouped by source. Firmware rows also carry the reported default and what the reading proves.
+    Table t;
+    t.title = tr("Limits and Their Sources");
+    t.headers = {tr("Source"), tr("Setting"), tr("Value"), tr("Range"), tr("Reported default"), tr("Evidence")};
+    const QString profile = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"));
+    if (!profile.isEmpty()) t.add({tr("ACPI platform profile"), QStringLiteral("platform_profile"), profile, rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile_choices"))});
+    const int fwRows = addFirmwareLimits(root, t);
+    const QString profileAfter = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"));
+    QString fwNote;
+    if (fwRows) {
+        fwNote = tr("Firmware native units unless explicitly reported. A default is metadata, not a measured stock limit. A target is not evidence of enforcement. No direct WMI commands are issued.");
+        if (profile.isEmpty() || profileAfter.isEmpty() || profileAfter != profile)
+            fwNote += QLatin1Char(' ') + tr("Platform profile unavailable or changed during capture; do not compare these targets as a single profile.");
+    }
+    const ClockCaps caps = addClockCaps(root, t, r);
+    const QString pstate = rd(root, QStringLiteral("/sys/devices/system/cpu/amd_pstate/status"));
+    if (!pstate.isEmpty()) t.add({tr("amd-pstate"), QStringLiteral("status"), pstate, QString()});
+    const QString epp = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference"));
+    if (!epp.isEmpty()) t.add({tr("amd-pstate"), tr("energy preference (EPP)"), epp, rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences"))});
+    addRaplLimits(root, t);
+    addPowerSource(root, t, r);
+    // NVIDIA Dynamic Boost moves power between CPU and GPU.
+    QStringList tools;
+    const bool powerd = runningPowerTools(root, tools);
+    t.add({tr("NVIDIA Dynamic Boost"), QStringLiteral("nvidia-powerd"), powerd ? tr("running") : tr("not running"), QString()});
+    if (powerd) r.add(Level::Info, tr("NVIDIA Dynamic Boost is active"),
+                      tr("nvidia-powerd shifts the shared power budget between CPU and GPU: CPU limits measured under a GPU load are lower than at a CPU-only load."));
+    Table hierarchy = groupedBySource(t);
+    if (!fwNote.isEmpty()) hierarchy.note += QLatin1Char(' ') + fwNote;
+    r.tables << hierarchy;
+    const QString ignorePpc = rd(root, QStringLiteral("/sys/module/processor/parameters/ignore_ppc"));
+    r.tables << limitActors(root, caps, ignorePpc, powerd, tools);
+    if (caps.byFirmware() && ignorePpc != QStringLiteral("1"))
+        r.add(Level::Review, tr("The firmware limits the CPU clock to %1 MHz").arg(caps.biosMin / 1000),
               tr("The limit comes from the BIOS (ACPI _PPC, shown as bios_limit), often on battery, with a weak charger or when hot. "
                  "Raising scaling_max_freq does not pass it."),
               tr("Check the charger and temperatures first. The boot parameter processor.ignore_ppc=1 makes the kernel ignore it."));
-    if (cpus == 0 || readableCpus != cpus || (boost != QStringLiteral("0") && boost != QStringLiteral("1"))) r.add(Level::Unknown, tr("CPU cap or boost state is incomplete"));
+    if (caps.cpus == 0 || caps.readable != caps.cpus || (caps.boost != QStringLiteral("0") && caps.boost != QStringLiteral("1"))) r.add(Level::Unknown, tr("CPU cap or boost state is incomplete"));
     else if (!r.count(Level::Review) && !r.count(Level::Attention)) r.add(Level::Ok, tr("No unexpected cap on CPU clocks or boost"));
     return r;
 }
@@ -885,83 +925,51 @@ Table cpuTopology(const QString &root) {
 
 // ── S10 Memory Architecture Explorer ──────────────────────────────────────────
 
-Report memory(const QString &root) {
-    Report r;
-    r.code = QStringLiteral("S10");
-    r.title = tr("Memory Layout");
-    r.about = tr("How RAM, swap, compressed swap (zram / zswap), huge pages and memory pressure are set up and behaving right now.");
-    r.limits << tr("Pressure (PSI) is an average over the last seconds / minutes, not since boot.")
-             << tr("DIMM details (speed, timings, part numbers) need root: System tools → DMI.");
-    r.limits << tr("RAM and swap totals are the kernel /proc view, not necessarily the current cgroup limit or physical DIMM capacity. Separate snapshots may differ; do not add zram logical capacity to RAM or swap totals.");
-    // Reject truncated input rather than accept the first part of a snapshot.
-    const auto snapshot = [&root](const QString &path, qint64 limit) {
-        QFile f(root + path);
-        if (!f.open(QIODevice::ReadOnly)) return QByteArray{};
-        QByteArray bytes;
-        while (bytes.size() <= limit) {
-            const auto chunk = f.read(std::min<qint64>(4096, limit+1-bytes.size()));
-            if (chunk.isEmpty()) break;
-            bytes += chunk;
-        }
-        return f.error() == QFileDevice::NoError && bytes.size() <= limit && bytes.endsWith('\n') ? bytes : QByteArray{};
-    };
-    const auto view = [](const QByteArray &bytes) { return std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())); };
-    const auto rawMemory = snapshot(QStringLiteral("/proc/meminfo"), 65536);
-    const auto mi = memoryfields::meminfo(view(rawMemory));
-    auto gib = [](double g) { return QStringLiteral("%1 GiB").arg(g, 0, 'f', g < 10 ? 1 : 0); };
-    const auto bytesText = [&gib](std::uint64_t n) {
-        if (n < 1048576) return QStringLiteral("%1 B").arg(qulonglong(n));
-        if (n < 1073741824) return QStringLiteral("%1 MiB").arg(double(n) / 1048576.0, 0, 'f', 2);
-        return gib(double(n) / 1073741824.0);
-    };
-    Table t;
-    t.title = tr("Memory Now");
-    t.headers = {tr("Item"), tr("Value"), tr("Note")};
-    if (mi.total && *mi.total > 0 && mi.available && *mi.available <= *mi.total) {
-        const double fraction = double(*mi.available) / double(*mi.total);
-        t.add({tr("RAM"), bytesText(*mi.total), tr("%1 available (%2 %)").arg(bytesText(*mi.available)).arg(fraction * 100, 0, 'f', 0)}, fraction < 0.1 ? Level::Review : Level::Info);
-        if (fraction < 0.1) r.add(Level::Review, tr("Less than 10 % of RAM is available"), tr("The kernel is close to reclaiming hard or swapping."), tr("Close something large or add swap."));
-    } else {
-        t.add({tr("RAM"), mi.total && *mi.total > 0 ? bytesText(*mi.total) : tr("unknown"), tr("RAM availability is incomplete")}, Level::Unknown);
-        r.add(Level::Unknown, tr("RAM availability is incomplete"));
+// Reject truncated input rather than accept the first part of a snapshot.
+static QByteArray snapshot(const QString &root, const QString &path, qint64 limit) {
+    QFile f(root + path);
+    if (!f.open(QIODevice::ReadOnly)) return QByteArray{};
+    QByteArray bytes;
+    while (bytes.size() <= limit) {
+        const auto chunk = f.read(std::min<qint64>(4096, limit+1-bytes.size()));
+        if (chunk.isEmpty()) break;
+        bytes += chunk;
     }
-    const bool swapKnown = mi.swapTotal && mi.swapFree && *mi.swapFree <= *mi.swapTotal;
-    t.add({tr("Swap"), !swapKnown ? tr("unknown") : *mi.swapTotal > 0 ? tr("%1 of %2 used").arg(bytesText(*mi.swapTotal - *mi.swapFree), bytesText(*mi.swapTotal)) : tr("none"), QString()}, swapKnown ? Level::Info : Level::Unknown);
-    if (!swapKnown) r.add(Level::Unknown, tr("Swap accounting is incomplete"));
-    // Identify active swap entries from the captured /proc/swaps list, not the
-    // existence or configured size of a zram block device.
-    const auto rawSwaps = snapshot(QStringLiteral("/proc/swaps"), 65536);
-    const auto swaps = memoryfields::swaps(view(rawSwaps));
-    Table swapDevices; swapDevices.title = tr("Active Swap Entries");
-    swapDevices.headers = {tr("Device"), tr("Type"), tr("Capacity (KiB)"), tr("Used (KiB)")};
-    swapDevices.note = tr("Kernel swap entries only. Canonical zram names are recognized; other paths are omitted for privacy. Aliases are not resolved and no device is opened.");
-    QSet<QString> activeZramNames;
-    if (swaps) for (const auto &entry : *swaps) {
-        const auto path = QString::fromUtf8(entry.path.data(), qsizetype(entry.path.size()));
-        const bool zramEntry = entry.type == "partition" && memoryfields::zramDevice(entry.path);
-        if (zramEntry) activeZramNames.insert(path.mid(5));
-        swapDevices.add({zramEntry ? path : tr("Swap entry %1").arg(swapDevices.rows.size()+1), zramEntry ? QStringLiteral("zram") : QString::fromLatin1(entry.type.data(), qsizetype(entry.type.size())), QString::number(qulonglong(entry.sizeKiB)), QString::number(qulonglong(entry.usedKiB))});
-    }
-    if (!swaps) r.limits << tr("Active swap entries are unavailable or incomplete.");
-    else if (swaps->empty()) swapDevices.note += QLatin1Char('\n') + tr("No active swap entries in this snapshot.");
-    // A configured zram device need not be active swap (it may be a filesystem).
+    return f.error() == QFileDevice::NoError && bytes.size() <= limit && bytes.endsWith('\n') ? bytes : QByteArray{};
+}
+
+static std::string_view view(const QByteArray &bytes) { return std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())); }
+
+static QString bytesText(std::uint64_t n) {
+    if (n < 1048576) return QStringLiteral("%1 B").arg(qulonglong(n));
+    if (n < 1073741824) return QStringLiteral("%1 MiB").arg(double(n) / 1048576.0, 0, 'f', 2);
+    const double g = double(n) / 1073741824.0;
+    return QStringLiteral("%1 GiB").arg(g, 0, 'f', g < 10 ? 1 : 0);
+}
+
+/// A configured zram device need not be active swap (it may be a filesystem). `activeNames`: those /proc/swaps lists, if it
+/// could be read. Returns whether one of them is configured.
+static bool addZramDevices(const QString &root, Table &t, const QSet<QString> &activeNames, bool swapsKnown) {
     bool activeZram = false;
     for (const QString &z : ls(root, QStringLiteral("/sys/block"), {QStringLiteral("zram*")})) {
         const QString b = QStringLiteral("/sys/block/") + z + QLatin1Char('/');
         const auto sizeText = rd(root, b + QStringLiteral("disksize"), 64).toLatin1();
         const auto size = memoryfields::unsignedInt(view(sizeText));
-        if (size && *size == 0 && !activeZramNames.contains(z)) continue;
-        if (size && *size > 0 && activeZramNames.contains(z)) activeZram = true;
-        const auto rawStats = snapshot(b + QStringLiteral("mm_stat"), 4096);
+        if (size && *size == 0 && !activeNames.contains(z)) continue;
+        if (size && *size > 0 && activeNames.contains(z)) activeZram = true;
+        const auto rawStats = snapshot(root, b + QStringLiteral("mm_stat"), 4096);
         const auto stats = memoryfields::zramStats(view(rawStats));
-        const QString activity = activeZramNames.contains(z) ? tr("Active swap") : swaps ? tr("Not listed as canonical active swap") : tr("Swap activity unknown");
+        const QString activity = activeNames.contains(z) ? tr("Active swap") : swapsKnown ? tr("Not listed as canonical active swap") : tr("Swap activity unknown");
         const QString ratio = stats && stats->compressed > 0 ? QStringLiteral("%1:1").arg(double(stats->stored)/double(stats->compressed), 0, 'f', 1) : tr("unknown");
         const auto detail = tr("%1 · %2 · stored: %3 · compressed: %4 · resident RAM: %5 · ratio: %6")
             .arg(activity, known(chosen(rd(root, b + QStringLiteral("comp_algorithm")))), stats ? bytesText(stats->stored) : tr("unknown"),
                  stats ? bytesText(stats->compressed) : tr("unknown"), stats ? bytesText(stats->resident) : tr("unknown"), ratio);
         t.add({QStringLiteral("zram (%1)").arg(z), size ? bytesText(*size) : tr("unknown"), detail}, size && stats ? Level::Info : Level::Unknown);
     }
-    if (!activeZram && !activeZramNames.isEmpty()) r.limits << tr("Canonical zram swap names could not be corroborated with a configured sysfs device.");
+    return activeZram;
+}
+
+static void addZswap(const QString &root, Table &t, Report &r, bool activeZram) {
     const auto zswapState = rd(root, QStringLiteral("/sys/module/zswap/parameters/enabled"));
     const bool zswap = zswapState == QStringLiteral("Y");
     if (!zswapState.isEmpty())
@@ -974,8 +982,9 @@ Report memory(const QString &root) {
               tr("zswap is enabled and a canonical zram swap entry is active. Pages evicted from zswap to zram may be compressed again; this snapshot does not prove actual double compression."),
               tr("Use one of them: turn zswap off (zswap.enabled=0) when the swap is zram."))
             .setFix(tr("Turn zswap off (until reboot)"), QJsonObject{{QStringLiteral("op"), QStringLiteral("sysfs_set")}, {QStringLiteral("key"), QStringLiteral("zswap")}, {QStringLiteral("value"), QStringLiteral("N")}});
-    const QString swappiness = rd(root, QStringLiteral("/proc/sys/vm/swappiness"));
-    if (!swappiness.isEmpty()) t.add({QStringLiteral("vm.swappiness"), swappiness, activeZram ? tr("with zram, 100–180 is common") : tr("default 60")});
+}
+
+static void addHugePages(const QString &root, Table &t, Report &r) {
     const QString thp = chosen(rd(root, QStringLiteral("/sys/kernel/mm/transparent_hugepage/enabled")));
     const QString defrag = chosen(rd(root, QStringLiteral("/sys/kernel/mm/transparent_hugepage/defrag")));
     if (!thp.isEmpty()) {
@@ -985,9 +994,9 @@ Report memory(const QString &root) {
                   tr("Allocations can stall while the kernel compacts memory (stutter in games). defrag=madvise or defer keeps the gain without the stalls."))
                 .setFix(tr("Set defrag to madvise (until reboot)"), QJsonObject{{QStringLiteral("op"), QStringLiteral("sysfs_set")}, {QStringLiteral("key"), QStringLiteral("thp_defrag")}, {QStringLiteral("value"), QStringLiteral("madvise")}});
     }
-    const QString lru = rd(root, QStringLiteral("/sys/kernel/mm/lru_gen/enabled"));
-    if (!lru.isEmpty()) t.add({tr("Multi-gen LRU"), lru == QStringLiteral("0x0000") ? tr("off") : tr("on (%1)").arg(lru), QString()});
-    // Pressure.
+}
+
+static void addPressure(const QString &root, Table &t, Report &r) {
     const QString psi = rd(root, QStringLiteral("/proc/pressure/memory"));
     if (!psi.isEmpty()) {
         const auto avg = [&psi](const QString &kind, const QString &win) {
@@ -1007,9 +1016,9 @@ Report memory(const QString &root) {
         r.add(Level::Unknown, tr("Memory pressure reading is incomplete"));
         r.limits << tr("Memory pressure (PSI) is not available: kernel without CONFIG_PSI or psi=0.");
     }
-    r.tables << t;
-    if (swaps) r.tables << swapDevices;
-    // Topology.
+}
+
+static Table cacheAndNodeDomains(const QString &root) {
     Table topo;
     topo.title = tr("NUMA and Cache Domains");
     topo.tab = ReportTab::Numa;
@@ -1032,15 +1041,19 @@ Report memory(const QString &root) {
         topo.add({tr("L3 %1").arg(kib ? tr("%1 MB").arg(kib / 1024) : size), g.section(QLatin1Char('|'), 1)});
     }
     if (l3s.size() > 1) topo.note = tr("%1 reported L3 sharing domains; CCD identity is not inferred from cache sharing.").arg(l3s.size());
-    r.tables << topo;
-    Table cpu = cpuTopology(root);
-    cpu.tab = ReportTab::CpuCache;
-    if (!cpu.rows.isEmpty()) r.tables << cpu;
+    return topo;
+}
+
+/// The cache declarations of every CPU, and whether all of them were read.
+struct CacheCapture {
+    std::map<unsigned,std::vector<diagnosticprotocols::Cache>> declarations;
+    bool complete = false;
+};
+static Table cacheSharing(const QString &root, CacheCapture &capture) {
     Table caches; caches.title = tr("CPU Cache Sharing Domains");
     caches.tab = ReportTab::CpuCache;
     caches.headers = {tr("Level"), tr("Type"), tr("Size"), tr("Shared CPUs"), tr("Source")};
     QSet<QString> cacheKeys;
-    std::map<unsigned,std::vector<diagnosticprotocols::Cache>> cacheDeclarations;
     unsigned cacheCaptureCount=0;
     std::size_t cacheMembers=0;
     const auto cacheCpuNames=diagsrc::dir(root+QStringLiteral("/sys/devices/system/cpu"),{QStringLiteral("cpu[0-9]*")},513);
@@ -1059,7 +1072,7 @@ Report memory(const QString &root) {
             QString shared; if(parsed) { QStringList ids; for(std::size_t i=0;i<parsed->size();) {auto first=(*parsed)[i],last=first; ++i; while(i<parsed->size()&&(*parsed)[i]==last+1)last=(*parsed)[i++]; ids<<(first==last?QString::number(first):QStringLiteral("%1-%2").arg(first).arg(last));} shared=ids.join(QLatin1Char(',')); }
             if(parsed && cacheCaptureCount<16384 && parsed->size()<=4096 && cacheMembers+parsed->size()<=262144){
                 cacheMembers+=parsed->size();
-                cacheDeclarations[*cpuId].push_back({*cpuId,level.toStdString(),type.toStdString(),size.toStdString(),*parsed});
+                capture.declarations[*cpuId].push_back({*cpuId,level.toStdString(),type.toStdString(),size.toStdString(),*parsed});
             }else cacheIncomplete=true;
             ++cacheCaptureCount;
             const QString key=level+QLatin1Char('/')+type+QLatin1Char('/')+size+QLatin1Char('/')+shared;
@@ -1071,21 +1084,25 @@ Report memory(const QString &root) {
         if(caches.rows.size()>=4096 || cacheCaptureCount>=16384)break;
     }
     caches.note=tr("Cache sharing is kernel-reported topology, not proof of physical CCD identity.");
-    if(!caches.rows.isEmpty())r.tables<<caches;
+    capture.complete=!cacheIncomplete && cacheCaptureCount<16384 && caches.rows.size()<4096;
+    return caches;
+}
+
+static Table cacheArchitecture(const CacheCapture &capture, Report &r) {
     Table architecture; architecture.title=tr("Verified Cache / CPU Architecture");
     architecture.tab = ReportTab::CpuCache;
     architecture.headers={tr("Domain"),tr("Shared CPUs"),tr("Evidence")};
     architecture.note=tr("Only reciprocal kernel cache declarations establish a group. CPU membership is not a physical CCD or NUMA assignment. Incomplete groups are shown separately.");
-    if(!cacheIncomplete && cacheCaptureCount<16384 && caches.rows.size()<4096){
+    if(capture.complete){
         QSet<QString> seenDomains;
-        for(const auto &[logical,declarations]:cacheDeclarations)for(const auto &cache:declarations){
+        for(const auto &[logical,declarations]:capture.declarations)for(const auto &cache:declarations){
             if(architecture.rows.size()>=8192)break;
             if(cache.level!="3")continue;
             QStringList members; for(const auto member:cache.members)members<<QString::number(member);
             const QString joined=members.join(QLatin1Char(','));
             const QString key=QString::fromStdString(cache.level+"/"+cache.type+"/"+cache.size)+QLatin1Char('/')+joined;
             if(seenDomains.contains(key))continue;
-            const bool verified=diagnosticprotocols::verifiedCache(cache,cacheDeclarations);
+            const bool verified=diagnosticprotocols::verifiedCache(cache,capture.declarations);
             if(verified)seenDomains.insert(key);
             const int parent=int(architecture.rows.size());
             architecture.parents<<-1;
@@ -1099,7 +1116,10 @@ Report memory(const QString &root) {
         }
         if(architecture.rows.size()>=8192)r.limits<<tr("Cache architecture display capped at 8192 rows.");
     }else r.limits<<tr("Cache architecture capture is incomplete or reached its safety limit; no verified graph is available.");
-    if(!architecture.rows.isEmpty())r.tables<<architecture;
+    return architecture;
+}
+
+static Table memoryDevices(const QString &root) {
     Table dimms; dimms.title=tr("SMBIOS Memory Devices");
     dimms.tab = ReportTab::MemoryDevices;
     dimms.headers={tr("Entry"),tr("State"),tr("Capacity (MiB)"),tr("Rated transfer rate (MT/s)"),tr("Configured transfer rate (MT/s)")};
@@ -1114,7 +1134,10 @@ Report memory(const QString &root) {
         dimms.add({id,parsed->empty?tr("Empty slot"):parsed->bytes?tr("Reported device"):tr("unknown"),parsed->bytes?QString::number(qulonglong(*parsed->bytes/1048576)):tr("unknown"),rate(parsed->speed),rate(parsed->configured)},parsed->empty||parsed->bytes?Level::Info:Level::Unknown);
     }
     dimms.note=tr("Firmware-reported records, not measured RAM speed. Missing or inaccessible SMBIOS data is unknown; no privilege escalation.");
-    if(!dimms.rows.isEmpty())r.tables<<dimms; else r.limits<<tr("SMBIOS memory device entries are unavailable.");
+    return dimms;
+}
+
+static Table nodeMemory(const QString &root) {
     Table nodes; nodes.title = tr("NUMA Memory and Distances");
     nodes.tab = ReportTab::Numa;
     nodes.headers = {tr("Node"), tr("CPUs"), tr("Memory total (KiB)"), tr("Distance vector")};
@@ -1123,6 +1146,72 @@ Report memory(const QString &root) {
         const auto m = QRegularExpression(QStringLiteral(R"(MemTotal:\s+(\d+)\s+kB)")).match(rd(root, base + QStringLiteral("meminfo")));
         nodes.add({id, known(rd(root, base + QStringLiteral("cpulist"))), known(m.captured(1)), known(rd(root, base + QStringLiteral("distance")))});
     }
+    return nodes;
+}
+
+Report memory(const QString &root) {
+    Report r;
+    r.code = QStringLiteral("S10");
+    r.title = tr("Memory Layout");
+    r.about = tr("How RAM, swap, compressed swap (zram / zswap), huge pages and memory pressure are set up and behaving right now.");
+    r.limits << tr("Pressure (PSI) is an average over the last seconds / minutes, not since boot.")
+             << tr("DIMM details (speed, timings, part numbers) need root: System tools → DMI.");
+    r.limits << tr("RAM and swap totals are the kernel /proc view, not necessarily the current cgroup limit or physical DIMM capacity. Separate snapshots may differ; do not add zram logical capacity to RAM or swap totals.");
+    const auto rawMemory = snapshot(root, QStringLiteral("/proc/meminfo"), 65536);
+    const auto mi = memoryfields::meminfo(view(rawMemory));
+    Table t;
+    t.title = tr("Memory Now");
+    t.headers = {tr("Item"), tr("Value"), tr("Note")};
+    if (mi.total && *mi.total > 0 && mi.available && *mi.available <= *mi.total) {
+        const double fraction = double(*mi.available) / double(*mi.total);
+        t.add({tr("RAM"), bytesText(*mi.total), tr("%1 available (%2 %)").arg(bytesText(*mi.available)).arg(fraction * 100, 0, 'f', 0)}, fraction < 0.1 ? Level::Review : Level::Info);
+        if (fraction < 0.1) r.add(Level::Review, tr("Less than 10 % of RAM is available"), tr("The kernel is close to reclaiming hard or swapping."), tr("Close something large or add swap."));
+    } else {
+        t.add({tr("RAM"), mi.total && *mi.total > 0 ? bytesText(*mi.total) : tr("unknown"), tr("RAM availability is incomplete")}, Level::Unknown);
+        r.add(Level::Unknown, tr("RAM availability is incomplete"));
+    }
+    const bool swapKnown = mi.swapTotal && mi.swapFree && *mi.swapFree <= *mi.swapTotal;
+    t.add({tr("Swap"), !swapKnown ? tr("unknown") : *mi.swapTotal > 0 ? tr("%1 of %2 used").arg(bytesText(*mi.swapTotal - *mi.swapFree), bytesText(*mi.swapTotal)) : tr("none"), QString()}, swapKnown ? Level::Info : Level::Unknown);
+    if (!swapKnown) r.add(Level::Unknown, tr("Swap accounting is incomplete"));
+    // Identify active swap entries from the captured /proc/swaps list, not the
+    // existence or configured size of a zram block device.
+    const auto rawSwaps = snapshot(root, QStringLiteral("/proc/swaps"), 65536);
+    const auto swaps = memoryfields::swaps(view(rawSwaps));
+    Table swapDevices; swapDevices.title = tr("Active Swap Entries");
+    swapDevices.headers = {tr("Device"), tr("Type"), tr("Capacity (KiB)"), tr("Used (KiB)")};
+    swapDevices.note = tr("Kernel swap entries only. Canonical zram names are recognized; other paths are omitted for privacy. Aliases are not resolved and no device is opened.");
+    QSet<QString> activeZramNames;
+    if (swaps) for (const auto &entry : *swaps) {
+        const auto path = QString::fromUtf8(entry.path.data(), qsizetype(entry.path.size()));
+        const bool zramEntry = entry.type == "partition" && memoryfields::zramDevice(entry.path);
+        if (zramEntry) activeZramNames.insert(path.mid(5));
+        swapDevices.add({zramEntry ? path : tr("Swap entry %1").arg(swapDevices.rows.size()+1), zramEntry ? QStringLiteral("zram") : QString::fromLatin1(entry.type.data(), qsizetype(entry.type.size())), QString::number(qulonglong(entry.sizeKiB)), QString::number(qulonglong(entry.usedKiB))});
+    }
+    if (!swaps) r.limits << tr("Active swap entries are unavailable or incomplete.");
+    else if (swaps->empty()) swapDevices.note += QLatin1Char('\n') + tr("No active swap entries in this snapshot.");
+    const bool activeZram = addZramDevices(root, t, activeZramNames, swaps.has_value());
+    if (!activeZram && !activeZramNames.isEmpty()) r.limits << tr("Canonical zram swap names could not be corroborated with a configured sysfs device.");
+    addZswap(root, t, r, activeZram);
+    const QString swappiness = rd(root, QStringLiteral("/proc/sys/vm/swappiness"));
+    if (!swappiness.isEmpty()) t.add({QStringLiteral("vm.swappiness"), swappiness, activeZram ? tr("with zram, 100–180 is common") : tr("default 60")});
+    addHugePages(root, t, r);
+    const QString lru = rd(root, QStringLiteral("/sys/kernel/mm/lru_gen/enabled"));
+    if (!lru.isEmpty()) t.add({tr("Multi-gen LRU"), lru == QStringLiteral("0x0000") ? tr("off") : tr("on (%1)").arg(lru), QString()});
+    addPressure(root, t, r);
+    r.tables << t;
+    if (swaps) r.tables << swapDevices;
+    r.tables << cacheAndNodeDomains(root);
+    Table cpu = cpuTopology(root);
+    cpu.tab = ReportTab::CpuCache;
+    if (!cpu.rows.isEmpty()) r.tables << cpu;
+    CacheCapture cacheCapture;
+    const Table caches = cacheSharing(root, cacheCapture);
+    if(!caches.rows.isEmpty())r.tables<<caches;
+    const Table architecture = cacheArchitecture(cacheCapture, r);
+    if(!architecture.rows.isEmpty())r.tables<<architecture;
+    const Table dimms = memoryDevices(root);
+    if(!dimms.rows.isEmpty())r.tables<<dimms; else r.limits<<tr("SMBIOS memory device entries are unavailable.");
+    const Table nodes = nodeMemory(root);
     if (!nodes.rows.isEmpty()) r.tables << nodes;
     if (!r.count(Level::Review) && !r.count(Level::Unknown)) r.add(Level::Ok, tr("Memory set up sensibly and not under pressure"));
     return r;
@@ -1130,22 +1219,9 @@ Report memory(const QString &root) {
 
 // ── S11 ACPI / WMI Firmware Browser ───────────────────────────────────────────
 
-Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
-    Report r;
-    r.code = QStringLiteral("S11");
-    r.title = tr("ACPI & WMI Firmware");
-    r.about = tr("The firmware interfaces the kernel found: WMI objects with the driver that claims each, firmware settings exposed through "
-                 "firmware-attributes, and the ACPI tables present. No setting is changed. Reading some kernel attributes (an ACPI device's "
-                 "status, some firmware-attributes values) makes the kernel evaluate the matching firmware method.");
-    r.limits << tr("Passwords and authentication attributes are never read.");
-    static const QHash<QString, const char *> knownGuids = {
-        {"887B54E3-DDDC-4B2C-8B88-68A26A8835D0", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo GameZone (profiles, GPU, thermal) — used by Centurion")},
-        {"DC2A8805-3A8C-41BA-A6F7-092E0089CD3B", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Other Method (power limits) — used by Centurion")},
-        {"92549549-4BDE-4F06-AC04-CE8BF898DBAA", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Fan Method (fan tables) — used by Centurion")},
-        {"362A3AFE-3D96-4665-8530-96DAD5BB300E", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Capability Data 00 — used by Centurion")},
-        {"7A8F5407-CB67-4D6E-B547-39B3BE018154", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Capability Data 01")}};
-    // Use one captured inventory for both views and the log evidence index.
-    struct AcpiEntry { QString bus, id, path, target, guid, driver, driverState; bool noLink = false; };
+struct AcpiEntry { QString bus, id, path, target, guid, driver, driverState; bool noLink = false; };
+// One captured inventory, for both views and the log evidence index.
+static QList<AcpiEntry> acpiInventory(const QString &root, Report &r) {
     QList<AcpiEntry> entries;
     for (const auto &bus : {QStringLiteral("acpi"), QStringLiteral("wmi")}) {
         const QString base = QStringLiteral("/sys/bus/") + bus + QStringLiteral("/devices/");
@@ -1177,35 +1253,44 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
         }
     }
     std::stable_sort(entries.begin(), entries.end(), [](const AcpiEntry &a, const AcpiEntry &b) { return a.target.size() < b.target.size(); });
+    return entries;
+}
+
+static Table wmiObjects(const QList<AcpiEntry> &entries) {
+    static const QHash<QString, const char *> knownGuids = {
+        {"887B54E3-DDDC-4B2C-8B88-68A26A8835D0", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo GameZone (profiles, GPU, thermal) — used by Centurion")},
+        {"DC2A8805-3A8C-41BA-A6F7-092E0089CD3B", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Other Method (power limits) — used by Centurion")},
+        {"92549549-4BDE-4F06-AC04-CE8BF898DBAA", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Fan Method (fan tables) — used by Centurion")},
+        {"362A3AFE-3D96-4665-8530-96DAD5BB300E", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Capability Data 00 — used by Centurion")},
+        {"7A8F5407-CB67-4D6E-B547-39B3BE018154", QT_TRANSLATE_NOOP("systemdiagnostics", "Lenovo Capability Data 01")}};
     QHash<QString, int> guidCounts;
     for (const auto &e : entries) if (!e.guid.isEmpty()) ++guidCounts[e.guid];
     Table w;
     w.title = tr("WMI Objects");
     w.tab = ReportTab::DeviceTree;
     w.headers = {tr("GUID"), tr("Driver"), tr("Known as"), tr("Instance"), tr("Driver evidence"), tr("GUID instances")};
-    int unbound = 0;
     for (const auto &e : entries) {
         if (e.bus != QStringLiteral("wmi")) continue;
         const bool valid = !e.guid.isEmpty();
-        if (e.noLink) ++unbound;
         const QString name = valid && knownGuids.contains(e.guid) ? tr(knownGuids.value(e.guid)) : QString();
         w.add({known(e.guid), known(e.driver), name, e.id, e.driverState, valid ? QString::number(guidCounts.value(e.guid)) : tr("unknown")},
               valid && !e.target.isEmpty() ? Level::Info : Level::Unknown);
     }
-    if (w.rows.isEmpty()) r.add(Level::Unknown, tr("No WMI object exported (no ACPI-WMI on this machine, or CONFIG_ACPI_WMI off)"));
-    else {
-        w.note = tr("%1 object(s) have no observed driver link. A missing link is not proof of a firmware failure. GUID instance counts describe this inventory only.").arg(unbound);
-        r.tables << w;
-    }
+    return w;
+}
+
+/// What a kernel message can name: the entries with their labels and the drivers seen on them, by index.
+struct NamedObjects {
+    std::vector<acpievidence::Object> objects;
+    QStringList labels, drivers;
+};
+static Table deviceHierarchy(const QString &root, const QList<AcpiEntry> &entries, const QString &boot, NamedObjects &names) {
     Table acpi; acpi.title = tr("Exposed ACPI / WMI Device Hierarchy");
     acpi.tab = ReportTab::DeviceTree;
     acpi.viewKind = QStringLiteral("acpi-wmi-tree");
     acpi.headers = {tr("Device"), tr("Bus"), tr("HID / GUID"), tr("UID"), tr("Status"), tr("Driver"), tr("Modalias"), tr("Driver evidence")};
     acpi.note = tr("Only kernel-exposed device objects are shown, not the complete AML namespace. Centurion invokes no AML, EC or WMI method itself; reading Status makes the kernel evaluate the device's _STA.");
     QHash<QString, int> seen;
-    std::vector<acpievidence::Object> objects;
-    QStringList labels, observedDrivers;
-    const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"), 80);
     for (const auto &e : entries) {
         int parent = -1;
         if (!e.target.isEmpty()) {
@@ -1233,23 +1318,24 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
         // Include unresolved but named objects as candidates so a detached
         // duplicate GUID cannot make another instance look unique.
         if (!wmi || !e.guid.isEmpty()) {
-            objects.push_back({e.id.toStdString(), e.guid.toStdString(), e.driver.toStdString(), wmi});
+            names.objects.push_back({e.id.toStdString(), e.guid.toStdString(), e.driver.toStdString(), wmi});
             QString label = e.bus + QLatin1Char('/') + e.id;
             if (e.target.isEmpty()) label += QStringLiteral(" (") + e.driverState + QLatin1Char(')');
-            labels << label;
-            observedDrivers << e.driver;
+            names.labels << label;
+            names.drivers << e.driver;
         }
     }
-    if (!acpi.rows.isEmpty()) r.tables << acpi;
-    else r.add(Level::Unknown, tr("No exposed ACPI or WMI device hierarchy could be read"));
+    return acpi;
+}
 
+static void addKernelEvidence(Report &r, const QList<diagsrc::LogLine> &kernel, const QString &boot, const NamedObjects &names) {
     Table events;
     events.title = tr("ACPI / WMI Kernel Evidence");
     events.tab = ReportTab::KernelEvents;
     events.headers = {tr("Time"), tr("Boot ID"), tr("Sequence"), tr("Evidence type"), tr("Candidate devices"), tr("Candidates in inventory"), tr("Kernel message"), tr("Currently observed drivers")};
     events.privateColumns = {1};
     events.note = tr("Exact identifier mentions and driver-prefix candidates refer to the current inventory, not proof of the historical binding or cause. Only full matching boot IDs are used; legacy prefixes are excluded. Saved kernel logs are incomplete and no new scan is started.");
-    const acpievidence::Index index(objects);
+    const acpievidence::Index index(names.objects);
     int matching = 0;
     QSet<QString> eventKeys;
     for (qsizetype i = kernel.size(); i > 0 && kernel.size()-i < 4000; --i) {
@@ -1271,8 +1357,8 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
         }
         QStringList candidates, drivers;
         for (auto n : m.objects) {
-            candidates << labels.at(qsizetype(n));
-            const auto &driver = observedDrivers.at(qsizetype(n));
+            candidates << names.labels.at(qsizetype(n));
+            const auto &driver = names.drivers.at(qsizetype(n));
             if (!driver.isEmpty() && !drivers.contains(driver)) drivers << driver;
         }
         if (m.count > m.objects.size()) candidates << tr("More candidates omitted");
@@ -1284,6 +1370,9 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
     if (!events.rows.isEmpty()) r.tables << events;
     else r.limits << tr("No matching current-boot ACPI / WMI evidence in the supplied saved kernel log; absence of evidence does not mean no events occurred.");
     if (matching > 256) r.limits << tr("ACPI / WMI evidence capped at 256 newest matching records.");
+}
+
+static Table firmwareSettings(const QString &root, Report &r) {
     Table fa;
     fa.title = tr("Firmware Settings (firmware-attributes)");
     fa.tab = ReportTab::FirmwareSettings;
@@ -1306,7 +1395,10 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
             fa.add({prov, disp.isEmpty() ? a : QStringLiteral("%1 (%2)").arg(disp, a), val, allowed});
         }
     }
-    if (!fa.rows.isEmpty()) r.tables << fa;
+    return fa;
+}
+
+static Table acpiTables(const QString &root, Report &r) {
     Table at; at.title = tr("ACPI Tables Present");
     at.tab = ReportTab::AcpiTables;
     at.headers = {tr("Table"),tr("Signature"),tr("Length (bytes)"),tr("Revision"),tr("Read status")};
@@ -1337,6 +1429,34 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
     }
     if(tableCap) r.limits << tr("ACPI table inventory is bounded; additional entries may be omitted.");
     if(tableRootOnly) r.limits << tr("ACPI table headers are readable only by root; they are not read without privileges.");
+    return at;
+}
+
+Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
+    Report r;
+    r.code = QStringLiteral("S11");
+    r.title = tr("ACPI & WMI Firmware");
+    r.about = tr("The firmware interfaces the kernel found: WMI objects with the driver that claims each, firmware settings exposed through "
+                 "firmware-attributes, and the ACPI tables present. No setting is changed. Reading some kernel attributes (an ACPI device's "
+                 "status, some firmware-attributes values) makes the kernel evaluate the matching firmware method.");
+    r.limits << tr("Passwords and authentication attributes are never read.");
+    const QList<AcpiEntry> entries = acpiInventory(root, r);
+    Table w = wmiObjects(entries);
+    if (w.rows.isEmpty()) r.add(Level::Unknown, tr("No WMI object exported (no ACPI-WMI on this machine, or CONFIG_ACPI_WMI off)"));
+    else {
+        const auto unbound = std::count_if(entries.begin(), entries.end(), [](const AcpiEntry &e) { return e.bus == QStringLiteral("wmi") && e.noLink; });
+        w.note = tr("%1 object(s) have no observed driver link. A missing link is not proof of a firmware failure. GUID instance counts describe this inventory only.").arg(unbound);
+        r.tables << w;
+    }
+    const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"), 80);
+    NamedObjects names;
+    const Table acpi = deviceHierarchy(root, entries, boot, names);
+    if (!acpi.rows.isEmpty()) r.tables << acpi;
+    else r.add(Level::Unknown, tr("No exposed ACPI or WMI device hierarchy could be read"));
+    addKernelEvidence(r, kernel, boot, names);
+    const Table fa = firmwareSettings(root, r);
+    if (!fa.rows.isEmpty()) r.tables << fa;
+    const Table at = acpiTables(root, r);
     if(!at.rows.isEmpty())r.tables<<at; else r.limits<<tr("ACPI table listing is unavailable or inaccessible.");
     r.add(Level::Info, tr("%1 WMI object(s), %2 firmware setting(s)").arg(w.rows.size()).arg(fa.rows.size()));
     return r;
@@ -1344,34 +1464,29 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
 
 // ── S13 USB-C PD / Charger Inspector ──────────────────────────────────────────
 
-Report charging(const QString &root) {
-    Report r;
-    r.code = QStringLiteral("S13");
-    r.title = tr("USB-C Charger");
-    r.about = tr("What the connected charger offers (its USB Power Delivery profiles), what the laptop is drawing, and the battery's condition.");
-    r.limits << tr("USB-PD profiles depend on kernel and driver exposure; barrel and proprietary chargers may show only as an online AC adapter.")
-             << tr("Battery power figures are the battery's own estimate.");
-    // Type-C ports and their partners' source capabilities.
-    Table pd;
+// Compare the target inode as well as its path. A detach/reattach can
+// reuse the same sysfs name; the second sample must not inherit the old PDOs.
+static std::optional<QPair<quint64,quint64>> identity(const QString &path,const QString &sysRoot) {
+    const auto canonical=QFileInfo(path).canonicalFilePath();
+    if(sysRoot.isEmpty() || !canonical.startsWith(sysRoot+QLatin1Char('/'))) return std::nullopt;
+    struct stat st{};
+    const auto native=QFile::encodeName(canonical);
+    if(::stat(native.constData(),&st)!=0 || !S_ISDIR(st.st_mode)) return std::nullopt;
+    return QPair<quint64,quint64>{quint64(st.st_dev),quint64(st.st_ino)};
+}
+
+/// What the partners of the ports that take power offer.
+struct SinkOffer { double bestW = 0; bool incomplete = false; };
+/// Type-C ports (`pd`) and their partners' source capabilities (`profiles`).
+static SinkOffer readTypeC(const QString &root, Table &pd, Table &profiles) {
+    SinkOffer offer;
     pd.title = tr("USB-C Ports");
     pd.viewKind = QStringLiteral("pd-ports");
     pd.note = tr("Negotiated contract is not exposed by these sources. Source profiles and supply measurements are separate.");
     pd.headers = {tr("Port"), tr("Role"), tr("Partner"), tr("Partner source capabilities"), tr("Best capacity"), tr("Power operation mode")};
-    Table profiles; profiles.title=tr("USB Power Delivery Source Profiles"); profiles.viewKind=QStringLiteral("pd-profiles");
+    profiles.title=tr("USB Power Delivery Source Profiles"); profiles.viewKind=QStringLiteral("pd-profiles");
     profiles.headers={tr("Port"),tr("Partner profile"),tr("Minimum voltage (V)"),tr("Maximum voltage (V)"),tr("Maximum current (A)"),tr("Capacity (W)")};
     profiles.note=tr("Source capability is not a negotiated contract or measured draw. No contract is inferred from voltage or current limits.");
-    double bestW = 0;
-    bool incompleteSink = false;
-    // Compare the target inode as well as its path. A detach/reattach can
-    // reuse the same sysfs name; the second sample must not inherit the old PDOs.
-    auto identity=[](const QString &path,const QString &sysRoot)->std::optional<QPair<quint64,quint64>> {
-        const auto canonical=QFileInfo(path).canonicalFilePath();
-        if(sysRoot.isEmpty() || !canonical.startsWith(sysRoot+QLatin1Char('/'))) return std::nullopt;
-        struct stat st{};
-        const auto native=QFile::encodeName(canonical);
-        if(::stat(native.constData(),&st)!=0 || !S_ISDIR(st.st_mode)) return std::nullopt;
-        return QPair<quint64,quint64>{quint64(st.st_dev),quint64(st.st_ino)};
-    };
     for (const QString &port : ls(root, QStringLiteral("/sys/class/typec"), {QStringLiteral("port[0-9]*")})) {
         if (!QRegularExpression(QStringLiteral(R"(^port[0-9]+$)")).match(port).hasMatch()) continue;
         const QString b = QStringLiteral("/sys/class/typec/") + port;
@@ -1422,24 +1537,21 @@ Report charging(const QString &root) {
             && pdDir==pdAfterPath && pdBefore==identity(pdAfterPath,sysRoot) && revisionBefore==revisionAfter;
         if(!stable){while(profiles.rows.size()>profileStart){profiles.rows.removeLast();profiles.levels.removeLast();}pdos.clear();best=0;completeProfiles=false;}
         if(connected && (roleBefore==QStringLiteral("sink") || roleAfter==QStringLiteral("sink"))) {
-            if(stable && completeProfiles)bestW=std::max(bestW,best);else incompleteSink=true;
+            if(stable && completeProfiles)offer.bestW=std::max(offer.bestW,best);else offer.incomplete=true;
         }
         pd.add({port, stable ? QStringLiteral("%1 / %2").arg(known(roleAfter),known(dataAfter)) : tr("unknown"),
                 !stable ? tr("Changed during capture") : connected ? tr("connected (PD %1)").arg(known(revisionAfter)) : tr("nothing"),
                 pdos.isEmpty() ? (connected ? tr("not reported") : QStringLiteral("—")) : pdos.join(QStringLiteral(", ")),
                 best > 0 && completeProfiles ? watts(best) : connected && !completeProfiles ? tr("Maximum unknown (incomplete profiles)") : QStringLiteral("—"), stable && (modeAfter == QLatin1String("usb_power_delivery") || modeAfter == QLatin1String("default") || modeAfter == QLatin1String("1.5A") || modeAfter == QLatin1String("3.0A")) ? modeAfter : tr("unknown")}, stable && (!connected || completeProfiles) ? Level::Info : Level::Unknown);
     }
-    if (!pd.rows.isEmpty()) r.tables << pd;
-    if (!profiles.rows.isEmpty())r.tables<<profiles;
-    if (bestW > 0 && bestW < 65 && !incompleteSink)
-        r.add(Level::Review, tr("The USB-C charger offers at most %1").arg(watts(bestW)),
-              tr("Gaming laptops draw far more under load: on this charger the battery can drain while plugged in, and the firmware lowers power limits."),
-              tr("Use the original adapter for gaming; a USB-C charger is fine for light use."));
-    // Power supplies.
-    Table ps;
+    return offer;
+}
+
+/// Returns whether the battery drains although a supply is online.
+static bool readSupplies(const QString &root, Table &ps, Table &readings, Report &r) {
     ps.title = tr("Power Supplies");
     ps.headers = {tr("Supply"), tr("Type"), tr("State"), tr("Measured power"), tr("Detail")};
-    Table readings; readings.title = tr("Supply Measurements and Reported Limits"); readings.viewKind=QStringLiteral("pd-supplies");
+    readings.title = tr("Supply Measurements and Reported Limits"); readings.viewKind=QStringLiteral("pd-supplies");
     readings.headers = {tr("Supply"), tr("Voltage now (V)"), tr("Current now (A)"), tr("Voltage max (V)"), tr("Current max (A)"), tr("Measured power (W)")};
     readings.note = tr("Reported maxima are capabilities, not a negotiated USB-PD contract. Signed measurements are preserved; direction follows the driver convention.");
     bool acOnline = false, discharging = false;
@@ -1480,9 +1592,29 @@ Report charging(const QString &root) {
                     online == QStringLiteral("1") && measured ? watts(*measured) : QStringLiteral("—"), chosen(rd(root, b + QStringLiteral("usb_type")))});
         }
     }
+    return acOnline && discharging;
+}
+
+Report charging(const QString &root) {
+    Report r;
+    r.code = QStringLiteral("S13");
+    r.title = tr("USB-C Charger");
+    r.about = tr("What the connected charger offers (its USB Power Delivery profiles), what the laptop is drawing, and the battery's condition.");
+    r.limits << tr("USB-PD profiles depend on kernel and driver exposure; barrel and proprietary chargers may show only as an online AC adapter.")
+             << tr("Battery power figures are the battery's own estimate.");
+    Table pd, profiles;
+    const SinkOffer offer = readTypeC(root, pd, profiles);
+    if (!pd.rows.isEmpty()) r.tables << pd;
+    if (!profiles.rows.isEmpty())r.tables<<profiles;
+    if (offer.bestW > 0 && offer.bestW < 65 && !offer.incomplete)
+        r.add(Level::Review, tr("The USB-C charger offers at most %1").arg(watts(offer.bestW)),
+              tr("Gaming laptops draw far more under load: on this charger the battery can drain while plugged in, and the firmware lowers power limits."),
+              tr("Use the original adapter for gaming; a USB-C charger is fine for light use."));
+    Table ps, readings;
+    const bool drains = readSupplies(root, ps, readings, r);
     r.tables << ps;
     if (!readings.rows.isEmpty()) r.tables << readings;
-    if (acOnline && discharging)
+    if (drains)
         r.add(Level::Review, tr("Plugged in, yet the battery is discharging"), tr("The load is above what the adapter supplies (or the adapter is not recognised)."),
               tr("Use a stronger adapter, or lower the load; check that the barrel plug is fully seated."));
     if (ps.rows.isEmpty() && pd.rows.isEmpty()) r.add(Level::Unknown, tr("No battery, charger or USB-C port is reported by the kernel"));
