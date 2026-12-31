@@ -7,6 +7,7 @@
 #include "pageparts.h"
 #include "presetapprovals.h"
 #include "sceneicons.h"
+#include "sceneparts.h"
 #include "theme.h"
 
 #include <QCheckBox>
@@ -25,6 +26,9 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
+
+using sceneparts::QuietBox;
+using sceneparts::signKey;
 
 namespace {
 
@@ -46,11 +50,6 @@ public:
     void showPopup() override { if (opening) opening(); QComboBox::showPopup(); }
 protected:
     void wheelEvent(QWheelEvent *e) override { e->ignore(); }  // the page scrolls; a rule does not change by it
-};
-
-class QuietBox final : public pageparts::Choice {
-protected:
-    void wheelEvent(QWheelEvent *e) override { e->ignore(); }
 };
 
 /// Process name → name and icon of the installed app that starts it. File reads only, for a worker thread.
@@ -86,16 +85,6 @@ QHash<QString, std::pair<QString, QString>> installedApps() {
         }
     }
     return out;
-}
-
-QToolButton *key(const char *sign, const QString &name) {
-    auto *b = new QToolButton;
-    b->setText(QString::fromUtf8(sign));
-    b->setToolTip(name);
-    b->setAccessibleName(name);
-    b->setAutoRaise(true);
-    b->setFixedSize(24, theme::CONTROL_H);
-    return b;
 }
 
 }  // namespace
@@ -253,9 +242,9 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     row->notes->setTextFormat(Qt::RichText);
     row->notes->setWordWrap(true);
     row->notes->hide();
-    row->up = key("↑", tr("Move up"));
-    row->down = key("↓", tr("Move down"));
-    auto *drop = key("✕", tr("Remove rule"));
+    row->up = signKey("↑", tr("Move up"));
+    row->down = signKey("↓", tr("Move down"));
+    auto *drop = signKey("✕", tr("Remove rule"));
     auto *arrow = new QLabel(QStringLiteral("→"));
     arrow->setFixedWidth(16);
     arrow->setAlignment(Qt::AlignCenter);

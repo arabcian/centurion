@@ -19,17 +19,21 @@
 #include <QWidget>
 #include <functional>
 
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLayout;
 class QLineEdit;
 class QPlainTextEdit;
 class QProcess;
 class QProgressBar;
 class QPushButton;
+class QSettings;
 class QSpinBox;
 class QTreeWidget;
 class QFileInfo;
+class QVBoxLayout;
 
 class BackupPage : public QWidget {
     Q_OBJECT
@@ -57,6 +61,20 @@ protected:
 
 private:
     using Done = std::function<void(const QJsonObject &)>;
+    struct Boxes;
+    struct FormLine;
+    /// A button that is off while a job runs.
+    QPushButton *addAction(const QString &text, QBoxLayout *l, const char *objName = nullptr);
+    void buildConfigBox(Boxes &boxes, const QSettings &st);
+    void buildImageBox(Boxes &boxes, const QSettings &st);
+    QLayout *buildImageOptions(const QSettings &st);
+    QLayout *buildEncryptionRow(const QSettings &st);
+    QLayout *buildExcludes(Boxes &boxes, const QSettings &st);
+    QWidget *buildForms(Boxes &boxes);
+    QWidget *buildForm(const QList<FormLine> &lines, int names, const QString &listName, QPlainTextEdit *box, QLabel *note);
+    void buildArchiveList();
+    void addStatusRow(QVBoxLayout *v);
+
     void run(const QJsonObject &req, bool root, const QString &what, Done done);
     void onLine(const QByteArray &line);
     void cancel();
@@ -95,6 +113,9 @@ private:
     void systemRestore();
     void runSystemRestore(QJsonObject req, const QString &target, const QString &name);
     void previewRestore();
+    void previewConfig(const QString &archive);
+    void showConfigPreview(const QString &archive, const QJsonObject &r);
+    void previewImageChain(const QString &archive);
     void verifySelected();
     // Automatic configuration backup + system image reminder (the GUI lives in the tray, so no scheduler is needed).
     void autoTick();

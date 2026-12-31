@@ -1,6 +1,8 @@
 #include "operationevents.h"
+#include "diagsources.h"
 #include "glyphs.h"
 #include <QPlainTextEdit>
+#include "tablefit.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include <algorithm>
@@ -64,24 +66,18 @@
 
 // ── next-boot values: requested vs firmware read-back after the reboot ──────
 static QString nextBootFile() {
-    const QString base = qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + QStringLiteral("/.local/state")
-                                                                       : qEnvironmentVariable("XDG_STATE_HOME");
-    return base + QStringLiteral("/centurion/fw-nextboot.json");
-}
-static QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+    return diagsrc::stateDir() + QStringLiteral("/fw-nextboot.json");
 }
 static void savePendingNextBoot(const QJsonObject &vals) {
     QFile old(nextBootFile());
     QJsonObject o = old.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(old.readAll()).object() : QJsonObject();
     old.close();
-    QJsonObject req = o.value(QStringLiteral("boot")).toString() == bootId() ? o.value(QStringLiteral("requested")).toObject() : QJsonObject();
+    QJsonObject req = o.value(QStringLiteral("boot")).toString() == diagsrc::bootId() ? o.value(QStringLiteral("requested")).toObject() : QJsonObject();
     for (auto it = vals.begin(); it != vals.end(); ++it) req[it.key()] = it.value();
     QDir().mkpath(QFileInfo(nextBootFile()).absolutePath());
     QSaveFile f(nextBootFile());
     if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"boot", bootId()}, {"requested", req}}).toJson(QJsonDocument::Compact));
+    f.write(QJsonDocument(QJsonObject{{"boot", diagsrc::bootId()}, {"requested", req}}).toJson(QJsonDocument::Compact));
     f.commit();
 }
 /// `tunes`: the helper's fw_oc read ({key: {"value"}}). Empty = nothing pending.
@@ -96,7 +92,7 @@ static QString pendingNextBootReport(const QJsonObject &tunes) {
     for (auto it = tunes.begin(); it != tunes.end(); ++it)
         if (it.value().toObject().value(QStringLiteral("value")).isDouble())
             got[it.key().toStdString()] = it.value().toObject().value(QStringLiteral("value")).toInteger();
-    const auto rows = nextbootcheck::check(want, o.value(QStringLiteral("boot")).toString().toStdString(), bootId().toStdString(), got);
+    const auto rows = nextbootcheck::check(want, o.value(QStringLiteral("boot")).toString().toStdString(), diagsrc::bootId().toStdString(), got);
     QStringList parts;
     for (const auto &r : rows) {
         const QString key = QString::fromStdString(r.key);
@@ -360,13 +356,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 wmi ? tr("WMI readback") : tr("sysfs snapshot"), known && !a.capturedAt.isEmpty() ? a.capturedAt : tr("Unknown")};
             for (int c = 0; c < cells.size(); ++c) { auto *item = new QTableWidgetItem(cells[c]); item->setToolTip(cells[c]); table->setItem(i, c, item); }
         }
-        connect(search, &QLineEdit::textChanged, table, [table](const QString &query) {
-            for (int r = 0; r < table->rowCount(); ++r) {
-                bool match = query.trimmed().isEmpty();
-                for (int c = 0; c < table->columnCount(); ++c) match |= table->item(r, c)->text().contains(query.trimmed(), Qt::CaseInsensitive);
-                table->setRowHidden(r, !match);
-            }
-        });
+        connect(search, &QLineEdit::textChanged, table, [table](const QString &query) { TableFit::filter(table, query.trimmed()); });
         layout->addWidget(table, 1);
         const auto profile = pp::Watcher::instance().current();
         auto *profileLabel = new QLabel(tr("Platform profile (last observed): %1").arg(profile.value_or(tr("Unknown"))));

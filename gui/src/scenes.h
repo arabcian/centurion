@@ -89,6 +89,7 @@ struct ApprovalRequest {
 
 QString dir();
 bool locked(const QString &name);
+void setLocked(const QString &name, bool on);
 /// The scene with everything it inherits. `origin`: which scene each of settings() comes from.
 std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr, QMap<QString, QString> *origin = nullptr);
 /// What a scene sets, one entry per value: "platform_profile", "firmware/ppt_pl1_spl", "display/brightness", "studio/scale", …
@@ -100,6 +101,7 @@ Scene trackedSubset(const Scene &resolved);
 /// The whole resolved scene can run as a tracked apply (nothing would be left out by trackedSubset).
 bool trackable(const Scene &resolved);
 QStringList cardOrder();
+void setCardOrder(const QStringList &order);
 bool validName(const QString &name);
 QStringList names();
 /// The read-only scene CO Search offers for testing offsets: the highest power level this computer offers below Custom's
@@ -274,6 +276,13 @@ private:
     void enqueueHook(const QString &phase, const QString &command);
     void launchCommand(const QString &command, QJsonObject request, bool gameBlocks, Done done);
     void enqueueChecks(const scenes::Scene &scene, QString before);
+    // The steps enqueueChecks() adds: what was set is read back, and after a failure put back.
+    void verifyPower(const scenes::Scene &s, Done done);
+    void verifyFan(bool want, Done done);
+    void verifyDisplay(const scenes::Scene &s, Done done);
+    void verifyBrightness(int want, Done done);
+    void recoverPower(const QString &before, const QString &want, Done done);
+    void recoverBrightness(int want, Done done);
     using Step = std::function<void(Done)>;
 
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});

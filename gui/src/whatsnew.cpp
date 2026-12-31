@@ -1,5 +1,6 @@
 #include "whatsnew.h"
 #include "glyphs.h"
+#include "guisettings.h"
 #include "i18n.h"
 #include "presetapprovals.h"
 #include "scenes.h"
@@ -22,7 +23,7 @@ namespace whatsnew {
 namespace {
 class WhatsNew { Q_DECLARE_TR_FUNCTIONS(WhatsNew) };
 QSettings guiSettings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 QString page() {
     QFile f(QStringLiteral(":/whatsnew/whatsnew-%1.html").arg(i18n::effective()));

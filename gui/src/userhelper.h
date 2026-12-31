@@ -3,6 +3,7 @@
 // that need the Rust analysis (the Overview cards, the dGPU usage view, the diagnostic report) go
 // through it. The callback runs on the GUI thread with the helper's JSON reply, or with
 // {"ok": false, "error": …} when the helper is missing, silent or killed.
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
 #include <functional>
@@ -10,6 +11,12 @@
 class QObject;
 
 namespace userhelper {
+
+/// The reply of a helper: the last line it printed, or {} when that is no JSON object.
+inline QJsonObject lastJsonLine(const QByteArray &output) {
+    const QByteArray text = output.trimmed();
+    return QJsonDocument::fromJson(text.mid(text.lastIndexOf('\n') + 1)).object();
+}
 
 using Callback = std::function<void(const QJsonObject &reply)>;
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Native saved-chain matcher; no nftables access or helper calls."""
-from pathlib import Path
-import subprocess, tempfile, os
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r'''
 #include "firewallpreview.h"
 #include <cassert>
@@ -23,7 +22,4 @@ int main(){
  std::mt19937 rng(123);for(int i=0;i<30000;++i){unsigned a=1+rng()%65535,b=1+rng()%65535;if(a>b)std::swap(a,b);auto x=ports(std::to_string(a)+"-"+std::to_string(b));assert(x&&x->size()==1&&x->front().first==a&&x->front().second==b);std::string junk(rng()%80,' ');for(auto& ch:junk)ch=char(rng());(void)ports(junk);(void)remote(junk);}
  std::puts("PASS: ordered IPv4/IPv6 saved-chain fixtures + 30000 randomized parser cases");
 }'''
-with tempfile.TemporaryDirectory() as d:
-    src=Path(d)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(d)/'test'; subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True); subprocess.run([str(exe)],check=True)
+run(code, [[], ['-O2'], ['-O1', *SANITIZE]])

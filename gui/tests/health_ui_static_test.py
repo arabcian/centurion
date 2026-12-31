@@ -7,10 +7,13 @@ Run: python3 gui/tests/health_ui_static_test.py
 from pathlib import Path
 import re
 
+from sourcebody import whole
+
 SRC = Path(__file__).resolve().parents[1] / "src"
-health = (SRC / "healthtab.cpp").read_text()
+health = whole(SRC / "healthtab.cpp")
 header = (SRC / "healthtab.h").read_text()
 overview = (SRC / "overviewpage.cpp").read_text()
+cards = (SRC / "overviewcards.cpp").read_text()
 smart = (SRC / "smartpage.cpp").read_text()
 sources = (SRC / "diagsources.cpp").read_text()
 
@@ -35,8 +38,8 @@ checks = {
     "drive health summary and advanced table": 'detailsButton_->setCheckable(true)' in smart and 'cardsLayout_->addWidget(card)' in smart,
     "unknown drives not called healthy": 'insufficient ? tr("Not checked")' in smart,
     "tool groups do not depend on translated tab text": 'label == QLatin1String' not in health and 'property("toolKey")' in health,
-    "drive health card on the overview": 'id == QLatin1String("disk")) return QStringLiteral("smart")' in overview,
-    "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in overview,
+    "drive health card on the overview": '{"disk", QT_TRANSLATE_NOOP("OverviewPage", "Drive Health"), "smart"' in cards,
+    "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in cards.split('sleepBody(', 1)[1].split('\n}\n', 1)[0],
     "install hint is not Gentoo-only": 'emerge' not in smart,
     "navigation group headings use the accent in Studio": 'theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED' in health,
 }

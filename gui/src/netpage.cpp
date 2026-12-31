@@ -1,7 +1,5 @@
 #include "pageparts.h"
-#include "tablefit.h"
 #include "onscreen.h"
-#include "pagerefresh.h"
 #include "glyphs.h"
 #include "outputtables.h"
 #include "netpage.h"
@@ -10,34 +8,30 @@
 #include "consolelog.h"
 
 #include "blocklistsubs.h"
-#include "charts.h"
 #include "diagsources.h"
 #include "netfirewall.h"
 #include "netlookup.h"
+#include "netparts.h"
 #include "privileged.h"
 #include "systools.h"
+#include "trafficchartdialog.h"
 #include "theme.h"
 #include "unlock.h"
-#include "workspacestate.h"
 #include "socketbind.h"
 #include "processidentity.h"
 #include "klogview.h"
 #include "userhelper.h"
-#include "wifichannelview.h"
+#include "wifitab.h"
 
 #include <sys/stat.h>
 
 #include <QCheckBox>
-#include <QCollator>
 #include <QComboBox>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDialog>
 #include <QDate>
-#include <QDateEdit>
-#include <QSpinBox>
 #include <QSignalBlocker>
-#include <QMetaType>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -45,18 +39,13 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGuiApplication>
-#include <QGraphicsView>
-#include <QGraphicsScene>
 #include <QGraphicsItem>
-#include <QPen>
-#include <QBrush>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHash>
 #include <QHideEvent>
 #include <QHostAddress>
 #include <QHostInfo>
-#include <QLocale>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QStackedLayout>
@@ -81,32 +70,26 @@
 #include <QStandardPaths>
 #include <QTabBar>
 #include <QTabWidget>
-#include <QTextDocument>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <memory>
 #include <deque>
-#include <time.h>
 #include <unistd.h>
 #include <pwd.h>
+
+using namespace netparts;
 
 static constexpr int POLL_MS = 3000;
 #ifndef CENTURION_CONN_LOG  // tests read their own file
 #define CENTURION_CONN_LOG "/var/log/centurion/connections.log"
 #endif
 static const char *const CONN_LOG = CENTURION_CONN_LOG;
-static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
-static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
-enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole, ArrivalRole };
+static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000;
 
-static QString helper() { return privileged::helperPath(QStringLiteral("netguard-helper")); }
-static QString str(const QJsonObject &o, const char *k) { return o.value(QLatin1String(k)).toString(); }
 static QString endpoint(const QString &ip, int port) {
     return (ip.contains(QLatin1Char(':')) ? QLatin1Char('[') + ip + QLatin1Char(']') : ip) + QLatin1Char(':') + QString::number(port);
 }
@@ -117,79 +100,6 @@ static QString userName(uint uid) {
 static QString baseName(const QString &path) {
     return path.mid(std::max(path.lastIndexOf(QLatin1Char('/')), path.lastIndexOf(QLatin1Char('\\'))) + 1);
 }
-
-// Row that sorts by what the column holds, not by its text: numbers (PID, port) numerically,
-// "ip", "ip:port" and "[v6]:port" by address then port, a SortRole value (the log's time) by that value.
-// The parsed text of the column last sorted on is kept with the row, so a sort parses each row once.
-class SortItem : public QTreeWidgetItem {
-public:
-    using QTreeWidgetItem::QTreeWidgetItem;
-    bool operator<(const QTreeWidgetItem &o) const override {
-        const int c = treeWidget() ? treeWidget()->sortColumn() : 0;
-        const QVariant a = data(c, SortRole), b = o.data(c, SortRole);
-        if (a.isValid() && b.isValid()) {
-            if (a.metaType().id() == QMetaType::LongLong && b.metaType().id() == QMetaType::LongLong) {
-                if (a.toLongLong() != b.toLongLong()) return a.toLongLong() < b.toLongLong();
-                return data(c, ArrivalRole).toULongLong() < o.data(c, ArrivalRole).toULongLong();
-            }
-            return a.toDouble() < b.toDouble();
-        }
-        const auto *other = dynamic_cast<const SortItem *>(&o);
-        Key parsed;
-        const Key &x = keyOf(c), &y = other ? other->keyOf(c) : (parsed = key(o.text(c)));
-        if (x.rank != y.rank) return x.rank < y.rank;
-        if (x.rank == 0) return x.num < y.num;
-        if (x.rank == 1) {
-            if (x.v6 != y.v6) return !x.v6;
-            const int r = std::memcmp(x.bytes.data(), y.bytes.data(), x.v6 ? 16 : 4);
-            return r ? r < 0 : x.port < y.port;
-        }
-        static QCollator col = [] { QCollator k; k.setNumericMode(true); k.setCaseSensitivity(Qt::CaseInsensitive); return k; }();
-        return col.compare(text(c), o.text(c)) < 0;
-    }
-    void setData(int column, int role, const QVariant &value) override {
-        if (column == keyColumn_ && (role == Qt::DisplayRole || role == Qt::EditRole)) keyColumn_ = -1;
-        QTreeWidgetItem::setData(column, role, value);
-    }
-
-private:
-    struct Key { int rank = 2; double num = 0; bool v6 = false; std::array<uchar, 16> bytes{}; int port = 0; };
-    mutable Key key_;
-    mutable int keyColumn_ = -1;
-    const Key &keyOf(int c) const {
-        if (keyColumn_ != c) { key_ = key(text(c)); keyColumn_ = c; }
-        return key_;
-    }
-    static Key key(const QString &t) {
-        Key k;
-        bool ok = false;
-        k.num = t.toDouble(&ok);
-        if (ok) { k.rank = 0; return k; }
-        QString ip = t;
-        if (t.startsWith(QLatin1Char('['))) {
-            const int e = t.indexOf(QStringLiteral("]:"));
-            if (e > 0) { ip = t.mid(1, e - 1); k.port = t.mid(e + 2).toInt(); }
-        } else if (t.count(QLatin1Char(':')) == 1) {
-            const int e = t.indexOf(QLatin1Char(':'));
-            ip = t.left(e);
-            k.port = t.mid(e + 1).toInt();
-        }
-        QHostAddress h;
-        if (!h.setAddress(ip)) return k;
-        k.rank = 1;
-        k.v6 = h.protocol() == QAbstractSocket::IPv6Protocol;
-        if (k.v6) {
-            const Q_IPV6ADDR a = h.toIPv6Address();
-            std::memcpy(k.bytes.data(), a.c, 16);
-        } else {
-            const quint32 a = h.toIPv4Address();
-            for (int i = 0; i < 4; ++i) k.bytes[i] = uchar((a >> (8 * (3 - i))) & 0xff);
-        }
-        return k;
-    }
-};
-
-static QString humanBytes(qint64 bytes) { return QLocale::c().formattedDataSize(bytes, 1, QLocale::DataSizeIecFormat); }
 
 // A tuple, not concatenated strings: distinct processes and endpoints must not
 // inherit each other's selection during a refresh. This is a snapshot identity,
@@ -204,164 +114,29 @@ static QString connectionKey(const QJsonObject &c) {
     return QString::fromUtf8(QJsonDocument(key).toJson(QJsonDocument::Compact));
 }
 
-static void rememberColumns(QTreeWidget *tree, const QString &id) {
-    // Old global widths are migration input only; subsequent preferences are shell-local.
-    const auto legacy = workspace::settings().value(QStringLiteral("network/columns/v1/") + id).toList();
-    // Traffic changes its column semantics with aggregation mode; do not restore a sort for it.
-    workspace::rememberHeader(tree, workspace::key(theme::experimentalEnabled(), QStringLiteral("network/") + id),
-                              id != QStringLiteral("traffic") && tree->isSortingEnabled(), legacy);
+static const char *const IP_INFO_TIP = "Reverse DNS and whois record (owner, network, country) of the remote address.";
+static const char *const DETAILS_TIP = "Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.";
+
+static QPushButton *button(const char *text, QBoxLayout *l, bool danger = false) {
+    auto *b = new QPushButton(NetPage::tr(text));
+    if (danger) b->setObjectName(QStringLiteral("btnDanger"));
+    l->addWidget(b);
+    return b;
 }
 
-static QTreeWidget *makeTree(const QStringList &cols) {
-    auto *t = new QTreeWidget;
-    t->setColumnCount(cols.size());
-    t->setHeaderLabels(cols);
-    t->setRootIsDecorated(false);
-    t->setAlternatingRowColors(true);
-    t->setUniformRowHeights(true);
-    t->header()->setStretchLastSection(true);
-    t->setContextMenuPolicy(Qt::CustomContextMenu);
-    return t;
+// Right-click menus. Everything an action needs is copied when the menu opens: the lists refresh under it.
+static void menuFor(QTreeWidget *t, std::function<void(QMenu &, QTreeWidgetItem *)> build) {
+    QObject::connect(t, &QWidget::customContextMenuRequested, t, [t, build](const QPoint &pos) {
+        QTreeWidgetItem *it = t->itemAt(pos);
+        if (!it) return;
+        QMenu m(t);
+        build(m, it);
+        if (!m.isEmpty()) m.exec(t->viewport()->mapToGlobal(pos));
+    });
 }
 
-static QString wifiAdapterStamp(const QString &iface) {
-    if (iface.isEmpty() || iface == QLatin1String(".") || iface == QLatin1String("..")
-        || iface.contains(QLatin1Char('/')) || iface.contains(QChar::Null)) return {};
-    const QString path = QStringLiteral("/sys/class/net/") + iface;
-    const QByteArray encoded = QFile::encodeName(path);
-    struct stat before{}, after{};
-    if (::stat(encoded.constData(), &before) != 0) return {};
-    QFile indexFile(path + QStringLiteral("/ifindex"));
-    if (!indexFile.open(QIODevice::ReadOnly)) return {};
-    bool valid = false;
-    const uint index = indexFile.read(32).trimmed().toUInt(&valid);
-    if (!valid || !index || ::stat(encoded.constData(), &after) != 0
-        || before.st_dev != after.st_dev || before.st_ino != after.st_ino) return {};
-    return QStringLiteral("%1:%2:%3").arg(qulonglong(before.st_dev)).arg(qulonglong(before.st_ino)).arg(index);
-}
-
-static std::optional<wifiage::Tick> wifiBootTick() {
-    timespec ts{};
-    if (::clock_gettime(CLOCK_BOOTTIME, &ts) != 0 || ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000) return {};
-    const auto sec = static_cast<wifiage::Tick>(ts.tv_sec);
-    if (sec > (std::numeric_limits<wifiage::Tick>::max() - 999) / 1000) return {};
-    return sec * 1000 + static_cast<wifiage::Tick>(ts.tv_nsec / 1000000);
-}
-static std::optional<wifiage::Tick> wifiSeen(const QJsonValue &value) {
-    return value.isDouble() ? wifiage::integer(value.toDouble()) : std::nullopt;
-}
-static bool wifiSignal(const QJsonValue &value) {
-    return value.isDouble() && wifiage::validSignal(value.toDouble());
-}
-
-static std::optional<wifiage::Ranges> wifiRange(const QJsonObject &network) {
-    const auto primary = network.value(QStringLiteral("freq"));
-    if (!primary.isDouble()) return {};
-    const auto op = network.value(QStringLiteral("channel_range")).toObject();
-    const auto split = network.value(QStringLiteral("channel_80p80")).toObject();
-    if (!split.isEmpty()) {
-        const auto first = split.value(QStringLiteral("primary_center_mhz"));
-        const auto second = split.value(QStringLiteral("secondary_center_mhz"));
-        if (!op.isEmpty() || !first.isDouble() || !second.isDouble()) return {};
-        const auto source = str(split, "source");
-        const bool he = source == QStringLiteral("HE operation");
-        if ((!source.isEmpty() && !he && source != QStringLiteral("VHT operation"))
-            || (!he && wifiage::band(primary.toDouble()) != 1)) return {};
-        return wifiage::split80Ranges(primary.toDouble(), first.toDouble(), second.toDouble(), he);
-    }
-    const auto source = str(op,"source");
-    const bool he = source == QStringLiteral("HE operation"), eht = source == QStringLiteral("EHT operation");
-    if (!he && !eht && source != QStringLiteral("HT operation") && source != QStringLiteral("VHT operation")) return {};
-    const auto c = op.value(QStringLiteral("center_mhz")), w = op.value(QStringLiteral("width_mhz"));
-    if (!c.isDouble() || !w.isDouble()) return {};
-    if ((source == QStringLiteral("HT operation") && w.toDouble() > 40) ||
-        (source == QStringLiteral("VHT operation") && w.toDouble() < 80)) return {};
-    if (he && (wifiage::band(primary.toDouble()) == 0 || w.toDouble() > 160)) return {};
-    auto range = wifiage::channelRange(primary.toDouble(), c.toDouble(), w.toDouble(), he || eht);
-    if (!range) return {};
-    const auto reportedMask = op.value(QStringLiteral("disabled_subchannels"));
-    if (eht && !reportedMask.isDouble()) return {};
-    const auto mask = reportedMask.isUndefined() ? 0 : reportedMask.toInteger(-1);
-    if (mask < 0 || mask > 0xffff || (!eht && mask != 0)
-        || !wifiage::validDisabledMask(*range, primary.toInt(), unsigned(mask))) return {};
-    range->disabled = unsigned(mask);
-    return wifiage::Ranges{*range, std::nullopt};
-}
-
-NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
-    // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
-    stack_ = new QStackedLayout(this);
-    stack_->setContentsMargins(0, 0, 0, 0);
-    auto *content = new QWidget;
-    auto *lockedView = new QWidget;
-    auto *lockedBox = new QVBoxLayout(lockedView);
-    lockedBox->addStretch(1);
-    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
-    auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
-    lockedText->setAlignment(Qt::AlignCenter);
-    lockedBox->addWidget(lockedText);
-    auto *unlockBtn = new QPushButton(tr("Unlock…"));
-    glyphs::button(unlockBtn, "lock");
-    connect(unlockBtn, &QPushButton::clicked, this, [this] { unlock::Manager::instance().requestUnlock(this); });
-    lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
-    lockedBox->addStretch(1);
-    stack_->addWidget(lockedView);  // 0
-    if (theme::experimentalEnabled()) {
-        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        content->setMinimumWidth(1);
-        scroll->setWidget(content);
-        stack_->addWidget(scroll);
-    } else
-    stack_->addWidget(content);     // 1
-    auto *v = new QVBoxLayout(content);
-    v->setContentsMargins(8, 6, 8, 6);
-    v->setSpacing(6);
-
-    auto *top = new QHBoxLayout;
-    status_ = new QLabel(QStringLiteral("…"));
-    status_->setTextFormat(Qt::RichText);
-    status_->setWordWrap(true);
-    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(status_);
-    guard_ = new QCheckBox(tr("Block non-whitelisted Wine / .exe programs"));
-    guard_->setToolTip("A Windows program (Wine, Proton, any runner) that is not on the whitelist and opens an\n"
-                       "internet connection is cut off at its first packet and written to the Blocked log.");
-    lan_ = new QCheckBox(tr("LAN exempt"));
-    lan_->setToolTip("Private, link-local and multicast addresses (router DNS, LAN play) are not guarded.");
-    logConns_ = new QCheckBox(tr("Log connections"));
-    logConns_->setToolTip("While on, the daemon writes every new connection this machine opens and every new connection\n"
-                          "made to it (TCP/UDP, loopback excluded) to the Log tab, with the program behind it.\n"
-                          "The same program ↔ address ↔ port is written once a minute.");
-    top->addWidget(guard_);
-    top->addWidget(lan_);
-    top->addWidget(logConns_);
-    accounting_ = new QCheckBox(tr("Traffic accounting"));
-    accounting_->setToolTip(tr("Counts the bytes each program sends and receives, per day (Traffic tab).\n"
-                               "A connection is counted when it closes. Totals are kept for 90 days.\n"
-                               "Needs the daemon running; switching it on turns on conntrack byte counters."));
-    top->addWidget(accounting_);
-    if (theme::experimentalEnabled()) {
-        status_->setAlignment(Qt::AlignCenter);
-        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
-    }
-    v->addLayout(top);
-
-    tabs_ = new QTabWidget;
-    v->addWidget(tabs_, 1);
-    if (theme::experimentalEnabled()) {
-        tabs_->setMinimumHeight(380);
-        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
-    }
-    auto button = [](const char *text, QBoxLayout *l, bool danger = false) {
-        auto *b = new QPushButton(tr(text));
-        if (danger) b->setObjectName(QStringLiteral("btnDanger"));
-        l->addWidget(b);
-        return b;
-    };
-
-    // ── Connections ──
+// ── Connections ──
+QWidget *NetPage::connectionsTab() {
     auto *pc = new QWidget;
     auto *vc = new QVBoxLayout(pc);
     vc->setContentsMargins(6, 6, 6, 6);
@@ -383,10 +158,10 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     bAll->setToolTip("One snapshot through pkexec: also names the processes of other users (system daemons).");
     auto *bInfoC = button(QT_TR_NOOP("IP info"), rc);
     glyphs::button(bInfoC, "globe");
-    bInfoC->setToolTip("Reverse DNS and whois record (owner, network, country) of the remote address.");
+    bInfoC->setToolTip(IP_INFO_TIP);
     auto *bDetC = button(QT_TR_NOOP("Details"), rc);
     glyphs::button(bDetC, "note");
-    bDetC->setToolTip("Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.");
+    bDetC->setToolTip(DETAILS_TIP);
     auto *connectionActions = new QHBoxLayout;
     auto *bWlC = button(QT_TR_NOOP("Whitelist program"), connectionActions);
     glyphs::button(bWlC, "ok");
@@ -414,9 +189,74 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         filter_->setProperty("pill", true);
         tablePage(vc, (new ActionBar(listening_, filter_, bAll))->bare(HEAD_ROW), {connInfo_}, new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
     }
-    tabs_->addTab(pc, tr("Connections"));
 
-    // ── Blocked ──
+    auto detConn = [this](const QJsonObject &c) {
+        connDetails(str(c, "remote"), c.value(QLatin1String("pid")).toInt(), str(c, "exe"), c.value(QLatin1String("uid")).toInteger(-1), str(c, "state"), c);
+    };
+    connect(bDetC, &QPushButton::clicked, this, [this, detConn] { detConn(curConn()); });
+    connect(conns_, &QTreeWidget::itemDoubleClicked, this, [this, detConn] { detConn(curConn()); });
+    connect(bInfoC, &QPushButton::clicked, this, [this] { ipInfo(str(curConn(), "remote")); });
+    connect(bExpC, &QPushButton::clicked, this, [this] { exportTree(conns_, QStringLiteral("connections")); });
+    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
+    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
+    connect(bAll, &QPushButton::clicked, this, [this] {
+        const auto generation = connViewGeneration_, request = ++connRootGeneration_;
+        const auto started = bootTick();
+        privileged::run(helper(), QJsonObject{{"op", "list"}}, this, [this, generation, request, started](const privileged::Result &r) {
+            if (generation != connViewGeneration_ || request != connRootGeneration_ || !isVisible()) return;
+            if (!r.ok() || !r.json.value(QLatin1String("conns")).isArray()) { connSnapshotError_ = tr("Helper failed"); showConns(); QMessageBox::warning(this, "Network", r.message()); return; }
+            viaRoot_ = true;  // kept until the page is hidden; the 3 s refresh would drop the names again
+            connSnapshotTime_ = QDateTime::currentDateTime();
+            connSnapshotTick_ = started;
+            connSnapshotError_.clear();
+            connData_ = r.json.value(QLatin1String("conns")).toArray();
+            showConns();
+        });
+    });
+    auto wlConn = [this](const QJsonObject &c) {
+        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
+        int matches = 0;
+        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
+        if (matches != 1) return;
+        if (!c.value(QLatin1String("wine")).toBool()) { QMessageBox::information(this, "Network", "Select a connection of a Wine / .exe program (shown in purple)."); return; }
+        changeList("whitelist", "add", str(c, "exe"));
+    };
+    auto killConn = [this](const QJsonObject &c) {
+        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
+        int matches = 0;
+        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
+        if (matches != 1) return;
+        if (str(c, "remote").isEmpty()) return;
+        runRoot({{"op", "kill"}, {"proto", c.value(QLatin1String("proto"))}, {"lport", c.value(QLatin1String("lport"))},
+                 {"remote", c.value(QLatin1String("remote"))}, {"rport", c.value(QLatin1String("rport"))}}, false);
+    };
+    connect(bWlC, &QPushButton::clicked, this, [this, wlConn] { wlConn(curConn()); });
+    connect(bBlC, &QPushButton::clicked, this, [this] { changeList("blacklist", "add", str(curConn(), "remote")); });
+    connect(bKill, &QPushButton::clicked, this, [this, killConn] { killConn(curConn()); });
+    menuFor(conns_, [this, wlConn, killConn, detConn](QMenu &m, QTreeWidgetItem *it) {
+        const int idx = it->data(0, IdxRole).toInt();
+        if (idx < 0 || idx >= connData_.size()) return;
+        const QJsonObject c = connData_.at(idx).toObject();
+        if (it->data(0, KeyRole).toString() != connectionKey(c)) return;
+        const bool wine = c.value(QLatin1String("wine")).toBool();
+        if (!str(c, "remote").isEmpty()) {
+            m.addAction(QStringLiteral("Details…"), this, [detConn, c] { detConn(c); });
+            m.addAction(tr("Preview saved firewall rules…"), this, [this, c] { firewall_->previewConnection(c); });
+            addIpActions(m, str(c, "remote"));
+            m.addSeparator();
+            m.addAction(QStringLiteral("Kill connection"), this, [killConn, c] { killConn(c); });
+        }
+        if (wine) m.addAction(QStringLiteral("Whitelist program"), this, [wlConn, c] { wlConn(c); });
+        // A native program: keep it off the internet (its executable, as the kernel reports it).
+        else if (str(c, "exe").startsWith(QLatin1Char('/')))
+            m.addAction(tr("Block this program online"), this, [this, exe = str(c, "exe")] { changeList("block_apps", "add", exe); });
+    });
+    rememberColumns(conns_, QStringLiteral("connections"));
+    return pc;
+}
+
+// ── Blocked ──
+QWidget *NetPage::blockedTab() {
     auto *pb = new QWidget;
     auto *vb = new QVBoxLayout(pb);
     vb->setContentsMargins(6, 6, 6, 6);
@@ -446,13 +286,54 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         using namespace pageparts;
         auto *bInfoB = new QPushButton(tr("IP info"));
         glyphs::button(bInfoB, "globe");
-        bInfoB->setToolTip(bInfoC->toolTip());
+        bInfoB->setToolTip(IP_INFO_TIP);
         connect(bInfoB, &QPushButton::clicked, this, [this] { if (auto *it = blocked_->currentItem()) ipInfo(it->data(0, IpRole).toString()); });
         tablePage(vb, about, {}, new ActionBar(strip({bBlB, bClear}), new Keys(bInfoB, bWlB, bWlDir), bExpB));
     }
-    tabs_->addTab(pb, tr("Blocked"));
 
-    // ── Log ──
+    connect(bExpB, &QPushButton::clicked, this, [this] { exportTree(blocked_, QStringLiteral("blocked")); });
+    menuFor(blocked_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString exe = it->data(0, ExeRole).toString();
+        addIpActions(m, it->data(0, IpRole).toString());
+        m.addSeparator();
+        bool listed = false;  // cut off by the program block list, not the Wine guard
+        for (int i = 0; i < apps_->count(); ++i) {
+            const QString e = apps_->item(i)->text();
+            listed = listed || e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
+                     || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0);
+        }
+        if (listed) {
+            m.addAction(tr("Remove from blocked Linux programs"), this, [this, exe] {
+                QJsonArray rm;
+                for (int i = 0; i < apps_->count(); ++i) {
+                    const QString e = apps_->item(i)->text();
+                    if (e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
+                        || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0)) rm.append(e);
+                }
+                runRoot({{"op", "block_apps"}, {"remove", rm}});
+            });
+            return;
+        }
+        m.addAction(QStringLiteral("Whitelist program"), this, [this, exe] { changeList("whitelist", "add", exe); });
+        if (exe.startsWith(QLatin1Char('/')))
+            m.addAction(QStringLiteral("Whitelist folder"), this, [this, exe] { changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1)); });
+    });
+    auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
+    connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
+    connect(bWlDir, &QPushButton::clicked, this, [this, blockedData] {
+        const QString exe = blockedData(ExeRole);
+        if (exe.startsWith(QLatin1Char('/'))) changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1));
+    });
+    connect(bBlB, &QPushButton::clicked, this, [this, blockedData] { changeList("blacklist", "add", blockedData(IpRole)); });
+    connect(bClear, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, "Clear log", "Delete the log of blocked connections?") == QMessageBox::Yes) runRoot({{"op", "clear_log"}}, false);
+    });
+    rememberColumns(blocked_, QStringLiteral("blocked"));
+    return pb;
+}
+
+// ── Log ──
+QWidget *NetPage::logTab() {
     auto *pl = new QWidget;
     auto *vl = new QVBoxLayout(pl);
     vl->setContentsMargins(6, 6, 6, 6);
@@ -467,10 +348,10 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     rlog->addWidget(logInfo_, 1);
     auto *bDetL = button(QT_TR_NOOP("Details"), rlog);
     glyphs::button(bDetL, "note");
-    bDetL->setToolTip(bDetC->toolTip());
+    bDetL->setToolTip(DETAILS_TIP);
     auto *bInfoL = button(QT_TR_NOOP("IP info"), rlog);
     glyphs::button(bInfoL, "globe");
-    bInfoL->setToolTip(bInfoC->toolTip());
+    bInfoL->setToolTip(IP_INFO_TIP);
     auto *bBlL = button(QT_TR_NOOP("Blacklist IP"), rlog, true);
     glyphs::button(bBlL, "missing");
     auto *bExpL = button(QT_TR_NOOP("Export…"), rlog);
@@ -495,9 +376,35 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         tablePage(vl, (new ActionBar(nullptr, logFilter_, nullptr))->bare(HEAD_ROW), {logInfo_},
                   new ActionBar(strip({bBlL, bClearL}), strip({bInfoL, bDetL}), bExpL));
     }
-    tabs_->addTab(pl, tr("Log"));
 
-    // ── Rules ──
+    connect(logFilter_, &QLineEdit::textChanged, this, &NetPage::filterConnLog);
+    auto logIp = [this] { auto *it = connLog_->currentItem(); return it ? it->data(0, IpRole).toString() : QString(); };
+    auto detLog = [this](QTreeWidgetItem *it) {
+        if (it) connDetails(it->data(0, IpRole).toString(), it->data(0, PidRole).toInt(), it->data(0, ExeRole).toString(), it->data(0, UidRole).toLongLong(), QString());
+    };
+    connect(bDetL, &QPushButton::clicked, this, [this, detLog] { detLog(connLog_->currentItem()); });
+    connect(bInfoL, &QPushButton::clicked, this, [this, logIp] { ipInfo(logIp()); });
+    connect(connLog_, &QTreeWidget::itemDoubleClicked, this, [detLog](QTreeWidgetItem *it) { detLog(it); });
+    connect(bBlL, &QPushButton::clicked, this, [this, logIp] { changeList("blacklist", "add", logIp()); });
+    connect(bExpL, &QPushButton::clicked, this, [this] { exportTree(connLog_, QStringLiteral("connection-log")); });
+    connect(bClearL, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
+    });
+    menuFor(connLog_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString ip = it->data(0, IpRole).toString(), exe = it->data(0, ExeRole).toString();
+        const int pid = it->data(0, PidRole).toInt();
+        const qint64 uid = it->data(0, UidRole).toLongLong();
+        m.addAction(QStringLiteral("Details…"), this, [=, this] { connDetails(ip, pid, exe, uid, QString()); });
+        addIpActions(m, ip);
+        const auto recorded = it->data(0, RecordedConnectionRole).toJsonObject();
+        if (!recorded.isEmpty()) m.addAction(tr("Preview saved firewall rules…"), this, [this, recorded] { firewall_->previewConnection(recorded); });
+    });
+    rememberColumns(connLog_, QStringLiteral("log"));
+    return pl;
+}
+
+// ── Rules ──
+QWidget *NetPage::rulesTab() {
     auto *pr = new QWidget;
     auto *hr = new QHBoxLayout(pr);
     hr->setContentsMargins(6, 6, 6, 6);
@@ -587,302 +494,55 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         vr->addWidget(lists, 1);
         pageparts::tablePage(vr, nullptr, {}, new pageparts::ActionBar(nullptr, pageparts::strip({bRulesOut, bRulesIn}), pageparts::strip({bSubs})));
     }
-    tabs_->addTab(pr, tr("Rules"));
 
-    // ── Wi-Fi ── (hidden until the status says this machine has a wireless interface)
-    auto *pw = new QWidget;
-    auto *vw = new QVBoxLayout(pw);
-    vw->setContentsMargins(6, 6, 6, 6);
-    auto *topw = new QHBoxLayout;
-    wifiIfaceLabel_ = new QLabel(tr("Adapter:"));
-    wifiIface_ = new QComboBox;
-    wifiIface_->setToolTip(tr("The wireless adapter to show (this machine has more than one)."));
-    auto *bWifiCopy = new QPushButton(tr("Copy details"));
-    glyphs::button(bWifiCopy, "copy");
-    bWifiCopy->setToolTip(tr("The connection and hardware details as plain text, e.g. for a bug report."));
-    topw->addWidget(wifiIfaceLabel_);
-    topw->addWidget(wifiIface_);
-    topw->addStretch(1);
-    topw->addWidget(bWifiCopy);
-    vw->addLayout(topw);
-    wifiIfaceLabel_->setVisible(false);
-    wifiIface_->setVisible(false);
-    wifiPages_ = new QTabWidget;
-    vw->addWidget(wifiPages_, 1);
-    // Connection
-    auto *pwc = new QWidget;
-    auto *vwc = new QVBoxLayout(pwc);
-    wifiText_ = new QLabel;
-    wifiText_->setTextFormat(Qt::RichText);
-    wifiText_->setWordWrap(true);
-    wifiText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    wifiText_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    vwc->addWidget(wifiText_);
-    auto *wifiNote = new QLabel(tr("Retries and failures are totals since this connection started. Refreshes every 3 s while this tab is open."));
-    wifiNote->setProperty("role", "muted");
-    wifiNote->setWordWrap(true);
-    vwc->addWidget(wifiNote);
-    vwc->addStretch(1);
-    wifiPages_->addTab(pwc, tr("Connection"));
-    // Hardware
-    auto *pwh = new QWidget;
-    auto *vwh = new QVBoxLayout(pwh);
-    wifiHw_ = new QLabel;
-    wifiHw_->setTextFormat(Qt::RichText);
-    wifiHw_->setWordWrap(true);
-    wifiHw_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    wifiHw_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    vwh->addWidget(wifiHw_);
-    vwh->addStretch(1);
-    wifiPages_->addTab(pwh, tr("Hardware"));
-    // Nearby networks
-    auto *pwn = new QWidget;
-    auto *vwn = new QVBoxLayout(pwn);
-    auto *rwn = new QHBoxLayout;
-    wifiNetInfo_ = new QLabel;
-    wifiNetInfo_->setWordWrap(true);
-    wifiRescan_ = new QPushButton(tr("Rescan"));
-    glyphs::button(wifiRescan_, "wifi");
-    wifiRescan_->setEnabled(false);
-    wifiRescan_->setToolTip(tr("Asks NetworkManager for a fresh scan. The list shows the results the system already has."));
-    auto *bWifiNets = new QPushButton(tr("Refresh"));
-    glyphs::button(bWifiNets, "sync");
-    rwn->addWidget(wifiNetInfo_, 1);
-    rwn->addWidget(wifiRescan_);
-    rwn->addWidget(bWifiNets);
-    auto *channelView = new QPushButton(tr("Channel View…")); glyphs::button(channelView, "curve"); rwn->addWidget(channelView);
-    connect(channelView, &QPushButton::clicked, this, [this] {
-        if (theme::experimentalEnabled()) { showWifiChannels(); return; }
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("wifiChannelView")); dlg.setWindowTitle(tr("Wi-Fi Channel View")); dlg.resize(780, 560);
-        auto *layout = new QVBoxLayout(&dlg);
-        const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
-        const bool changed = !stamp.isEmpty() && stamp != wifiAdapterStamp(str(wifiScanSnapshot_, "iface"));
-        const QJsonObject snapshot = changed ? QJsonObject{} : wifiScanSnapshot_;
-        const auto now = wifiBootTick();
-        const auto dump = wifiSeen(snapshot.value(QStringLiteral("dump_completed_boottime_ms")));
-        auto ageOf = [&](const QJsonObject &o) { return wifiage::ageFromSnapshot(
-            wifiSeen(o.value(QStringLiteral("seen_ms"))),wifiSeen(o.value(QStringLiteral("seen_boottime_ms"))),dump,wifiScanTick_,now); };
-        auto ageText = [&](const wifiage::Age &a) { return !a.ms ? tr("Age unknown") : a.observed
-            ? tr("About %1 s old (kernel timestamp)").arg(static_cast<qulonglong>(*a.ms/1000))
-            : tr("At least %1 s old").arg(static_cast<qulonglong>(*a.ms/1000)); };
-        auto *info = new QLabel(tr("Adapter: %1 · Cached scan received: %2. Ages refer to dialog opening. Lines show advertised channel ranges.")
-            .arg(str(snapshot,"iface").isEmpty() ? tr("Unknown") : str(snapshot,"iface"),
-                 !changed && wifiScanReceived_.isValid() ? wifiScanReceived_.toString(Qt::ISODate) : tr("Unknown")));
-        info->setTextFormat(Qt::PlainText);
-        info->setWordWrap(true); layout->addWidget(info);
-        auto *coverage = new QLabel;
-        coverage->setTextFormat(Qt::PlainText);
-        coverage->setWordWrap(true);
-        layout->addWidget(coverage);
-        auto *recentOnly = new QCheckBox(tr("Only observations within 60 s"));
-        layout->addWidget(recentOnly);
-        auto *scene = new QGraphicsScene(&dlg);
-        auto *view = new QGraphicsView(scene); view->setMinimumHeight(155); layout->addWidget(view,1);
-        const QPen axis{QColor(theme::FG_DIM)}, marker{QColor(theme::ACCENT)};
-        auto *tree = makeTree({tr("Network"), tr("Address (BSSID)"), tr("Band"), tr("Channel"), tr("Frequency (MHz)"), tr("Signal"), tr("Age"), tr("Freshness"), tr("Width"), tr("Center (MHz)"), tr("Range source"), tr("Nominal overlaps")});
-        TableFit::apply(tree, 0);
-        layout->addWidget(tree,1);
-        tree->sortByColumn(4, Qt::AscendingOrder);
-        const auto captured = snapshot.value(QStringLiteral("networks")).toArray();
-        const auto total = snapshot.value(QStringLiteral("total")).toInteger(-1);
-        const auto render = [&] {
-            scene->clear();
-            tree->setSortingEnabled(false);
-            tree->clear();
-            QJsonArray nets;
-            for (const auto &network : captured) {
-                const auto age = ageOf(network.toObject());
-                if (!recentOnly->isChecked() || (age.observed && age.ms && *age.ms < wifiage::staleMs))
-                    nets.append(network);
-            }
-            if (changed) {
-                coverage->setText(tr("The cached scan was discarded because the adapter changed."));
-            } else if (snapshot.isEmpty()) {
-                coverage->setText(tr("No cached scan is available."));
-            } else if (total > captured.size()) {
-                coverage->setText(tr("Showing %1 of %2 captured rows. The helper reported %3 rows in the scan.")
-                                      .arg(nets.size()).arg(captured.size()).arg(total));
-            } else {
-                coverage->setText(tr("Showing %1 of %2 captured rows.").arg(nets.size()).arg(captured.size()));
-            }
-            // Compare only unique captured BSSID/frequency rows with known intervals.
-            // A duplicate key is ambiguous and not counted as another access point.
-            auto key = [](const QJsonObject &o) { return str(o,"bssid").toLower() + QLatin1Char('/') + QString::number(o.value(QStringLiteral("freq")).toDouble()); };
-            QHash<QString,int> occurrences;
-            for (const auto &v : nets) ++occurrences[key(v.toObject())];
-            auto overlapText = [&](const QJsonObject &o) {
-                const auto a = wifiRange(o); const auto id = key(o);
-                if (!a || str(o,"bssid").isEmpty() || occurrences.value(id) != 1) return tr("Unknown");
-                int overlaps = 0, known = 0, unknown = 0;
-                for (const auto &v : nets) {
-                    const auto other = v.toObject(); const auto otherId = key(other);
-                    if (otherId == id || wifiage::band(other.value(QStringLiteral("freq")).toDouble()) != a->first.bandIndex) continue;
-                    if (str(other,"bssid").isEmpty() || occurrences.value(otherId) != 1) { ++unknown; continue; }
-                    const auto b = wifiRange(other);
-                    if (!b) { ++unknown; continue; }
-                    ++known;
-                    if (wifiage::overlaps(*a,*b)) ++overlaps;
-                }
-                return tr("%1 / %2 known; %3 unknown rows").arg(overlaps).arg(known).arg(unknown);
-            };
-            for (int bandIndex = 0; bandIndex < 3; ++bandIndex) {
-                const int lower = bandIndex == 0 ? 2400 : bandIndex == 1 ? 5150 : 5925;
-                const int upper = bandIndex == 0 ? 2500 : bandIndex == 1 ? 5895 : 7125;
-                const int left = bandIndex * 220 + 30;
-                scene->addLine(left, 120, left+190,120,axis);
-                scene->addLine(left, 15, left,120,axis);
-                for (int db : {-120,-60,0}) {
-                    const double y = 120 - (db+127)*105.0/127;
-                    scene->addLine(left-3,y,left+190,y,QPen(QColor(theme::BORDER_SOFT)));
-                    if (bandIndex == 0) { auto *tick = scene->addText(QString::number(db)); tick->setDefaultTextColor(QColor(theme::FG_DIM)); tick->setPos(left-38,y-10); }
-                }
-                auto *label = scene->addText(QStringLiteral("%1–%2 MHz").arg(lower).arg(upper)); label->setDefaultTextColor(QColor(theme::FG)); label->setPos(left,123);
-                for (const auto &v : nets) {
-                    const auto o = v.toObject(); const auto f = o.value(QStringLiteral("freq"));
-                    const auto signal = o.value(QStringLiteral("signal_dbm"));
-                    if (!f.isDouble() || wifiage::band(f.toDouble()) != bandIndex || !wifiSignal(signal)) continue;
-                    const double x = left + 190.0*(f.toDouble()-lower)/(upper-lower), y = 120-(signal.toDouble()+127)*105.0/127;
-                    const auto age = ageOf(o);
-                    const bool recent = age.observed && age.ms && *age.ms < wifiage::staleMs;
-                    const auto range = wifiRange(o);
-                    QString rangeText = tr("Width unknown");
-                    if (range) {
-                        const auto &a = range->first;
-                        rangeText = range->second
-                            ? tr("Advertised 80 + 80 MHz (%1–%2 and %3–%4 MHz)")
-                                .arg(a.low).arg(a.high).arg(range->second->low).arg(range->second->high)
-                            : tr("Advertised %1 MHz (%2–%3 MHz)").arg(a.width).arg(a.low).arg(a.high);
-                        if (a.disabled) {
-                            QStringList frequencies;
-                            for (int i = 0; i < a.width / 20; ++i)
-                                if (a.disabled & (1u << i)) frequencies << QString::number(a.low + 10 + i * 20);
-                            rangeText += QStringLiteral(" · ") + tr("Disabled 20 MHz subchannels (centers): %1 MHz").arg(frequencies.join(QStringLiteral(", ")));
-                        }
-                    }
-                    const auto tip = QStringLiteral("%1 · %2 · %3 MHz · %4 dBm · %5 · %6")
-                        .arg(str(o,"ssid"),str(o,"bssid")).arg(f.toInt()).arg(signal.toDouble())
-                        .arg(ageText(age),rangeText);
-                    if (range) {
-                        QPen span{QColor(theme::ACCENT)}; span.setWidthF(2.0); if (!recent) span.setStyle(Qt::DashLine);
-                        const auto addSegment = [&](const wifiage::Range &segment) {
-                            wifiage::forEachActiveSpan(segment, [&](int low, int high) {
-                                const double lo = left+190.0*(low-lower)/(upper-lower);
-                                const double hi = left+190.0*(high-lower)/(upper-lower);
-                                scene->addLine(lo,y,hi,y,span)->setToolTip(tip.toHtmlEscaped());
-                            });
-                        };
-                        addSegment(range->first);
-                        if (range->second) addSegment(*range->second);
-                    }
-                    auto *dot = scene->addEllipse(x-3,y-3,6,6,marker,recent ? QBrush(QColor(theme::ACCENT)) : QBrush(Qt::NoBrush));
-                    dot->setToolTip(tip.toHtmlEscaped());
-                }
-            }
-            for (const auto &v : nets) {
-                const auto o = v.toObject();
-                const auto f = o.value(QStringLiteral("freq")); const auto sig = o.value(QStringLiteral("signal_dbm"));
-                const auto age = ageOf(o); const auto range = wifiRange(o);
-                const bool validFreq = f.isDouble() && wifiage::band(f.toDouble()) >= 0;
-                const auto channel = o.value(QStringLiteral("channel")).toInteger(-1);
-                const bool signalValid = wifiSignal(sig);
-                const double unknownSort = std::numeric_limits<double>::infinity();
-                QString width = tr("Unknown"), centers = width, source = width;
-                if (range) {
-                    width = range->second ? QStringLiteral("80 + 80 MHz") : QStringLiteral("%1 MHz").arg(range->first.width);
-                    centers = QString::number(range->first.center);
-                    if (range->second) centers += QStringLiteral(" / %1").arg(range->second->center);
-                    if (range->second) {
-                        source = str(o.value(QStringLiteral("channel_80p80")).toObject(), "source");
-                        if (source.isEmpty()) source = QStringLiteral("VHT operation");
-                    } else {
-                        source = str(o.value(QStringLiteral("channel_range")).toObject(), "source");
-                        if (range->first.disabled)
-                            width = tr("%1 (%2 disabled)").arg(width).arg(std::popcount(range->first.disabled));
-                    }
-                }
-                if (source == QStringLiteral("HT operation")) source = tr("HT operation");
-                else if (source == QStringLiteral("VHT operation")) source = tr("VHT operation");
-                else if (source == QStringLiteral("HE operation")) source = tr("HE operation");
-                else if (source == QStringLiteral("EHT operation")) source = tr("EHT operation");
-                auto *item = new SortItem({str(o,"ssid").isEmpty() ? tr("(hidden network)") : str(o,"ssid"), str(o,"bssid"), validFreq ? str(o,"band") : tr("Unknown"),
-                    channel > 0 ? QString::number(channel) : tr("Unknown"),
-                    validFreq ? QString::number(f.toInt()) : tr("Unknown"), signalValid ? QString::number(sig.toDouble()) + QStringLiteral(" dBm") : tr("Unknown"),
-                    ageText(age), !age.ms ? tr("Unknown") : *age.ms >= wifiage::staleMs ? tr("Stale (≥ 60 s)") : age.observed ? tr("Observed within 60 s") : tr("Age bound below 60 s"),
-                    width, centers, source, overlapText(o)});
-                item->setData(3, SortRole, channel > 0 ? double(channel) : unknownSort);
-                item->setData(4, SortRole, validFreq ? f.toDouble() : unknownSort);
-                item->setData(5, SortRole, signalValid ? sig.toDouble() : unknownSort);
-                item->setData(6, SortRole, age.ms ? double(*age.ms) : unknownSort);
-                item->setData(8, SortRole, range ? double(range->first.width + (range->second ? range->second->width : 0)) : unknownSort);
-                item->setData(9, SortRole, range ? double(range->first.center) : unknownSort);
-                tree->addTopLevelItem(item);
-            }
-            tree->setSortingEnabled(true);
-        };
-        connect(recentOnly, &QCheckBox::toggled, &dlg, render);
-        render();
-        auto *legend = new QLabel(tr("Solid markers have a kernel timestamp within 60 s. Hollow markers are stale or have unconfirmed age. Overlap counts describe shared advertised intervals among the rows shown."));
-        legend->setWordWrap(true); layout->addWidget(legend);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
-        connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); dlg.exec();
+    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex it = bl_->indexAt(pos);
+        if (!it.isValid()) return;
+        QMenu m(bl_);
+        const QString entry = it.data(BlacklistModel::EntryRole).toString();
+        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
+                    this, [this] { removeBlacklisted(false); });
+        if (!entry.isEmpty()) {
+            if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
+            m.addAction(QStringLiteral("Copy"), this, [entry] { QGuiApplication::clipboard()->setText(entry); });
+        }
+        m.addSeparator();
+        m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
+        m.exec(bl_->viewport()->mapToGlobal(pos));
     });
-    vwn->addLayout(rwn);
-    wifiNets_ = makeTree({tr("Network"), tr("Signal"), tr("Channel"), tr("Band"), tr("Security"), tr("Seen"), tr("Address (BSSID)")});
-    wifiNets_->setContextMenuPolicy(Qt::NoContextMenu);
-    wifiNets_->setColumnWidth(0, 220);
-    vwn->addWidget(wifiNets_, 1);
-    auto *wifiNetNote = new QLabel(tr("Bold: the network you are connected to. A channel shared with many networks is a common cause of retries. "
-                                      "Open, WEP and WPA networks are not safe to use for anything private."));
-    wifiNetNote->setProperty("role", "muted");
-    wifiNetNote->setWordWrap(true);
-    vwn->addWidget(wifiNetNote);
-    wifiPages_->addTab(pwn, tr("Nearby Networks"));
-    const auto addWifiTab = [this, pw] {
-        wifiTab_ = tabs_->addTab(pw, tr("Wi-Fi"));
-        tabs_->setTabVisible(wifiTab_, false);
-    };
-    glyphs::tabs(wifiPages_, {"wifi", "chip", "globe"});
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        // Its own tabs stand where the other tabs have their row; the texts stay as the source of Copy details.
-        const auto facts = [](QVBoxLayout *page, QLabel *source) {
-            source->hide();
-            auto *table = new Facts({tr("Reading"), tr("Value")});
-            page->insertWidget(0, table, 1);
-            page->setContentsMargins(0, theme::GAP_S, 0, 0);
-            page->setStretch(page->count() - 1, 0);
-            return table;
-        };
-        wifiFacts_ = facts(vwc, wifiText_);
-        wifiHwFacts_ = facts(vwh, wifiHw_);
-        vwn->setContentsMargins(0, theme::GAP_S, 0, 0);
-        centred({wifiNote});
-        tablePage(vwn, nullptr, {wifiNetInfo_, wifiNetNote}, nullptr);
-        // They belong to the list of networks, so they show it.
-        for (QPushButton *key : {bWifiNets, wifiRescan_}) connect(key, &QPushButton::clicked, this, [this] { wifiPages_->setCurrentIndex(2); });
-        tablePage(vw, nullptr, {}, new ActionBar(strip({wifiIfaceLabel_, wifiIface_}), new Keys(bWifiNets, wifiRescan_, channelView), bWifiCopy));
-    } else addWifiTab();  // Experimental: the last tab, see below
-    connect(wifiIface_, &QComboBox::activated, this, [this] {
-        resetWifiAdapterView();
-        refreshWifi();
-        if (wifiPages_->currentIndex() == 1) refreshWifiHw();
-        if (wifiPages_->currentIndex() == 2) refreshWifiNets();
+    auto addFrom = [this](const char *op, QLineEdit *e) { changeList(op, "add", e->text().trimmed()); e->clear(); };
+    connect(bWlAdd, &QPushButton::clicked, this, [=, this] { addFrom("whitelist", wlEdit_); });
+    connect(wlEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("whitelist", wlEdit_); });
+    connect(bBlAdd, &QPushButton::clicked, this, [=, this] { addFrom("blacklist", blEdit_); });
+    connect(blEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("blacklist", blEdit_); });
+    connect(bWlBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, "Windows program", QDir::homePath(), "Windows programs (*.exe *.EXE);;All files (*)");
+        if (!f.isEmpty()) changeList("whitelist", "add", f);
     });
-    new PageRefresh(pwh, this, [this] {
-        if (unlock::Manager::instance().unlocked()) refreshWifiHw();
+    connect(bAppAdd, &QPushButton::clicked, this, [=, this] { addFrom("block_apps", appEdit_); });
+    connect(appEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("block_apps", appEdit_); });
+    connect(bAppBrowse, &QPushButton::clicked, this, [this] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Program to keep offline"), QStringLiteral("/usr/bin"));
+        if (!f.isEmpty()) changeList("block_apps", "add", QFileInfo(f).canonicalFilePath().isEmpty() ? f : QFileInfo(f).canonicalFilePath());
     });
-    new PageRefresh(pwn, this, [this] {
-        if (unlock::Manager::instance().unlocked()) refreshWifiNets();
+    connect(bAppDel, &QPushButton::clicked, this, [this] {
+        QJsonArray a;
+        for (const QListWidgetItem *it : apps_->selectedItems()) a.append(it->text());
+        if (!a.isEmpty()) runRoot({{"op", "block_apps"}, {"remove", a}});
     });
-    connect(wifiRescan_, &QPushButton::clicked, this, &NetPage::rescanWifi);
-    connect(bWifiNets, &QPushButton::clicked, this, &NetPage::refreshWifiNets);
-    connect(bWifiCopy, &QPushButton::clicked, this, [this] {
-        const auto plain = [](const QLabel *l) { QTextDocument d; d.setHtml(l->text()); return d.toPlainText().trimmed(); };
-        const QString hw = plain(wifiHw_);
-        QGuiApplication::clipboard()->setText(plain(wifiText_) + (hw.isEmpty() ? QString() : QStringLiteral("\n\n") + hw));
+    connect(bWlDel, &QPushButton::clicked, this, [this] {
+        QJsonArray a;
+        for (const QListWidgetItem *it : wl_->selectedItems()) a.append(it->text());
+        if (!a.isEmpty()) runRoot({{"op", "whitelist"}, {"remove", a}});
     });
+    connect(bBlDel, &QPushButton::clicked, this, [this] { removeBlacklisted(false); });
+    connect(bBlMany, &QPushButton::clicked, this, &NetPage::bulkBlacklist);
+    connect(bSubs, &QPushButton::clicked, this, &NetPage::subscriptions);
+    return pr;
+}
 
-    // ── Traffic ── bytes per program per day (the netguard ledger; see traffic.rs)
+// ── Traffic ── bytes per program per day (the netguard ledger; see traffic.rs)
+QWidget *NetPage::trafficTab() {
     auto *pt = new QWidget;
     auto *vt = new QVBoxLayout(pt);
     vt->setContentsMargins(6, 6, 6, 6);
@@ -899,122 +559,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     auto *chartTraffic = new QPushButton(tr("Daily Traffic Charts…"));
     glyphs::button(chartTraffic, "pulse");
     rt->addWidget(chartTraffic);
-    connect(chartTraffic, &QPushButton::clicked, this, [this] {
-        const TrafficDays captured = trafficDays_;
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("dailyTrafficCharts")); dlg.setWindowTitle(tr("Daily Traffic Charts")); dlg.resize(760, 620);
-        auto *layout = new QVBoxLayout(&dlg);
-        auto *hint = new QLabel(tr("Recorded daily totals, not instantaneous bandwidth. Missing days are not measured zeros. Chart coordinates are approximate; ≥ marks a counter at the INT64_MAX saturation limit. Totals are per program path, not per process lifetime."));
-        hint->setWordWrap(true); layout->addWidget(hint);
-        if (!trafficValid_) {
-            auto *warning = new QLabel(tr("Traffic ledger is unavailable or invalid. No measurements can be displayed."));
-            warning->setWordWrap(true); layout->addWidget(warning); layout->addStretch(1);
-            auto *close = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(close);
-            connect(close, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-            dlg.resize(560, 0); dlg.exec(); return;
-        }
-        auto *range = new QHBoxLayout;
-        auto *first = new QDateEdit; auto *last = new QDateEdit;
-        const auto end = captured.isEmpty() ? QDate::currentDate() : QDate::fromString(captured.lastKey(), Qt::ISODate);
-        const auto begin = captured.isEmpty() ? end : QDate::fromString(captured.firstKey(), Qt::ISODate);
-        for (auto *edit : {first, last}) { edit->setCalendarPopup(true); edit->setDisplayFormat(QStringLiteral("yyyy-MM-dd")); edit->setDateRange(begin, end); }
-        first->setDate(qMax(begin, end.addDays(1 - TRAFFIC_DAYS_SHOWN))); last->setDate(end);
-        range->addWidget(new QLabel(tr("From"))); range->addWidget(first);
-        range->addWidget(new QLabel(tr("To"))); range->addWidget(last);
-        auto *topN = new QSpinBox; topN->setRange(1, 100); topN->setValue(20);
-        range->addWidget(new QLabel(tr("Top programs"))); range->addWidget(topN); layout->addLayout(range);
-        auto *program = new QComboBox; program->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        layout->addWidget(program);
-        auto *metrics = new QHBoxLayout;
-        auto *metric = new QComboBox; metric->addItems({tr("Sent"), tr("Received"), tr("Total"), tr("Connections")});
-        metrics->addWidget(metric, 1);
-        auto *unit = new QComboBox;
-        unit->setObjectName(QStringLiteral("dailyTrafficUnit"));
-        unit->addItem(QStringLiteral("B"), 1);
-        unit->addItem(QStringLiteral("KiB"), 1024);
-        unit->addItem(QStringLiteral("MiB"), 1024 * 1024);
-        unit->addItem(QStringLiteral("GiB"), 1024 * 1024 * 1024);
-        unit->setToolTip(tr("Binary byte units (1 KiB = 1024 B). Applies to data totals, not connection counts."));
-        const QString unitKey = workspace::key(theme::experimentalEnabled(), QStringLiteral("network/dailyTrafficUnit"));
-        const int savedUnit = unit->findText(workspace::settings().value(unitKey, QStringLiteral("B")).toString());
-        unit->setCurrentIndex(qMax(0, savedUnit));
-        auto *unitLabel = new QLabel(tr("Data unit"));
-        unitLabel->setBuddy(unit);
-        metrics->addWidget(unitLabel); metrics->addWidget(unit); layout->addLayout(metrics);
-        auto *chart = new LineChart; layout->addWidget(chart, 1);
-        auto *table = makeTree({tr("Day"), tr("Sent"), tr("Received"), tr("Total"), tr("Connections")}); layout->addWidget(table, 1);
-        auto update = [=] {
-            QVector<LineChart::Point> points; table->clear();
-            const QString symbol = unit->currentText();
-            const double divisor = unit->currentData().toDouble();
-            const bool connections = metric->currentIndex() == 3;
-            table->setHeaderLabels({tr("Day"), tr("Sent (%1)").arg(symbol), tr("Received (%1)").arg(symbol),
-                                    tr("Total (%1)").arg(symbol), tr("Connections")});
-            const auto counter = [](qint64 n, double scale) {
-                const QString prefix = n == std::numeric_limits<qint64>::max() ? QStringLiteral("≥") : QString();
-                return prefix + (scale == 1.0 ? QString::number(n) : QString::number(double(n) / scale, 'g', 12));
-            };
-            QDate previousDate;
-            const QString start = first->date().toString(Qt::ISODate), finish = last->date().toString(Qt::ISODate);
-            const QStringList ranked = rankTraffic(captured, start, finish).mid(0, topN->value());
-            const int kind = program->currentData(Qt::UserRole + 1).toInt();
-            const QString name = program->currentData().toString();
-            for (auto it = captured.lowerBound(start); it != captured.cend() && it.key() <= finish; ++it) {
-                const auto date = QDate::fromString(it.key(), Qt::ISODate);
-                const auto &day = it.value();
-                if (kind == 0 && !day.contains(name)) continue;
-                if (kind == 1 && day.isEmpty()) continue;
-                if (kind == 2) {
-                    bool hasOther = false;
-                    for (auto p = day.cbegin(); p != day.cend(); ++p) if (!ranked.contains(p.key())) { hasOther = true; break; }
-                    if (!hasOther) continue;
-                }
-                const auto t = kind == 0 ? day.value(name) : sumTraffic(day, kind == 2 ? ranked : QStringList{});
-                const qint64 total = addTrafficCounter(t.tx, t.rx);
-                const qint64 value = metric->currentIndex() == 0 ? t.tx : metric->currentIndex() == 1 ? t.rx : metric->currentIndex() == 2 ? total : t.conns;
-                points.append({double(date.toJulianDay()), double(value) / (connections ? 1.0 : divisor), it.key(),
-                               previousDate.isValid() && previousDate.daysTo(date)>1});
-                previousDate = date;
-                auto *row = new SortItem({it.key(), counter(t.tx, divisor), counter(t.rx, divisor),
-                                          counter(total, divisor), counter(t.conns, 1.0)});
-                row->setData(1, SortRole, t.tx); row->setData(2, SortRole, t.rx); row->setData(3, SortRole, total); row->setData(4, SortRole, t.conns);
-                // Retain exact stored counters even when the selected display unit is rounded.
-                row->setToolTip(1, counter(t.tx, 1.0) + QStringLiteral(" B"));
-                row->setToolTip(2, counter(t.rx, 1.0) + QStringLiteral(" B"));
-                row->setToolTip(3, counter(total, 1.0) + QStringLiteral(" B"));
-                table->addTopLevelItem(row);
-            }
-            chart->setPoints(points, connections ? QString() : QStringLiteral(" ") + symbol,
-                             connections ? QStringLiteral("y_connections") : QStringLiteral("y_") + symbol);
-        };
-        auto rebuild = [=] {
-            const QString selected = program->currentData().toString();
-            const int previous = program->currentData(Qt::UserRole + 1).toInt();
-            QSignalBlocker blocker(program);
-            program->clear();
-            program->addItem(tr("All recorded programs")); program->setItemData(0, 1, Qt::UserRole + 1);
-            const auto names = rankTraffic(captured, first->date().toString(Qt::ISODate), last->date().toString(Qt::ISODate));
-            for (const auto &name : names.mid(0, topN->value())) program->addItem(name, name);
-            if (names.size() > topN->value()) { program->addItem(tr("Other programs (outside top N)")); program->setItemData(program->count() - 1, 2, Qt::UserRole + 1); }
-            if (previous == 2) program->setCurrentIndex(qMax(0, program->findData(2, Qt::UserRole + 1)));
-            else if (previous == 0 && !selected.isEmpty()) program->setCurrentIndex(qMax(0, program->findData(selected)));
-            update();
-        };
-        connect(first, &QDateEdit::dateChanged, &dlg, [=](const QDate &date) { if (last->date() < date) last->setDate(date); rebuild(); });
-        connect(last, &QDateEdit::dateChanged, &dlg, [=](const QDate &date) { if (first->date() > date) first->setDate(date); rebuild(); });
-        connect(topN, &QSpinBox::valueChanged, &dlg, rebuild);
-        connect(program, &QComboBox::currentIndexChanged, &dlg, update);
-        connect(metric, &QComboBox::currentIndexChanged, &dlg, update);
-        connect(unit, &QComboBox::currentIndexChanged, &dlg, [=] {
-            workspace::settings().setValue(unitKey, unit->currentText());
-            const auto view = chart->viewRange();
-            update();
-            // Changing only presentation units leaves the sample dates and zoom unchanged.
-            chart->setViewRange(view.first, view.second);
-        });
-        rebuild();
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); update(); dlg.exec();
-    });
+    connect(chartTraffic, &QPushButton::clicked, this, [this] { trafficcharts::show(this, trafficDays_, trafficValid_); });
     auto *bExpT = button(QT_TR_NOOP("Export…"), rt);
     glyphs::button(bExpT, "export");
     auto *bClearT = new QPushButton(tr("Delete totals…"));
@@ -1030,15 +575,18 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     if (theme::experimentalEnabled())
         pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
                              new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), pageparts::strip({bClearT, bExpT})));
-    trafficTab_ = tabs_->addTab(pt, tr("Traffic"));
     connect(trafficMode_, &QComboBox::currentIndexChanged, this, [this] { trafficSeen_ = QDateTime(); trafficTree_->clear(); fillTraffic(); });
     connect(bExpT, &QPushButton::clicked, this, [this] { exportTree(trafficTree_, QStringLiteral("traffic")); });
     connect(bClearT, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Delete traffic totals"), tr("Delete the saved traffic totals of every program and day?")) == QMessageBox::Yes)
             runRoot({{"op", "clear_traffic"}}, false);
     });
+    rememberColumns(trafficTree_, QStringLiteral("traffic"));
+    return pt;
+}
 
-    // ── Open ports ── what this machine offers to the network (listening sockets of the last snapshot)
+// ── Open ports ── what this machine offers to the network (listening sockets of the last snapshot)
+QWidget *NetPage::portsTab() {
     auto *pp = new QWidget;
     auto *vp = new QVBoxLayout(pp);
     vp->setContentsMargins(6, 6, 6, 6);
@@ -1079,12 +627,105 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     vp->addWidget(portsNote);
     if (theme::experimentalEnabled())
         pageparts::tablePage(vp, portsInfo_, {portsNote}, new pageparts::ActionBar(bPortClose, new pageparts::Keys(bPortLan, bPortOpen, bPortDefault), bExpP));
-    portsTab_ = tabs_->addTab(pp, tr("Open Ports"));
     connect(bExpP, &QPushButton::clicked, this, [this] { exportTree(ports_, QStringLiteral("open-ports")); });
     connect(bPortOpen, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("open")); });
     connect(bPortLan, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("lan")); });
     connect(bPortClose, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("closed")); });
     connect(bPortDefault, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("default")); });
+
+    menuFor(ports_, [this](QMenu &m, QTreeWidgetItem *it) {
+        const QString key = it->data(0, KeyRole).toString();
+        if (key.isEmpty()) return;
+        m.addAction(tr("Open"), this, [this, key] { setPortState(QStringLiteral("open"), key); });
+        m.addAction(tr("LAN only"), this, [this, key] { setPortState(QStringLiteral("lan"), key); });
+        m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
+        m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
+    });
+    rememberColumns(ports_, QStringLiteral("ports"));
+    return pp;
+}
+
+NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
+    // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
+    stack_ = new QStackedLayout(this);
+    stack_->setContentsMargins(0, 0, 0, 0);
+    auto *content = new QWidget;
+    auto *lockedView = new QWidget;
+    auto *lockedBox = new QVBoxLayout(lockedView);
+    lockedBox->addStretch(1);
+    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
+    auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
+    lockedText->setAlignment(Qt::AlignCenter);
+    lockedBox->addWidget(lockedText);
+    auto *unlockBtn = new QPushButton(tr("Unlock…"));
+    glyphs::button(unlockBtn, "lock");
+    connect(unlockBtn, &QPushButton::clicked, this, [this] { unlock::Manager::instance().requestUnlock(this); });
+    lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
+    lockedBox->addStretch(1);
+    stack_->addWidget(lockedView);  // 0
+    if (theme::experimentalEnabled()) {
+        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        content->setMinimumWidth(1);
+        scroll->setWidget(content);
+        stack_->addWidget(scroll);
+    } else
+    stack_->addWidget(content);     // 1
+    auto *v = new QVBoxLayout(content);
+    v->setContentsMargins(8, 6, 8, 6);
+    v->setSpacing(6);
+
+    auto *top = new QHBoxLayout;
+    status_ = new QLabel(QStringLiteral("…"));
+    status_->setTextFormat(Qt::RichText);
+    status_->setWordWrap(true);
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->addWidget(status_);
+    guard_ = new QCheckBox(tr("Block non-whitelisted Wine / .exe programs"));
+    guard_->setToolTip("A Windows program (Wine, Proton, any runner) that is not on the whitelist and opens an\n"
+                       "internet connection is cut off at its first packet and written to the Blocked log.");
+    lan_ = new QCheckBox(tr("LAN exempt"));
+    lan_->setToolTip("Private, link-local and multicast addresses (router DNS, LAN play) are not guarded.");
+    logConns_ = new QCheckBox(tr("Log connections"));
+    logConns_->setToolTip("While on, the daemon writes every new connection this machine opens and every new connection\n"
+                          "made to it (TCP/UDP, loopback excluded) to the Log tab, with the program behind it.\n"
+                          "The same program ↔ address ↔ port is written once a minute.");
+    top->addWidget(guard_);
+    top->addWidget(lan_);
+    top->addWidget(logConns_);
+    accounting_ = new QCheckBox(tr("Traffic accounting"));
+    accounting_->setToolTip(tr("Counts the bytes each program sends and receives, per day (Traffic tab).\n"
+                               "A connection is counted when it closes. Totals are kept for 90 days.\n"
+                               "Needs the daemon running; switching it on turns on conntrack byte counters."));
+    top->addWidget(accounting_);
+    if (theme::experimentalEnabled()) {
+        status_->setAlignment(Qt::AlignCenter);
+        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
+    }
+    v->addLayout(top);
+
+    tabs_ = new QTabWidget;
+    v->addWidget(tabs_, 1);
+    if (theme::experimentalEnabled()) {
+        tabs_->setMinimumHeight(380);
+        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
+    }
+    tabs_->addTab(connectionsTab(), tr("Connections"));
+    tabs_->addTab(blockedTab(), tr("Blocked"));
+    tabs_->addTab(logTab(), tr("Log"));
+    tabs_->addTab(rulesTab(), tr("Rules"));
+
+    // ── Wi-Fi ── (hidden until the status says this machine has a wireless interface)
+    wifi_ = new WifiTab(this, [this](bool present) { tabs_->setTabVisible(wifiTab_, present); });
+    const auto addWifiTab = [this] {
+        wifiTab_ = tabs_->addTab(wifi_, tr("Wi-Fi"));
+        tabs_->setTabVisible(wifiTab_, false);
+    };
+    if (!theme::experimentalEnabled()) addWifiTab();  // Experimental: the last tab, see below
+
+    trafficTab_ = tabs_->addTab(trafficTab(), tr("Traffic"));
+    portsTab_ = tabs_->addTab(portsTab(), tr("Open Ports"));
 
     // ── Firewall ── default policies and port rules (firewall.rs)
     firewall_ = new FirewallTab;
@@ -1101,205 +742,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     if (theme::experimentalEnabled()) addWifiTab();
     glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "pulse", "plug", "shield", "lens", "wifi"});
 
-    rememberColumns(conns_, QStringLiteral("connections"));
-    rememberColumns(blocked_, QStringLiteral("blocked"));
-    rememberColumns(connLog_, QStringLiteral("log"));
-    rememberColumns(wifiNets_, QStringLiteral("wifi"));
-    rememberColumns(trafficTree_, QStringLiteral("traffic"));
-    rememberColumns(ports_, QStringLiteral("ports"));
-
-    // ── wiring ──
     connect(guard_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"guard", on}}); });
     connect(lan_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"allow_lan", on}}); });
     connect(logConns_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"log_conns", on}}); });
     connect(accounting_, &QCheckBox::toggled, this, [this](bool on) { runRoot({{"op", "set"}, {"traffic", on}}); });
-    connect(logFilter_, &QLineEdit::textChanged, this, &NetPage::filterConnLog);
-    auto logIp = [this] { auto *it = connLog_->currentItem(); return it ? it->data(0, IpRole).toString() : QString(); };
-    auto detConn = [this](const QJsonObject &c) {
-        connDetails(str(c, "remote"), c.value(QLatin1String("pid")).toInt(), str(c, "exe"), c.value(QLatin1String("uid")).toInteger(-1), str(c, "state"), c);
-    };
-    auto detLog = [this](QTreeWidgetItem *it) {
-        if (it) connDetails(it->data(0, IpRole).toString(), it->data(0, PidRole).toInt(), it->data(0, ExeRole).toString(), it->data(0, UidRole).toLongLong(), QString());
-    };
-    connect(bDetC, &QPushButton::clicked, this, [this, detConn] { detConn(curConn()); });
-    connect(bDetL, &QPushButton::clicked, this, [this, detLog] { detLog(connLog_->currentItem()); });
-    connect(conns_, &QTreeWidget::itemDoubleClicked, this, [this, detConn] { detConn(curConn()); });
-    connect(bInfoC, &QPushButton::clicked, this, [this] { ipInfo(str(curConn(), "remote")); });
-    connect(bInfoL, &QPushButton::clicked, this, [this, logIp] { ipInfo(logIp()); });
-    connect(connLog_, &QTreeWidget::itemDoubleClicked, this, [detLog](QTreeWidgetItem *it) { detLog(it); });
-    connect(bBlL, &QPushButton::clicked, this, [this, logIp] { changeList("blacklist", "add", logIp()); });
-    connect(bExpC, &QPushButton::clicked, this, [this] { exportTree(conns_, QStringLiteral("connections")); });
-    connect(bExpB, &QPushButton::clicked, this, [this] { exportTree(blocked_, QStringLiteral("blocked")); });
-    connect(bExpL, &QPushButton::clicked, this, [this] { exportTree(connLog_, QStringLiteral("connection-log")); });
-    connect(bClearL, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
-    });
-    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
-    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         drawConns();  // what was received already, before the next answer
         showPorts();
         poll();
     });
-    connect(bAll, &QPushButton::clicked, this, [this] {
-        const auto generation = connViewGeneration_, request = ++connRootGeneration_;
-        const auto started = wifiBootTick();
-        privileged::run(helper(), QJsonObject{{"op", "list"}}, this, [this, generation, request, started](const privileged::Result &r) {
-            if (generation != connViewGeneration_ || request != connRootGeneration_ || !isVisible()) return;
-            if (!r.ok() || !r.json.value(QLatin1String("conns")).isArray()) { connSnapshotError_ = tr("Helper failed"); showConns(); QMessageBox::warning(this, "Network", r.message()); return; }
-            viaRoot_ = true;  // kept until the page is hidden; the 3 s refresh would drop the names again
-            connSnapshotTime_ = QDateTime::currentDateTime();
-            connSnapshotTick_ = started;
-            connSnapshotError_.clear();
-            connData_ = r.json.value(QLatin1String("conns")).toArray();
-            showConns();
-        });
-    });
-    auto wlConn = [this](const QJsonObject &c) {
-        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
-        int matches = 0;
-        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
-        if (matches != 1) return;
-        if (!c.value(QLatin1String("wine")).toBool()) { QMessageBox::information(this, "Network", "Select a connection of a Wine / .exe program (shown in purple)."); return; }
-        changeList("whitelist", "add", str(c, "exe"));
-    };
-    auto killConn = [this](const QJsonObject &c) {
-        if (!connSnapshotFresh()) { QMessageBox::warning(this, tr("Network"), tr("Connection snapshot expired. Refresh before changing rules.")); return; }
-        int matches = 0;
-        for (const auto &v : std::as_const(connData_)) if (connectionKey(v.toObject()) == connectionKey(c)) ++matches;
-        if (matches != 1) return;
-        if (str(c, "remote").isEmpty()) return;
-        runRoot({{"op", "kill"}, {"proto", c.value(QLatin1String("proto"))}, {"lport", c.value(QLatin1String("lport"))},
-                 {"remote", c.value(QLatin1String("remote"))}, {"rport", c.value(QLatin1String("rport"))}}, false);
-    };
-    connect(bWlC, &QPushButton::clicked, this, [this, wlConn] { wlConn(curConn()); });
-    connect(bBlC, &QPushButton::clicked, this, [this] { changeList("blacklist", "add", str(curConn(), "remote")); });
-    connect(bKill, &QPushButton::clicked, this, [this, killConn] { killConn(curConn()); });
-
-    // Right-click menus. Everything an action needs is copied when the menu opens: the lists refresh under it.
-    auto menuFor = [this](QTreeWidget *t, std::function<void(QMenu &, QTreeWidgetItem *)> build) {
-        connect(t, &QWidget::customContextMenuRequested, this, [t, build](const QPoint &pos) {
-            QTreeWidgetItem *it = t->itemAt(pos);
-            if (!it) return;
-            QMenu m(t);
-            build(m, it);
-            if (!m.isEmpty()) m.exec(t->viewport()->mapToGlobal(pos));
-        });
-    };
-    menuFor(conns_, [this, wlConn, killConn, detConn](QMenu &m, QTreeWidgetItem *it) {
-        const int idx = it->data(0, IdxRole).toInt();
-        if (idx < 0 || idx >= connData_.size()) return;
-        const QJsonObject c = connData_.at(idx).toObject();
-        if (it->data(0, KeyRole).toString() != connectionKey(c)) return;
-        const bool wine = c.value(QLatin1String("wine")).toBool();
-        if (!str(c, "remote").isEmpty()) {
-            m.addAction(QStringLiteral("Details…"), this, [detConn, c] { detConn(c); });
-            m.addAction(tr("Preview saved firewall rules…"), this, [this, c] { firewall_->previewConnection(c); });
-            addIpActions(m, str(c, "remote"));
-            m.addSeparator();
-            m.addAction(QStringLiteral("Kill connection"), this, [killConn, c] { killConn(c); });
-        }
-        if (wine) m.addAction(QStringLiteral("Whitelist program"), this, [wlConn, c] { wlConn(c); });
-        // A native program: keep it off the internet (its executable, as the kernel reports it).
-        else if (str(c, "exe").startsWith(QLatin1Char('/')))
-            m.addAction(tr("Block this program online"), this, [this, exe = str(c, "exe")] { changeList("block_apps", "add", exe); });
-    });
-    menuFor(blocked_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString exe = it->data(0, ExeRole).toString();
-        addIpActions(m, it->data(0, IpRole).toString());
-        m.addSeparator();
-        bool listed = false;  // cut off by the program block list, not the Wine guard
-        for (int i = 0; i < apps_->count(); ++i) {
-            const QString e = apps_->item(i)->text();
-            listed = listed || e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
-                     || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0);
-        }
-        if (listed) {
-            m.addAction(tr("Remove from blocked Linux programs"), this, [this, exe] {
-                QJsonArray rm;
-                for (int i = 0; i < apps_->count(); ++i) {
-                    const QString e = apps_->item(i)->text();
-                    if (e == exe || (e.endsWith(QLatin1Char('/')) && exe.startsWith(e))
-                        || (!e.contains(QLatin1Char('/')) && e.compare(exe.section(QLatin1Char('/'), -1), Qt::CaseInsensitive) == 0)) rm.append(e);
-                }
-                runRoot({{"op", "block_apps"}, {"remove", rm}});
-            });
-            return;
-        }
-        m.addAction(QStringLiteral("Whitelist program"), this, [this, exe] { changeList("whitelist", "add", exe); });
-        if (exe.startsWith(QLatin1Char('/')))
-            m.addAction(QStringLiteral("Whitelist folder"), this, [this, exe] { changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1)); });
-    });
-    menuFor(connLog_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString ip = it->data(0, IpRole).toString(), exe = it->data(0, ExeRole).toString();
-        const int pid = it->data(0, PidRole).toInt();
-        const qint64 uid = it->data(0, UidRole).toLongLong();
-        m.addAction(QStringLiteral("Details…"), this, [=, this] { connDetails(ip, pid, exe, uid, QString()); });
-        addIpActions(m, ip);
-        const auto recorded = it->data(0, RecordedConnectionRole).toJsonObject();
-        if (!recorded.isEmpty()) m.addAction(tr("Preview saved firewall rules…"), this, [this, recorded] { firewall_->previewConnection(recorded); });
-    });
-    menuFor(ports_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString key = it->data(0, KeyRole).toString();
-        if (key.isEmpty()) return;
-        m.addAction(tr("Open"), this, [this, key] { setPortState(QStringLiteral("open"), key); });
-        m.addAction(tr("LAN only"), this, [this, key] { setPortState(QStringLiteral("lan"), key); });
-        m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
-        m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
-    });
-    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        const QModelIndex it = bl_->indexAt(pos);
-        if (!it.isValid()) return;
-        QMenu m(bl_);
-        const QString entry = it.data(BlacklistModel::EntryRole).toString();
-        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
-                    this, [this] { removeBlacklisted(false); });
-        if (!entry.isEmpty()) {
-            if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
-            m.addAction(QStringLiteral("Copy"), this, [entry] { QGuiApplication::clipboard()->setText(entry); });
-        }
-        m.addSeparator();
-        m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
-        m.exec(bl_->viewport()->mapToGlobal(pos));
-    });
-    auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
-    connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
-    connect(bWlDir, &QPushButton::clicked, this, [this, blockedData] {
-        const QString exe = blockedData(ExeRole);
-        if (exe.startsWith(QLatin1Char('/'))) changeList("whitelist", "add", exe.left(exe.lastIndexOf(QLatin1Char('/')) + 1));
-    });
-    connect(bBlB, &QPushButton::clicked, this, [this, blockedData] { changeList("blacklist", "add", blockedData(IpRole)); });
-    connect(bClear, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Clear log", "Delete the log of blocked connections?") == QMessageBox::Yes) runRoot({{"op", "clear_log"}}, false);
-    });
-    auto addFrom = [this](const char *op, QLineEdit *e) { changeList(op, "add", e->text().trimmed()); e->clear(); };
-    connect(bWlAdd, &QPushButton::clicked, this, [=, this] { addFrom("whitelist", wlEdit_); });
-    connect(wlEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("whitelist", wlEdit_); });
-    connect(bBlAdd, &QPushButton::clicked, this, [=, this] { addFrom("blacklist", blEdit_); });
-    connect(blEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("blacklist", blEdit_); });
-    connect(bWlBrowse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, "Windows program", QDir::homePath(), "Windows programs (*.exe *.EXE);;All files (*)");
-        if (!f.isEmpty()) changeList("whitelist", "add", f);
-    });
-    connect(bAppAdd, &QPushButton::clicked, this, [=, this] { addFrom("block_apps", appEdit_); });
-    connect(appEdit_, &QLineEdit::returnPressed, this, [=, this] { addFrom("block_apps", appEdit_); });
-    connect(bAppBrowse, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, tr("Program to keep offline"), QStringLiteral("/usr/bin"));
-        if (!f.isEmpty()) changeList("block_apps", "add", QFileInfo(f).canonicalFilePath().isEmpty() ? f : QFileInfo(f).canonicalFilePath());
-    });
-    connect(bAppDel, &QPushButton::clicked, this, [this] {
-        QJsonArray a;
-        for (const QListWidgetItem *it : apps_->selectedItems()) a.append(it->text());
-        if (!a.isEmpty()) runRoot({{"op", "block_apps"}, {"remove", a}});
-    });
-    connect(bWlDel, &QPushButton::clicked, this, [this] {
-        QJsonArray a;
-        for (const QListWidgetItem *it : wl_->selectedItems()) a.append(it->text());
-        if (!a.isEmpty()) runRoot({{"op", "whitelist"}, {"remove", a}});
-    });
-    connect(bBlDel, &QPushButton::clicked, this, [this] { removeBlacklisted(false); });
-    connect(bBlMany, &QPushButton::clicked, this, &NetPage::bulkBlacklist);
-    connect(bSubs, &QPushButton::clicked, this, &NetPage::subscriptions);
 
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);
@@ -1311,7 +762,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     });
     wifiTimer_ = new QTimer(this);
     wifiTimer_->setInterval(POLL_MS);
-    connect(wifiTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) refreshWifi(); });
+    connect(wifiTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) wifi_->refreshWifi(); });
     pause_ = new onscreen::PollPause(this, [this] { timer_->stop(); wifiTimer_->stop(); }, [this] { if (isVisible()) poll(); });
 
     // Block log: read and watched by the Health tab's BlockLog (tray alerts work before this page exists).
@@ -1342,7 +793,7 @@ void NetPage::showEvent(QShowEvent *e) {
     runUser({{"op", "status"}}, [this](const QJsonObject &s) { applyStatus(s); });
     blockLog_->watch();
     blockLog_->read(false);
-    refreshWifi();  // also decides whether the Wi-Fi tab exists on this machine
+    wifi_->refreshWifi();  // also decides whether the Wi-Fi tab exists on this machine
     poll();
 }
 
@@ -1359,7 +810,7 @@ void NetPage::hideEvent(QHideEvent *e) {
 void NetPage::poll() {
     if (!unlock::Manager::instance().unlocked()) { timer_->stop(); wifiTimer_->stop(); return; }
     if (isVisible() && tabs_->currentIndex() == wifiTab_) {
-        refreshWifi();
+        wifi_->refreshWifi();
         wifiTimer_->start();
     } else {
         wifiTimer_->stop();
@@ -1396,9 +847,9 @@ void NetPage::runUser(const QJsonObject &req, std::function<void(const QJsonObje
     consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [p, cb](int code, QProcess::ExitStatus exit) {
-        const QByteArray out = p->readAllStandardOutput().trimmed();
+        const QByteArray out = p->readAllStandardOutput();
         p->deleteLater();
-        cb(exit == QProcess::NormalExit && code == 0 ? QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object() : QJsonObject{});
+        cb(exit == QProcess::NormalExit && code == 0 ? userhelper::lastJsonLine(out) : QJsonObject{});
     });
     connect(p, &QProcess::errorOccurred, this, [p, cb](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
@@ -1551,7 +1002,7 @@ bool NetPage::loadTraffic() {
     return true;
 }
 
-/// The newest TRAFFIC_DAYS_SHOWN days, programs of each day by bytes moved.
+/// The newest trafficcharts::DAYS_SHOWN days, programs of each day by bytes moved.
 void NetPage::fillTraffic() {
     if (!loadTraffic() && trafficTree_->topLevelItemCount()) return;
     trafficTree_->clear();
@@ -1559,7 +1010,7 @@ void NetPage::fillTraffic() {
     if (trafficMode_ && trafficMode_->currentIndex() == 1) {
         QMap<QString, TrafficTotal> sum;
         QString first;
-        for (int i = days.size() - 1, shown = 0; i >= 0 && shown < TRAFFIC_DAYS_SHOWN; --i, ++shown) {
+        for (int i = days.size() - 1, shown = 0; i >= 0 && shown < trafficcharts::DAYS_SHOWN; --i, ++shown) {
             first = days.at(i);
             const QMap<QString, TrafficTotal> &of = trafficDays_.value(days.at(i));
             for (auto p = of.cbegin(); p != of.cend(); ++p) {
@@ -1581,7 +1032,7 @@ void NetPage::fillTraffic() {
         trafficTree_->sortByColumn(3, Qt::DescendingOrder);
     } else {
         trafficTree_->setSortingEnabled(false);   // per day: newest day first, in the order written below
-        for (int i = days.size() - 1, shown = 0; i >= 0 && shown < TRAFFIC_DAYS_SHOWN; --i, ++shown) {
+        for (int i = days.size() - 1, shown = 0; i >= 0 && shown < trafficcharts::DAYS_SHOWN; --i, ++shown) {
             const QString &day = days.at(i);
             QList<QPair<QString, TrafficTotal>> progs;
             const QMap<QString, TrafficTotal> &of = trafficDays_.value(day);
@@ -1604,14 +1055,14 @@ void NetPage::fillTraffic() {
     else if (trafficDays_.isEmpty())
         trafficInfo_->setText(tr("No traffic recorded yet. Switch on Traffic accounting above; a program's bytes appear when its connection closes."));
     else
-        trafficInfo_->setText(tr("Bytes per program per day, newest first; the last %1 days are shown. A connection is counted when it closes.").arg(TRAFFIC_DAYS_SHOWN));
+        trafficInfo_->setText(tr("Bytes per program per day, newest first; the last %1 days are shown. A connection is counted when it closes.").arg(trafficcharts::DAYS_SHOWN));
 }
 
 void NetPage::refreshConns() {
     if (busy_) return;
     busy_ = true;
     const auto generation = connViewGeneration_;
-    const auto started = wifiBootTick();
+    const auto started = bootTick();
     runUser({{"op", "list"}}, [this, generation, started](const QJsonObject &r) {
         busy_ = false;
         if (generation != connViewGeneration_ || !isVisible() || viaRoot_) return;   // a root snapshot arrived meanwhile: it names more
@@ -1630,7 +1081,7 @@ void NetPage::refreshConns() {
 }
 
 bool NetPage::connSnapshotFresh() const {
-    const auto now = wifiBootTick();
+    const auto now = bootTick();
     return connSnapshotError_.isEmpty() && connSnapshotTick_ && now && processidentity::fresh(*connSnapshotTick_, *now, 15000);
 }
 
@@ -1994,8 +1445,7 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
         if (n <= 0 || n >= buf.size()) return QByteArray{};
         buf.resize(qsizetype(n)); return buf;
     };
-    QFile bootFile(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    const QByteArray boot = bootFile.open(QIODevice::ReadOnly) ? bootFile.read(64).trimmed() : QByteArray{};
+    const QByteArray boot = diagsrc::bootId().toLatin1();
     const auto expectedBoot = str(identity,"boot_id").toUtf8(), expectedTicks = str(identity,"process_start_ticks").toUtf8(), expectedExe = str(identity,"process_exe").toUtf8();
     const auto matches = [&](const ProcStat &stat, const QByteArray &actualExe) {
         return stat.ok && klogview::fullBootId(QString::fromLatin1(boot)) &&
@@ -2180,502 +1630,6 @@ void NetPage::addIpActions(QMenu &m, const QString &ip) {
     m.addAction(QStringLiteral("Blacklist ") + ip, this, [this, ip] { changeList("blacklist", "add", ip); });
     m.addAction(v6 ? QStringLiteral("Blacklist its /64 subnet") : QStringLiteral("Blacklist subnet ") + subnet, this, [this, subnet] { changeList("blacklist", "add", subnet); });
     m.addAction(QStringLiteral("Blacklist the owner's whole network…"), this, [this, ip] { blacklistNetwork(ip); });
-}
-
-/// Count only saved Wi-Fi events tied to this boot's full identity.
-static int wifiEventsThisBoot() {
-    static QString cachedBoot;
-    static QList<QPair<qint64, QDateTime>> cachedFiles;
-    static int count = 0;
-    const auto boot = diagsrc::bootId().toLower();
-    if (!klogview::fullBootId(boot)) return 0;
-    QList<QPair<qint64, QDateTime>> files;
-    for (const auto &name : {QStringLiteral("/health.log.1"), QStringLiteral("/health.log")}) {
-        const QFileInfo file(diagsrc::stateDir() + name);
-        files.append({file.size(), file.lastModified()});
-    }
-    if (boot == cachedBoot && files == cachedFiles) return count;
-
-    QSet<quint64> sequences;
-    const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::Health, LOG_TAIL, [&](const QString &record, bool) {
-        const auto line = diagsrc::parseLine(record);
-        if (!line || line->kind.isEmpty()) return false;
-        if (line->boot == boot && line->kind == QLatin1String("wifi")) sequences.insert(line->seq);
-        return true;
-    });
-    count = int(sequences.size());
-    cachedBoot.clear();
-    if (std::none_of(coverage.cbegin(), coverage.cend(), [](const auto &file) {
-            return file.state == diagsrc::LogFileState::Unreadable;
-        })) {
-        cachedBoot = boot;
-        cachedFiles = std::move(files);
-    }
-    return count;
-}
-
-QJsonObject NetPage::wifiReq(const char *op) const {
-    const auto iface = wifiIface_->currentText();
-    QJsonObject request{{"op", QLatin1String(op)}, {"iface", iface}};
-    if (QLatin1String(op) != QLatin1String("wifi")) {
-        const auto stamp = wifiAdapterStamp(iface);
-        if (!stamp.isEmpty()) request.insert(QStringLiteral("adapter_stamp"), stamp);
-    }
-    return request;
-}
-
-void NetPage::resetWifiAdapterView() {
-    ++wifiAdapterRevision_;
-    ++wifiScanRevision_;
-    wifiLinkStamp_.clear();
-    wifiScanSnapshot_ = {};
-    wifiScanReceived_ = {};
-    wifiScanTick_.reset();
-    wifiScanState_ = wifichannels::Scan::Changed;
-    wifiScanError_.clear();
-    wifiScanAwaited_ = false;
-    setWifiText({});
-    setWifiHardware({});
-    wifiNetInfo_->clear();
-    wifiNets_->clear();
-    wifiCanRescan_ = false;
-    wifiRescan_->setEnabled(false);
-    tellWifiChannels();
-}
-
-/// The cached results as the Channel View takes them, with the ages of this moment.
-wifichannels::Scan NetPage::wifiChannels() const {
-    wifichannels::Scan out;
-    out.state = wifiScanState_;
-    out.error = wifiScanError_;
-    out.iface = wifiIface_->currentText();
-    out.canRescan = wifiCanRescan_;
-    out.scanning = wifiRescanBusy_ || wifiScanAwaited_;
-    if (out.state == wifichannels::Scan::NoTool) out.error = systools::installCommand(QStringLiteral("iw"));
-    if (out.state != wifichannels::Scan::Ready) return out;
-    const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
-    if (!stamp.isEmpty() && stamp != wifiAdapterStamp(str(wifiScanSnapshot_, "iface"))) {
-        out.state = wifichannels::Scan::Changed;
-        return out;
-    }
-    out.iface = str(wifiScanSnapshot_, "iface");
-    out.received = wifiScanReceived_;
-    const auto now = wifiBootTick(), dump = wifiSeen(wifiScanSnapshot_.value(QStringLiteral("dump_completed_boottime_ms")));
-    for (const QJsonValue &v : wifiScanSnapshot_.value(QStringLiteral("networks")).toArray()) {
-        const QJsonObject o = v.toObject();
-        wifichannels::Net n;
-        n.ssid = str(o, "ssid");
-        n.bssid = str(o, "bssid");
-        const auto freq = o.value(QStringLiteral("freq"));
-        if (freq.isDouble() && wifiage::band(freq.toDouble()) >= 0) n.freq = freq.toInt();
-        n.channel = int(std::clamp<qint64>(o.value(QStringLiteral("channel")).toInteger(0), 0, 1000));
-        const auto signal = o.value(QStringLiteral("signal_dbm"));
-        if (wifiSignal(signal)) n.signal = signal.toDouble();
-        n.age = wifiage::ageFromSnapshot(wifiSeen(o.value(QStringLiteral("seen_ms"))), wifiSeen(o.value(QStringLiteral("seen_boottime_ms"))), dump, wifiScanTick_, now);
-        n.associated = o.value(QStringLiteral("associated")).toBool();
-        n.range = wifiRange(o);
-        if (n.range) {
-            n.source = str(o.value(n.range->second ? QStringLiteral("channel_80p80") : QStringLiteral("channel_range")).toObject(), "source");
-            if (n.source.isEmpty() || n.source == QLatin1String("VHT operation")) n.source = tr("VHT operation");
-            else if (n.source == QLatin1String("HT operation")) n.source = tr("HT operation");
-            else if (n.source == QLatin1String("HE operation")) n.source = tr("HE operation");
-            else if (n.source == QLatin1String("EHT operation")) n.source = tr("EHT operation");
-        }
-        out.nets.append(n);
-    }
-    out.total = wifiScanSnapshot_.value(QStringLiteral("total")).toInteger(out.nets.size());
-    return out;
-}
-
-/// The button stands on every Wi-Fi tab, also before Nearby Networks was open for the first time. So the window reads
-/// the results the system already has by itself. It starts no scan.
-void NetPage::showWifiChannels() {
-    WifiChannelView view(this);
-    wifiScanChanged_ = [this, &view] { view.setScan(wifiChannels()); };
-    connect(&view, &WifiChannelView::refreshWanted, this, &NetPage::refreshWifiNets);
-    connect(&view, &WifiChannelView::rescanWanted, this, &NetPage::rescanWifi);
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, &view, [&view](bool open) { if (!open) view.reject(); });
-    tellWifiChannels();
-    refreshWifiNets();
-    view.exec();
-    wifiScanChanged_ = {};
-}
-
-void NetPage::setWifiText(const QString &lines) {
-    wifiText_->setText(lines);
-    if (wifiFacts_) wifiFacts_->setLines(lines);
-}
-
-void NetPage::setWifiHardware(const QString &lines) {
-    wifiHw_->setText(lines);
-    if (wifiHwFacts_) wifiHwFacts_->setLines(lines);
-}
-
-void NetPage::refreshWifi() {
-    if (wifiStatusBusy_) return;
-    wifiStatusBusy_ = true;
-    const auto revision = wifiAdapterRevision_;
-    const auto iface = wifiIface_->currentText();
-    const auto stamp = wifiAdapterStamp(iface);
-    userhelper::runProgram(helper(), {}, wifiReq("wifi"), this, [this, revision, iface, stamp](const QJsonObject &w) {
-        wifiStatusBusy_ = false;
-        if (revision != wifiAdapterRevision_ || iface != wifiIface_->currentText()) {
-            if (isVisible() && tabs_->currentIndex() == wifiTab_) refreshWifi();
-            return;
-        }
-        if (!stamp.isEmpty() && iface == str(w, "iface") && stamp != wifiAdapterStamp(iface)) {
-            setWifiText(tr("The wireless adapter changed during capture."));
-            return;
-        }
-        applyWifi(w);
-    }, 6000);
-}
-
-static QString wifiStandard(const QString &s, const QString &band) {
-    if (s == QLatin1String("be")) return NetPage::tr("Wi-Fi 7 (802.11be)");
-    if (s == QLatin1String("ax")) return band == QLatin1String("6") ? NetPage::tr("Wi-Fi 6E (802.11ax)") : NetPage::tr("Wi-Fi 6 (802.11ax)");
-    if (s == QLatin1String("ac")) return NetPage::tr("Wi-Fi 5 (802.11ac)");
-    if (s == QLatin1String("n")) return NetPage::tr("Wi-Fi 4 (802.11n)");
-    if (s == QLatin1String("legacy")) return NetPage::tr("802.11a/b/g (old, slow)");
-    return {};
-}
-
-static QString wifiDuration(qint64 s) {
-    if (s >= 86400) return NetPage::tr("%1 d %2 h").arg(s / 86400).arg(s % 86400 / 3600);
-    if (s >= 3600) return NetPage::tr("%1 h %2 min").arg(s / 3600).arg(s % 3600 / 60);
-    return NetPage::tr("%1 min").arg(qMax<qint64>(1, s / 60));
-}
-
-/// "<b>Label:</b> value" for the plain-text lines of the Wi-Fi pages (the Copy button turns them into text).
-static QString wifiLine(const QString &label, const QString &value) {
-    return QStringLiteral("<b>%1:</b> %2").arg(label.toHtmlEscaped(), value);
-}
-
-/// Shows the link and the station counters with plain warnings; the raw numbers come with the answer.
-void NetPage::applyWifi(const QJsonObject &w) {
-    if (wifiTab_ < 0) return;
-    if (!w.value(QStringLiteral("present")).isBool()) {
-        const auto error = str(w, "error");
-        setWifiText(error.isEmpty() ? tr("No answer from the helper.") : error.toHtmlEscaped());
-        return;
-    }
-    const bool present = w.value(QLatin1String("present")).toBool();
-    tabs_->setTabVisible(wifiTab_, present);
-    if (!present) {
-        resetWifiAdapterView();
-        wifiScanState_ = wifichannels::Scan::NoAdapter;
-        tellWifiChannels();
-        return;
-    }
-    const QString iface = str(w, "iface").toHtmlEscaped();
-    QStringList names;
-    for (const QJsonValue &x : w.value(QLatin1String("ifaces")).toArray()) names << x.toString();
-    if (names.isEmpty()) names << str(w, "iface");
-    const auto previousIface = wifiIface_->currentText();
-    { const QSignalBlocker b(wifiIface_);
-      QStringList have;
-      for (int i = 0; i < wifiIface_->count(); ++i) have << wifiIface_->itemText(i);
-      if (have != names) { wifiIface_->clear(); wifiIface_->addItems(names); }
-      wifiIface_->setCurrentText(str(w, "iface")); }
-    const auto scanStamp = str(wifiScanSnapshot_, "adapter_stamp");
-    const auto liveStamp = wifiAdapterStamp(wifiIface_->currentText());
-    const bool adapterChanged = previousIface != wifiIface_->currentText()
-        || (!scanStamp.isEmpty() && scanStamp != liveStamp)
-        || (!wifiLinkStamp_.isEmpty() && wifiLinkStamp_ != liveStamp);
-    if (adapterChanged) {
-        resetWifiAdapterView();
-        if (isVisible() && wifiPages_->currentIndex() == 1) refreshWifiHw();
-        if (isVisible() && (wifiPages_->currentIndex() == 2 || wifiScanChanged_)) refreshWifiNets();
-    }
-    wifiLinkStamp_ = liveStamp;
-    wifiIface_->setVisible(names.size() > 1);
-    wifiIfaceLabel_->setVisible(names.size() > 1);
-    if (!w.value(QLatin1String("ok")).toBool()) {
-        setWifiText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), str(w, "error").toHtmlEscaped()));
-        return;
-    }
-    if (!w.value(QLatin1String("iw")).toBool()) {
-        setWifiText(tr("Install <code>iw</code> to read the Wi-Fi link of %1.").arg(iface));
-        return;
-    }
-    if (!w.value(QLatin1String("connected")).toBool()) {
-        setWifiText(tr("%1: not connected to a Wi-Fi network.").arg(iface));
-        return;
-    }
-    const auto num = [&w](const char *k, int prec) {
-        const QJsonValue v = w.value(QLatin1String(k));
-        return v.isNull() || v.isUndefined() ? QStringLiteral("—") : QString::number(v.toDouble(), 'f', prec);
-    };
-    const auto has = [&w](const char *k) { const QJsonValue v = w.value(QLatin1String(k)); return !v.isNull() && !v.isUndefined(); };
-    QStringList warn;
-    for (const QJsonValue &x : w.value(QLatin1String("warn")).toArray()) warn << x.toString();
-    QStringList lines;
-    lines << tr("Connected to <b>%1</b> on %2.").arg(str(w, "ssid").toHtmlEscaped(), iface);
-    if (!str(w, "bssid").isEmpty()) lines << wifiLine(tr("Access point"), str(w, "bssid").toHtmlEscaped());
-    if (has("connected_secs")) lines << wifiLine(tr("Connected for"), wifiDuration(w.value(QLatin1String("connected_secs")).toInteger()));
-    const QString signal = num("signal_dbm", 0);
-    lines << (has("signal_dbm") ? tr("Signal <b>%1 dBm</b>").arg(signal) : tr("Signal unavailable"))
-                 + (has("signal_avg_dbm") ? tr(" (average %1 dBm)").arg(num("signal_avg_dbm", 0)) : QString())
-                 + (warn.contains(QStringLiteral("weak_signal")) ? QStringLiteral(" <span style='color:%1'>%2</span>")
-                                                                      .arg(QLatin1String(theme::WARN), tr("weak")) : QString());
-    QStringList where;
-    if (has("channel")) where << tr("channel %1").arg(num("channel", 0));
-    if (!str(w, "band").isEmpty()) where << tr("%1 GHz band").arg(str(w, "band"));
-    if (has("width_mhz")) where << tr("%1 MHz wide").arg(num("width_mhz", 0));
-    if (!where.isEmpty()) lines << wifiLine(tr("Channel"), where.join(QStringLiteral(" · ")));
-    const QString std = wifiStandard(str(w, "standard"), str(w, "band"));
-    if (!std.isEmpty()) lines << wifiLine(tr("Standard"), std.toHtmlEscaped());
-    lines << tr("Link rate: %1 Mb/s down, %2 Mb/s up").arg(num("rx_mbps", 1), num("tx_mbps", 1));
-    if (!str(w, "rx_mode").isEmpty() || !str(w, "tx_mode").isEmpty())
-        lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED),
-                     tr("Down: %1 · Up: %2").arg(str(w, "rx_mode").toHtmlEscaped(), str(w, "tx_mode").toHtmlEscaped()));
-    if (has("expected_mbps")) lines << wifiLine(tr("Estimated usable speed"), tr("%1 Mb/s").arg(num("expected_mbps", 0)));
-    if (has("tx_power_dbm")) lines << wifiLine(tr("Transmit power"), tr("%1 dBm").arg(num("tx_power_dbm", 1)));
-    if (w.value(QStringLiteral("station_available")).toBool(true)) {
-        lines << wifiLine(tr("Data this connection"), tr("%1 received, %2 sent")
-                              .arg(humanBytes(w.value(QLatin1String("rx_bytes")).toInteger()), humanBytes(w.value(QLatin1String("tx_bytes")).toInteger())));
-    } else {
-        lines << tr("Station counters unavailable for this access point.");
-    }
-    if (has("retry_pct") && has("fail_pct"))
-        lines << tr("Retries: %1 % of transmitted packets · failed: %2 %").arg(num("retry_pct", 1), num("fail_pct", 1));
-    if (const int lost = w.value(QLatin1String("beacon_loss")).toInt())
-        lines << wifiLine(tr("Beacons lost"), QStringLiteral("%1 <span style='color:%2'>%3</span>")
-                              .arg(lost).arg(QLatin1String(theme::MUTED), tr("(the access point's signal dropped out now and then)")));
-    if (warn.contains(QStringLiteral("weak_signal"))) lines << tr("Weak signal: move closer to the access point or check the antenna.");
-    if (warn.contains(QStringLiteral("retries"))) lines << tr("Many retries: the channel is busy or the link is marginal.");
-    if (warn.contains(QStringLiteral("failed"))) lines << tr("Many failed transmissions: packets are being lost on this link.");
-    const int fw = wifiEventsThisBoot();
-    if (fw)
-        lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN),
-                     tr("%n Wi-Fi firmware event(s) from this boot found in saved logs (Health → Monitor).", nullptr, fw));
-    if (warn.isEmpty() && !fw && wifiSignal(w.value(QStringLiteral("signal_dbm"))) && w.value(QStringLiteral("tx_packets")).toInteger() > 0)
-        lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::OK), tr("The link looks healthy."));
-    setWifiText(lines.join(QStringLiteral("<br>")));
-}
-
-void NetPage::refreshWifiHw() {
-    const auto hardware = ++wifiHardwareRevision_;
-    const auto adapter = wifiAdapterRevision_;
-    const auto request = wifiReq("wifi_hw");
-    userhelper::runProgram(helper(), {}, request, this, [this, hardware, adapter, request](const QJsonObject &h) {
-        if (hardware != wifiHardwareRevision_ || adapter != wifiAdapterRevision_) return;
-        const auto iface = str(request, "iface");
-        const auto expected = str(request, "adapter_stamp");
-        const auto reported = str(h, "adapter_stamp");
-        const auto live = wifiAdapterStamp(str(h, "iface"));
-        if (h.value(QStringLiteral("ok")).toBool() && h.value(QStringLiteral("present")).toBool()
-            && ((!iface.isEmpty() && iface != str(h, "iface")) || (!expected.isEmpty() && expected != live)
-                || (!reported.isEmpty() && reported != live))) {
-            setWifiHardware(tr("The wireless adapter changed during capture."));
-            return;
-        }
-        applyWifiHw(h);
-    }, 8000);
-}
-
-/// The adapter, its driver and what the radio is allowed to do. Rarely changes, so it is read when the page opens.
-void NetPage::applyWifiHw(const QJsonObject &h) {
-    if (!h.value(QLatin1String("ok")).toBool()) {
-        setWifiHardware(h.isEmpty() ? tr("No answer from the helper.") : str(h, "error").toHtmlEscaped());
-        return;
-    }
-    if (!h.value(QStringLiteral("present")).toBool()) {
-        setWifiHardware(tr("No wireless adapter is available."));
-        return;
-    }
-    const auto text = [&h](const char *k) { return str(h, k).toHtmlEscaped(); };
-    const auto has = [&h](const char *k) { const QJsonValue v = h.value(QLatin1String(k)); return !v.isNull() && !v.isUndefined(); };
-    QStringList lines;
-    const QString name = (text("vendor") + QLatin1Char(' ') + text("product")).trimmed();
-    if (!name.isEmpty()) lines << wifiLine(tr("Adapter"), name);
-    lines << wifiLine(tr("Interface"), text("iface") + (has("mac") ? QStringLiteral(" · ") + text("mac") : QString()));
-    QStringList drv;
-    if (has("driver")) drv << text("driver");
-    if (has("bus")) drv << (has("slot") ? tr("%1 bus, %2").arg(text("bus"), text("slot")) : tr("%1 bus").arg(text("bus")));
-    if (!drv.isEmpty()) lines << wifiLine(tr("Driver"), drv.join(QStringLiteral(" · ")));
-    if (has("firmware")) lines << wifiLine(tr("Firmware"), text("firmware"));
-    if (has("vendor_id") && has("device_id")) lines << wifiLine(tr("Hardware ID"), text("vendor_id") + QLatin1Char(':') + text("device_id"));
-    if (has("rfkill_soft") || has("rfkill_hard")) {
-        const bool hard = h.value(QLatin1String("rfkill_hard")).toBool(), soft = h.value(QLatin1String("rfkill_soft")).toBool();
-        const QString state = hard ? tr("switched off by a hardware switch or key")
-                            : soft ? tr("switched off in software (rfkill)") : tr("on");
-        lines << wifiLine(tr("Radio"), hard || soft ? QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), state) : state);
-    }
-    if (has("power_save"))
-        lines << wifiLine(tr("Power save"), h.value(QLatin1String("power_save")).toBool()
-                              ? tr("on (saves power; can add latency spikes)") : tr("off (steady latency, more power)"))
-                     + QStringLiteral(" <span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED), tr("— change it under Optimizations → Network."));
-    if (has("regdom")) {
-        const QString c = str(h, "regdom");
-        lines << wifiLine(tr("Regulatory country"), c == QLatin1String("00")
-                              ? tr("00 (world: the most cautious channels and power; set your country to unlock more)") : c.toHtmlEscaped());
-    }
-    const QJsonArray bands = h.value(QLatin1String("bands")).toArray();
-    if (!bands.isEmpty()) {
-        lines << QStringLiteral("<b>%1</b>").arg(tr("Bands"));
-        for (const QJsonValue &x : bands) {
-            const QJsonObject b = x.toObject();
-            QStringList gens;
-            for (const QJsonValue &g : b.value(QLatin1String("standards")).toArray()) {
-                const QString s = g.toString();
-                gens << (s == QLatin1String("be") ? tr("Wi-Fi 7") : s == QLatin1String("ax") ? (str(b, "band") == QLatin1String("6") ? tr("Wi-Fi 6E") : tr("Wi-Fi 6"))
-                       : s == QLatin1String("ac") ? tr("Wi-Fi 5") : tr("Wi-Fi 4"));
-            }
-            QString row = tr("%1 GHz: %n channel(s)", nullptr, b.value(QLatin1String("channels")).toInt()).arg(str(b, "band"));
-            if (!b.value(QLatin1String("max_dbm")).isNull()) row += tr(", up to %1 dBm").arg(b.value(QLatin1String("max_dbm")).toDouble(), 0, 'f', 0);
-            if (!gens.isEmpty()) row += QStringLiteral(" — ") + gens.join(QStringLiteral(", "));
-            lines << QStringLiteral("&nbsp;&nbsp;") + row.toHtmlEscaped();
-        }
-    }
-    QStringList modes;
-    for (const QJsonValue &m : h.value(QLatin1String("modes")).toArray()) modes << m.toString();
-    if (!modes.isEmpty()) lines << wifiLine(tr("Can work as"), modes.join(QStringLiteral(", ")).toHtmlEscaped());
-    if (!h.value(QLatin1String("iw")).toBool())
-        lines << tr("Install <code>iw</code> to read bands, regulatory country and power save.");
-    setWifiHardware(lines.join(QStringLiteral("<br>")));
-}
-
-void NetPage::refreshWifiNets() {
-    const auto rev = ++wifiScanRevision_;
-    const QString iface = wifiIface_->currentText();
-    const auto request = wifiReq("wifi_scan");
-    const auto expected = str(request, "adapter_stamp");
-    userhelper::runProgram(helper(), {}, request, this, [this, rev, iface, expected](const QJsonObject &n) {
-        if (rev != wifiScanRevision_ || iface != wifiIface_->currentText()) return;
-        const auto reportedIface = str(n, "iface");
-        const auto reportedStamp = str(n, "adapter_stamp");
-        const auto live = wifiAdapterStamp(reportedIface);
-        const bool wrongAdapter = n.value(QStringLiteral("ok")).toBool() && n.value(QStringLiteral("iw")).toBool()
-            && ((!iface.isEmpty() && reportedIface != iface) || (!expected.isEmpty() && live != expected)
-                || (!reportedStamp.isEmpty() && live != reportedStamp));
-        const bool usable = n.value(QStringLiteral("ok")).toBool() && n.value(QStringLiteral("present")).toBool()
-            && n.value(QStringLiteral("iw")).toBool() && !reportedIface.isEmpty() && !wrongAdapter
-            && (!reportedStamp.isEmpty() || !expected.isEmpty());
-        wifiScanSnapshot_ = usable ? n : QJsonObject();
-        if (usable && reportedStamp.isEmpty() && !expected.isEmpty())
-            wifiScanSnapshot_.insert(QStringLiteral("adapter_stamp"), expected);
-        wifiScanReceived_ = wifiScanSnapshot_.isEmpty() ? QDateTime() : QDateTime::currentDateTimeUtc();
-        wifiScanTick_ = wifiScanSnapshot_.isEmpty() ? std::nullopt : wifiBootTick();
-        using wifichannels::Scan;
-        const bool answered = n.value(QStringLiteral("ok")).toBool();
-        wifiScanState_ = usable ? Scan::Ready : wrongAdapter ? Scan::Changed : !answered ? Scan::Failed
-                       : !n.value(QStringLiteral("present")).toBool() ? Scan::NoAdapter : !n.value(QStringLiteral("iw")).toBool() ? Scan::NoTool : Scan::Failed;
-        wifiScanError_ = wifiScanState_ != Scan::Failed ? QString() : str(n, "error").isEmpty() ? tr("No answer from the helper.") : str(n, "error");
-        const auto told = qScopeGuard([this] { tellWifiChannels(); });
-        if (wrongAdapter) { applyWifiNets(QJsonObject{{QStringLiteral("ok"),false},{QStringLiteral("error"),tr("Selected adapter no longer matches the cached scan.")}}); return; }
-        applyWifiNets(n);
-    }, 8000);
-}
-
-/// Networks the system has seen, strongest first (the kernel's cached scan, not a new scan).
-void NetPage::applyWifiNets(const QJsonObject &n) {
-    const auto *previous = wifiNets_->currentItem();
-    const QString keep = previous && previous->isSelected() ? previous->data(0, KeyRole).toString() : QString();
-    const int scroll = wifiNets_->verticalScrollBar()->value();
-    wifiNets_->clear();
-    QTreeWidgetItem *selected = nullptr;
-    int selectedMatches = 0;
-    if (!n.value(QLatin1String("ok")).toBool()) {
-        wifiNetInfo_->setText(n.isEmpty() ? tr("No answer from the helper.") : str(n, "error").toHtmlEscaped());
-        return;
-    }
-    if (!n.value(QLatin1String("present")).toBool()) {
-        wifiNetInfo_->setText(tr("No wireless adapter is available."));
-        wifiCanRescan_ = false;
-        wifiRescan_->setEnabled(false);
-        return;
-    }
-    if (!n.value(QLatin1String("iw")).toBool()) {
-        wifiNetInfo_->setText(tr("Install <code>iw</code> to list nearby networks."));
-        wifiCanRescan_ = false;
-        wifiRescan_->setEnabled(false);
-        return;
-    }
-    const bool canRescan = n.value(QLatin1String("can_rescan")).toBool();
-    wifiCanRescan_ = canRescan;
-    wifiRescan_->setEnabled(canRescan && !wifiRescanBusy_);
-    wifiRescan_->setToolTip(canRescan ? QString() : tr("Needs NetworkManager (nmcli). The list shows the results the system already has."));
-    const QJsonArray nets = n.value(QLatin1String("networks")).toArray();
-    const QColor warn{QLatin1String(theme::WARN)}, bad{QLatin1String(theme::DANGER)};
-    for (const QJsonValue &x : nets) {
-        const QJsonObject o = x.toObject();
-        const QString ssid = str(o, "ssid");
-        const QJsonValue sig = o.value(QLatin1String("signal_dbm")), ch = o.value(QLatin1String("channel")), seen = o.value(QLatin1String("seen_ms"));
-        const QString sec = str(o, "security");
-        auto *it = new QTreeWidgetItem({ssid.isEmpty() ? tr("(hidden network)") : ssid,
-                                        !wifiSignal(sig) ? QStringLiteral("—") : tr("%1 dBm").arg(sig.toDouble()),
-                                        ch.isNull() ? QStringLiteral("—") : QString::number(ch.toInt()),
-                                        tr("%1 GHz").arg(str(o, "band")), sec,
-                                        !wifiSeen(seen) ? QStringLiteral("—") : tr("%1 s ago").arg(static_cast<qulonglong>(*wifiSeen(seen) / 1000)),
-                                        str(o, "bssid")});
-        if (o.value(QLatin1String("associated")).toBool()) {
-            QFont f = it->font(0);
-            f.setBold(true);
-            for (int c = 0; c < it->columnCount(); ++c) it->setFont(c, f);
-        }
-        if (sec == QLatin1String("Open") || sec == QLatin1String("WEP")) it->setForeground(4, bad);
-        else if (sec == QLatin1String("WPA")) it->setForeground(4, warn);
-        wifiNets_->addTopLevelItem(it);
-        const auto frequency = o.value(QStringLiteral("freq"));
-        if (!str(o,"bssid").isEmpty() && frequency.isDouble() && wifiage::band(frequency.toDouble()) >= 0) {
-            const QString key = str(o,"bssid").toLower() + QLatin1Char('/') + QString::number(frequency.toInt());
-            it->setData(0, KeyRole, key);
-            if (key == keep) { selected = it; ++selectedMatches; }
-        }
-    }
-    if (selected && selectedMatches == 1) wifiNets_->setCurrentItem(selected);
-    else { wifiNets_->setCurrentItem(nullptr); wifiNets_->clearSelection(); }
-    wifiNets_->verticalScrollBar()->setValue(scroll);
-    QString info = nets.isEmpty() ? tr("No networks in the system's scan results yet. Press Rescan.")
-                                  : tr("%n network(s) seen (results the system already has).", nullptr, n.value(QLatin1String("total")).toInt());
-    const QJsonObject load = n.value(QLatin1String("load")).toObject();
-    if (!load.isEmpty()) {
-        const int same = load.value(QLatin1String("same")).toInt(), overlap = load.value(QLatin1String("overlap")).toInt();
-        info += QLatin1Char(' ') + tr("Your primary channel %1 is shared with %n other network(s)", nullptr, same).arg(load.value(QLatin1String("channel")).toInt());
-        if (overlap) info += tr(", and %n more on nearby 2.4 GHz channels (primary-channel estimate)", nullptr, overlap);
-        info += QLatin1Char('.');
-    }
-    wifiNetInfo_->setText(info);
-}
-
-/// NetworkManager does the scan (polkit lets the logged-in user ask); the list is read again a few seconds later.
-void NetPage::rescanWifi() {
-    if (wifiRescanBusy_ || !wifiCanRescan_) return;
-    wifiRescanBusy_ = wifiScanAwaited_ = true;
-    wifiScanError_.clear();
-    tellWifiChannels();
-    wifiRescan_->setEnabled(false);
-    wifiNetInfo_->setText(tr("Scanning…"));
-    const auto rev = wifiAdapterRevision_;
-    const QString iface = wifiIface_->currentText();
-    const auto request = wifiReq("wifi_rescan");
-    const auto expected = str(request, "adapter_stamp");
-    userhelper::runProgram(helper(), {}, request, this, [this, rev, iface, expected](const QJsonObject &r) {
-        wifiRescanBusy_ = false;
-        wifiRescan_->setEnabled(wifiCanRescan_);
-        const bool same = rev == wifiAdapterRevision_ && iface == wifiIface_->currentText();
-        if (!same || !r.value(QLatin1String("ok")).toBool()) {
-            wifiScanAwaited_ = false;
-            if (same) wifiScanError_ = r.isEmpty() ? tr("No answer from the helper.") : str(r, "error");
-            tellWifiChannels();
-        }
-        if (rev != wifiAdapterRevision_ || iface != wifiIface_->currentText()) return;
-        if (!r.value(QLatin1String("ok")).toBool()) {
-            wifiNetInfo_->setText(r.isEmpty() ? tr("No answer from the helper.") : str(r, "error").toHtmlEscaped());
-            return;
-        }
-        const auto reported = str(r, "adapter_stamp");
-        const auto stamp = reported.isEmpty() ? expected : reported;
-        const auto target = iface.isEmpty() ? str(r, "iface") : iface;
-        QTimer::singleShot(4000, this, [this, rev, iface, target, stamp] {
-            wifiScanAwaited_ = false;
-            tellWifiChannels();
-            if (rev == wifiAdapterRevision_ && iface == wifiIface_->currentText()
-                && (stamp.isEmpty() || stamp == wifiAdapterStamp(target))
-                && !wifiRescanBusy_ && isVisible() && (wifiPages_->currentIndex() == 2 || wifiScanChanged_)) refreshWifiNets();
-        });
-    }, 15000);
 }
 
 /// Bans the registered block the address sits in (whois range), as one group named after its owner.

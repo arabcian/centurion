@@ -7,8 +7,10 @@ also hold the order and wiring they rely on. Static checks: no Qt, no hardware.
 import re
 from pathlib import Path
 
+from sourcebody import whole
+
 src = Path(__file__).resolve().parents[1] / 'src'
-scenes, tab, studio, editor = ((src / n).read_text() for n in
+scenes, tab, studio, editor = (whole(src / n) for n in
                                ('scenes.cpp', 'scenestab.cpp', 'scenestudio.inc', 'scenestudioeditor.inc'))
 
 
@@ -27,7 +29,7 @@ def sc20_late_live_effect_failure_is_recorded():
     watch = body(scenes, 'void SceneEngine::endLiveWatch(')
     assert re.search(r'if \(!running\) \{\s*saveDeferred\(id, liveScene_, QStringLiteral\("Reactive"\)', watch)
     assert 'markPublishedScenePartial(id)' in watch
-    assert 'startsWith(QLatin1String("deferred_"))' in tab
+    assert 'startsWith(QLatin1String("deferred_"))' in (src / 'sceneevents.cpp').read_text()
 
 
 def sc21_lighting_failure_keeps_the_profile_check():

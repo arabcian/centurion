@@ -1,5 +1,6 @@
 #include "klogview.h"
 
+#include <QHash>
 #include <QRegularExpression>
 #include <QDate>
 #include <QTime>
@@ -136,14 +137,6 @@ std::vector<Row> group(const std::deque<Line> &lines, bool groupRepeats) {
         rows.push_back(Row{l, 1, l.time});
     }
     return rows;
-}
-
-QHash<QString, QString> firstBoots(const std::vector<Line> &all) {
-    QHash<QString, QString> first;
-    for (const Line &l : all) {
-        if (!first.contains(l.key)) first.insert(l.key, l.boot);
-    }
-    return first;
 }
 
 }  // namespace klogview

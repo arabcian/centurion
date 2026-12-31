@@ -155,13 +155,16 @@ class Invariants(unittest.TestCase):
         self.assertIn('trial::stop()',root)
 
     def test_gui_profile_offset_parsing(self):
-        s=src('gui/src/nvidiatab.cpp')
+        s=src('gui/src/nvidiatab.cpp')+src('gui/src/nvidiastatus.cpp')
         self.assertIn('khz = value.toString().toLongLong(&valid)',s)
         self.assertIn('std::isfinite(raw)',s)
         self.assertIn('std::trunc(raw) != raw',s)
         self.assertIn('if (khz < -2000000 || khz > 1000000) valid = false;',s)
         self.assertIn('if (!valid)',s)
-        self.assertIn('return blackwell ? regTemp(0x00AD0AA0) : channel(9);',s)
+        # The window reads no GPU register: Blackwell's temperatures come from the root sensor stream alone.
+        self.assertIn('std::optional<int> hotspot() { return channel(9); }',s)
+        self.assertIn('if (!blackwell_) temps_.reset(NvApiTemps::open());',s)
+        self.assertNotIn('0x2EB3C140',s)
 
     def test_snapshot_metadata_required_and_rollback_verified(self):
         s=src('crates/nvcurve/src/hal/snapshot.rs')

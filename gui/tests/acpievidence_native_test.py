@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Native lexical matching: exact instances, duplicate GUIDs, driver candidates, boot isolation."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "acpievidence.h"
 #include <cassert>
@@ -54,9 +53,4 @@ int main() {
  std::cout<<"PASS: strict GUID, full boot identity, exact token links, duplicate/mixed mentions, bounded candidates, 30000 malformed/random fixtures\n";
 }
 '''
-with tempfile.TemporaryDirectory() as td:
-    src=Path(td)/'test.cpp'; src.write_text(code)
-    for flags in [[], ['-O2'], ['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(td)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code)

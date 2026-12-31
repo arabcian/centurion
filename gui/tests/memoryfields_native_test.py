@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Native tests of the production memory parsers, no host reads or Qt required."""
-from pathlib import Path
-import subprocess, tempfile, os
-root=Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code=r''' 
 #include "memoryfields.h"
 #include <cassert>
@@ -34,9 +33,4 @@ int main(){
  std::puts("PASS: strict memory, zram, swap evidence; 50000 malformed and roundtrip fixtures");
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O2'],['-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(tmp)/'test'
-        subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+run(code, [[], ['-O2'], ['-O1', *SANITIZE]])

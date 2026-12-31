@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Independent native tests of the exact arithmetic used by the calibration viewer."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code = r'''
 #include "calibrationmath.h"
 #include <cassert>
@@ -34,9 +33,4 @@ int main() {
     std::cout << "PASS: 100000 prediction, RAM and weight cases plus invalid/extreme fixtures\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        binary=Path(tmp)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True)
+run(code)

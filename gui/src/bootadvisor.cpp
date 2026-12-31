@@ -1,5 +1,7 @@
 #include "bootadvisor.h"
+#include "diagsources.h"
 #include "knobrow.h"
+#include "mutedlabel.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "userhelper.h"
@@ -72,13 +74,6 @@ static bool cpuFlag(const QString &f) {
     return flags.contains(f);
 }
 
-static QLabel *muted(const QString &t) {
-    auto *l = new QLabel(t);
-    l->setProperty("role", "muted");
-    l->setWordWrap(true);
-    return l;
-}
-
 namespace {
 // Explicitly requested, read-only. Do not run systemctl/rc-service or infer
 // successful application from a service's enabled/started state.
@@ -89,7 +84,7 @@ void inspectBootService(QWidget *parent) {
     auto *hint = new QLabel(tr("Service state is not proof that tuning was applied. Compare saved values with live readback in Optimizations. No services are started or changed.")); hint->setWordWrap(true); layout->addWidget(hint);
     auto *out = new QPlainTextEdit; out->setReadOnly(true); layout->addWidget(out, 1);
     auto append = [out](const QString &line) { out->appendPlainText(line); };
-    const auto boot = readAll(QStringLiteral("/proc/sys/kernel/random/boot_id"));
+    const auto boot = diagsrc::bootId();
     append(tr("Current boot ID: %1").arg(boot.isEmpty() ? tr("Unknown") : boot));
     QFile guard(QStringLiteral("/var/lib/centurion/boot-guard.json"));
     const auto unknown = tr("Unknown");

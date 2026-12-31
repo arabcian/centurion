@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GUI = ROOT / 'gui/src'
 # By the start of the name, so that a part split off from one of them is checked too.
 DIAG = sorted({p.name for stem in ['diagreport', 'diagsources', 'advanceddiagnostics', 'advancedhealth', 'evidencereports',
-                                   'healthevidence', 'systemdiagnostics', 'diagnostictools'] for p in GUI.glob(f'{stem}*.cpp')})
+                                   'healthevidence', 'systemdiagnostics', 'diagnostictools', 'edidinspector'] for p in GUI.glob(f'{stem}*.cpp')})
 
 
 def src(name):
@@ -35,7 +35,7 @@ class HealthDiagnosticsContract(unittest.TestCase):
 
     def test_files_are_written_only_through_the_private_store_or_a_user_save(self):
         for name in DIAG:
-            if name.startswith(('diagsources', 'diagreportview')):
+            if name.startswith('diagsources') or name in ('diagreportview_tools.cpp', 'edidinspector.cpp'):
                 continue
             self.assertNotIn('WriteOnly', src(name), f'{name} opens a file for writing')
         self.assertIn('ReadOwner | QFileDevice::WriteOwner', src('diagsources.cpp'))

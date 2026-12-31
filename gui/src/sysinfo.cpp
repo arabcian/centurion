@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include "diagsources.h"
 #include "sysinfo.h"
 #include "refreshrate.h"
 #include "telemetrycache.h"
@@ -779,7 +780,7 @@ static telemetry::Tick reuseFor(int lifetime) {
         static telemetry::Slot<PresentationReading> slot; \
         const auto sample = slot.read(telemetry::Tick(lifetime), reuseFor(lifetime), presentationClock, [] { return acquireDisplay(read_##name); }); \
         auto value = sample.value.value_or(PresentationReading{}); \
-        static const auto boot = rd(QStringLiteral("/proc/sys/kernel/random/boot_id")).value_or(QString()); \
+        static const auto boot = diagsrc::bootId(); \
         value.bootId = boot; value.generation = sample.generation; \
         value.quality = sample.quality; value.captured = sample.captured; value.ttl = telemetry::Tick(lifetime); \
         return value; \

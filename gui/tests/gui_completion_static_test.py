@@ -2,8 +2,9 @@
 """Source-contract smoke tests; do not establish GUI runtime correctness."""
 from pathlib import Path
 import unittest
+from sourcebody import whole
 root = Path(__file__).resolve().parents[1]
-def src(name): return (root / 'src' / name).read_text()
+def src(name): return whole(root / 'src' / name)
 class Completion(unittest.TestCase):
     def test_startup_draft_qjsonobject_const_iteration(self):
         body=src('optimizetab.cpp').split('void OptimizeTab::restoreStartupDraft() {',1)[1].split('void OptimizeTab::draftWorkspace()',1)[0]
@@ -26,7 +27,7 @@ class Completion(unittest.TestCase):
         s=src('profilediff.h');self.assertIn('QIODevice::ReadOnly',s);self.assertIn('isUndefined()',s);self.assertNotIn('QIODevice::WriteOnly',s)
         for f in ['nvidiatab.cpp','ryzentab.cpp','scenestab.cpp','optimizetab.cpp']:self.assertIn('profilediff::show',src(f))
     def test_calibration_bounded_read(self):
-        s=src('optimizetab.cpp');self.assertIn('if(!calibrationcoverage::supportedSignature(sig))',s);self.assertIn('f.read((8LL<<20)+1)',s)
+        s=src('calibrationdatadialog.cpp');self.assertIn('if(!calibrationcoverage::supportedSignature(sig))',s);self.assertIn('f.read((8LL<<20)+1)',s)
     def test_pcie_same_boot(self):
         s=src('systemdiagnostics.cpp');self.assertIn('const bool sameBoot = !boot.isEmpty()',s);self.assertIn('!vendor.isEmpty() && !device.isEmpty()',s);self.assertIn('old.value(QStringLiteral("identity")).toString() == identityKey',s);self.assertIn('previousLinks_',src('systools.cpp'))
     def test_sleep_dedup(self):

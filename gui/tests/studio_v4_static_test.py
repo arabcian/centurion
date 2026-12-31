@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Cross-page source checks only: Qt compilation and device interaction remain mandatory."""
 from pathlib import Path
+from sourcebody import whole
 ROOT = Path(__file__).resolve().parents[2] / 'gui' / 'src'
-read = lambda f: (ROOT / f).read_text()
+read = lambda f: whole(ROOT / f)
 main, health, intel, scenes = [read(f) for f in ('mainwindow.cpp', 'healthtab.cpp', 'inteltab.cpp', 'scenestab.cpp')]
 fw, ryzen, nvidia, home, optimize, amd, lighting, ui = [read(f) for f in ('fwattrtab.cpp', 'ryzentab.cpp', 'nvidiatab.cpp', 'hometab.cpp', 'optimizetab.cpp', 'amdgputab.cpp', 'lightingtab.cpp', 'experimentalui.h')]
 checks = {
@@ -25,7 +26,7 @@ checks = {
     'NVIDIA real curve editor and on-demand logs': 'vf_ = new VfCurveWidget' in nvidia and 'ACTIVITY LOG' in nvidia,
     'Optimize real autotune parameters and settings search': 'autoGoal_' in optimize and 'tab_->autoGoal_' in read('optimizeviews.cpp') and '&QLineEdit::textChanged' in read('optimizestudio.cpp') and 'listRows(false)' in read('optimizestudio.cpp'),
     'AMD GPU dynamic firmware controls preserved': 'cards_ = cards()' in amd and 'rebuildForm()' in amd,
-    'Lighting physical keyboard and effect editor': 'new KeyboardView' in lighting and 'new Flanks(side(fxBox, memory), kbBox, side(settings, dev)' in lighting,
+    'Lighting physical keyboard and effect editor': 'new KeyboardView' in lighting and 'new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev)' in lighting,
     'Disclosure spans the row': 'setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed)' in ui,
     'Studio tab captions escape the ampersand': all(t in intel for t in ['tr("Voltage, safety && startup")', 'tr("Limits && throttling")']) and 'tr("Hardware && Firmware")' in home,
     'Home has no duplicate metric strip': 'expCpuValue_' not in home and 'experimentalui::strip' not in home,
