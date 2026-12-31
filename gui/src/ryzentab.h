@@ -175,7 +175,8 @@ private:
     void monitorTick();
     void startMsrStream();
     void stopMsrStream();
-    void showMsr(const QJsonObject &s);
+    /// `fresh`: a new sample. monitorTick() shows the last one again at every tick, which must not count its limit time again.
+    void showMsr(const QJsonObject &s, bool fresh = true);
     class QTimer *monTimer_ = nullptr;
     void toggleRecording();
     void stopRecording();

@@ -62,7 +62,7 @@ set(CENTURION_GUI_SOURCES
     src/bootlogodialog.cpp src/bootlogodialog.h
     src/deviceinfodialog.cpp src/deviceinfodialog.h
     src/fwattrtab.cpp    src/fwattrtab.h src/limitrow.h
-    src/ryzentab.cpp     src/ryzentab.h src/ryzentopology.cpp src/ryzentopology.h src/cpuinventoryview.h src/ryzenadvanced.cpp src/ryzenadvanced.h
+    src/ryzentab.cpp     src/ryzentab.h src/ryzentopology.cpp src/ryzentopology.h src/cppcranks.h src/cpuinventoryview.h src/ryzenadvanced.cpp src/ryzenadvanced.h
     src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h src/glyphs.h
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
@@ -863,7 +863,7 @@ if(CENTURION_BUILD_TESTS)
         SOURCES tests/cpuinventory_test.cpp)
     centurion_add_test(centurion-cpustress-test TEST cpustress LIBS Qt6::Core
         SOURCES tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h src/diagsources.cpp)
-    foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues throttlestop vflive vfshape)
+    foreach(test IN ITEMS coarchive cohistory calibrationcoverage calibrationjobstatus curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues throttlestop cppcranks vflive vfshape)
         centurion_add_test(centurion-${test}-test TEST ${test} LIBS Qt6::Core
             SOURCES tests/${test}_test.cpp)
     endforeach()

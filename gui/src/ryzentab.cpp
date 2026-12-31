@@ -29,6 +29,7 @@
 #include "experimentalui.h"
 #include "telemetryreadout.h"
 #include "pageparts.h"
+#include "cppcranks.h"
 #include "curvefit.h"
 #include "ryzenadvanced.h"
 #include "ryzenverification.h"
@@ -79,7 +80,6 @@
 #include <QVBoxLayout>
 #include <climits>
 #include <ctime>
-#include <numeric>
 #include <utility>
 
 using ryzen::SLOTS_PER_CCD;
@@ -549,7 +549,7 @@ void RyzenTab::buildReadingTiles(QTabWidget *tabs, SmuTelemetryTab *smu) {
     connect(smu, &SmuTelemetryTab::limitsRead, this, [this](const QJsonArray &limits) {
         if (msrOn_->isChecked()) return;
         msr_ = limits.isEmpty() ? QJsonObject() : QJsonObject{{"pm", QJsonObject{{"limits", limits}}}};
-        showMsr(msr_);
+        showMsr(msr_, false);
     });
 }
 
@@ -2025,18 +2025,6 @@ static QString cppcBaseKey() {
     return key;
 }
 
-// True if `snap` and `live` rank the cores of one CCD the same way. A mode switch lifts or lowers a
-// CCD's ranks and may clip the best ones to one value (ties), but never swaps two cores: a strict
-// order in one with the opposite strict order in the other means the record is from another
-// firmware state, and it is dropped.
-static bool sameOrder(const QList<std::optional<int>> &live, const QList<std::optional<int>> &snap) {
-    if (live.size() != snap.size()) return false;
-    for (int i = 0; i < live.size(); ++i)
-        for (int j = 0; j < live.size(); ++j)
-            if (live[i] && live[j] && snap[i] && snap[j] && *live[i] > *live[j] && *snap[i] < *snap[j]) return false;
-    return true;
-}
-
 void RyzenTab::refreshCppc() {
     // highest_perf is live: amd_x3d_mode, prefcore and firmware rewrite it at runtime, so it is
     // re-read on every refresh instead of being trusted from construction time.
@@ -2064,10 +2052,6 @@ void RyzenTab::refreshCppc() {
     QJsonObject base = known ? QJsonDocument::fromJson(st.value(cppcBaseKey()).toByteArray()).object() : QJsonObject();
     bool dirty = false;
     const bool modeSteady = !mode.isEmpty() && mode == cppcPrevMode_;
-    auto complete = [](const QList<std::optional<int>> &l) {
-        return !l.isEmpty() && std::all_of(l.begin(), l.end(), [](const auto &v) { return v.has_value(); });
-    };
-
     // Pass 1: live ranks of every CCD (+ the frequency-mode record).
     QMap<int, QList<std::optional<int>>> liveOf, snapOf;
     for (int ccd = 0; ccd < ccdCount_; ++ccd) {
@@ -2086,7 +2070,7 @@ void RyzenTab::refreshCppc() {
             const QJsonValue b = base.value(QStringLiteral("%1.%2").arg(ccd).arg(i));
             snap << (b.isDouble() ? std::optional(b.toInt()) : std::nullopt);
         }
-        if (reference && complete(live) && modeSteady && live == cppcPrevLive_.value(ccd)) {
+        if (reference && cppcranks::complete(live) && modeSteady && live == cppcPrevLive_.value(ccd)) {
             // Frequency mode and unchanged since the last read: record it (breaks cache-mode ties).
             for (int i = 0; i < live.size(); ++i)
                 if (snap[i] != live[i]) { base[QStringLiteral("%1.%2").arg(ccd).arg(i)] = *live[i]; dirty = true; }
@@ -2096,42 +2080,18 @@ void RyzenTab::refreshCppc() {
         liveOf[ccd] = live;
         snapOf[ccd] = snap;
     }
-    // Cache mode reverses which CCD firmware ranks first. The frequency-mode view is that reversed
-    // back: each CCD keeps its own core order and takes the other CCD's set of rank values (its
-    // k-th best core gets the other CCD's k-th best value). Needs both CCDs read, same core count.
-    const bool swap = remap && ccdCount_ == 2 && complete(liveOf.value(0)) && complete(liveOf.value(1))
-                      && liveOf.value(0).size() == liveOf.value(1).size();
-
     // Pass 2: what each slot shows.
     for (int ccd = 0; ccd < ccdCount_; ++ccd) {
         const QList<std::optional<int>> live = liveOf.value(ccd);
-        QList<std::optional<int>> snap = snapOf.value(ccd);
-        bool useSnap = remap && complete(snap);
-        if (useSnap && !sameOrder(live, snap)) {  // stale record (firmware changed): forget it
+        const QList<std::optional<int>> snap = snapOf.value(ccd);
+        const auto [shown, source, tied] = remap ? cppcranks::inFrequencyMode(live, snap, ccdCount_ == 2 ? liveOf.value(1 - ccd) : cppcranks::Ranks())
+                                                 : cppcranks::View{live};
+        const bool useSnap = source == cppcranks::View::Recorded;
+        if (remap && cppcranks::complete(snap) && !useSnap) {  // stale record (firmware changed): forget it
             for (int i = 0; i < snap.size(); ++i) base.remove(QStringLiteral("%1.%2").arg(ccd).arg(i));
             dirty = true;
-            useSnap = false;
         }
-        QList<std::optional<int>> shown = useSnap ? snap : live;
-        QSet<int> tied;  // cache mode clipped these to one rank: their order is not known yet
-        if (!useSnap && swap) {
-            QList<int> vals;
-            for (const auto &v : liveOf.value(1 - ccd)) vals << *v;
-            std::sort(vals.begin(), vals.end(), std::greater<>());
-            QList<int> order(live.size());
-            std::iota(order.begin(), order.end(), 0);
-            std::stable_sort(order.begin(), order.end(), [&](int x, int y) { return *live[x] > *live[y]; });
-            for (int k = 0; k < order.size();) {
-                int e = k;
-                while (e + 1 < order.size() && *live[order[e + 1]] == *live[order[k]]) ++e;
-                for (int j = k; j <= e; ++j) {
-                    shown[order[j]] = vals[k];
-                    if (e > k) tied.insert(order[j]);
-                }
-                k = e + 1;
-            }
-        }
-        const bool unresolved = remap && !useSnap && !swap;  // cache mode, nothing to map from: live
+        const bool unresolved = remap && source == cppcranks::View::Live;  // cache mode, nothing to map from: live
 
         QList<int> perf;
         for (const auto &x : shown) if (x) perf << *x;
@@ -2248,13 +2208,11 @@ void RyzenTab::monitorTick() {
         ring->setValue(on ? 1.0 : 0.0, on ? QStringLiteral("✓") : boost ? QStringLiteral("–") : QString());
     }
     peakClock_->setText(maxMhz > 0 ? QStringLiteral("%1 MHz").arg(QLocale().toString(maxMhz, 'f', 0)) : dash);
-    showMsr(msr_);
+    showMsr(msr_, false);
     refreshCppc();
 }
 
-void RyzenTab::showMsr(const QJsonObject &s) {
-    // monitorTick() re-shows the last sample at every tick: count limit time only for a new helper sample.
-    const bool fresh = &s != &msr_;
+void RyzenTab::showMsr(const QJsonObject &s, bool fresh) {
     msr_ = s;
     const QJsonObject cpus = s.value("cpus").toObject();
     // Core energy is one counter per core: every sibling reads the same value.
