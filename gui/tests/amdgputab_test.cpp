@@ -18,6 +18,7 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -256,6 +257,15 @@ void changedOutside() {
     CHECK(tab.voltOffset_->value() == -50 && tab.cap_->value() == 120);
 }
 
+/// The width a card needs for its point tables in one row. It follows the font and the style: a spin box of Qt 6.11 is
+/// a third wider than one of Qt 6.4.
+int unfoldedWidth(const QGroupBox *card) {
+    int more = 0;
+    for (const auto *w : card->findChildren<QWidget *>())
+        if (const auto *t = dynamic_cast<const pageparts::FoldGrid *>(w->layout())) more = std::max(more, t->unfolded() - t->minimumSize().width());
+    return card->minimumSizeHint().width() + more;
+}
+
 void layout(const QByteArray &od, bool states) {
     Tree t(od, fixture("rx7800xt", "pp_power_profile_mode"));
     put(t.dev + "gpu_od/fan_ctrl/fan_curve", fixture("rx9070", "gpu_od/fan_ctrl/fan_curve"));
@@ -279,11 +289,14 @@ void layout(const QByteArray &od, bool states) {
         const auto cards = tab.form_->findChildren<QGroupBox *>();
         CHECK(cards.size() == 4);
         const int whole = tab.form_->width();
+        int needed = 0;
+        for (const auto *c : cards) needed = std::max(needed, unfoldedWidth(c));
+        CHECK(width < 1900 || needed <= (states ? whole : (whole - 7) / 2));  // the widest window holds every table in one row
         for (auto *a : cards) {
             CHECK(a->width() >= a->minimumSizeHint().width());
             const bool half = a->width() < whole;
             for (auto *b : cards) if (a != b && a->y() == b->y()) CHECK(half && a->size() == b->size() && a->width() == (whole - 7) / 2);
-            if (width >= 1200 && !states) CHECK(half);
+            if (needed <= (whole - 7) / 2) CHECK(half);
         }
         if (states) {  // eight states in one row, or four and four
             QSet<int> rows, columns;
@@ -294,7 +307,7 @@ void layout(const QByteArray &od, bool states) {
                 CHECK(p.first->width() >= p.first->minimumSizeHint().width());
             }
             CHECK(rows.size() * columns.size() == 8);
-            if (width >= 1200) CHECK(rows.size() == 1);
+            if (needed <= whole) CHECK(rows.size() == 1);
         }
     }
     // Other digits move nothing.
