@@ -25,6 +25,7 @@
 #include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
+#include "../src/sysadmin.h"
 #include "../src/overviewpage.h"
 #include "../src/userhelper.h"
 #include <QDialog>
@@ -3450,6 +3451,26 @@ static void optimizeLazyTest() {
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+/// A systemctl that cannot start ends the restart with an error, once.
+static void pipewireRestartTest() {
+    QTemporaryDir bin;
+    QFile f(bin.filePath("systemctl"));
+    CHECK(f.open(QIODevice::WriteOnly) && f.write("#!/nonexistent-interpreter\n") > 0);
+    f.close();
+    CHECK(f.setPermissions(f.permissions() | QFileDevice::ExeOwner));
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", bin.path().toUtf8());
+    QObject context;
+    QStringList told;
+    sysadmin::run(QJsonObject{{"op", "pipewire_restart"}}, &context, [&](bool ok, const QString &message) { told << (ok ? "ok" : message); });
+    for (int i = 0; i < 200 && (told.isEmpty() || i < 10); ++i) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    qputenv("PATH", path);
+    CHECK(told.size() == 1 && told.first().startsWith("systemctl could not be started: "));
+}
+
 // Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
 /// The Misc page is built, locked and unlocked with each graphics setting (CENTURION_GRAPHICS).
 static void miscPageTest() {
@@ -3617,6 +3638,7 @@ int main(int argc, char **argv) {
         {"--setup-wizard", setupWizardTest},
         {"--studio-widgets", studioWidgetsTest},
         {"--misc-page", miscPageTest},
+        {"--pipewire-restart", pipewireRestartTest},
         {"--optimize-lazy", optimizeLazyTest},
         {"--dashboard", HomeTabTest::dashboard},
         {"--drive-dialog", historyDialogTest},

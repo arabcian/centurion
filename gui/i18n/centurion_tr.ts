@@ -35870,6 +35870,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
             <translation>Ne gentoo-pipewire-launcher ne de systemctl bulundu: ses sunucularını oturumla birlikte yeniden başlatın.</translation>
         </message>
         <message>
+            <source>systemctl could not be started: %1</source>
+            <translation>systemctl başlatılamadı: %1</translation>
+        </message>
+        <message>
             <source>PipeWire, pipewire-pulse and WirePlumber restarted.</source>
             <translation>PipeWire, pipewire-pulse ve WirePlumber yeniden başlatıldı.</translation>
         </message>
