@@ -1,4 +1,5 @@
 #include "gpustress.h"
+#include "diagsources.h"
 
 #include <QDir>
 #include <QMap>
@@ -195,9 +196,7 @@ finished:
 }
 
 QString stateFile() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/gpustress.json");
+    return diagsrc::stateDir() + QStringLiteral("/gpustress.json");
 }
 
 static constexpr qsizetype MAX_HISTORY_BYTES = 1024 * 1024;

@@ -530,24 +530,6 @@ pub fn flatten_deltas(curve: &CurveState, from: i64, mhz: i64) -> Result<PointDe
     Ok(out)
 }
 
-/// Global core offset (see `global_offset_deltas`).
-pub fn write_global_offset(gpu: Gpu, delta_khz: i64, dry_run: bool) -> (i32, String) {
-    let (curve, raw) = match read_curve_with_raw_ct(gpu, "") {
-        Ok(v) => v,
-        Err(e) => return (-999, format!("Failed to read curve: {e}")),
-    };
-    write_offsets(gpu, &global_offset_deltas(&curve, delta_khz), dry_run, false, Some(raw.bytes()))
-}
-
-/// Uniform offset on every memory-domain point (discovered, never assumed).
-pub fn write_memory_offset(gpu: Gpu, delta_khz: i64, dry_run: bool) -> (i32, String) {
-    write_domain(gpu, Some(Domain::Memory), delta_khz, dry_run, Some("No memory-domain points found in curve"))
-}
-
-pub fn reset_memory_offsets(gpu: Gpu, dry_run: bool) -> (i32, String) {
-    write_domain(gpu, Some(Domain::Memory), 0, dry_run, Some("No memory-domain points found in curve"))
-}
-
 pub fn reset_offsets(gpu: Gpu, dry_run: bool) -> (i32, String) {
     write_domain(gpu, Some(Domain::Gpu), 0, dry_run, None)
 }

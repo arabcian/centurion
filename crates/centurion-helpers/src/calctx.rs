@@ -185,20 +185,23 @@ pub fn run_helper(name: &str, req: &Value) -> Result<Value, String> {
 
 fn ok(v: &Value) -> Result<(), String> { if v["ok"] == true { Ok(()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) } }
 
+/// The first line of /etc/passwd, as its fields, that `pick` takes.
+pub fn passwd_find<T>(pick: impl Fn(&[&str]) -> Option<T>) -> Option<T> {
+    passwd_find_in(&std::fs::read_to_string("/etc/passwd").ok()?, pick)
+}
+
+fn passwd_find_in<T>(passwd: &str, pick: impl Fn(&[&str]) -> Option<T>) -> Option<T> {
+    passwd.lines().find_map(|l| pick(&l.split(':').collect::<Vec<_>>()))
+}
+
 /// Home directory of a user (passwd).
 pub fn home_of(user: &str) -> Option<String> {
-    std::fs::read_to_string("/etc/passwd").ok()?.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        (f.len() >= 6 && (f[0] == user || f[2] == user)).then(|| f[5].to_owned())
-    })
+    passwd_find(|f| (f.len() >= 6 && (f[0] == user || f[2] == user)).then(|| f[5].to_owned()))
 }
 
 /// Name of a user id (passwd).
 pub fn user_of(uid: &str) -> Option<String> {
-    std::fs::read_to_string("/etc/passwd").ok()?.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        (f.len() >= 3 && f[2] == uid).then(|| f[0].to_owned())
-    })
+    passwd_find(|f| (f.len() >= 3 && f[2] == uid).then(|| f[0].to_owned()))
 }
 
 pub fn valid_scene_name(name: &str) -> bool {
@@ -207,18 +210,12 @@ pub fn valid_scene_name(name: &str) -> bool {
 
 /// Uid of a user name (or numeric uid string), from passwd.
 fn uid_of(user: &str) -> Option<u32> {
-    std::fs::read_to_string("/etc/passwd").ok()?.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        (f.len() >= 3 && (f[0] == user || f[2] == user)).then(|| f[2].parse().ok()).flatten()
-    })
+    passwd_find(|f| (f.len() >= 3 && (f[0] == user || f[2] == user)).then(|| f[2].parse().ok()).flatten())
 }
 
 /// Uid and gid of a user name (or numeric uid string), from passwd.
 fn ids_of(user: &str) -> Option<(u32, u32)> {
-    std::fs::read_to_string("/etc/passwd").ok()?.lines().find_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        (f.len() >= 4 && (f[0] == user || f[2] == user)).then(|| Some((f[2].parse().ok()?, f[3].parse().ok()?))).flatten()
-    })
+    passwd_find(|f| (f.len() >= 4 && (f[0] == user || f[2] == user)).then(|| Some((f[2].parse().ok()?, f[3].parse().ok()?))).flatten())
 }
 
 /// While alive, this thread's file-system checks (open, stat, path walk) run as the user, so a
@@ -457,6 +454,15 @@ pub fn restore_scene_power() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn passwd_lines_are_taken_in_order_and_short_ones_reach_the_caller() {
+        let text = "root:x:0:0:root:/root:/bin/sh\nshort:x\n\nada:x:1000:1000::/home/ada:/bin/sh\nada:x:1001:1001::/home/other:/bin/sh";
+        let home = |user: &str| passwd_find_in(text, |f| (f.len() >= 6 && (f[0] == user || f[2] == user)).then(|| f[5].to_owned()));
+        assert_eq!(home("ada").as_deref(), Some("/home/ada"));
+        assert_eq!(home("1001").as_deref(), Some("/home/other"));
+        assert_eq!(home("short"), None);
+        assert_eq!(passwd_find_in(text, |f| (f.len() < 3).then(|| f[0].to_owned())).as_deref(), Some("short"));
+    }
     #[test]
     fn scene_power_and_description() {
         let s = json!({"platform_profile": "custom", "firmware": {"ppt_pl1_spl": 80, "gpu_nv_ctgp": 150}, "fan_fullspeed": true, "tuning": {"profile": "x"}});

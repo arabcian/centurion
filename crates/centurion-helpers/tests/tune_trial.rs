@@ -7,6 +7,8 @@
 //! That needs root or unprivileged user namespaces. Without either the tests say so and pass, unless
 //! CENTURION_REQUIRE_NAMESPACE is set (CI does, and runs them as root).
 
+mod common;
+
 use centurion_helpers::legion_wmi;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -28,6 +30,7 @@ const HISTORY: &str = "/var/lib/centurion/tune-history.jsonl";
 const TRIAL_MS: u64 = 5_000;
 
 const SETUP: &str = r#"set -e
+umask 022  # a user's 0002 makes group-writable what the helpers only trust as root's own
 mount -t tmpfs -o mode=755 tmpfs /run
 mount -t tmpfs -o mode=755 tmpfs /var/lib
 if [ ! -d /etc/centurion ]; then
@@ -62,26 +65,7 @@ mount --bind /run/lab/page-cluster /proc/sys/vm/page-cluster
 exec "$@"
 "#;
 
-fn isolated(test: &str, body: fn()) {
-    if std::env::var_os("CENTURION_TRIAL_LAB").is_some() { return body(); }
-    let mut unshare = vec!["--mount", "--propagation", "private"];
-    if unsafe { libc::geteuid() } != 0 { unshare.push("--map-root-user"); }
-    let enter = |command: &[&std::ffi::OsStr]| {
-        let mut c = Command::new("unshare");
-        c.args(&unshare).args(["sh", "-c", SETUP, "sh"]).args(command).env("CENTURION_TRIAL_LAB", "1").env_remove("PKEXEC_UID");
-        c
-    };
-    let probe = enter(&["true".as_ref()]).output();
-    if !probe.as_ref().is_ok_and(|o| o.status.success()) {
-        assert!(std::env::var_os("CENTURION_REQUIRE_NAMESPACE").is_none(), "no private mount namespace: {probe:?}");
-        eprintln!("{test}: skipped, no private mount namespace here: {probe:?}");
-        return;
-    }
-    let exe = std::env::current_exe().unwrap();
-    let out = enter(&[exe.as_os_str(), "--exact".as_ref(), test.as_ref(), "--nocapture".as_ref()]).output().unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && text.contains("1 passed"), "{text}");
-}
+fn isolated(test: &str, body: fn()) { common::isolated(SETUP, test, &[("test", &[], body)]) }
 
 fn helper(request: Value) -> Value {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tune-helper"))

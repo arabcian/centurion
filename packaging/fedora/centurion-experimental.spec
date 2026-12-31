@@ -96,7 +96,8 @@ cargo build --release --frozen --offline
 %cmake_build
 
 %check
-cargo test --release --frozen --offline
+# In a folder of their own and without LTO: fat LTO for every test program takes longer than the package itself.
+CARGO_TARGET_DIR=target/tests CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --release --frozen --offline
 desktop-file-validate %{buildroot}%{_datadir}/applications/centurion.desktop
 
 %install
@@ -130,6 +131,18 @@ fi
 %postun
 %systemd_postun %{units}
 %udev_rules_update
+if [ $1 -eq 0 ]; then
+    cat <<'MSG'
+centurion: Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):
+  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves
+  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,
+                                 boot history, kernel logs of crashes, data used per program and day
+  /var/log/centurion             write log, network guard and connection logs
+  /var/cache/centurion           probed values
+  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer, ~/.local/state/centurion,
+            ~/.local/share/centurion, ~/.cache/centurion (settings, Health, process and game history)
+MSG
+fi
 
 %files
 %license LICENSE NOTICE gui/data/fonts/OFL-*.txt
@@ -139,6 +152,7 @@ fi
 %{_bindir}/nvcurve
 %{_bindir}/centurion-gamemode
 %{_bindir}/centurion-safe-mode
+%{_bindir}/centurion-purge
 %{_bindir}/centurion-collect
 %{_bindir}/centurion-intel-uv
 %{_bindir}/centurion-autotune

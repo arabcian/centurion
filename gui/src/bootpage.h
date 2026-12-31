@@ -82,7 +82,6 @@ private:
     QString complaint_;
     QList<QLabel *> tiles_;
     class QFrame *listCard_ = nullptr, *storyCard_ = nullptr, *calendarCard_ = nullptr;
-    QWidget *tileRow_ = nullptr;
     QLabel *empty_ = nullptr;      // no boot was recorded yet
     QLabel *noMatch_ = nullptr;
     QScrollArea *story_ = nullptr;

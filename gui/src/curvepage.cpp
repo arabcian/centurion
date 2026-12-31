@@ -4,6 +4,7 @@
 #include "glyphs.h"
 #include "curvevalues.h"
 #include "charts.h"
+#include "guisettings.h"
 #include "outputtables.h"
 #include "memtestbox.h"
 #include "cotestpresetpage.h"
@@ -41,8 +42,7 @@
 static constexpr qint64 RESET_BURST_MS = 60000;  // errors come in bursts: one reset per minute at most
 
 static QSettings guiIni() {
-    return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
-                     QSettings::IniFormat);
+    return QSettings(guisettings::file(), QSettings::IniFormat);
 }
 
 static bool nvidiaUsable();  // defined below, with the guard that uses it

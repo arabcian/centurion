@@ -52,9 +52,7 @@ static constexpr int FULL_PERCENT = 98;               // "at full charge" for th
 static constexpr int MAX_DRAINS = 100;
 
 QString BatteryPage::file() {
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    return dir + QStringLiteral("/centurion/battery.json");
+    return diagsrc::stateDir() + QStringLiteral("/battery.json");
 }
 
 bool BatteryPage::present() { return sysinfo::batteryPresent(); }

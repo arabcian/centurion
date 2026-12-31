@@ -1,5 +1,7 @@
 #include "soundeffects.h"
 
+#include "lightmath.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,47 +15,9 @@ namespace {
 
 constexpr double Pi = std::numbers::pi;
 
-/// A light, 0..1 per colour as the eye sees it. More than 1 burns towards white.
-struct Light {
-    double r = 0, g = 0, b = 0;
-    constexpr Light operator+(const Light &o) const { return {r + o.r, g + o.g, b + o.b}; }
-    constexpr Light operator*(double k) const { return {r * k, g * k, b * k}; }
-    Light &operator+=(const Light &o) { return *this = *this + o; }
-    double peak() const { return std::max({r, g, b}); }
-};
-constexpr Light White{1, 1, 1};
-
 constexpr Light hex(unsigned rgb) { return {(rgb >> 16 & 255) / 255.0, (rgb >> 8 & 255) / 255.0, (rgb & 255) / 255.0}; }
-Light mix(const Light &a, const Light &b, double t) { return a * (1 - t) + b * t; }
-// The brighter of two lights, colour by colour.
-Light lighten(const Light &a, const Light &b) { return {std::max(a.r, b.r), std::max(a.g, b.g), std::max(a.b, b.b)}; }
-// `top` covers `bottom` as far as it is lit.
-Light cover(const Light &top, const Light &bottom) { return top + bottom * std::pow(1 - std::min(1.0, top.peak()), 2); }
-
-double unit(double value) { return std::clamp(value, 0.0, 1.0); }
-double smooth(double value) { value = unit(value); return value * value * (3 - 2 * value); }
-double bump(double distance, double width) { distance /= width; return std::exp(-distance * distance); }
 // The way covered after `age` seconds by something that sets off fast and arrives slowly.
 double dash(double age, double time) { return 1 - std::exp(-std::max(0.0, age) / time); }
-double fade(double age, double time) { return std::exp(-std::max(0.0, age) / time); }
-double wrap(double turns) { return turns - std::floor(turns); }
-
-// A repeatable random value in [0, 1).
-double chance(unsigned a, unsigned b = 0) {
-    quint32 x = a * 0x9e3779b1u ^ (b + 0x7f4a7c15u) * 0x85ebca6bu;
-    x ^= x >> 15;
-    x *= 0x2c1b3c6du;
-    x ^= x >> 12;
-    x *= 0x297a2d39u;
-    x ^= x >> 15;
-    return x / 4294967296.0;
-}
-// Smooth noise, 0..1, one hill or valley per unit.
-double noise(double x, double y) {
-    const double left = std::floor(x), top = std::floor(y), fx = smooth(x - left), fy = smooth(y - top);
-    const auto at = [&](int dx, int dy) { return chance(unsigned(int(left) + dx + 4096), unsigned(int(top) + dy + 4096)); };
-    return std::lerp(std::lerp(at(0, 0), at(1, 0), fx), std::lerp(at(0, 1), at(1, 1), fx), fy);
-}
 
 /// A set of colours: the ground of a picture and five that play on it.
 struct Palette {

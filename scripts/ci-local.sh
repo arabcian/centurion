@@ -101,7 +101,7 @@ part_rust() {
   else report SKIPPED cargo-clippy "needs clippy"; fi
   # CI repeats these as root; here they run in a private namespace of your own user, or say that they were skipped.
   if grep -q 'skipped, no private mount namespace' "$logs/cargo-test.log"; then
-    report SKIPPED "tune_trial, kwcn54_writes" "no private mount namespace for your user"
+    report SKIPPED "tune_trial, kwcn54_writes, backup_restore" "no private mount namespace for your user"
   fi
 }
 part_gpustress() {
@@ -136,15 +136,17 @@ part_gui() {
 }
 part_python() {
   need python python3 || return
-  local script name
+  local script name scripts
   # The list is the workflow's own, so a test added there runs here too.
-  while read -r script; do
+  mapfile -t scripts < <(sed -nE 's/^ *- run: python3 ([^ ]+\.py)$/\1/p' .github/workflows/ci.yml)
+  if ((${#scripts[@]} == 0)); then failed=1; report FAIL python "no test found in ci.yml"; return; fi
+  for script in "${scripts[@]}"; do
     name="$(basename "$script" .py)"
     if [[ $name == test_lpm_collect_privacy ]] && ! command -v iasl >/dev/null; then
       report SKIPPED "$name" "needs iasl (acpica)"; continue
     fi
     run "$name" python3 "$script"
-  done < <(sed -nE 's/^ *- run: python3 ([^ ]+\.py)$/\1/p' .github/workflows/ci.yml)
+  done
 }
 
 echo "Testing $(git rev-parse --short HEAD) in $tree ($jobs compile jobs, $test_jobs test jobs)"

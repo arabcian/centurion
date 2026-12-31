@@ -1,4 +1,6 @@
 #include "pageparts.h"
+#include "diagsources.h"
+#include "guisettings.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -11,7 +13,6 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDateTime>
-#include <QDir>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -36,7 +37,12 @@
 // Fan max test: the fans are read for FAN_WAIT_S before they go to maximum, then FAN_SPIN_S at maximum.
 static constexpr int FAN_WAIT_S = 5;
 static constexpr int FAN_SPIN_S = 30;
-static constexpr int FAN_TICK_MS = 2000;
+#ifdef CENTURION_COOLING_TEST
+static constexpr int FAN_SECOND_MS = 200;  // the fan test's own seconds, shorter in its test
+#else
+static constexpr int FAN_SECOND_MS = 1000;
+#endif
+static constexpr int FAN_TICK_MS = 2 * FAN_SECOND_MS;
 // After the maximum is requested, the hardware must report every target at maximum within this time.
 static constexpr int FAN_CONFIRM_S = 10;
 
@@ -65,13 +71,11 @@ namespace coolingreminder {
 
 // The same place the tool uses: $XDG_STATE_HOME/centurion, else ~/.local/state/centurion.
 QString storePath() {
-    const QString base = qEnvironmentVariableIsEmpty("XDG_STATE_HOME") ? QDir::homePath() + QStringLiteral("/.local/state")
-                                                                       : qEnvironmentVariable("XDG_STATE_HOME");
-    return base + QStringLiteral("/centurion/cooling.json");
+    return diagsrc::stateDir() + QStringLiteral("/cooling.json");
 }
 
 QString settingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    return guisettings::file();
 }
 
 qint64 lastCleanRun(const QByteArray &store) {
@@ -621,7 +625,7 @@ void CoolingPage::fanBegin() {
 // A refused request or no confirmation within FAN_CONFIRM_S ends the test without a reference.
 void CoolingPage::fanTick() {
     if (!fanTesting_) return;
-    const int el = int(fanClock_.elapsed() / 1000);
+    const int el = int(fanClock_.elapsed() / FAN_SECOND_MS);
     if (fanConfirmedAt_ >= 0 && (!fans_.allAtMax || !fans_.allAtMax())) {
         fanFailure_ = tr("Maximum fan target was lost. No reference was stored.");
         fanStop(false); return;

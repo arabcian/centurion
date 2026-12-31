@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "guisettings.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QLibraryInfo>
@@ -13,7 +14,7 @@ namespace {
 const QStringList AVAILABLE{QStringLiteral("tr")};
 
 QSettings settings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    return guisettings::open();
 }
 }  // namespace
 

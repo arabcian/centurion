@@ -2,8 +2,9 @@
 """Static checks for boot-preset visibility; not a Qt or OpenRC integration test."""
 import unittest
 from pathlib import Path
+from sourcebody import whole
 ROOT = Path(__file__).resolve().parents[2]
-CPP = (ROOT / 'gui/src/optimizetab.cpp').read_text()
+CPP = whole(ROOT / 'gui/src/optimizetab.cpp')
 HDR = (ROOT / 'gui/src/optimizetab.h').read_text()
 TUNE = (ROOT / 'crates/centurion-helpers/src/bin/tune-helper.rs').read_text()
 OPENRC = (ROOT / 'packaging/openrc/centurion-tune').read_text()

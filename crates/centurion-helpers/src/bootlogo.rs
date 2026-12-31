@@ -176,21 +176,6 @@ fn decode_hex(s: &str) -> Option<Vec<u8>> {
 
 // ── EFI system partition ────────────────────────────────────────────────────
 
-/// "\040" etc. in /proc/self/mountinfo fields.
-fn unescape_mount(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 4], 8) { out.push(v); i += 4; continue; }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The writable vfat mount of the ESP. `part_type(maj:min)` is the GPT type udev recorded (None =
 /// no udev data); without any udev data the single vfat mount with an EFI directory is taken.
 fn esp_from_mountinfo(mi: &str, part_type: &dyn Fn(&str) -> Option<String>, has_efi_dir: &dyn Fn(&Path) -> bool)
@@ -202,7 +187,7 @@ fn esp_from_mountinfo(mi: &str, part_type: &dyn Fn(&str) -> Option<String>, has_
         let f: Vec<&str> = pre.split(' ').collect();
         if f.len() < 6 || post.split(' ').next() != Some("vfat") || f[3] != "/" { continue; }
         if !f[5].split(',').any(|o| o == "rw") { continue; }
-        let mp = PathBuf::from(unescape_mount(f[4]));
+        let mp = PathBuf::from(crate::distro::unescape_octal(f[4]));
         match part_type(f[2]) {
             Some(t) if t.eq_ignore_ascii_case(ESP_PART_TYPE) => typed.push(mp),
             Some(_) => {}
@@ -445,6 +430,5 @@ mod tests {
         assert_eq!(esp_from_mountinfo(mi, &none, &|p| p == Path::new("/boot/efi")), Ok(PathBuf::from("/boot/efi")));
         assert!(esp_from_mountinfo(mi, &none, &|_| true).is_err());
         assert!(esp_from_mountinfo(mi, &|_| Some(String::new()), &|_| true).is_err());
-        assert_eq!(unescape_mount("/mnt/ro\\040esp"), "/mnt/ro esp");
     }
 }

@@ -533,6 +533,51 @@ fn report(tag: &str, v: &Value, periodic: bool) {
 
 fn mtime() -> Option<std::time::SystemTime> { std::fs::metadata(BOOT_FILE).and_then(|m| m.modified()).ok() }
 
+fn hold_mtime() -> Option<std::time::SystemTime> { std::fs::metadata(HOLD_FILE).and_then(|m| m.modified()).ok() }
+
+/// What a full profile write leaves behind, the same for the boot configuration and a scene's profile.
+struct FullWrites {
+    journal: Vec<Value>,
+    why: &'static str,         // what caused the next full apply (journal)
+    alarm_saved: Option<u64>,  // MSR_PKG_POWER_LIMIT from before the alarm (Some = active)
+}
+
+impl FullWrites {
+    /// Writes `p` all or nothing (a step that fails puts back the ones already written), then logs and
+    /// journals it. Returns whether it is in force; if not, `retry` says when and whether to try again.
+    fn apply_and_record(&mut self, p: &Profile, tag: &str, event: &str, src: &str, retry: &mut Retry) -> bool {
+        let result = intel_uv::apply_atomic(p);
+        report(tag, &result, true);
+        record_transition(&mut self.journal, event, src, &result);
+        let applied = fully_applied(&result);
+        if applied { rebase_alarm(&mut self.alarm_saved, p); retry.reset(); } else { retry.failed(&result); }
+        applied
+    }
+
+    /// The part of `p` that is written again every interval.
+    fn reapply(&self, p: &Profile, tag: &str) {
+        let part = without_pl(intel_uv::periodic_part(p), self.alarm_saved.is_some());
+        if intel_uv::has_periodic(&part) { report(tag, &intel_uv::apply(&part), true); }
+    }
+}
+
+struct Daemon {
+    cfg: Option<BootConfig>,
+    stamp: Option<std::time::SystemTime>,
+    applied: Option<bool>,  // source of the last full apply
+    retry: Retry,           // failed full apply of the boot configuration
+    quarantined: Option<String>,  // fingerprint of a boot file that cut an earlier boot short
+    guard_settle: Option<Instant>,
+    hold: Option<Option<Profile>>,
+    hold_stamp: Option<std::time::SystemTime>,
+    hold_live: bool,        // the held profile is in the hardware (false after a resume)
+    hold_retry: Retry,      // failed full apply of a scene's profile
+    writes: FullWrites,
+    alarm_restore_error: Option<String>,
+    hwp: Hwp,
+    slept: f64,
+}
+
 pub fn run_daemon() -> i32 {
     let mut pipe = [-1 as libc::c_int; 2];
     let rd = if unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } == 0 {
@@ -545,27 +590,52 @@ pub fn run_daemon() -> i32 {
         libc::signal(libc::SIGHUP, handler(on_reload));
         libc::signal(libc::SIGUSR1, handler(on_reload));
     }
-    let mut cfg = match load_boot() { Ok(c) => c, Err(e) => { eprintln!("centurion-intel-uv: {e}"); None } };
-    let mut stamp = mtime();
-    let mut applied: Option<bool> = None; // source of the last full apply
-    let mut slept = suspended_s();
-    let mut hwp = Hwp::new();
+    let mut d = Daemon::start();
     let mut source = crate::power::Source::new(true);
-    let hold_mtime = || std::fs::metadata(HOLD_FILE).and_then(|m| m.modified()).ok();
-    let mut hold_stamp = hold_mtime();
-    let mut hold = load_hold();
-    let mut hold_live = true;  // the held profile is in the hardware (false after a resume)
-    let mut alarm_saved: Option<u64> = None;  // MSR_PKG_POWER_LIMIT from before the alarm (Some = active)
-    let mut alarm_restore_error = None;
-    let mut journal: Vec<Value> = Vec::new();
-    let mut why = "boot";  // what caused the next full apply (journal)
-    let mut retry = Retry::default();       // failed full apply of the boot configuration
-    let mut hold_retry = Retry::default();  // failed full apply of a scene's profile
     let mut last_ac: Option<bool> = None;
-    let mut quarantined: Option<String> = None;  // fingerprint of a boot file that cut an earlier boot short
-    let mut guard_settle: Option<Instant> = None;
     let mut next_periodic = Instant::now();  // the re-apply and hwphint keep their interval when an alarm polls faster
-    if cfg.is_some() {
+
+    while !STOP.load(Ordering::SeqCst) {
+        d.follow_changes();
+        let interval = d.cfg.as_ref().map(|c| c.interval_ms).unwrap_or(5000);
+        let periodic = Instant::now() >= next_periodic;
+        if periodic { next_periodic = Instant::now() + Duration::from_millis(interval); }
+        let ac = source.poll();
+        if last_ac != Some(ac) { last_ac = Some(ac); d.retry.reset(); }
+        if d.guard_settle.is_some_and(|t| Instant::now() >= t) { let _ = std::fs::remove_file(GUARD_FILE); d.guard_settle = None; }
+        if d.hold.is_some() { d.serve_scene(ac, periodic); } else { d.serve_boot(ac, periodic); }
+        d.watch_temperature(ac);
+
+        let interval = if d.cfg.as_ref().is_some_and(|c| c.alarm.is_some()) { interval.min(ALARM_POLL_MS) } else { interval };
+        // A power-source change waiting out its debounce: look again as soon as it can be committed.
+        let nap = source.pending().map_or(interval, |d| (d.as_millis() as u64 + 50).min(interval));
+        let nap = d.guard_settle.map_or(nap, |t| nap.min(t.saturating_duration_since(Instant::now()).as_millis() as u64 + 50));
+        wait(rd, nap);
+    }
+    // A clean stop is not a cut-short boot: the guard file this daemon still owns goes with it.
+    if d.guard_settle.is_some() { let _ = std::fs::remove_file(GUARD_FILE); }
+    // Nobody else would undo the alarm's lower limits.
+    if let Err(e) = restore_alarm(&mut d.writes.alarm_saved, |raw| intel_uv::restore_pl(raw, (None, None))) { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
+    eprintln!("centurion-intel-uv: daemon stopped");
+    0
+}
+
+impl Daemon {
+    fn start() -> Self {
+        let cfg = match load_boot() { Ok(c) => c, Err(e) => { eprintln!("centurion-intel-uv: {e}"); None } };
+        let mut d = Daemon {
+            cfg, stamp: mtime(), applied: None, retry: Retry::default(), quarantined: None, guard_settle: None,
+            hold_stamp: hold_mtime(), hold: load_hold(), hold_live: true, hold_retry: Retry::default(),
+            writes: FullWrites { journal: Vec::new(), why: "boot", alarm_saved: None }, alarm_restore_error: None,
+            hwp: Hwp::new(), slept: suspended_s(),
+        };
+        if d.cfg.is_some() { d.check_guard(); }
+        eprintln!("centurion-intel-uv: daemon started ({}{})", if d.cfg.is_some() { "config loaded" } else { "no config yet" },
+                  if d.hold.is_some() { ", a scene holds the CPU profile" } else { "" });
+        d
+    }
+
+    fn check_guard(&mut self) {
         let bid = crate::bootguard::boot_id();
         if let (Some(fp), false) = (fingerprint(), bid.is_empty()) {
             let stored = read_guard();
@@ -573,24 +643,23 @@ pub fn run_daemon() -> i32 {
             if verdict == Guard::Quarantine {
                 eprintln!("centurion-intel-uv: the previous boot did not outlast applying this boot configuration — NOT applying it. \
                            Change {BOOT_FILE} or remove {GUARD_FILE} to try again");
-                quarantined = Some(fp);
+                self.quarantined = Some(fp);
             } else {
-                guard_settle = guard_settle_after(&verdict, || write_guard(&bid, &fp)).map(|d| Instant::now() + d);
+                self.guard_settle = guard_settle_after(&verdict, || write_guard(&bid, &fp)).map(|d| Instant::now() + d);
             }
         }
     }
-    eprintln!("centurion-intel-uv: daemon started ({}{})", if cfg.is_some() { "config loaded" } else { "no config yet" },
-              if hold.is_some() { ", a scene holds the CPU profile" } else { "" });
 
-    while !STOP.load(Ordering::SeqCst) {
+    /// A new boot configuration, a scene that takes or gives back the CPU profile, a resume.
+    fn follow_changes(&mut self) {
         let m = mtime();
-        if RELOAD.swap(false, Ordering::SeqCst) || m != stamp {
-            stamp = m;
+        if RELOAD.swap(false, Ordering::SeqCst) || m != self.stamp {
+            self.stamp = m;
             match load_boot() {
                 Ok(c) => {
-                    cfg = c; applied = None; retry.reset(); hold_retry.reset();
-                    if quarantined.is_some() && quarantined != fingerprint() {
-                        quarantined = None;
+                    self.cfg = c; self.applied = None; self.retry.reset(); self.hold_retry.reset();
+                    if self.quarantined.is_some() && self.quarantined != fingerprint() {
+                        self.quarantined = None;
                         eprintln!("centurion-intel-uv: boot configuration changed — quarantine lifted");
                     }
                     eprintln!("centurion-intel-uv: configuration reloaded");
@@ -599,158 +668,115 @@ pub fn run_daemon() -> i32 {
             }
         }
         let hm = hold_mtime();
-        if hm != hold_stamp {
-            hold_stamp = hm;
-            let was = hold.is_some();
-            hold = load_hold();
-            hold_retry.reset();
-            hold_live = true;  // the helper has just written it to the hardware itself
-            match (was, hold.is_some()) {
+        if hm != self.hold_stamp {
+            self.hold_stamp = hm;
+            let was = self.hold.is_some();
+            self.hold = load_hold();
+            self.hold_retry.reset();
+            self.hold_live = true;  // the helper has just written it to the hardware itself
+            match (was, self.hold.is_some()) {
                 (false, true) => eprintln!("centurion-intel-uv: a scene applied its own CPU profile — serving that one"),
-                (true, false) => { applied = None; retry.reset(); eprintln!("centurion-intel-uv: scene hold ended — back to the boot configuration"); }
+                (true, false) => { self.applied = None; self.retry.reset(); eprintln!("centurion-intel-uv: scene hold ended — back to the boot configuration"); }
                 _ => {}
             }
         }
         let s = suspended_s();
-        if s - slept > 1.0 { eprintln!("centurion-intel-uv: resume detected, re-applying"); applied = None; hold_live = false; why = "resume"; retry.reset(); hold_retry.reset(); }
-        slept = s;
-
-        let interval = cfg.as_ref().map(|c| c.interval_ms).unwrap_or(5000);
-        let periodic = Instant::now() >= next_periodic;
-        if periodic { next_periodic = Instant::now() + Duration::from_millis(interval); }
-        let reapply = cfg.as_ref().map(|c| c.reapply).unwrap_or(true);
-        let ac = source.poll();
-        if last_ac != Some(ac) { last_ac = Some(ac); retry.reset(); }
-        if guard_settle.is_some_and(|t| Instant::now() >= t) { let _ = std::fs::remove_file(GUARD_FILE); guard_settle = None; }
-        if let Some(held) = &hold {
-            // The scene engine switches scenes with the power source; the daemon only keeps the scene's profile alive.
-            if let Some(p) = held {
-                if !hold_live {
-                    if hold_retry.ready() {
-                        let result = intel_uv::apply_atomic(p);
-                        report("SCENE", &result, true);
-                        record_transition(&mut journal, if why == "resume" { "resume" } else { "scene" }, if ac { "AC" } else { "BATTERY" }, &result);
-                        why = "scene";
-                        if fully_applied(&result) { rebase_alarm(&mut alarm_saved, p); hold_live = true; hold_retry.reset(); }
-                        else if hold_retry.failed(&result) {
-                            eprintln!("centurion-intel-uv: the scene's profile was not applied — not retrying until a resume or a new scene");
-                        }
-                    }
-                } else if reapply && periodic && !hold_retry.exhausted {
-                    let part = without_pl(intel_uv::periodic_part(p), alarm_saved.is_some());
-                    if intel_uv::has_periodic(&part) {
-                        report("SCENE", &intel_uv::apply(&part), true);
-                    }
-                }
-                if periodic { for l in hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); } }
-            }
-            // A scene reset (None) needs no full profile write; a failed scene apply is retried a few
-            // times (each one rolled back), then left.
-            if held.is_none() { hold_live = true; }
-        } else if let (Some(c), None) = (&cfg, &quarantined) {
-            let src = if ac { "AC" } else { "BATTERY" };
-            match c.for_source(ac) {
-                Some(_) if applied != Some(ac) && retry.ready() => {
-                    if applied.is_some() { eprintln!("centurion-intel-uv: power source → {src}"); if why != "resume" { why = "power source"; } }
-                    if let Some(full) = c.full_apply_with(ac, &intel_uv::stock_load()) {
-                        // All or nothing: a step that fails puts back the ones already written.
-                        let result = intel_uv::apply_atomic(&full);
-                        report(src, &result, true);
-                        record_transition(&mut journal, why, src, &result);
-                        why = "power source";
-                        if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &full); applied = Some(ac); retry.reset(); }
-                        else if retry.failed(&result) {
-                            eprintln!("centurion-intel-uv: {src}: profile not applied — not retrying until the configuration, power source or a resume changes");
-                        }
-                    } else { applied = Some(ac); }
-                }
-                // Waiting for the next try, or given up: no periodic writes of a profile that is not in force.
-                Some(_) if applied != Some(ac) || retry.exhausted => {}
-                Some(_) if !periodic => {}
-                Some(p) => {
-                    if c.reapply {
-                        let part = without_pl(intel_uv::periodic_part(p), alarm_saved.is_some());
-                        if intel_uv::has_periodic(&part) {
-                            report(src, &intel_uv::apply(&part), true);
-                        }
-                    }
-                    for l in hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); }
-                }
-                None => {
-                    if applied != Some(ac) && retry.ready() {
-                        match c.full_apply_with(ac, &intel_uv::stock_load()) {
-                            // The other source's voltage planes back to 0 mV, its power/TCC/BD PROCHOT/IccMax to firmware's.
-                            Some(reset) => {
-                                eprintln!("centurion-intel-uv: no profile for {src} — back to the firmware's values");
-                                if applied.is_some() && why != "resume" { why = "power source"; }
-                                let result = intel_uv::apply_atomic(&reset);
-                                report(src, &result, true);
-                                record_transition(&mut journal, why, src, &result);
-                                why = "power source";
-                                if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &reset); applied = Some(ac); retry.reset(); }
-                                else { retry.failed(&result); }
-                            }
-                            None => {
-                                eprintln!("centurion-intel-uv: no profile for {src}, nothing applied");
-                                applied = Some(ac);
-                            }
-                        }
-                    }
-                }
-            }
+        if s - self.slept > 1.0 {
+            eprintln!("centurion-intel-uv: resume detected, re-applying");
+            self.applied = None; self.hold_live = false; self.writes.why = "resume"; self.retry.reset(); self.hold_retry.reset();
         }
-        // Temperature alarm, after the re-apply above so that its lower limits are the ones that stay.
-        // The saved limits are written back capped by the profile in force *now* (config reload, source
-        // change or scene hold while the alarm was on), so the restore never goes above either.
-        let active = match &hold {
-            Some(h) if hold_live && !hold_retry.exhausted => h.as_ref(),
-            None if quarantined.is_none() && applied == Some(ac) && !retry.exhausted =>
-                cfg.as_ref().and_then(|c| c.for_source(ac)),
+        self.slept = s;
+    }
+
+    /// The scene engine switches scenes with the power source; the daemon only keeps the scene's profile alive.
+    fn serve_scene(&mut self, ac: bool, periodic: bool) {
+        // A scene reset (None) needs no full profile write; a failed scene apply is retried a few
+        // times (each one rolled back), then left.
+        let Some(Some(p)) = &self.hold else { self.hold_live = true; return };
+        if !self.hold_live {
+            if self.hold_retry.ready() {
+                let event = if self.writes.why == "resume" { "resume" } else { "scene" };
+                self.hold_live = self.writes.apply_and_record(p, "SCENE", event, if ac { "AC" } else { "BATTERY" }, &mut self.hold_retry);
+                self.writes.why = "scene";
+                if self.hold_retry.exhausted {
+                    eprintln!("centurion-intel-uv: the scene's profile was not applied — not retrying until a resume or a new scene");
+                }
+            }
+        } else if self.cfg.as_ref().map_or(true, |c| c.reapply) && periodic && !self.hold_retry.exhausted {
+            self.writes.reapply(p, "SCENE");
+        }
+        if periodic { for l in self.hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); } }
+    }
+
+    fn serve_boot(&mut self, ac: bool, periodic: bool) {
+        let (Some(c), None) = (&self.cfg, &self.quarantined) else { return };
+        let src = if ac { "AC" } else { "BATTERY" };
+        let profile = c.for_source(ac);
+        if self.applied != Some(ac) {
+            // Waiting for the next try, or given up: no periodic writes of a profile that is not in force.
+            if !self.retry.ready() { return; }
+            let switched = self.applied.is_some();
+            if switched && profile.is_some() { eprintln!("centurion-intel-uv: power source → {src}"); }
+            let Some(full) = c.full_apply_with(ac, &intel_uv::stock_load()) else {
+                eprintln!("centurion-intel-uv: no profile for {src}, nothing applied");
+                self.applied = Some(ac);
+                return;
+            };
+            // The other source's voltage planes back to 0 mV, its power/TCC/BD PROCHOT/IccMax to firmware's.
+            if profile.is_none() { eprintln!("centurion-intel-uv: no profile for {src} — back to the firmware's values"); }
+            if switched && self.writes.why != "resume" { self.writes.why = "power source"; }
+            if self.writes.apply_and_record(&full, src, self.writes.why, src, &mut self.retry) {
+                self.applied = Some(ac);
+            } else if profile.is_some() && self.retry.exhausted {
+                eprintln!("centurion-intel-uv: {src}: profile not applied — not retrying until the configuration, power source or a resume changes");
+            }
+            self.writes.why = "power source";
+        } else if let Some(p) = profile.filter(|_| periodic && !self.retry.exhausted) {
+            if c.reapply { self.writes.reapply(p, src); }
+            for l in self.hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); }
+        }
+    }
+
+    /// Temperature alarm, after the re-apply so that its lower limits are the ones that stay.
+    /// The saved limits are written back capped by the profile in force *now* (config reload, source
+    /// change or scene hold while the alarm was on), so the restore never goes above either.
+    fn watch_temperature(&mut self, ac: bool) {
+        let cfg = self.cfg.as_ref().filter(|_| self.quarantined.is_none());
+        let active = match &self.hold {
+            Some(h) if self.hold_live && !self.hold_retry.exhausted => h.as_ref(),
+            None if self.applied == Some(ac) && !self.retry.exhausted => cfg.and_then(|c| c.for_source(ac)),
             _ => None,
         };
         let caps = (active.and_then(|p| p.pl1.as_ref()).map(|t| t.watts), active.and_then(|p| p.pl2.as_ref()).map(|t| t.watts));
-        match cfg.as_ref().filter(|_| quarantined.is_none()).and_then(|c| c.alarm.clone()) {
-            Some(a) => {
-                // An unreadable temperature changes nothing: an active alarm stays active (and enforced).
-                match intel_uv::package_temp().and_then(|t| alarm_transition(alarm_saved.is_some(), t, &a).map(|on| (t, on))) {
-                    Some((t, true)) => if let Some((raw, ..)) = intel_uv::live_pl() {
-                        eprintln!("centurion-intel-uv: alarm: package {t} °C ≥ {} °C — lowering PL1/PL2", a.temp_c);
-                        alarm_saved = Some(raw);
-                    },
-                    Some((t, false)) => {
-                        let result = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, caps));
-                        if result.is_ok() { eprintln!("centurion-intel-uv: alarm cleared at {t} °C — power limits restored"); }
-                        report_alarm_restore(&mut alarm_restore_error, result);
-                    }
-                    None => {}
-                }
-                // Every tick while active: the periodic re-apply or the EC may have raised them again.
-                if let (true, Some((_, l1, l2))) = (alarm_saved.is_some(), intel_uv::live_pl()) {
-                    let (p1, p2) = alarm_limits((l1, l2), &a);
-                    // Only terms that are set (≥ 1 W) and above the alarm value are written.
-                    let req = |w: f64, live: f64| (w >= 1.0 && w < live).then_some(intel_uv::PlReq { watts: w, seconds: None, clamp: None });
-                    let p = Profile { pl1: req(p1, l1), pl2: req(p2, l2), ..Default::default() };
-                    if p.pl1.is_some() || p.pl2.is_some() { report("ALARM", &intel_uv::apply(&p), true); }
-                }
+        let saved = &mut self.writes.alarm_saved;
+        let Some(a) = cfg.and_then(|c| c.alarm.as_ref()) else {
+            // Alarm removed from the config while active: give the limits back.
+            let result = restore_alarm(saved, |raw| intel_uv::restore_pl(raw, caps));
+            report_alarm_restore(&mut self.alarm_restore_error, result);
+            return;
+        };
+        // An unreadable temperature changes nothing: an active alarm stays active (and enforced).
+        match intel_uv::package_temp().and_then(|t| alarm_transition(saved.is_some(), t, a).map(|on| (t, on))) {
+            Some((t, true)) => if let Some((raw, ..)) = intel_uv::live_pl() {
+                eprintln!("centurion-intel-uv: alarm: package {t} °C ≥ {} °C — lowering PL1/PL2", a.temp_c);
+                *saved = Some(raw);
+            },
+            Some((t, false)) => {
+                let result = restore_alarm(saved, |raw| intel_uv::restore_pl(raw, caps));
+                if result.is_ok() { eprintln!("centurion-intel-uv: alarm cleared at {t} °C — power limits restored"); }
+                report_alarm_restore(&mut self.alarm_restore_error, result);
             }
-            None => {
-                // Alarm removed from the config while active: give the limits back.
-                let result = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, caps));
-                report_alarm_restore(&mut alarm_restore_error, result);
-            }
+            None => {}
         }
-        let interval = if cfg.as_ref().is_some_and(|c| c.alarm.is_some()) { interval.min(ALARM_POLL_MS) } else { interval };
-        // A power-source change waiting out its debounce: look again as soon as it can be committed.
-        let nap = source.pending().map_or(interval, |d| (d.as_millis() as u64 + 50).min(interval));
-        let nap = guard_settle.map_or(nap, |t| nap.min(t.saturating_duration_since(Instant::now()).as_millis() as u64 + 50));
-        wait(rd, nap);
+        // Every tick while active: the periodic re-apply or the EC may have raised them again.
+        if let (true, Some((_, l1, l2))) = (saved.is_some(), intel_uv::live_pl()) {
+            let (p1, p2) = alarm_limits((l1, l2), a);
+            // Only terms that are set (≥ 1 W) and above the alarm value are written.
+            let req = |w: f64, live: f64| (w >= 1.0 && w < live).then_some(intel_uv::PlReq { watts: w, seconds: None, clamp: None });
+            let p = Profile { pl1: req(p1, l1), pl2: req(p2, l2), ..Default::default() };
+            if p.pl1.is_some() || p.pl2.is_some() { report("ALARM", &intel_uv::apply(&p), true); }
+        }
     }
-    // A clean stop is not a cut-short boot: the guard file this daemon still owns goes with it.
-    if guard_settle.is_some() { let _ = std::fs::remove_file(GUARD_FILE); }
-    // Nobody else would undo the alarm's lower limits.
-    if let Err(e) = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, (None, None))) { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
-    eprintln!("centurion-intel-uv: daemon stopped");
-    0
 }
 
 /// One-shot boot/resume apply for the source that is active now.

@@ -141,7 +141,6 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         conflicts += ex;
         singleWrites.append({file, o});
         summary << (QLatin1String(key) == QLatin1String("scenes_auto") ? Text::tr("automatic switching") : Text::tr("game launch settings"));
-        if (ex) singleWrites.back().second["__exists"] = true;
     }
     if (entries.isEmpty() && singleWrites.isEmpty()) { done(Text::tr("Import: the bundle is empty."), true); return; }
 
@@ -298,8 +297,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         }
         writeObj(e.cat.dir + '/' + e.name + ".json", obj) ? ++written : ++failed;
     }
-    for (auto [file, o] : singleWrites) {
-        o.remove("__exists");
+    for (const auto &[file, o] : singleWrites) {
         if (!replace && QFile::exists(file)) { ++skipped; continue; }
         writeObj(file, o) ? ++written : ++failed;
     }

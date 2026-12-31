@@ -1,0 +1,228 @@
+#!/bin/bash
+# centurion-purge: delete what Centurion has stored, kind by kind or tool by tool. You choose; the default is to keep.
+#
+#   sudo centurion-purge                        ask about each group that exists, then once more before deleting
+#   sudo centurion-purge --list                 show the groups with their tool, kind and size
+#   sudo centurion-purge --delete history,logs --keep games [--yes] [--dry-run]
+#
+# LIST takes group names, tools, kinds or "all", separated by commas; --keep wins over --delete. --yes: no question.
+# With sudo it covers the system's files and those of the user who called sudo; without, only your own.
+# Never deleted: BIOS memory-timing backups (AodSetupRpl-*), system images and folders you chose yourself.
+# From a source tree: sudo bash uninstall.sh --purge [the options above] removes the program first.
+set -euo pipefail
+shopt -s nullglob dotglob
+
+# CENTURION_PURGE_ROOT: a directory that stands for / (tests); no service is touched then.
+ROOT=${CENTURION_PURGE_ROOT:-}
+ETC=$ROOT/etc/centurion LIB=$ROOT/var/lib/centurion LOG=$ROOT/var/log/centurion
+self=$(readlink -f "${BASH_SOURCE[0]}")
+
+die() { echo "centurion-purge: $*" >&2; exit 2; }
+
+list=0 yes=0 dry=0 user_only=0 del=() keep=() given=("$@")
+while (( $# )); do
+    case $1 in
+        --list) list=1 ;;
+        --yes) yes=1 ;;
+        --dry-run) dry=1 ;;
+        --user-only) user_only=1 ;;  # the second half of a sudo run
+        --delete | --keep)
+            [[ -n ${2:-} ]] || die "$1 needs a list"
+            IFS=, read -ra words <<<"$2"
+            if [[ $1 == --delete ]]; then del+=("${words[@]}"); else keep+=("${words[@]}"); fi
+            shift ;;
+        -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$self"; exit 0 ;;
+        *) die "unknown option $1 (see --help)" ;;
+    esac
+    shift
+done
+
+# ── the groups ───────────────────────────────────────────────────────────────
+# add GROUP TOOL KIND "what it is" PATH…   (a path that does not exist is left out)
+groups=() claimed=()
+declare -A tool kind what
+declare -A paths  # one path per line
+add() {
+    local id=$1 p
+    tool[$id]=$2 kind[$id]=$3 what[$id]=$4 paths[$id]=
+    groups+=("$id")
+    shift 4
+    for p in "$@"; do
+        [[ -e $p || -L $p ]] || continue
+        claimed+=("$p")
+        [[ ${p##*/} == AodSetupRpl-* ]] || paths[$id]+=$p$'\n'
+    done
+}
+# rest GROUP "what it is" DIR…: whatever no group above has claimed, so nothing stays unnoticed.
+rest() {
+    local id=$1 text=$2 dir p c left=()
+    shift 2
+    for dir in "$@"; do
+        for p in "$dir"/*; do
+            for c in "${claimed[@]}"; do [[ $c == "$p" ]] && continue 2; done
+            left+=("$p")
+        done
+    done
+    add "$id" other other "$text" "${left[@]}"
+}
+
+system_groups() {
+    add gpu-curves nvcurve settings "NVIDIA curve profiles and the default profile" "$ROOT"/etc/nvcurve/*
+    add boot-presets optimizations settings "boot presets, approved presets and scenes, wake and power options" \
+        "$ETC"/{tune-boot.json,presets,scene-approved.json,wakeup.json,dgpu-awake,wireless-pm-lock,pin.json,flight-interval,verified-rsmu,testing-presets.json} \
+        "$LIB"/testing-preset-boot.json
+    add intel-undervolt intel-uv settings "Intel undervolt boot profile, search and guard state" "$ETC"/intel-uv-boot.json "$LIB"/intel-uv-*.json
+    add system-config health settings "kernel module, sysctl and udev settings written from Centurion (gone after the next boot)" \
+        "$ROOT"/etc/modprobe.d/{zz-centurion-nvidia,nvidia-centurion,centurion-user}.conf "$ROOT"/etc/modules-load.d/centurion-user.conf \
+        "$ROOT"/etc/sysctl.d/99-centurion-user.conf "$ROOT"/etc/udev/rules.d/99-centurion-user.rules \
+        "$ROOT"/etc/NetworkManager/conf.d/90-centurion-wifi-powersave.conf
+    add network-rules network settings "network guard rules and lists" "$ETC"/netguard*
+    add network-logs network logs "blocked and seen connections" "$LOG"/{netguard,connections}.log*
+    add network-traffic network history "data used per program and day" "$LIB"/traffic.json*
+    add calibration calibration results "what was measured on this machine: hours of calibration runs" \
+        "$LIB"/{signature.json,calibration.json,calibrate-,io-ledger.json,io-probe.json,wmae-verified.json}* "$LOG"/calibrate-boot.log*
+    add tuning-history optimizations history "tuning history, outcomes and risky values found" \
+        "$LIB"/{tune-history.jsonl,tune-risk.json,outcomes.json,oc-journal.jsonl}*
+    add tuning-originals optimizations state "values from before a change: needed to put settings back" \
+        "$LIB"/{testing-changes.json,defaults.json,pin-state.json,toggle-unsupported.json,gpu-mode-pending.json}*
+    add boot-guard health state "what pauses the boot presets after a crash: without it they run again" "$LIB"/boot-guard.json*
+    add boot-history health history "boot, crash and sensor record of the boot guard" \
+        "$LIB"/{exposure.json,evidence.json,flight,health-,sleep-inflight}*
+    add crash-logs health logs "kernel logs of crashes" "$LIB"/pstore
+    add sleep-logs health logs "sleep and wake log" "$LOG"/sleep*.log*
+    add write-log centurion logs "log of every hardware write" "$LOG"/writes.log*
+    add settings-backups backup backups "automatic copies of your settings" "$LIB"/config-backups
+    add image-snapshots backup backups "state of encrypted image chains: without it the next increment is a full image" "$LIB"/backup-snar
+    add gpu-snapshots nvcurve backups "GPU curves saved before each change" "$ROOT"/var/cache/nvcurve/*
+    add system-cache centurion cache "probed values, rebuilt on demand" "$ROOT"/var/cache/centurion/* "$LIB"/fit-store.json*
+    rest system-other "system files of Centurion in no group above" "$ETC" "$LIB" "$LOG"
+}
+
+user_groups() {
+    local home=${HOME:?} c s d k
+    base() { [[ $1 == /* ]] && echo "$1" || echo "$home/$2"; }  # a relative XDG path does not count
+    c=$(base "${XDG_CONFIG_HOME:-}" .config) s=$(base "${XDG_STATE_HOME:-}" .local/state)
+    d=$(base "${XDG_DATA_HOME:-}" .local/share) k=$(base "${XDG_CACHE_HOME:-}" .cache)
+    add scenes scenes settings "scenes and what switches them" "$c"/centurion/scenes "$c"/centurion/scenes.json
+    add scene-history scenes history "when which scene was applied" "$s"/centurion/scene-transactions.jsonl*
+    add scene-guard scenes state "what pauses automatic scenes after a failed login: without it they run again" "$s"/centurion/login-guard.json*
+    add presets optimizations settings "tuning, fan and test presets" \
+        "$c"/centurion/{tune-presets,tune.json,fan-presets.json,co-test-presets.json,optimization-,intel-uv-profiles}*
+    add cpu-curves ryzen settings "Ryzen Curve Optimizer profiles (shared with the stand-alone applet)" "$c"/ryzen-curve-optimizer
+    add gpu-settings gpu settings "AMD and NVIDIA page state" "$c"/centurion/{amdgpu,nvidia-state.ini}*
+    add lighting lighting settings "keyboard lighting" "$c"/centurion/zone4.ini "$s"/centurion/lighting-keymap.json
+    add window centurion settings "window, language and notification settings, screen-capture permission" "$c"/centurion/{gui.ini,screen-restore-token}*
+    add games games history "which game was played when, frame times, A/B comparison" \
+        "$s"/centurion/{game-sessions.jsonl,game-scenes.json,ab.json,frametimes,gpu-deferred.log}*
+    add change-history optimizations history "Autotune runs and the changes made by it, to presets and to the GPU curve" \
+        "$s"/centurion/autotune* "$d"/centurion/{autotune-runs,optimization-transactions,vf-}*
+    add tests health results "results of the CPU, GPU, memory, cooling and curve tests" \
+        "$s"/centurion/{memtest.json,cpustress.json,gpustress.json,cooling.json,fanmax.json,co-search}* "$d"/centurion/testing-experiments.json*
+    add notes health notes "your incident notes and saved diagnostics" "$d"/centurion/{incident-notes,diagnostic-history}*
+    add health-records health history "process, battery, disk and boot records of the Health pages" \
+        "$d"/centurion/{hc-,aer-last-sample.json,boot-regression-contexts.json,hardware-baseline.json,health-collector.lock}* \
+        "$s"/centurion/{battery.json,dgpu.json,smart.json,runtime-,backup-verify.json,fw-nextboot.json}*
+    add health-logs health logs "kernel, health and crash logs" "$s"/centurion/{kernel.log,health.log,crash}*
+    add user-cache centurion cache "rebuilt on demand" "$k"/centurion/*
+    rest user-other "your Centurion files in no group above" "$c"/centurion "$s"/centurion "$d"/centurion
+}
+
+root=0
+[[ $EUID -eq 0 || -n $ROOT ]] && (( ! user_only )) && root=1
+own=1  # whether this process handles the files of a user
+if (( root )); then
+    system_groups
+    [[ -n $ROOT ]] || own=0
+fi
+(( ! own )) || user_groups
+
+# ── the choice ───────────────────────────────────────────────────────────────
+# Every word has to be known, also when its group belongs to the other half of a sudo run: a typo must not pass unseen.
+known=" all other settings history logs results state backups cache notes system-other user-other "
+known+=$(sed -nE 's/^ +(\(.*\) )?add ([a-z-]+) ([a-z-]+) ([a-z]+) .*/\2 \3 \4/p' "$self" | tr '\n' ' ')
+for w in "${del[@]}" "${keep[@]}"; do [[ $known == *" $w "* ]] || die "unknown group, tool or kind: '$w' (see --list)"; done
+in_list() {  # GROUP WORD…
+    local id=$1 w
+    shift
+    for w in "$@"; do [[ $w == all || $w == "$id" || $w == "${tool[$id]}" || $w == "${kind[$id]}" ]] && return 0; done
+    return 1
+}
+size() { local a; mapfile -t a < <(printf %s "${paths[$1]}"); du -shc -- "${a[@]}" 2>/dev/null | tail -n1 | cut -f1; }
+row() { printf '%-17s %-14s %-9s %6s  %s\n' "$1" "${tool[$1]}" "${kind[$1]}" "$(size "$1")" "${what[$1]}"; }
+
+present=() chosen=()
+for id in "${groups[@]}"; do [[ -z ${paths[$id]} ]] || present+=("$id"); done
+# The files of the user behind sudo: this script again, as that user, so root follows no path of theirs.
+as_user() {
+    local name=${SUDO_USER:-} home
+    [[ $EUID -eq 0 && -z $ROOT ]] || return 0
+    [[ -n $name && $name != root ]] || { echo "For the files of a user, run centurion-purge as that user."; return 0; }
+    home=$(getent passwd "$name" | cut -d: -f6)
+    [[ -d $home ]] || return 0
+    echo
+    setpriv --reuid "$name" --regid "$(id -g "$name")" --init-groups env -i PATH=/usr/bin:/bin HOME="$home" ${TERM:+TERM="$TERM"} \
+        bash "$self" --user-only "${given[@]}"
+}
+(( root )) && title="System files" || title="Files of $(id -un)"
+
+if (( list )); then
+    echo "$title:"
+    printf '%-17s %-14s %-9s %6s  %s\n' GROUP TOOL KIND SIZE ""
+    for id in "${present[@]}"; do row "$id"; done
+    as_user
+    exit 0
+fi
+if (( ${#del[@]} )); then
+    for id in "${present[@]}"; do if in_list "$id" "${del[@]}" && ! in_list "$id" "${keep[@]}"; then chosen+=("$id"); fi; done
+elif (( ${#present[@]} )); then
+    [[ -t 0 ]] || die "nothing chosen: use --delete LIST, or run it in a terminal to be asked"
+    echo "$title. Enter keeps, d deletes:"
+    for id in "${present[@]}"; do
+        ! in_list "$id" "${keep[@]}" || continue
+        read -rp "$(row "$id")  [keep/d] " answer
+        [[ $answer != [dD] ]] || chosen+=("$id")
+    done
+fi
+
+if (( ${#chosen[@]} == 0 )); then
+    echo "$title: nothing to delete."
+else
+    echo "$title to delete:"
+    for id in "${chosen[@]}"; do row "$id"; printf %s "${paths[$id]}" | sed 's/^/    /'; done
+    if (( dry )); then
+        echo "Dry run: nothing was deleted."
+    else
+        if [[ -z $ROOT ]] && pgrep -u "${SUDO_UID:-$EUID}" -x centurion >/dev/null; then
+            die "Centurion is running and would write its files again: quit it from the tray first"
+        fi
+        if (( ! yes )); then
+            [[ -t 0 ]] || die "add --yes to delete without a question"
+            read -rp "This cannot be undone. Type yes to delete: " answer
+            [[ $answer == yes ]] || { echo "Nothing was deleted."; exit 1; }
+        fi
+        if (( own )) && [[ -z $ROOT ]]; then pkill -u "$EUID" -f '^([^ ]*/)?centurion-health-collector$' || true; fi  # back at the next login
+        failed=0 guard=0
+        for id in "${chosen[@]}"; do
+            # A running guard would write its totals back when it stops.
+            if [[ ${tool[$id]} == network && -z $ROOT ]] && (( ! guard )); then
+                if [[ -d /run/systemd/system ]]; then
+                    systemctl -q is-active centurion-netguard.service && systemctl stop centurion-netguard.service && guard=1
+                else
+                    rc-service -q centurion-netguard status >/dev/null 2>&1 && rc-service centurion-netguard stop && guard=1
+                fi || true
+            fi
+            mapfile -t files < <(printf %s "${paths[$id]}")
+            rm -rf -- "${files[@]}" || failed=1
+        done
+        if (( guard )); then
+            if [[ -d /run/systemd/system ]]; then systemctl start centurion-netguard.service; else rc-service centurion-netguard start; fi \
+                || echo "centurion-purge: the network guard did not start again" >&2
+        fi
+        if (( root )) && [[ ! -e $ROOT/usr/libexec/centurion && ! -e $ROOT/usr/lib/centurion ]]; then
+            rmdir "$ROOT"/etc/nvcurve/profiles "$ROOT"/etc/nvcurve "$ETC"/presets "$ETC" "$LIB" "$LOG" "$ROOT"/var/cache/{centurion,nvcurve} 2>/dev/null || true
+        fi
+        (( ! failed )) || { echo "centurion-purge: some files could not be deleted (see above)" >&2; exit 1; }
+        echo "Deleted."
+    fi
+fi
+as_user

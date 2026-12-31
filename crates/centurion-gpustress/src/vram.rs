@@ -263,13 +263,8 @@ impl Rig {
                 let off = s.physical_off(self.chunks[s.chunk].size);
                 let base = s.chunk as u64 * self.stride as u64 + if s.scattered() { 0 } else { off / 4 };
                 let params = [s.pattern(), s.seed(), base as u32, words, s.phase, (base >> 32) as u32, (off / 4) as u32, (self.chunks[s.chunk].size / 4) as u32];
-                // SAFETY: recording into the command buffer `send` has begun, with handles made by `new`.
-                unsafe {
-                    d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, if s.verify { self.verify } else { self.fill });
-                    d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[self.sets[s.chunk]], &[(region(s) as u64 * REGION) as u32]);
-                    d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &ctx::bytes(params));
-                    d.cmd_dispatch(cmd, x, y, 1);
-                }
+                ctx::dispatch(d, cmd, self.layout, if s.verify { self.verify } else { self.fill }, self.sets[s.chunk],
+                    &[(region(s) as u64 * REGION) as u32], params, (x, y));
             }
         })
     }

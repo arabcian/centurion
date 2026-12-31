@@ -1,9 +1,9 @@
 #include "../src/pcihardware.h"
 #include "../src/testingmodel.h"
+#include "testcheck.h"
 
 #include <QJsonDocument>
 #include <QCoreApplication>
-#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,8 +11,6 @@
 #include <functional>
 
 using namespace healthtesting;
-
-#define CHECK(condition) do { if (!(condition)) { qCritical() << "FAILED" << #condition << __LINE__; return 1; } } while (false)
 
 static bool contains(const diag::Report &report, const QString &needle) {
     return report.toText().contains(needle);
@@ -24,19 +22,68 @@ static void put(const QString &root, const QString &path, const QByteArray &text
     if (!f.open(QIODevice::WriteOnly) || f.write(text) != text.size()) qFatal("Could not write fixture");
 }
 
-int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
+/// A laptop on battery, in a folder of its own.
+struct Machine {
     QTemporaryDir dir;
-    CHECK(dir.isValid());
-    const auto root = dir.path();
-    put(root, "/proc/sys/kernel/random/boot_id", "test-boot");
-    put(root, "/sys/firmware/acpi/platform_profile", "balanced");
-    put(root, "/sys/class/power_supply/BAT0/type", "Battery");
-    put(root, "/sys/class/power_supply/BAT0/status", "Discharging");
-    put(root, "/sys/class/power_supply/BAT0/current_now", "1000000");
-    put(root, "/sys/class/power_supply/BAT0/voltage_now", "12000000");
-    put(root, "/sys/class/power_supply/USB0/scope", "Device");
-    put(root, "/sys/class/power_supply/USB0/online", "1");
+    const QString root = dir.path();
+    Machine() {
+        CHECK(dir.isValid());
+        put(root, "/proc/sys/kernel/random/boot_id", "test-boot");
+        put(root, "/sys/firmware/acpi/platform_profile", "balanced");
+        put(root, "/sys/class/power_supply/BAT0/type", "Battery");
+        put(root, "/sys/class/power_supply/BAT0/status", "Discharging");
+        put(root, "/sys/class/power_supply/BAT0/current_now", "1000000");
+        put(root, "/sys/class/power_supply/BAT0/voltage_now", "12000000");
+        put(root, "/sys/class/power_supply/USB0/scope", "Device");
+        put(root, "/sys/class/power_supply/USB0/online", "1");
+    }
+};
+
+/// A PCIe capture of one device behind one port.
+static QJsonObject link(const char *target, const char *aer, const char *identity) {
+    return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
+        {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
+}
+
+/// 30 power readings around `watts`, `fresh` of them new.
+static QList<PowerSample> block(double watts, int fresh) {
+    static const PowerSample power = powerSample(Machine().root);
+    QList<PowerSample> out;
+    for (int i = 0; i < 30; ++i) { out << power; out.last().watts = watts + (i * fresh / 30 - fresh / 2) * 0.1; }
+    return out;
+}
+
+static QJsonArray disk(QJsonArray shortGap, QJsonArray longGap) {
+    return QJsonArray{QJsonObject{{"name", "nvme0n1"}, {"short", shortGap}, {"long", longGap}, {"busy", 3}}};
+}
+static const QJsonArray fast{80, 82, 84, 90}, similar{81, 83, 85, 200}, late{2000, 2100, 2200, 2300};
+
+static QJsonObject drive(const char *boot, int count) {
+    return QJsonObject{{"boot", boot}, {"controllers", QJsonArray{QJsonObject{{"identity", "node"},
+        {"name", "nvme0"}, {"model", "Drive"}, {"firmware", "1"},
+        {"thermal", QJsonObject{{"supported", true}, {"min_k", 318}, {"max_k", 356},
+                                 {"warning_k", 356}, {"critical_k", 358}, {"tmt1_k", 343}, {"tmt2_k", 0}}},
+        {"smart", QJsonObject{{"temp_c", 65}, {"throttle_light", count}, {"throttle_heavy", 0}}}}}}};
+}
+
+// Limits every 5 s; PL1 changes at 20 s.
+static const QDateTime logStart(QDate(2026, 12, 21), QTime(12, 0));
+static LimitLog watch(const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {
+    static const PowerSample power = powerSample(Machine().root);
+    LimitLog log;
+    for (int i = 0; i < values.size(); ++i) {
+        LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
+        if (during) during(log, i, sample);
+        log.add(sample, logStart.addSecs(5 * i));
+    }
+    return log;
+}
+static const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
+
+/// Power source and the settings the user changed
+static void powerAndChanges() {
+    const Machine machine;
+    const QString &root = machine.root;
     const auto power = powerSample(root);
     CHECK(power.supply == "battery" && power.profile == "balanced" && power.watts == 12.0);
 
@@ -63,56 +110,51 @@ int main(int argc, char **argv) {
     CHECK((back.at(1) == QStringList{"Link · l1_1_aspm", "1", "0", "Unknown", "Restored"}) && back.at(2).at(2) == "1");
     CHECK(valueText("pcie", QJsonArray{4}) == "Gen 4" && valueText("pcie-aspm", QJsonArray{"0"}) == "Disabled" && valueText("nvme-apst", QJsonArray{"auto"}) == "auto");
     CHECK(valueText("nvme", QJsonArray{0, 353}) == QString::fromUtf8("Off / 80 °C") && valueText("pcie-l1", QJsonObject{{"l1_aspm", "1"}}) == "ASPM L1 Enabled");
+}
 
-    // ── Which hardware is behind an address ──
-    {
-        QTemporaryDir machine;
-        const auto root = machine.path();
-        const QString pci = root + "/sys/bus/pci/devices/", tree = root + "/sys/devices/pci0000:00/";
-        const auto device = [&](const QString &path, const QByteArray &cls, const QByteArray &id = "0xf000") {
-            const QString dir = "/sys/devices/pci0000:00/" + path;
-            put(root, dir + "/class", cls);
-            put(root, dir + "/vendor", "0xfff9"); // in no pci.ids: the name is the class and the IDs
-            put(root, dir + "/device", id);
-            QDir().mkpath(pci);
-            QFile::link(root + dir, pci + QFileInfo(dir).fileName());
-        };
-        device("0000:00:01.1", "0x060400");
-        device("0000:00:01.1/0000:01:00.0", "0x030000", "0xf001");
-        device("0000:00:01.1/0000:01:00.1", "0x040300", "0xf002");
-        device("0000:00:02.1", "0x060400");
-        device("0000:00:02.1/0000:02:00.0", "0x010802");
-        put(root, "/sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/nvme/nvme0/model", "Fast SSD 2TB");
-        QDir().mkpath(root + "/sys/class/nvme");
-        QFile::link(tree + "0000:00:02.1/0000:02:00.0/nvme/nvme0", root + "/sys/class/nvme/nvme0");
-        QFile::link(tree + "0000:00:02.1/0000:02:00.0", tree + "0000:00:02.1/0000:02:00.0/nvme/nvme0/device");
-        device("0000:00:03.1", "0x060400");
-        // A switch: two devices behind one port.
-        device("0000:00:04.1", "0x060400");
-        device("0000:00:04.1/0000:04:00.0", "0x060400");
-        device("0000:00:04.1/0000:04:00.0/0000:05:00.0", "0x0c0330", "0xf003");
-        device("0000:00:04.1/0000:04:00.0/0000:05:01.0", "0x020000", "0xf004");
-        put(root, "/sys/devices/pci0000:00/0000:00:04.1/0000:04:00.0/0000:05:01.0/net/eth0/mtu", "1500");
-        const auto gpu = pcihardware::behind("0000:00:01.1", root);
-        CHECK(gpu.size() == 2 && gpu.at(1).address == "0000:01:00.1" && gpu.at(1).type == "Audio controller");
-        CHECK(pcihardware::title(gpu) == gpu.first().name && gpu.first().name.contains("VGA")); // not its HDMI audio
-        CHECK(pcihardware::title("0000:01:00.1/l0s_aspm", root).contains("Audio")); // the function itself, when asked for
-        for (const QString id : {"0000:00:02.1", "0000:02:00.0/l1_aspm", "nvme0"}) CHECK(pcihardware::title(id, root) == "Fast SSD 2TB (nvme0)");
-        CHECK(pcihardware::title("0000:00:03.1", root) == "Port without a connected device");
-        CHECK(pcihardware::behind("0000:00:04.1", root).size() == 2 && pcihardware::title("0000:00:04.1", root).contains(" + ") && pcihardware::title("0000:00:04.1", root).endsWith("(eth0)"));
-        for (const QString id : {"", "nvme7", "0000:09:00.0", "../../../etc", "ppt_pl1_spl"}) CHECK(pcihardware::behind(id, root).isEmpty() && pcihardware::title(id, root).isEmpty());
-    }
-
-    const auto link = [](const char *target, const char *aer, const char *identity) {
-        return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
-            {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
+/// Which hardware is behind an address
+static void hardwareBehind() {
+    QTemporaryDir machine;
+    const auto root = machine.path();
+    const QString pci = root + "/sys/bus/pci/devices/", tree = root + "/sys/devices/pci0000:00/";
+    const auto device = [&](const QString &path, const QByteArray &cls, const QByteArray &id = "0xf000") {
+        const QString dir = "/sys/devices/pci0000:00/" + path;
+        put(root, dir + "/class", cls);
+        put(root, dir + "/vendor", "0xfff9"); // in no pci.ids: the name is the class and the IDs
+        put(root, dir + "/device", id);
+        QDir().mkpath(pci);
+        QFile::link(root + dir, pci + QFileInfo(dir).fileName());
     };
+    device("0000:00:01.1", "0x060400");
+    device("0000:00:01.1/0000:01:00.0", "0x030000", "0xf001");
+    device("0000:00:01.1/0000:01:00.1", "0x040300", "0xf002");
+    device("0000:00:02.1", "0x060400");
+    device("0000:00:02.1/0000:02:00.0", "0x010802");
+    put(root, "/sys/devices/pci0000:00/0000:00:02.1/0000:02:00.0/nvme/nvme0/model", "Fast SSD 2TB");
+    QDir().mkpath(root + "/sys/class/nvme");
+    QFile::link(tree + "0000:00:02.1/0000:02:00.0/nvme/nvme0", root + "/sys/class/nvme/nvme0");
+    QFile::link(tree + "0000:00:02.1/0000:02:00.0", tree + "0000:00:02.1/0000:02:00.0/nvme/nvme0/device");
+    device("0000:00:03.1", "0x060400");
+    // A switch: two devices behind one port.
+    device("0000:00:04.1", "0x060400");
+    device("0000:00:04.1/0000:04:00.0", "0x060400");
+    device("0000:00:04.1/0000:04:00.0/0000:05:00.0", "0x0c0330", "0xf003");
+    device("0000:00:04.1/0000:04:00.0/0000:05:01.0", "0x020000", "0xf004");
+    put(root, "/sys/devices/pci0000:00/0000:00:04.1/0000:04:00.0/0000:05:01.0/net/eth0/mtu", "1500");
+    const auto gpu = pcihardware::behind("0000:00:01.1", root);
+    CHECK(gpu.size() == 2 && gpu.at(1).address == "0000:01:00.1" && gpu.at(1).type == "Audio controller");
+    CHECK(pcihardware::title(gpu) == gpu.first().name && gpu.first().name.contains("VGA")); // not its HDMI audio
+    CHECK(pcihardware::title("0000:01:00.1/l0s_aspm", root).contains("Audio")); // the function itself, when asked for
+    for (const QString id : {"0000:00:02.1", "0000:02:00.0/l1_aspm", "nvme0"}) CHECK(pcihardware::title(id, root) == "Fast SSD 2TB (nvme0)");
+    CHECK(pcihardware::title("0000:00:03.1", root) == "Port without a connected device");
+    CHECK(pcihardware::behind("0000:00:04.1", root).size() == 2 && pcihardware::title("0000:00:04.1", root).contains(" + ") && pcihardware::title("0000:00:04.1", root).endsWith("(eth0)"));
+    for (const QString id : {"", "nvme7", "0000:09:00.0", "../../../etc", "ppt_pl1_spl"}) CHECK(pcihardware::behind(id, root).isEmpty() && pcihardware::title(id, root).isEmpty());
+}
+
+/// A/B runs and PCIe captures
+static void abComparison() {
+    const PowerSample power = powerSample(Machine().root);
     AbRun ab{"Port", "Gen 4", "Gen 1", {}, {}, {}, {}};
-    const auto block = [&](double watts, int fresh) {
-        QList<PowerSample> out;
-        for (int i = 0; i < 30; ++i) { out << power; out.last().watts = watts + (i * fresh / 30 - fresh / 2) * 0.1; }
-        return out;
-    };
     ab.blocks = {block(10.2, 7), block(8, 7), block(8.1, 7), block(10, 7)};
     CHECK(contains(abReport(ab), "B used 2.05 W (20.3%) less than A"));
     // A steady fall over the run is no effect of B.
@@ -131,10 +173,6 @@ int main(int argc, char **argv) {
     ab.blocks = {block(10, 7), block(8, 2), block(8, 7), block(10, 7)};
     CHECK(contains(abReport(ab), "too few new readings"));
 
-    const auto disk = [](QJsonArray shortGap, QJsonArray longGap) {
-        return QJsonArray{QJsonObject{{"name", "nvme0n1"}, {"short", shortGap}, {"long", longGap}, {"busy", 3}}};
-    };
-    const QJsonArray fast{80, 82, 84, 90}, similar{81, 83, 85, 200}, late{2000, 2100, 2200, 2300};
     CHECK(contains(abReport(ab), "no NVMe drive is behind this setting"));
     ab.latencyA = disk(fast, fast);
     ab.latencyB = disk(similar, similar);
@@ -263,14 +301,12 @@ int main(int argc, char **argv) {
     addCounters(sleepy.snapshot, "650", "350", "5");
     CHECK(pcieComparison(a, sleepy).tables.first().rows.last().last() == "75%" && pcieComparison(a, sleepy).tables.first().rows.first().last() == "0%");
     CHECK(contains(evidence, "AER Error Types per Capture") && contains(evidence, "correctable/RxErr"));
+}
 
-    const auto drive = [](const char *boot, int count) {
-        return QJsonObject{{"boot", boot}, {"controllers", QJsonArray{QJsonObject{{"identity", "node"},
-            {"name", "nvme0"}, {"model", "Drive"}, {"firmware", "1"},
-            {"thermal", QJsonObject{{"supported", true}, {"min_k", 318}, {"max_k", 356},
-                                     {"warning_k", 356}, {"critical_k", 358}, {"tmt1_k", 343}, {"tmt2_k", 0}}},
-            {"smart", QJsonObject{{"temp_c", 65}, {"throttle_light", count}, {"throttle_heavy", 0}}}}}}};
-    };
+/// NVMe sensors, warm-up, HCTM and APST
+static void nvmeDrives() {
+    const Machine machine;
+    const QString &root = machine.root;
     const auto nvme = nvmeThermal(drive("boot", 10), drive("boot", 12));
     CHECK(nvme.tables.first().rows.first().value(6) == QStringLiteral("5 °C"));
     CHECK(nvme.tables.first().rows.first().value(7) == "2 / 0");
@@ -396,19 +432,11 @@ int main(int argc, char **argv) {
     otherBoot.before.insert("boot", "two");
     otherBoot.after.insert("boot", "two");
     CHECK(contains(settings({settled(343, "0", 100), otherBoot}), "are not compared"));
+}
 
-    // Limits every 5 s; PL1 changes at 20 s.
-    const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
-    const auto watch = [&](const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {
-        LimitLog log;
-        for (int i = 0; i < values.size(); ++i) {
-            LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
-            if (during) during(log, i, sample);
-            log.add(sample, begin.addSecs(5 * i));
-        }
-        return log;
-    };
-    const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
+/// Firmware limits read every 5 s
+static void limitLog() {
+    const PowerSample power = powerSample(Machine().root);
     auto drift = watch(step).report();
     CHECK(contains(drift, "1 of 1 limit changes had no visible trigger") && drift.tables.first().rows.size() == 1);
     CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "at least 15 s", "Nothing seen"}));
@@ -431,7 +459,7 @@ int main(int argc, char **argv) {
             LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
             if (i == unread) sample.limits.clear();
             sample.suspendNs = i < 3 ? 0 : sleptNs;
-            log.add(sample, begin.addSecs(5 * i + (i < 3 ? 0 : lateS)));
+            log.add(sample, logStart.addSecs(5 * i + (i < 3 ? 0 : lateS)));
         }
         return log;
     };
@@ -444,9 +472,9 @@ int main(int argc, char **argv) {
     CHECK(interrupted({60, 60, 75, 75, 75}, 0, 0, 3).changes() == 0);
     // The adapter was plugged in; the other event is too far away.
     drift = watch(step, [&](LimitLog &log, int i, LimitSample &sample) {
-        if (i == 1) log.event(begin.addSecs(5), "far");
+        if (i == 1) log.event(logStart.addSecs(5), "far");
         if (i >= 4) sample.power.supply = "AC";
-        if (i == 4) { log.event(begin.addSecs(17), "ACPI ac_adapter"); log.event(begin.addSecs(18), "ACPI ac_adapter"); }
+        if (i == 4) { log.event(logStart.addSecs(17), "ACPI ac_adapter"); log.event(logStart.addSecs(18), "ACPI ac_adapter"); }
     }).report();
     CHECK(contains(drift, "Each of the 1 limit changes has an event near it"));
     CHECK(drift.tables.first().rows.first().last() == "ACPI ac_adapter; Power source battery → AC");
@@ -456,7 +484,7 @@ int main(int argc, char **argv) {
 
     // The power chart: one point per sample, nothing where a value was not read, a break after a sleep.
     const auto points = watch(step, [&](LimitLog &log, int i, LimitSample &s) {
-        if (i == 2) log.setLoad(begin.addSecs(9), Load::Cpu);
+        if (i == 2) log.setLoad(logStart.addSecs(9), Load::Cpu);
         s.measured.insert(MeasuredCpuPower, 20 + i);
         s.suspendNs = i < 6 ? 0 : 60000000000;
         s.limits.insert("lenovo-wmi-other-0/gpu_nv_ctgp (W)", 115);
@@ -495,7 +523,7 @@ int main(int argc, char **argv) {
         return diag::Table{};
     };
     auto uneventful = watch({60, 60, 60, 60}, [&](LimitLog &log, int i, LimitSample &s) {
-        if (i == 1) log.event(begin.addSecs(3), "ACPI Fn+Q");
+        if (i == 1) log.event(logStart.addSecs(3), "ACPI Fn+Q");
         s.conditions = {{"scene", i < 2 ? "Quiet" : "Game"}, {"scene_state", i < 3 ? "partial" : "complete"}, {"x3d", i < 2 ? "frequency" : "cache"}, {"battery_status", i < 2 ? "Full" : "Not charging"}};
         s.limits.insert("lenovo-wmi-other-0/gpu_nv_ctgp (W)", 125);
         s.measured.insert(MeasuredGpuPower, 24 + i);
@@ -534,8 +562,8 @@ int main(int argc, char **argv) {
     // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
     const auto loads = [&](double load, double cross = 70) {
         return watch(QList<double>(9, 60), [&](LimitLog &log, int i, LimitSample &sample) {
-            if (i == 3) log.setLoad(begin.addSecs(5 * i - 1), Load::Cpu);
-            if (i == 6) log.setLoad(begin.addSecs(5 * i - 1), Load::Combined);
+            if (i == 3) log.setLoad(logStart.addSecs(5 * i - 1), Load::Cpu);
+            if (i == 6) log.setLoad(logStart.addSecs(5 * i - 1), Load::Combined);
             sample.limits = {{"x/ppt_pl1_spl (W)", 120}, {"x/ppt_cpu_cl (W)", i < 7 ? 70 : cross}};
             sample.measured = {{MeasuredCpuPower, i < 3 ? 20 : i < 6 ? 118 : 69}, {MeasuredCpuLoad, i < 6 ? 95 : load}};
             if (i > 6) sample.gpuHeld = "power";
@@ -547,17 +575,20 @@ int main(int argc, char **argv) {
     CHECK(drift.tables.at(1).title == "Marked Loads" && drift.tables.at(1).rows.size() == 3 && drift.tables.at(1).rows.last().last() == "power (2)");
     CHECK(contains(loads(40), "fell from 95% to 40%") && contains(loads(95, 60), "A limit changed after the CPU load began"));
     CHECK(!contains(watch(step).report(), "Marked Loads"));
+}
 
-    // Fan response: idle until 20 s, loaded from 24 s to 59 s; fan 4 stays out of the merge of 1 and 2.
-    const auto fans = [&](const std::function<void(int, LimitSample &)> &edit = {}, int count = 20) {
-        return watch(QList<double>(count, 60), [&](LimitLog &log, int i, LimitSample &sample) {
-            if (i == 5) log.setLoad(begin.addSecs(24), Load::Combined);
-            if (i == 12) log.setLoad(begin.addSecs(59), Load::None);
-            const bool loaded = i >= 7 && i < 15;
-            sample.fans = {{1, {loaded ? 4000. : i % 2 ? 2200. : 2100., "a"}}, {2, {i == 6 ? 4000. : 2100., "a"}}, {4, {loaded ? 3000. : 0., "b"}}};
-            if (edit) edit(i, sample);
-        }).report();
-    };
+/// Fans that are idle until 20 s and loaded from 24 s to 59 s; fan 4 stays out of the merge of 1 and 2.
+static diag::Report fans(const std::function<void(int, LimitSample &)> &edit = {}, int count = 20) {
+    return watch(QList<double>(count, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+        if (i == 5) log.setLoad(logStart.addSecs(24), Load::Combined);
+        if (i == 12) log.setLoad(logStart.addSecs(59), Load::None);
+        const bool loaded = i >= 7 && i < 15;
+        sample.fans = {{1, {loaded ? 4000. : i % 2 ? 2200. : 2100., "a"}}, {2, {i == 6 ? 4000. : 2100., "a"}}, {4, {loaded ? 3000. : 0., "b"}}};
+        if (edit) edit(i, sample);
+    }).report();
+}
+
+static void fanResponse() {
     const auto response = [](const diag::Report &report) {
         for (const auto &t : report.tables) if (t.title == "Fan Response") return t.rows;
         return QList<QStringList>();
@@ -572,9 +603,12 @@ int main(int argc, char **argv) {
     CHECK(response(fans([](int i, LimitSample &s) { if (i == 9) s.fans.remove(1); })).first().last() == "Readings missing");
     CHECK(response(fans([](int i, LimitSample &s) { if (i < 3) s.fans.clear(); })).first().at(2) == "Too few readings");
     CHECK(response(watch(step, [](LimitLog &, int, LimitSample &s) { s.fans = {{1, {2000, "a"}}}; }).report()).isEmpty());
+}
 
-    // Memory modules: an old alarm, a new one, and a jc42 without limits; other chips and absurd limits are left out.
-    {
+/// Memory modules: an old alarm, a new one, and a jc42 without limits; other chips and absurd limits are left out.
+static void memoryModules() {
+    const Machine machine;
+    const QString &root = machine.root;
     const auto chip = [&](const QString &n, const QByteArray &name, const QMap<QString, QByteArray> &files) {
         const QString path = "/dimm/sys/class/hwmon/hwmon" + n;
         put(root, path + "/name", name + "\n");
@@ -591,14 +625,14 @@ int main(int argc, char **argv) {
     CHECK(!dimmReadings(false, root + "/dimm")["0-0050"].maxAlarm);
     const auto memory = [&](const std::function<void(int, DimmReading &)> &edit = {}) {
         return watch(QList<double>(6, 60), [&](LimitLog &log, int i, LimitSample &sample) {
-            if (i == 3) log.setLoad(begin.addSecs(14), Load::Cpu);
+            if (i == 3) log.setLoad(logStart.addSecs(14), Load::Cpu);
             sample.dimms = modules;
             if (i) sample.dimms["0-0050"].maxAlarm = false; // the driver cleared it with the first reading
             if (edit) edit(i, sample.dimms["0-0050"]);
         }).report();
     };
     const auto module = [](const diag::Report &report) { return report.tables.last().rows.first(); };
-    drift = memory();
+    auto drift = memory();
     CHECK(drift.tables.last().title == "Memory Module Temperatures" && drift.tables.last().rows.size() == 2 && drift.count(diag::Level::Review) == 0);
     CHECK((module(drift) == QStringList{"0-0050", "48.25", "No load 48.25 · CPU load 48.25", "55.00 / 85.00", "At the start", "None",
                                         "Alarm at the start, readings below the limit"}));
@@ -606,12 +640,13 @@ int main(int argc, char **argv) {
     drift = memory([](int i, DimmReading &r) { if (i == 4) { r.celsius = 56; r.maxAlarm = true; } });
     CHECK(module(drift).at(4) == "At the start · Appeared at 12:00:20" && module(drift).last() == "Reached its limit" && contains(drift, "raised an alarm: 0-0050"));
     CHECK(module(memory([](int i, DimmReading &r) { r.critAlarm = i == 5; })).at(5) == "Appeared at 12:00:25");
-    }
+}
 
-    // The GPU's link: slow when idle is normal, only a busy GPU is judged, and old errors are not new ones.
+/// The GPU's link: slow when idle is normal, only a busy GPU is judged, and old errors are not new ones.
+static void gpuLink() {
     const auto pcie = [&](double busySpeed, double load = 95, int target = 0, const std::function<void(int, LimitSample::Link &)> &edit = {}) {
         auto log = watch(QList<double>(8, 60), [&](LimitLog &log, int i, LimitSample &sample) {
-            if (i == 3) log.setLoad(begin.addSecs(14), Load::Combined);
+            if (i == 3) log.setLoad(logStart.addSecs(14), Load::Combined);
             sample.link = LimitSample::Link{"0000:00:01.1", {"0000:01:00.0", "0000:01:00.1"}, i < 3 ? 2.5 : busySpeed, 32, 16, 16, 7, 0};
             sample.measured.insert(MeasuredGpuLoad, i < 3 ? 0 : load);
             if (edit) edit(i, *sample.link);
@@ -619,7 +654,7 @@ int main(int argc, char **argv) {
         if (target) log.last.reply = {{"pcie_targets", QJsonObject{{"0000:00:01.1", QJsonObject{{"code", target}}}}}};
         return log.report();
     };
-    drift = pcie(32, 95, 5);
+    auto drift = pcie(32, 95, 5);
     CHECK(contains(drift, "reached 32 GT/s ×16 under load") && contains(drift, "target is 32 GT/s") && drift.count(diag::Level::Review) == 0);
     CHECK(drift.tables.last().title == "GPU Link" && drift.tables.last().rows.size() == 2 && contains(drift, "shared by 0000:01:00.0, 0000:01:00.1"));
     CHECK(drift.tables.last().rows.last().mid(1) == QStringList({"CPU and GPU load", "32", "×16", "32 (5)", "0", "0"}));
@@ -630,8 +665,10 @@ int main(int argc, char **argv) {
     CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { l.cor = i < 5 ? 7 : 9; }), "new errors: 2 corrected, 0 uncorrected"));
     CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { if (i >= 3) l.width = 8; }), "stayed at 32 GT/s ×8"));
     CHECK(contains(fans(), "PCIe link was not read") && !contains(watch(step).report(), "PCIe link"));
+}
 
-    // Battery loss while the adapter stays connected, whatever the status text says.
+/// Battery loss while the adapter stays connected, whatever the status text says.
+static void adapterLoss() {
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
     const auto battery = [&](const QList<Charge> &charges) {
         return watch(QList<double>(charges.size(), 60), [&](LimitLog &, int i, LimitSample &sample) {
@@ -642,7 +679,7 @@ int main(int argc, char **argv) {
             sample.conditions = {{"battery_status", "Not charging"}, {"charge_type", "Long_Life"}};
         }).report();
     };
-    drift = battery({{80}, {79}, {78}});
+    auto drift = battery({{80}, {79}, {78}});
     CHECK(contains(drift, "lost 2 percentage points while the adapter") && contains(drift, "Long_Life"));
     CHECK(contains(battery({{76, 75.93}, {76, 75.88}, {76, 75.83}}), "lost 0.10 Wh while"));
     CHECK(!contains(battery({{80}, {79, -1, false}, {78}}), "The battery lost")); // lost while unplugged
@@ -651,20 +688,24 @@ int main(int argc, char **argv) {
     CHECK(contains(drift, "lost 1 percentage points") && contains(drift, "Battery charging"));
     CHECK(contains(battery({{80}, {80}, {80}}), "No battery loss was observed"));
     CHECK(!contains(watch(step).report(), "battery loss was observed")); // no reading is not "no loss"
+}
 
-    // Sources: a mismatch shows both values, and a missing range is not a range of zero.
+/// Sources: a mismatch shows both values, and a missing range is not a range of zero.
+static void limitSources() {
+    const Machine machine;
+    const QString &root = machine.root;
     const auto source = [&](int sysfs, int wmae) {
-        return LimitLog::Sources{begin, {{"limits", QJsonArray{QJsonObject{{"id", "lenovo-wmi-other-0/gpu_nv_ctgp"}, {"sysfs", sysfs}, {"wmae", wmae}, {"default", 80}},
+        return LimitLog::Sources{logStart, {{"limits", QJsonArray{QJsonObject{{"id", "lenovo-wmi-other-0/gpu_nv_ctgp"}, {"sysfs", sysfs}, {"wmae", wmae}, {"default", 80}},
             QJsonObject{{"id", "lenovo-wmi-other-0/gpu_nv_ac_offset"}, {"sysfs", 100}, {"min", 10}, {"max", 130}, {"step", 1}}}}}, {}};
     };
     auto compared = watch(step);
     compared.first = source(99, 125);
-    drift = compared.report();
+    auto drift = compared.report();
     CHECK(contains(drift, "The two sources differ") && contains(drift, "99 W") && contains(drift, "125 W") && !contains(drift, "99 W → "));
     CHECK(contains(drift, "Not reported") && contains(drift, "10 W – 130 W") && !contains(drift, "0 W – 0 W"));
     compared.first = compared.last = source(99, 99);
     CHECK(!contains(compared.report(), "The two sources differ"));
-    compared.last = {begin, {}, "helper failed"};
+    compared.last = {logStart, {}, "helper failed"};
     CHECK(contains(compared.report(), "could not be compared") && contains(compared.report(), "helper failed"));
     CHECK(!contains(watch(step).report(), "Limit Sources"));
 
@@ -679,8 +720,13 @@ int main(int argc, char **argv) {
     put(root, "/sys/devices/system/cpu/cpufreq/policy1/scaling_governor", "performance");
     put(root, "/sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "frequency");
     CHECK(cpuConditions(root).value("governor") == "performance, powersave" && cpuConditions(root).value("x3d") == "frequency");
+}
 
-    // A saved observation: another computer, profile or power source is named, and so is one that cannot be read.
+/// A saved observation: another computer, profile or power source is named, and so is one that cannot be read.
+static void savedObservation() {
+    const Machine machine;
+    const QString &root = machine.root;
+    const PowerSample power = powerSample(root);
     put(root, "/sys/class/dmi/id/product_version", "Legion Pro 7 16AFR10H");
     put(root, "/sys/class/dmi/id/product_serial", "SECRET");
     put(root, "/sys/bus/pci/devices/0000:01:00.0/class", "0x030000");
@@ -695,8 +741,10 @@ int main(int argc, char **argv) {
     otherPower.supply.clear();
     CHECK((recipeMismatches(recipe, otherPower, "other") == QStringList{"Computer: " + computer + " then, other now", "Profile: balanced then, performance now", "Power source: battery then, Unknown now"}));
     CHECK(recipeMismatches({}, power, computer).size() == 3);
+}
 
-    // Sleep cycles.
+/// Sleep cycles.
+static void sleepCycles() {
     const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
         QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};
         for (qsizetype i = 0; i < runs.size(); ++i) { auto o = runs.at(i).toObject(); o.insert("cycle", i + 1); runs[i] = o; }
@@ -722,7 +770,13 @@ int main(int argc, char **argv) {
     night = sleeps({}, {{"ok", false}, {"error", "The battery is under 20%."}});
     CHECK(contains(night, "The test ended after 0 of 3 sleeps.") && contains(night, "under 20%") && night.tables.isEmpty());
     CHECK(!contains(sleeps({with({{"hw_sleep_ms", 0}})}, {{"mode", "deep"}}), "of the sleep was deep"));
+}
 
+/// WMI notifications
+static void wmiEvents() {
+    const Machine machine;
+    const QString &root = machine.root;
+    const PowerSample power = powerSample(root);
     const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
     put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
     // Linux 6.18 without the legacy names gives every device a number.
@@ -830,8 +884,13 @@ int main(int argc, char **argv) {
     quiet.counts.clear();
     trial.gaps = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+}
 
-    // The experiment journal: repeats are found again after a restart, even when nvme0 and nvme1 have swapped.
+/// The experiment journal: repeats are found again after a restart, even when nvme0 and nvme1 have swapped.
+static void experimentJournal() {
+    const Machine machine;
+    const QString &root = machine.root;
+    AbRun ab{"Port", "Gen 4", "Gen 1", {}, {}, {}, {}};
     qputenv("XDG_DATA_HOME", (root + "/data").toUtf8());
     const auto journalPath = root + "/data/centurion/testing-experiments.json";
     for (const QString boot : {"/one", "/two"}) {
@@ -886,8 +945,10 @@ int main(int argc, char **argv) {
     CHECK(savedRuns(&readable).isEmpty() && !readable && contains(runJournal({}, false), "could not be read"));
     QFile damaged(journalPath);
     CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{");
+}
 
-    // NVMe load test: 180 s, throttling and a slower drive from second 60 on.
+/// NVMe load test: 180 s, throttling and a slower drive from second 60 on.
+static void loadTest() {
     const auto loadRun = [](double slowMbs, double throttle, int seconds, const char *stopped, double other) {
         QJsonArray samples;
         for (int t = 0; t <= seconds; ++t) {
@@ -916,5 +977,30 @@ int main(int argc, char **argv) {
     CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "Other programs used the drive"));
     CHECK(contains(nvmeLoad({loadRun(6900, 0, 10, "stopped", 0)}), "too short to compare"));
     CHECK(contains(nvmeLoad({}), "gave no readings"));
-    return 0;
+    // Ten readings have two in the middle: their mean is the speed.
+    QJsonArray samples{QJsonObject{{"t", 0}, {"temp_c", 40}}};
+    for (int t = 1; t <= 20; ++t) samples << QJsonObject{{"t", t}, {"temp_c", 40}, {"mbs", t > 10 ? 5000 : t > 5 ? 6000 : 4000}};
+    auto even = steady;
+    even.insert("samples", samples);
+    CHECK(contains(nvmeLoad({even}), "5000 MB/s") && !contains(nvmeLoad({even}), "6000 MB/s"));
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    powerAndChanges();
+    hardwareBehind();
+    abComparison();
+    nvmeDrives();
+    limitLog();
+    fanResponse();
+    memoryModules();
+    gpuLink();
+    adapterLoss();
+    limitSources();
+    savedObservation();
+    sleepCycles();
+    wmiEvents();
+    experimentJournal();
+    loadTest();
+    return testFailures != 0;
 }

@@ -215,10 +215,8 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     v->addWidget(summaryView_, 1);
 
     table_ = new QTreeWidget;
-    table_->setHeaderLabels({QStringLiteral("Disk"), QStringLiteral("Model"), QStringLiteral("Temp"), QStringLiteral("Life Used"),
-                             QStringLiteral("Spare"), QStringLiteral("Media errors"), QStringLiteral("Media, 30 days"),
-                             QStringLiteral("Unsafe shutdowns"), QStringLiteral("Written"), QStringLiteral("Critical"),
-                             QStringLiteral("Self-test")});
+    table_->setHeaderLabels({tr("Disk"), tr("Model"), tr("Temp"), tr("Life Used"), tr("Spare"), tr("Media errors"), tr("Media, 30 days"),
+                             tr("Unsafe shutdowns"), tr("Written"), tr("Critical"), tr("Self-test")});
     table_->setRootIsDecorated(false);
     table_->setAlternatingRowColors(true);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -318,10 +316,10 @@ void SmartPage::render(const QJsonArray &disks, const QStringList &alerts, const
         const auto crit = smart::counter(d, "critical_warning");
         const QJsonValue passedV = d.value(QStringLiteral("passed"));
 
-        const QString spareTxt = spare ? num(spare, QStringLiteral(" %")) + (threshold ? QStringLiteral(" (min %1)").arg(*threshold) : QString())
+        const QString spareTxt = spare ? num(spare, QStringLiteral(" %")) + (threshold ? tr(" (min %1)").arg(*threshold) : QString())
                                        : QStringLiteral("—");
         const QString deltaTxt = delta ? (*delta > 0 ? QStringLiteral("+%1").arg(qlonglong(*delta)) : countText(delta)) : QStringLiteral("—");
-        const QString passedTxt = passedV.isBool() ? (passedV.toBool() ? QStringLiteral("PASSED") : QStringLiteral("FAILED")) : QStringLiteral("—");
+        const QString passedTxt = passedV.isBool() ? (passedV.toBool() ? tr("PASSED") : tr("FAILED")) : QStringLiteral("—");
 
         auto *it = new QTreeWidgetItem({dev, d.value(QStringLiteral("model")).toString(), num(temp, QStringLiteral(" °C")),
                                         num(life, QStringLiteral(" %")), spareTxt, countText(media), deltaTxt,

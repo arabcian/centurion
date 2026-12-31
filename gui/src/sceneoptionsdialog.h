@@ -1,5 +1,5 @@
 #pragma once
-// Scene options of the Experimental interface: card, layers, devices, commands and temperature control of one scene.
+// Scene options: card, layers, devices, commands and temperature control of one scene.
 // Works on a copy of the scene's "studio" object: a key that is not touched keeps its value as it was stored.
 #include "scenes.h"
 #include <QDialog>

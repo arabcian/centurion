@@ -19,7 +19,7 @@
 //!       rule: {"dir": "in|out", "action": "allow|block|reject", "proto": "tcp|udp|any", "ports": "80, 8000-8100",
 //!              "remote": "lan | address, cidr, range", "iface": "wg*", "note": text, "enabled": bool}
 //!     {"op":"fw_inspect"}   the live table, hit counters and other filter chains on the same hooks
-//!     {"op":"clear_log"}  {"op":"clear_conn_log"}
+//!     {"op":"clear_log"}  {"op":"clear_conn_log"}  {"op":"clear_traffic"}
 //! Rule changes are written to /etc/centurion/netguard.json and the
 //! running daemon is told to reload (SIGHUP).
 

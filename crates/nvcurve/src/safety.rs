@@ -51,20 +51,6 @@ pub fn validate_write(deltas: &BTreeMap<i64, i64>, max_delta_khz: i64) -> Vec<St
     errs
 }
 
-/// Warn when a delta would push a point's effective frequency below 0.
-pub fn check_negative_freq_warnings(deltas: &BTreeMap<i64, i64>, vfp_freqs_khz: &[i64],
-                                    current_offsets_khz: Option<&[i64]>) -> Vec<String> {
-    deltas.iter().filter_map(|(&p, &d)| {
-        let idx = usize::try_from(p).ok()?;
-        let base = *vfp_freqs_khz.get(idx)?;
-        if base == 0 { return None; }
-        let cur = current_offsets_khz.and_then(|c| c.get(idx).copied()).unwrap_or(0);
-        let eff = base + (d - cur);
-        (eff < 0).then(|| format!("Point {p}: delta {:+.0} MHz would produce effective frequency \
-                                    {:.0} MHz — driver will clamp to 0.", mhz(d), mhz(eff)))
-    }).collect()
-}
-
 /// Upper bound for the core cap compensation (profile field gpu_clock_comp_mhz).
 pub const MAX_CLOCK_COMP_MHZ: i64 = 500;
 
@@ -157,12 +143,5 @@ mod tests {
         assert!(validate_write(&d, 1_000_000).is_empty());
         d.insert(10, -2_000_001);
         assert!(validate_write(&d, 1_000_000)[0].contains("floor"));
-    }
-    #[test]
-    fn negative_freq() {
-        let mut d = BTreeMap::new();
-        d.insert(0, -600_000);
-        let w = check_negative_freq_warnings(&d, &[500_000], None);
-        assert_eq!(w.len(), 1);
     }
 }

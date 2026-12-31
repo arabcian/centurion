@@ -95,11 +95,27 @@ static void sceneEvidence() {
     check(!tuneoutcome::scene(QJsonObject{{"ok",false},{"error","unapproved"}},"omitted").accepted);
 }
 
+// The receipts of a reply: put back, written (each with its places), the defaults, rolled back.
+static void replyReceipts() {
+    const QJsonObject reply{{"restored",QJsonObject{{"per_key",QJsonArray{match("a")}}}},
+        {"results",QJsonArray{QJsonObject{{"key","b"},{"ok",true},{"per_key",QJsonArray{match("b.0"),"no row"}}},"no result"}},
+        {"applied",QJsonArray{match("c")}},{"rollback_per_key",QJsonArray{match("d")}}};
+    const auto text = [&](const char *op) {
+        QStringList out;
+        for (const auto &v : tunejournal::receipts(op,reply)) out << v.toObject().value("phase").toString() + ':' + v.toObject().value("key").toString();
+        return out.join(' ');
+    };
+    check(text("apply")=="restore:a :b :b.0 rollback:d");
+    check(text("restore_defaults")=="restore:a :b :b.0 :c rollback:d");
+    check(tunejournal::receipts("apply",{}).isEmpty());
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc,argv);
     applyEvidence();
     restoreEvidence();
     sceneEvidence();
+    replyReceipts();
     QTemporaryDir dir; check(dir.isValid()); const auto path=dir.filePath("journal.json");
     QJsonObject record{{"id","one"},{"reply","pending"},{"requested",QJsonObject{{"cpu.epp","performance"}}}};
     check(tunejournal::store(path,record,false));

@@ -9,8 +9,8 @@
 //!   written only to that hardware, under its new address if it moved.
 //! * What a preset writes is recorded in the journal like any other change, so "restore" undoes it.
 
-use crate::testing_journal::{self as journal, Change, Hardware, Journal};
-use crate::testing_knobs::{self as knobs, LOCK};
+use crate::testing_journal::{self as journal, Change, Hardware, Journal, LOCK};
+use crate::testing_knobs as knobs;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -147,12 +147,7 @@ fn enable_service() -> bool {
 fn open() -> Result<(impl Sized, Journal), String> {
     let lock = crate::helper_lock(LOCK)?;
     let mut journal = Journal::load();
-    if let Some(trial) = &journal.trial {
-        if trial.deadline_ms > journal::boot_ms() { return Err("Keep or revert the previous change first".into()); }
-        let result = journal.revert_trial(&knobs::Sysfs);
-        journal.save()?;
-        result?;
-    }
+    journal.finish_trial(&knobs::Sysfs, &Journal::save)?;
     Ok((lock, journal))
 }
 

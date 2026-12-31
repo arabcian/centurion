@@ -32,7 +32,23 @@ private:
     void giveMenuToDesktop();
     void openCard();
     bool menuOpen() const;
+    void addSceneMenu();
+    void addPowerMenu();
+    void addCpuProfiles(QMenu *menu, const QStringList &names, const char *area, const QString &title);
+    void addCpuCurveMenu();
+    void addUndervoltMenu();
+    void addGpuCurveMenu();
+    void addOptimizationsMenu();
     void addLightingMenu();
+    void addFanMenu();
+    void addHealthEntry();
+    void addWindowEntries();
+    // The constructor: what the tray listens to.
+    void watchLightingAccess();
+    void watchAlertFiles();
+    void setUpQuickPanel();
+    void watchPages();
+    void watchScenes();
     /// The menu opens and closes: the keyboard's administrator rights taken from it end a minute after.
     void followMenu(QMenu *menu);
     enum class Lights { Keep, Off, On, Other };  // Other: the level is not known before the keyboard is read

@@ -1,4 +1,5 @@
 #include "smutelemetrytab.h"
+#include "guisettings.h"
 #include "smartwatch.h"
 #include "onscreen.h"
 
@@ -68,8 +69,7 @@ const auto zenMaster = QStringLiteral("ZenMaster");
 const auto svi3 = QStringLiteral("ZenStates-Core SVI3 block");
 
 QSettings settings() {
-    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"),
-                     QStringLiteral("gui"));
+    return guisettings::open();
 }
 
 QString smuSheet() {

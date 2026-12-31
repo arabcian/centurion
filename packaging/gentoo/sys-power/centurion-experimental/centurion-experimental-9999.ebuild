@@ -237,7 +237,10 @@ src_test() {
 			local -x VK_DRIVER_FILES="${VK_DRIVER_FILES:+${VK_DRIVER_FILES}:}${icd}"
 		done
 	fi
-	cargo_src_test
+	# In a folder of their own and without LTO: fat LTO for every test program
+	# takes longer than the package itself.
+	CARGO_TARGET_DIR="${S}/target/tests" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+		cargo_src_test
 	# The GUI tests create a QApplication.
 	local -x QT_QPA_PLATFORM=offscreen
 	cmake_src_test
@@ -261,7 +264,7 @@ src_install() {
 	dobin "${r}"/{nvcurve,centurion-gamemode,centurion-intel-uv,centurion-autotune,centurion-calibrate,centurion-display,centurion-export,centurion-cooltest,centurion-gpustress,centurion-cpustress}
 	use netguard && dobin "${r}"/centurion-netguard
 	_centurion_subst packaging/centurion-safe-mode "${T}"/centurion-safe-mode
-	dobin "${T}"/centurion-safe-mode
+	dobin "${T}"/centurion-safe-mode packaging/centurion-purge
 	# Hardware report: the script and the monitor it starts stay side by side.
 	exeinto /usr/libexec/centurion/collect
 	doexe lpm-collect.sh centurion-monitor.py
@@ -372,4 +375,15 @@ pkg_postinst() {
 pkg_postrm() {
 	xdg_pkg_postrm
 	udev_reload
+
+	if [[ -z ${REPLACED_BY_VERSION} ]]; then
+		elog "Removed. Left in place (delete by hand; centurion-purge, run before the removal, lets you choose):"
+		elog "  /etc/centurion, /etc/nvcurve   presets, boot profiles, network guard rules, GPU curves"
+		elog "  /var/lib/centurion             BIOS memory-timing backups (AodSetupRpl-*: keep these), calibration,"
+		elog "                                 boot history, kernel logs of crashes, data used per program and day"
+		elog "  /var/log/centurion             write log, network guard and connection logs"
+		elog "  /var/cache/centurion           probed values"
+		elog "  per user: ~/.config/centurion, ~/.config/ryzen-curve-optimizer, ~/.local/state/centurion,"
+		elog "            ~/.local/share/centurion, ~/.cache/centurion (settings, Health, process and game history)"
+	fi
 }

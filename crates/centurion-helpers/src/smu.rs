@@ -176,23 +176,17 @@ pub trait Smn {
     fn wr(&mut self, addr: u32, val: u32) -> io::Result<()>;
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Kmod, Pci }
-
-fn raw_co_available(kind: Kind, ryzen_smu_present: bool) -> bool {
-    kind == Kind::Pci && !ryzen_smu_present
-}
-
 fn ryzen_smu_present() -> bool {
     [KMOD_DIR, "/sys/module/ryzen_smu"].into_iter().any(|path| {
         !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
     })
 }
 
+/// The PCI config window of the root complex. Only for a system without ryzen_smu: `Smu::open` uses the
+/// driver's mailbox when it is loaded, and the raw path stops as soon as the driver appears.
 pub struct Bus {
-    kind: Kind,
     dev: File,
-    lock: File, // shared /run/lock/access_pci.lock; the smn path also locks its descriptor (memory_spd)
+    lock: File, // shared /run/lock/access_pci.lock
 }
 
 struct Guard(libc::c_int);
@@ -269,11 +263,6 @@ fn open_lock() -> Result<File, String> {
 
 impl Bus {
     pub fn open() -> Result<Bus, String> {
-        if kmod_usable() {
-            if let Ok(dev) = OpenOptions::new().read(true).write(true).custom_flags(libc::O_CLOEXEC).open(format!("{KMOD_DIR}/smn")) {
-                return Ok(Bus { kind: Kind::Kmod, dev, lock: open_lock()? });
-            }
-        }
         if lockdown_active() == Some(true) {
             return Err("kernel lockdown is active (Secure Boot): user-space PCI config writes are blocked; \
                         load a signed ryzen_smu >= 0.1.9".into());
@@ -287,57 +276,24 @@ impl Bus {
         if u16::from_le_bytes([id[0], id[1]]) != 0x1022 || id[11] != 0x06 || id[10] != 0x00 {
             return Err("00:00.0 is not an AMD host bridge; refusing to use its config space".into());
         }
-        Ok(Bus { kind: Kind::Pci, dev, lock: open_lock()? })
+        Ok(Bus { dev, lock: open_lock()? })
     }
 
-    pub fn backend(&self) -> &'static str { if self.kind == Kind::Kmod { "ryzen_smu smn" } else { "pci" } }
-
-    /// Shared tool lock first, then (smn path) the smn inode that memory_spd also locks.
-    fn guard(&self) -> Result<(Guard, Option<Guard>), String> {
-        let g = lock_bounded(&self.lock)?;
-        let s = if self.kind == Kind::Kmod { Some(lock_bounded(&self.dev)?) } else { None };
-        Ok((g, s))
-    }
+    fn guard(&self) -> Result<Guard, String> { lock_bounded(&self.lock) }
 }
 
 impl Smn for Bus {
     fn rd(&mut self, addr: u32) -> io::Result<u32> {
         let mut b = [0u8; 4];
-        match self.kind {
-            Kind::Kmod => {
-                // The smn result slot belongs to the last writer (ryzen_smu >= 0.1.9 returns EAGAIN
-                // to anyone else); a tool outside our flock can steal it between the two steps.
-                let mut attempt = 0;
-                loop {
-                    self.dev.write_all_at(&addr.to_le_bytes(), 0)?;
-                    match self.dev.read_exact_at(&mut b, 0) {
-                        Err(e) if attempt < 3 && is_race(&e) => attempt += 1,
-                        r => break r?,
-                    }
-                }
-            }
-            Kind::Pci => {
-                self.dev.write_all_at(&(addr & !3).to_le_bytes(), NB_INDEX)?;
-                self.dev.read_exact_at(&mut b, NB_DATA)?;
-            }
-        }
+        self.dev.write_all_at(&(addr & !3).to_le_bytes(), NB_INDEX)?;
+        self.dev.read_exact_at(&mut b, NB_DATA)?;
         Ok(u32::from_le_bytes(b))
     }
 
     fn wr(&mut self, addr: u32, val: u32) -> io::Result<()> {
         mailbox_register(addr)?;
-        match self.kind {
-            Kind::Kmod => {
-                let mut buf = [0u8; 8];
-                buf[..4].copy_from_slice(&addr.to_le_bytes());
-                buf[4..].copy_from_slice(&val.to_le_bytes());
-                self.dev.write_all_at(&buf, 0)
-            }
-            Kind::Pci => {
-                self.dev.write_all_at(&addr.to_le_bytes(), NB_INDEX)?;
-                self.dev.write_all_at(&val.to_le_bytes(), NB_DATA)
-            }
-        }
+        self.dev.write_all_at(&addr.to_le_bytes(), NB_INDEX)?;
+        self.dev.write_all_at(&val.to_le_bytes(), NB_DATA)
     }
 }
 
@@ -621,7 +577,7 @@ impl Smu {
         }
         let raw = Bus::open().and_then(|mut bus| {
             let g = bus.guard()?;
-            if !raw_co_available(bus.kind, ryzen_smu_present()) {
+            if ryzen_smu_present() {
                 return Err("ryzen_smu became available while opening the raw mailbox; retry with the kernel driver".into());
             }
             selftest(&mut bus, spec.mbox, SMU_TIMEOUT)?;
@@ -636,7 +592,7 @@ impl Smu {
 
     pub fn spec(&self) -> &'static Spec { self.spec }
     pub fn backend(&self) -> &'static str {
-        match &self.link { Link::Driver(_) => "ryzen_smu mailbox", Link::Raw(b) => b.backend() }
+        match &self.link { Link::Driver(_) => "ryzen_smu mailbox", Link::Raw(_) => "pci" }
     }
 
     fn transact(&mut self, opcode: u32, arg0: u32) -> Result<u32, SmuError> {
@@ -644,7 +600,7 @@ impl Smu {
             Link::Driver(d) => d.transact(opcode, arg0, false, None).map(|(status, _)| status),
             Link::Raw(bus) => {
                 let _g = bus.guard().map_err(SmuError::Fatal)?;
-                if !raw_co_available(bus.kind, ryzen_smu_present()) {
+                if ryzen_smu_present() {
                     return Err(SmuError::Fatal("ryzen_smu became available; refusing raw mailbox access".into()));
                 }
                 mailbox(bus, self.spec.mbox, opcode, arg0, SMU_TIMEOUT)
@@ -683,14 +639,6 @@ impl Smu {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn raw_co_stops_when_a_kernel_driver_appears() {
-        assert!(super::raw_co_available(super::Kind::Pci, false));
-        assert!(!super::raw_co_available(super::Kind::Pci, true));
-        assert!(!super::raw_co_available(super::Kind::Kmod, false));
-        assert!(!super::raw_co_available(super::Kind::Kmod, true));
-    }
-
     use super::*;
     use std::collections::HashMap;
 
@@ -913,7 +861,7 @@ mod tests {
 
     #[test]
     fn gui_co_floor_matches_specs() {
-        // gui/src/ryzentab.h coFloorFor(): -30 for family 0x19 models 80/64/68, -50 otherwise. Keep both in step.
+        // gui/src/ryzentopology.h coFloorFor(): -30 for family 0x19 models 80/64/68, -50 otherwise. Keep both in step.
         let gui = |family: u32, model: u32| if family == 0x19 && matches!(model, 80 | 64 | 68) { -30 } else { -50 };
         for family in [0x19, 0x1A] {
             for model in 0..256 {
@@ -922,7 +870,7 @@ mod tests {
                 }
             }
         }
-        let header = include_str!("../../../gui/src/ryzentab.h");
+        let header = include_str!("../../../gui/src/ryzentopology.h");
         assert!(header.contains("family == 0x19 && (model == 80 || model == 64 || model == 68) ? -30 : -50"));
     }
 

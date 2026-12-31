@@ -3,19 +3,15 @@
 #include "amdgputab.h"
 #include "reactivelighting.h"
 #include "platformprofile.h"
-#include <QFormLayout>
-#include <QColorDialog>
 #include <QPainter>
-#include <QRegularExpression>
-#include <QDoubleSpinBox>
 #include "presetstorage.h"
+#include "scenechecks.h"
 #include "scenestab.h"
 #include "sceneicons.h"
 #include "scenepolicy.h"
 #include "sceneoptionsdialog.h"
 #include "scenerulesdialog.h"
 #include "consolelog.h"
-#include "diagsources.h"
 #include "profilediff.h"
 #include "privileged.h"
 #include "lighting.h"
@@ -31,6 +27,7 @@
 #include "ryzenadvanced.h"
 #include "shortcuts.h"
 #include "theme.h"
+#include "userhelper.h"
 #include "experimentalui.h"
 #include "pageparts.h"
 #include "sceneflow.h"
@@ -38,7 +35,6 @@
 #include <QJsonDocument>
 #include <QCheckBox>
 #include <QColor>
-#include <QFile>
 #include <QFileInfo>
 #include <optional>
 #include <QProcess>
@@ -57,7 +53,6 @@
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QDateTime>
-#include <QTreeWidget>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QHeaderView>
@@ -73,7 +68,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
-#include <QSet>
 #include <QListWidget>
 #include <QMenu>
 #include <QToolButton>
@@ -90,12 +84,9 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QThreadPool>
-#include <QFutureWatcher>
-#include <QCryptographicHash>
 #include <QScrollBar>
 #include <sys/stat.h>
 #include <cerrno>
-#include <QPromise>
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QScrollArea>
@@ -151,7 +142,7 @@ static QString shortened(const QString &detail) { return detail.size() > 160 ? d
 
 SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
     connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
-        history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
+        history_.append(sceneevents::Event{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
                                   detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
         if (history_.size() > 200) history_.removeFirst();
         // Only the last apply: lastComponents() hold its steps, not those of an older transaction.
@@ -412,6 +403,16 @@ private:
     const Side sides_[2];
     const QList<QWidget *> first_, last_, both_;
 };
+
+/// Colour and sign of how a step ended.
+const char *ink(sceneapplysummary::Bucket b) {
+    using sceneapplysummary::Bucket;
+    return b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
+}
+QString mark(sceneapplysummary::Bucket b) {
+    using sceneapplysummary::Bucket;
+    return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
+}
 }  // namespace
 
 /// The last apply: a ring with the share of steps that went through, how each kind ended, the names of the steps that
@@ -520,13 +521,6 @@ private:
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         return l;
     }
-    static const char *ink(sceneapplysummary::Bucket b) {
-        return b == sceneapplysummary::Bucket::Applied ? theme::OK : b == sceneapplysummary::Bucket::Failed ? theme::DANGER : theme::WARN;
-    }
-    static QString mark(sceneapplysummary::Bucket b) {
-        using sceneapplysummary::Bucket;
-        return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
-    }
     dials::Ring *ring_;
     QLabel *head_, *counts_, *fine_, *plain_, *none_;
     QPushButton *trouble_;  // opens details_
@@ -565,7 +559,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         if (filling_) return;
         QStringList order;
         for (int i=0; i<list_->count(); ++i) order << list_->item(i)->data(Qt::UserRole).toString();
-        QSettings(scenes::dir()+"/.cards.ini",QSettings::IniFormat).setValue("order",order);
+        scenes::setCardOrder(order);
     });
     connect(sceneSearch_, &QLineEdit::textChanged, this, &ScenesTab::filterList);
     list_->setFrameShape(QFrame::NoFrame);
@@ -946,9 +940,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
         if (hasUnappliedChanges()) { setStatus(tr("Save or discard edits first."),theme::WARN); return; }
         const auto n = loaded_.name;
-        QSettings settings(scenes::dir()+"/.cards.ini",QSettings::IniFormat);
-        settings.setValue("locks/"+n,!scenes::locked(n));
-        settings.sync();
+        scenes::setLocked(n, !scenes::locked(n));
         reloadList(n);
         updateDirty();
     });
@@ -972,346 +964,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     apply_->setToolTip(tr("Saves the scene if changed, then applies it"));
     auto *execution = new QPushButton(tr("Execution Log…"));
     if (eb) for (QPushButton *b : {save_, preview_, execution}) eb->addWidget(b);
-    connect(execution, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("sceneExecution")); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
-        auto *layout = new QVBoxLayout(&dlg);
-        auto *hint = new QLabel(tr("Actual transaction callbacks. A successful helper response is not independent hardware readback."));
-        hint->setWordWrap(true); layout->addWidget(hint);
-        auto *filters = new QHBoxLayout;
-        auto *all = new QCheckBox(tr("Show all events")); filters->addWidget(all);
-        auto *gameOnly = new QCheckBox(tr("Game Launch only")); filters->addWidget(gameOnly);
-        filters->addStretch(); layout->addLayout(filters);
-        auto *tree = new QTreeWidget; tree->setColumnCount(4);
-        tree->setHeaderLabels({tr("Time / Scene"),tr("Step"),tr("Result"),tr("Details")});
-        tree->setAlternatingRowColors(true); tree->header()->setSectionResizeMode(QHeaderView::Interactive);
-        tree->header()->resizeSection(0,210); tree->header()->resizeSection(1,130); tree->header()->resizeSection(2,180); tree->header()->setStretchLastSection(true);
-        layout->addWidget(tree,1);
-        auto *detail = new QPlainTextEdit; detail->setReadOnly(true); detail->setMaximumHeight(130); layout->addWidget(detail);
-        connect(tree,&QTreeWidget::currentItemChanged,&dlg,[detail](QTreeWidgetItem *it,QTreeWidgetItem *){detail->setPlainText(it?it->data(0,Qt::UserRole).toString():QString());});
-        const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
-        tree->setUniformRowHeights(true);
-        detail->setLineWrapMode(QPlainTextEdit::NoWrap);
-        using StepEvent = SceneTabState::StepEvent;
-        // Atomic replacements of the same length can share a millisecond timestamp.
-        struct Stamp {
-            quint64 device = 0, inode = 0;
-            qint64 size = 0, seconds = 0, nanos = 0;
-            bool operator==(const Stamp &) const = default;
-        };
-        struct History {
-            QList<QList<StepEvent>> archived;
-            QList<StepEvent> games;
-            QList<Stamp> logs;
-            std::optional<Stamp> game;
-            bool logsChanged = false, gameChanged = false, retry = false;
-        };
-        // No widget references cross the thread boundary. Reuse each source
-        // independently, retaining the last good snapshot on a transient failure.
-        const auto load = [gameHistory](const History &previous, const auto &stopped) {
-            History result;
-            const auto stamp = [](const QString &path) -> std::optional<Stamp> {
-                struct stat st{};
-                if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
-                    if (errno == ENOENT) return Stamp{};
-                    return std::nullopt;
-                }
-                if (!S_ISREG(st.st_mode)) return std::nullopt;
-                return Stamp{quint64(st.st_dev), quint64(st.st_ino), qint64(st.st_size),
-                             qint64(st.st_mtim.tv_sec), qint64(st.st_mtim.tv_nsec)};
-            };
-            if (stopped()) return result;
-            const auto log = diagsrc::savedLogPath(diagsrc::SavedLog::SceneTransactions);
-            const auto current = stamp(log), rotated = stamp(log + QStringLiteral(".1"));
-            if (current && rotated) result.logs = {*current, *rotated};
-            else result.retry = true;
-            if (!result.logs.isEmpty() && result.logs != previous.logs) {
-                QList<QJsonObject> recent;
-                const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
-                    [&](const QString &line, bool) {
-                        const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
-                        const auto id = record["transaction_id"].toString();
-                        if (id.isEmpty() || !record["t"].isDouble()) return false;
-                        recent.append(record);
-                        // Up to 200 live events can shadow saved transactions.
-                        if (recent.size() > 300) recent.removeFirst();
-                        return true;
-                    }, {}, stopped);
-                result.logsChanged = std::none_of(coverage.begin(), coverage.end(), [](const auto &file) {
-                    return file.state == diagsrc::LogFileState::Unreadable;
-                });
-                if (!result.logsChanged) {
-                    result.retry = true;
-                    // On first open show whichever file was readable. Do not
-                    // replace a complete cached archive with a partial scan.
-                    if (previous.logs.isEmpty() && previous.archived.isEmpty() && !recent.isEmpty()) {
-                        result.logsChanged = true;
-                        result.logs.clear();
-                    } else recent.clear();
-                }
-                for (const auto &record : std::as_const(recent)) {
-                    if (stopped()) return result;
-                    const auto id = record["transaction_id"].toString();
-                    const auto scene = record["scene"].toString();
-                    const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
-                    auto &transaction = result.archived.emplaceBack();
-                    // A deferred GPU completion is a component event, not a second scene apply.
-                    if (!record["event"].toString().startsWith(QLatin1String("deferred_")))
-                        transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
-                    for (const auto &value : record["components"].toArray()) {
-                        const auto component = value.toObject();
-                        transaction.append(StepEvent{time, id, scene, component["step"].toString(),
-                                                component["state"].toString(), component["detail"].toString()});
-                    }
-                    if (transaction.isEmpty()) result.archived.removeLast();
-                }
-            }
-            if (stopped()) return result;
-            result.game = stamp(gameHistory);
-            if (!result.game) { result.retry = true; return result; }
-            if (result.game != previous.game) {
-                if (*result.game == Stamp{}) {
-                    result.gameChanged = true;
-                    return result;
-                }
-                const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
-                const auto document = data ? QJsonDocument::fromJson(*data) : QJsonDocument{};
-                if (!document.isArray()) { result.retry = true; return result; }
-                result.gameChanged = true;
-                const auto records = document.array();
-                QHash<QByteArray, int> duplicates;
-                for (qsizetype i = std::max<qsizetype>(0, records.size() - 100); i < records.size(); ++i) {
-                    if (stopped()) return result;
-                    const auto record = records.at(i).toObject();
-                    const auto phase = record["phase"].toString();
-                    if (!record["ok"].isBool() || !record["t"].isDouble()) continue;
-                    const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
-                    const auto reason = record["reason"].toString().section('/', 0, 0);
-                    const auto rule = record["reason"].toString().section('/', 1, 1);
-                    QString source;
-                    if (phase == "enter") source = tr("Game Launch · game start");
-                    else if (phase == "PRE" || phase == "POST") source = QStringLiteral("Game Launch · ") + phase;
-                    else if (phase != "return") continue;
-                    else if (reason == "pre_failed") source = tr("Game Launch · start failed, reverting scene");
-                    else if (reason == "orphan") source = tr("Game Launch · launcher gone, no POST");
-                    else if (reason == "post") source = tr("Game Launch · last game closed");
-                    else source = tr("Game Launch · scene restored (reason unknown)");
-                    if (rule == "on_ac") source += tr(" · AC power");
-                    if (rule == "on_battery") source += tr(" · battery power");
-                    if (rule == "before_game") source += tr(" · previous scene");
-                    const auto scene = record["scene"].toString();
-                    const auto from = record["from"].toString();
-                    if (!from.isEmpty()) source += QStringLiteral(" · %1 → %2").arg(from, scene);
-                    const auto pid = record["owner_pid"].toInteger();
-                    if (pid > 0) source += QStringLiteral(" · PID %1").arg(pid);
-                    const auto detail = record["detail"].toString();
-                    if (!detail.isEmpty()) source += QStringLiteral(" · ") + detail;
-                    // Array indices shift as old events roll off the history.
-                    const auto hash = QCryptographicHash::hash(QJsonDocument(record).toJson(QJsonDocument::Compact),
-                                                               QCryptographicHash::Sha256).toHex();
-                    const auto id = QStringLiteral("game-launch-%1-%2").arg(QString::fromLatin1(hash)).arg(duplicates[hash]++);
-                    result.games.append(StepEvent{time, id, scene, {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
-                    for (const auto &v : record["steps"].toArray()) {
-                        const auto part = v.toObject();
-                        if (!part["ok"].isBool() || part["step"].toString().isEmpty()) continue;
-                        const auto stepResult = !part["ok"].toBool() ? QStringLiteral("failed")
-                            : part["skipped"].toBool() ? QStringLiteral("skipped")
-                            : part["pending"].toBool() ? QStringLiteral("deferred_pending") : QStringLiteral("returned_unverified");
-                        result.games.append(StepEvent{time, id, scene, part["step"].toString(), stepResult, part["detail"].toString()});
-                    }
-                }
-            }
-            return result;
-        };
-        History cache;
-        // Only expanded groups need child widgets. The detail pane keeps the full
-        // text even when the visible row uses a short single-line preview.
-        QHash<QTreeWidgetItem *, QList<QPair<StepEvent, QString>>> pending;
-        QFutureWatcher<History> watcher;
-        connect(tree, &QTreeWidget::itemExpanded, &watcher, [&pending](QTreeWidgetItem *group) {
-            const auto rows = pending.take(group);
-            for (const auto &row : rows) {
-                const auto &e = row.first;
-                auto *item = new QTreeWidgetItem(group, {e.time.section('T', 1), scenes::stepLabel(e.step), row.second, e.detail.left(256).section('\n', 0, 0)});
-                item->setToolTip(3, e.detail);
-                item->setData(0, Qt::UserRole, e.detail);
-                if (e.state == "failed" || e.state == "approval_required" || e.state == "restore_failed" || e.state == "deferred_failed")
-                    item->setForeground(2, QColor(theme::DANGER));
-            }
-        });
-        QTimer redraw;
-        redraw.setSingleShot(true);
-        redraw.setInterval(75);
-        const auto refresh = [this, tree, all, gameOnly, &cache, &redraw, &pending] {
-            redraw.stop();
-            QSet<QString> expanded;
-            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-                const auto *item = tree->topLevelItem(i);
-                if (item->isExpanded()) expanded.insert(item->toolTip(0));
-            }
-            auto *selected = tree->currentItem();
-            auto *parent = selected && selected->parent() ? selected->parent() : selected;
-            const auto selectedId = parent ? parent->toolTip(0) : QString{};
-            const auto selectedStep = selected && selected != parent ? selected->text(1) : QString{};
-            const auto selectedTime = selected ? selected->text(0) : QString{};
-            const auto selectedDetail = selected ? selected->data(0, Qt::UserRole) : QVariant{};
-            const auto scroll = tree->verticalScrollBar()->value();
-            const bool initial = tree->topLevelItemCount() == 0;
-            pending.clear();
-            QList<StepEvent> events;
-            if (!gameOnly->isChecked()) {
-                events = state_->history_;
-                // The live list keeps the last 200 events: a transaction whose start fell off it is
-                // incomplete there, so its saved record is shown instead.
-                QSet<QString> liveStarted, saved;
-                for (const auto &event : std::as_const(events)) if (event.state == "started") liveStarted.insert(event.id);
-                for (const auto &transaction : cache.archived) saved.insert(transaction.constFirst().id);
-                events.removeIf([&](const StepEvent &event) { return saved.contains(event.id) && !liveStarted.contains(event.id); });
-                QSet<QString> liveIds;
-                for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
-                qsizetype start = cache.archived.size();
-                int remaining = 100;
-                while (start > 0 && remaining > 0) {
-                    if (!liveIds.contains(cache.archived.at(--start).constFirst().id)) --remaining;
-                }
-                for (; start < cache.archived.size(); ++start) {
-                    const auto &transaction = cache.archived.at(start);
-                    if (!liveIds.contains(transaction.constFirst().id)) events.append(transaction);
-                }
-            }
-            events.append(cache.games);
-            // All three sources use local Qt::ISODate with second resolution.
-            // Compare the fixed-width timestamps directly, preserving step order.
-            std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
-                return a.time < b.time;
-            });
-            QHash<QString, QTreeWidgetItem *> groups;
-            QList<QTreeWidgetItem *> roots;
-            QHash<QString, QString> labels;
-            QHash<QString, QString> terminalStates;
-            QHash<QString, QHash<QString, QString>> deferredStates;
-            for (const auto &e : std::as_const(events)) {
-                // Keep the latest disposition for each deferred component even
-                // if the user's filter hides an intermediate event.
-                if (e.step.isEmpty()) terminalStates.insert(e.id, e.state);
-                else if (e.state.startsWith(QLatin1String("deferred_")))
-                    deferredStates[e.id].insert(e.step, e.state);
-                const bool routine = e.state == "not_needed" || e.state == "running" || e.state == "returned_ok"
-                    || e.state == "deferred_running" || e.state == "restoring" || e.state == "restore_returned_ok";
-                if (!all->isChecked() && routine) continue;
-                auto *group = groups.value(e.id, nullptr);
-                if (!group) {
-                    group = new QTreeWidgetItem(QStringList{e.time + QStringLiteral("  ·  ") + e.scene});
-                    group->setToolTip(0, e.id);
-                    group->setData(0, Qt::UserRole, e.id);
-                    groups.insert(e.id, group);
-                    roots.append(group);
-                }
-                if (!labels.contains(e.state)) {
-                    const bool unverified = e.state == "returned_ok" || e.state == "returned_unverified" || e.state == "deferred_returned_unverified";
-                    labels.insert(e.state, unverified ? tr("Returned (not verified)") : scenes::outcomeLabel(e.state));
-                }
-                const QString label = labels.value(e.state);
-                if (e.step.isEmpty()) {
-                    group->setText(2, label);
-                    if (!e.detail.isEmpty()) {
-                        group->setText(3, e.detail.left(256));
-                        group->setData(0, Qt::UserRole, e.detail);
-                    }
-                    if (e.state == "partial" || e.state == "partial_rollback" || e.state == "interrupted")
-                        group->setForeground(2, QColor(theme::WARN));
-                } else {
-                    group->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
-                    pending[group].append(qMakePair(e, label));
-                }
-            }
-            // The saved initial receipt can say "pending" even when a later
-            // component event completed. Reflect its final disposition in
-            // the group heading as well as the expanded component rows.
-            for (auto it = deferredStates.cbegin(); it != deferredStates.cend(); ++it) {
-                auto *group = groups.value(it.key());
-                if (!group) continue;
-                const auto original = terminalStates.value(it.key());
-                if (original != QLatin1String("deferred_pending") && original != QLatin1String("returned_unverified")) continue;
-                bool failure = false, waiting = false;
-                for (const auto &state : it.value()) {
-                    failure |= state == QLatin1String("deferred_failed") || state == QLatin1String("deferred_skipped")
-                            || state == QLatin1String("deferred_superseded");
-                    waiting |= state == QLatin1String("deferred_pending") || state == QLatin1String("deferred_running");
-                }
-                if (failure) {
-                    group->setText(2, scenes::outcomeLabel(QStringLiteral("partial")));
-                    group->setForeground(2, QColor(theme::WARN));
-                } else if (!waiting) {
-                    group->setText(2, tr("Returned (not verified)"));
-                }
-            }
-            tree->setUpdatesEnabled(false);
-            tree->clear();
-            tree->addTopLevelItems(roots);
-            for (const auto &id : std::as_const(expanded))
-                if (auto *group = groups.value(id)) group->setExpanded(true);
-            if (initial && !roots.isEmpty()) roots.constLast()->setExpanded(true);
-            if (auto *group = groups.value(selectedId)) {
-                auto *target = group;
-                if (!selectedStep.isEmpty()) {
-                    for (int i = 0; i < group->childCount(); ++i) {
-                        auto *row = group->child(i);
-                        if (row->text(1) == selectedStep && row->text(0) == selectedTime
-                            && row->data(0, Qt::UserRole) == selectedDetail) { target = row; break; }
-                    }
-                }
-                tree->setCurrentItem(target);
-            }
-            if (!initial) tree->verticalScrollBar()->setValue(scroll);
-            tree->setUpdatesEnabled(true);
-        };
-        QTimer poll;
-        poll.setSingleShot(true);
-        connect(&poll, &QTimer::timeout, &watcher, [&watcher, &cache, load] {
-            auto promise = std::make_shared<QPromise<History>>();
-            promise->start();
-            watcher.setFuture(promise->future());
-            // Health sweeps, SMART probes and other blocking jobs share the global pool. Queued
-            // behind them this ~5 ms read waited for seconds. One private thread also keeps a
-            // cancelled read of a closed window from overlapping the next one.
-            static QThreadPool *const reader = [] {
-                auto *pool = new QThreadPool(QCoreApplication::instance());
-                pool->setMaxThreadCount(1);
-                return pool;
-            }();
-            reader->start([promise, load, previous = cache] {
-                const auto stopped = [&promise] { return promise->isCanceled(); };
-                if (!stopped()) promise->addResult(load(previous, stopped));
-                promise->finish();
-            });
-        });
-        connect(&watcher, &QFutureWatcher<History>::finished, &watcher, [&] {
-            if (watcher.isCanceled()) return;
-            const auto snapshot = watcher.result();
-            if (snapshot.logsChanged) {
-                cache.logs = snapshot.logs;
-                cache.archived = snapshot.archived;
-            }
-            if (snapshot.gameChanged) {
-                cache.game = snapshot.game;
-                cache.games = snapshot.games;
-            }
-            if (snapshot.gameChanged || (snapshot.logsChanged && !gameOnly->isChecked())) refresh();
-            poll.start(snapshot.retry ? 5000 : 1000);
-        });
-        connect(&redraw, &QTimer::timeout, &watcher, refresh);
-        connect(gameOnly, &QCheckBox::toggled, &watcher, refresh);
-        connect(all, &QCheckBox::toggled, &watcher, refresh);
-        const auto schedule = [&redraw, gameOnly] { if (!gameOnly->isChecked() && !redraw.isActive()) redraw.start(); };
-        connect(eng_, &SceneEngine::transactionState, &watcher, schedule);
-        connect(eng_, &SceneEngine::finished, &watcher, schedule);
-        poll.start(0);
-        if (!state_->history_.isEmpty()) redraw.start();
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-        dlg.exec();
-        watcher.cancel();
-    });
+    connect(execution, &QPushButton::clicked, this, &ScenesTab::showExecutionLog);
     auto *diff = new QPushButton(tr("Compare…"));
     connect(diff,&QPushButton::clicked,this,[this] {
         const QString draftName = tr("[Current draft]"); const auto draft=fromEditor();
@@ -1515,35 +1168,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus(tr("Saved."), theme::OK); });
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
-    connect(preview_, &QPushButton::clicked, this, [this] {
-        QString error;
-        const auto resolved = scenes::resolve(fromEditor(),&error);
-        if (!resolved) { QMessageBox::warning(this,tr("Scene dependencies"),error); return; }
-        const auto s = *resolved;
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("scenePreview")); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
-        auto *layout=new QVBoxLayout(&dlg);
-        auto *note=new QLabel(tr("This preview shows the requested order. Layers apply left to right, then local choices. Failed steps can leave partial changes. Optional recovery covers the power profile and brightness."));
-        note->setWordWrap(true);layout->addWidget(note);
-        auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
-        auto *table=new QTableWidget;table->setColumnCount(5);table->setHorizontalHeaderLabels({tr("Order"),tr("Component"),tr("Current"),tr("Requested"),tr("Execution notes")});
-        table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setWordWrap(true);
-        const auto rows=eng_->orderedPreview(s);table->setRowCount(rows.size());
-        for(int r=0;r<rows.size();++r){table->setItem(r,0,new QTableWidgetItem(QString::number(r+1)));for(int c=0;c<rows[r].size();++c){auto *item=new QTableWidgetItem(rows[r][c]);item->setToolTip(rows[r][c]);table->setItem(r,c+1,item);}}
-        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);table->horizontalHeader()->setStretchLastSection(true);
-        table->setColumnWidth(0,60);table->setColumnWidth(1,145);table->setColumnWidth(2,160);table->setColumnWidth(3,270);table->resizeRowsToContents();
-        tabs->addTab(table,tr("Execution plan"));
-        auto *diagnostics=new QPlainTextEdit;diagnostics->setReadOnly(true);diagnostics->setPlainText(eng_->preview(s).join(QLatin1Char('\n')));tabs->addTab(diagnostics,tr("Current dependencies"));
-        auto *sim=new QWidget;auto *sv=new QVBoxLayout(sim);
-        auto *desc=new QLabel(tr("Simulate the saved automatic power-source policy with hypothetical guards. No scene, command or hardware operation is executed. Time and game-profile triggers are not simulated here."));desc->setWordWrap(true);sv->addWidget(desc);
-        auto *source=new QComboBox;source->addItem(tr("On AC"),true);source->addItem(tr("On battery"),false);sv->addWidget(source);
-        auto *cal=new QCheckBox(tr("Calibration active"));auto *game=new QCheckBox(tr("Game owns tuning"));auto *busy=new QCheckBox(tr("Scene running"));auto *same=new QCheckBox(tr("Running scene matches target"));
-        for(auto *c:{cal,game,busy,same})sv->addWidget(c);
-        auto *result=new QLabel;result->setTextFormat(Qt::PlainText);result->setWordWrap(true);sv->addWidget(result);sv->addStretch(1);
-        auto update=[=,this]{same->setEnabled(busy->isChecked());result->setText(eng_->sourceDryRun(source->currentData().toBool(),cal->isChecked(),game->isChecked(),busy->isChecked(),same->isChecked()));};
-        connect(source,&QComboBox::currentIndexChanged,&dlg,update);for(auto *c:{cal,game,busy,same})connect(c,&QCheckBox::toggled,&dlg,update);update();
-        tabs->addTab(sim,tr("Trigger dry run"));
-        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);dlg.exec();
-    });
+    connect(preview_, &QPushButton::clicked, this, &ScenesTab::showPreview);
     connect(fwCapture_, &QPushButton::clicked, this, &ScenesTab::captureFirmware);
     connect(fanClear_, &QPushButton::clicked, this, [this] { ++fanTableEdit_; fanTable_ = {}; updateFanTableLabel(); updateDirty(); });
     connect(fwClear_, &QPushButton::clicked, this, [this] { firmware_.clear(); updateFirmwareLabel(); updateDirty(); });
@@ -1595,6 +1220,37 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     reloadList();
     updatePowerLabel();
     if (!state_->status_.isEmpty() || !state_->lastApply_.isEmpty() || state_->applying_) syncActivity();
+}
+
+/// What Apply would do, step by step, and which scene an automatic switch would take. Writes nothing.
+void ScenesTab::showPreview() {
+    QString error;
+    const auto resolved = scenes::resolve(fromEditor(),&error);
+    if (!resolved) { QMessageBox::warning(this,tr("Scene dependencies"),error); return; }
+    const auto s = *resolved;
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("scenePreview")); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
+    auto *layout=new QVBoxLayout(&dlg);
+    auto *note=new QLabel(tr("This preview shows the requested order. Layers apply left to right, then local choices. Failed steps can leave partial changes. Optional recovery covers the power profile and brightness."));
+    note->setWordWrap(true);layout->addWidget(note);
+    auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
+    auto *table=new QTableWidget;table->setColumnCount(5);table->setHorizontalHeaderLabels({tr("Order"),tr("Component"),tr("Current"),tr("Requested"),tr("Execution notes")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setWordWrap(true);
+    const auto rows=eng_->orderedPreview(s);table->setRowCount(rows.size());
+    for(int r=0;r<rows.size();++r){table->setItem(r,0,new QTableWidgetItem(QString::number(r+1)));for(int c=0;c<rows[r].size();++c){auto *item=new QTableWidgetItem(rows[r][c]);item->setToolTip(rows[r][c]);table->setItem(r,c+1,item);}}
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);table->horizontalHeader()->setStretchLastSection(true);
+    table->setColumnWidth(0,60);table->setColumnWidth(1,145);table->setColumnWidth(2,160);table->setColumnWidth(3,270);table->resizeRowsToContents();
+    tabs->addTab(table,tr("Execution plan"));
+    auto *diagnostics=new QPlainTextEdit;diagnostics->setReadOnly(true);diagnostics->setPlainText(eng_->preview(s).join(QLatin1Char('\n')));tabs->addTab(diagnostics,tr("Current dependencies"));
+    auto *sim=new QWidget;auto *sv=new QVBoxLayout(sim);
+    auto *desc=new QLabel(tr("Simulate the saved automatic power-source policy with hypothetical guards. No scene, command or hardware operation is executed. Time and game-profile triggers are not simulated here."));desc->setWordWrap(true);sv->addWidget(desc);
+    auto *source=new QComboBox;source->addItem(tr("On AC"),true);source->addItem(tr("On battery"),false);sv->addWidget(source);
+    auto *cal=new QCheckBox(tr("Calibration active"));auto *game=new QCheckBox(tr("Game owns tuning"));auto *busy=new QCheckBox(tr("Scene running"));auto *same=new QCheckBox(tr("Running scene matches target"));
+    for(auto *c:{cal,game,busy,same})sv->addWidget(c);
+    auto *result=new QLabel;result->setTextFormat(Qt::PlainText);result->setWordWrap(true);sv->addWidget(result);sv->addStretch(1);
+    auto update=[=,this]{same->setEnabled(busy->isChecked());result->setText(eng_->sourceDryRun(source->currentData().toBool(),cal->isChecked(),game->isChecked(),busy->isChecked(),same->isChecked()));};
+    connect(source,&QComboBox::currentIndexChanged,&dlg,update);for(auto *c:{cal,game,busy,same})connect(c,&QCheckBox::toggled,&dlg,update);update();
+    tabs->addTab(sim,tr("Trigger dry run"));
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);dlg.exec();
 }
 
 void ScenesTab::importSettings(const QString &path) {
@@ -1814,17 +1470,8 @@ void ScenesTab::fillRefresh(double keep) {
 void ScenesTab::queryRates() {
     if (ratesAsked_) { ratesRefreshPending_ = true; return; }
     ratesAsked_ = true;
-    auto *p = new QProcess(this);
-    consolelog::watch(p);
-    const auto complete = [this, p] {
-        ratesAsked_ = false;
-        p->deleteLater();
-        if (std::exchange(ratesRefreshPending_, false) && isVisible())
-            QTimer::singleShot(0, this, &ScenesTab::queryRates);
-    };
-    connect(p, &QProcess::finished, this, [this, p, complete](int code, QProcess::ExitStatus exit) {
-        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
-        if (exit == QProcess::NormalExit && code == 0 && o.value("ok").toBool()) {
+    userhelper::runProgram(scenes::displayTool(), {QStringLiteral("list")}, {}, this, [this](const QJsonObject &o) {
+        if (o.value("ok").toBool()) {
             display_ = o;
             rates_.clear();
             for (const QJsonValue &v : o.value("rates").toArray()) {
@@ -1835,13 +1482,10 @@ void ScenesTab::queryRates() {
             fillRefresh(keep);
             updateDirty();
         }
-        complete();  // retry on a later visit or display change, including after failure
-    });
-    connect(p, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart) complete();
-    });
-    QTimer::singleShot(10000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
-    p->start(scenes::displayTool(), {QStringLiteral("list")});
+        ratesAsked_ = false;  // retry on a later visit or display change, including after failure
+        if (std::exchange(ratesRefreshPending_, false) && isVisible())
+            QTimer::singleShot(0, this, &ScenesTab::queryRates);
+    }, 10000);
 }
 
 void ScenesTab::syncExtraRows() {
@@ -2418,7 +2062,7 @@ void ScenesTab::storeAuto() {
 }
 
 /// Saves rules whose scenes may be "profile:<power profile>": a plain scene is made for each of those.
-bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
+bool ScenesTab::storeRules(scenes::Auto a, QString *err) {
     QHash<QString, QString> created;
     const auto resolve = [&](const QString &value) -> QString {
         if (!value.startsWith(QLatin1String("profile:"))) return value;
@@ -2433,205 +2077,18 @@ bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
         created.insert(value, scene.name);
         return scene.name;
     };
-    a.onAc = resolve(a.onAc);
     for (auto &rule : a.rules) {
         if (!err->isEmpty()) break;
         rule.scene = resolve(rule.scene);
     }
-    if (err->isEmpty() && eng_->setAuto(a, err, applyAc)) return true;
+    if (err->isEmpty() && eng_->setAuto(a, err)) return true;
     for (const auto &name : std::as_const(created)) scenes::remove(name);
     return false;
 }
 
 void ScenesTab::editRules() {
-    const auto original = eng_->autoConfig();
-    if (theme::experimentalEnabled()) {
-        const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, false, err); };
-        if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
-        return;
-    }
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("sceneAppRules"));
-    dlg.setWindowTitle(tr("Automatic app and game rules"));
-    dlg.resize(790, 440);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *about = muted(tr("On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. "
-                           "GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it."));
-    about->setWordWrap(true);
-    layout->addWidget(about);
-    auto *enable = new QCheckBox(tr("Use these rules"));
-    enable->setChecked(original.rulesEnabled);
-    layout->addWidget(enable);
-    auto *acRow = new QHBoxLayout;
-    auto *baseline = new QComboBox;
-    acRow->addWidget(new QLabel(tr("AC scene")));
-    acRow->addWidget(baseline, 1);
-    auto *applyAc = new QCheckBox(tr("Activate the AC scene now"));
-    applyAc->setToolTip(tr("Applies the selected AC scene using the normal automatic switching checks."));
-    acRow->addWidget(applyAc);
-    layout->addLayout(acRow);
-    const auto updateApply = [this, on = original.enabled, applyAc] {
-        const bool eligible = on && eng_->powerSource().value_or(false) && !eng_->paused();
-        applyAc->setEnabled(eligible);
-        if (!eligible) applyAc->setChecked(false);
-    };
-    connect(eng_, &SceneEngine::pausedChanged, &dlg, updateApply);
-    connect(eng_, &SceneEngine::powerSourceChanged, &dlg, updateApply);
-    updateApply();
-
-    QStringList offered = win_->home()->offeredProfiles();
-    const QStringList known = offered;
-    offered.removeAll(QStringLiteral("custom"));
-    const QStringList names = scenes::names();
-    QList<QPair<QString, QString>> choices;
-    QSet<QString> availableProfiles;
-    for (const auto &name : names) {
-        const auto draft = scenes::load(name);
-        const auto scene = draft ? scenes::resolve(*draft) : std::nullopt;
-        if (!scene) continue;
-        const QString &profile = scene->platformProfile;
-        choices.append({profile.isEmpty() ? name : !known.contains(profile) ? tr("%1 (%2, not available here)").arg(name, HomeTab::profileLabel(profile))
-                                                                            : tr("%1 (%2)").arg(name, HomeTab::profileLabel(profile)), name});
-        availableProfiles.insert(profile);
-    }
-    for (const auto &profile : offered)
-        if (!availableProfiles.contains(profile))
-            choices.append({tr("Create a %1 scene").arg(HomeTab::profileLabel(profile)), QStringLiteral("profile:") + profile});
-    const auto fillScenes = [&](QComboBox *combo, const QString &selected) {
-        combo->addItem(tr("Choose a scene…"), QString());
-        for (const auto &[label, value] : choices) combo->addItem(label, value);
-        if (!selected.isEmpty() && combo->findData(selected) < 0)
-            combo->addItem(tr("%1 (unavailable for rules)").arg(selected), selected);
-        combo->setCurrentIndex(std::max(0, combo->findData(selected)));
-    };
-    fillScenes(baseline, original.onAc);
-
-    auto *table = new QTableWidget(0, 3);
-    table->setHorizontalHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    layout->addWidget(table, 1);
-    const auto processes = std::make_shared<QStringList>();
-    const auto append = [&](const scenes::Rule &rule, int kind = -1) {
-        const int row = table->rowCount();
-        table->insertRow(row);
-        auto *when = new QComboBox;
-        when->addItems({tr("Any GameMode game"), tr("An app is running"), tr("A specific GameMode game")});
-        auto *process = new QComboBox;
-        process->setEditable(true);
-        process->setInsertPolicy(QComboBox::NoInsert);
-        process->setToolTip(tr("Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes)."));
-        process->addItems(*processes);
-        process->setEditText(rule.process);
-        auto *target = new QComboBox;
-        fillScenes(target, rule.scene);
-        when->setCurrentIndex(kind >= 0 ? kind : rule.gameMode ? (rule.process.isEmpty() ? 0 : 2) : 1);
-        process->setEnabled(when->currentIndex() != 0);
-        connect(when, &QComboBox::currentIndexChanged, process, [process](int i) { process->setEnabled(i != 0); });
-        table->setCellWidget(row, 0, when);
-        table->setCellWidget(row, 1, process);
-        table->setCellWidget(row, 2, target);
-    };
-    const auto read = [table](int row) {
-        const int kind = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
-        return scenes::Rule{kind == 0 ? QString() : static_cast<QComboBox *>(table->cellWidget(row, 1))->currentText().trimmed(),
-                            static_cast<QComboBox *>(table->cellWidget(row, 2))->currentData().toString(), kind != 1};
-    };
-    for (const auto &rule : original.rules) append(rule);
-    if (original.rules.isEmpty()) append({{}, {}, true});
-    table->setCurrentCell(0, 0);
-
-    const QPointer<QDialog> dialog(&dlg);
-    QThreadPool::globalInstance()->start([dialog, table, processes] {
-        auto names = scenes::runningRuleProcesses();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [dialog, table, processes, names = std::move(names)]() mutable {
-            if (!dialog) return;
-            *processes = std::move(names);
-            for (int row = 0; row < table->rowCount(); ++row) {
-                auto *combo = static_cast<QComboBox *>(table->cellWidget(row, 1));
-                const QString value = combo->currentText();
-                combo->addItems(*processes);
-                combo->setEditText(value);
-            }
-        }, Qt::QueuedConnection);
-    });
-
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
-    auto *add = buttons->addButton(tr("Add rule"), QDialogButtonBox::ActionRole);
-    auto *remove = buttons->addButton(tr("Remove rule"), QDialogButtonBox::ActionRole);
-    auto *up = buttons->addButton(tr("Move up"), QDialogButtonBox::ActionRole);
-    auto *down = buttons->addButton(tr("Move down"), QDialogButtonBox::ActionRole);
-    const auto updateButtons = [=] {
-        const int row = table->currentRow();
-        add->setEnabled(table->rowCount() < 32);
-        remove->setEnabled(row >= 0);
-        up->setEnabled(row > 0);
-        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
-    };
-    connect(table, &QTableWidget::currentCellChanged, &dlg, updateButtons);
-    connect(add, &QPushButton::clicked, &dlg, [&] {
-        append({{}, {}, true});
-        table->selectRow(table->rowCount() - 1);
-        updateButtons();
-    });
-    connect(remove, &QPushButton::clicked, &dlg, [&] { table->removeRow(table->currentRow()); updateButtons(); });
-    const auto move = [&](int offset) {
-        const int from = table->currentRow(), to = from + offset;
-        if (from < 0 || to < 0 || to >= table->rowCount()) return;
-        QList<QPair<scenes::Rule, int>> draft;
-        for (int row = 0; row < table->rowCount(); ++row)
-            draft.append({read(row), static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex()});
-        draft.move(from, to);
-        table->setRowCount(0);
-        for (const auto &[rule, kind] : draft) append(rule, kind);
-        table->setCurrentCell(to, 0);
-    };
-    connect(up, &QPushButton::clicked, &dlg, [&] { move(-1); });
-    connect(down, &QPushButton::clicked, &dlg, [&] { move(1); });
-    updateButtons();
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
-        auto a = eng_->autoConfig();
-        a.rulesEnabled = enable->isChecked();
-        a.rules.clear();
-        const QString ac = baseline->currentData().toString();
-        const auto usable = [&](const QString &value) {
-            if (value.startsWith(QLatin1String("profile:"))) return offered.contains(value.mid(8));
-            const auto scene = scenes::load(value);
-            return scene && scenes::resolve(*scene).has_value();
-        };
-        const auto warn = [&](const QString &text) { QMessageBox::warning(&dlg, tr("Automatic app and game rules"), text); };
-        for (int row = 0; row < table->rowCount(); ++row) {
-            const auto rule = read(row);
-            const auto when = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
-            if (rule.scene.isEmpty() && rule.process.trimmed().isEmpty()) continue;  // never filled in
-            if ((when != 0 && rule.process.trimmed().isEmpty()) || rule.process.toUtf8().size() > 15 ||
-                rule.process.contains(QLatin1Char('\n')) || !usable(rule.scene)) {
-                table->selectRow(row);
-                warn(tr("Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
-                return;
-            }
-            if (std::any_of(a.rules.cbegin(), a.rules.cend(), [&rule](const scenes::Rule &earlier) {
-                    return earlier.gameMode == rule.gameMode && (earlier.process == rule.process || (rule.gameMode && earlier.process.isEmpty()));
-                })) {
-                table->setCurrentCell(row, 0);
-                warn(tr("Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.").arg(row + 1));
-                return;
-            }
-            a.rules << rule;
-        }
-        QString err;
-        a.onAc = ac;
-        if (storeRules(a, applyAc->isChecked(), &err)) {
-            dlg.accept();
-            return;
-        }
-        warn(tr("Could not save rules: %1").arg(err));
-    });
-    if (dlg.exec() == QDialog::Accepted) rulesSaved();
+    const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, err); };
+    if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
 }
 
 void ScenesTab::rulesSaved() {
@@ -2695,13 +2152,10 @@ void SceneTabState::updateLastApply(const QString &scene) {
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
         if (c.state == "not_needed") continue;
-        const char *color = b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
-        const QString mark = b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗")
-                           : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
         const QString full = QString::fromStdString(c.detail), detail = shortened(full);
         steps_.append({scenes::stepLabel(QString::fromStdString(c.step)), QString::fromStdString(c.state), scenes::outcomeLabel(QString::fromStdString(c.state)), full.left(16384)});
         rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
-                    .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
+                    .arg(QLatin1String(ink(b)), mark(b), scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
     }
@@ -2714,3 +2168,4 @@ void SceneTabState::updateLastApply(const QString &scene) {
 }
 
 #include "scenestudioeditor.inc"
+#include "userhelper.h"

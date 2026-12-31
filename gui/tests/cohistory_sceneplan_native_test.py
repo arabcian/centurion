@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Exercise actual Qt-independent CO evidence accounting and Scene planner."""
-from pathlib import Path
-import os, subprocess, tempfile
-root=Path(__file__).resolve().parents[1]
+from native_runner import CHOSEN, run
+
 code=r'''
 #include "cohistoryfields.h"
 #include "sceneplanfields.h"
@@ -68,7 +67,4 @@ int main(){
     std::cout<<"PASS: CO evidence, 49152 scene plans, 64 trigger scenarios and scoped operation reservations\n";
 }
 '''
-with tempfile.TemporaryDirectory() as d:
-    p=Path(d)/'test.cpp'; p.write_text(code); exe=Path(d)/'test'
-    subprocess.run([os.environ.get('CXX','g++'),'-std=c++20','-Wall','-Wextra','-Werror',*os.environ.get('CENTURION_TEST_CXXFLAGS','-O2').split(),'-I',str(root/'src'),str(p),'-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+run(code, [CHOSEN])

@@ -38,6 +38,7 @@ class QPushButton;
 class QSpinBox;
 class SceneEngine;
 class Int64SpinBox;
+class QTableWidget;
 class QTabWidget;
 class QTimer;
 class QVBoxLayout;
@@ -128,6 +129,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    static constexpr const char *GROUPS[] = {"CPU", "Memory", "Scheduler", "Storage", "Network", "Devices", "Power", "Stability"};
     friend class optimizestudio::Page;
     optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
     bool settingsShown() const;
@@ -214,6 +216,8 @@ private:
     void updateGameSceneNote();
     void saveUndervolt();
     static QString draftFile();
+    static QString autotuneHistoryPath();
+    static QString tuneJournalPath();
     void draftWorkspace();
     void restoreStartupDraft();
     bool startupDraftChecked_ = false;
@@ -262,22 +266,23 @@ private:
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
     /// value while Centurion has not changed it (*live = true). Empty: nothing trustworthy.
     QString bootValueFor(const Row &r, const QJsonObject &defs, bool *live = nullptr) const;
+    /// Every change of tune.json: a file that cannot be read is left as it is, and `error` says so.
+    static bool editConfig(const std::function<void(QJsonObject &)> &edit, QString *error);
+    /// Writes an on / off setting of the game start (absent = off); a failure is shown, and false comes back.
+    bool setConfigFlag(const QString &key, bool on);
     /// The "values" object of the boot-guard snapshot ({} when it was never captured), without the
     /// radio switches (snapshots from older versions hold rf.wlan = 0, captured before the Wi-Fi was up).
     static QJsonObject bootDefaults();
-    /// One-time repair of presets saved while the fill still took the radio switches from the boot
-    /// snapshot (it turned Wi-Fi off at every scene change). Returns the presets it rewrote.
-    static QStringList repairRadioFill();
-    /// Offers (once) to re-approve the root-owned copies of the repaired presets and the boot preset.
-    void offerRadioRepairApproval();
-    QStringList radioRepaired_;
-    bool radioRepairOffered_ = false;
     QString fillSummary(const Fill &f) const;
     bool writeUserPreset(const QString &name, const QJsonObject &p, QString *err = nullptr);
 
     void reloadPresets(const QString &select = {}, bool poll = false);
     void loadSelected();
     void saveAs();
+    /// Asks for a name to save a preset under. Empty: cancelled, not a valid name, not to be overwritten, or locked meanwhile.
+    QString askPresetName(const QString &title, const QString &suggested, quint64 session);
+    /// Writes the preset, selects it and asks for its approval; `approved` runs after that.
+    void storePresetAs(const QString &name, const QJsonObject &preset, std::function<void()> approved);
     void deleteSelected();
     void useForGames();
     void setBoot(const QString &home = {});  // home: add only that page's checked rows to the stored boot preset
@@ -302,6 +307,15 @@ private:
     void showAutotuneWeights();
     bool weightsPending_ = false;
     void showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly = false);
+    // Its parts (optimizetab_report.cpp).
+    void reportSummary(QVBoxLayout *v, const QJsonObject &d, bool exploreOnly) const;
+    static void reportWeightsUsed(QVBoxLayout *v, const QJsonObject &d);
+    static QString reportTip(const QJsonArray &traceArr, const QString &reason, const QJsonObject &reportWeights, const QJsonObject &nowWeights);
+    QStringList reportFacts(const Row &r, const QJsonObject &decision, double penalty, bool known, bool changes) const;
+    void keepOnlySelected(QDialog &dlg, QTableWidget *table, const QJsonObject &values, const QJsonObject &initialSelection);
+    int reportRecommendations(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly);
+    void reportPredictions(QDialog &dlg, QVBoxLayout *v, const QJsonObject &d, bool &rerun) const;
+    void reportFoot(QVBoxLayout *v, const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly, int changing);
     /// The calibration menu, for now or for the next boot (tune-helper calibrate_now / calibrate_on_boot).
     void openCalibration(bool atBoot);
     void startCalibration(QJsonObject req);

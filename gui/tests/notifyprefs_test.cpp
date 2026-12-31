@@ -1,4 +1,5 @@
 // Unit tests for the notification gate and preference persistence.
+#include "../src/guisettings.h"
 #include "../src/notifyprefs.h"
 
 #include <QCoreApplication>
@@ -15,6 +16,7 @@ using namespace notifyprefs;
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     const QString none;
+    CHECK(guisettings::open().fileName() == guisettings::file());  // opened by name and by path: one file
     Prefs p;  // defaults: everything shown, nothing deferred
 
     CHECK(decide(p, KERNEL, ERROR_LEVEL, false) == Verdict::Show);
@@ -62,6 +64,14 @@ int main(int argc, char **argv) {
         } else {
             CHECK(false);
         }
+    }
+
+    {   // The same for the sandbox of --simulate, as main() sets it up.
+        QTemporaryDir sandbox;
+        CHECK(sandbox.isValid() && qputenv("XDG_CONFIG_HOME", QFile::encodeName(sandbox.path())));
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, sandbox.path());
+        CHECK(guisettings::open().fileName() == guisettings::file());
+        CHECK(guisettings::file() == sandbox.path() + "/centurion/gui.ini");
     }
 
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }

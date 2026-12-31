@@ -395,6 +395,19 @@ pub fn shader_barrier(d: &Device, cmd: vk::CommandBuffer) {
     }
 }
 
+/// Runs `pipeline` once over `groups` workgroups (x, y) with one descriptor set.
+#[allow(clippy::too_many_arguments)]
+pub fn dispatch<const N: usize>(d: &Device, cmd: vk::CommandBuffer, layout: vk::PipelineLayout, pipeline: vk::Pipeline,
+                                set: vk::DescriptorSet, offsets: &[u32], params: [u32; N], groups: (u32, u32)) {
+    // SAFETY: called while `cmd` is being recorded, with handles of the same device that live as long as the rig.
+    unsafe {
+        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipeline);
+        d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, layout, 0, &[set], offsets);
+        d.cmd_push_constants(cmd, layout, vk::ShaderStageFlags::COMPUTE, 0, &bytes(params));
+        d.cmd_dispatch(cmd, groups.0, groups.1, 1);
+    }
+}
+
 /// Push constants as bytes.
 pub fn bytes<const N: usize>(words: [u32; N]) -> Vec<u8> { words.iter().flat_map(|w| w.to_ne_bytes()).collect() }
 

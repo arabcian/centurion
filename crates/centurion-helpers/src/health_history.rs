@@ -346,7 +346,7 @@ fn filesystems() -> Vec<Value> {
             | "ntfs3" | "ntfs" | "bcachefs" | "zfs" | "jfs" | "reiserfs" | "nilfs2") || seen.contains(device) {
             return None;
         }
-        let mount = mount.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+        let mount = crate::distro::unescape_octal(mount);
         let path = CString::new(mount.as_str()).ok()?;
         let mut data = std::mem::MaybeUninit::<libc::statvfs>::uninit();
         if unsafe { libc::statvfs(path.as_ptr(), data.as_mut_ptr()) } != 0 {

@@ -223,7 +223,16 @@ static void powerdPreview() {
     CHECK(!scenepowerd::running(tmp.path()));
 }
 
+static void displayModes() {
+    CHECK((scenepolicy::displayMode("1920x1080@60") == QStringList{"1920", "1080", "60"}));
+    CHECK((scenepolicy::displayMode("2560x1600@165.0212") == QStringList{"2560", "1600", "165.0212"}));
+    for (const char *bad : {"", "1920x1080", "1920x1080@", "1920x1080@6", "19x1080@60", "1920x1080@60.", "1920x1080@60.12345",
+                            " 1920x1080@60", "1920x1080@60Hz", "1920X1080@60", "1920x1080@1000"})
+        CHECK(scenepolicy::displayMode(bad).isEmpty());
+}
+
 int main() {
+    displayModes();
     powerdPreview();
     deferredGpu();
     gpuPrerequisites();

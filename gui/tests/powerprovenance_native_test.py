@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Native, hardware-independent tests of presentation-only firmware and PMU evidence."""
-from pathlib import Path
-import subprocess, tempfile
-root = Path(__file__).resolve().parents[1]
+from native_runner import SANITIZE, run
+
 code = r'''
 #include "powerprovenance.h"
 #include <cassert>
@@ -32,9 +31,4 @@ int main() {
     }
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp';src.write_text(code)
-    for flags in [[],['-O3','-flto'],['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer','-no-pie']]:
-        exe=Path(tmp)/'test';subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
-        print('PASS:', ' '.join(flags) or 'normal', '30000 fixtures')
+run(code, [[], ['-O3', '-flto'], SANITIZE])

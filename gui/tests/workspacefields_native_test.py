@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Real workspace validators and dashboard hysteresis, independent of Qt."""
-from pathlib import Path
-import tempfile, subprocess
-root=Path(__file__).resolve().parents[1]
+from native_runner import run
+
 code=r'''
 #include "workspacefields.h"
 #include <cassert>
@@ -31,9 +30,4 @@ int main() {
     std::cout<<"PASS: 100000 valid/duplicate permutations and dashboard thresholds plus bounds fixtures\n";
 }
 '''
-with tempfile.TemporaryDirectory() as tmp:
-    src=Path(tmp)/'test.cpp'; src.write_text(code)
-    for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:
-        binary=Path(tmp)/'test'
-        subprocess.run(['g++','-std=c++20','-Wall','-Wextra','-Werror',*flags,'-I',str(root/'src'),str(src),'-o',str(binary)],check=True)
-        subprocess.run([str(binary)],check=True)
+run(code)
