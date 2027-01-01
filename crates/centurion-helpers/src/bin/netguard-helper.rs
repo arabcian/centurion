@@ -22,6 +22,7 @@
 //!     {"op":"clear_log"}  {"op":"clear_conn_log"}  {"op":"clear_traffic"}
 //! Rule changes are written to /etc/centurion/netguard.json and the
 //! running daemon is told to reload (SIGHUP).
+//! polkit keeps the password for a few minutes for the process that asked (packaging/polkit/49-centurion.rules).
 
 use centurion_helpers::*;
 
@@ -30,7 +31,7 @@ fn main() {
     watchdog(120);
     // A blocklist subscription may be 8 MiB of text (BLOCKLIST_MAX_BYTES), plus its JSON quoting.
     let out = match read_request(16 << 20) {
-        Ok(req) => netguard::handle(&req),
+        Ok(req) => unlock::borrowed_password().unwrap_or_else(|| netguard::handle(&req)),
         Err(e) => e,
     };
     std::process::exit(finish(out));

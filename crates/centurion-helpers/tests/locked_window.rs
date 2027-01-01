@@ -236,3 +236,27 @@ fn a_locked_window_writes_only_what_was_approved_or_goes_back() {
         assert_eq!(std::fs::read_to_string(FAN).unwrap().trim(), "1600", "an unlocked window reaches the made-up hardware");
     })]);
 }
+
+/// polkit keeps the password of these two for the process that asked. A program that process started can turn into pkexec and has
+/// the same parent, but the window starts every program other than pkexec in a session of its own (childsession.h).
+#[test]
+fn a_kept_password_is_not_lent_to_a_program_the_window_started() {
+    common::isolated(SETUP, "a_kept_password_is_not_lent_to_a_program_the_window_started", &[("test", &[], || {
+        for (name, request) in [("netguard-helper", json!({"op": "whitelist", "add": ["/home/user/game.exe"]})), ("sysadmin-helper", json!({"op": "rfkill", "index": 0, "block": true}))] {
+            let reply = |own_session: bool| {
+                let mut command = if own_session { let mut c = Command::new("setsid"); c.arg(helper(name)); c } else { Command::new(helper(name)) };
+                let mut child = command.env("PKEXEC_UID", "1000").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+                child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
+                serde_json::from_slice::<Value>(&child.wait_with_output().unwrap().stdout).unwrap()
+            };
+            let refused = |r: &Value| r["error"].as_str().is_some_and(|e| e.starts_with("only the program that asked"));
+            let before = world();
+            let lent = reply(true);
+            assert!(lent["ok"] == false && refused(&lent), "{name}: {lent}");
+            assert_eq!(changes(&before), [], "{name}");
+            let own = reply(false);
+            assert!(!refused(&own), "{name}: {own}");
+        }
+        assert!(Path::new("/etc/centurion/netguard.json").exists(), "the window's own request is carried out");
+    })]);
+}

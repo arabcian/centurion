@@ -74,6 +74,7 @@ QStringList activeOperations() { return {}; }
 QStringList operationHistory() { return {}; }
 bool resourceActive(const QString &) { return false; }
 bool coSearchActive() { return false; }
+void dropKeptPassword() {}
 void run(const QString &, const QJsonObject &payload, QObject *, Callback cb, int) {
     helperCalls.append(payload);
     pendingOp = payload.value(QStringLiteral("op")).toString();

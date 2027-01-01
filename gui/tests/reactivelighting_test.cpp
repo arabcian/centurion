@@ -52,6 +52,7 @@
 static QString testDirectory;
 
 namespace privileged {
+void dropKeptPassword() {}
 QString helperPath(const QString &name) { return testDirectory + '/' + name; }
 QString pkexecPath() { return helperPath(QStringLiteral("pkexec")); }
 QString Result::message() const { return error; }

@@ -32,6 +32,7 @@ void HelperStream::start(const QString &launcher, const QString &helper, const Q
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) end(process_->errorString());
     });
+    privileged::notePassword(helper);
     process_->start(launcher, QStringList{privileged::helperPath(helper)} + arguments);
     process_->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
 }

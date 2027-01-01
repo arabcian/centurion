@@ -4,7 +4,8 @@
 //! Built twice from this file (Cargo.toml), role fixed by CARGO_BIN_NAME, because polkit pins one action per
 //! binary path:
 //!   sysadmin-helper         runtime actions (TRIM, drop caches, SMART test, rfkill, runtime PM, sysfs knobs) and
-//!                           the backup list: com.centurion.sysadmin, the password every time
+//!                           the backup list: com.centurion.sysadmin. polkit keeps the password for a
+//!                           few minutes for the process that asked
 //!   sysadmin-config-helper  sysadmin::CONFIG_OPS: configuration files, module load/unload, NVIDIA driver options.
 //!                           These can run a command as root (modprobe install, udev RUN, fstab), so
 //!                           com.centurion.sysadmin.config asks for the password every time (no keep window).
@@ -29,7 +30,7 @@ pub(crate) fn main() {
     // A runtime action may keep stdin open while it streams (sleep_cycles), so its request is one line.
     let request = if config_role() { read_request(MAX_STDIN_BYTES) } else { stream::read_request_line(MAX_STDIN_BYTES) };
     let reply = match request {
-        Ok(req) => {
+        Ok(req) => if let Some(refusal) = unlock::borrowed_password() { refusal } else {
             let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
             let config_op = sysadmin::CONFIG_OPS.contains(&op);
             if config_role() && !config_op && op != "config_backups" {
