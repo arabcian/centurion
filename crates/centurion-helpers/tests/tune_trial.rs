@@ -706,3 +706,100 @@ fn a_shared_file_keeps_the_value_of_the_setting_that_stays() {
         assert_eq!(value(SWAPPINESS), "60");
     });
 }
+
+const INTEL_LAB: &str = r#"set -e
+printf 'processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 183\nmodel name\t: 13th Gen Intel(R) Core(TM) i7-13700HX\n\n' > /run/lab/cpuinfo
+mount --bind /run/lab/cpuinfo /proc/cpuinfo
+cpu=/sys/devices/system/cpu
+mkdir -p $cpu/intel_pstate /sys/devices/cpu_core /sys/devices/cpu_atom
+echo 0-3 | tee $cpu/online > $cpu/possible
+echo active > $cpu/intel_pstate/status
+echo 0 > $cpu/intel_pstate/no_turbo
+echo 0-1 > /sys/devices/cpu_core/cpus
+echo 2-3 > /sys/devices/cpu_atom/cpus
+for n in 0 1 2 3; do
+  base=2100000 top=5000000
+  [ $n -lt 2 ] || base=1500000 top=3700000
+  policy=$cpu/cpufreq/policy$n
+  mkdir -p $policy $cpu/cpu$n
+  echo $n | tee $policy/affected_cpus > $policy/related_cpus
+  echo intel_pstate > $policy/scaling_driver
+  echo $base > $policy/base_frequency
+  echo $top | tee $policy/cpuinfo_max_freq > $policy/scaling_max_freq
+  echo 800000 | tee $policy/cpuinfo_min_freq > $policy/scaling_min_freq
+  ln -s ../cpufreq/policy$n $cpu/cpu$n/cpufreq
+done
+"#;
+
+/// What cpufreq and intel_pstate do with the limits of the made-up hybrid processor: each policy keeps the clock it was asked
+/// for and shows what is in effect, with turbo off at most the base clock. `new`: cpuinfo_max_freq follows too (Linux 6.10).
+/// fanotify holds every open back until the write before it has taken effect, as in sysfs. False: needs root.
+fn run_cpufreq(new: bool) -> bool {
+    use std::os::{unix::ffi::OsStrExt, unix::fs::FileExt};
+    const CPU: &str = "/sys/devices/system/cpu";
+    let open = |path: String| std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+    let number = |f: &std::fs::File| { let mut b = [0; 32]; let n = f.read_at(&mut b, 0).unwrap(); std::str::from_utf8(&b[..n]).unwrap().trim().parse::<u64>().ok() };
+    let store = |f: &std::fs::File, n: u64| { f.set_len(0).unwrap(); f.write_all_at(n.to_string().as_bytes(), 0).unwrap(); };
+    let no_turbo = open(format!("{CPU}/intel_pstate/no_turbo"));
+    let mut policies = [(0, 2_100_000, 5_000_000), (1, 2_100_000, 5_000_000), (2, 1_500_000, 3_700_000), (3, 1_500_000, 3_700_000)]
+        .map(|(n, base, top)| (open(format!("{CPU}/cpufreq/policy{n}/scaling_max_freq")), open(format!("{CPU}/cpufreq/policy{n}/cpuinfo_max_freq")), base, top, top, top));
+    let fan = unsafe { libc::fanotify_init(libc::FAN_CLASS_CONTENT, libc::O_RDONLY as u32) };
+    if fan < 0 { return false; }
+    for file in (0..4).map(|n| format!("{CPU}/cpufreq/policy{n}/scaling_max_freq")).chain([format!("{CPU}/intel_pstate/no_turbo")]) {
+        let path = std::ffi::CString::new(Path::new(&file).as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::fanotify_mark(fan, libc::FAN_MARK_ADD, libc::FAN_OPEN_PERM | libc::FAN_CLOSE_WRITE, libc::AT_FDCWD, path.as_ptr()) }, 0);
+    }
+    std::thread::spawn(move || loop {
+        let mut event: libc::fanotify_event_metadata = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of_val(&event);
+        // Room for one event only, so they come in order.
+        assert_eq!(unsafe { libc::read(fan, (&raw mut event).cast(), size) }, size as isize);
+        if event.mask & libc::FAN_CLOSE_WRITE != 0 {
+            let off = number(&no_turbo) == Some(1);
+            for (max, info, base, top, asked, shown) in &mut policies {
+                let now = number(max).unwrap();
+                if now != *shown { *asked = now; }
+                let limit = if off { *base } else { *top };
+                *shown = (*asked).min(limit);
+                store(max, *shown);
+                if new { store(info, limit); }
+            }
+        }
+        if event.mask & libc::FAN_OPEN_PERM != 0 {
+            let answer = libc::fanotify_response { fd: event.fd, response: libc::FAN_ALLOW };
+            assert!(unsafe { libc::write(fan, (&raw const answer).cast(), std::mem::size_of_val(&answer)) } > 0);
+        }
+        unsafe { libc::close(event.fd) };
+    });
+    true
+}
+
+/// From a saving preset (turbo off) into a game and back, as centurion-gamemode does it.
+#[test]
+fn a_game_gives_the_clocks_of_an_intel_processor_back() {
+    fn game(new: bool) {
+        assert!(Command::new("sh").args(["-c", INTEL_LAB]).status().unwrap().success());
+        if !run_cpufreq(new) { return eprintln!("skipped: the made-up cpufreq needs root"); }
+        let ecore = || value("/sys/devices/system/cpu/cpufreq/policy2/scaling_max_freq");
+        let turbo_off = || value("/sys/devices/system/cpu/intel_pstate/no_turbo");
+        for (name, values) in [("Saving", json!({"cpu.boost": 0})), ("Gaming", json!({"cpu.boost": 1, "cpu.max_freq_ecore": 3_000_000}))] {
+            assert_eq!(helper(json!({"op": "preset_save", "name": name, "values": values}))["ok"], true);
+        }
+        keep(&helper(json!({"op": "apply_preset", "mode": "manual", "preset": "Gaming", "replace": true, "trial_ms": TRIAL_MS})));
+        let saving = || {
+            let reply = helper(json!({"op": "apply_scene_preset", "preset": "Saving"}));
+            assert_eq!((&reply["ok"], &reply["partial"]), (&json!(true), &json!(false)), "{reply}");
+            assert_eq!((turbo_off().as_str(), ecore().as_str()), ("1", "1500000"), "{reply}");
+        };
+        saving();
+        let reply = helper(json!({"op": "apply_preset", "mode": "game", "preset": "Gaming"}));
+        assert_eq!((&reply["ok"], turbo_off().as_str(), ecore().as_str()), (&json!(true), "0", "3000000"), "{reply}");
+        let reply = helper(json!({"op": "release"}));
+        assert_eq!((&reply["ok"], &reply["state"]["refcount"]), (&json!(true), &json!(0)), "{reply}");
+        saving();
+        // Nothing of the game is left behind: with turbo the full clock is back, not the base clock.
+        assert_eq!(helper(json!({"op": "restore"}))["ok"], true);
+        assert_eq!((turbo_off().as_str(), ecore().as_str()), ("0", "3700000"));
+    }
+    common::isolated(SETUP, "a_game_gives_the_clocks_of_an_intel_processor_back", &[("new", &[], || game(true)), ("old", &[], || game(false))]);
+}

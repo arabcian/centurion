@@ -17,6 +17,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   were always listed as unverified. Without an answer, as with the NVIDIA GPU off, they still are; a different value fails the check like any other limit.
 - **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
 
+### Fixed
+- **Intel: no more "was taken back" for the maximum clock after a game.** With turbo off, as in a power saving preset, intel_pstate shows the base clock
+  (1500000 on the E-cores of an i7-13700HX) for every higher limit. Restoring the limit from before the game was taken for a failed write, the game's
+  record stayed open, and the next preset was reported as incomplete. Such a limit now counts as accepted, as it did on AMD. A limit first
+  changed while turbo is off is recorded as "no limit" instead of as the base clock, which used to stay as a cap nobody had set.
+
 ### Changed: PGO builds
 - **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
 
