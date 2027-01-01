@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed: PGO builds
+- **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
+
 ## [0.9.2] - 2027-01-01
 
 Published as a beta.

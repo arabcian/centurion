@@ -126,7 +126,7 @@ if (( BUILD )); then
         as_user mkdir -p "$rt/home" "$rt/run" && as_user chmod 700 "$rt/run"
         as_user env QT_QPA_PLATFORM=offscreen XDG_RUNTIME_DIR="$rt/run" HOME="$rt/home" \
             XDG_CONFIG_HOME="$rt/home/.config" XDG_CACHE_HOME="$rt/home/.cache" XDG_DATA_HOME="$rt/home/.local/share" \
-            CENTURION_PGO_TRAIN=5 timeout 180 gui/build-pgo/centurion >/dev/null 2>&1 || true
+            XDG_STATE_HOME="$rt/home/.local/state" CENTURION_PGO_TRAIN=5 timeout 180 gui/build-pgo/centurion >/dev/null 2>&1 || true
         rm -rf "$rt"
         prof=gui/build-pgo/profile
         if compgen -G "$prof/*.profraw" >/dev/null; then    # clang
