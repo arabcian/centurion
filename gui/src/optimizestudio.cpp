@@ -807,7 +807,12 @@ void Page::act() {
     if (view_ == View::Presets) {
         const QString name = preset_;
         const QJsonObject preset = tab_->presetObject(name);
-        if (OptimizeTab::storeFresh(name, preset)) { write(now, trial); return; }
+        if (OptimizeTab::storeFresh(name, preset)) {
+            // Confirmed values need no PIN. What is tried and kept becomes one, so that does.
+            const auto go = [this, still, trial] { still([&](const Shown &s) { write(s, trial); }); };
+            if (trial) whenUnlocked(go); else go();
+            return;
+        }
         whenUnlocked([this, still, name, preset, trial] {
             if (preset != tab_->presetObject(name)) {
                 say(tr("Preset changed during unlock. Review it before approving."), theme::WARN, 0);
@@ -1136,6 +1141,10 @@ void Page::bringTriedBack() {
 void Page::decideTrial(bool keep) {
     if (trial_.isEmpty() || tab_->busy_) return;
     const QString id = trial_;
+    if (keep && !unlock::Manager::instance().unlocked()) {  // it locked meanwhile; the countdown goes on
+        whenUnlocked([this, id] { if (trial_ == id) decideTrial(true); });
+        return;
+    }
     const auto plan = keep ? std::nullopt : trialPlan_;
     deciding_ = true;
     tab_->runOp({{"op", keep ? "tune_keep" : "tune_revert"}, {"id", id}}, keep ? tr("Keep") : tr("Take back"), [this, keep, plan](const QJsonObject &reply) {

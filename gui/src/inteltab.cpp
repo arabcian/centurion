@@ -249,7 +249,7 @@ QGroupBox *IntelTab::buildGlobalBox() {
     auto *gl = new QHBoxLayout(gBox);
     auto *bRead = new QPushButton(tr("Read current"));
     bRead->setToolTip(tr("Read every value back from the CPU (MSR 0x150 mailbox, 0x1A2, 0x610, MCHBAR)."));
-    connect(bRead, &QPushButton::clicked, this, &IntelTab::readStatus);
+    connect(bRead, &QPushButton::clicked, this, [this] { readStatus(); });
     auto *bReset = new QPushButton(tr("Reset voltages"));
     bReset->setObjectName("btnDanger");
     bReset->setToolTip(tr("Every voltage plane back to 0 mV (or to the positive offset the BIOS had set). Everything else set on this\n"
@@ -901,7 +901,7 @@ void IntelTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     // Refresh the separate live status columns after returning from a scene.
     QTimer::singleShot(0, this, [this] {
-        if (isVisible() && !busy_ && !trialActive() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) readStatus();
+        if (isVisible() && !busy_ && !trialActive() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) readStatus(true);
     });
     if (monOn_->isChecked()) startMonitor();
 }
@@ -1467,18 +1467,23 @@ void IntelTab::resetLimits() {
 
 // ── helper calls ────────────────────────────────────────────────────────────
 
-void IntelTab::setBusy(bool b) {
+void IntelTab::setBusy(bool b, bool quiet) {
     busy_ = b;
     operations::notifyChanged();
-    for (QPushButton *p : std::as_const(buttons_))
-        p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlock::Manager::instance().unlocked()));
+    if (b && quiet) QTimer::singleShot(operations::QUIET_READ_MS, this, &IntelTab::showBusy);
+    else showBusy();
 }
 
-void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then) {
+void IntelTab::showBusy() {
+    for (QPushButton *p : std::as_const(buttons_))
+        p->setEnabled(!busy_ && (!p->property("requiresUnlock").toBool() || unlock::Manager::instance().unlocked()));
+}
+
+void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then, bool quiet) {
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
     const QString op = req.value("op").toString();
     if (op != "status") log(tr("Sending '%1' via pkexec…").arg(op), "cmd");
-    setBusy(true);
+    setBusy(true, quiet);
     const bool revert = std::exchange(trialRevert_, false), held = req.value("hold").toBool();
     privileged::run(helperPath(), req, this, [this, op, then, revert, held](const privileged::Result &r) {
         setBusy(false);
@@ -1536,9 +1541,9 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
     }, PKEXEC_TIMEOUT_MS);
 }
 
-void IntelTab::readStatus() {
+void IntelTab::readStatus(bool quiet) {
     if (busy_) return;
-    runOp({{"op", "status"}});
+    runOp({{"op", "status"}}, {}, quiet);
 }
 
 void IntelTab::domainOverview() {

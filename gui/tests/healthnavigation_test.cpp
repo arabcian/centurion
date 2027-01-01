@@ -1,8 +1,10 @@
 // The Health Center's rail, tool directory and start-up alert, and the System Information page.
 // Part of centurion-hometab-test (--health-nav, --system-info).
 #include "../src/diagreportview.h"
+#include "../src/dgpupage.h"
 #include "../src/healthtab.h"
 #include "../src/systeminfopage.h"
+#include "../src/theme.h"
 #include "../src/userhelper.h"
 
 #include <QApplication>
@@ -19,6 +21,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <algorithm>
@@ -31,6 +34,7 @@
 // The Overview's readers, replaced for the tests (hometab_test.cpp).
 extern std::function<std::optional<QJsonObject>()> testHistoryReader;
 extern std::function<bool()> testOverviewGpu;
+extern std::function<DgpuPage::Report()> testDgpuSweep;
 extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
@@ -128,9 +132,33 @@ struct HealthTabTest {
         }
     }
 
+    // A page stands where it stays from its first frame on: its head used to take two heights, and everything under it jumped.
+    static void steadyPages() {
+        HealthTab tab;
+        tab.resize(1500, 800);
+        tab.show();
+        for (int i = 0; i < 10; ++i) QApplication::processEvents();
+        struct Moves : QObject {
+            int count = 0;
+            bool eventFilter(QObject *, QEvent *e) override { count += e->type() == QEvent::Move || e->type() == QEvent::Resize; return false; }
+        } moves;
+        tab.pages_->installEventFilter(&moves);
+        int looked = 0;
+        for (const auto &entry : tab.navigationEntries()) {
+            if (!entry.target.startsWith("page:") || !tab.openNavigationTarget(entry.target)) continue;
+            moves.count = 0;
+            for (int i = 0; i < 10; ++i) QApplication::processEvents();
+            if (moves.count) std::fprintf(stderr, "%s moved %d times\n", qPrintable(entry.target), moves.count);
+            CHECK(moves.count == 0);
+            ++looked;
+        }
+        CHECK(looked > 10);
+    }
+
     static void run() {
         testHistoryReader = [] { return std::optional<QJsonObject>{}; };
         testOverviewGpu = [] { return false; };
+        testDgpuSweep = [] { return DgpuPage::Report{}; };
         testOverviewHelper = [](QJsonObject, userhelper::Callback) {};
         QTemporaryDir root;
         qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
@@ -146,8 +174,13 @@ struct HealthTabTest {
             alerts(tab);
         }
         reportBar();
-        HealthTab again;
-        CHECK(!group(again, "hardware")->isExpanded() && group(again, "advanced")->isExpanded());
+        {
+            HealthTab again;
+            CHECK(!group(again, "hardware")->isExpanded() && group(again, "advanced")->isExpanded());
+        }
+        theme::load();  // the look the app starts in
+        theme::apply(*qApp);
+        steadyPages();
     }
 };
 

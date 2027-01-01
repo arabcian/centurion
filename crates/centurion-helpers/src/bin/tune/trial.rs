@@ -4,7 +4,8 @@
 //! trial, "values": [[key, value], ..] the risky ones among them, "before": the state record, "originals": [[key, file,
 //! value], ..], "stamps": {file: identity}}. Written under the tune lock BEFORE the first value, so a helper that dies
 //! half-way is taken back like everything else. It ends in one of three ways:
-//!   * `tune_keep`: the file goes, the values stay and count as confirmed on this computer (tunesuspect);
+//!   * `tune_keep`: the file goes, the values stay and count as confirmed on this computer (tunesuspect). It takes the PIN:
+//!     when the window locks in the middle, unlocking in time or the old values are the two ways on;
 //!   * `tune_revert`: the values and what the state record said about them before come back;
 //!   * the deadline: a detached copy of this binary (`--tune-trial-worker`) does the same, with or without a window.
 //!     Every other operation does so too before its own work (`locked_mode`), so a killed worker changes nothing. An
@@ -199,7 +200,7 @@ pub fn worker(id: &str) -> i32 {
     1
 }
 
-/// `tune_keep` / `tune_revert`. Neither takes a value, so neither needs the PIN: the window may have locked meanwhile.
+/// `tune_keep` / `tune_revert`. Taking back never needs the PIN, keeping does (`starts_or_keeps_a_trial`).
 pub fn decide(req: &Value, keep: bool) -> Value {
     let Some(id) = req["id"].as_str() else { return json!({"ok": false, "error": "id must name the running trial"}) };
     locked(|st| match load().filter(|t| t.id == id) {

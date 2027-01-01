@@ -2,16 +2,23 @@
 // (centurion-hometab-test --firmware NAME). Nothing here reaches real hardware. Built with -fno-access-control.
 // The test binary is its own pkexec: started with a helper path it plays the helper.
 #include "../src/fwattrtab.h"
+#include "../src/mainwindow.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
+#include "../src/scenes.h"
 #include "../src/theme.h"
 #include "../src/unlock.h"
+#include "../src/userhelper.h"
 
 #include <QtWidgets>
 #include <unistd.h>
 
 namespace pp { extern QString testClassDir; }
 extern QString fwattrTestWmiDevices, fwattrTestMachine;
+extern std::function<QHash<QString, int>()> testFirmware;
+extern std::function<std::optional<QJsonObject>()> testHistoryReader;
+extern std::function<bool()> testOverviewGpu;
+extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
 
 static QString root;
@@ -410,6 +417,115 @@ static void oc(FwattrTab &f) {
     CHECK(spin("curve_optimizer")->value() == -20);
 }
 
+// What the page does while it stays open: every event that moves, hides, replaces or greys out a part of it.
+struct Unrest : QObject {
+    QStringList seen;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        auto *w = qobject_cast<QWidget *>(o);
+        const char *what = nullptr;
+        switch (e->type()) {
+        case QEvent::Resize: what = "resize"; break;
+        case QEvent::Move: what = "move"; break;
+        case QEvent::Hide: what = "hide"; break;
+        case QEvent::Show: what = "show"; break;
+        case QEvent::EnabledChange: what = "enabled"; break;
+        case QEvent::ChildRemoved: what = "removed"; break;
+        default: break;
+        }
+        if (w && what && !w->isWindow()) seen << QStringLiteral("%1 %2 %3 \"%4\" in %5").arg(QLatin1String(what), QLatin1String(w->metaObject()->className()), w->objectName(),
+                                     w->property("text").toString(), QLatin1String(w->parentWidget()->metaObject()->className()));
+        return false;
+    }
+    void watch(QWidget &page) {
+        seen.clear();
+        for (auto *w : page.findChildren<QWidget *>()) w->installEventFilter(this);
+    }
+};
+
+// A scene rewrites the limits while the page is open: the new values come in, and nothing else on the page changes.
+static void steady(FwattrTab &f) {
+    f.resize(1200, 420);  // lower than its rows, so that there is something to scroll
+    f.show();
+    idle(f);
+    for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); }
+    auto *bar = qobject_cast<QScrollArea *>(f.tabs_->currentWidget())->verticalScrollBar();
+    CHECK(bar->maximum() > 20);
+    bar->setValue(20);
+    row(f, "ppt_pl2_sppt").spin->setValue(90);  // not applied yet
+    f.activateWindow();
+    row(f, "ppt_pl1_spl").spin->setFocus();
+    const QPointer<QWidget> typing = QApplication::focusWidget();
+    CHECK(typing);
+    const auto settle = [] { for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); } };
+    settle();
+    Unrest unrest;
+    unrest.watch(f);
+    QSpinBox *spin = row(f, "gpu_nv_ctgp").spin, *tune = f.ocSpins_.first().second;
+    put(attribute("ppt_pl1_spl") + "current_value", "70");
+    put("ec.json", QJsonObject{{"ctgp", 100}, {"boost_up", 15}, {"boost_down", 10}});
+    f.refreshOnEntry();
+    idle(f);
+    for (int i = 0; i < 20; ++i) { QCoreApplication::processEvents(); ::usleep(2000); }
+    std::fprintf(stderr, "unrest: %d events; rows %s, strip %s, scroll %d, focus %s\n", int(unrest.seen.size()), row(f, "gpu_nv_ctgp").spin == spin ? "kept" : "replaced",
+                 f.ocSpins_.first().second == tune ? "kept" : "replaced", f.tabs_->currentWidget()->findChild<QScrollBar *>() ? qobject_cast<QScrollArea *>(f.tabs_->currentWidget())->verticalScrollBar()->value() : -1,
+                 typing && QApplication::focusWidget() == typing ? "kept" : "lost");
+    for (const QString &s : std::as_const(unrest.seen).mid(0, 12)) std::fprintf(stderr, "  %s\n", qPrintable(s));
+    CHECK(row(f, "ppt_pl1_spl").spin->value() == 70 && row(f, "ppt_pl1_spl").info.current == 70);
+    CHECK(row(f, "gpu_nv_ctgp").spin->value() == 100 && row(f, "gpu_nv_ctgp").info.current == 100);
+    CHECK(row(f, "ppt_pl2_sppt").spin->value() == 90 && row(f, "ppt_pl2_sppt").info.current == 80);
+    CHECK(row(f, "gpu_nv_ctgp").spin == spin && f.ocSpins_.first().second == tune && unrest.seen.isEmpty() && bar->value() == 20 && QApplication::focusWidget() == typing);
+    // Apply pressed while the values are read again: it waits for them and asks about the new ones.
+    clear();
+    put(attribute("ppt_pl1_spl") + "current_value", "65");
+    spin->setValue(110);
+    f.refreshOnEntry();
+    CHECK(f.wmiReading_);
+    row(f, "gpu_nv_ctgp").apply->click();
+    until([&] { return json("ec.json").value("ctgp") == 110; });
+    idle(f);
+    CHECK(asked("gpu_nv_ctgp: 100 ") == 1 && row(f, "ppt_pl1_spl").spin->value() == 65 && spin->value() == 110);
+    // Neither a message under the page nor another power profile takes room from it.
+    const QSize page = f.tabs_->size();
+    f.showStatus(QString(300, QLatin1Char('x')) + ' ' + QString(300, QLatin1Char('y')), 0);
+    for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
+    CHECK(f.tabs_->size() == page);
+    put(root + "/platform-profile/platform-profile-0/profile", "balanced");
+    f.refreshLockState();
+    for (int i = 0; i < 5; ++i) QCoreApplication::processEvents();
+    CHECK(f.locked_ && f.banner_->isVisible() && !spin->isEnabled() && f.tabs_->size() == page);
+}
+
+// The window tells the open page that a scene or another power profile has rewritten the limits; a page that is not shown waits.
+static void window() {
+    testFirmware = [] { return QHash<QString, int>(); };
+    testHistoryReader = [] { return std::optional<QJsonObject>{}; };
+    testOverviewGpu = [] { return false; };
+    testOverviewHelper = [](const QJsonObject &, const userhelper::Callback &) {};
+    MainWindow w;
+    w.show();
+    FwattrTab &f = *w.fwattr_;
+    const auto shows = [&](int value) { return row(f, "ppt_pl1_spl").spin->value() == value && !f.operationActive(); };
+    const auto pause = [] { QElapsedTimer t; t.start(); while (t.elapsed() < 800) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };
+    w.tabs_->setCurrentWidget(&f);
+    until([&] { return shows(55); });
+    put(attribute("ppt_pl1_spl") + "current_value", "70");
+    Q_EMIT w.scenes()->finished("Gaming", true, {});
+    until([&] { return shows(70); });
+    put(attribute("ppt_pl1_spl") + "current_value", "75");  // applied outside the window, by a game's start
+    Q_EMIT w.scenes()->activeSceneChanged("Travel", true);
+    until([&] { return shows(75); });
+    put(attribute("ppt_pl1_spl") + "current_value", "40");  // Fn+Q
+    put(root + "/platform-profile/platform-profile-0/profile", "balanced");
+    pp::Watcher::instance().check();
+    until([&] { return shows(40) && f.locked_; });
+    w.tabs_->setCurrentIndex(0);
+    pause();
+    clear();
+    Q_EMIT w.scenes()->finished("Gaming", true, {});
+    pause();
+    CHECK(requests("status").isEmpty());
+}
+
 int firmwareTest(int argc, char **argv) {
     const QByteArray test = argc > 2 ? argv[2] : "";
     QTemporaryDir dir;
@@ -443,11 +559,13 @@ int firmwareTest(int argc, char **argv) {
     unlock::Manager::instance().unlocked_ = true;
     unlock::Manager::instance().session_ = 1;
     answerDialogs();
-    {
+    if (test == "window") window();
+    else {
         FwattrTab f;
         f.resize(1200, 800);
         if (test == "limits") limits(f);
         else if (test == "oc") oc(f);
+        else if (test == "steady") steady(f);
         else CHECK(false && "unknown scenario");
     }
     QDir(base()).removeRecursively();

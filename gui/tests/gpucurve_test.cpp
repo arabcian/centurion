@@ -74,6 +74,7 @@ QStringList activeOperations() { return {}; }
 QStringList operationHistory() { return {}; }
 bool resourceActive(const QString &) { return false; }
 bool coSearchActive() { return false; }
+void dropKeptPassword() {}
 void run(const QString &, const QJsonObject &payload, QObject *, Callback cb, int) {
     helperCalls.append(payload);
     pendingOp = payload.value(QStringLiteral("op")).toString();
@@ -1542,8 +1543,9 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
             return EXIT_SUCCESS;
         }},
         {"a drag that is cut off leaves the graph as the draft is", [&] {
+            bool lit = true;  // a read nobody pressed does not grey the graph out for its moment
             const std::function<void()> cuts[]{
-                [&] { tab.curveWrittenByScene(); if (pendingReply) reply({{"ok", false}}); },
+                [&] { tab.curveWrittenByScene(); lit &= curve->isEnabled(); if (pendingReply) reply({{"ok", false}}); },
                 [&] { tab.setEnabled(false); tab.setEnabled(true); },
                 [&] { curve->hide(); curve->show(); }};
             for (int c = 0; c < 3; ++c) for (const bool whole : {false, true}) {
@@ -1555,6 +1557,7 @@ static int editing(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
                 cuts[c]();
                 a.readAgain();
                 CHECK(w.dragging() == (whole && !c));  // a scene does not touch the half-edited curve: that drag goes on
+                CHECK(lit);
                 hand.move(0, 10);
                 hand.release();
                 for (int i = 0; i < 127; ++i) CHECK(shown(i) == a.offset(i));

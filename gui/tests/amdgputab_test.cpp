@@ -37,6 +37,7 @@ QString Result::message() const { return reached ? json.value("error").toString(
 QString pkexecPath() { return {}; }
 bool resourceActive(const QString &) { return false; }
 bool coSearchActive() { return false; }
+void dropKeptPassword() {}
 void run(const QString &, const QJsonObject &payload, QObject *, Callback cb, int) { request = payload; pendingReply = std::move(cb); }
 void run(const QString &, const QByteArray &payload, QObject *context, Callback cb, int timeout) {
     run(QString(), QJsonDocument::fromJson(payload).object(), context, std::move(cb), timeout);

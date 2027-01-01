@@ -33,6 +33,8 @@ QColor contrastingTextColor(const QColor &) { return Qt::white; }
 
 namespace privileged {
 bool coSearchActive() { return false; }
+int passwordsDropped = 0;
+void dropKeptPassword() { ++passwordsDropped; }
 // Keep the helper reply pending until the test releases it, with no root calls.
 QString helperPath(const QString &) { return QCoreApplication::applicationFilePath(); }
 QString Result::message() const { return error; }
@@ -92,7 +94,7 @@ int main(int argc, char **argv) {
     const auto oldSession = manager.writeSession();
     if (!manager.canWrite(oldSession)) return 2;
     manager.lock(true);
-    if (manager.unlocked() || pendingOp != QStringLiteral("lock") || !pendingReply) return 3;
+    if (manager.unlocked() || pendingOp != QStringLiteral("lock") || !pendingReply || privileged::passwordsDropped != 1) return 3;
     reply({{"ok", true}, {"locked", true}, {"scenes_only", true}});
     if (manager.unlocked() || pendingReply || manager.canWrite(oldSession) || manager.canWrite(0)) return 4;
 
