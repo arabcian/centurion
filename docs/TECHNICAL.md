@@ -32,8 +32,14 @@ Implementation details, design decisions and the full tuning reference. For inst
   `gpu_nv_ctgp`, `gpu_nv_ppab` and `gpu_nv_cpu_boost` are listed by
   lenovo-wmi-other with min = max = 0, so the kernel rejects sysfs writes. The
   tab writes these three through the Lenovo WMI method (\_SB.GZFD.WMAE) with
-  acpi_call and verifies the result through the same method. Dynamic Boost
-  limits are 1–25 W. The cTGP ceiling follows the GPU's power budget.
+  acpi_call and verifies the result through the same method. Which values they
+  may take comes from the firmware's own list (LENOVO_DISCRETE_DATA,
+  `legion_wmi::allowed_values`) on every model that has one; only listed values
+  are written. Without the list, Dynamic Boost is 1–25 W and the cTGP ceiling is
+  the GPU's vBIOS maximum minus 25 W. With it, the highest listed Dynamic Boost
+  is subtracted instead. On a model whose ACPI tables were not read, the list
+  also opens the write, unless CAPDATA00 or LENOVO_CAPABILITY_DATA_01 marks the
+  limit as not writable. A 16IRX8 with an unread BIOS stays read-only.
   If WMAE returns zero or its original value is unavailable, the affected
   row shows the reason and can be checked again with **Rescan**. Writes
   require a usable live value for rollback. The reported default and NVIDIA's

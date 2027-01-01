@@ -1,6 +1,6 @@
 # Lenovo dizüstülerinde GPU güç limitleri (PSREF)
 
-Kaynak: Lenovo PSREF, modellerin kendi "Spec" PDF'leri. Derleme tarihi: 2027-01-01. Bu belge yalnız başvuru içindir; program bu sayıları kullanmıyor.
+Kaynak: Lenovo PSREF, modellerin kendi "Spec" PDF'leri. Derleme tarihi: 2027-01-01. Bu belge yalnız başvuru içindir; program bu sayıları kullanmıyor, sınırı makinenin kendisinden okuyor.
 
 - [Kısa sonuç](#kısa-sonuç)
 - [Program bugün sınırları nereden alıyor](#program-bugün-sınırları-nereden-alıyor)
@@ -39,17 +39,17 @@ Başta hatırlanan değerlerle karşılaştırma:
 
 ## Program bugün sınırları nereden alıyor
 
-Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwattrtab.cpp` (0.9.2).
+Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwattrtab.cpp` (0.9.2 sonrası).
 
 | Ayar | Çekirdeğin verdiği aralık | Programın kullandığı aralık | Donanımdan mı? |
 |---|---|---|---|
-| `gpu_nv_ctgp` (cTGP) | yok (min = max = 0) | 5 W … `nvidia-smi` Max Power Limit − 25 W, en çok 150 W | Üst sınır kısmen: NVIDIA sürücüsünden. GPU uyurken önbellekten; hiç okunmadıysa 150 W gösterilir ama yazma reddedilir |
-| `gpu_nv_ppab` (Dynamic Boost tavanı) | yok | 1–25 W | Hayır, sabit |
-| `gpu_nv_cpu_boost` (Dynamic Boost tabanı) | yok | 1–25 W | Hayır, sabit |
+| `gpu_nv_ctgp` (cTGP) | yok (min = max = 0) | BIOS'un `LENOVO_DISCRETE_DATA` listesi, `nvidia-smi` Max Power Limit − Dynamic Boost tavanını aşmadan. Liste yoksa 5 W … Max Power Limit − 25 W, en çok 150 W | Evet. Liste yoksa üst sınır NVIDIA sürücüsünden; GPU uyurken önbellekten |
+| `gpu_nv_ppab` (Dynamic Boost tavanı) | yok | BIOS'un listesi; liste yoksa 1–25 W | Evet. Liste yoksa sabit |
+| `gpu_nv_cpu_boost` (Dynamic Boost tabanı) | yok | BIOS'un listesi (16IRX8 hariç, orada yazılmaz); liste yoksa 1–25 W | Evet. Liste yoksa sabit |
 | `ppt_pl1_tau`, `ppt_cpu_cl`, `cpu_temp`, `gpu_temp`, `gpu_nv_ac_offset` | modele göre | yalnız Legion Pro 5 16IRX8'de `acpi_call` ile yazılır | Evet: BIOS'un kendi listeleri (`LENOVO_DISCRETE_DATA`, `LENOVO_CAPABILITY_DATA_01`) |
 
-16IRX8'de cTGP ve Dynamic Boost tavanı için de BIOS'un listesi okunur ve yalnız o değerler yazılır. Öteki modellerde bu listeler okunmuyor. Yani
-"`acpi_call` ile yazılanlar sınırını donanımdan alamıyor" gözlemi 16IRX8 dışındaki modeller için doğru, cTGP'nin üst sınırı kısmen istisna.
+Liste varsa yalnız listedeki değerler yazılır. 0.9.2'ye kadar liste yalnız 16IRX8'de okunuyordu, öteki modellerde Dynamic Boost sabit 1–25 W'tı ve cTGP'nin
+üst sınırı hep 25 W çıkarılarak bulunuyordu. Hangi modellerin BIOS'unda listenin dolu olduğu henüz bilinmiyor.
 Çekirdeğin düzgün aralık verdiği ayarlar (`ppt_pl1_spl` gibi) bundan etkilenmez, onların sınırı donanımdan gelir.
 
 ## TGP ile cTGP aynı sayı değil
@@ -75,9 +75,8 @@ Fark sütunu iki kaynağın çıkarmasıdır, ikisi de bu sayıyı açıkça yaz
 - Koddaki RTX 5080 notu aynı hesabı verir: 175 − 25 = 150 W.
 - 16IRX8 testlerindeki cTGP listesi 115 W'ta biter; PSREF o modele 140 W yazar: 140 − 25 = 115 W.
 
-**Programa olası etkisi (donanımda denenmedi):** RTX 5050, 5060 ve 5070'te pay gerçekten 15 W ise, sabit 25 W çıkarmak cTGP üst sınırını 100 yerine
-90 W'a indirir ve Dynamic Boost kaydırıcısı 15 yerine 25 W'a kadar gider. Değiştirmeden önce bu kartlardan birinde BIOS'un
-`LENOVO_DISCRETE_DATA` listesi ve `nvidia-smi -q -d POWER` çıktısı görülmeli.
+**Programa etkisi (donanımda denenmedi):** Program, BIOS'un listelediği en yüksek Dynamic Boost değerini çıkarır. RTX 5050, 5060 ve 5070'te liste 15 W'ta
+bitiyorsa cTGP üst sınırı 100 W olur. Liste yoksa sabit 25 W çıkarılır ve sınır 90 W'ta kalır.
 
 ## Legion
 

@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed
+- **cTGP and Dynamic Boost take their limits from the BIOS on every model.** The firmware's own list of values for the fitted GPU was only read on the
+  Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
+  ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable. A scene with a value that is
+  not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
+- **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
+
 ### Changed: PGO builds
 - **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
 
