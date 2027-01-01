@@ -170,8 +170,16 @@ const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
 
 /// Ops tune-profile-helper serves as root. None can put a value on the kernel that the user has not approved:
 /// stored presets by name, restoring saved originals, game-session bookkeeping, fixed read-only tools, and the
-/// root-owned boot preset. (Read-only ops that need no root are answered before this check.)
+/// root-owned boot preset. Trying a risky value and keeping it are the exception, and take the PIN (`starts_or_keeps_a_trial`).
+/// (Read-only ops that need no root are answered before this check.)
 const PROFILE_OPS: &[&str] = &["pin_status", "scene_approvals", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "tune_keep", "tune_revert", "boost", "isolate_join", "zram", "tool", "boot"];
+
+/// A risky value that was tried and kept is applied without a question from then on. So starting a trial of a stored preset
+/// and keeping one need the live window grant like a new value. Without a trial these write confirmed values only, and
+/// every way back (tune_revert, the deadline, the restores) stays open.
+fn starts_or_keeps_a_trial(op: &str, req: &Value) -> bool {
+    op == "tune_keep" || matches!(op, "apply_preset" | "apply_scene_preset") && !req["trial_ms"].is_null()
+}
 
 /// The operation this process serves, for its history record (tunehistory). `origin`: what the window says it applies.
 #[derive(Default)]
@@ -3244,6 +3252,9 @@ fn run() -> Value {
         // Back to the recorded originals only, like "restore": centurion-safe-mode runs without the PIN.
         let restore_all = op == "testing_restore" && req["all"] == true;
         if let Some(r) = (!restore_all).then(|| centurion_helpers::unlock::refuse(authorization)).flatten() { return r; }
+    }
+    if starts_or_keeps_a_trial(op, &req) {
+        if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

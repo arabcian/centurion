@@ -7,11 +7,13 @@
 #include <QMap>
 #include <QPointer>
 #include <QWidget>
+#include <functional>
 
 class QCheckBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
+class QStackedWidget;
 class QTabWidget;
 class QTimer;
 class QSlider;
@@ -51,6 +53,7 @@ public:
 public Q_SLOTS:
     void refreshLockState();
     void rebuild();
+    void refreshOnEntry();  // reads the values again while the page is shown; unsaved ones stay
 
 private:
     struct Row {
@@ -95,11 +98,13 @@ private:
     QLabel *ocNote_ = nullptr;
     QMap<QString, int> ocDrafts_;
     QString ocCheck_;  // last next-boot report
+    QJsonObject ocShown_;  // the answer the OC strip was drawn from
     bool ocBusy_ = false, ocReading_ = false;
 
     QPlainTextEdit *comparison_;
     QList<Row> rows_;
     QLabel *banner_, *status_;
+    QStackedWidget *profileState_;  // the banner while the profile is not Custom, else a quiet line
     // CPU PL1 tau, read-only row in the CPU box (legion-gpu-helper status "pl1_tau_s").
     QPointer<QLabel> tauLabel_;
     QPointer<QSlider> tauSlider_;
@@ -120,7 +125,11 @@ private:
     bool wmiReading_ = false;
     bool entryRefreshPending_ = false;
     QMap<QString, int> entryWmiDrafts_;
-    void refreshOnEntry();
+    bool refreshInPlace();
+    QList<FwAttr> drawnFrom_;  // what rebuild() found
+    bool confirming_ = false;  // the question before a write is open: the values it names stay
+    bool waitForRead(const std::function<void()> &then);
+    std::function<void()> afterRead_;
     bool powerSourcesPending_ = false;
     quint64 rowsRevision_ = 0;
     bool wmiStale_ = true;  // WMI rows not read since the last rebuild/apply

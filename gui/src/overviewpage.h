@@ -65,6 +65,7 @@ private:
     QFrame *buildVerdict(QVBoxLayout *&more);
     void buildTriageButton();
     void watchTemperature();
+    void readTemperature();
     QFrame *buildAdvice();
     QHBoxLayout *buildAreaHeading();
     void buildDetailsFoot(QVBoxLayout *more);

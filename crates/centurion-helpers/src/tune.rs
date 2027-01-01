@@ -4758,6 +4758,7 @@ pub fn original_value(t: &Tunable, f: &Path) -> Option<String> {
 fn uncapped_request(f: &Path, live: &str) -> Option<String> {
     match f.file_name()?.to_str()? {
         "scaling_max_freq" => {
+            if base_clock_only(f, live) { return Some(NO_CLOCK_CAP.into()); }
             if read(&f.with_file_name("cpuinfo_max_freq")).as_deref() != Some(live) { return None; }
             let top = read(&f.with_file_name("amd_pstate_max_freq"))?;
             (top.parse::<u64>().ok()? > live.parse::<u64>().ok()?).then_some(top)
@@ -4767,8 +4768,18 @@ fn uncapped_request(f: &Path, live: &str) -> Option<String> {
     }
 }
 
-/// A maximum clock that was accepted and reads lower only because boost is off.
+/// What a maximum clock goes on record as where the CPU's highest clock cannot be read: the most the rows take.
+const NO_CLOCK_CAP: &str = "7000000";
+
+/// Turbo is off and the driver (intel_pstate) does not say what the clock would be with it: the base clock stands in
+/// `cpuinfo_max_freq`, or before Linux 6.10 only in `base_frequency`.
+fn base_clock_only(f: &Path, live: &str) -> bool {
+    top_clock(f).is_none() && ["cpuinfo_max_freq", "base_frequency"].iter().any(|n| read(&f.with_file_name(n)).as_deref() == Some(live))
+}
+
+/// A maximum clock that was accepted and reads lower only because boost is off, or because it stood for "no limit".
 pub fn boost_capped(f: &Path, requested: &str, live: &str) -> bool {
+    if requested == NO_CLOCK_CAP && f.ends_with("scaling_max_freq") && read(&f.with_file_name("cpuinfo_max_freq")).as_deref() == Some(live) { return true; }
     uncapped_request(f, live).is_some_and(|top| f.ends_with("scaling_max_freq")
         && matches!((requested.parse::<u64>(), live.parse::<u64>(), top.parse::<u64>()), (Ok(want), Ok(got), Ok(top)) if got < want && want <= top))
 }

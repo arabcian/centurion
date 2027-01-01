@@ -749,7 +749,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         ch2->addStretch();
     }
     readBtn_ = new QPushButton(tr("Read Curve"));
-    connect(readBtn_, &QPushButton::clicked, this, &NvidiaTab::readCurve);
+    connect(readBtn_, &QPushButton::clicked, this, [this] { readCurve(); });
     auto *bApply = new QPushButton(tr("Apply Offsets"));
     bApply->setObjectName("btnAccent");
     connect(bApply, &QPushButton::clicked, this, &NvidiaTab::applyOffsets);
@@ -901,7 +901,7 @@ void NvidiaTab::readCurveIfUntouched() {
     if (!isVisible() || busy_ || trialActive() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     refreshProfiles();
     if (!lastReadDraft_.isEmpty() && draftProfileData() != lastReadDraft_) return;
-    if (gpuAwake()) readCurve();
+    if (gpuAwake()) readCurve(true);
 }
 
 bool NvidiaTab::gpuAwake() const {
@@ -1164,9 +1164,17 @@ void NvidiaTab::log(const QString &s) {
 
 // ── helper plumbing ─────────────────────────────────────────────────────────
 
-void NvidiaTab::setBusy(bool b) {
+void NvidiaTab::setBusy(bool b, bool quiet) {
     busy_ = b;
     operations::notifyChanged();
+    if (b && quiet) {
+        vf_->cancelDrag();  // as greying the graph out does: the read replaces its points
+        QTimer::singleShot(operations::QUIET_READ_MS, this, &NvidiaTab::showBusy);
+    } else showBusy();
+}
+
+void NvidiaTab::showBusy() {
+    const bool b = busy_;
     const bool canEdit = !b && unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(actionButtons_))
         p->setEnabled(p->property("requiresUnlock").toBool() ? canEdit : !b);
@@ -1218,7 +1226,7 @@ void NvidiaTab::showCurveTransactions() {
     connect(buttons,&QDialogButtonBox::rejected,dlg,&QDialog::close); dlg->show();
 }
 
-bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done) {
+bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done, bool quiet) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE") || busy_) {
         const auto why = busy_ ? tr("Another operation is still running — please wait.") : tr("Hardware operations are disabled for the curve fixture.");
         log(why);
@@ -1233,7 +1241,7 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         closeStats();
         pmRefreshPending_ = true;
     }
-    setBusy(true);
+    setBusy(true, quiet);
     const auto requestId = payload.value("request_id").toString();
     const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !requestId.isEmpty() &&
         (op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile") || op == QStringLiteral("reset_all"));
@@ -1611,10 +1619,10 @@ void NvidiaTab::limitsWritten(std::initializer_list<QLatin1String> keys) {
 
 // ── actions ─────────────────────────────────────────────────────────────────
 
-void NvidiaTab::readCurve() {
+void NvidiaTab::readCurve(bool quiet) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (busy_) { log("⏳ Another operation is still running — please wait."); return; }  // else the button text would stick
-    readBtn_->setText(tr("Reading…"));
+    if (!quiet) readBtn_->setText(tr("Reading…"));
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "read_gpu_curve"}, {"request_id", t0}}, QString(), "Curve read failed", [this, t0](bool ok, const QJsonObject &) {
         readBtn_->setText(tr("Read Curve"));
@@ -1631,7 +1639,7 @@ void NvidiaTab::readCurve() {
         log(QStringLiteral("✅ V/F curve loaded (%1 GPU points, %2).")
                 .arg(base_.size()).arg(curveModified_ ? QStringLiteral("per-point offsets")
                                                       : QStringLiteral("core offset %1 MHz").arg(coreOffset_)));
-    });
+    }, quiet);
 }
 
 /// Read Curve replaces the draft, also after a failed Apply, which asks for that read. Unsaved edits can be put back.

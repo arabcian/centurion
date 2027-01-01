@@ -31,6 +31,8 @@ public:
     void showManagedResult(const QString &text, bool ok);
     /// The tab applied or reset something else meanwhile: the trial is over (no revert).
     void cancel();
+    /// Asked before Keep counts, with what to do then: a locked window asks for the PIN first. The countdown goes on meanwhile.
+    static void setKeepGate(std::function<void(QWidget *, std::function<void()>)> gate);
     /// Monotonic milliseconds including suspend (CLOCK_BOOTTIME). Tests replace it with a fake clock.
     static void setClockForTest(std::function<qint64()> clock);
     static qint64 nowMs();

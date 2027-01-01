@@ -165,6 +165,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             lockButton_->style()->polish(lockButton_);
         }
     };
+    TrialBar::setKeepGate([](QWidget *bar, std::function<void()> keep) { unlock::Manager::instance().requestUnlockFor(bar, std::move(keep)); });
     theme::bindPresentation(lockButton_, [showLock] { showLock(unlock::Manager::instance().unlocked()); });
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, lockButton_, showLock);
     connect(lockButton_, &QToolButton::clicked, this, [this] {
@@ -385,6 +386,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // The same mode can have new firmware/PBO values after scene application.
     if (ryzen_) connect(scenes_, &SceneEngine::finished, ryzen_, &RyzenTab::refreshAdvanced, Qt::QueuedConnection);
     if (ryzen_) connect(scenes_, &SceneEngine::activeSceneChanged, ryzen_, &RyzenTab::refreshAdvanced, Qt::QueuedConnection);
+    // So can the firmware limits, with the Firmware page open. A mode change is given the time the firmware takes to load
+    // its limits; during a scene the scene's own end reads them.
+    if (fwattr_) {
+        connect(scenes_, &SceneEngine::finished, fwattr_, &FwattrTab::refreshOnEntry, Qt::QueuedConnection);
+        connect(scenes_, &SceneEngine::activeSceneChanged, fwattr_, &FwattrTab::refreshOnEntry, Qt::QueuedConnection);
+        connect(&pp::Watcher::instance(), &pp::Watcher::changed, fwattr_, [this] {
+            QTimer::singleShot(500, fwattr_, [this] { if (!scenes_->operationActive()) fwattr_->refreshOnEntry(); });
+        });
+    }
     connect(scenes_, &SceneEngine::finished, this, [this](const QString &, bool ok, const QStringList &log) {
         if (!ok && privileged::coSearchActive() && log.contains(privileged::coSearchUnavailable()))
             statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);

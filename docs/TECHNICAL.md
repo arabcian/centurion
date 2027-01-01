@@ -938,7 +938,7 @@ of the view), then list, rows and side panel; the names of the columns stand at 
 | `apply` / `apply_preset` with `"strict":true` | all or nothing: one failure takes everything back, and with `trial_ms` all of it is on trial |
 | `apply` / `apply_preset` with `"confirm":{key:value,..}` | the critical and the suspect values the user agreed to one by one; needs `trial_ms` |
 | `{"op":"preset_check","values":{..}}` | read-only: what would become of these values, one row each as in the reply of an apply |
-| `{"op":"tune_keep","id":..}` / `{"op":"tune_revert","id":..}` | end that trial: the values stay / the old ones return |
+| `{"op":"tune_keep","id":..}` / `{"op":"tune_revert","id":..}` | end that trial: the values stay / the old ones return. `tune_keep` and a request with `trial_ms` need the unlocked window; taking back and the deadline never do |
 | `apply` with `"release":[key,..]` | these settings go back to their originals under the same lock |
 | `apply` with `"origin":"autotune"` or `"undo"` | the source that the history names |
 

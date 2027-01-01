@@ -483,7 +483,7 @@ if(CENTURION_BUILD_TESTS)
     # The Firmware page in both looks, against a fake sysfs tree and a fake EC. The base folder is read at start-up.
     set_source_files_properties(tests/fwattrtab_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
     foreach(ui experimental classic)
-        foreach(scenario limits oc)
+        foreach(scenario limits oc steady window)
             add_test(NAME firmware-${scenario}-${ui} COMMAND centurion-hometab-test --firmware ${scenario})
             set_tests_properties(firmware-${scenario}-${ui} PROPERTIES TIMEOUT 60
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=${ui};CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/firmware-${scenario}-${ui}")

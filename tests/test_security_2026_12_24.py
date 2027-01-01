@@ -60,13 +60,26 @@ fake_daemon() { echo "watcher"; return 0; }
     def test_sensitive_actions_are_uncached(self):
         rules = read("packaging/polkit/49-centurion.rules")
         policy = ET.fromstring(read("packaging/polkit/com.centurion.policy"))
-        for name in ("firmware.write", "backup", "netguard", "sysadmin", "sysadmin.config", "tune.admin"):
+        for name in ("firmware.write", "backup", "sysadmin.config", "tune.admin"):
             action = policy.find(f"./action[@id='com.centurion.{name}']")
             self.assertIsNotNone(action)
             self.assertEqual(action.findtext("defaults/allow_active"), "auth_admin")
-        self.assertNotIn("polkit.Result.AUTH_ADMIN_KEEP", rules)
         for action in policy.findall("action"):
             self.assertIn('"' + action.attrib["id"] + '"', rules)
+
+    def test_password_is_kept_only_for_the_two_runtime_actions(self):
+        """polkit must not keep an answer that depends on a variable of the action, and never a broader one than these."""
+        rules = re.sub(r"/\*.*?\*/|//[^\n]*", "", read("packaging/polkit/49-centurion.rules"), flags=re.S)
+        kept = "function keptPassword(subject) {\n    return adminAtConsole(subject) ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;\n}"
+        self.assertIn(kept, rules)
+        self.assertEqual(rules.count("AUTH_ADMIN_KEEP"), 1)
+        uses = [line.strip() for line in rules.replace(kept, "").splitlines() if "keptPassword" in line]
+        self.assertEqual(uses, ["if (action.id === NETGUARD_ACTION || action.id === SYSADMIN_ACTION) { return keptPassword(subject); }"])
+        policy = ET.fromstring(read("packaging/polkit/com.centurion.policy"))
+        for name in ("netguard", "sysadmin"):
+            defaults = policy.find(f"./action[@id='com.centurion.{name}']/defaults")
+            self.assertEqual([defaults.findtext(k) for k in ("allow_any", "allow_inactive", "allow_active")], ["auth_admin", "auth_admin", "auth_admin_keep"])
+            self.assertIn("unlock::borrowed_password()", read(f"crates/centurion-helpers/src/bin/{name}-helper.rs"))
 
 
 if __name__ == "__main__":

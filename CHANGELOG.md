@@ -17,6 +17,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   were always listed as unverified. Without an answer, as with the NVIDIA GPU off, they still are; a different value fails the check like any other limit.
 - **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
 
+### Fixed
+- **Intel: no more "was taken back" for the maximum clock after a game.** With turbo off, as in a power saving preset, intel_pstate shows the base clock
+  (1500000 on the E-cores of an i7-13700HX) for every higher limit. Restoring the limit from before the game was taken for a failed write, the game's
+  record stayed open, and the next preset was reported as incomplete. Such a limit now counts as accepted, as it did on AMD. A limit first
+  changed while turbo is off is recorded as "no limit" instead of as the base clock, which used to stay as a cap nobody had set.
+- **The Firmware page no longer jumps or flickers when its values are read again.** Every visit deleted all rows and drew new ones, showed "Not read yet"
+  in between and greyed the page out, so it lost its scroll position and the keyboard focus. Now the new values go into the rows that are there. Apply
+  pressed during a read waits for it. A message and the banner about the power profile no longer change the height of the rows either.
+- **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
+- **Small jumps and flickers on other pages.** Every Health page was drawn about 40 pixels too low for a moment and then jumped up. The CPU temperature
+  in System Overview changed to "unavailable" and back every two seconds. On the dGPU page the list moved down when the usage record arrived, at every
+  visit. Intel Undervolt and GPU Curve greyed their controls out for the short read at every visit; now only a read that takes over a second does. The
+  trace beside a number on Home grew and shrank with every digit.
+
+### Security
+- **Trying risky settings and keeping them needs the PIN.** A saved preset could be tried while Centurion was locked, and *Keep* made its risky values
+  confirmed for good: from then on they were applied without a question. Any program of the same user could do the same. Now root refuses both unless
+  the request comes from the unlocked window. Values that are confirmed already can still be applied while locked, and the way back is always open: *Take back*, the
+  end of the countdown and the resets ask for nothing. When the window locks during a trial, *Keep* asks for the PIN and the countdown goes on. The
+  same holds for *Keep* of an NVIDIA curve; AMD GPU and Ryzen trials already worked this way.
+
+### Changed: passwords
+- **Network Protection no longer asks for the password at every step.** polkit keeps it for about five minutes, like the runtime changes in Health that end with a
+  reboot. It holds for the Centurion window that asked and for that one kind of change: another program, a program the window started, SSH and every
+  other action still ask. Locking or closing the window drops it. Configuration files, kernel modules and driver options, firmware, backups, boot
+  presets and setting the PIN ask each time, as before.
+
 ### Changed: PGO builds
 - **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
 

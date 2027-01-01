@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QTimer>
@@ -615,6 +616,7 @@ public:
 protected:
     bool event(QEvent *e) override {
         const bool done = QFrame::event(e);
+        if (e->type() == QEvent::Resize && static_cast<QResizeEvent *>(e)->oldSize().width() != width()) widest_ = 0;
         if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show) arrange();
         return done;
     }
@@ -657,7 +659,8 @@ private:
                 ring_->setVisible(words >= number);
                 ring_->move(r.right() + 1 - ring_->width(), r.y() + (r.height() - size) / 2);
             } else if (plot) {
-                const int trace = std::clamp(r.width() - number - theme::GAP_L, 0, std::max(120, r.width() * 2 / 5));
+                widest_ = std::max(widest_, number);  // not this reading's own width: the trace would stretch and shrink with every digit
+                const int trace = std::clamp(r.width() - widest_ - theme::GAP_L, 0, std::max(120, r.width() * 2 / 5));
                 spark_->setGeometry(r.right() + 1 - trace, r.y() + 2, trace, r.height() - below - 4);
             }
             value_->setGeometry(r.x(), r.y() + title + gap, std::max(number, words), middle);
@@ -678,6 +681,7 @@ private:
     }
     QLabel *caption_, *value_, *detail_;
     Sparkline *spark_;
+    int widest_ = 0;  // of the numbers shown at this size
     dials::GlyphTile *picture_ = nullptr;
     dials::Ring *ring_ = nullptr;
 };
