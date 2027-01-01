@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Legion Pro 5 16IRX8. Now it is asked for everywhere, and only listed values are written. A BIOS without the list keeps the fixed limits. Models whose
   ACPI tables nobody has read can set these limits too when their BIOS lists them and does not mark them as not writable. A scene with a value that is
   not listed is refused; the message names the accepted ones. Not tried on a laptop yet.
+- **PL1 tau and the CPU and GPU temperature limits are open on every model** whose BIOS lists them as writable, where the kernel gives no range for them.
+  Before, only the Legion Pro 5 16IRX8 had them. Range, steps and default are the BIOS's own; the values are written in Custom only and read back. On AMD
+  the firmware may store PL1 tau without using it. Not tried on a laptop yet.
+- **Live verification after a scene also reads the limits written over Lenovo WMI** (cTGP, Dynamic Boost and the ones above) back from the firmware. They
+  were always listed as unverified. Without an answer, as with the NVIDIA GPU off, they still are; a different value fails the check like any other limit.
 - **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
 
 ## [2027.1.0] - 2027-01-01

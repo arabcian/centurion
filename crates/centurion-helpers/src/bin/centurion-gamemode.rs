@@ -1372,6 +1372,23 @@ fn firmware_limits(run: &mut SceneRun, s: &Value) {
 #[derive(Default)]
 struct LimitRoutes { batch: Vec<Value>, wmi: serde_json::Map<String, Value>, unknown: usize, read_only: usize }
 
+/// Match the GUI's routing: verified CPU fallbacks once the kernel attribute is gone, and the limits this firmware
+/// lists (fwattrtab.cpp listedHere). `row`: the attribute in the GUI's range cache. It only selects the route; the
+/// privileged helper independently verifies the feature ID on the exact machine and BIOS.
+fn cached_route(attr: &str, in_sysfs: bool, row: &Value) -> Option<&'static str> {
+    match attr {
+        "ppt_pl1_tau" if row["wmi_listed"] == true => Some("pl1_tau"),
+        "cpu_temp" if row["wmi_listed"] == true => Some("cpu_temp"),
+        "gpu_temp" if row["wmi_listed"] == true => Some("gpu_temp"),
+        _ if in_sysfs || row["wmae_verified"] != true => None,
+        "ppt_pl1_spl" => Some("spl"),
+        "ppt_pl2_sppt" => Some("sppt"),
+        "ppt_pl3_fppt" => Some("fppt"),
+        "cpu_temp" => Some("cpu_temp"),
+        _ => None,
+    }
+}
+
 fn limit_routes(fw: &serde_json::Map<String, Value>) -> LimitRoutes {
     let mut to = LimitRoutes::default();
     for (attr, val) in fw {
@@ -1396,20 +1413,12 @@ fn limit_routes(fw: &serde_json::Map<String, Value>) -> LimitRoutes {
         if let Some(key) = centurion_helpers::legion_wmi::gpu_wmae_key(attr) {
             to.wmi.insert(key.into(), json!(v)); continue;
         }
-        // Match the GUI's verified CPU fallback routing. The cache only
-        // selects the route; the privileged helper independently verifies
-        // the feature ID on the exact machine and BIOS.
         let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
-        let fallback = [("ppt_pl1_spl", "spl"), ("ppt_pl2_sppt", "sppt"), ("ppt_pl3_fppt", "fppt"), ("cpu_temp", "cpu_temp")];
-        if dir.is_none() {
-            if let Some((_, key)) = fallback.iter().find(|(a, _)| *a == attr) {
-                if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| {
-                    v["_machine"] == json!(centurion_helpers::legion_wmi::verify_key()) && v[attr.as_str()]["wmae_verified"] == true
-                }) {
-                    to.wmi.insert((*key).into(), json!(v)); continue;
-                }
-            }
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")))
+            .and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json")))
+            .filter(|v| v["_machine"] == json!(centurion_helpers::legion_wmi::verify_key())).unwrap_or_default();
+        if let Some(key) = cached_route(attr, dir.is_some(), &cache[attr.as_str()]) {
+            to.wmi.insert(key.into(), json!(v)); continue;
         }
         to.unknown += 1;
     }
@@ -2689,6 +2698,15 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn limits_take_the_cached_route_the_window_takes() {
+        let (listed, verified) = (json!({"wmi_listed": true}), json!({"wmae_verified": true}));
+        assert_eq!(["ppt_pl1_tau", "cpu_temp", "gpu_temp", "ppt_cpu_cl"].map(|a| cached_route(a, true, &listed)),
+            [Some("pl1_tau"), Some("cpu_temp"), Some("gpu_temp"), None]);
+        assert_eq!(["ppt_pl1_spl", "cpu_temp", "gpu_temp"].map(|a| cached_route(a, false, &verified)), [Some("spl"), Some("cpu_temp"), None]);
+        assert_eq!((cached_route("ppt_pl1_spl", true, &verified), cached_route("cpu_temp", false, &Value::Null)), (None, None));
+    }
+
     #[test]
     fn left_out_firmware_limits_make_a_scene_partial_not_failed() {
         assert_eq!(firmware_state(0, false), "ok");
