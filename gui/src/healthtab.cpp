@@ -1757,6 +1757,17 @@ void HealthTab::updateRelated(const QString &pageKey) {
         delete item;
     }
     const auto targets = toolcatalog::relatedForPage(pageKey);
+    // The bar folds by its width, which it gets from the first pass; the second gives the page under it its place. Left to
+    // the event loop, every page was drawn once too low and then jumped up.
+    const auto place = [this, row](pageparts::ActionBar *bar) {
+        row->addWidget(bar->bare());
+        bar->show();
+        for (int pass = 0; pass < 2; ++pass) {
+            relatedBar_->parentWidget()->layout()->activate();
+            row->activate();
+        }
+        relatedBar_->parentWidget()->layout()->activate();
+    };
     // Studio: every page opens with its picture, its name and what it answers; the related tools stand at the right.
     // The overview has its verdict there, a tool its own bar.
     if (theme::experimentalEnabled()) {
@@ -1779,7 +1790,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
         lines->addWidget(name);
         lines->addWidget(about);
         auto *head = pageparts::strip({new dials::GlyphTile(pageGlyph(pageKey), 40), words}, theme::GAP_M);
-        if (targets.isEmpty()) { row->addWidget((new pageparts::ActionBar(nullptr, head, nullptr))->bare()); return; }
+        if (targets.isEmpty()) { place(new pageparts::ActionBar(nullptr, head, nullptr)); return; }
         row->setProperty("head", QVariant::fromValue(static_cast<QObject *>(head)));
     }
     if (targets.isEmpty()) { relatedBar_->hide(); return; }
@@ -1802,7 +1813,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
     button->setMenu(menu);
     if (theme::experimentalEnabled()) {
         button->setVisible(!menu->isEmpty());
-        row->addWidget((new pageparts::ActionBar(nullptr, qobject_cast<QWidget *>(row->property("head").value<QObject *>()), button))->bare());
+        place(new pageparts::ActionBar(nullptr, qobject_cast<QWidget *>(row->property("head").value<QObject *>()), button));
     } else {
         row->addStretch(1);
         row->addWidget(button);

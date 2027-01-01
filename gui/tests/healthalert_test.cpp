@@ -19,7 +19,7 @@ extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
 
-struct HealthTabTest {
+struct HealthAlertTest {
     /// What the app announces when it starts and finds errors 1 and 2, then sees error 3.
     static QStringList alerts(qint64 seenMs) {
         HealthTab tab;
@@ -54,4 +54,4 @@ struct HealthTabTest {
     }
 };
 
-void healthAlertTest() { HealthTabTest::run(); }
+void healthAlertTest() { HealthAlertTest::run(); }

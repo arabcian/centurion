@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -78,7 +79,8 @@ struct IntelTabTestAccess {
     bool loadSaved(const QString &name) { return t.loadProfile(name); }
     void reload() { t.reloadProfiles(); }
     TrialBar *trial() { return t.trial_; }
-    void read() { t.readStatus(); }
+    void read(bool quiet = false) { t.readStatus(quiet); }
+    bool keysOn() { return std::any_of(t.buttons_.cbegin(), t.buttons_.cend(), [](auto *b) { return b->isEnabled(); }); }
     void tick() { t.tjOn_->setChecked(true); t.pl1_.on->setChecked(true); }
     void load(const QJsonObject &p) { t.setProfile(p); }
     QJsonObject profile() { return t.currentProfile(); }
@@ -346,6 +348,21 @@ int main(int argc, char **argv) {
     reply(ok);
     if (pendingReply) reply(ok);  // status read
     CHECK(a.shutdown());
+
+    // The read on every visit does not grey the keys out and light them up again; one that was asked for, and a slow one, do.
+    CHECK(a.keysOn());
+    a.read(true);
+    CHECK(pendingReply && a.keysOn());
+    a.apply();  // refused all the same
+    CHECK(pendingOp == QStringLiteral("status"));
+    QElapsedTimer slow;
+    for (slow.start(); slow.elapsed() < 1500 && a.keysOn();) QApplication::processEvents(QEventLoop::AllEvents, 20);
+    CHECK(!a.keysOn() && slow.elapsed() > 500);
+    reply(ok);
+    CHECK(a.keysOn());
+    a.read();
+    CHECK(!a.keysOn());
+    reply(ok);
 
     // hwphint rules after the first have no widgets and are kept.
     const QJsonObject rule{{"mode", "switch"}, {"load_hint", "performance"}, {"normal_hint", "balance_performance"},

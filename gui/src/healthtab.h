@@ -88,6 +88,7 @@ Q_SIGNALS:
 private:
 #ifdef CENTURION_HOME_TEST
     friend struct HealthTabTest;
+    friend struct HealthAlertTest;
 #endif
     QWidget *buildRail();
     QWidget *buildPageArea();

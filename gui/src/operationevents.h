@@ -19,4 +19,8 @@ inline Events &events() {
 
 inline void notifyChanged() { Q_EMIT events().changed(); }
 
+/// A page that reads again on every visit greys its controls out only when the read takes longer than this. Shorter
+/// ones would flash the page each time. An operation is refused from the start all the same.
+inline constexpr int QUIET_READ_MS = 1000;
+
 } // namespace operations

@@ -549,8 +549,7 @@ void DgpuPage::hideEvent(QHideEvent *e) {
     session_.reset();
     last_ = {};
     holders_.clear();
-    usageRows_.clear();
-    shown_.clear();
+    shown_.clear();  // the usage rows stay: they are the first ones, and everything under them would jump when they arrive
     tree_->clear();
     verdict_->setText(QStringLiteral("…"));
     enablePm_->hide();

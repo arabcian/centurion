@@ -26,6 +26,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in between and greyed the page out, so it lost its scroll position and the keyboard focus. Now the new values go into the rows that are there. Apply
   pressed during a read waits for it. A message and the banner about the power profile no longer change the height of the rows either.
 - **The open Firmware page follows a scene or a changed power profile.** It read its values only when it was opened. Values not applied yet stay.
+- **Small jumps and flickers on other pages.** Every Health page was drawn about 40 pixels too low for a moment and then jumped up. The CPU temperature
+  in System Overview changed to "unavailable" and back every two seconds. On the dGPU page the list moved down when the usage record arrived, at every
+  visit. Intel Undervolt and GPU Curve greyed their controls out for the short read at every visit; now only a read that takes over a second does. The
+  trace beside a number on Home grew and shrank with every digit.
 
 ### Security
 - **Trying risky settings and keeping them needs the PIN.** A saved preset could be tried while Centurion was locked, and *Keep* made its risky values

@@ -74,8 +74,9 @@ private:
     void showUsage(const QString &gpu, const QString &memory);
     void showState(const QString &state);
     using Done = std::function<void(bool ok, const QJsonObject &reply)>;
-    bool runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done = {});
-    void setBusy(bool b);
+    bool runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done = {}, bool quiet = false);
+    void setBusy(bool b, bool quiet = false);  // quiet: a read nobody pressed; the page is greyed out only if it takes long
+    void showBusy();
     void log(const QString &s);
 
     // model
@@ -124,7 +125,7 @@ private:
     void selectProfile(const QString &name);
 
     // actions
-    void readCurve();
+    void readCurve(bool quiet = false);
     void readCurveIfUntouched();
     bool gpuAwake() const;
     void applyOffsets();
