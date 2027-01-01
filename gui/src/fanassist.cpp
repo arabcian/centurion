@@ -145,28 +145,25 @@ FanAssistDialog::FanAssistDialog(const QVector<FanCurveFan> &fans, QWidget *pare
     noise_->setCurrentIndex(std::min<int>(1, presets_.size() - 1));
     applyPreset();
     form->addRow(tr("Fan noise"), noise_);
-    const bool studio = theme::experimentalEnabled();
-    if (studio) {
-        auto *card = new QGroupBox(tr("Limits and Noise"));
-        glyphs::title(card, "temp");
-        card->setLayout(form);
-        form->setHorizontalSpacing(theme::GAP_L);
-        form->setVerticalSpacing(theme::GAP_S);
-        v->addWidget(card);
-        // What it will put in the editor, before it does.
-        auto *result = new QGroupBox(tr("Proposed Curve"));
-        glyphs::title(result, "curve");
-        preview_ = new FanCurveWidget;
-        preview_->setReadOnly(true);
-        preview_->setMinimumSize(480, 170);
-        preview_->setGutter(56);
-        preview_->setAccessibleName(tr("Proposed fan curve"));
-        if (const FanCurveFan *fan = cpuFan()) preview_->setAxis(*fan);
-        auto *inside = new QVBoxLayout(result);
-        inside->addWidget(preview_);
-        v->addWidget(result, 1);
-        resize(640, 620);
-    } else v->addLayout(form);
+    auto *card = new QGroupBox(tr("Limits and Noise"));
+    glyphs::title(card, "temp");
+    card->setLayout(form);
+    form->setHorizontalSpacing(theme::GAP_L);
+    form->setVerticalSpacing(theme::GAP_S);
+    v->addWidget(card);
+    // What it will put in the editor, before it does.
+    auto *result = new QGroupBox(tr("Proposed Curve"));
+    glyphs::title(result, "curve");
+    preview_ = new FanCurveWidget;
+    preview_->setReadOnly(true);
+    preview_->setMinimumSize(480, 170);
+    preview_->setGutter(56);
+    preview_->setAccessibleName(tr("Proposed fan curve"));
+    if (const FanCurveFan *fan = cpuFan()) preview_->setAxis(*fan);
+    auto *inside = new QVBoxLayout(result);
+    inside->addWidget(preview_);
+    v->addWidget(result, 1);
+    resize(640, 620);
     auto *file = new QLabel(error.isEmpty()
         ? (QFile::exists(presetsFile())
                ? tr("Presets: %1 — edit it and reopen the assistant.").arg(presetsFile().toHtmlEscaped())
@@ -189,7 +186,7 @@ FanAssistDialog::FanAssistDialog(const QVector<FanCurveFan> &fans, QWidget *pare
     b->addStretch(1);
     b->addWidget(use_);
     b->addWidget(close);
-    if (studio) b->addStretch(1);
+    b->addStretch(1);
     v->addLayout(b);
     connect(close, &QPushButton::clicked, this, &FanAssistDialog::reject);
     connect(use_, &QPushButton::clicked, this, &FanAssistDialog::apply);

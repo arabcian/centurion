@@ -44,7 +44,7 @@ int runRealShell(QApplication &app) {
     window.resize(size[0].toInt(),size[1].toInt());
     window.show();
     // The Experimental shell renames the page stack (MainWindow::installExperimentalShell).
-    auto *tabs = window.findChild<QTabWidget *>(theme::experimentalEnabled() ? QStringLiteral("expPageStack") : QStringLiteral("mainTabs"));
+    auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("expPageStack"));
     if (!tabs) return 3;
     QTimer::singleShot(300, &window, [&] {
         QJsonArray pages, shots;
@@ -101,7 +101,6 @@ int runRealShell(QApplication &app) {
         } else ok=false;
         if (window.size()!=QSize(size[0].toInt(),size[1].toInt())) ok=false;
         QJsonObject manifest{{"schema",1},{"fixture",qEnvironmentVariable("CENTURION_FIXTURE_ID")},
-            {"mode",theme::experimentalEnabled()?QStringLiteral("experimental"):QStringLiteral("classic")},
             {"theme",theme::currentTheme()},{"scale",qEnvironmentVariable("QT_SCALE_FACTOR")},
             {"language",qEnvironmentVariable("CENTURION_LANG")},{"requested_size",qEnvironmentVariable("CENTURION_FIXTURE_SIZE")},
             {"actual_width",window.width()},{"actual_height",window.height()},{"actual_dpr",window.devicePixelRatioF()},

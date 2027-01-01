@@ -204,8 +204,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     split->addWidget(rail);
     split->addWidget(buildPageArea());
     split->setStretchFactor(1, 1);
-    split->setSizes({theme::experimentalEnabled() ? 236 : 202, 1290});
-    workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(), QStringLiteral("health/navigation")));
+    split->setSizes({236, 1290});
+    workspace::rememberSplitter(split, workspace::key(QStringLiteral("health/navigation")));
 
     connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
     connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
@@ -345,18 +345,17 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
 
 /// Back, forward, the search and the list of pages.
 QWidget *HealthTab::buildRail() {
-    const bool studio = theme::experimentalEnabled();
-    QWidget *rail = studio ? new QFrame : new QWidget;
-    if (studio) rail->setObjectName(QStringLiteral("healthRail"));
-    rail->setMinimumWidth(studio ? 200 : 158);
-    rail->setMaximumWidth(studio ? 300 : 230);
+    QWidget *rail = new QFrame;
+    rail->setObjectName(QStringLiteral("healthRail"));
+    rail->setMinimumWidth(200);
+    rail->setMaximumWidth(300);
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(6, 7, 5, 6);
-    if (studio) railLayout->setContentsMargins(11, 12, 11, 12);
+    railLayout->setContentsMargins(11, 12, 11, 12);
     auto *railTitle = new QLabel(tr("HEALTH CENTER"));
     theme::setLiveSheet(railTitle, [] { return QStringLiteral("color:%1;font-weight:700;letter-spacing:1px;padding:5px").arg(theme::FG_DIM); });
     railLayout->addWidget(railTitle);
-    railTitle->setVisible(!theme::experimentalEnabled());  // Studio: the top bar already names the page
+    railTitle->setVisible(false);  // Studio: the top bar already names the page
     // Back / forward through the pages and tools opened in this session (also Alt+Left / Alt+Right).
     auto *searchRow = new QHBoxLayout;
     searchRow->setSpacing(2);
@@ -379,7 +378,7 @@ QWidget *HealthTab::buildRail() {
     }
     navSearch_ = new QLineEdit;
     auto *navSearch = navSearch_;
-    if (studio) navSearch->setProperty("pill", true);
+    navSearch->setProperty("pill", true);
     navSearch->setPlaceholderText(tr("Search…"));
     navSearch->setToolTip(tr("Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), "
                              "parts (fan, battery). Turkish or English. Enter opens the best match."));
@@ -415,11 +414,10 @@ QWidget *HealthTab::buildRail() {
 
 /// The open page, with the links to related tools above it.
 QWidget *HealthTab::buildPageArea() {
-    const bool studio = theme::experimentalEnabled();
     auto *pageArea = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageArea);
-    pageLayout->setContentsMargins(studio ? 4 : 0, 0, 0, 0);
-    pageLayout->setSpacing(studio ? theme::GAP_S : 0);
+    pageLayout->setContentsMargins(4, 0, 0, 0);
+    pageLayout->setSpacing(theme::GAP_S);
     coSearchNotice_ = new QLabel(privileged::coSearchUnavailable());
     coSearchNotice_->setProperty("tone", "warn");
     coSearchNotice_->setContentsMargins(8, 4, 8, 4);
@@ -436,16 +434,14 @@ QWidget *HealthTab::buildPageArea() {
 }
 
 QTreeWidgetItem *HealthTab::addGroup(const QString &label, const QString &id) {
-    const bool studio = theme::experimentalEnabled();
     // Which groups the user folded is kept; a search or an opened page unfolds a group only for now.
     const QStringList folded = guiSettings().value(QStringLiteral("health/nav_folded"), QStringList{QStringLiteral("advanced")}).toStringList();
     // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
-    const QString heading = studio ? label : QLocale(i18n::effective()).toUpper(label);
+    const QString heading = label;
     auto *group = new QTreeWidgetItem(navigation_, {heading});
     group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
     QFont font = group->font(0);
     font.setBold(true);
-    if (!studio) font.setPointSize(std::max(8, font.pointSize() - 1));
     group->setFont(0, font);
     group->setData(0, Qt::UserRole + 1, heading);
     group->setData(0, GROUP_ID, id);
@@ -496,7 +492,7 @@ void HealthTab::addShortcuts() {
     toolResults_->setHidden(true);
     // The group headings use the accent colour in Studio.
     theme::bindPresentation(navigation_, [this] {
-        const QColor color(theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED);
+        const QColor color(theme::ACCENT);
         for (int i = 0; i < navigation_->topLevelItemCount(); ++i) navigation_->topLevelItem(i)->setForeground(0, color);
     });
     for (const Tool &t : std::as_const(tools_)) {
@@ -716,14 +712,12 @@ void HealthTab::buildEvents(QWidget *monitor) {
         timelineButton->setEnabled(item && !QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object().isEmpty());
     });
     root->addWidget(eventSplit, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({summary_, dayInfo_, source_, scanWarning_});
-        eventSearch_->setFixedWidth(420);
-        eventSearch_->setProperty("pill", true);
-        auto *find = (new ActionBar(strip({componentFilter_, clearFilters_}), eventSearch_, strip({technicalEvents_, severityFilter_})))->bare();
-        root->insertWidget(root->indexOf(eventSplit), find);
-    }
+    using namespace pageparts;
+    centred({summary_, dayInfo_, source_, scanWarning_});
+    eventSearch_->setFixedWidth(420);
+    eventSearch_->setProperty("pill", true);
+    auto *find = (new ActionBar(strip({componentFilter_, clearFilters_}), eventSearch_, strip({technicalEvents_, severityFilter_})))->bare();
+    root->insertWidget(root->indexOf(eventSplit), find);
 
     aer_ = new QLabel;
     aer_->setWordWrap(true);
@@ -735,11 +729,9 @@ void HealthTab::buildEvents(QWidget *monitor) {
     root->addWidget(technicalPanel);
     technicalPanel->setVisible(false);
     connect(technicalEvents_, &QCheckBox::toggled, technicalPanel, &QWidget::setVisible);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        eventSplit->setMinimumHeight(210);
-        finish(root, new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
-    }
+    using namespace pageparts;
+    eventSplit->setMinimumHeight(210);
+    finish(root, new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
 }
 
 /// The previous boot never closed (crash, hang, power cut): one band, dismissible per boot.
@@ -1655,7 +1647,7 @@ void HealthTab::applyDayFilter() {
     }
     for (int i = componentFilter_->count() - 1; i < names.size(); ++i) {
         componentFilter_->addItem(names.at(i), names.at(i));
-        if (theme::experimentalEnabled()) componentFilter_->setItemIcon(componentFilter_->count() - 1, glyphs::icon(glyphs::eventKind(names.at(i))));
+        componentFilter_->setItemIcon(componentFilter_->count() - 1, glyphs::icon(glyphs::eventKind(names.at(i))));
     }
     componentFilter_->setCurrentIndex(component.isEmpty() ? 0 : names.indexOf(component) + 1);
     if (list_->currentItem() && list_->currentItem()->isHidden()) list_->setCurrentItem(nullptr);
@@ -1721,7 +1713,7 @@ void HealthTab::showEventDetail() {
     if (e.contains(QStringLiteral("seq")) && !e.value(QStringLiteral("boot_id")).toString().isEmpty())
         actions.append({tr("Show in kernel log"), [this, e] { showInKlog(e); }});
     actions << eventActions(e);
-    if (theme::experimentalEnabled()) row->addStretch(1);
+    row->addStretch(1);
     for (const auto &[label, act] : std::as_const(actions)) {
         auto *b = new QPushButton(label);
         connect(b, &QPushButton::clicked, this, act);
@@ -1759,30 +1751,27 @@ void HealthTab::updateRelated(const QString &pageKey) {
     const auto targets = toolcatalog::relatedForPage(pageKey);
     // Studio: every page opens with its picture, its name and what it answers; the related tools stand at the right.
     // The overview has its verdict there, a tool its own bar.
-    if (theme::experimentalEnabled()) {
-        const bool own = pageKey == QLatin1String("overview") || (pageKey == QLatin1String("tools") && toolMode_->currentIndex() == 1);
-        relatedBar_->setVisible(!own);
-        row->setSpacing(theme::GAP_S);
-        QString title;
-        if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->data(0, PAGE_NAME).toString();
-        auto *name = new QLabel(title);
-        name->setProperty("role", "heading");
-        auto *about = new pageparts::Note(820);
-        about->setText(pageAbout(pageKey));
-        about->setProperty("tone", "muted");
-        about->setWordWrap(true);
-        name->setProperty("role", "title");
-        auto *words = new QWidget;
-        auto *lines = new QVBoxLayout(words);
-        lines->setContentsMargins(0, 0, 0, 0);
-        lines->setSpacing(0);
-        lines->addWidget(name);
-        lines->addWidget(about);
-        auto *head = pageparts::strip({new dials::GlyphTile(pageGlyph(pageKey), 40), words}, theme::GAP_M);
-        if (targets.isEmpty()) { row->addWidget((new pageparts::ActionBar(nullptr, head, nullptr))->bare()); return; }
-        row->setProperty("head", QVariant::fromValue(static_cast<QObject *>(head)));
-    }
-    if (targets.isEmpty()) { relatedBar_->hide(); return; }
+    const bool own = pageKey == QLatin1String("overview") || (pageKey == QLatin1String("tools") && toolMode_->currentIndex() == 1);
+    relatedBar_->setVisible(!own);
+    row->setSpacing(theme::GAP_S);
+    QString title;
+    if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->data(0, PAGE_NAME).toString();
+    auto *name = new QLabel(title);
+    name->setProperty("role", "heading");
+    auto *about = new pageparts::Note(820);
+    about->setText(pageAbout(pageKey));
+    about->setProperty("tone", "muted");
+    about->setWordWrap(true);
+    name->setProperty("role", "title");
+    auto *words = new QWidget;
+    auto *lines = new QVBoxLayout(words);
+    lines->setContentsMargins(0, 0, 0, 0);
+    lines->setSpacing(0);
+    lines->addWidget(name);
+    lines->addWidget(about);
+    auto *head = pageparts::strip({new dials::GlyphTile(pageGlyph(pageKey), 40), words}, theme::GAP_M);
+    if (targets.isEmpty()) { row->addWidget((new pageparts::ActionBar(nullptr, head, nullptr))->bare()); return; }
+    row->setProperty("head", QVariant::fromValue(static_cast<QObject *>(head)));
     auto *button = new QPushButton(pageKey == QLatin1String("kernelparams") ? tr("Change settings") : tr("Related tools"));
     glyphs::button(button, "wrench");
     auto *menu = new QMenu(button);
@@ -1796,19 +1785,11 @@ void HealthTab::updateRelated(const QString &pageKey) {
         auto *action = menu->addAction(name.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, target] {
             QTimer::singleShot(0, this, [this, target] { followNavigationTarget(target); });
         });
-        if (theme::experimentalEnabled())
-            action->setIcon(glyphs::icon(target.startsWith(QLatin1String("tool:")) ? toolGlyph(target.mid(5)) : pageGlyph(target.mid(5))));
+        action->setIcon(glyphs::icon(target.startsWith(QLatin1String("tool:")) ? toolGlyph(target.mid(5)) : pageGlyph(target.mid(5))));
     }
     button->setMenu(menu);
-    if (theme::experimentalEnabled()) {
-        button->setVisible(!menu->isEmpty());
-        row->addWidget((new pageparts::ActionBar(nullptr, qobject_cast<QWidget *>(row->property("head").value<QObject *>()), button))->bare());
-    } else {
-        row->addStretch(1);
-        row->addWidget(button);
-    }
-    if (theme::experimentalEnabled()) return;
-    relatedBar_->setVisible(!menu->isEmpty());
+    button->setVisible(!menu->isEmpty());
+    row->addWidget((new pageparts::ActionBar(nullptr, qobject_cast<QWidget *>(row->property("head").value<QObject *>()), button))->bare());
 }
 
 void HealthTab::explainEvent(const QJsonObject &e) {

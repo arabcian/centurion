@@ -24,7 +24,6 @@
 static void settle(QWidget &w) { w.show(); for (int i = 0; i < 6; ++i) QApplication::processEvents(); }
 
 int main(int argc, char **argv) {
-    qputenv("CENTURION_UI", argc > 1 ? argv[1] : "experimental");
     QTemporaryDir settings;
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
     QApplication app(argc, argv);

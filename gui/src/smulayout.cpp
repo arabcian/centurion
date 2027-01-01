@@ -50,9 +50,4 @@ QList<QList<int>> rows(const QList<Card> &cards, int width, int gap, int height)
     return best;
 }
 
-int tileColumns(int count, int minWidth, int width, int gap) {
-    for (int columns = count; columns > 1; --columns)
-        if (count % columns == 0 && columns * minWidth + (columns - 1) * gap <= width) return columns;
-    return 1;
-}
 }

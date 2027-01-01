@@ -33,16 +33,12 @@ inline const char *BG0 = "#151c26", *BG1 = "#1f2834", *BG2 = "#252f3c", *BG3 = "
 inline const char *RYZEN = "#ff2e14";
 inline constexpr int FONT_PT = 9, RADIUS = 14;
 /// Experimental layout scale, on a 4 px grid: margins and gaps in the Experimental
-/// shell and pages use these names, not literals. Classic keeps its own values.
+/// shell and pages use these names, not literals.
 inline constexpr int GAP_XS = 4, GAP_S = 8, GAP_M = 12, GAP_L = 16, GAP_XL = 24;
 /// Experimental control height: buttons, line edits, combos and spin boxes on one row line up.
 inline constexpr int CONTROL_H = 30;
 /// Experimental type scale (points at the default 9 pt; the typography preference scales all three).
 inline constexpr int SECTION_PT = 10, BODY_PT = FONT_PT, SMALL_PT = 8;
-/// Brand mark at the start of the header bezel (MainWindow): icon size, its x and
-/// the gap to the "Centurion" wordmark. The page rail starts at brandInset().
-inline constexpr int BRAND_X = 16, BRAND_ICON = 22, BRAND_GAP = 9;
-int brandInset();
 
 /// Per-profile colour, after the Legion power-button LED: Quiet/Power Saver
 /// blue, Balanced white, Performance red, Custom purple (Extreme: magenta).
@@ -53,17 +49,17 @@ QList<QPair<QString, QString>> themes();
 QString currentTheme();
 /// Three-colour preview for the theme combobox; no theme changes or I/O.
 QIcon themePreviewIcon(const QString &id);
-/// Experimental interface is selected by default on this branch; classic remains available.
-bool experimentalEnabled();
 /// Whether pages are painted with light, gradients, glass faces and animation. Off: the same layout, drawn flat
-/// with the plain palettes and icons. Only drawing code asks this; what stands where is experimentalEnabled().
-/// CENTURION_GRAPHICS=plain|rich overrides the build's default.
+/// with the plain palettes and icons. Only drawing code asks this; what stands where is the same.
+/// Rich unless plain was saved. Read by load(), so a saved choice shows at the next start; CENTURION_GRAPHICS=plain|rich
+/// comes before it.
 bool richGraphics();
+bool savedRichGraphics();
+bool saveRichGraphics(bool rich);
 /// `g` as it is painted: itself, or one flat colour between its ends.
 QBrush shade(const QGradient &g);
 /// A style sheet with its linear gradients turned into flat colours, when graphics are plain.
 QString flat(QString sheet);
-bool saveUiMode(bool experimental);
 /// Density is a startup presentation preference; no hardware state changes.
 bool compactDensity();
 bool saveCompactDensity(bool compact);

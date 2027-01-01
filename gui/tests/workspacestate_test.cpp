@@ -19,21 +19,21 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",temp.path().toUtf8());
     QApplication app(argc,argv);
     CHECK(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)==temp.path());
-    const auto classic=workspace::key(false,QStringLiteral("test")), experimental=workspace::key(true,QStringLiteral("test"));
-    CHECK(classic!=experimental);
-    workspace::write(classic,QJsonObject{{"widths",QJsonArray{100,200,300}},{"order",QJsonArray{2,0,1}},{"sort",1},{"descending",true}});
-    CHECK(workspace::read(experimental).isEmpty());
+    const auto first=workspace::key(QStringLiteral("test")), second=workspace::key(QStringLiteral("other"));
+    CHECK(first!=second);
+    workspace::write(first,QJsonObject{{"widths",QJsonArray{100,200,300}},{"order",QJsonArray{2,0,1}},{"sort",1},{"descending",true}});
+    CHECK(workspace::read(second).isEmpty());
     QTreeWidget tree; tree.setColumnCount(3); tree.header()->setStretchLastSection(false);
-    workspace::restoreHeader(&tree,workspace::read(classic),true);
+    workspace::restoreHeader(&tree,workspace::read(first),true);
     CHECK(tree.header()->logicalIndex(0)==2); CHECK(tree.columnWidth(0)==100);
     CHECK(tree.isSortingEnabled() && tree.sortColumn()==1 && tree.header()->sortIndicatorOrder()==Qt::DescendingOrder);
     const auto before=workspace::captureHeader(&tree);
     workspace::restoreHeader(&tree,QJsonObject{{"widths",QJsonArray{100,-1,300}},{"order",QJsonArray{2,2,1}},{"sort",8},{"descending",false}},true);
     CHECK(workspace::captureHeader(&tree)==before);
     CHECK(workspace::integers(QJsonArray{1,2.5}).empty());
-    workspace::settings().setValue(experimental,QByteArray("{invalid")); CHECK(workspace::read(experimental).isEmpty());
-    workspace::settings().setValue(experimental,QByteArray(32769,'a')); CHECK(workspace::read(experimental).isEmpty());
-    const auto immediate=workspace::key(false,QStringLiteral("immediate"));
+    workspace::settings().setValue(second,QByteArray("{invalid")); CHECK(workspace::read(second).isEmpty());
+    workspace::settings().setValue(second,QByteArray(32769,'a')); CHECK(workspace::read(second).isEmpty());
+    const auto immediate=workspace::key(QStringLiteral("immediate"));
     {
         QTreeWidget closing; closing.setColumnCount(2); closing.header()->setStretchLastSection(false);
         workspace::rememberHeader(&closing,immediate,true);
@@ -42,27 +42,27 @@ int main(int argc,char **argv) {
     const auto persisted=workspace::read(immediate);
     CHECK(persisted.value("widths").toArray().at(0).toInt()==222);
     CHECK(persisted.value("order").toArray().at(0).toInt()==1);
-    const auto classicSplit = workspace::key(false, QStringLiteral("health/incidents/splitter"));
-    const auto experimentalSplit = workspace::key(true, QStringLiteral("health/incidents/splitter"));
+    const auto split = workspace::key(QStringLiteral("health/incidents/splitter"));
+    const auto otherSplit = workspace::key(QStringLiteral("health/other/splitter"));
     QList<int> moved;
     {
         TestSplitter first;
-        workspace::rememberSplitter(&first, classicSplit);
+        workspace::rememberSplitter(&first, split);
         first.show();
         first.moveSplitter(220, 1);
         moved = first.sizes();
         CHECK(moved.at(0) == 220 && moved.at(1) > moved.at(0));
     }
-    CHECK(workspace::read(experimentalSplit).isEmpty());
+    CHECK(workspace::read(otherSplit).isEmpty());
     TestSplitter reopened;
-    workspace::rememberSplitter(&reopened, classicSplit);
+    workspace::rememberSplitter(&reopened, split);
     reopened.show();
     CHECK(reopened.sizes() == moved);
 
-    workspace::write(experimentalSplit, QJsonObject{{"sizes", QJsonArray{0, 800}}});
+    workspace::write(otherSplit, QJsonObject{{"sizes", QJsonArray{0, 800}}});
     TestSplitter invalid;
     invalid.setSizes({400, 400});
-    workspace::rememberSplitter(&invalid, experimentalSplit);
+    workspace::rememberSplitter(&invalid, otherSplit);
     invalid.show();
     CHECK(invalid.sizes().at(0) == invalid.sizes().at(1));
     constexpr int recordIdentityRole = Qt::UserRole + 1;

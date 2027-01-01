@@ -45,7 +45,6 @@ private:
 };
 
 int main(int argc, char **argv) {
-    qputenv("CENTURION_UI", "experimental");
     QTemporaryDir settings;
     CHECK(settings.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());

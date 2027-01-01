@@ -340,7 +340,7 @@ static void installAppBehaviour(QApplication &app) {
     app.installEventFilter(new SteadyBars(&app));
     app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
     dialoglook::install(app);
-    if (theme::experimentalEnabled()) pindialog::install();
+    pindialog::install();
 }
 
 int main(int argc, char **argv) {

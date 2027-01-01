@@ -300,7 +300,7 @@ static bool openHistory(QWidget *owner) {
             + tr("Matching filters: %1 snapshots and %2 saved events.").arg(shownReports).arg(shownEvents) : statusText);
         if (!tree->currentItem()) workspace::restoreSelection(tree, desiredSelection, recordIdentityRole);
     };
-    const auto key=workspace::key(theme::experimentalEnabled(),QStringLiteral("health/cross-boot-history"));
+    const auto key=workspace::key(QStringLiteral("health/cross-boot-history"));
     workspace::rememberSplitter(split,key+QStringLiteral("/split"));
     const auto saved = workspace::read(key);
     showCoverage->setChecked(saved.value("show_log_coverage").toBool());

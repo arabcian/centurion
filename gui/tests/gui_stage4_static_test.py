@@ -8,10 +8,11 @@ def s(name): return whole(R/name)
 class Stage4(unittest.TestCase):
     def test_runtime_mode_frozen(self):
         t=s('theme.cpp')
-        self.assertIn('bool experimentalEnabled() { return g_experimental; }', t)
-        self.assertIn('g_experimental = readExperimentalChoice();', t)
-        save=t.split('bool saveUiMode(',1)[1].split('void load()',1)[0]
-        self.assertNotIn('g_experimental =',save)
+        self.assertIn('bool richGraphics() { return drawnRich(); }', t)
+        load=t.split('\nvoid load() {',1)[1]
+        self.assertIn('drawnRich() = graphicsAtStart();', load)
+        save=t.split('bool saveRichGraphics(',1)[1].split('\n}\n',1)[0]
+        self.assertNotIn('drawnRich()',save)
     def test_catalogue_search_no_probes(self):
         t=s('uinavigator.cpp'); h=s('healthtab.cpp')
         self.assertIn('health->navigationEntries()',t)
@@ -30,14 +31,10 @@ class Stage4(unittest.TestCase):
         self.assertIn('pageHistory_.size() > 50',m)
         self.assertIn('ui/restore_last_page',m)  # legacy preference migration
         self.assertIn('ui/experimental/',m)
-        self.assertIn('ui/classic/',m)
         self.assertIn('navigationPreferencesRequested',h)
         self.assertIn('tabs_->isTabEnabled',m)
-        self.assertIn('cells->removeWidget(entry.second)',h)
-        self.assertIn('workspacefields::panelColumns(width,required,lastColumns',h)
-        self.assertIn('(previous == 1 ? 24 : 0)',s('workspacefields.h'))
+        self.assertIn('cells->removeWidget(w)',h)
         self.assertIn('home/experimentalPanelOrder',h)
-        self.assertIn('visible==lastVisible',h)
         self.assertIn('it->ms - previousMs > gapMs()',t)
         self.assertIn('samples.size() > 8192',t)
         self.assertIn('log_->clock.elapsed() - samples_.constLast().ms > gapMs()',t)

@@ -65,7 +65,7 @@ private:
     bool uniqueBootPrefix(const QString &id) const;
     void compareSelectedBoots();
     void saveReport();
-    /// The records of one boot as text ("" = the pstore records without a boot): Copy details, the classic page.
+    /// The records of one boot as text ("" = the pstore records without a boot): Copy details.
     QString detailText(const QString &id) const;
     QString currentBoot() const;
 
@@ -77,7 +77,6 @@ private:
     void arrangeStudio();
     /// A load that failed: said on the page, what was read before stays.
     void complain(const QString &why);
-    bool studio_ = false;
     QList<bootmodel::Boot> boots_;
     QString complaint_;
     QList<QLabel *> tiles_;

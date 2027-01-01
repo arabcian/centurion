@@ -313,7 +313,7 @@ static QString category(const QString &n) {
 FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 6, 8, 6);
-    lay->setSpacing(theme::experimentalEnabled() ? theme::GAP_S : 6);
+    lay->setSpacing(theme::GAP_S);
 
     banner_ = new QLabel;
     banner_->setWordWrap(true);
@@ -322,19 +322,16 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     lay->addWidget(banner_);
 
     // Firmware CPU OC (LENOVO_CPU_METHOD via legion-gpu-helper), filled by readOc().
-    oc_ = theme::experimentalEnabled() ? new QWidget : new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
+    oc_ = new QWidget;
     oc_->hide();
     lay->addWidget(oc_);
 
-    const bool studio = theme::experimentalEnabled();
     auto *top = new QHBoxLayout;
     auto *src = new QLabel(BASE);
     src->setProperty("role", "muted");
     src->setObjectName(QStringLiteral("fwSource"));
-    if (!studio) { top->addWidget(src); top->addStretch(); }
     rescan_ = new QPushButton(tr("Rescan"));
     connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild);
-    if (!studio) top->addWidget(rescan_);
     auto *inspect = new QPushButton(tr("Parameter inspector…"));
     navigationtargets::mark(inspect, QStringLiteral("fw.inspector"), QStringLiteral("Parameter inspector"), QStringLiteral("firmware readback parametre inceleyici"));
     connect(inspect, &QPushButton::clicked, this, [this] {
@@ -405,17 +402,14 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
         layout->addWidget(bb); dlg.exec();
     });
-    if (!studio) top->addWidget(inspect);
     applyAll_ = new QPushButton(tr("Apply All"));
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     applyAll_->setObjectName("btnAccent");
     connect(applyAll_, &QPushButton::clicked, this, &FwattrTab::applyAll);
-    if (!studio) top->addWidget(applyAll_);
     lay->addLayout(top);
 
     auto *compare = new QPushButton(tr("Compare GPU power limits"));
     compare_ = compare;
-    if (!studio) top->addWidget(compare);
     comparison_ = new QPlainTextEdit;
     comparison_->setReadOnly(true);
     comparison_->setMaximumBlockCount(80);
@@ -431,8 +425,8 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         if (comparison_->isVisible()) QTimer::singleShot(500, this, [this] { readWmi(); });
     });
     tabs_ = new QTabWidget;
-    tabs_->setDocumentMode(!studio);
-    tabs_->setTabBarAutoHide(studio);  // one device: its name stands in the bar below
+    tabs_->setDocumentMode(false);
+    tabs_->setTabBarAutoHide(true);  // one device: its name stands in the bar below
     lay->addWidget(tabs_, 1);
 
     status_ = new QLabel;
@@ -443,22 +437,20 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, this, [this] { showStatus({}, 0); });
-    if (studio) {
-        status_->hide();
-        status_->setAlignment(Qt::AlignCenter);
-        waitingCount_ = new QLabel;
-        waitingCount_->setObjectName(QStringLiteral("countBadge"));
-        waitingCount_->setAlignment(Qt::AlignCenter);
-        waiting_ = new QLabel;
-        discard_ = new QPushButton(tr("Discard"));
-        discard_->setToolTip(tr("Put every row back to the value the firmware has now. Nothing is written."));
-        connect(discard_, &QPushButton::clicked, this, [this] {
-            entryWmiDrafts_.clear();
-            for (const Row &row : std::as_const(rows_)) if (!row.info.viaWmi() || row.wmiKnown) row.spin->setValue(row.info.current);
-        });
-        lay->addWidget(new pageparts::ActionBar(pageparts::strip({waitingCount_, waiting_}), new pageparts::Keys(discard_, applyAll_, rescan_),
-                                                pageparts::strip({src, compare_, inspect})));
-    }
+    status_->hide();
+    status_->setAlignment(Qt::AlignCenter);
+    waitingCount_ = new QLabel;
+    waitingCount_->setObjectName(QStringLiteral("countBadge"));
+    waitingCount_->setAlignment(Qt::AlignCenter);
+    waiting_ = new QLabel;
+    discard_ = new QPushButton(tr("Discard"));
+    discard_->setToolTip(tr("Put every row back to the value the firmware has now. Nothing is written."));
+    connect(discard_, &QPushButton::clicked, this, [this] {
+        entryWmiDrafts_.clear();
+        for (const Row &row : std::as_const(rows_)) if (!row.info.viaWmi() || row.wmiKnown) row.spin->setValue(row.info.current);
+    });
+    lay->addWidget(new pageparts::ActionBar(pageparts::strip({waitingCount_, waiting_}), new pageparts::Keys(discard_, applyAll_, rescan_),
+                                            pageparts::strip({src, compare_, inspect})));
 
     rebuild();
     // Lock state follows profile-change notifications instead of a 2 s poll.
@@ -483,7 +475,6 @@ void FwattrTab::readOc() {
 // firmware's read-back is compared with them (nextbootcheck), so a limited value shows at once. Same store as the
 // BIOS setup page; applied by the firmware at the next boot.
 void FwattrTab::showOc(const privileged::Result &r) {
-    const bool studio = theme::experimentalEnabled();
     for (const auto &[k, sb] : std::as_const(ocSpins_)) {  // a value set but not applied outlives the read
         if (sb->value() != sb->property("stored").toInt()) ocDrafts_[k] = sb->value();
         else ocDrafts_.remove(k);
@@ -495,17 +486,15 @@ void FwattrTab::showOc(const privileged::Result &r) {
     navigationtargets::forget(oc_);
     auto *ol = static_cast<QBoxLayout *>(oc_->layout());
     if (!ol) {
-        ol = studio ? static_cast<QBoxLayout *>(new QVBoxLayout(oc_)) : new QHBoxLayout(oc_);
+        ol = static_cast<QBoxLayout *>(new QVBoxLayout(oc_));
         ol->setSpacing(10);
-        if (studio) {
-            oc_->setAccessibleName(tr("CPU Overclocking (Firmware, Next Boot)"));
-            ol->setContentsMargins(0, 0, 0, 0);
-        }
+        oc_->setAccessibleName(tr("CPU Overclocking (Firmware, Next Boot)"));
+        ol->setContentsMargins(0, 0, 0, 0);
     }
     while (QLayoutItem *item = ol->takeAt(0)) { delete item->widget(); delete item; }
     if (!r.ok() && r.message().contains(QLatin1String("unknown"))) { oc_->hide(); return; }  // not a Legion / old helper
 
-    QLabel *note = ocNote_ = studio ? new pageparts::Note : new QLabel;
+    QLabel *note = ocNote_ = new pageparts::Note;
     note->setProperty("role", "muted");
     // Experimental: one strip, the title at the left, the tunes in the middle, the switch and Apply at the right.
     const auto strip = [&](QWidget *tunes, std::initializer_list<QWidget *> ends) {
@@ -516,8 +505,7 @@ void FwattrTab::showOc(const privileged::Result &r) {
     };
     if (!r.ok()) {
         note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
-        if (studio) strip(nullptr, {note});
-        else { ol->addWidget(note); note->setWordWrap(true); }
+        strip(nullptr, {note});
         oc_->show();
         return;
     }
@@ -528,8 +516,8 @@ void FwattrTab::showOc(const privileged::Result &r) {
         {"boost_mhz", "Boost override (MHz)", "Max CPU boost clock override, added to stock fmax."},
         {"curve_optimizer", "All-core CO", "Firmware all-core Curve Optimizer; negative = undervolt.\nRuntime per-core CO stays in the Ryzen tab."},
     };
-    auto *middle = studio ? new QWidget : nullptr;
-    auto *tunes = studio ? new QHBoxLayout(middle) : nullptr;
+    auto *middle = new QWidget;
+    auto *tunes = new QHBoxLayout(middle);
     if (tunes) { tunes->setContentsMargins(0, 0, 0, 0); tunes->setSpacing(theme::GAP_S); }
     for (const auto &d : DEFS) {
         if (!t.contains(d.key)) continue;
@@ -545,12 +533,10 @@ void FwattrTab::showOc(const privileged::Result &r) {
         sb->setToolTip(d.tip);
         connect(sb, &QSpinBox::valueChanged, this, &FwattrTab::refreshOc);
         ocSpins_.append({key, sb});
-        if (studio) {
-            if (tunes->count()) tunes->addSpacing(theme::GAP_M);
-            lbl->setProperty("role", "muted");
-            tunes->addWidget(lbl);
-            tunes->addWidget(sb);
-        } else { ol->addWidget(lbl); ol->addWidget(sb); ol->addSpacing(8); }
+        if (tunes->count()) tunes->addSpacing(theme::GAP_M);
+        lbl->setProperty("role", "muted");
+        tunes->addWidget(lbl);
+        tunes->addWidget(sb);
     }
     ocDrafts_.clear();
     if (!ocSpins_.isEmpty()) {  // one Apply for all tunes: writes only the changed ones, in one helper call
@@ -558,11 +544,10 @@ void FwattrTab::showOc(const privileged::Result &r) {
         ocApply_->setObjectName("btnAccent");
         ocApply_->setToolTip("Stored in the BIOS, applied at the next boot. Asks for the administrator password.");
         connect(ocApply_, &QPushButton::clicked, this, &FwattrTab::applyOc);
-        if (!studio) ol->addWidget(ocApply_);
     }
     if (r.json.contains("cpu_oc")) {
         const QJsonValue state = r.json.value("cpu_oc");
-        auto *sw = ocSwitch_ = new QCheckBox(studio ? tr("BIOS switch") : tr("CPU overclocking switch"));
+        auto *sw = ocSwitch_ = new QCheckBox(tr("BIOS switch"));
         sw->setAccessibleName(tr("CPU overclocking switch"));
         sw->setChecked(state.toBool());
         sw->setProperty("known", state.isBool());
@@ -572,10 +557,8 @@ void FwattrTab::showOc(const privileged::Result &r) {
             : tr("The firmware answers only while the full-power adapter is connected."));
         navigationtargets::mark(sw, QStringLiteral("fw.oc.switch"), QStringLiteral("CPU overclocking switch"), QStringLiteral("BIOS CPU OC overclock hız aşırtma anahtarı"));
         connect(sw, &QCheckBox::clicked, this, &FwattrTab::switchOc);
-        if (!studio) ol->addWidget(sw);
     }
-    if (!studio) { ol->addStretch(1); ol->addWidget(note); }
-    else strip(middle, {ocSwitch_, note, ocApply_});
+    strip(middle, {ocSwitch_, note, ocApply_});
     // The report is given once (its file is then dropped), so it is kept for the reads after it.
     if (const QString check = pendingNextBootReport(t); !check.isEmpty()) ocCheck_ = check;
     QString status = !ocCheck_.isEmpty() ? ocCheck_
@@ -645,7 +628,7 @@ void FwattrTab::switchOc(bool on) {
 
 void FwattrTab::showStatus(const QString &m, int t) {
     status_->setText(m);
-    if (theme::experimentalEnabled()) status_->setVisible(!m.isEmpty());
+    status_->setVisible(!m.isEmpty());
     if (t) statusTimer_->start(t);
 }
 
@@ -653,10 +636,9 @@ void FwattrTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
     const bool canEdit = !b && !ocBusy_ && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
-    if (theme::experimentalEnabled()) {  // the rows, not the page: the budget and its key stay readable
-        for (const Row &row : std::as_const(rows_)) if (row.line) row.line->setEnabled(canEdit);
-        refreshDrafts();
-    } else tabs_->setEnabled(canEdit);
+    // the rows, not the page: the budget and its key stay readable
+    for (const Row &row : std::as_const(rows_)) if (row.line) row.line->setEnabled(canEdit);
+    refreshDrafts();
     applyAll_->setEnabled(canEdit);
     rescan_->setEnabled(!b && !wmiReading_ && !ocBusy_);
     refreshOc();
@@ -831,13 +813,11 @@ void FwattrTab::rebuild() {
         }
         writeRangeCache(cache);
     }
-    if (theme::experimentalEnabled()) {
-        const auto known = [&](const char *prefix) { return std::any_of(attrs.cbegin(), attrs.cend(), [&](const FwAttr &a) { return category(a.name) == QLatin1String(prefix); }); };
-        compare_->setVisible(!known("CPU") && !known("GPU"));  // else it stands in the budget card
-    }
+    const auto known = [&](const char *prefix) { return std::any_of(attrs.cbegin(), attrs.cend(), [&](const FwAttr &a) { return category(a.name) == QLatin1String(prefix); }); };
+    compare_->setVisible(!known("CPU") && !known("GPU"));  // else it stands in the budget card
     if (attrs.isEmpty()) {
         tabs_->addTab(new QLabel(tr("No firmware-attributes device found.")), QStringLiteral("—"));
-        if (theme::experimentalEnabled()) findChild<QLabel *>(QStringLiteral("fwSource"))->setText(BASE);
+        findChild<QLabel *>(QStringLiteral("fwSource"))->setText(BASE);
         wmiStale_ = true;
         setBusy(false);
         refreshDrafts();
@@ -846,34 +826,30 @@ void FwattrTab::rebuild() {
 
     QMap<QString, QList<FwAttr>> byDev;
     for (const FwAttr &a : attrs) byDev[a.device].append(a);
-    if (theme::experimentalEnabled())
-        findChild<QLabel *>(QStringLiteral("fwSource"))->setText(byDev.size() == 1 ? byDev.firstKey() + QStringLiteral("  ·  ") + BASE : BASE);
+    findChild<QLabel *>(QStringLiteral("fwSource"))->setText(byDev.size() == 1 ? byDev.firstKey() + QStringLiteral("  ·  ") + BASE : BASE);
 
     for (auto it = byDev.cbegin(); it != byDev.cend(); ++it) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
-        if (theme::experimentalEnabled()) pageparts::even(scroll);
+        pageparts::even(scroll);
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);
-        const bool studio = theme::experimentalEnabled();
-        pl->setContentsMargins(studio ? 0 : 2, studio ? 0 : 4, studio ? 0 : 2, studio ? 0 : 2);
+        pl->setContentsMargins(0, 0, 0, 0);
         pl->setSpacing(6);
         // Experimental: processor rows left, graphics rows right as their mirror image, the power budget between them.
         limitui::LimitBoard *board = nullptr;
-        if (studio) {
-            limitui::BudgetCard *card = nullptr;
-            if (std::any_of(it->cbegin(), it->cend(), [](const FwAttr &a) { return category(a.name) != QLatin1String("Other"); })) {
-                auto *key = new QPushButton(compare_->text());
-                key->setCheckable(true);
-                key->setChecked(compare_->isChecked());
-                connect(key, &QPushButton::toggled, compare_, &QPushButton::setChecked);
-                connect(compare_, &QPushButton::toggled, key, &QPushButton::setChecked);
-                card = new limitui::BudgetCard(key);
-                summaries_.append({it.key(), card});
-            }
-            board = new limitui::LimitBoard(card);
-            pl->addWidget(board, 1);
+        limitui::BudgetCard *card = nullptr;
+        if (std::any_of(it->cbegin(), it->cend(), [](const FwAttr &a) { return category(a.name) != QLatin1String("Other"); })) {
+            auto *key = new QPushButton(compare_->text());
+            key->setCheckable(true);
+            key->setChecked(compare_->isChecked());
+            connect(key, &QPushButton::toggled, compare_, &QPushButton::setChecked);
+            connect(compare_, &QPushButton::toggled, key, &QPushButton::setChecked);
+            card = new limitui::BudgetCard(key);
+            summaries_.append({it.key(), card});
         }
+        board = new limitui::LimitBoard(card);
+        pl->addWidget(board, 1);
         for (const QString &group : {QStringLiteral("CPU"), QStringLiteral("GPU"), QStringLiteral("Other")}) {
             QList<FwAttr> items;
             for (const FwAttr &a : *it) if (category(a.name) == group) items.append(a);

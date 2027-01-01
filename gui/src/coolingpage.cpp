@@ -269,23 +269,21 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
                              "A changed power limit or temperature target starts a new baseline, since it changes how much heat the load makes."));
     root->addWidget(fair);
 
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        forget_->setObjectName(QStringLiteral("btnDanger"));
-        remind->insertStretch(0, 1);
-        centred({context_, live_, verdict_});
-        for (QLabel *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l->wordWrap()) l->setAlignment(Qt::AlignCenter);
-        // "(below)" points the wrong way from here, in every language the last bracket of the text.
-        const QString words = intro->text();
-        if (const qsizetype open = words.lastIndexOf(QLatin1Char('(')), close = words.lastIndexOf(QLatin1Char(')')); open > 0 && close > open)
-            intro->setText(QString(words).remove(open - 1, close - open + 2));
-        // Short names, so that the bar keeps one line; the tooltips say the whole of it.
-        for (QPushButton *key : {baseline_, forget_}) key->setToolTip(key->toolTip().isEmpty() ? key->text() : key->text() + QLatin1Char('\n') + key->toolTip());
-        baseline_->setText(tr("Set as Baseline"));
-        forget_->setText(tr("Forget Results"));
-        root->insertWidget(root->indexOf(fair), intro);  // the settings and the verdict lead, the explanations follow the table
-        finish(root, new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
-    }
+    using namespace pageparts;
+    forget_->setObjectName(QStringLiteral("btnDanger"));
+    remind->insertStretch(0, 1);
+    centred({context_, live_, verdict_});
+    for (QLabel *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l->wordWrap()) l->setAlignment(Qt::AlignCenter);
+    // "(below)" points the wrong way from here, in every language the last bracket of the text.
+    const QString words = intro->text();
+    if (const qsizetype open = words.lastIndexOf(QLatin1Char('(')), close = words.lastIndexOf(QLatin1Char(')')); open > 0 && close > open)
+        intro->setText(QString(words).remove(open - 1, close - open + 2));
+    // Short names, so that the bar keeps one line; the tooltips say the whole of it.
+    for (QPushButton *key : {baseline_, forget_}) key->setToolTip(key->toolTip().isEmpty() ? key->text() : key->text() + QLatin1Char('\n') + key->toolTip());
+    baseline_->setText(tr("Set as Baseline"));
+    forget_->setText(tr("Forget Results"));
+    root->insertWidget(root->indexOf(fair), intro);  // the settings and the verdict lead, the explanations follow the table
+    finish(root, new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
     connect(run_, &QPushButton::clicked, this, &CoolingPage::start);
     connect(compare_, &QPushButton::clicked, this, &CoolingPage::compareSelected);
     connect(fanMax_, &QPushButton::clicked, this, &CoolingPage::fanMaxStart);

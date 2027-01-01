@@ -162,7 +162,7 @@ SceneRulesDialog::SceneRulesDialog(MainWindow *win, SceneEngine *engine, Store s
     foot->addWidget(add_);
     foot->addWidget(problem_, 1);
     page->addLayout(foot);
-    page->addLayout(dialoglook::foot({save_}, cancel, false));
+    page->addLayout(dialoglook::foot({save_}, cancel));
 
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(save_, &QPushButton::clicked, this, &SceneRulesDialog::accept);

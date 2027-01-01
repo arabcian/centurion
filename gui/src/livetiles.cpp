@@ -170,17 +170,10 @@ void Sparkline::paintEvent(QPaintEvent *) {
         area.lineTo(path.elementAt(0).x, height());
         area.closeSubpath();
         QColor tint = ink, none = ink;
-        tint.setAlpha(theme::experimentalEnabled() ? 105 : 52);
+        tint.setAlpha(105);
         none.setAlpha(0);
-        if (theme::experimentalEnabled()) dither::fill(p, area, r.top(), height(), tint, none, theme::ground());
-        else {
-            QLinearGradient wash(0, r.top(), 0, height());
-            wash.setColorAt(0, tint);
-            wash.setColorAt(1, none);
-            p.fillPath(area, theme::shade(wash));
-        }
-        if (theme::experimentalEnabled()) dials::glow(p, path, ink, 1.7, 0.8);
-        else p.strokePath(path, QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
+        dither::fill(p, area, r.top(), height(), tint, none, theme::ground());
+        dials::glow(p, path, ink, 1.7, 0.8);
     }
     if (flood_ || gap_ || now - latestAt_ > std::max(5000, 3 * step_)) return;
     p.setPen(Qt::NoPen);
@@ -622,9 +615,8 @@ protected:
 
 private:
     void arrange() {
-        const bool roomy = theme::experimentalEnabled();
-        QRect r = contentsRect().adjusted(roomy ? theme::GAP_M : theme::GAP_S, roomy ? theme::GAP_S : theme::GAP_XS,
-                                          roomy ? -theme::GAP_M : -theme::GAP_S, roomy ? -theme::GAP_S : -theme::GAP_XS);
+        QRect r = contentsRect().adjusted(theme::GAP_M, theme::GAP_S,
+                                          -theme::GAP_M, -theme::GAP_S);
         if (picture_) {
             // The picture gives way first where the tile is too narrow for its words.
             const bool fits = r.width() >= 250;
@@ -701,7 +693,7 @@ Sparkline *TileGrid::add(QLabel *caption, QLabel *value, QLabel *detail, const Q
     if (detail) {
         value->setProperty("role", "tileValue");
         detail->setProperty("role", "muted");
-        detail->setWordWrap(!theme::experimentalEnabled());
+        detail->setWordWrap(false);
     }
     value->setAccessibleDescription(caption->text());
     frame->hide();  // placed by reflow()

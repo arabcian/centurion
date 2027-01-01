@@ -56,7 +56,6 @@ private:
 #endif
     MainWindow *win_;
     Meter *meters_[4] = {};  // CPU, GPU, power, battery
-    bool fresh_ = false;     // Experimental
     QFrame *ground_ = nullptr;
     HomeTab *home_;
     std::function<bool()> claim_;

@@ -163,37 +163,23 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     right->addWidget(dBox);
     right->addStretch();
 
-    if (theme::experimentalEnabled()) {
-        // Each task gets its own complete workspace. All controls are the
-        // original widgets; only their parent layout changes in Studio mode.
-        for (QWidget *w : {static_cast<QWidget *>(vBox), static_cast<QWidget *>(xBox),
-                           static_cast<QWidget *>(rBox), static_cast<QWidget *>(lBox),
-                           static_cast<QWidget *>(dBox)}) {
-            left->removeWidget(w);
-            right->removeWidget(w);
-        }
-        delete left;
-        delete right;
-        delete mid;
-        auto *work = new QTabWidget;
-        work->setObjectName(QStringLiteral("intelWorkflows"));
-        work->setDocumentMode(!theme::experimentalEnabled());
-        addPage(work, tr("Voltage, safety && startup"), {{vBox, xBox}, {dBox}});
-        addPage(work, tr("Limits && throttling"), {{lBox, rBox}});
-        root->addWidget(work, 1);
-    } else {
-        mid->addLayout(left, 1);
-        mid->addLayout(right, 1);
-        auto *midHost = new QWidget;
-        midHost->setObjectName("intelMid");
-        midHost->setStyleSheet("#intelMid { background: transparent; }");
-        midHost->setLayout(mid);
-        auto *scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidget(midHost);
-        root->addWidget(scroll, 1);
+    // Each task gets its own complete workspace. All controls are the
+    // original widgets; only their parent layout changes in Studio mode.
+    for (QWidget *w : {static_cast<QWidget *>(vBox), static_cast<QWidget *>(xBox),
+                       static_cast<QWidget *>(rBox), static_cast<QWidget *>(lBox),
+                       static_cast<QWidget *>(dBox)}) {
+        left->removeWidget(w);
+        right->removeWidget(w);
     }
+    delete left;
+    delete right;
+    delete mid;
+    auto *work = new QTabWidget;
+    work->setObjectName(QStringLiteral("intelWorkflows"));
+    work->setDocumentMode(false);
+    addPage(work, tr("Voltage, safety && startup"), {{vBox, xBox}, {dBox}});
+    addPage(work, tr("Limits && throttling"), {{lBox, rBox}});
+    root->addWidget(work, 1);
 
     auto *aBox = buildActionsBox();
     root->addWidget(aBox);
@@ -207,9 +193,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     auto *logBox = buildLogBox();
     aBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    if (theme::experimentalEnabled()) {
-        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  MSR operations"), logBox));
-    }
+    root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  MSR operations"), logBox));
     root->addWidget(logBox, 0);
 
     // Their ranges and starting values come from the CPU (PL4/PP0 would otherwise start at 1 W, the
@@ -1420,11 +1404,9 @@ void IntelTab::updateCpuTable(const QJsonObject &s) {
         if (!it) {
             it = new QTableWidgetItem;
             it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            if (theme::experimentalEnabled()) {
-                QFont font;
-                font.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
-                it->setFont(font);
-            }
+            QFont font;
+            font.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+            it->setFont(font);
             cpuTable_->setItem(row, col, it);
         }
         it->setText(text);

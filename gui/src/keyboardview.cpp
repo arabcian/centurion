@@ -19,19 +19,12 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 
-static QColor readable(const QColor &bg) {
-    return bg.lightnessF() > 0.55 ? QColor(QString::fromLatin1(theme::BG0)) : QColor(QString::fromLatin1(theme::FG));
-}
-
 KeyboardView::KeyboardView(QWidget *parent) : QWidget(parent) {
     setAccessibleName(tr("Keyboard lighting layout"));
     setMouseTracking(false);
     setFocusPolicy(Qt::StrongFocus);
-    QSizePolicy sp(QSizePolicy::Expanding, QSizePolicy::Preferred);
     // Experimental: the drawing takes the room its panel has and stays in the middle of it.
-    if (theme::experimentalEnabled()) sp.setVerticalPolicy(QSizePolicy::Expanding);
-    else sp.setHeightForWidth(true);
-    setSizePolicy(sp);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setToolTip(tr("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove"));
     // The X11 layout arrives after the first legends were drawn with the fallback.
     connect(&kblayout::notifier(), &kblayout::Notifier::detected, this, [this] {
@@ -75,7 +68,7 @@ void KeyboardView::changeEvent(QEvent *e) {
 
 void KeyboardView::setPreview(const QHash<int, QColor> &c, const QSet<int> &a) {
     if (colors_ == c && animated_ == a) return;
-    if (!theme::experimentalEnabled() || board_.isEmpty() || viewport_.zoom() != 1) {
+    if (board_.isEmpty() || viewport_.zoom() != 1) {
         colors_ = c;
         animated_ = a;
         update();
@@ -99,11 +92,11 @@ void KeyboardView::setSelection(const QSet<int> &s) {
     Q_EMIT selectionChanged();
 }
 
-bool KeyboardView::hasHeightForWidth() const { return !theme::experimentalEnabled(); }
-QSize KeyboardView::sizeHint() const { return theme::experimentalEnabled() ? QSize(520, 300) : QSize(520, heightForWidth(520)); }
-QSize KeyboardView::minimumSizeHint() const { return theme::experimentalEnabled() ? QSize(300, 280) : QSize(300, heightForWidth(300)); }
+bool KeyboardView::hasHeightForWidth() const { return false; }
+QSize KeyboardView::sizeHint() const { return QSize(520, 300); }
+QSize KeyboardView::minimumSizeHint() const { return QSize(300, 280); }
 
-double KeyboardView::inset() const { return theme::experimentalEnabled() && !map_.isEmpty() ? keylight::margin(width()) : 0; }
+double KeyboardView::inset() const { return !map_.isEmpty() ? keylight::margin(width()) : 0; }
 
 int KeyboardView::heightForWidth(int w) const {
     if (map_.isEmpty()) return 160;
@@ -231,57 +224,7 @@ void KeyboardView::paintEvent(QPaintEvent *e) {
     p.translate(width()*(0.5+shift.x),height()*(0.5+shift.y));
     p.scale(viewport_.zoom(),viewport_.zoom());
     p.translate(-width()*0.5,-height()*0.5);
-    if (theme::experimentalEnabled()) { paintStudio(p, e->region()); return; }
-    const bool interactive = isEnabled();
-    const QColor off(QString::fromLatin1(interactive ? theme::BG3 : theme::BG2)),
-        border(QString::fromLatin1(interactive ? theme::BORDER : theme::BORDER_SOFT)),
-        accent(QString::fromLatin1(theme::ACCENT));
-    QFont f = font();
-    double keyH = 20;  // a regular 1u key sets the legend size (the F-row and arrows are shorter)
-    for (const Cell &c : cells_) if (!c.bar && c.code == 0x42) { keyH = c.rect.height(); break; }
-    const int legendSize = std::clamp(int(keyH * 0.34), 7, 13);
-    for (const Cell &c : cells_) {
-        const auto it = colors_.constFind(c.code);
-        const bool lit = interactive && it != colors_.cend();
-        const QColor fill = lit ? *it : off;
-        const bool selected = interactive && sel_.contains(c.code);
-        p.setPen(QPen(border, 1));
-        p.setBrush(fill);
-        const double rad = c.bar ? 2 : std::min(5.0, c.rect.height() * 0.18);
-        if (!c.shape.isEmpty()) p.drawPath(c.shape);
-        else p.drawRoundedRect(c.rect, rad, rad);
-        if (selected) {  // two-tone ring: readable on any key colour, amber included
-            p.setBrush(Qt::NoBrush);
-            const QPen outer(QColor(QString::fromLatin1(theme::BG0)), 3),
-                inner(fill.lightnessF() > 0.6 ? QColor(QString::fromLatin1(theme::FG)) : accent, 1.6);
-            for (const QPen &pen : {outer, inner}) {
-                p.setPen(pen);
-                if (!c.shape.isEmpty()) {
-                    p.drawPath(c.shape);
-                } else {
-                    p.drawRoundedRect(c.rect.adjusted(-1.5, -1.5, 1.5, 1.5), rad + 1, rad + 1);
-                }
-            }
-        }
-        if (interactive && c.code == cursor_ && hasFocus()) {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QColor(QString::fromLatin1(theme::FG)), 1.6, Qt::DashLine));
-            p.drawRoundedRect(c.rect.adjusted(1.5, 1.5, -1.5, -1.5), rad, rad);
-        }
-        if (!c.label.isEmpty()) {
-            p.setPen(lit ? readable(fill) : QColor(QString::fromLatin1(theme::MUTED)));
-            f.setPixelSize(legendSize);
-            while (f.pixelSize() > 6 && QFontMetricsF(f).horizontalAdvance(c.label) > c.rect.width() * 0.88) f.setPixelSize(f.pixelSize() - 1);
-            p.setFont(f);
-            p.drawText(c.rect, Qt::AlignCenter, c.label);
-        }
-        if (interactive && animated_.contains(c.code) && !c.bar) {  // animated effect: dotted line along the bottom edge
-            QPen pen(readable(fill), 1.2, Qt::DotLine);
-            p.setPen(pen);
-            const double y = c.rect.bottom() - 3;
-            p.drawLine(QPointF(c.rect.left() + 4, y), QPointF(c.rect.right() - 4, y));
-        }
-    }
+    paintStudio(p, e->region());
 }
 
 void KeyboardView::paintStudio(QPainter &p, const QRegion &dirty) {

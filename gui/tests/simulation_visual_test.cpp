@@ -50,7 +50,6 @@ int main(int argc,char **argv) {
     QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,isolated.path());
     QSettings::setPath(QSettings::IniFormat,QSettings::SystemScope,isolated.path());
     QApplication app(argc,argv); app.setFont(QFont(QStringLiteral("DejaVu Sans"),9));
-    qunsetenv("CENTURION_UI");
     i18n::install(app);
     const QString locale=i18n::effective();
 #ifdef CENTURION_TEST_QM
@@ -58,15 +57,14 @@ int main(int argc,char **argv) {
     if (locale==QStringLiteral("tr")) { CHECK(own.load(QStringLiteral(CENTURION_TEST_QM))); app.installTranslator(&own); }
 #endif
     const QString scale=qEnvironmentVariable("QT_SCALE_FACTOR", "1");
-    const QString mode=qEnvironmentVariable("CENTURION_VISUAL_MODE", "experimental");
-    const QString variant=QStringLiteral("%1-%2-%3").arg(mode,locale,scale);
+    const QString variant=QStringLiteral("%1-%2").arg(locale,scale);
     const QString output=QDir::current().filePath(QStringLiteral("visual-artifacts/")+variant);
-    const bool fullMatrix=locale==QStringLiteral("en") && scale==QStringLiteral("1") && mode==QStringLiteral("experimental");
+    const bool fullMatrix=locale==QStringLiteral("en") && scale==QStringLiteral("1");
     CHECK(QDir().mkpath(output));
     const QString baseline=qEnvironmentVariable("CENTURION_VISUAL_BASELINES");
     if(qEnvironmentVariableIsSet("CENTURION_VISUAL_REQUIRE_BASELINES")) CHECK(!baseline.isEmpty() && QDir(baseline).exists());
     const QStringList ids{QStringLiteral("graphite"),QStringLiteral("pastel-mint-cream"),QStringLiteral("oled-black"),QStringLiteral("gruvbox")};
-    CHECK(theme::saveUiMode(mode==QStringLiteral("experimental"))); CHECK(theme::saveCompactDensity(true));
+    CHECK(theme::saveCompactDensity(true));
     // Start from the last palette: re-applying the active one is a deliberate no-op,
     // so every loop iteration below must request a different palette.
     CHECK(theme::saveTheme(ids.last())); theme::load();theme::apply(app);

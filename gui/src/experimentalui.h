@@ -1,7 +1,6 @@
 #pragma once
 struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
-// Classic mode never instantiates these widgets.
 #include "glyphs.h"
 #include "guisettings.h"
 #include "refreshrate.h"
@@ -42,12 +41,8 @@ struct HomeTabTest;
 
 namespace experimentalui {
 /// The next titled part of a long page. Experimental: a tab of its own (`tabs` is made on the first call);
-/// Classic: the title as a line of the page itself. Returns the layout the part's widgets go in.
+/// Returns the layout the part's widgets go in.
 inline QVBoxLayout *pagePart(QVBoxLayout *page, QTabWidget *&tabs, const QString &title) {
-    if (!theme::experimentalEnabled()) {
-        page->addWidget(new QLabel(title));
-        return page;
-    }
     if (!tabs) {
         tabs = new QTabWidget;
         page->addWidget(tabs, 1);

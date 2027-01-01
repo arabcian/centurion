@@ -76,11 +76,8 @@ const char *color(Level l) {
 QWidget *findingCard(const diag::Finding &f, DiagReportView *view) {
     auto *card = new QFrame;
     card->setObjectName(QStringLiteral("diagCard"));
-    if (theme::experimentalEnabled()) card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    if (theme::experimentalEnabled()) card->setStyleSheet(QStringLiteral("QFrame#diagCard{border-left:3px solid %1}").arg(color(f.level)));
-    else card->setStyleSheet(QStringLiteral("QFrame#diagCard{background:%1;border:1px solid %2;border-left:3px solid %3;border-radius:8px}"
-                                       "QFrame#diagCard QLabel{background:transparent;border:none}")
-                            .arg(theme::BG2, theme::BORDER, color(f.level)));
+    card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    card->setStyleSheet(QStringLiteral("QFrame#diagCard{border-left:3px solid %1}").arg(color(f.level)));
     card->setProperty("diagLevel", int(f.level));
     card->setProperty("diagSearch", f.title + QLatin1Char('\n') + f.detail + QLatin1Char('\n') + f.action + QLatin1Char('\n') + f.fixLabel);
     auto *col = new QVBoxLayout(card);
@@ -91,7 +88,7 @@ QWidget *findingCard(const diag::Finding &f, DiagReportView *view) {
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
-    if (theme::experimentalEnabled()) head->addWidget(new glyphs::Tile(glyphs::level(int(f.level)), 22), 0, Qt::AlignTop);
+    head->addWidget(new glyphs::Tile(glyphs::level(int(f.level)), 22), 0, Qt::AlignTop);
     head->addWidget(title, 1);
     if (f.bootIds.isEmpty()) {
         auto *badge = new QLabel(diag::levelName(f.level));
@@ -178,33 +175,20 @@ void restoreTable(QTreeWidget *tree,const TableViewState &state) {
 
 /// `most`: rows shown before the table scrolls on its own.
 QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &hardwareState, int most = 14) {
-    const bool studio = theme::experimentalEnabled();
     QWidget *box = nullptr;
     QVBoxLayout *col = nullptr;
-    if (studio) {  // a card like the others, with its name in the middle
-        auto *card = new QGroupBox(QString(t.title).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        glyphs::title(card, "table");
-        box = card;
-        col = new QVBoxLayout(card);
-        col->setSpacing(theme::GAP_S);
-        // As tall as its rows: the free height belongs under the last card, not between title and table.
-        card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    } else {
-        box = new QWidget;
-        col = new QVBoxLayout(box);
-        col->setContentsMargins(0, 4, 0, 0);
-        col->setSpacing(3);
-        auto *title = text(t.title);
-        title->setWordWrap(false);  // a wrapping label in a scroll area reserves height it does not use
-        QFont bold = title->font();
-        bold.setBold(true);
-        title->setFont(bold);
-        col->addWidget(title);
-    }
+    // a card like the others, with its name in the middle
+    auto *card = new QGroupBox(QString(t.title).replace(QLatin1Char('&'), QStringLiteral("&&")));
+    glyphs::title(card, "table");
+    box = card;
+    col = new QVBoxLayout(card);
+    col->setSpacing(theme::GAP_S);
+    // As tall as its rows: the free height belongs under the last card, not between title and table.
+    card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     if (t.rows.isEmpty()) {
         {
         auto *none = text(QCoreApplication::translate("diag", "(nothing to list)"), "muted");
-        if (studio) none->setAlignment(Qt::AlignCenter);
+        none->setAlignment(Qt::AlignCenter);
         col->addWidget(none);
     }
     } else {
@@ -257,7 +241,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
     if (!t.rows.isEmpty() && t.parents.size() == t.rows.size()) {
         auto *explore = new QPushButton(QCoreApplication::translate("diag", "Explore hierarchy…"));
         glyphs::button(explore, "link");
-        col->addWidget(explore, 0, studio ? Qt::AlignHCenter : Qt::AlignLeft);
+        col->addWidget(explore, 0, Qt::AlignHCenter);
         if ((t.viewKind == QStringLiteral("hardware-device-tree") || t.viewKind == QStringLiteral("acpi-wmi-tree"))) {
             QObject::connect(explore, &QPushButton::clicked, explore, [explore, box, t, hardwareState] {
                 QString key;
@@ -314,7 +298,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
     }
     if (!t.note.isEmpty()) {
         auto *note = text(t.note, "muted");
-        if (studio && !t.note.contains(QLatin1Char('\n'))) note->setAlignment(Qt::AlignCenter);
+        if (!t.note.contains(QLatin1Char('\n'))) note->setAlignment(Qt::AlignCenter);
         col->addWidget(note);
     }
     return box;
@@ -329,7 +313,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     auto *top = new QHBoxLayout;
     verdict_ = new QLabel;
     verdict_->setStyleSheet(QStringLiteral("font-weight:700"));
-    headline_ = theme::experimentalEnabled() ? new pageparts::Note(1000) : new QLabel;
+    headline_ = new pageparts::Note(1000);
     headline_->setWordWrap(true);
     headline_->setTextFormat(Qt::PlainText);
     top->addWidget(verdict_);
@@ -413,23 +397,21 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     reportTabs_->setUsesScrollButtons(true);
     reportTabs_->setElideMode(Qt::ElideNone);
     v->addWidget(reportTabs_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        search_->setFixedWidth(420);
-        search_->setProperty("pill", true);
-        severity_->setMinimumWidth(190);
-        sections_->setMinimumWidth(190);
-        centred({about_, filterInfo_, snapshot_, headline_});
-        top->setStretchFactor(headline_, 0);
-        top->insertStretch(0, 1);
-        top->addStretch(1);
-        head_ = (new ActionBar(severity_, search_, sections_))->bare(HEAD_ROW);
-        v->insertWidget(1, head_);
-        for (QLabel *remark : {filterInfo_, snapshot_, about_}) v->addWidget(remark);
-        // Two on each side of four: the same on both halves, also where the bar takes two lines.
-        bar_ = new ActionBar(strip({archive_, crossBoot_}), new FoldRow({evidence_, copy_, preview_, save_}, theme::GAP_S), strip({pin_, compare_}));
-        v->addWidget(bar_);
-    }
+    using namespace pageparts;
+    search_->setFixedWidth(420);
+    search_->setProperty("pill", true);
+    severity_->setMinimumWidth(190);
+    sections_->setMinimumWidth(190);
+    centred({about_, filterInfo_, snapshot_, headline_});
+    top->setStretchFactor(headline_, 0);
+    top->insertStretch(0, 1);
+    top->addStretch(1);
+    head_ = (new ActionBar(severity_, search_, sections_))->bare(HEAD_ROW);
+    v->insertWidget(1, head_);
+    for (QLabel *remark : {filterInfo_, snapshot_, about_}) v->addWidget(remark);
+    // Two on each side of four: the same on both halves, also where the bar takes two lines.
+    bar_ = new ActionBar(strip({archive_, crossBoot_}), new FoldRow({evidence_, copy_, preview_, save_}, theme::GAP_S), strip({pin_, compare_}));
+    v->addWidget(bar_);
     connect(search_, &QLineEdit::textChanged, this, &DiagReportView::filterReport);
     connect(severity_, &QComboBox::currentIndexChanged, this, &DiagReportView::filterReport);
     connect(sections_, &QComboBox::activated, this, [this](int i) {
@@ -510,11 +492,9 @@ void DiagReportView::setMessage(const QString &s) {
     copy_->setEnabled(false);
     save_->setEnabled(false);
     bodyLayout_->addStretch();
-    if (theme::experimentalEnabled()) {
-        // The picture stands over the sentence; without one there is nothing to picture.
-        if (!s.isEmpty()) bodyLayout_->addWidget(new glyphs::Tile(QStringLiteral("checklist"), 56), 0, Qt::AlignCenter);
-        bodyLayout_->addStretch();
-    }
+    // The picture stands over the sentence; without one there is nothing to picture.
+    if (!s.isEmpty()) bodyLayout_->addWidget(new glyphs::Tile(QStringLiteral("checklist"), 56), 0, Qt::AlignCenter);
+    bodyLayout_->addStretch();
 }
 
 void DiagReportView::setReport(const diag::Report &r) {
@@ -567,7 +547,7 @@ void DiagReportView::setReport(const diag::Report &r) {
             {ReportTab::Technical, tr("Technical Details")},
         };
         // Experimental: the report's own text stands under the modes and timings, not on a page of its own.
-        const bool rawWithModes = theme::experimentalEnabled() && std::any_of(current.tables.cbegin(), current.tables.cend(),
+        const bool rawWithModes = std::any_of(current.tables.cbegin(), current.tables.cend(),
                                       [](const diag::Table &table) { return table.tab == ReportTab::Modes; });
         for (const auto &[tab, label] : tabs) {
             if (rawWithModes && tab == ReportTab::Technical) continue;
@@ -635,7 +615,7 @@ void DiagReportView::setReport(const diag::Report &r) {
     }
     for (const diag::Table &t : current.tables) {
         auto *w = tableWidget(t, t.viewKind == QStringLiteral("acpi-wmi-tree") ? acpiTreeState_ : hardwareTreeState_,
-                              theme::experimentalEnabled() && current.tables.size() == 1 ? 40 : 14);  // alone, it has the page
+                              current.tables.size() == 1 ? 40 : 14);  // alone, it has the page
         auto *tree = w->findChild<QTreeWidget *>();
         if (tree) tables_ << tree;
         if (tree && t.parameterNameColumn >= 0) {
@@ -709,7 +689,7 @@ void DiagReportView::setReport(const diag::Report &r) {
         if (auto *technical = tabLayouts.value(ReportTab::Technical)) {
             addSection(tr("Technical details"), raw);
             technical->addWidget(raw, 1);
-        } else if (auto *modes = theme::experimentalEnabled() ? tabLayouts.value(ReportTab::Modes) : nullptr) {
+        } else if (auto *modes = tabLayouts.value(ReportTab::Modes)) {
             auto *card = new QGroupBox(tr("Technical Details"));
             glyphs::title(card, "table");
             (new QVBoxLayout(card))->addWidget(raw);
@@ -729,14 +709,14 @@ void DiagReportView::setReport(const diag::Report &r) {
             toggle->setChecked(guiSettings().value(QStringLiteral("diag/technical"), false).toBool());
             addSection(tr("Technical details"), toggle);
             auto *rawLayout = tabLayouts.value(ReportTab::ModuleMetadata, overview);
-            rawLayout->addWidget(toggle, 0, theme::experimentalEnabled() ? Qt::AlignHCenter : Qt::AlignLeft);
+            rawLayout->addWidget(toggle, 0, Qt::AlignHCenter);
             rawLayout->addWidget(raw);
         }
     }
     if (part_ && *part_ != diag::ReportTab::Overview && current.tables.isEmpty()) overview->addWidget(text(tr("The report has no readings of this kind."), "muted"));
-    if (tabLayouts.isEmpty()) overview->addStretch(theme::experimentalEnabled() ? 1 : 0);
+    if (tabLayouts.isEmpty()) overview->addStretch(1);
     for (auto it = tabLayouts.cbegin(); it != tabLayouts.cend(); ++it)
-        if (it.key() != ReportTab::Technical && !(rawUnderModes && it.key() == ReportTab::Modes)) it.value()->addStretch(theme::experimentalEnabled() ? 1 : 0);
+        if (it.key() != ReportTab::Technical && !(rawUnderModes && it.key() == ReportTab::Modes)) it.value()->addStretch(1);
     filterReport();
     if (reportTabs_->count()) reportTabs_->setCurrentIndex(restoredTab);
     auto *area = reportTabs_->count() ? static_cast<QScrollArea *>(reportTabs_->currentWidget()) : scroll_;
@@ -774,22 +754,15 @@ void DiagReportView::setCompact(bool compact) {
             connect(menu, &QMenu::aboutToShow, a, [a, b] { a->setEnabled(b->isEnabled()); });
         }
         more->setMenu(menu);
-        if (theme::experimentalEnabled()) {
-            // The page around it has the bar: here one row over the report, away while there is none.
-            auto *old = head_;
-            head_ = (new pageparts::ActionBar(pageparts::strip({severity_, sections_}), nullptr, pageparts::strip({more, copy_, save_})))->bare(pageparts::HEAD_ROW);
-            static_cast<QVBoxLayout *>(layout())->insertWidget(1, head_);
-            search_->setParent(this);  // still the incident focus, set by the page
-            search_->hide();
-            delete old;  // at once: it would still put the two lists it held in their old places
-            bar_->hide();
-            head_->setVisible(hasReport_);
-        } else {
-            actions_->insertWidget(actions_->indexOf(copy_), more);
-            // The level and section pickers move up next to it; the search box is the page's incident focus.
-            actions_->insertWidget(actions_->indexOf(more), severity_);
-            actions_->insertWidget(actions_->indexOf(more), sections_);
-        }
+        // The page around it has the bar: here one row over the report, away while there is none.
+        auto *old = head_;
+        head_ = (new pageparts::ActionBar(pageparts::strip({severity_, sections_}), nullptr, pageparts::strip({more, copy_, save_})))->bare(pageparts::HEAD_ROW);
+        static_cast<QVBoxLayout *>(layout())->insertWidget(1, head_);
+        search_->setParent(this);  // still the incident focus, set by the page
+        search_->hide();
+        delete old;  // at once: it would still put the two lists it held in their old places
+        bar_->hide();
+        head_->setVisible(hasReport_);
         more_ = more;
     }
     for (QPushButton *b : {preview_, pin_, compare_, archive_, crossBoot_, evidence_}) b->setVisible(!compact);
@@ -825,11 +798,10 @@ void DiagReportView::filterReport() {
             ++allRows;
         }
         int rowH = tree->fontMetrics().height() + 8;
-        if (theme::experimentalEnabled()) {  // the row as drawn: no empty strip under the last one
-            tree->ensurePolished();
-            tree->doItemsLayout();
-            if (const int drawn = tree->sizeHintForRow(0); drawn > 0) rowH = drawn;
-        }
+        // the row as drawn: no empty strip under the last one
+        tree->ensurePolished();
+        tree->doItemsLayout();
+        if (const int drawn = tree->sizeHintForRow(0); drawn > 0) rowH = drawn;
         tree->setFixedHeight(rowH * qBound(1, visible, tree->property("mostRows").toInt()) + (tree->isHeaderHidden() ? 0 : tree->header()->sizeHint().height())
                              + 2 * tree->frameWidth() + 4 + tree->horizontalScrollBar()->sizeHint().height());
     }

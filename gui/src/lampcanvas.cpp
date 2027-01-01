@@ -296,7 +296,7 @@ void LampCanvas::setLampLayout(const lighting::LampLayout &layout) {
         if (stripOf(k.id)) targets_.append(k);
     bounds_ = frame_ = {};
     for (const Key &k : keys_) bounds_ |= k.bounds();
-    if (theme::experimentalEnabled() && !layout_.roles.isEmpty() && std::abs(bounds_.width() - kblayout::WIDTH) < 1e-6) {
+    if (!layout_.roles.isEmpty() && std::abs(bounds_.width() - kblayout::WIDTH) < 1e-6) {
         // A keyboard drawn with its real key positions stands as in the profile editor: the same case around it, and
         // the lid logo below the keys.
         bounds_.adjust(-0.55, -0.55 * kblayout::KeyAspect, 0.55, 0.55 * kblayout::KeyAspect);
@@ -404,7 +404,7 @@ void LampCanvas::fit() {
 QRectF LampCanvas::deck() const {
     if (bounds_.isEmpty()) return {};
     const QRectF area = QRectF(rect()).adjusted(18, 16, -18, -16);
-    const double scale = theme::experimentalEnabled() ? keylight::unit(size(), bounds_.size()) : std::min(area.width() / bounds_.width(), area.height() / bounds_.height());
+    const double scale = keylight::unit(size(), bounds_.size());
     const QSizeF size = bounds_.size() * scale;
     return QRectF(area.center() - QPointF(size.width() / 2, size.height() / 2), size);
 }
@@ -493,117 +493,16 @@ void LampCanvas::paintEvent(QPaintEvent *e) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
-    const bool studio = theme::experimentalEnabled();
     if (keys_.isEmpty()) {
         painter.setPen(themed(theme::MUTED));
-        if (studio) {  // the picture over the line, both in the middle
-            const double side = std::clamp(height() * 0.18, 36.0, 84.0);
-            glyphs::paint(painter, QRectF(rect().center().x() - side / 2, rect().center().y() - side, side, side), QStringLiteral("keyboard"), dials::alpha(themed(theme::MUTED), 0.55));
-            painter.setPen(themed(theme::MUTED));
-            painter.drawText(rect().adjusted(16, rect().height() / 2 + 14, -16, -8), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, placeholder_);
-            return;
-        }
-        painter.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap, placeholder_);
+        // the picture over the line, both in the middle
+        const double side = std::clamp(height() * 0.18, 36.0, 84.0);
+        glyphs::paint(painter, QRectF(rect().center().x() - side / 2, rect().center().y() - side, side, side), QStringLiteral("keyboard"), dials::alpha(themed(theme::MUTED), 0.55));
+        painter.setPen(themed(theme::MUTED));
+        painter.drawText(rect().adjusted(16, rect().height() / 2 + 14, -16, -8), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, placeholder_);
         return;
     }
-    if (studio) {
-        paintStudio(painter, e->region());
-        return;
-    }
-    // The keyboard deck: a recessed plate the caps sit on.
-    const QRectF plate = place(bounds_).adjusted(-12, -12, 12, 12);
-    QLinearGradient deckFill(plate.topLeft(), plate.bottomLeft());
-    deckFill.setColorAt(0, themed(theme::WELL));
-    deckFill.setColorAt(1, themed(theme::BG1));
-    painter.setPen(QPen(themed(theme::BORDER), 1));
-    painter.setBrush(theme::shade(deckFill));
-    painter.drawRoundedRect(plate, 14, 14);
-
-    const double gap = std::max(1.2, place(bounds_).height() * 0.0055);  // the space between caps, half on each side
-    QFont font = this->font();
-    for (const Key &k : keys_) {
-        const QRectF cap = place(k.rect).adjusted(gap, gap, -gap, -gap);
-        if (cap.width() < 2 || cap.height() < 2) continue;
-        const QRectF foot = k.foot.isEmpty() ? QRectF() : place(k.foot).adjusted(gap, gap, -gap, -gap);
-        const double radius = std::min(cap.width(), cap.height()) * 0.2;
-        // Unlit caps take the panel colour.
-        const auto light = color(k);
-        const bool lit = light.has_value();
-        const QColor fill = light.value_or(themed(theme::BG3));
-        if (theme::richGraphics() && lit && luminance(fill) > 0.04) {
-            // A soft halo around a lit cap, as the LED light spills around a real key.
-            QColor halo = fill;
-            halo.setAlphaF(0.22);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(halo);
-            painter.drawPath(outline(cap, foot, gap * 1.2, radius * 1.3));
-        }
-        QLinearGradient face(cap.topLeft(), (cap | foot).bottomLeft());
-        face.setColorAt(0, fill.lighter(lit ? 112 : 118));
-        face.setColorAt(1, fill.darker(lit ? 108 : 104));
-        painter.setPen(QPen(lit ? fill.darker(135) : themed(theme::BORDER), 1));
-        painter.setBrush(theme::shade(face));
-        painter.drawPath(outline(cap, foot, 0, radius));
-        if (k.id == hover_ && interactive_ && isEnabled()) {
-            painter.setPen(QPen(themed(theme::ACCENT), 2));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(outline(cap, foot, 1, radius));
-        }
-        const auto mark = marks_.constFind(k.id);
-        if (mark != marks_.cend()) {
-            painter.setPen(QPen(mark->color, mark->strong ? 3 : 1.6));
-            painter.setBrush(Qt::NoBrush);
-            const double out = mark->strong ? 2.5 : 1.2;
-            painter.drawPath(outline(cap, foot, out, radius + out));
-        }
-        // Legend, shrunk to fit the cap (and elided if even the smallest size does not).
-        if (k.usage) {
-            const QString text = label(k.usage);
-            const double fitted = std::min(cap.height() * 0.34, 15.0);
-            font.setPixelSize(std::max(7, int(fitted)));
-            QFontMetricsF metrics(font);
-            while (font.pixelSize() > 7 && metrics.horizontalAdvance(text) > cap.width() * 0.86) {
-                font.setPixelSize(font.pixelSize() - 1);
-                metrics = QFontMetricsF(font);
-            }
-            painter.setFont(font);
-            const QColor ink = luminance(fill) > 0.5 ? QColor(20, 22, 28) : QColor(242, 242, 246);
-            painter.setPen(ink);
-            painter.drawText(cap, Qt::AlignCenter, metrics.elidedText(text, Qt::ElideRight, cap.width() * 0.92));
-        }
-        if (mark != marks_.cend() && !mark->badge.isEmpty()) {
-            const double size = std::clamp(cap.height() * 0.42, 11.0, 18.0);
-            const QRectF dot(cap.left() - size * 0.28, cap.top() - size * 0.28, size, size);
-            painter.setPen(QPen(themed(theme::BG1), 1));
-            painter.setBrush(mark->color);
-            painter.drawEllipse(dot);
-            QFont small = this->font();
-            small.setPixelSize(std::max(7, int(size * 0.6)));
-            small.setBold(true);
-            painter.setFont(small);
-            painter.setPen(luminance(mark->color) > 0.5 ? QColor(20, 22, 28) : QColor(250, 250, 252));
-            painter.drawText(dot, Qt::AlignCenter, mark->badge);
-        }
-    }
-    painter.setRenderHint(QPainter::Antialiasing, !layout_.roles.isEmpty());  // the bars of single lamps join without seams
-    painter.setPen(Qt::NoPen);
-    for (const Key &k : strips_) {
-        const QRectF bar = place(k.rect);
-        const double radius = layout_.roles.isEmpty() ? 0 : bar.height() / 2;
-        painter.setBrush(color(k).value_or(themed(theme::BG3)));
-        painter.drawRoundedRect(bar, radius, radius);
-    }
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setBrush(Qt::NoBrush);
-    for (const Key &light : targets_.mid(keys_.size())) {
-        const QRectF bar = place(light.rect);
-        const auto ring = [&](const QColor &color, double width, double out) {
-            painter.setPen(QPen(color, width));
-            painter.drawRoundedRect(bar.adjusted(-out, -out, out, out), bar.height() / 2 + out, bar.height() / 2 + out);
-        };
-        if (const auto mark = marks_.constFind(light.id); mark != marks_.cend()) ring(mark->color, mark->strong ? 2.4 : 1.4, mark->strong ? 2.5 : 2);
-        if (light.id == hover_ && interactive_ && isEnabled()) ring(themed(theme::ACCENT), 2, 1);
-    }
+    paintStudio(painter, e->region());
 }
 
 void LampCanvas::mousePressEvent(QMouseEvent *e) {

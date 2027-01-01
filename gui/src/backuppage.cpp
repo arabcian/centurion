@@ -149,15 +149,12 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
 
     Boxes boxes;
     buildConfigBox(boxes, st);
-    const bool experimental = theme::experimentalEnabled();
-    if (!experimental) v->addWidget(boxes.config);
     buildImageBox(boxes, st);
-    if (experimental) v->addWidget(buildForms(boxes));
-    else v->addWidget(boxes.image, 3);
+    v->addWidget(buildForms(boxes));
 
     buildArchiveList();
     v->addWidget(list_, 2);
-    if (experimental) list_->setMinimumHeight(5 * (fontMetrics().height() + 10));  // its head and at least three archives
+    list_->setMinimumHeight(5 * (fontMetrics().height() + 10));  // its head and at least three archives
     addStatusRow(v);
 
     log_ = new QPlainTextEdit;
@@ -166,8 +163,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     log_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);
     log_->setMaximumHeight(fontMetrics().lineSpacing() * 12 + 24);
-    if (experimental)
-        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
+    log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
     v->addWidget(log_);
     {
         // In a low window everything over the bar scrolls; the bar stays.
@@ -183,7 +179,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
             delete item;
         }
         v->addWidget(new pageparts::LowPage(body), 1);
-        if (experimental) for (QWidget *bar : {boxes.configBar, boxes.imageBar}) v->addWidget(bar);
+        for (QWidget *bar : {boxes.configBar, boxes.imageBar}) v->addWidget(bar);
     }
 
     for (QLineEdit *e : {cfgDir_, sysDir_})
@@ -260,10 +256,8 @@ void BackupPage::buildConfigBox(Boxes &boxes, const QSettings &st) {
     glyphs::button(configNow, "archive");
     connect(configNow, &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
-    if (theme::experimentalEnabled()) {
-        cr->addStretch(1);
-        cv->addWidget(ci, configRow++, 1);
-    }
+    cr->addStretch(1);
+    cv->addWidget(ci, configRow++, 1);
     auto *archives = new QHBoxLayout;
     auto *restoreConfig = addAction(tr("Restore selected…"), archives);
     glyphs::button(restoreConfig, "history");
@@ -327,11 +321,9 @@ void BackupPage::buildConfigBox(Boxes &boxes, const QSettings &st) {
     ar->addWidget(autoNote_, 1);
     addConfigRow(new QLabel(tr("Automatic backup")), ar);
     archives->addStretch(1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        delete archives;
-        boxes.configBar = new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow}));
-    } else addConfigRow(new QLabel(tr("Archive actions")), archives);
+    using namespace pageparts;
+    delete archives;
+    boxes.configBar = new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow}));
 }
 
 void BackupPage::buildImageBox(Boxes &boxes, const QSettings &st) {
@@ -662,13 +654,10 @@ void BackupPage::addStatusRow(QVBoxLayout *v) {
     cancel_->setEnabled(false);
     connect(cancel_, &QPushButton::clicked, this, &BackupPage::cancel);
     pr->addWidget(cancel_);
-    if (theme::experimentalEnabled()) {
-        delete pr;
-        status_->setAlignment(Qt::AlignCenter);
-        status_->setWordWrap(false);
-        v->addWidget((new pageparts::ActionBar(bAdd, pageparts::strip({bar_, status_}), cancel_))->bare(pageparts::HEAD_ROW));
-    } else
-    v->addLayout(pr);
+    delete pr;
+    status_->setAlignment(Qt::AlignCenter);
+    status_->setWordWrap(false);
+    v->addWidget((new pageparts::ActionBar(bAdd, pageparts::strip({bar_, status_}), cancel_))->bare(pageparts::HEAD_ROW));
 }
 
 QDateTime BackupPage::newest(const QString &dir, bool image) const {

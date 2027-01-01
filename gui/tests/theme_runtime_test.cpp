@@ -86,17 +86,33 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp;
     CHECK(tmp.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
-    qunsetenv("CENTURION_UI");
-    CHECK(theme::saveUiMode(true));
-    theme::load();
-    CHECK(theme::experimentalEnabled());
-    CHECK(theme::saveUiMode(false));
-    CHECK(theme::experimentalEnabled()); // pending choice isn't the running shell
-    theme::load();
-    CHECK(!theme::experimentalEnabled());
-    qputenv("CENTURION_UI", QByteArray("experimental"));
-    theme::load();
-    CHECK(theme::experimentalEnabled());
+    // The drawing: rich unless plain was saved, and a saved choice shows at the next start only.
+    {
+        const QByteArray given = qgetenv("CENTURION_GRAPHICS");
+        qunsetenv("CENTURION_GRAPHICS");
+        theme::load();
+        CHECK(theme::richGraphics() && theme::savedRichGraphics());
+        CHECK(theme::saveRichGraphics(false));
+        CHECK(theme::richGraphics() && !theme::savedRichGraphics());
+        theme::load();
+        CHECK(!theme::richGraphics());
+        qputenv("CENTURION_GRAPHICS", "rich");
+        theme::load();
+        CHECK(theme::richGraphics() && !theme::savedRichGraphics());  // for this start only
+        qunsetenv("CENTURION_GRAPHICS");
+        CHECK(theme::saveRichGraphics(true));
+        theme::load();
+        CHECK(theme::richGraphics());
+        // Somebody who had the Classic interface: its setting says nothing about the drawing.
+        QSettings user(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
+        user.remove("ui/graphics");
+        user.setValue("ui/mode", "classic");
+        user.sync();
+        theme::load();
+        CHECK(theme::richGraphics() && theme::savedRichGraphics());
+        if (!given.isEmpty()) qputenv("CENTURION_GRAPHICS", given);
+        theme::load();
+    }
     theme::setRestartGuard([] { return false; });
     theme::requestRestart();
     CHECK(!theme::restartRequested());

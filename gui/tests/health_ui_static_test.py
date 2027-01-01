@@ -40,7 +40,7 @@ checks = {
     "drive health card on the overview": '{"disk", QT_TRANSLATE_NOOP("OverviewPage", "Drive Health"), "smart"' in cards,
     "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in cards.split('sleepBody(', 1)[1].split('\n}\n', 1)[0],
     "install hint is not Gentoo-only": 'emerge' not in smart,
-    "navigation group headings use the accent in Studio": 'theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED' in health,
+    "navigation group headings use the accent in Studio": 'const QColor color(theme::ACCENT);' in health,
 }
 
 checks['archive uses the bounded shared parser'] = 'out.files = scanSavedLog(source, maxBytesPerFile' in sources and 'auto line = parseLine(record)' in sources

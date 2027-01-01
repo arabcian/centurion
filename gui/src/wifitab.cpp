@@ -11,7 +11,6 @@
 #include "theme.h"
 #include "unlock.h"
 #include "userhelper.h"
-#include "wifichanneldialog.h"
 #include "wifichannels.h"
 #include "wifichannelview.h"
 #include "wifiscan.h"
@@ -104,8 +103,7 @@ WifiTab::WifiTab(QWidget *page, std::function<void(bool)> present) : page_(page)
     rwn->addWidget(bWifiNets);
     auto *channelView = new QPushButton(tr("Channel View…")); glyphs::button(channelView, "curve"); rwn->addWidget(channelView);
     connect(channelView, &QPushButton::clicked, this, [this] {
-        if (theme::experimentalEnabled()) { showWifiChannels(); return; }
-        wifichanneldialog::show(page_, wifiScanSnapshot_, wifiScanReceived_, wifiScanTick_);
+        showWifiChannels();
     });
     vwn->addLayout(rwn);
     wifiNets_ = makeTree({tr("Network"), tr("Signal"), tr("Channel"), tr("Band"), tr("Security"), tr("Seen"), tr("Address (BSSID)")});
@@ -119,26 +117,24 @@ WifiTab::WifiTab(QWidget *page, std::function<void(bool)> present) : page_(page)
     vwn->addWidget(wifiNetNote);
     wifiPages_->addTab(pwn, tr("Nearby Networks"));
     glyphs::tabs(wifiPages_, {"wifi", "chip", "globe"});
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        // Its own tabs stand where the other tabs have their row; the texts stay as the source of Copy details.
-        const auto facts = [](QVBoxLayout *page, QLabel *source) {
-            source->hide();
-            auto *table = new Facts({tr("Reading"), tr("Value")});
-            page->insertWidget(0, table, 1);
-            page->setContentsMargins(0, theme::GAP_S, 0, 0);
-            page->setStretch(page->count() - 1, 0);
-            return table;
-        };
-        wifiFacts_ = facts(vwc, wifiText_);
-        wifiHwFacts_ = facts(vwh, wifiHw_);
-        vwn->setContentsMargins(0, theme::GAP_S, 0, 0);
-        centred({wifiNote});
-        tablePage(vwn, nullptr, {wifiNetInfo_, wifiNetNote}, nullptr);
-        // They belong to the list of networks, so they show it.
-        for (QPushButton *key : {bWifiNets, wifiRescan_}) connect(key, &QPushButton::clicked, this, [this] { wifiPages_->setCurrentIndex(2); });
-        tablePage(vw, nullptr, {}, new ActionBar(strip({wifiIfaceLabel_, wifiIface_}), new Keys(bWifiNets, wifiRescan_, channelView), bWifiCopy));
-    }
+    using namespace pageparts;
+    // Its own tabs stand where the other tabs have their row; the texts stay as the source of Copy details.
+    const auto facts = [](QVBoxLayout *page, QLabel *source) {
+        source->hide();
+        auto *table = new Facts({tr("Reading"), tr("Value")});
+        page->insertWidget(0, table, 1);
+        page->setContentsMargins(0, theme::GAP_S, 0, 0);
+        page->setStretch(page->count() - 1, 0);
+        return table;
+    };
+    wifiFacts_ = facts(vwc, wifiText_);
+    wifiHwFacts_ = facts(vwh, wifiHw_);
+    vwn->setContentsMargins(0, theme::GAP_S, 0, 0);
+    centred({wifiNote});
+    tablePage(vwn, nullptr, {wifiNetInfo_, wifiNetNote}, nullptr);
+    // They belong to the list of networks, so they show it.
+    for (QPushButton *key : {bWifiNets, wifiRescan_}) connect(key, &QPushButton::clicked, this, [this] { wifiPages_->setCurrentIndex(2); });
+    tablePage(vw, nullptr, {}, new ActionBar(strip({wifiIfaceLabel_, wifiIface_}), new Keys(bWifiNets, wifiRescan_, channelView), bWifiCopy));
     connect(wifiIface_, &QComboBox::activated, this, [this] {
         resetWifiAdapterView();
         refreshWifi();

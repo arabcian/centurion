@@ -106,10 +106,8 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addLayout(top);
 
     auto *historyHead = new QHBoxLayout;
-    if (theme::experimentalEnabled()) {
-        root = experimentalui::pagePart(page, tabs, tr("<b>Recent Sleeps</b>"));
-        historyHead->addStretch(1);
-    } else historyHead->addWidget(new QLabel(tr("<b>Recent Sleeps</b>")), 1);
+    root = experimentalui::pagePart(page, tabs, tr("<b>Recent Sleeps</b>"));
+    historyHead->addStretch(1);
     auto *history = new QPushButton(tr("Sleep History…")); glyphs::button(history, "history"); historyHead->addWidget(history);
     connect(history, &QPushButton::clicked, this, &SleepPage::historyWorkspace);
     root->addLayout(historyHead);
@@ -163,16 +161,14 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     bag->addWidget(minutes);
     bag->addStretch(1);
     root->addLayout(bag);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        bag->insertStretch(0, 1);
-        centred({summary_});
-        auto *sleepsPart = static_cast<QVBoxLayout *>(tabs->widget(0)->layout());
-        sleepsPart->insertWidget(sleepsPart->indexOf(diagOut_), (new ActionBar(nullptr, strip({diag_, hib_}), nullptr))->bare());
-        for (int i = 0; i < tabs->count(); ++i)
-            for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
-        finish(page, new ActionBar(modeBox_, primary(bRefresh), history));
-    }
+    using namespace pageparts;
+    bag->insertStretch(0, 1);
+    centred({summary_});
+    auto *sleepsPart = static_cast<QVBoxLayout *>(tabs->widget(0)->layout());
+    sleepsPart->insertWidget(sleepsPart->indexOf(diagOut_), (new ActionBar(nullptr, strip({diag_, hib_}), nullptr))->bare());
+    for (int i = 0; i < tabs->count(); ++i)
+        for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
+    finish(page, new ActionBar(modeBox_, primary(bRefresh), history));
 
     connect(wake_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (filling_ || col != 2) return;

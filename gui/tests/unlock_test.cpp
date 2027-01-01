@@ -26,7 +26,6 @@ void reply(QJsonObject json) {
 }  // namespace
 
 namespace theme {
-bool experimentalEnabled() { return false; }
 bool richGraphics() { return true; }
 QBrush shade(const QGradient &g) { return g; }
 QColor contrastingTextColor(const QColor &) { return Qt::white; }

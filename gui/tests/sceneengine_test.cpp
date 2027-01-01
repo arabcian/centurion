@@ -1684,8 +1684,8 @@ void Scenario::options() {
         Q_EMIT optimize->gameScene_->activated(optimize->gameScene_->currentIndex());
         return optimize->gameSceneNote_->text();
     };
-    CHECK(choose("K").contains("window: live lighting effect, command after success.") && !optimize->gameSceneNote_->isHidden());
-    CHECK(choose("A").isEmpty() && optimize->gameSceneNote_->isHidden());
+    CHECK(choose("K").contains("window: live lighting effect, command after success."));
+    CHECK(choose("A").isEmpty());
     // A switch of the page leaves a tune.json it cannot read alone.
     const QString config = root + "/config/centurion/tune.json";
     for (const QByteArray &broken : {QByteArray("{broken"), QByteArray("[]")}) {
@@ -1856,7 +1856,7 @@ void Scenario::tray() {
     CHECK(n->sent.size() == 6);
     // The desktop always gets a menu: without one a right click does nothing on Plasma.
     CHECK(tray.contextMenu() == tray.menu_ && !tray.menu_->isEmpty() && !tray.card_);
-    if (theme::experimentalEnabled()) {  // on Plasma an empty one, and the entries on a card of our own
+    {  // on Plasma an empty one, and the entries on a card of our own
         const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
         qputenv("XDG_CURRENT_DESKTOP", "KDE");
         Tray own(&window);
@@ -1976,69 +1976,62 @@ void Scenario::grid() {
     auto *list = tab.list_;
     CHECK(list->count() == 7);
     const auto rect = [&](int i) { return list->visualItemRect(list->item(i)); };
-    if (theme::experimentalEnabled()) {
-        // The selected scene stands in the middle, larger than its neighbours, which mirror each other.
-        const int middle = list->currentRow(), n = list->count();
-        const QRect centre = rect(middle), before = rect((middle + n - 1) % n), after = rect((middle + 1) % n);
-        CHECK(std::abs(centre.center().x() - list->viewport()->rect().center().x()) <= 2);
-        CHECK(before.width() < centre.width() && std::abs(before.width() - after.width()) <= 1);
-        // Rejected options stand behind one key of Last Apply, with their reasons in full.
-        auto *key = tab.findChild<QPushButton *>("applyExceptions");
-        CHECK(key && key->isHidden());
-        const QString reason = QString(300, 'x') + " <refused>";
-        tab.state_->lastApply_ = "-";
-        tab.state_->stepsHead_ = "<b>C</b> · 10:56 · manual";
-        tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
-        tab.syncLastApply();
-        CHECK(!key->isHidden() && key->text().contains("1") && key->toolTip().contains("Optimizations") && !key->toolTip().contains("Fan curve"));
-        const auto popup = [&]() -> QString {
-            key->click();
-            auto *open = QApplication::activePopupWidget();
-            auto *text = open ? open->findChild<QLabel *>("applyDetails") : nullptr;
-            const QString shown = text ? text->text() : QString();
-            if (open) open->close();
-            return shown;
-        };
-        CHECK(popup().contains(reason.toHtmlEscaped()));
-        tab.state_->steps_.clear();
-        tab.state_->rejected_ = "CO search is running";
-        tab.syncLastApply();
-        CHECK(!key->isHidden() && popup().contains("CO search is running"));
-        tab.state_->rejected_.clear();
-        tab.syncLastApply();
-        CHECK(key->isHidden());
-        // Last Apply: the ring on top in the middle, the key to the rejected options at the bottom edge.
-        tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
-        tab.syncLastApply();
-        wait(100);
-        const auto *card = key->parentWidget();
-        const QWidget *ring = nullptr;
-        for (const auto *w : card->findChildren<QWidget *>()) if (dynamic_cast<const dials::Ring *>(w)) ring = w;
-        CHECK(ring && std::abs(ring->geometry().center().x() - card->rect().center().x()) <= 1);
-        for (const auto *w : card->findChildren<QLabel *>())
-            if (w->isVisible()) CHECK(w->y() > ring->geometry().bottom() && w->geometry().bottom() < key->y());
-        CHECK(card->contentsRect().bottom() - key->geometry().bottom() <= 2 * theme::GAP_L);
-        // The panels beside it: fields and keys at the same places, rows at the same heights.
-        const auto at = [&](const QWidget *w) { return QRect(w->mapTo(&tab, QPoint(0, 0)), w->size()); };
-        const auto inside = [&](const QWidget *w) {
-            const QWidget *box = w;
-            while (!qobject_cast<const QGroupBox *>(box)) box = box->parentWidget();
-            return at(w).translated(-at(box).topLeft());
-        };
-        const QRect profile = inside(tab.profile_), command = inside(tab.command_), clear = inside(tab.fwClear_);
-        const auto *shortcutClear = tab.shortcut_->parentWidget()->findChildren<QPushButton *>().last();
-        CHECK(profile.left() == command.left() && std::abs(profile.right() - command.right()) <= 1);
-        CHECK(clear.width() == inside(shortcutClear).width() && std::abs(clear.right() - inside(shortcutClear).right()) <= 1);
-        CHECK(std::abs(inside(tab.fwSummary_).right() - inside(tab.shortcut_).right()) <= 1);
-        const int pitch = inside(tab.fwSummary_).center().y() - profile.center().y();
-        CHECK(std::abs(inside(tab.shortcutNote_->parentWidget()).center().y() - inside(tab.shortcut_).center().y() - pitch) <= 2);
-        CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
-    } else {
-        int columns = 1;
-        while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
-        CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
-        CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
-    }
+    // The selected scene stands in the middle, larger than its neighbours, which mirror each other.
+    const int middle = list->currentRow(), n = list->count();
+    const QRect centre = rect(middle), before = rect((middle + n - 1) % n), after = rect((middle + 1) % n);
+    CHECK(std::abs(centre.center().x() - list->viewport()->rect().center().x()) <= 2);
+    CHECK(before.width() < centre.width() && std::abs(before.width() - after.width()) <= 1);
+    // Rejected options stand behind one key of Last Apply, with their reasons in full.
+    auto *key = tab.findChild<QPushButton *>("applyExceptions");
+    CHECK(key && key->isHidden());
+    const QString reason = QString(300, 'x') + " <refused>";
+    tab.state_->lastApply_ = "-";
+    tab.state_->stepsHead_ = "<b>C</b> · 10:56 · manual";
+    tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+    tab.syncLastApply();
+    CHECK(!key->isHidden() && key->text().contains("1") && key->toolTip().contains("Optimizations") && !key->toolTip().contains("Fan curve"));
+    const auto popup = [&]() -> QString {
+        key->click();
+        auto *open = QApplication::activePopupWidget();
+        auto *text = open ? open->findChild<QLabel *>("applyDetails") : nullptr;
+        const QString shown = text ? text->text() : QString();
+        if (open) open->close();
+        return shown;
+    };
+    CHECK(popup().contains(reason.toHtmlEscaped()));
+    tab.state_->steps_.clear();
+    tab.state_->rejected_ = "CO search is running";
+    tab.syncLastApply();
+    CHECK(!key->isHidden() && popup().contains("CO search is running"));
+    tab.state_->rejected_.clear();
+    tab.syncLastApply();
+    CHECK(key->isHidden());
+    // Last Apply: the ring on top in the middle, the key to the rejected options at the bottom edge.
+    tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+    tab.syncLastApply();
+    wait(100);
+    const auto *card = key->parentWidget();
+    const QWidget *ring = nullptr;
+    for (const auto *w : card->findChildren<QWidget *>()) if (dynamic_cast<const dials::Ring *>(w)) ring = w;
+    CHECK(ring && std::abs(ring->geometry().center().x() - card->rect().center().x()) <= 1);
+    for (const auto *w : card->findChildren<QLabel *>())
+        if (w->isVisible()) CHECK(w->y() > ring->geometry().bottom() && w->geometry().bottom() < key->y());
+    CHECK(card->contentsRect().bottom() - key->geometry().bottom() <= 2 * theme::GAP_L);
+    // The panels beside it: fields and keys at the same places, rows at the same heights.
+    const auto at = [&](const QWidget *w) { return QRect(w->mapTo(&tab, QPoint(0, 0)), w->size()); };
+    const auto inside = [&](const QWidget *w) {
+        const QWidget *box = w;
+        while (!qobject_cast<const QGroupBox *>(box)) box = box->parentWidget();
+        return at(w).translated(-at(box).topLeft());
+    };
+    const QRect profile = inside(tab.profile_), command = inside(tab.command_), clear = inside(tab.fwClear_);
+    const auto *shortcutClear = tab.shortcut_->parentWidget()->findChildren<QPushButton *>().last();
+    CHECK(profile.left() == command.left() && std::abs(profile.right() - command.right()) <= 1);
+    CHECK(clear.width() == inside(shortcutClear).width() && std::abs(clear.right() - inside(shortcutClear).right()) <= 1);
+    CHECK(std::abs(inside(tab.fwSummary_).right() - inside(tab.shortcut_).right()) <= 1);
+    const int pitch = inside(tab.fwSummary_).center().y() - profile.center().y();
+    CHECK(std::abs(inside(tab.shortcutNote_->parentWidget()).center().y() - inside(tab.shortcut_).center().y() - pitch) <= 2);
+    CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
     CHECK(list->item(2)->text() == "C" && list->item(2)->toolTip() == "C\nCustom · RGB");
     // Search finds a scene by what it sets, as before.
     tab.sceneSearch_->setText("rgb");

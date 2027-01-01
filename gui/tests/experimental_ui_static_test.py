@@ -38,8 +38,8 @@ check('all original operational connections preserved', all(
                      'HomeTab::dgpuRestored', 'setFanControls',
                      'SceneEngine::finished', 'TrialBar', 'DriftWatch',
                      'SmartWatch', 'LidWatch']))
-check('layout switch saves via Qt settings and supports classic fallback', all(
-    x in theme for x in ['CENTURION_UI', 'ui/mode', 'experimental', 'classic', 'saveUiMode']))
+check('drawing choice saves via Qt settings, one layout only', all(
+    x in theme for x in ['CENTURION_GRAPHICS', 'ui/graphics', 'saveRichGraphics']) and 'ui/mode' not in theme)
 check('feature-preserving reorder relies on tab IDs, not recreating content', all(
     x in main for x in ['tabData(i)', 'moveTab(from, target)', 'arrangeTabs()', 'rebuildExperimentalNavigation()']))
 check('Health and Home deep links follow canonical page IDs', all(

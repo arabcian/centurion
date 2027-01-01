@@ -82,7 +82,6 @@ private:
     void setPoint(int step, int level);
     void hover(int step);
     void remember(const QVector<int> &before);
-    void paintClassic(QPainter &p);
     void paintStudio(QPainter &p);
     QVector<int> levels_ = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
     QVector<int> hardware_, dragStart_;
@@ -104,7 +103,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void showEvent(QShowEvent *e) override;
 private:
-    void buildClassic();
     void buildStudio();
     void measureResponse(const QMap<QString, int> &baseline);
     void load();

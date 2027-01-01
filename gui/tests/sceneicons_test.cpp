@@ -41,17 +41,16 @@ int main(int argc, char **argv) {
     QTemporaryDir home;
     qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
     QApplication app(argc, argv);
-    qputenv("CENTURION_GRAPHICS", "rich");  // the two interfaces differ only in the pictures of the painted one
-    qputenv("CENTURION_UI", "classic");
+    qputenv("CENTURION_GRAPHICS", "plain");
     theme::load();
-    CHECK(!theme::experimentalEnabled());
+    CHECK(!theme::richGraphics());
     look();
-    const QImage classic = sceneicons::power(QStringLiteral("performance"), 64);
-    qputenv("CENTURION_UI", "experimental");
+    const QImage plain = sceneicons::power(QStringLiteral("performance"), 64);
+    qputenv("CENTURION_GRAPHICS", "rich");
     theme::load();
-    CHECK(theme::experimentalEnabled());
+    CHECK(theme::richGraphics());
     look();
-    CHECK(classic != sceneicons::power(QStringLiteral("performance"), 64));
+    CHECK(plain != sceneicons::power(QStringLiteral("performance"), 64));
     if (!failures) std::puts("sceneicons: all checks passed");
     return failures ? 1 : 0;
 }

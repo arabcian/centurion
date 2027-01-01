@@ -101,41 +101,19 @@
 static void trimHeap() { ::malloc_trim(0); }
 
 namespace {
-/// The style moves the Classic tab strip to the right of the brand without making it shorter, so its end lay under the
-/// lock key. Here the strip ends before the key, and the key's corner is as high as the strip.
-class ClassicStrip final : public QObject {
-public:
-    ClassicStrip(QTabWidget *tabs, QWidget *corner) : QObject(tabs), tabs_(tabs), corner_(corner) { for (QWidget *w : {static_cast<QWidget *>(tabs), corner}) w->installEventFilter(this); }
-protected:
-    bool eventFilter(QObject *, QEvent *e) override {
-        if (e->type() == QEvent::Resize || e->type() == QEvent::Move || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) {
-            const int high = tabs_->tabBar()->sizeHint().height();
-            if (corner_->minimumHeight() != high) corner_->setFixedHeight(high);
-            if (corner_->y() != tabs_->tabBar()->y()) corner_->move(corner_->x(), tabs_->tabBar()->y());  // the style would hang it lower
-            tabs_->tabBar()->setMaximumWidth(std::max(200, tabs_->width() - tabs_->tabBar()->x() - corner_->sizeHint().width() - theme::GAP_S));
-        }
-        return false;
-    }
-private:
-    QTabWidget *tabs_;
-    QWidget *corner_;
-};
 }  // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
     setWindowTitle("Centurion Experimental");
     theme::bindPresentation(this, [this] { setWindowIcon(appIcon()); });
-    // A compact, independent shell in experimental mode. The old shell remains
-    // completely intact under Classic; the device pages are exactly the same.
-    const QSize preferred(theme::experimentalEnabled() ? 1480 : 1080, theme::experimentalEnabled() ? 720 : 700);
+    const QSize preferred(1480, 720);
     const QScreen *screen = QApplication::primaryScreen();
     resize(screen ? preferred.boundedTo(screen->availableGeometry().size() - QSize(24, 48)) : preferred);
     // Below this the pages cannot show all of their controls. A window manager may still make it smaller.
     setMinimumSize(900, 600);
 
     tabs_ = new QTabWidget;
-    tabs_->setObjectName("mainTabs");  // header-band styling in theme.cpp
     tabs_->setAttribute(Qt::WA_StyledBackground, true);  // paint the band behind the tab bar
     tabs_->tabBar()->setAttribute(Qt::WA_StyledBackground, true);  // ...and the selector rail behind the tabs
     tabs_->setDocumentMode(true);
@@ -156,8 +134,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         lockButton_->setText(on ? tr("Unlocked") : tr("Locked"));
         lockButton_->setToolTip((on ? tr("New values can be written. Click to lock. The window locks when closed or after 10 minutes without input.")
                                     : tr("Writing new values (undervolt, curves, power limits, kernel tunables) needs the PIN. Click to unlock."))
-                                + QStringLiteral("\n") + (theme::experimentalEnabled() ? tr("Set or change the PIN: press and hold, or right-click.")
-                                                                                       : tr("Set or change the PIN: the arrow next to this button.")));
+                                + QStringLiteral("\n") + tr("Set or change the PIN: press and hold, or right-click."));
         lockButton_->setAccessibleName(on ? tr("Unlocked") : tr("Locked"));
         if (lockButton_->property("unlocked").toBool() != on) {
             lockButton_->setProperty("unlocked", on);
@@ -171,31 +148,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto &m = unlock::Manager::instance();
         if (m.unlocked()) m.lock(false); else m.requestUnlock(this);
     });
-    if (!theme::experimentalEnabled()) setCentralWidget(tabs_);
-    if (!theme::experimentalEnabled()) {
-        // On the middle line of the tabs: the corner is as high as their strip, the key is not.
-        auto *corner = new QWidget;
-        auto *line = new QHBoxLayout(corner);
-        line->setContentsMargins(0, 0, theme::GAP_XS, 0);
-        line->addWidget(lockButton_, 0, Qt::AlignVCenter);
-        tabs_->setCornerWidget(corner, Qt::TopRightCorner);
-        new ClassicStrip(tabs_, corner);
-    }
-    if (!theme::experimentalEnabled()) {
-        // Classic retains its original header, tab strip and positioning.
-        mark_ = new QWidget(tabs_);
-        mark_->setObjectName("appMark");
-        mark_->setToolTip(QStringLiteral("Centurion Experimental " CENTURION_VERSION));
-        auto *markRow = new QHBoxLayout(mark_);
-        markRow->setContentsMargins(0, 0, 0, 0);
-        markRow->setSpacing(theme::BRAND_GAP);
-        auto *markIcon = new QLabel;
-        theme::bindPresentation(markIcon, [markIcon] { markIcon->setPixmap(appIcon().pixmap(QSize(theme::BRAND_ICON, theme::BRAND_ICON))); });
-        auto *wordmark = new QLabel(QStringLiteral("Centurion"));
-        wordmark->setObjectName("appWordmark");
-        markRow->addWidget(markIcon);
-        markRow->addWidget(wordmark);
-    }
 
     home_ = new HomeTab;
     tabs_->addTab(home_, tr("Home"));
@@ -257,8 +209,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     if (spectrum) {
         lighting_ = new LightingTab(*lightingAccess_);
         tabs_->addTab(lighting_, tr("Lighting"));
-        if (theme::experimentalEnabled()) lighting_->setAccess(lightingAccess_->controls(lighting_));
-        else static_cast<QVBoxLayout *>(lighting_->layout())->insertWidget(0, lightingAccess_->controls(lighting_));
+        lighting_->setAccess(lightingAccess_->controls(lighting_));
         if (reactiveLighting_) {
             lighting_->addPage(reactiveLighting_->liveEffectsPage(lighting_), QStringLiteral("live"), tr("Live effects"),
                                tr("Sound and screen effects"));
@@ -284,8 +235,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             auto *page = new QWidget;
             auto *layout = new QVBoxLayout(page);
             auto *pages = new LightingPages(page);
-            if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
-            else layout->addWidget(lightingAccess_->controls(page));
+            pages->setWings(lightingAccess_->controls(page), nullptr);
             pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
             addReactivePages(pages);
             pages->restore();
@@ -299,8 +249,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
         auto *pages = new LightingPages(page);
-        if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
-        else layout->addWidget(lightingAccess_->controls(page));
+        pages->setWings(lightingAccess_->controls(page), nullptr);
         addReactivePages(pages);
         pages->restore();
         layout->addWidget(pages, 1);
@@ -339,7 +288,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             [home](const QString &key, int rpm) { home->setFanTarget(key, rpm); },
         });
     }
-    connect(health_, &HealthTab::levelChanged, home_, &HomeTab::setHealthLevel);
     connect(health_, &HealthTab::openTab, this, &MainWindow::showTab);
     healthAttachPerf.finish();
 
@@ -421,20 +369,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     lid_ = new LidWatch(this);
 
     assignPageIds();
-    if (theme::experimentalEnabled()) {
-        arrangeTabs();
-        installExperimentalShell();
-    }
+    arrangeTabs();
+    installExperimentalShell();
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::refreshCoSearchLock);
-    // Keep startup history independent across the two shells. Migrate the old
-    // Experimental preference without changing Classic's previous Home default.
-    const QString workspace = theme::experimentalEnabled() ? QStringLiteral("ui/experimental/") : QStringLiteral("ui/classic/");
+    const QString workspace = QStringLiteral("ui/experimental/");
     QSettings startupSettings = guisettings::open();
-    const QString defaultMode = theme::experimentalEnabled() && startupSettings.value(QStringLiteral("ui/restore_last_page"), true).toBool()
+    const QString defaultMode = startupSettings.value(QStringLiteral("ui/restore_last_page"), true).toBool()
         ? QStringLiteral("last") : QStringLiteral("Home");
     const QString mode = startupSettings.value(workspace + QStringLiteral("startup"), defaultMode).toString();
     const QString last = mode == QLatin1String("last")
-        ? startupSettings.value(workspace + QStringLiteral("last_page"), theme::experimentalEnabled() ? startupSettings.value(QStringLiteral("ui/last_page"), QStringLiteral("Home")) : QVariant(QStringLiteral("Home"))).toString() : mode;
+        ? startupSettings.value(workspace + QStringLiteral("last_page"), startupSettings.value(QStringLiteral("ui/last_page"), QStringLiteral("Home"))).toString() : mode;
     tabs_->setCurrentIndex(0);
     if (const int i = pageIndex(last); tabs_->isTabEnabled(i)) tabs_->setCurrentIndex(i);
     syncExperimentalNavigation();
@@ -489,10 +433,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         auto *shortcut = new QShortcut(QKeySequence(delta < 0 ? QStringLiteral("Alt+Left") : QStringLiteral("Alt+Right")), this);
         connect(shortcut, &QShortcut::activated, this, [this, delta] { stepPageHistory(delta); });
     }
-    if (!theme::experimentalEnabled()) {
-        auto *quick = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
-        connect(quick, &QShortcut::activated, this, &MainWindow::showQuickNavigator);
-    }
     connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) { prepareForSessionEnd(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
         if (isVisible() && !isMinimized())
@@ -521,10 +461,9 @@ NvidiaTab *MainWindow::ensureNvidiaTab() {
     // Same place it has when present at start-up: before AMD GPU / Optimizations.
     const int at = tabs_->indexOf(amdgpu_ ? static_cast<QWidget *>(amdgpu_) : static_cast<QWidget *>(optimize_));
     tabs_->insertTab(at, nvidia_, tr("NVIDIA Curve"));
-    tabW_ = -1;
     assignPageIds();
-    if (theme::experimentalEnabled()) { arrangeTabs(); rebuildExperimentalNavigation(); }
-    fitTabs();
+    arrangeTabs();
+    rebuildExperimentalNavigation();
     Q_EMIT nvidiaTabAdded();
     return nvidia_;
 }
@@ -589,7 +528,6 @@ void MainWindow::arrangeTabs() {
         tabs_->setTabToolTip(target, display);
         ++target;
     }
-    tabW_ = -1;
 }
 
 // A dedicated experimental shell, not a re-skinned tab strip. No duplicate
@@ -878,8 +816,8 @@ void MainWindow::showNavigationPreferences() {
         });
     }
     auto *startup = menu.addMenu(tr("Startup page"));
-    const QString prefix = theme::experimentalEnabled() ? QStringLiteral("ui/experimental/") : QStringLiteral("ui/classic/");
-    const QString defaultMode = theme::experimentalEnabled() && st.value(QStringLiteral("ui/restore_last_page"), true).toBool() ? QStringLiteral("last") : QStringLiteral("Home");
+    const QString prefix = QStringLiteral("ui/experimental/");
+    const QString defaultMode = st.value(QStringLiteral("ui/restore_last_page"), true).toBool() ? QStringLiteral("last") : QStringLiteral("Home");
     const QString selected = st.value(prefix + QStringLiteral("startup"), defaultMode).toString();
     auto addStartup = [&](const QString &id, const QString &label) {
         auto *action = startup->addAction(label); action->setCheckable(true); action->setChecked(id == selected);
@@ -1165,23 +1103,9 @@ void MainWindow::stepPageHistory(int delta) {
 
 void MainWindow::showQuickNavigator() { uinavigator::open(tabs_, this); }
 
-// The selector rail hugs its keys: document mode would stretch the tab bar (and
-// so the rail painted behind it) across the whole window. Text tabs size
-// themselves. The style sheet shifts the bar right by the brand inset without
-// shortening it, so a narrow window is capped here too: the bar then ends at
-// the window edge and shows its scroll buttons instead of running off-screen.
-void MainWindow::fitTabs() {
-    if (!tabs_ || theme::experimentalEnabled()) return;
-    QTabBar *bar = tabs_->tabBar();
-    const int room = tabs_->width() - theme::brandInset() - 8;
-    const int w = std::max(120, std::min(bar->sizeHint().width(), room));
-    if (w != tabW_) { tabW_ = w; bar->setMaximumWidth(w); }
-}
-
 void MainWindow::resizeEvent(QResizeEvent *e) {
     QMainWindow::resizeEvent(e);
     crashlog::setWindow(size());
-    fitTabs();
     // Parts that arrange themselves by their size ask their parents for a new layout. Answered now and not after the
     // next frame, no half-arranged frame is drawn while the window is dragged. One call answers what is asked so far;
     // each answer can make the next parent ask, so this repeats for as many levels as a page has.
@@ -1190,13 +1114,6 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
 
 void MainWindow::showEvent(QShowEvent *e) {
     QMainWindow::showEvent(e);
-    fitTabs();
-    // Centred on the tab band (its height is known once the style has polished it).
-    if (mark_) {
-        mark_->adjustSize();
-        mark_->move(theme::BRAND_X, std::max(0, (tabs_->tabBar()->height() - mark_->height()) / 2));
-        mark_->raise();
-    }
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;

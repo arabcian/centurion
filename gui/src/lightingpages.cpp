@@ -38,19 +38,12 @@ public:
         setAttribute(Qt::WA_Hover);
     }
     QSize sizeHint() const override {
-        if (theme::experimentalEnabled()) {  // a segment of the rail: the title alone, its line as the tooltip
-            QFont bold = font();
-            bold.setWeight(QFont::Bold);
-            return {QFontMetrics(bold).horizontalAdvance(text()) + 36, 30};
-        }
-        const QFontMetrics fm(font());
-        QFont title = font();
-        title.setBold(true);
-        title.setPointSizeF(font().pointSizeF() * 1.12);
-        const QFontMetrics tm(title);
-        return {fm.horizontalAdvance(text()) + 48, tm.height() + fm.height() + 16};
+        // a segment of the rail: the title alone, its line as the tooltip
+        QFont bold = font();
+        bold.setWeight(QFont::Bold);
+        return {QFontMetrics(bold).horizontalAdvance(text()) + 36, 30};
     }
-    QSize minimumSizeHint() const override { return theme::experimentalEnabled() ? sizeHint() : QSize(120, sizeHint().height()); }
+    QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -58,61 +51,27 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         const bool on = isChecked(), hover = underMouse();
-        if (theme::experimentalEnabled()) {
-            const bool light = dials::light();
-            const double round = r.height() / 2;
-            if (on || hover) {
-                QLinearGradient face(r.topLeft(), r.bottomLeft());
-                const QColor ink = light ? QColor(Qt::white) : themed(theme::FG);
-                face.setColorAt(0, dials::alpha(ink, on ? (light ? 0.95 : 0.24) : (light ? 0.45 : 0.08)));
-                face.setColorAt(1, dials::alpha(ink, on ? (light ? 0.80 : 0.10) : (light ? 0.45 : 0.08)));
-                p.setPen(on ? QPen(dials::alpha(themed(light ? theme::ACCENT : theme::FG), light ? 0.35 : 0.30), 1) : QPen(Qt::NoPen));
-                p.setBrush(theme::shade(face));
-                p.drawRoundedRect(r, round, round);
-            }
-            if (hasFocus() && keyboardFocus_) {
-                p.setPen(QPen(themed(theme::ACCENT), 1.5));
-                p.setBrush(Qt::NoBrush);
-                p.drawRoundedRect(r.adjusted(1, 1, -1, -1), round, round);
-            }
-            QFont f = font();
-            f.setWeight(on ? QFont::DemiBold : QFont::Medium);
-            p.setFont(f);
-            p.setPen(themed(on || hover ? theme::FG : theme::FG_DIM));
-            p.drawText(rect(), Qt::AlignCenter, text());
-            return;
-        }
-        QColor fill = themed(on ? theme::BG3 : hover ? theme::BG2 : theme::BG1);
-        p.setPen(QPen(themed(on ? theme::ACCENT_SOFT : theme::BORDER_SOFT), 1));
-        p.setBrush(fill);
-        p.drawRoundedRect(r, theme::RADIUS, theme::RADIUS);
-        if (on) {
-            // The open section's accent: a bar along the bottom edge.
-            QPainterPath clip;
-            clip.addRoundedRect(r, theme::RADIUS, theme::RADIUS);
-            p.setClipPath(clip);
-            p.fillRect(QRectF(r.left(), r.bottom() - 3, r.width(), 3), themed(theme::ACCENT));
-            p.setClipping(false);
+        const bool light = dials::light();
+        const double round = r.height() / 2;
+        if (on || hover) {
+            QLinearGradient face(r.topLeft(), r.bottomLeft());
+            const QColor ink = light ? QColor(Qt::white) : themed(theme::FG);
+            face.setColorAt(0, dials::alpha(ink, on ? (light ? 0.95 : 0.24) : (light ? 0.45 : 0.08)));
+            face.setColorAt(1, dials::alpha(ink, on ? (light ? 0.80 : 0.10) : (light ? 0.45 : 0.08)));
+            p.setPen(on ? QPen(dials::alpha(themed(light ? theme::ACCENT : theme::FG), light ? 0.35 : 0.30), 1) : QPen(Qt::NoPen));
+            p.setBrush(theme::shade(face));
+            p.drawRoundedRect(r, round, round);
         }
         if (hasFocus() && keyboardFocus_) {
-            p.setPen(QPen(themed(theme::ACCENT), 1, Qt::DotLine));
+            p.setPen(QPen(themed(theme::ACCENT), 1.5));
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(3, 3, -3, -3), theme::RADIUS - 3, theme::RADIUS - 3);
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), round, round);
         }
-        QFont title = font();
-        title.setBold(true);
-        title.setPointSizeF(font().pointSizeF() * 1.12);
-        const QFontMetrics tm(title), sm(font());
-        const int block = tm.height() + 2 + sm.height();
-        const int top = (height() - block) / 2 - (on ? 1 : 0);
-        p.setFont(title);
-        p.setPen(themed(on ? theme::FG : theme::FG_DIM));
-        p.drawText(QRect(12, top, width() - 24, tm.height()), Qt::AlignHCenter | Qt::AlignVCenter,
-                   tm.elidedText(text(), Qt::ElideRight, width() - 24));
-        p.setFont(font());
-        p.setPen(themed(theme::MUTED));
-        p.drawText(QRect(12, top + tm.height() + 2, width() - 24, sm.height()), Qt::AlignHCenter | Qt::AlignVCenter,
-                   sm.elidedText(subtitle_, Qt::ElideRight, width() - 24));
+        QFont f = font();
+        f.setWeight(on ? QFont::DemiBold : QFont::Medium);
+        p.setFont(f);
+        p.setPen(themed(on || hover ? theme::FG : theme::FG_DIM));
+        p.drawText(rect(), Qt::AlignCenter, text());
     }
 
     void focusInEvent(QFocusEvent *e) override {
@@ -132,25 +91,19 @@ LightingPages::LightingPages(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(theme::GAP_S);
-    if (theme::experimentalEnabled()) {
-        auto *rail = new QFrame;
-        rail->setObjectName(QStringLiteral("segmentRail"));
-        bar_ = new QHBoxLayout(rail);
-        bar_->setContentsMargins(3, 3, 3, 3);
-        bar_->setSpacing(2);
-        QWidget *wing[2];
-        for (int i : {0, 1}) {
-            wing[i] = new QWidget;
-            wings_[i] = new QHBoxLayout(wing[i]);
-            wings_[i]->setContentsMargins(0, 0, 0, 0);
-            wings_[i]->setSpacing(theme::GAP_S);
-        }
-        root->addWidget((new pageparts::ActionBar(wing[0], rail, wing[1]))->bare());
-    } else {
-        bar_ = new QHBoxLayout;
-        bar_->setSpacing(theme::GAP_S);
-        root->addLayout(bar_);
+    auto *rail = new QFrame;
+    rail->setObjectName(QStringLiteral("segmentRail"));
+    bar_ = new QHBoxLayout(rail);
+    bar_->setContentsMargins(3, 3, 3, 3);
+    bar_->setSpacing(2);
+    QWidget *wing[2];
+    for (int i : {0, 1}) {
+        wing[i] = new QWidget;
+        wings_[i] = new QHBoxLayout(wing[i]);
+        wings_[i]->setContentsMargins(0, 0, 0, 0);
+        wings_[i]->setSpacing(theme::GAP_S);
     }
+    root->addWidget((new pageparts::ActionBar(wing[0], rail, wing[1]))->bare());
     stack_ = new QStackedWidget(this);
     root->addWidget(stack_, 1);
     buttons_ = new QButtonGroup(this);

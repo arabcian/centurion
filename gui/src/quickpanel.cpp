@@ -47,17 +47,6 @@ static QLabel *caption(const QString &text) {
     return l;
 }
 
-static QIcon dot(const QString &color) {
-    QPixmap pm(12, 12);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(color));
-    p.drawEllipse(QRectF(1, 1, 10, 10));
-    return QIcon(pm);
-}
-
 /// A reading's picture in a ring that fills with it. The number stands below as text.
 class QuickPanel::Meter final : public QWidget {
 public:
@@ -119,64 +108,54 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(theme::GAP_L, theme::GAP_L, theme::GAP_L, theme::GAP_L);
     v->setSpacing(theme::GAP_M);
-    fresh_ = theme::experimentalEnabled();
-    if (fresh_) {
-        // Round corners: the window is see-through, and a frame behind the contents draws the card.
-        setObjectName(QStringLiteral("quickPanel"));
-        setAttribute(Qt::WA_TranslucentBackground);
-        ground_ = new QFrame(this);
-        ground_->setObjectName(QStringLiteral("trayCard"));
-        v->setContentsMargins(theme::GAP_M, theme::GAP_M, theme::GAP_M, theme::GAP_M);
-        v->setSpacing(theme::GAP_S);
-        setFixedWidth(CARD_WIDTH);
-    } else setMinimumWidth(400);
+    // Round corners: the window is see-through, and a frame behind the contents draws the card.
+    setObjectName(QStringLiteral("quickPanel"));
+    setAttribute(Qt::WA_TranslucentBackground);
+    ground_ = new QFrame(this);
+    ground_->setObjectName(QStringLiteral("trayCard"));
+    v->setContentsMargins(theme::GAP_M, theme::GAP_M, theme::GAP_M, theme::GAP_M);
+    v->setSpacing(theme::GAP_S);
+    setFixedWidth(CARD_WIDTH);
 
     auto *header = new QHBoxLayout;
     auto *logo = new QLabel;
     logo->setPixmap(QApplication::windowIcon().pixmap(26, 26));
     if (QApplication::windowIcon().isNull()) logo->hide();  // not setVisible(true): without a parent that is a window
     header->addWidget(logo);
-    if (fresh_) {
-        logo->setFixedSize(34, 34);
-        theme::bindPresentation(logo, [logo] { logo->setPixmap(appIcon().pixmap(logo->size())); });
-    }
+    logo->setFixedSize(34, 34);
+    theme::bindPresentation(logo, [logo] { logo->setPixmap(appIcon().pixmap(logo->size())); });
     auto *title = new QLabel(QStringLiteral("Centurion"));
-    title->setProperty("role", fresh_ ? "cardTitle" : "title");
-    if (fresh_) title->setAlignment(Qt::AlignCenter);
+    title->setProperty("role", "cardTitle");
+    title->setAlignment(Qt::AlignCenter);
     header->addWidget(title, 1);
     auto *open = new QPushButton(tr("Open Centurion"));
     open->setObjectName(QStringLiteral("btnAccent"));
     connect(open, &QPushButton::clicked, this, [this, openWindow] { hide(); openWindow(); });
-    if (fresh_) {  // the key is at the bottom; the title stays in the middle
-        auto *side = new QWidget;
-        side->setFixedSize(34, 34);
-        header->addWidget(side);
-        open->setProperty("pill", true);
-    } else header->addWidget(open);
+    // the key is at the bottom; the title stays in the middle
+    auto *side = new QWidget;
+    side->setFixedSize(34, 34);
+    header->addWidget(side);
+    open->setProperty("pill", true);
     v->addLayout(header);
 
     auto *strip = new QFrame;
     strip->setObjectName(QStringLiteral("telemetryReading"));
     auto *readings = new QHBoxLayout(strip);
-    if (fresh_) {
-        strip->setObjectName(QString());
-        readings->setContentsMargins(0, 0, 0, 0);
-    }
+    strip->setObjectName(QString());
+    readings->setContentsMargins(0, 0, 0, 0);
     auto metric = [this, readings, at = 0](const QString &name) mutable {
         static constexpr const char *PICTURES[] = {"chip", "card", "power", "battery"};
         auto *cell = new QVBoxLayout;
-        cell->setSpacing(fresh_ ? 0 : theme::GAP_XS);
-        if (fresh_) {
-            auto *&meter = meters_[at];
-            meter = new Meter(QLatin1String(PICTURES[at++]));
-            cell->addWidget(meter, 0, Qt::AlignCenter);
-        } else cell->addWidget(caption(name), 0, Qt::AlignCenter);
+        cell->setSpacing(0);
+        auto *&meter = meters_[at];
+        meter = new Meter(QLatin1String(PICTURES[at++]));
+        cell->addWidget(meter, 0, Qt::AlignCenter);
         auto *value = new QLabel(QStringLiteral("—"));
         value->setProperty("role", "telemetryValue");
         value->setAccessibleName(name);
         value->setTextFormat(Qt::PlainText);
         cell->addWidget(value, 0, Qt::AlignCenter);
-        if (fresh_) cell->addWidget(caption(name), 0, Qt::AlignCenter);
+        cell->addWidget(caption(name), 0, Qt::AlignCenter);
         readings->addLayout(cell, 1);
         return value;
     };
@@ -188,16 +167,14 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     limiter_ = caption(QString());
     limiter_->setWordWrap(true);
     v->addWidget(limiter_);
-    if (fresh_) {
-        limiter_->setAlignment(Qt::AlignCenter);
-        v->addWidget(rule());
-    }
+    limiter_->setAlignment(Qt::AlignCenter);
+    v->addWidget(rule());
 
     profileRow_ = new QWidget;
     auto *pr = new QGridLayout(profileRow_);
     pr->setContentsMargins(0, 0, 0, 0);
     pr->setSpacing(theme::GAP_S);
-    pr->addWidget(caption(tr("Power Profile")), 0, 0, 1, 6, fresh_ ? Qt::AlignCenter : Qt::Alignment());
+    pr->addWidget(caption(tr("Power Profile")), 0, 0, 1, 6, Qt::AlignCenter);
     for (int i = 0; i < 6; ++i) pr->setColumnStretch(i, 1);
     v->addWidget(profileRow_);
     profiles_->setExclusive(true);
@@ -208,14 +185,12 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
 
     const int settings = v->count();
     if (!scenes::names().isEmpty()) {
-        auto *row = fresh_ ? settingRow(v, scenePicture(), tr("Scene")) : new QHBoxLayout;
-        if (!fresh_) row->addWidget(caption(tr("Scene")));
+        auto *row = settingRow(v, scenePicture(), tr("Scene"));
         scene_ = new QComboBox;
-        if (fresh_) scene_->setIconSize({18, 18});
+        scene_->setIconSize({18, 18});
         scene_->setAccessibleName(tr("Scene"));
         scene_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         row->addWidget(scene_, 1);
-        if (!fresh_) v->addLayout(row);
         connect(scene_, &QComboBox::activated, this, [this](int i) {
             // "(none)" is a state, not a scene: applying it failed with "scene '' not found".
             const QString name = scene_->itemData(i).toString();
@@ -226,8 +201,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     }
 
     if (LightingTab *lt = win_->lighting()) {
-        if (!fresh_) v->addWidget(caption(tr("Keyboard brightness")));
-        auto *row = fresh_ ? settingRow(v, new dials::GlyphTile(QStringLiteral("keyboard"), 26), tr("Keyboard brightness")) : new QHBoxLayout;
+        auto *row = settingRow(v, new dials::GlyphTile(QStringLiteral("keyboard"), 26), tr("Keyboard brightness"));
         brightness_ = new QSlider(Qt::Horizontal);
         brightness_->setRange(0, lighting::MAX_BRIGHTNESS);
         brightness_->setPageStep(1);
@@ -236,7 +210,6 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         brightnessValue_->setMinimumWidth(brightnessValue_->fontMetrics().horizontalAdvance(tr("Off")) + 4);
         row->addWidget(brightness_, 1);
         row->addWidget(brightnessValue_);
-        if (!fresh_) v->addLayout(row);
         // Applied when the handle is let go (or a key moves it), not on every step of a drag.
         auto apply = [this, lt] {
             const int b = brightness_->value();
@@ -252,12 +225,10 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
             unlock_ = new QPushButton(tr("Allow keyboard control…"));
             unlock_->setToolTip(tr("The keyboard takes changes only with administrator rights."));
             connect(unlock_, &QPushButton::clicked, this, &QuickPanel::unlockRequested);
-            if (fresh_) {  // in the slider's place until it is allowed
-                unlock_->setAccessibleName(unlock_->text());
-                unlock_->setText(tr("Allow…"));
-                row->addWidget(unlock_, 1);
-            }
-            else v->addWidget(unlock_);
+            // in the slider's place until it is allowed
+            unlock_->setAccessibleName(unlock_->text());
+            unlock_->setText(tr("Allow…"));
+            row->addWidget(unlock_, 1);
             connect(access, &LightingAccess::changed, this, [this] { if (isVisible()) refresh(); });
         }
         connect(lt, &LightingTab::stateChanged, this, [this] { if (isVisible()) refresh(); });
@@ -266,22 +237,18 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     if (!home_->chargeTypes().isEmpty()) {
         longLife_ = new QCheckBox(tr("Battery conservation (Long Life, about 80 %)"));
         longLife_->setToolTip(tr("Off = Standard (full charge)."));
-        if (fresh_) {
-            longLife_->setAccessibleName(longLife_->text());
-            longLife_->setText(tr("About 80 %"));
-            settingRow(v, new dials::GlyphTile(QStringLiteral("battery"), 26), tr("Battery conservation"))->addWidget(longLife_, 0, Qt::AlignRight);
-        } else v->addWidget(longLife_);
+        longLife_->setAccessibleName(longLife_->text());
+        longLife_->setText(tr("About 80 %"));
+        settingRow(v, new dials::GlyphTile(QStringLiteral("battery"), 26), tr("Battery conservation"))->addWidget(longLife_, 0, Qt::AlignRight);
         connect(longLife_, &QCheckBox::clicked, this, [this](bool on) {
             if (!claim_()) { refresh(); return; }
             home_->setChargeType(on ? QStringLiteral("Long_Life") : QStringLiteral("Standard"));
         });
     }
 
-    if (fresh_) {
-        if (v->count() > settings) v->insertWidget(settings, rule());
-        v->addWidget(rule());
-        v->addWidget(open);
-    }
+    if (v->count() > settings) v->insertWidget(settings, rule());
+    v->addWidget(rule());
+    v->addWidget(open);
     connect(home_, &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
     refreshrate::follow(&liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(&liveTimer_, &QTimer::timeout, this, &QuickPanel::refreshLive);
@@ -373,8 +340,8 @@ void QuickPanel::refresh() {
     const int columns = names.size() == 4 ? 2 : 3;
     for (int i = 0; i < names.size(); ++i) {
         const auto &name = names.at(i);
-        auto *b = new QPushButton(fresh_ ? sceneicons::powerIcon(pp::meaning(name)) : dot(theme::profileAccent(pp::meaning(name))), HomeTab::profileLabel(name));
-        if (fresh_) b->setIconSize({20, 20});
+        auto *b = new QPushButton(sceneicons::powerIcon(pp::meaning(name)), HomeTab::profileLabel(name));
+        b->setIconSize({20, 20});
         b->setCheckable(true);
         b->setChecked(current == name);
         b->setEnabled(!searching && !home->operationActive());
@@ -393,11 +360,9 @@ void QuickPanel::refresh() {
         const QString active = eng->active();
         if (active.isEmpty()) scene_->addItem(tr("(none)"), QString());
         for (const QString &n : scenes::names()) {
-            scene_->addItem(fresh_ ? n : presetstorage::label(n), n);  // the picture stands where the mark did
-            if (fresh_) {
-                const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
-                scene_->setItemIcon(scene_->count() - 1, sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)));
-            }
+            scene_->addItem(n, n);  // the picture stands where the mark did
+            const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
+            scene_->setItemIcon(scene_->count() - 1, sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)));
             if (n == active) scene_->setCurrentIndex(scene_->count() - 1);
         }
         scene_->setEnabled(!eng->busy() && !searching);
@@ -416,7 +381,7 @@ void QuickPanel::refresh() {
         brightness_->setEnabled(granted && lt->ready() && !lt->busy());
         if (unlock_) {
             unlock_->setVisible(!granted);
-            if (fresh_) for (QWidget *w : {static_cast<QWidget *>(brightness_), static_cast<QWidget *>(brightnessValue_)}) w->setVisible(granted);
+            for (QWidget *w : {static_cast<QWidget *>(brightness_), static_cast<QWidget *>(brightnessValue_)}) w->setVisible(granted);
             unlock_->setEnabled(access && !access->pending());
         }
     }
@@ -454,7 +419,7 @@ void QuickPanel::refreshLive() {
             const auto gpu = home->gpuTempC();
             gpu_->setText(gpu ? QStringLiteral("%1 °C").arg(*gpu) : QStringLiteral("—"));
 
-            if (fresh_) {
+            if (meters_[0]) {  // a test draws the labels alone
                 meters_[0]->setShare(temp ? *temp / FULL_CELSIUS : 0);
                 meters_[1]->setShare(gpu ? *gpu / FULL_CELSIUS : 0);
             }
@@ -470,7 +435,7 @@ void QuickPanel::refreshLive() {
             const double watts = battery.values.value(QStringLiteral("battery_power_w"), -1);
             const bool valid = battery.quality == telemetry::Quality::Fresh && capacity >= 0 && capacity <= 100;
             battery_->setText(valid ? QStringLiteral("%1 %").arg(capacity, 0, 'f', 0) : QStringLiteral("—"));
-            if (fresh_) {
+            if (meters_[0]) {
                 meters_[2]->setShare(power.quality == telemetry::Quality::Fresh && power.packageWatts ? *power.packageWatts / FULL_WATTS : 0);
                 meters_[3]->setShare(valid ? capacity / 100 : 0);
             }

@@ -72,7 +72,6 @@ int main(int argc, char **argv) {
     CHECK(route.rows.size() == 3 && route.rows[1].cells == (QStringList{"1", "gw (192.168.1.1)", "0.4 ms 0.3 ms"}) && route.rows[2].cells[0] == "2");
 
     // The widget: hidden serials, copying, finding.
-    CHECK(theme::experimentalEnabled());
     View view;
     int clicked = -1;
     QObject::connect(&view, &View::hiddenClicked, &view, [&](int i) { clicked = i; });

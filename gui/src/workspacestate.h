@@ -21,8 +21,8 @@ namespace workspace {
 inline QSettings settings() {
     return QSettings(guisettings::file(), QSettings::IniFormat);
 }
-inline QString key(bool experimental, const QString &view) {
-    return QStringLiteral("workspace/v1/") + (experimental ? QStringLiteral("experimental/") : QStringLiteral("classic/")) + view;
+inline QString key(const QString &view) {
+    return QStringLiteral("workspace/v1/experimental/") + view;
 }
 inline QJsonObject read(const QString &path) {
     const QByteArray bytes = settings().value(path).toByteArray();

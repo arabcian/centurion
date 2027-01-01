@@ -455,98 +455,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         false, false, [] { return readAll("/sys/power/mem_sleep").contains("s2idle"); }, tokenOr("mem_sleep_default=s2idle", {}));
     documented("pcie_port_pm=off", QT_TR_NOOP("Disable PCIe port power management to diagnose suspend or device availability. Battery drain can increase."), true);
 
-    if (theme::experimentalEnabled()) { arrangeStudio(); return; }
-
-    // ── layout ──
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    auto *page = new QWidget;
-    auto *v = new QVBoxLayout(page);
-    v->setContentsMargins(8, 8, 8, 8);
-    v->setSpacing(5);
-
-    cmdline_ = muted(QString());
-    cmdline_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto *service = new QPushButton(tr("Boot Service Inspector…"));
-    connect(service, &QPushButton::clicked, this, [this] { inspectBootService(this); });
-    v->addWidget(cmdline_);
-    v->addWidget(service);
-    v->addWidget(muted(tr("Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
-
-    // Same column widths in every section, so names / states line up across boxes.
-    QList<QLabel *> nameLabels, statusLabels;
-    auto section = [&](const QString &title, const QString &group) {
-        auto *box = new QGroupBox(title);
-        auto *g = new QGridLayout(box);
-        g->setHorizontalSpacing(10);
-        g->setVerticalSpacing(4);
-        g->setColumnStretch(3, 1);
-        int row = 0;
-        for (Item &it : items_) {
-            if (it.group != group || !it.applicable()) continue;
-            it.box = new QCheckBox;
-            auto *name = new QLabel(it.text);
-            name->setTextFormat(Qt::PlainText);
-            name->setStyleSheet(QStringLiteral("font-family: monospace;"));
-            if (it.caution) {
-                name->setTextFormat(Qt::RichText);
-                theme::setLiveSheet(name, [name, text = it.text.toHtmlEscaped()] {
-                    name->setText(QStringLiteral("%1 <b style='color:%2'>!</b>").arg(text, theme::DANGER));
-                    return QStringLiteral("font-family: monospace;");
-                });
-            }
-            nameLabels << name;
-            it.status = new QLabel;
-            statusLabels << it.status;
-            auto *why = muted(it.why);
-            g->addWidget(it.box, row, 0, Qt::AlignTop);
-            g->addWidget(name, row, 1, Qt::AlignTop);
-            g->addWidget(it.status, row, 2, Qt::AlignTop);
-            g->addWidget(why, row++, 3);
-            connect(it.box, &QCheckBox::toggled, this, [this, key = it.excl, self = it.box](bool on) {
-                if (on) untickOthers(key, self);
-                updateOutput();
-            });
-        }
-        if (row) v->addWidget(box); else delete box;
-    };
-    section(tr("Kernel command line — latency"), "Latency");
-    section(tr("Kernel command line — performance"), "Performance");
-    section(tr("Kernel command line — stability && recovery"), "Stability");
-    section(tr("Kernel command line — power saving"), "Power saving");
-    int nameW = 0;
-    for (QLabel *l : nameLabels) nameW = std::max(nameW, l->sizeHint().width());
-    for (QLabel *l : nameLabels) l->setMinimumWidth(nameW);
-    const int statusW = std::max(fontMetrics().horizontalAdvance(tr("✓ active")), fontMetrics().horizontalAdvance(tr("not set")))
-        + fontMetrics().horizontalAdvance(QStringLiteral("  ")) + 8;
-    for (QLabel *l : statusLabels) l->setFixedWidth(statusW);
-
-    auto out = [&](const QString &title, QPlainTextEdit *&edit, const QString &howto) {
-        auto *box = new QGroupBox(title);
-        auto *l = new QVBoxLayout(box);
-        edit = new QPlainTextEdit;
-        edit->setReadOnly(true);
-        edit->setStyleSheet("font-family: monospace;");
-        edit->setMaximumHeight(64);
-        auto *row = new QHBoxLayout;
-        row->addWidget(muted(howto), 1);
-        auto *copy = new QPushButton(QCoreApplication::translate("BootServiceInspector", "Copy"));
-        connect(copy, &QPushButton::clicked, this, [edit] { QApplication::clipboard()->setText(edit->toPlainText()); });
-        row->addWidget(copy, 0, Qt::AlignTop);
-        l->addWidget(edit);
-        l->addLayout(row);
-        v->addWidget(box);
-    };
-    out(tr("Add to the kernel command line"), cmdOut_,
-        tr("GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  "
-        "systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  "
-        "Built-in: CONFIG_CMDLINE.  Only options not already active are listed."));
-    v->addStretch(1);
-    scroll->setWidget(page);
-    outer->addWidget(scroll);
-    refresh();
+    arrangeStudio();
 }
 
 /// The same options as rows of one list, like the settings: what it is, how it stands, a switch at the right end.
@@ -622,15 +531,10 @@ void BootAdvisor::showEvent(QShowEvent *e) {
 
 void BootAdvisor::refresh() {
     reloadCmdline();
-    if (cmdline_) cmdline_->setText(tr("Current command line:  %1").arg(g_cmdline.join(' ')));
     for (Item &it : items_) {
         if (!it.box) continue;
         const int st = it.state();
         const QString state = st == 1 ? tr("✓ active") : st == 0 ? tr("not set") : tr("unknown");
-        if (it.status) {
-            it.status->setText(state);
-            it.status->setStyleSheet(QStringLiteral("color: %1;").arg(st == 1 ? theme::OK : st == 0 ? theme::MUTED : theme::WARN));
-        }
         if (it.row) {
             knobs::Face face = it.row->face();
             face.title = it.text;

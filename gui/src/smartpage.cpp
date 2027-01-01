@@ -199,18 +199,13 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     cardsLayout_->setSpacing(10);
     auto *placeholder = new QLabel(tr("Drive status will appear here after a check."));
     placeholder->setProperty("role", "muted");
-    if (theme::experimentalEnabled()) {
-        auto *empty = new QWidget;
-        auto *box = new QVBoxLayout(empty);
-        box->addStretch(1);
-        box->addWidget(new glyphs::Tile(QStringLiteral("disk"), 56), 0, Qt::AlignCenter);
-        box->addWidget(placeholder, 0, Qt::AlignCenter);
-        box->addStretch(1);
-        cardsLayout_->addWidget(empty, 1);
-    } else {
-        cardsLayout_->addWidget(placeholder);
-        cardsLayout_->addStretch();
-    }
+    auto *empty = new QWidget;
+    auto *box = new QVBoxLayout(empty);
+    box->addStretch(1);
+    box->addWidget(new glyphs::Tile(QStringLiteral("disk"), 56), 0, Qt::AlignCenter);
+    box->addWidget(placeholder, 0, Qt::AlignCenter);
+    box->addStretch(1);
+    cardsLayout_->addWidget(empty, 1);
     scroll->setWidget(cardsWidget_);
     v->addWidget(summaryView_, 1);
 
@@ -222,12 +217,10 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->setVisible(false);
     v->addWidget(table_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({about, status_, alert_});
-        finish(v, new ActionBar(automatic_, new Keys(detailsButton_, primary(run), history), nullptr));
-        history->setObjectName(QStringLiteral("openDriveHistory"));
-    }
+    using namespace pageparts;
+    centred({about, status_, alert_});
+    finish(v, new ActionBar(automatic_, new Keys(detailsButton_, primary(run), history), nullptr));
+    history->setObjectName(QStringLiteral("openDriveHistory"));
     connect(detailsButton_, &QPushButton::toggled, this, [this](bool checked) {
         summaryView_->setVisible(!checked);
         table_->setVisible(checked);
@@ -352,7 +345,7 @@ void SmartPage::render(const QJsonArray &disks, const QStringList &alerts, const
         QFont modelFont = model->font();
         modelFont.setBold(true);
         model->setFont(modelFont);
-        if (theme::experimentalEnabled()) heading->addWidget(new glyphs::Tile(QStringLiteral("disk")));
+        heading->addWidget(new glyphs::Tile(QStringLiteral("disk")));
         heading->addWidget(model, 1);
         auto *verdict = new QLabel(faulty ? tr("Needs attention") : caution ? tr("Review") :
                                   insufficient ? tr("Not checked") : tr("No alerts found"));

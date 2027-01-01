@@ -295,7 +295,7 @@ QList<Table> parse(const QString &text) {
 View::View(QWidget *parent) : QWidget(parent), tabs_(new QTabWidget) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    tabs_->setDocumentMode(!theme::experimentalEnabled());
+    tabs_->setDocumentMode(false);
     tabs_->setTabBarAutoHide(true);
     layout->addWidget(tabs_);
 }
@@ -306,12 +306,12 @@ void View::setTables(const QList<Table> &tables, const QString &raw) {
     const int page = tabs_->currentIndex();
     raw_ = nullptr;
     while (tabs_->count()) { QWidget *old = tabs_->widget(0); tabs_->removeTab(0); old->deleteLater(); }
-    for (const Table &t : theme::experimentalEnabled() || raw.isEmpty() ? tables : QList<Table>()) {
+    for (const Table &t : tables) {
         QString name = t.title.isEmpty() ? tr("Table") : t.title;
         if (name.size() > 34) name = name.left(33) + QStringLiteral("…");
         const int index = tabs_->addTab(build(t), name.replace(QLatin1Char('&'), QStringLiteral("&&")));
         tabs_->setTabToolTip(index, t.title);
-        if (theme::experimentalEnabled()) tabs_->setTabIcon(index, glyphs::icon(QStringLiteral("table")));
+        tabs_->setTabIcon(index, glyphs::icon(QStringLiteral("table")));
     }
     if (!raw.isEmpty()) {
         raw_ = new QPlainTextEdit(QString(raw).remove(mark()));
@@ -319,7 +319,7 @@ void View::setTables(const QList<Table> &tables, const QString &raw) {
         raw_->setLineWrapMode(QPlainTextEdit::NoWrap);
         raw_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         tabs_->addTab(raw_, tr("Raw Output"));
-        if (theme::experimentalEnabled()) tabs_->setTabIcon(tabs_->count() - 1, glyphs::icon(QStringLiteral("terminal")));
+        tabs_->setTabIcon(tabs_->count() - 1, glyphs::icon(QStringLiteral("terminal")));
     }
     if (page > 0 && page < tabs_->count()) tabs_->setCurrentIndex(page);
 }

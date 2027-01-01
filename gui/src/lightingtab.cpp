@@ -94,7 +94,7 @@ static QIcon swatch(const Effect &e, int size = 14) {
     }
     p.setBrush(g);
     p.setPen(Qt::NoPen);
-    const double round = theme::experimentalEnabled() ? size / 2.0 - 1 : 3;
+    const double round = size / 2.0 - 1;
     p.drawRoundedRect(QRectF(1, 1, size - 2, size - 2), round, round);
     return QIcon(pm);
 }
@@ -149,7 +149,7 @@ LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(pare
     });
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
-    connect(statusTimer_, &QTimer::timeout, this, [this] { status_->clear(); if (theme::experimentalEnabled()) status_->hide(); });
+    connect(statusTimer_, &QTimer::timeout, this, [this] { status_->clear(); status_->hide(); });
     const auto host = keyMapHost();
     const auto cache = diagsrc::loadJson(keyMapCachePath(), 1 << 20);
     if (!host.isEmpty() && cache.value("version").toInt() == 1 && cache.value("host").toString().toLatin1() == host) {
@@ -195,7 +195,7 @@ void LightingTab::buildUi() {
     bannerFrame->setObjectName("lightBanner");
     theme::setLiveSheet(bannerFrame, [] { return theme::banner(theme::WARN, QStringLiteral("#lightBanner")); });
     auto *bannerRow = new QHBoxLayout(bannerFrame);
-    bannerRow->setContentsMargins(10, theme::experimentalEnabled() ? 6 : 3, 6, theme::experimentalEnabled() ? 6 : 3);
+    bannerRow->setContentsMargins(10, 6, 6, 6);
     banner_ = new QLabel;
     banner_->setWordWrap(true);
     bannerRow->addWidget(banner_, 1);
@@ -203,11 +203,8 @@ void LightingTab::buildUi() {
     bannerFrame->hide();
 
     // ── device: profile / brightness / logo ──
-    const bool studio = theme::experimentalEnabled();
     auto *dev = new QGroupBox(tr("Keyboard"));
     glyphs::title(dev, "keyboard");
-    auto *dl = studio ? nullptr : new QHBoxLayout(dev);
-    if (dl) dl->setSpacing(5);
     profile_ = new QComboBox;
     for (int p = MIN_PROFILE; p <= MAX_PROFILE; ++p) profile_->addItem(tr("Profile %1").arg(p), p);
     profile_->setToolTip(tr("The controller keeps six lighting profiles (shared with Windows / Legion Space). "
@@ -224,18 +221,7 @@ void LightingTab::buildUi() {
     logoCheck_->setToolTip(tr("Turns the LEGION logo on the lid on or off (its colour is set like a key below)."));
     reloadBtn_ = mini(tr("Reload"), tr("Read the current lighting settings from the keyboard"));
     detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map and the keyboard language again, after the keyboard or the desktop's layout was changed."));
-    if (dl) {
-        dl->addWidget(muted(tr("Profile")));
-        dl->addWidget(profile_);
-        dl->addSpacing(12);
-        dl->addWidget(muted(tr("Brightness")));
-        dl->addWidget(bright_);
-        dl->addWidget(brightLabel_);
-        dl->addSpacing(12);
-        dl->addWidget(logoCheck_);
-        dl->addSpacing(12);
-    }
-    legends_ = studio ? new pageparts::Choice : new QComboBox;
+    legends_ = new pageparts::Choice;
     legends_->setObjectName(QStringLiteral("keyLegends"));
     legends_->setToolTip(tr("What is printed on the keys, for the keyboard drawings on these pages. Automatic asks the desktop, the "
                             "keyboard and the system settings; choose a layout if the drawing differs from your keyboard. "
@@ -252,20 +238,12 @@ void LightingTab::buildUi() {
     nameAutomatic();
     connect(&kblayout::notifier(), &kblayout::Notifier::detected, legends_, nameAutomatic);
     connect(legends_, &QComboBox::activated, this, [this] { kblayout::setPreferredLayout(legends_->currentData().toString()); });
-    if (dl) {
-        dl->addWidget(muted(tr("Key legends")));
-        dl->addWidget(legends_);
-        dl->addStretch(1);
-        dl->addWidget(reloadBtn_);
-        dl->addWidget(detectLayout_);
-        root->addWidget(dev);
-    }
 
     // ── sections: the profile editor here; live effects and Resource Reactive join it (addPage) ──
     pages_ = new LightingPages;
     root->addWidget(pages_, 1);
-    if (studio) for (QPushButton *b : {detectLayout_, reloadBtn_}) b->setObjectName(QString());
-    if (studio) pages_->setWings(nullptr, pageparts::strip({detectLayout_, reloadBtn_}));
+    for (QPushButton *b : {detectLayout_, reloadBtn_}) b->setObjectName(QString());
+    pages_->setWings(nullptr, pageparts::strip({detectLayout_, reloadBtn_}));
     auto *editorPage = new QWidget;
     editorPage->setObjectName(QStringLiteral("profileEditorPage"));
     auto *editor = new QVBoxLayout(editorPage);
@@ -275,9 +253,8 @@ void LightingTab::buildUi() {
                     tr("Effects stored in the keyboard's six profiles"));
 
     // ── keyboard + effects ──
-    auto *kbBox = studio ? new QGroupBox : new QGroupBox(tr("Layout"));
-    if (studio) { kbBox->setAccessibleName(tr("Layout")); kbBox->setProperty("bare", true); }
-    else glyphs::title(kbBox, "keyboard");
+    auto *kbBox = new QGroupBox;
+    kbBox->setAccessibleName(tr("Layout")); kbBox->setProperty("bare", true);
     auto *kl = new QVBoxLayout(kbBox);
     kb_ = new KeyboardView;
     animatePreview_=new QCheckBox(tr("Animate draft preview"));
@@ -305,79 +282,44 @@ void LightingTab::buildUi() {
     zonePreview->setToolTip(tr("How this profile would look on a 4-zone RGB keyboard: the static key colours averaged over four "
                                "column bands. Animated effects and random colours cannot be carried over and are counted."));
     connect(zonePreview, &QPushButton::clicked, this, &LightingTab::showZone4Preview);
-    if (studio) {
-        using namespace pageparts;
-        // The profile and the view at the ends, what selects keys in the middle; the paint tools centred under the keys.
-        groupsBtn->setObjectName(QString());
-        auto *select = rail({selKb, selEdge, selLogo, selAll, selNone});
-        kl->addWidget((new ActionBar(strip({muted(tr("Profile")), profile_, selLabel_}), select, strip({groupsBtn, zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
-        layoutNote_->setAlignment(Qt::AlignCenter);
-        kl->addWidget(layoutNote_);
-        kl->addWidget(kb_, 1);
-        // As much room under the keys as the note takes above them: they do not move when the note goes.
-        noteBalance_ = muted(QStringLiteral(" "));
-        kl->addWidget(noteBalance_);
-        for (QPushButton *b : {paintBtn, offBtn, zoomOut, zoomIn, fit}) b->setObjectName(QString());
-        fit->setText(tr("Fit"));
-        fit->setToolTip(tr("Fit keyboard"));
-        paintColor_->setObjectName(QStringLiteral("paintSwatch"));
-        paintColor_->setFixedSize(34, 32);
-        auto *paint = strip({zonePreview, savedColors, paintColor_, paintBtn, offBtn});
-        kl->addWidget((new ActionBar(nullptr, paint, nullptr))->bare(HEAD_ROW));
-        editParts_ = {kb_, select, groupsBtn, zoomOut, zoomIn, fit, paint};
-    } else {
-        auto *viewControls = new QHBoxLayout;
-        viewControls->addWidget(animatePreview_);
-        viewControls->addStretch(1);
-        for (auto *button : {zoomOut, zoomIn, fit}) viewControls->addWidget(button);
-        kl->addLayout(viewControls);
-        kl->addWidget(layoutNote_);
-        kl->addWidget(kb_);
-        auto *selRow = new QHBoxLayout;
-        selRow->setSpacing(4);
-        selRow->addWidget(muted(tr("Select")));
-        for (QPushButton *b : {selKb, selEdge, selLogo, selAll, selNone, groupsBtn}) selRow->addWidget(b);
-        selRow->addSpacing(6);
-        selRow->addWidget(selLabel_);
-        selRow->addStretch(1);
-        kl->addLayout(selRow);
-        auto *paintRow = new QHBoxLayout;
-        paintRow->setSpacing(4);
-        for (QWidget *w : std::initializer_list<QWidget *>{paintColor_, savedColors, zonePreview, paintBtn, offBtn}) paintRow->addWidget(w);
-        paintRow->addStretch(1);
-        kl->addLayout(paintRow);
-        kl->addStretch(1);
-        editParts_ = {kbBox};
-    }
+    using namespace pageparts;
+    // The profile and the view at the ends, what selects keys in the middle; the paint tools centred under the keys.
+    groupsBtn->setObjectName(QString());
+    auto *select = rail({selKb, selEdge, selLogo, selAll, selNone});
+    kl->addWidget((new ActionBar(strip({muted(tr("Profile")), profile_, selLabel_}), select, strip({groupsBtn, zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
+    layoutNote_->setAlignment(Qt::AlignCenter);
+    kl->addWidget(layoutNote_);
+    kl->addWidget(kb_, 1);
+    // As much room under the keys as the note takes above them: they do not move when the note goes.
+    noteBalance_ = muted(QStringLiteral(" "));
+    kl->addWidget(noteBalance_);
+    for (QPushButton *b : {paintBtn, offBtn, zoomOut, zoomIn, fit}) b->setObjectName(QString());
+    fit->setText(tr("Fit"));
+    fit->setToolTip(tr("Fit keyboard"));
+    paintColor_->setObjectName(QStringLiteral("paintSwatch"));
+    paintColor_->setFixedSize(34, 32);
+    auto *paint = strip({zonePreview, savedColors, paintColor_, paintBtn, offBtn});
+    kl->addWidget((new ActionBar(nullptr, paint, nullptr))->bare(HEAD_ROW));
+    editParts_ = {kb_, select, groupsBtn, zoomOut, zoomIn, fit, paint};
 
-    auto *fxBox = new QGroupBox(studio ? tr("Effects") : tr("Effects in This Profile"));
+    auto *fxBox = new QGroupBox(tr("Effects"));
     glyphs::title(fxBox, "list");
     fxBox->setAccessibleName(tr("Effects in This Profile"));
-    if (!studio) fxBox->setFixedWidth(260 + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
     editParts_.append(fxBox);
     auto *fl = new QVBoxLayout(fxBox);
-    fl->setSpacing(studio ? theme::GAP_S : 4);
-    list_ = studio ? LightingPages::effectList() : new QListWidget;
-    if (!studio) list_->setMinimumHeight(90);
+    fl->setSpacing(theme::GAP_S);
+    list_ = LightingPages::effectList();
     fl->addWidget(list_, 1);
     auto *addBtn = mini(tr("Add"), tr("New effect on the selected keys (they leave their current effect)"));
     auto *delBtn = mini(tr("Remove"));
     auto *upBtn = mini("▲"), *downBtn = mini("▼");
-    if (studio) {
-        upBtn->setText(tr("Move up"));
-        downBtn->setText(tr("Move down"));
-        auto *pairs = new QGridLayout;
-        pairs->setSpacing(theme::GAP_S);
-        int at = 0;
-        for (QPushButton *b : {addBtn, delBtn, upBtn, downBtn}) { b->setObjectName(QString()); pairs->addWidget(b, at / 2, at % 2); ++at; }
-        fl->addLayout(pairs);
-    } else {
-        auto *listBtns = new QHBoxLayout;
-        listBtns->setSpacing(4);
-        for (QPushButton *b : {addBtn, delBtn, upBtn, downBtn}) listBtns->addWidget(b);
-        listBtns->addStretch(1);
-        fl->addLayout(listBtns);
-    }
+    upBtn->setText(tr("Move up"));
+    downBtn->setText(tr("Move down"));
+    auto *pairs = new QGridLayout;
+    pairs->setSpacing(theme::GAP_S);
+    int at = 0;
+    for (QPushButton *b : {addBtn, delBtn, upBtn, downBtn}) { b->setObjectName(QString()); pairs->addWidget(b, at / 2, at % 2); ++at; }
+    fl->addLayout(pairs);
 
     editor_ = new QGroupBox(tr("Effect"));
     auto *eg = new QGridLayout(editor_);
@@ -385,7 +327,7 @@ void LightingTab::buildUi() {
     eg->setColumnStretch(1, 1);
     int row = 0;
     QList<QLabel *> captions;
-    if (studio) glyphs::title(editor_, "sliders");
+    glyphs::title(editor_, "sliders");
     auto addRow = [&](const QString &label, QWidget *w, QWidget **host) {
         auto *h = new QWidget;
         auto *hl = new QHBoxLayout(h);
@@ -424,36 +366,20 @@ void LightingTab::buildUi() {
     chips_ = new QHBoxLayout(chipHost);
     chips_->setContentsMargins(0, 0, 0, 0);
     chips_->setSpacing(3);
-    cl->addWidget(chipHost, 0, studio ? Qt::AlignHCenter : Qt::Alignment());
+    cl->addWidget(chipHost, 0, Qt::AlignHCenter);
     eg->addWidget(colorRow_, row++, 0, 1, 2);
     keysLabel_ = muted(QString());
-    if (studio) {  // which lights it has stands at the foot, across from the keys of the list
-        keysLabel_->setAlignment(Qt::AlignCenter);
-        eg->setRowStretch(row++, 1);
-    }
+    // which lights it has stands at the foot, across from the keys of the list
+    keysLabel_->setAlignment(Qt::AlignCenter);
+    eg->setRowStretch(row++, 1);
     eg->addWidget(keysLabel_, row++, 0, 1, 2);
     auto *keysRow = new QHBoxLayout;
-    keysRow->setSpacing(studio ? theme::GAP_S : 4);
+    keysRow->setSpacing(theme::GAP_S);
     auto *assign = mini(tr("Use selection"), tr("This effect takes the selected keys (they leave any other effect)"));
     auto *show = mini(tr("Select them"), tr("Select the lights this effect uses"));
     keysRow->addWidget(assign, 1);
     keysRow->addWidget(show, 1);
     eg->addLayout(keysRow, row++, 0, 1, 2);
-    if (!studio) {
-        // In a low window the settings of the effect scroll; they were pressed to stripes.
-        auto *body = new QWidget;
-        auto *settings = new QVBoxLayout(body);
-        settings->setContentsMargins(0, 0, 0, 0);
-        settings->addWidget(editor_);
-        auto *low = new pageparts::LowPage(body);
-        low->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-        fl->addWidget(low);
-        auto *mid = new QHBoxLayout;
-        mid->setSpacing(5);
-        mid->addWidget(kbBox, 1);
-        mid->addWidget(fxBox);
-        editor->addLayout(mid, 1);
-    }
 
     // ── bottom bar ──
     budget_ = muted(QString());
@@ -474,90 +400,75 @@ void LightingTab::buildUi() {
     undo_ = new QPushButton(tr("Undo"));
     redo_ = new QPushButton(tr("Redo"));
     undo_->setToolTip(tr("Undo a draft effect change; nothing is written to the keyboard."));
-    if (studio) {
-        glyphs::button(undo_, "undo");
-        glyphs::button(redo_, "redo");
-    }
+    glyphs::button(undo_, "undo");
+    glyphs::button(redo_, "redo");
     redo_->setToolTip(tr("Redo a draft effect change; nothing is written to the keyboard."));
     connect(undo_, &QPushButton::clicked, this, [this] { stepEditHistory(-1); });
     connect(redo_, &QPushButton::clicked, this, [this] { stepEditHistory(1); });
-    if (studio) {
-        using namespace pageparts;
-        // One width for the captions, so the fields line up.
-        QList<QLabel *> right{muted(tr("Brightness")), muted(tr("Legends"))};
-        for (QList<QLabel *> group : {captions, right}) {
-            int widest = 0;
-            for (QLabel *l : std::as_const(group)) { l->ensurePolished(); widest = std::max(widest, l->sizeHint().width()); }
-            for (QLabel *l : std::as_const(group)) l->setFixedWidth(widest);
-        }
-        eg->setVerticalSpacing(theme::GAP_S);
-        for (QPushButton *b : {assign, show}) b->setObjectName(QString());
-        editor_->setProperty("tint", "purple");
-        fxBox->setProperty("tint", "purple");
-        auto *settings = new QWidget;
-        auto *sl = new QVBoxLayout(settings);
-        sl->setContentsMargins(0, 0, 0, 0);
-        sl->addWidget(editor_);
-        editParts_.append(settings);
-
-        // Left foot: how full the controller's memory is. Right foot: the keyboard itself, written at once.
-        auto *memory = new QGroupBox(tr("Keyboard memory"));
-        glyphs::title(memory, "memory");
-        auto *ml = new QVBoxLayout(memory);
-        auto *line = new QHBoxLayout;
-        memory_ = new dials::Ring(theme::ACCENT, 60);
-        budget_->setWordWrap(true);
-        line->addWidget(budget_, 1);
-        line->addWidget(memory_);
-        ml->addLayout(line, 1);
-        ml->addWidget(fit_);
-        bright_->setMaximumWidth(QWIDGETSIZE_MAX);
-        legends_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        legends_->setMinimumContentsLength(8);
-        auto *device = new QVBoxLayout(dev);
-        const auto lay = [device](std::initializer_list<QWidget *> parts, QWidget *wide) {
-            auto *h = new QHBoxLayout;
-            for (QWidget *w : parts) h->addWidget(w, w == wide ? 1 : 0);
-            device->addLayout(h);
-        };
-        lay({right[0], bright_, brightLabel_}, bright_);
-        lay({right[1], legends_}, legends_);
-        animatePreview_->setToolTip(animatePreview_->text() + QLatin1Char('\n') + animatePreview_->toolTip());
-        animatePreview_->setAccessibleName(animatePreview_->text());
-        animatePreview_->setText(tr("Animate"));
-        auto *toggles = new QHBoxLayout;
-        toggles->addWidget(logoCheck_);
-        toggles->addStretch(1);
-        toggles->addWidget(animatePreview_);
-        device->addLayout(toggles);
-
-        new EqualHeight(memory, dev);  // equal feet
-        auto *deck = new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
-        deck->setObjectName(QStringLiteral("lightingWorkspace"));
-        auto *page = new QWidget;
-        auto *pl = new QVBoxLayout(page);
-        pl->setContentsMargins(0, 0, 0, 0);
-        pl->addWidget(deck);
-        auto *scroll = even(new QScrollArea);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        scroll->setWidget(page);
-        editor->addWidget(scroll, 1);
-        apply_->setText(tr("Apply to keyboard"));
-        editor->addWidget(new ActionBar(strip({reset_}), new Keys(undo_, apply_, redo_), strip({revert_})));
-    } else {
-        auto *bottom = new QHBoxLayout;
-        bottom->addWidget(budget_);
-        bottom->addStretch(1);
-        for (QPushButton *b : {fit_, undo_, redo_, reset_, revert_, apply_}) bottom->addWidget(b);
-        editor->addLayout(bottom);
+    using namespace pageparts;
+    // One width for the captions, so the fields line up.
+    QList<QLabel *> right{muted(tr("Brightness")), muted(tr("Legends"))};
+    for (QList<QLabel *> group : {captions, right}) {
+        int widest = 0;
+        for (QLabel *l : std::as_const(group)) { l->ensurePolished(); widest = std::max(widest, l->sizeHint().width()); }
+        for (QLabel *l : std::as_const(group)) l->setFixedWidth(widest);
     }
-    if (studio) status_ = new KeyboardNote(kb_);
-    else {
-        status_ = new QLabel;
-        status_->setWordWrap(true);
-        root->addWidget(status_);
-    }
+    eg->setVerticalSpacing(theme::GAP_S);
+    for (QPushButton *b : {assign, show}) b->setObjectName(QString());
+    editor_->setProperty("tint", "purple");
+    fxBox->setProperty("tint", "purple");
+    auto *settings = new QWidget;
+    auto *sl = new QVBoxLayout(settings);
+    sl->setContentsMargins(0, 0, 0, 0);
+    sl->addWidget(editor_);
+    editParts_.append(settings);
+
+    // Left foot: how full the controller's memory is. Right foot: the keyboard itself, written at once.
+    auto *memory = new QGroupBox(tr("Keyboard memory"));
+    glyphs::title(memory, "memory");
+    auto *ml = new QVBoxLayout(memory);
+    auto *line = new QHBoxLayout;
+    memory_ = new dials::Ring(theme::ACCENT, 60);
+    budget_->setWordWrap(true);
+    line->addWidget(budget_, 1);
+    line->addWidget(memory_);
+    ml->addLayout(line, 1);
+    ml->addWidget(fit_);
+    bright_->setMaximumWidth(QWIDGETSIZE_MAX);
+    legends_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    legends_->setMinimumContentsLength(8);
+    auto *device = new QVBoxLayout(dev);
+    const auto lay = [device](std::initializer_list<QWidget *> parts, QWidget *wide) {
+        auto *h = new QHBoxLayout;
+        for (QWidget *w : parts) h->addWidget(w, w == wide ? 1 : 0);
+        device->addLayout(h);
+    };
+    lay({right[0], bright_, brightLabel_}, bright_);
+    lay({right[1], legends_}, legends_);
+    animatePreview_->setToolTip(animatePreview_->text() + QLatin1Char('\n') + animatePreview_->toolTip());
+    animatePreview_->setAccessibleName(animatePreview_->text());
+    animatePreview_->setText(tr("Animate"));
+    auto *toggles = new QHBoxLayout;
+    toggles->addWidget(logoCheck_);
+    toggles->addStretch(1);
+    toggles->addWidget(animatePreview_);
+    device->addLayout(toggles);
+
+    new EqualHeight(memory, dev);  // equal feet
+    auto *deck = new Flanks(LightingPages::side(fxBox, memory), kbBox, LightingPages::side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
+    deck->setObjectName(QStringLiteral("lightingWorkspace"));
+    auto *page = new QWidget;
+    auto *pl = new QVBoxLayout(page);
+    pl->setContentsMargins(0, 0, 0, 0);
+    pl->addWidget(deck);
+    auto *scroll = even(new QScrollArea);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(page);
+    editor->addWidget(scroll, 1);
+    apply_->setText(tr("Apply to keyboard"));
+    editor->addWidget(new ActionBar(strip({reset_}), new Keys(undo_, apply_, redo_), strip({revert_})));
+    status_ = new KeyboardNote(kb_);
 
     // ── wiring ──
     connect(reloadBtn_, &QPushButton::clicked, this, [this] {
@@ -595,14 +506,11 @@ void LightingTab::buildUi() {
     });
     connect(selNone, &QPushButton::clicked, this, [this] { kb_->setSelection({}); });
     auto updatePaintIcon = [this] {
-        const bool studio = theme::experimentalEnabled();
         QPixmap pm(18, 12);
         pm.fill(paint_);
-        if (studio) {
-            pm = LightingPages::colorDisc(paint_);
-            paintColor_->setIconSize({22, 22});
-            paintColor_->setToolTip(tr("Paint colour") + QStringLiteral(" · ") + paint_.name());
-        }
+        pm = LightingPages::colorDisc(paint_);
+        paintColor_->setIconSize({22, 22});
+        paintColor_->setToolTip(tr("Paint colour") + QStringLiteral(" · ") + paint_.name());
         paintColor_->setIcon(QIcon(pm));
     };
     updatePaintIcon();
@@ -830,14 +738,12 @@ void LightingTab::setBusy(bool b) {
 }
 
 void LightingTab::showStatus(const QString &msg, const char *color) {
-    const bool studio = theme::experimentalEnabled();
-    theme::setLiveSheet(status_, [color, studio] {
-        if (studio) return QStringLiteral("QLabel { color: %1; background: %2; border: 1px solid %3; border-radius: 13px; padding: 5px 16px; }")
+    theme::setLiveSheet(status_, [color] {
+        return QStringLiteral("QLabel { color: %1; background: %2; border: 1px solid %3; border-radius: 13px; padding: 5px 16px; }")
             .arg(QLatin1String(color ? color : theme::FG), QLatin1String(theme::BG2), QLatin1String(color ? color : theme::BORDER));
-        return color ? QStringLiteral("color: %1;").arg(color) : QString();
     });
     status_->setText(msg);
-    if (studio) static_cast<KeyboardNote *>(status_)->pop();
+    static_cast<KeyboardNote *>(status_)->pop();
     statusTimer_->start(color == theme::DANGER ? 15000 : 5000);
 }
 
@@ -1218,7 +1124,7 @@ void LightingTab::refreshList() {
     for (const Effect &e : work_) {
         ++step;
         const QString keys = e.allKeys() ? tr("all lights") : tr("%1 lights").arg(e.keys.size());
-        auto *it = new QListWidgetItem(swatch(e, theme::experimentalEnabled() ? 30 : 14), QStringLiteral("%1. ").arg(step) + typeName(e.type) + (theme::experimentalEnabled() ? QStringLiteral("\n") : QStringLiteral("  ·  ")) + keys);
+        auto *it = new QListWidgetItem(swatch(e, 30), QStringLiteral("%1. ").arg(step) + typeName(e.type) + QStringLiteral("\n") + keys);
         QStringList details;
         if(hasSpeed(e.type))details<<tr("Speed: %1").arg(e.speed);
         if(hasDirection(e.type))details<<tr("Direction code: %1").arg(e.direction);
@@ -1242,7 +1148,6 @@ void LightingTab::rebuildColorChips() {
     if (i < 0) return;
     const Effect &e = work_[i];
     if (e.colorMode != ColorList) return;
-    const bool studio = theme::experimentalEnabled();
     const auto round = [](QToolButton *b, const QPixmap &face) {
         b->setObjectName(QStringLiteral("paintSwatch"));
         b->setFixedSize(34, 32);
@@ -1251,13 +1156,7 @@ void LightingTab::rebuildColorChips() {
     };
     for (int c = 0; c < e.colors.size(); ++c) {
         auto *b = new QToolButton;
-        if (studio) round(b, LightingPages::colorDisc(e.colors[c]));
-        else {
-            b->setFixedSize(26, 22);
-            QPixmap pm(18, 12);
-            pm.fill(e.colors[c]);
-            b->setIcon(QIcon(pm));
-        }
+        round(b, LightingPages::colorDisc(e.colors[c]));
         b->setToolTip(e.colors[c].name() + (multiColor(e.type) ? tr("  — click to change, right-click to remove") : tr("  — click to change")));
         b->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(b, &QToolButton::clicked, this, [this, c] {
@@ -1273,8 +1172,7 @@ void LightingTab::rebuildColorChips() {
     if (multiColor(e.type) && e.colors.size() < MAX_COLORS) {
         auto *add = new QToolButton;
         add->setText("+");
-        if (studio) round(add, {});
-        else add->setFixedSize(26, 22);
+        round(add, {});
         add->setToolTip(tr("Add a colour"));
         connect(add, &QToolButton::clicked, this, [this] {
             pickEffectColor(paint_, [](Effect &e, const QColor &n) { e.colors << n; });

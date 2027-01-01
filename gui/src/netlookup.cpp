@@ -91,19 +91,17 @@ LookupTab::LookupTab(HelperCall helper, QWidget *parent) : QWidget(parent), help
     output_->setLineWrapMode(QPlainTextEdit::NoWrap);
     output_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     v->addWidget(output_, 1);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        tables_ = new outputtables::View;
-        tables_->hide();
-        v->addWidget(tables_, 1);
-        target_->setFixedWidth(420);
-        extra_->setFixedWidth(230);
-        glyphs::button(run_, "play");
-        glyphs::button(stop_, "stop");
-        glyphs::button(copy, "copy");
-        tablePage(v, (new ActionBar(nullptr, strip({tool_, target_, extraLabel_, extra_, routing_}), nullptr))->bare(HEAD_ROW), {summary_, state_},
-                  new ActionBar(stop_, primary(run_), copy));
-    }
+    using namespace pageparts;
+    tables_ = new outputtables::View;
+    tables_->hide();
+    v->addWidget(tables_, 1);
+    target_->setFixedWidth(420);
+    extra_->setFixedWidth(230);
+    glyphs::button(run_, "play");
+    glyphs::button(stop_, "stop");
+    glyphs::button(copy, "copy");
+    tablePage(v, (new ActionBar(nullptr, strip({tool_, target_, extraLabel_, extra_, routing_}), nullptr))->bare(HEAD_ROW), {summary_, state_},
+              new ActionBar(stop_, primary(run_), copy));
 
     connect(tool_, &QComboBox::currentIndexChanged, this, &LookupTab::toolChanged);
     connect(run_, &QPushButton::clicked, this, &LookupTab::run);

@@ -6,7 +6,6 @@
 #include "platformprofile.h"
 #include "pagerefresh.h"
 #include <QCheckBox>
-#include <QComboBox>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QMessageBox>
@@ -14,7 +13,6 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
 #include <algorithm>
@@ -107,21 +105,12 @@ private:
 } // namespace
 
 RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run,
-                             std::function<bool()> busy, std::function<quint64()> session, std::function<QString()> readMode,
-                             bool merged)
+                             std::function<bool()> busy, std::function<quint64()> session, std::function<QString()> readMode)
     : QObject(tabs), tabs_(tabs), run_(std::move(run)), busy_(std::move(busy)), session_(std::move(session)),
-      readMode_(std::move(readMode)), merged_(merged) {
-    auto *body = new QWidget;
-    auto *layout = new QVBoxLayout(body);
-    combo_ = new QComboBox;
-    combo_->setObjectName("advancedCurve");
-    layout->addWidget(combo_);
-    auto *stack = new QStackedWidget;
-    layout->addWidget(stack);
+      readMode_(std::move(readMode)) {
     const QStringList bands{tr("Minimum"), tr("Low"), tr("Medium"), tr("High"), tr("Maximum")};
     const QStringList temperatures{tr("Cold"), tr("Moderate"), tr("Hot")};
     if (driver != "20") {
-        combo_->addItem(tr("Curve Shaper"), "shaper");
         auto *panel = new QWidget;
         auto *grid = new QGridLayout(panel);
         grid->setHorizontalSpacing(12);
@@ -139,7 +128,7 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         for (int i = 0; i < 5; ++i) {
             auto *band = label(bands[i]);
             grid->addWidget(band, 3 + i, 0);
-            if (merged_) grid->setRowStretch(3 + i, 1);  // beside a taller table the bands spread, not the headings
+            grid->setRowStretch(3 + i, 1);  // beside a taller table the bands spread, not the headings
             for (int j = 0; j < 3; ++j) {
                 auto *edit = new QSpinBox;
                 edit->setAccessibleName(bands[i] + " / " + temperatures[j]);
@@ -150,10 +139,9 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
             }
         }
         addField("shaper", f);
-        stack->addWidget(panel);
         shaperGrid_ = panel;
     }
-    auto scalarGrid = [this](QWidget *panel) {
+    auto scalarGrid = [](QWidget *panel) {
         auto *grid = new QGridLayout(panel);
         grid->setHorizontalSpacing(14);
         grid->setVerticalSpacing(8);
@@ -164,7 +152,7 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         const QStringList headers{tr("Include in profile"), tr("Live"), tr("Target"), tr("Trial range")};
         for (int i = 0; i < 4; ++i) {
             auto *header = label(headers[i]);
-            header->setProperty("role", merged_ ? "heading" : "value");
+            header->setProperty("role", "heading");
             if (i) header->setAlignment(Qt::AlignCenter);
             if (i == 3)
                 header->setToolTip(tr("Centurion's window for one trial, set around the live value. "
@@ -184,35 +172,21 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         grid->addWidget(f.live.first(), i, 1);
         grid->addWidget(edit, i, 2);
         grid->addWidget(f.range, i, 3);
-        if (merged_) {
-            f.bar = new RangeBar;
-            f.bar->setToolTip(tr("Mark: live value. Bar: target within the trial range."));
-            grid->addWidget(f.bar, i, 4);
-            grid->setColumnStretch(4, 2);
-        }
+        f.bar = new RangeBar;
+        f.bar->setToolTip(tr("Mark: live value. Bar: target within the trial range."));
+        grid->addWidget(f.bar, i, 4);
+        grid->setColumnStretch(4, 2);
         addField(key, f);
     };
-    combo_->addItem(tr("iGPU Curve Optimizer"), "igpu");
-    if (!merged_) {
-        auto *gpu = new QWidget;
-        auto *gpuGrid = scalarGrid(gpu);
-        scalar(gpuGrid, "igpu", tr("iGPU offset"));
-        gpuGrid->setRowStretch(2, 1);
-        stack->addWidget(gpu);
-        layout->addStretch();
-        curves_ = scroll(body);
-        tabs_->addTab(curves_, tr("Curve Shaper / iGPU"));
-    }
 
     auto *limitsBody = new QWidget;
     auto *power = new QVBoxLayout(limitsBody);
-    // Merged: two tables of about equal length; without the STAPM rows TDC and EDC fit into the first one.
+    // Two tables of about equal length; without the STAPM rows TDC and EDC fit into the first one.
     const bool few = driver == "23";
-    auto *panel = new QGroupBox(!merged_ ? tr("Power, current and boost limits")
-                                : few    ? tr("Power, current and temperature") : tr("Power and temperature"));
+    auto *panel = new QGroupBox(few ? tr("Power, current and temperature") : tr("Power and temperature"));
     auto *grid = scalarGrid(panel);
-    auto *boost = merged_ ? new QGroupBox(few ? tr("Boost and iGPU") : tr("Current, boost and iGPU")) : nullptr;
-    auto *boostGrid = merged_ ? scalarGrid(boost) : grid;
+    auto *boost = new QGroupBox(few ? tr("Boost and iGPU") : tr("Current, boost and iGPU"));
+    auto *boostGrid = scalarGrid(boost);
     auto *currentGrid = few ? grid : boostGrid;
     scalar(grid, "ppt", driver == "20" ? tr("Fast PPT (W)") : tr("PPT (W)"));
     if (driver != "23") {
@@ -225,79 +199,50 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     scalar(grid, "tctl", tr("Tctl (°C)"));
     scalar(boostGrid, "fmax", tr("Fmax (MHz)"));
     scalar(boostGrid, "scalar", tr("Scalar (×)"));
-    if (merged_) {
-        // One page: the limits and the iGPU offset in two tables, Curve Shaper beside them.
-        scalar(boostGrid, "igpu", tr("iGPU offset"));
-        combo_->setParent(limitsBody);
-        combo_->hide();  // nothing to choose: both curves are on the page
-        auto *columns = new experimentalui::ColumnBox(theme::GAP_XS);  // one under the other in a narrow window
-        auto *limitTables = new experimentalui::ColumnBox(theme::GAP_XS);
-        limitTables->addPart(panel);
-        limitTables->addPart(boost);
-        limitTables->setStacked(shaperGrid_);
-        columns->addPart(limitTables);
-        // The tables keep their own height in every window; the capabilities below take what is left.
-        columns->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        power->addWidget(columns);
-        new glyphs::CardGlyph(panel, "power");
-        new glyphs::CardGlyph(boost, "boost");
-        if (shaperGrid_) {
-            auto *shaper = new QGroupBox(tr("Curve Shaper"));
-            new glyphs::CardGlyph(shaper, "shaper");
-            auto *shaperBox = new QVBoxLayout(shaper);
-            shaperBox->addWidget(shaperGrid_, 1);
-            columns->addPart(shaper);
-            shaperGrid_->show();
-            shaperGrid_ = shaper;
-            shaperNote_ = label();
-            shaperNote_->setWordWrap(true);
-            shaperNote_->hide();
-            shaperBox->addWidget(shaperNote_);
-        }
-        delete body;
-    } else {
-        power->addWidget(panel);
+    // One page: the limits and the iGPU offset in two tables, Curve Shaper beside them.
+    scalar(boostGrid, "igpu", tr("iGPU offset"));
+    auto *columns = new experimentalui::ColumnBox(theme::GAP_XS);  // one under the other in a narrow window
+    auto *limitTables = new experimentalui::ColumnBox(theme::GAP_XS);
+    limitTables->addPart(panel);
+    limitTables->addPart(boost);
+    limitTables->setStacked(shaperGrid_);
+    columns->addPart(limitTables);
+    // The tables keep their own height in every window; the capabilities below take what is left.
+    columns->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    power->addWidget(columns);
+    new glyphs::CardGlyph(panel, "power");
+    new glyphs::CardGlyph(boost, "boost");
+    if (shaperGrid_) {
+        auto *shaper = new QGroupBox(tr("Curve Shaper"));
+        new glyphs::CardGlyph(shaper, "shaper");
+        auto *shaperBox = new QVBoxLayout(shaper);
+        shaperBox->addWidget(shaperGrid_, 1);
+        columns->addPart(shaper);
+        shaperGrid_ = shaper;
+        shaperNote_ = label();
+        shaperNote_->setWordWrap(true);
+        shaperNote_->hide();
+        shaperBox->addWidget(shaperNote_);
     }
     auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
     aod->setObjectName("readAcpiAodRanges");
     const auto readInto = [this](CpuInventoryView *view, const QString &op) {
         run_({{"op", op}}, [view](const QJsonObject &r, const QString &error) { view->finishRead(r, error); });
     };
-    if (merged_) {
-        // The report stays open under the tables; the ACPI ranges open and close above it.
-        auto *ranges = new CpuInventoryView(CpuInventoryView::Kind::AodRanges);
-        ranges->setHeading(tr("ACPI AOD ranges"), "ranges");
-        ranges->bindToggle(aod, nullptr, tr("Hide ACPI AOD ranges"), [ranges, readInto] { readInto(ranges, "aod_inventory"); });
-        capabilities_ = new CpuInventoryView(CpuInventoryView::Kind::Capabilities);
-        capabilities_->setHeading(tr("CPU capabilities and factory limits"), "chip", aod);
-        power->addWidget(ranges, 1);
-        power->addWidget(capabilities_, 1);
-    } else {
-        auto *tools = new QHBoxLayout;
-        auto *inspect = new QPushButton(tr("CPU capabilities and factory limits"));
-        inspect->setObjectName("readCpuCapabilities");
-        tools->addWidget(inspect);
-        tools->addWidget(aod);
-        power->addLayout(tools);
-        auto inventory = [power, readInto](CpuInventoryView::Kind kind, QPushButton *button, QPushButton *other,
-                                           const QString &title, const QString &op) {
-            auto *view = new CpuInventoryView(kind);
-            view->setMinimumHeight(240);
-            power->addWidget(view);
-            view->bindToggle(button, other, title, [view, readInto, op] { readInto(view, op); });
-        };
-        inventory(CpuInventoryView::Kind::Capabilities, inspect, aod, tr("Hide CPU capabilities"), "curve_capabilities");
-        inventory(CpuInventoryView::Kind::AodRanges, aod, inspect, tr("Hide ACPI AOD ranges"), "aod_inventory");
-        power->addStretch(1);
-    }
+    // The report stays open under the tables; the ACPI ranges open and close above it.
+    auto *ranges = new CpuInventoryView(CpuInventoryView::Kind::AodRanges);
+    ranges->setHeading(tr("ACPI AOD ranges"), "ranges");
+    ranges->bindToggle(aod, nullptr, tr("Hide ACPI AOD ranges"), [ranges, readInto] { readInto(ranges, "aod_inventory"); });
+    capabilities_ = new CpuInventoryView(CpuInventoryView::Kind::Capabilities);
+    capabilities_->setHeading(tr("CPU capabilities and factory limits"), "chip", aod);
+    power->addWidget(ranges, 1);
+    power->addWidget(capabilities_, 1);
     limits_ = scroll(limitsBody);
-    if (merged_) curves_ = limits_;
-    tabs_->addTab(limits_, merged_ ? tr("Curve Shaper / PBO") : tr("PBO / DPTC"));
+    tabs_->addTab(limits_, tr("Curve Shaper / PBO"));
 
     footer_ = new QWidget;
     auto *actions = new QVBoxLayout(footer_);
     actions->setContentsMargins(8, 0, 8, 6);
-    actions->setSpacing(2);
     summary_ = label();
     status_ = label();
     modeNote_ = label(customHint());
@@ -313,27 +258,12 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     keep_->setObjectName("keepAdvanced");
     approve_->setObjectName("approveAdvanced");
     undo_ = new QPushButton(tr("Revert now"));
-    if (merged_) {
-        // The words over the page's action bar: reading at the left, the trial in the middle, the choices at the right.
-        actions->setSpacing(theme::GAP_XS);
-        for (QLabel *l : {summary_, status_, modeNote_}) { l->setAlignment(Qt::AlignCenter); actions->addWidget(l); }
-        auto *trial = pageparts::strip({test_, keep_, undo_, approve_});
-        actions->addWidget(new pageparts::ActionBar(read_, trial, pageparts::strip({offsets_, clear_}, theme::GAP_M)));
-    } else {
-        // One row: what is selected and what happened on the left, every action on the right; the policy under it.
-        auto *texts = new QVBoxLayout;
-        texts->setSpacing(0);
-        texts->addWidget(summary_);
-        texts->addWidget(status_);
-        auto *line = new QHBoxLayout;
-        line->setSpacing(8);
-        line->addWidget(read_);
-        line->addLayout(texts, 1);
-        for (QWidget *w : QList<QWidget *>{offsets_, clear_, test_, approve_, keep_, undo_}) line->addWidget(w);
-        actions->addLayout(line);
-        actions->addWidget(modeNote_);
-    }
-    modeNote_->setProperty(merged_ ? "role" : "tone", merged_ ? "muted" : "dim");
+    // The words over the page's action bar: reading at the left, the trial in the middle, the choices at the right.
+    actions->setSpacing(theme::GAP_XS);
+    for (QLabel *l : {summary_, status_, modeNote_}) { l->setAlignment(Qt::AlignCenter); actions->addWidget(l); }
+    auto *trial = pageparts::strip({test_, keep_, undo_, approve_});
+    actions->addWidget(new pageparts::ActionBar(read_, trial, pageparts::strip({offsets_, clear_}, theme::GAP_M)));
+    modeNote_->setProperty("role", "muted");
     for (auto *l : {summary_, status_, modeNote_}) l->setWordWrap(true);
     outer->addWidget(footer_);
     timer_ = new QTimer(this);
@@ -357,13 +287,11 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     connect(test_, &QPushButton::clicked, this, &RyzenAdvanced::startTrial);
     connect(keep_, &QPushButton::clicked, this, [this] { decide(true); });
     connect(undo_, &QPushButton::clicked, this, [this] { decide(false); });
-    if (!merged_) connect(combo_, &QComboBox::currentIndexChanged, stack, &QStackedWidget::setCurrentIndex);
     activation_ = new PageRefresh(tabs_, this, [this] { readPage(); }, [this] {
         // Returning from another main page may follow writes even in the same mode.
         // Do not disturb an active trial or its rollback timer.
         if (!active()) { invalidate(); refresh(); }
     });
-    connect(combo_, &QComboBox::activated, this, [this] { activation_->request(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         refresh();
         if (!features().isEmpty()) activation_->request();
@@ -389,10 +317,8 @@ void RyzenAdvanced::readCapabilities() {
 }
 
 QStringList RyzenAdvanced::features() const {
-    if (merged_ && tabs_->currentWidget() == limits_)
-        return shaperGrid_ ? QStringList{"limits", "igpu", "shaper"} : QStringList{"limits", "igpu"};
-    if (tabs_->currentWidget() == limits_) return {"limits"};
-    return tabs_->currentWidget() == curves_ ? QStringList{combo_->currentData().toString()} : QStringList();
+    if (tabs_->currentWidget() != limits_) return {};
+    return shaperGrid_ ? QStringList{"limits", "igpu", "shaper"} : QStringList{"limits", "igpu"};
 }
 
 void RyzenAdvanced::addField(const QString &key, Field f) {
@@ -448,8 +374,6 @@ void RyzenAdvanced::render(const QString &key) {
         const int v = target.value(i);
         const bool inside = writable && !target.isEmpty() && v >= lo && v <= hi;
         f.valid &= inside;
-        // Leave the disabled control in place even if no live Tctl was reported.
-        edit->setVisible(merged_ || firmware || !target.isEmpty());
         edit->setSpecialValueText(target.isEmpty() ? QStringLiteral("—") : QString());
         edit->setRange(inside ? lo : v, inside ? hi : v);
         edit->setValue(v);
@@ -491,7 +415,6 @@ void RyzenAdvanced::refresh() {
     footer_->setVisible(editing || active() || (tabs_->currentIndex() == 0 && !selected_.isEmpty()));
     read_->setVisible(editing && !active());
     say(status_->text());
-    combo_->setEnabled(!active());
     read_->setEnabled(!reading_ && !active() && !features().isEmpty());
     clear_->setEnabled(!active() && !selected_.isEmpty());
     offsets_->setEnabled(!active() && !selected_.isEmpty());
@@ -630,12 +553,12 @@ void RyzenAdvanced::readFeature(QStringList keys, QStringList errors, quint64 re
                  const QString problem = ok                ? QString()
                                          : error.isEmpty() ? tr("Read failed or power mode changed. Refresh live values.")
                                                            : error;
-                 if (merged_ && key == "shaper") {
+                 if (key == "shaper") {
                      // The reason stands under the grid; refresh() greys it out.
                      shaperNote_->setVisible(!ok);
                      shaperNote_->setText(tr("Curve Shaper is not available on this computer now: %1").arg(problem));
                  } else if (!ok) {
-                     errors << (merged_ && key == "igpu" ? fields_[key].use->text() + ": " + problem : problem);
+                     errors << (key == "igpu" ? fields_[key].use->text() + ": " + problem : problem);
                  }
                  if (!keys.isEmpty() && !busy_()) {
                      refresh();  // what is known so far; the controls stay locked while reading
@@ -643,7 +566,7 @@ void RyzenAdvanced::readFeature(QStringList keys, QStringList errors, quint64 re
                      return;
                  }
                  if (!keys.isEmpty()) queued_ = true;  // something else started: read the rest once it is done
-                 say(errors.isEmpty() ? std::exchange(afterRead_, QString()) : errors.join(merged_ ? " · " : "\n"));
+                 say(errors.isEmpty() ? std::exchange(afterRead_, QString()) : errors.join(" · "));
              } else if (!queued_) {
                  // Do not leave "Reading…" behind when no newer read replaces this one.
                  say(tr("Read failed or power mode changed. Refresh live values."));

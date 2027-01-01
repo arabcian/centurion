@@ -15,11 +15,10 @@ def ordered(source, *markers):
 checks = {
  'Home actually builds real 2-column workspace': 'homeWorkspace' in files['hometab.cpp'] and 'temperaturePlot_->append(cpu, gpu)' in files['hometab.cpp'],
  'Home never introduces NVML polling': 'nvidia-smi' not in files['experimentalui.h'] and 'NVML' not in files['experimentalui.h'],
- 'Home Classic order and shared adaptive grid retained': all(t in files['hometab.cpp'] for t in ['home/classicPanelOrder', 'cells->addWidget(visible[i], i / columns, i % columns', '{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors}']),
  'Ryzen existing SMU slot layout retained': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in files['ryzentab.cpp'],
- 'Ryzen single authoritative CCD slot editor': 'coreGrid_ = gridHost' in files['ryzentab.cpp'] and 'root->addWidget(coreBox, experimental ? 0 : 1)' in files['ryzentab.cpp'],
+ 'Ryzen single authoritative CCD slot editor': 'coreGrid_ = gridHost' in files['ryzentab.cpp'] and 'root->addWidget(coreBox, 0)' in files['ryzentab.cpp'],
  'Ryzen labels use offset units, not misleading millivolts': 'Curve Optimizer offset for this slot' in files['ryzentab.cpp'] and ' mV' not in files['ryzentab.cpp'],
- 'Ryzen tuning tabs precede monitoring tabs': ordered(files['ryzentab.cpp'], 'tabs->addTab(curveScroll, tr("Curve Optimizer"))', 'new RyzenAdvanced(tabs,', 'tabs->addTab(smu, tr("SMU Telemetry"))', 'tabs->addTab(raw, tr("Raw PM Table"))') and ordered(files['ryzenadvanced.cpp'], 'tabs_->addTab(curves_, tr("Curve Shaper / iGPU"))', 'tabs_->addTab(limits_, merged_ ? tr("Curve Shaper / PBO") : tr("PBO / DPTC"))'),
+ 'Ryzen tuning tabs precede monitoring tabs': ordered(files['ryzentab.cpp'], 'tabs->addTab(curvePage_, tr("Curve Optimizer"))', 'new RyzenAdvanced(tabs,', 'tabs->addTab(smu, tr("SMU Telemetry"))', 'tabs->addTab(raw, tr("Raw PM Table"))') and ordered(files['ryzenadvanced.cpp'], 'tabs_->addTab(limits_, tr("Curve Shaper / PBO"))'),
  'Ryzen readings stand over every page': 'readings_ = new PagesHeader(tabs)' in files['ryzentab.cpp'] and 'strip->addWidget(tiles)' in files['ryzentab.cpp'],
  'NVIDIA uses original full-width VfCurveWidget': 'root->addWidget(curve, 1)' in files['nvidiatab.cpp'] and 'vf_ = new VfCurveWidget' in files['nvidiatab.cpp'],
  'NVIDIA original write/reset operations retained': all(t in files['nvidiatab.cpp'] for t in ['applyOffsets', 'reset_all', 'resetAll', 'toggleDefault']),

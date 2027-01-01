@@ -88,13 +88,10 @@ private:
 
     std::array<Group, GroupCount> groups_{};
     QList<Readout> readouts_;
-    QList<Tile> tiles_;
-    QList<QWidget *> tileFrames_;
     std::array<QTableWidget *, 2> cores_{};
     std::array<QLabel *, 2> l3_{};
     QLabel *version_, *status_, *timestamp_, *rawInfo_, *rawStatus_;
     QWidget *live_, *rawView_;
-    QGridLayout *tileGrid_;
     QVBoxLayout *cardRows_;
     QScrollArea *scroll_;
     QTableWidget *raw_;
@@ -108,5 +105,5 @@ private:
     QJsonObject lastSample_;
     QString helperError_, currentVersion_, sampleVersion_, sampleStatus_;
     qint64 sampleMs_ = 0;
-    int tileColumns_ = 0, tileMinWidth_ = 0, rawGroups_ = 0, rawGroupWidth_ = 0;
+    int rawGroups_ = 0, rawGroupWidth_ = 0;
 };

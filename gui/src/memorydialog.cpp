@@ -28,9 +28,8 @@
 MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(parent), helper_(helper) {
     setWindowTitle(tr("Memory Timings"));
     setAttribute(Qt::WA_DeleteOnClose);
-    const bool studio = theme::experimentalEnabled();
-    if (studio) setObjectName(QStringLiteral("memoryStudio"));  // its size is remembered apart from the classic window's
-    resize(studio ? QSize(900, 780) : QSize(760, 760));
+    setObjectName(QStringLiteral("memoryStudio"));
+    resize(QSize(900, 780));
     auto *v = new QVBoxLayout(this);
     auto *intro = new QLabel(tr("<b>SPD</b>: the JEDEC timings each module is rated for (stored on the module, never "
                                 "changed by BIOS tuning). <b>Running</b>: what the memory controller actually uses now, read "
@@ -46,20 +45,18 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     status_ = new QLabel;
     status_->setWordWrap(true);
     status_->setTextFormat(Qt::RichText);
-    if (studio) {
-        auto *tiles = new pageparts::ReadingTiles;
-        rate_ = tiles->add(tr("Running at"));
-        clock_ = tiles->add(tr("Memory clock"));
-        fabric_ = tiles->add(tr("FCLK · UCLK"), nullptr, tr("Infinity Fabric and memory controller clocks, as the SMU reports them."));
-        modules_ = tiles->add(tr("Modules"));
-        v->addWidget(tiles);
-        auto *tabs = new QTabWidget;
-        tabs->addTab(table_, tr("Timings"));
-        bios_ = new pageparts::Facts({tr("Item"), tr("Value")});
-        tabs->addTab(bios_, tr("BIOS && Clocks"));
-        glyphs::tabs(tabs, {"memory", "chip"});
-        v->addWidget(tabs, 1);
-    } else v->addWidget(table_, 1);
+    auto *tiles = new pageparts::ReadingTiles;
+    rate_ = tiles->add(tr("Running at"));
+    clock_ = tiles->add(tr("Memory clock"));
+    fabric_ = tiles->add(tr("FCLK · UCLK"), nullptr, tr("Infinity Fabric and memory controller clocks, as the SMU reports them."));
+    modules_ = tiles->add(tr("Modules"));
+    v->addWidget(tiles);
+    auto *tabs = new QTabWidget;
+    tabs->addTab(table_, tr("Timings"));
+    bios_ = new pageparts::Facts({tr("Item"), tr("Value")});
+    tabs->addTab(bios_, tr("BIOS && Clocks"));
+    glyphs::tabs(tabs, {"memory", "chip"});
+    v->addWidget(tabs, 1);
     v->addWidget(status_);
 
     auto *reload = new QPushButton(tr("Reload"));
@@ -89,21 +86,11 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
                 else QMessageBox::information(this,tr("Recovery"),tr("Backup verified. Reboot to use the restored settings."));
             }, privileged::FIRMWARE_TIMEOUT_MS);
     });
-    if (studio) {
-        glyphs::button(reload, "sync");
-        glyphs::button(recover, "history");
-        glyphs::button(close, "off");
-        for (auto *b : {reload, edit, recover, close}) b->setAutoDefault(false);
-        v->addWidget(new pageparts::ActionBar(reload, pageparts::strip({pageparts::primary(edit), recover}), close));
-    } else {
-        auto *h = new QHBoxLayout;
-        h->addWidget(reload);
-        h->addWidget(edit);
-        h->addWidget(recover);
-        h->addStretch(1);
-        h->addWidget(close);
-        v->addLayout(h);
-    }
+    glyphs::button(reload, "sync");
+    glyphs::button(recover, "history");
+    glyphs::button(close, "off");
+    for (auto *b : {reload, edit, recover, close}) b->setAutoDefault(false);
+    v->addWidget(new pageparts::ActionBar(reload, pageparts::strip({pageparts::primary(edit), recover}), close));
     connect(reload, &QPushButton::clicked, this, &MemoryDialog::load);
     connect(close, &QPushButton::clicked, this, &QDialog::close);
     load();
@@ -362,8 +349,8 @@ void MemoryDialog::openEditor() {
         dlg->setObjectName(QStringLiteral("editMemoryTimings"));
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowTitle(tr("Edit Memory Timings"));
-        const bool studio = theme::experimentalEnabled(), guarded = r.json.value("protected").toBool();
-        dlg->resize(studio ? QSize(860, 660) : QSize(460, 680));
+        const bool guarded = r.json.value("protected").toBool();
+        dlg->resize(QSize(860, 660));
         auto *v = new QVBoxLayout(dlg);
         auto *warn = new QLabel(tr("<span style='color:%1'><b>Warning — memory overclocking.</b></span> These values are written to the BIOS "
             "setup variable and applied on the <b>next boot</b>. Unstable timings can prevent the machine from booting, "
@@ -395,17 +382,14 @@ void MemoryDialog::openEditor() {
         auto *form = new QWidget;
         // Three fields beside each other where there is room: every timing in sight at once.
         constexpr int ACROSS = 3;
-        auto *fl = studio ? nullptr : new QFormLayout(form);
-        auto *grid = studio ? new QGridLayout(form) : nullptr;
-        if (grid) {
-            area->setFrameShape(QFrame::NoFrame);
-            grid->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
-            grid->setHorizontalSpacing(theme::GAP_M);
-            grid->setVerticalSpacing(theme::GAP_S);
-            for (int c = 0; c < ACROSS; ++c) {
-                grid->setColumnStretch(3 * c + 1, 1);
-                if (c) grid->setColumnMinimumWidth(3 * c - 1, theme::GAP_L);
-            }
+        auto *grid = new QGridLayout(form);
+        area->setFrameShape(QFrame::NoFrame);
+        grid->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
+        grid->setHorizontalSpacing(theme::GAP_M);
+        grid->setVerticalSpacing(theme::GAP_S);
+        for (int c = 0; c < ACROSS; ++c) {
+            grid->setColumnStretch(3 * c + 1, 1);
+            if (c) grid->setColumnMinimumWidth(3 * c - 1, theme::GAP_L);
         }
         QHash<QString, QLabel *> captions;
         QList<QPair<QString, QSpinBox *>> spins;
@@ -430,36 +414,31 @@ void MemoryDialog::openEditor() {
             auto *caption = new QLabel(f.value("name").toString() + (f.value("manual").toBool() ? QString() : QStringLiteral("  (auto)")));
             caption->setToolTip(sp->toolTip());
             captions[f.value("name").toString()] = caption;
-            if (fl) fl->addRow(caption, sp);
-            else {
-                caption->setBuddy(sp);
-                sp->setAlignment(Qt::AlignCenter);
-                const int n = int(spins.size());
-                grid->addWidget(caption, n / ACROSS, 3 * (n % ACROSS), Qt::AlignRight | Qt::AlignVCenter);
-                grid->addWidget(sp, n / ACROSS, 3 * (n % ACROSS) + 1);
-            }
+            caption->setBuddy(sp);
+            sp->setAlignment(Qt::AlignCenter);
+            const int n = int(spins.size());
+            grid->addWidget(caption, n / ACROSS, 3 * (n % ACROSS), Qt::AlignRight | Qt::AlignVCenter);
+            grid->addWidget(sp, n / ACROSS, 3 * (n % ACROSS) + 1);
             spins << qMakePair(f.value("name").toString(), sp);
             orig[f.value("name").toString()] = stored;
         }
         area->setWidget(form);
-        if (grid) {
-            int widest = 0;  // the names' columns equally wide, with room for a changed one's bold
-            for (const QLabel *caption : std::as_const(captions)) widest = std::max(widest, caption->sizeHint().width() + 10);
-            for (int c = 0; c < ACROSS; ++c) grid->setColumnMinimumWidth(3 * c, widest);
-            grid->setRowStretch(int(spins.size() + ACROSS - 1) / ACROSS, 1);
-            auto *card = new QGroupBox(tr("Timings in Clock Cycles"));
-            glyphs::title(card, "memory");
-            auto *inside = new QVBoxLayout(card);
-            inside->addWidget(area);
-            v->addWidget(card, 1);
-        } else v->addWidget(area, 1);
+        int widest = 0;  // the names' columns equally wide, with room for a changed one's bold
+        for (const QLabel *caption : std::as_const(captions)) widest = std::max(widest, caption->sizeHint().width() + 10);
+        for (int c = 0; c < ACROSS; ++c) grid->setColumnMinimumWidth(3 * c, widest);
+        grid->setRowStretch(int(spins.size() + ACROSS - 1) / ACROSS, 1);
+        auto *card = new QGroupBox(tr("Timings in Clock Cycles"));
+        glyphs::title(card, "memory");
+        auto *inside = new QVBoxLayout(card);
+        inside->addWidget(area);
+        v->addWidget(card, 1);
         // What a write would change, before it is written.
         auto *changes = new QLabel;
         changes->setWordWrap(true);
         v->addWidget(changes);
         auto *ack = new QCheckBox(tr("I understand the risks"));
         ack->setEnabled(!guarded);
-        v->addWidget(ack, 0, studio ? Qt::AlignHCenter : Qt::Alignment());
+        v->addWidget(ack, 0, Qt::AlignHCenter);
         auto *h = new QHBoxLayout;
         auto *reset = new QPushButton(tr("Reset changes"));
         reset->setToolTip(tr("Every field back to the value stored now."));
@@ -468,7 +447,7 @@ void MemoryDialog::openEditor() {
         apply->setEnabled(false);
         if (guarded) apply->setToolTip(tr("AMD Variable Protection is on: the firmware would refuse the write."));
         auto *cancel = new QPushButton(tr("Cancel"));
-        if (studio) h->addStretch(1);
+        h->addStretch(1);
         // Undo of the last write: puts the backup taken before it back.
         if (const QString bk = r.json.value("backup").toString(); !bk.isEmpty()) {
             auto *restore = new QPushButton(tr("Restore previous…"));
@@ -494,11 +473,10 @@ void MemoryDialog::openEditor() {
                 }, privileged::FIRMWARE_TIMEOUT_MS);
             });
         }
-        if (!studio) h->addStretch(1);
         h->addWidget(reset);
         h->addWidget(apply);
         h->addWidget(cancel);
-        if (studio) h->addStretch(1);
+        h->addStretch(1);
         v->addLayout(h);
         const auto review = [=] {
             QStringList list;

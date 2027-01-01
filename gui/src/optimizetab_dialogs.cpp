@@ -256,7 +256,7 @@ void OptimizeTab::showSemanticDiff() {
         table->setSortingEnabled(true);summary->setText(tr("%1 of %2 setting keys shown.").arg(shown).arg(total));
     };
     connect(preset,&QComboBox::currentIndexChanged,&dlg,refill);connect(filter,&QLineEdit::textChanged,&dlg,refill);connect(different,&QCheckBox::toggled,&dlg,refill);connect(checked,&QCheckBox::toggled,&dlg,refill);refill();
-    const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("optimization/semantic-diff"));const auto state=workspace::read(stateKey);
+    const auto stateKey=workspace::key(QStringLiteral("optimization/semantic-diff"));const auto state=workspace::read(stateKey);
     auto *header=table->horizontalHeader();const int count=table->columnCount();const auto order=workspace::integers(state.value("order")),widths=workspace::integers(state.value("widths"));
     if(workspacefields::permutation(order,count))for(int i=0;i<count;++i)header->moveSection(header->visualIndex(order[i]),i);
     // Names and values whole at first; a very long value stops at a third of the window. The last column takes what is left.

@@ -159,7 +159,7 @@ SceneOptionsDialog::SceneOptionsDialog(MainWindow *win, SceneEngine *engine, sce
     auto *note = quiet(tr("Stored when you press Save on the Scenes page."));
     note->setAlignment(Qt::AlignCenter);
     all->addWidget(note);
-    all->addLayout(dialoglook::foot({ok_}, cancel, false));
+    all->addLayout(dialoglook::foot({ok_}, cancel));
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(ok_, &QPushButton::clicked, this, &SceneOptionsDialog::accept);
     drawCard();

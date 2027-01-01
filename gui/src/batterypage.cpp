@@ -180,24 +180,21 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         resetScenes();
     });
     row->addWidget(reset);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        // The same order on every tab: the chart, the table, what they mean. One bar for the page.
-        delete row;
-        reset->setObjectName(QStringLiteral("btnDanger"));
-        scenePart->insertWidget(0, scenesChart_);
-        auto *wearPart = static_cast<QVBoxLayout *>(tabs->widget(1)->layout());
-        wearPart->insertWidget(0, healthChart_);
-        wearPart->insertWidget(1, capacity_, 1);
-        root->insertWidget(0, drains_, 1);
-        root->insertWidget(1, usbEvents_);
-        for (int i = 0; i < tabs->count(); ++i)
-            for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
-        centred({now_});
-        now_->setMinimumHeight(24);
-        finish(page, new ActionBar(reset, longLife_, nullptr));
-    } else
-    page->addLayout(row);
+    using namespace pageparts;
+    // The same order on every tab: the chart, the table, what they mean. One bar for the page.
+    delete row;
+    reset->setObjectName(QStringLiteral("btnDanger"));
+    scenePart->insertWidget(0, scenesChart_);
+    auto *wearPart = static_cast<QVBoxLayout *>(tabs->widget(1)->layout());
+    wearPart->insertWidget(0, healthChart_);
+    wearPart->insertWidget(1, capacity_, 1);
+    root->insertWidget(0, drains_, 1);
+    root->insertWidget(1, usbEvents_);
+    for (int i = 0; i < tabs->count(); ++i)
+        for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
+    centred({now_});
+    now_->setMinimumHeight(24);
+    finish(page, new ActionBar(reset, longLife_, nullptr));
 
     timer_ = new QTimer(this);
     timer_->setTimerType(Qt::VeryCoarseTimer);

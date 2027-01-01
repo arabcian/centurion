@@ -13,14 +13,12 @@ class BootPresetHomeUITest(unittest.TestCase):
     def test_saved_boot_is_distinct_from_selection(self):
         self.assertIn('void OptimizeTab::updateHomeBootStatuses()', CPP)
         self.assertIn('boot_.value(QStringLiteral("values")).toObject()', CPP)
-        self.assertIn('Checkboxes select pending changes; they do not indicate boot status.', CPP)
         self.assertIn('Saved for boot:', CPP)
         self.assertIn('void OptimizeTab::loadHomeBootValues(const QString &home)', CPP)
     def test_loading_does_not_write_system_settings(self):
         section = CPP.split('void OptimizeTab::loadHomeBootValues(', 1)[1].split('\nQWidget *OptimizeTab::homePage(', 1)[0]
-        self.assertIn('const QSignalBlocker', section)
-        self.assertIn('validFor(r, value)', section)
-        self.assertIn('r.home != home', section)
+        self.assertIn('r->home == home', section)
+        self.assertIn('studio_->stage(', section)
         self.assertNotIn('runOp(', section)
         self.assertNotIn('applyValues(', section)
         self.assertNotIn('setBoot(', section)
@@ -37,7 +35,6 @@ class BootPresetHomeUITest(unittest.TestCase):
         self.assertIn('Live matches:', CPP)
         self.assertIn('Different:', CPP)
         self.assertIn('Unavailable:', CPP)
-        self.assertIn('bootDiffers', CPP)
 
 if __name__ == '__main__':
     unittest.main()

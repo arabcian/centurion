@@ -1,6 +1,6 @@
 # Real MainWindow fixture capture (experimental, Tur 39)
 
-The existing `centurion --simulate` is unchanged: it is an isolated presentation workspace, not MainWindow. The separate developer launcher below selects actual production MainWindow, both shell choices, and real page/lazy Health navigation. It is not the PGO training mode and is **not yet a native-verified simulator**. Never launch a live build with PGO flags as an alternative to this sandbox.
+The existing `centurion --simulate` is unchanged: it is an isolated presentation workspace, not MainWindow. The separate developer launcher below selects actual production MainWindow and real page/lazy Health navigation. It is not the PGO training mode and is **not yet a native-verified simulator**. Never launch a live build with PGO flags as an alternative to this sandbox.
 
 ## Run (unprivileged Linux x86-64)
 
@@ -10,10 +10,10 @@ Build Centurion normally with Qt 6 and translations. Install `bubblewrap` from y
 cmake -S gui -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
 cmake --build build
 python3 tools/real_shell_fixture.py build/centurion candidate-amd \
-  --fixture amd-nvidia --mode experimental --lang en --scale 1 --size 1280x800 --theme graphite
+  --fixture amd-nvidia --lang en --scale 1 --size 1280x800 --theme graphite
 ```
 
-Each run needs a fresh candidate directory. `--fixture` supports `amd-nvidia`, `intel-nvidia`, `intel-only`, `amd-radeon`, `missing`, `sleeping-nvidia`. Both `--mode classic` and `--mode experimental`, `--lang en/tr`, scales `1/1.25/1.5/1.75/2`, sizes `760x540/900x650/1280x800`, and themes `graphite/gruvbox/oled-black/pastel-mint-cream` are selectable. TR fails if the compiled catalogue is absent. Actual geometry/DPR and expected page sets are checked. The output manifest identifies the fixture, pages, Health navigation targets, images and blocked central helper requests. The capture loop is bounded; the launcher enforces a process timeout. Current traversal covers enabled top-level tabs, visible nested QTabWidget groups and registered Health targets; arbitrary dialog interactions and nested lazy controls are not exhaustively exercised.
+Each run needs a fresh candidate directory. `--fixture` supports `amd-nvidia`, `intel-nvidia`, `intel-only`, `amd-radeon`, `missing`, `sleeping-nvidia`. `--lang en/tr`, scales `1/1.25/1.5/1.75/2`, sizes `760x540/900x650/1280x800`, and themes `graphite/gruvbox/oled-black/pastel-mint-cream` are selectable. TR fails if the compiled catalogue is absent. Actual geometry/DPR and expected page sets are checked. The output manifest identifies the fixture, pages, Health navigation targets, images and blocked central helper requests. The capture loop is bounded; the launcher enforces a process timeout. Current traversal covers enabled top-level tabs, visible nested QTabWidget groups and registered Health targets; arbitrary dialog interactions and nested lazy controls are not exhaustively exercised.
 
 ## Boundaries
 
@@ -24,4 +24,4 @@ Each run needs a fresh candidate directory. `--fixture` supports `amd-nvidia`, `
 
 ## Candidate baseline policy
 
-`--baseline /path/to/reviewed/variant --require-baseline` compares the exact PNG set and SHA-256 bytes. Mismatches fail and keep the candidate output for inspection; no automatic baseline updates. The baseline path should be a reviewed directory for precisely the same fixture/mode/language/DPI/theme/size and Qt/font environment. Exact encoded bytes are intentionally conservative, not a pixel-tolerance or semantic clipping test. Clock and polling variability may require normalization before approval. No approved baseline or successful real-shell screenshot is shipped in T39. A08 remains open: actual pixel diff, stable clock/fonts, full 57 palettes, clipping/focus/contrast and intentional regression fixtures and native CI matrix.
+`--baseline /path/to/reviewed/variant --require-baseline` compares the exact PNG set and SHA-256 bytes. Mismatches fail and keep the candidate output for inspection; no automatic baseline updates. The baseline path should be a reviewed directory for precisely the same fixture/language/DPI/theme/size and Qt/font environment. Exact encoded bytes are intentionally conservative, not a pixel-tolerance or semantic clipping test. Clock and polling variability may require normalization before approval. No approved baseline or successful real-shell screenshot is shipped in T39. A08 remains open: actual pixel diff, stable clock/fonts, full 57 palettes, clipping/focus/contrast and intentional regression fixtures and native CI matrix.

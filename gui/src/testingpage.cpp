@@ -110,17 +110,15 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     writes->addStretch(1);
     writes->addWidget(restoreAll_);
     layout->addLayout(writes);
-    if (theme::experimentalEnabled()) {
-        // The page's own header names it already. One row: the lock, what it means, the way back.
-        heading->hide();
-        auto *remark = new pageparts::Note(720);
-        remark->setText(readOnly->text());
-        remark->setAlignment(Qt::AlignCenter);
-        remark->setProperty("role", "muted");
-        readOnly->hide();
-        layout->insertWidget(0, (new pageparts::ActionBar(enableWrites_, remark, restoreAll_))->bare(pageparts::HEAD_ROW));
-        layout->setContentsMargins(8, 4, 8, 6);
-    }
+    // The page's own header names it already. One row: the lock, what it means, the way back.
+    heading->hide();
+    auto *remark = new pageparts::Note(720);
+    remark->setText(readOnly->text());
+    remark->setAlignment(Qt::AlignCenter);
+    remark->setProperty("role", "muted");
+    readOnly->hide();
+    layout->insertWidget(0, (new pageparts::ActionBar(enableWrites_, remark, restoreAll_))->bare(pageparts::HEAD_ROW));
+    layout->setContentsMargins(8, 4, 8, 6);
     notice_ = note({}, this);
     dismissCrash_ = new QPushButton(tr("Dismiss"), this);
     glyphs::button(dismissCrash_, "off");
@@ -146,9 +144,9 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         updateControls();
     });
     layout->addWidget(tabs_, 1);
-    tabs_->setDocumentMode(!theme::experimentalEnabled());
+    tabs_->setDocumentMode(false);
 
-    const int lead = theme::experimentalEnabled() ? 1 : 0;  // the stretch before the first control
+    const int lead = 1;  // the stretch before the first control
     const auto addButton = [this](Pane &pane, const QString &label, auto action) {
         auto *b = new QPushButton(label, pane.widget);
         pane.controls->insertWidget(pane.controls->count() - 1, b);
@@ -156,16 +154,11 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         return b;
     };
     pcieTabs_ = new QTabWidget(tabs_);
-    pcieTabs_->setDocumentMode(!theme::experimentalEnabled());
+    pcieTabs_->setDocumentMode(false);
     tabs_->addTab(pcieTabs_, tr("PCIe"));
-    if (theme::experimentalEnabled()) {
-        addTab(PcieState, tr("Links"), tr("The speed, width and error counters of every PCIe device. Reading changes nothing."), pcieTabs_);
-        addTab(PciePower, tr("Power State"), tr("The power state of every PCIe device, and whether it may switch off completely (D3cold). Reading changes nothing."), pcieTabs_);
-        addTab(PciePorts, tr("Ports"), tr("The port every device hangs on: what both ends can do, and the link they run now. Reading changes nothing."), pcieTabs_);
-    } else {
-        addTab(PcieState, tr("Links and Power"),
-            tr("Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing."), pcieTabs_);
-    }
+    addTab(PcieState, tr("Links"), tr("The speed, width and error counters of every PCIe device. Reading changes nothing."), pcieTabs_);
+    addTab(PciePower, tr("Power State"), tr("The power state of every PCIe device, and whether it may switch off completely (D3cold). Reading changes nothing."), pcieTabs_);
+    addTab(PciePorts, tr("Ports"), tr("The port every device hangs on: what both ends can do, and the link they run now. Reading changes nothing."), pcieTabs_);
     for (Index index : {PcieState, PciePower, PciePorts})
         if (panes_[index].widget) linkReads_ << addButton(panes_[index], tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
     auto &pcie = addTab(PcieCompare, tr("A/B Comparison"),
@@ -214,7 +207,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     nvmeSpeedName_ = new QLabel(tr("Read speed"), nvme.widget);
     nvmeTemperatureName_ = new QLabel(tr("Temperature"), nvme.widget);
     nvmeCharts_ = addCharts(nvme, {{&nvmeTemperature_, nvmeTemperatureName_}, {&nvmeSpeed_, nvmeSpeedName_}});
-    if (theme::experimentalEnabled()) splitNvme();
+    splitNvme();
     nvmeRuns_ = healthtesting::savedNvmeRuns(savedObject(NvmeRuns));
     if (!nvmeRuns_.isEmpty()) {
         showNvme();
@@ -239,11 +232,9 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsRecipe_ = savedObject(LimitsRecipe);
     limitsGpuName_ = new QLabel(tr("GPU power"), limits.widget);
     limitsCharts_ = addCharts(limits, {{&limitsCpu_, new QLabel(tr("CPU package power"), limits.widget)}, {&limitsGpuPower_, limitsGpuName_}});
-    if (theme::experimentalEnabled()) {
-        limitsCpu_->setAccent(&theme::INFO);
-        limitsGpuPower_->setAccent(&theme::OK);
-        splitLimits();
-    }
+    limitsCpu_->setAccent(&theme::INFO);
+    limitsGpuPower_->setAccent(&theme::OK);
+    splitLimits();
     limitsLoad_ = new QComboBox(limits.widget);
     limitsLoad_->setAccessibleName(tr("What is running now"));
     limitsLoad_->setToolTip(tr("Choose this when you start or stop a load yourself. The report compares the readings under each load."));
@@ -306,8 +297,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(&lock, &unlock::Manager::changed, this, &TestingPage::setUnlocked);
     // In the order of the tabs, then what each button does.
     glyphs::tabs(tabs_, {"link", "disk", "limit", "terminal", "moon", "star"});
-    if (theme::experimentalEnabled()) glyphs::tabs(pcieTabs_, {"link", "power", "plug", "compare", "clock", "note"});
-    else glyphs::tabs(pcieTabs_, {"link", "compare", "clock", "note"});
+    glyphs::tabs(pcieTabs_, {"link", "power", "plug", "compare", "clock", "note"});
     for (auto *b : std::as_const(linkReads_)) glyphs::button(b, "sync");
     glyphs::button(nvmeRead_, "sync");
     for (auto *b : {linkStop_, nvmeLoadStop_, limitsStop_, wmiStop_, sleepStop_}) glyphs::button(b, "stop");
@@ -318,7 +308,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     glyphs::button(nvmeWatchButton_, "temp");
     glyphs::button(wmiIdleButton_, "moon");
     for (auto *b : std::as_const(editButtons_)) glyphs::button(b, "sliders");
-    if (theme::experimentalEnabled()) arrangeBars();
+    arrangeBars();
     setUnlocked(lock.unlocked());
 }
 
@@ -353,7 +343,6 @@ void TestingPage::arrangeBars() {
 }
 
 void TestingPage::balance(Index index) {
-    if (!theme::experimentalEnabled()) return;
     QWidget *charts = index == Limits ? limitsCharts_ : nullptr;
     panes_[index].view->setVisible(!charts || charts->isHidden() || panes_[index].view->hasReport());
 }
@@ -367,32 +356,29 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
     layout->setContentsMargins(8, 8, 8, 4);
     auto *about = note(guide, pane.widget);
     layout->addWidget(about);
-    pane.controls = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
+    pane.controls = new pageparts::WrapRow;
     pane.controls->addStretch(1);
-    if (!theme::experimentalEnabled()) layout->addLayout(pane.controls);
     pane.status = note(tr("Ready to capture."), pane.widget);
     layout->addWidget(pane.status);
     pane.view = new DiagReportView(pane.widget);
     pane.view->setCompact(true);
     layout->addWidget(pane.view, 1);
-    if (theme::experimentalEnabled()) {
-        // The controls stand in the bar under the report, as on every other page; the text keeps two lines on every tab.
-        auto *bar = new QFrame(pane.widget);
-        bar->setObjectName(QStringLiteral("actionBar"));
-        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        auto *row = new QVBoxLayout(bar);
-        row->setContentsMargins(18, 9, 18, 9);
-        pane.controls->insertStretch(0, 1);
-        row->addLayout(pane.controls);
-        bar->setMinimumHeight(56);
-        pane.bar = bar;
-        about->setAlignment(Qt::AlignCenter);
-        about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
-        pane.status->setAlignment(Qt::AlignCenter);
-        layout->addWidget(pane.status);
-        layout->addWidget(bar);
-        layout->setContentsMargins(0, theme::GAP_S, 0, 0);
-    }
+    // The controls stand in the bar under the report, as on every other page; the text keeps two lines on every tab.
+    auto *bar = new QFrame(pane.widget);
+    bar->setObjectName(QStringLiteral("actionBar"));
+    bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto *row = new QVBoxLayout(bar);
+    row->setContentsMargins(18, 9, 18, 9);
+    pane.controls->insertStretch(0, 1);
+    row->addLayout(pane.controls);
+    bar->setMinimumHeight(56);
+    pane.bar = bar;
+    about->setAlignment(Qt::AlignCenter);
+    about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
+    pane.status->setAlignment(Qt::AlignCenter);
+    layout->addWidget(pane.status);
+    layout->addWidget(bar);
+    layout->setContentsMargins(0, theme::GAP_S, 0, 0);
     tabs->addTab(pane.widget, name);
     return pane;
 }
@@ -464,34 +450,27 @@ QWidget *TestingPage::addCharts(Pane &pane, const QList<QPair<LineChart **, QLab
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
     int column = 0;
-    const bool studio = theme::experimentalEnabled();
-    if (studio) grid->setHorizontalSpacing(theme::GAP_M);
+    grid->setHorizontalSpacing(theme::GAP_M);
     for (const auto &[chart, name] : charts) {
         *chart = new LineChart(box);
         (*chart)->setAccessibleName(name->text());
-        if (studio) {  // each reading a card of its own, as tall as the page can give
-            auto *card = new QFrame(box);
-            card->setObjectName(QStringLiteral("healthCard"));
-            auto *inside = new QVBoxLayout(card);
-            inside->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
-            name->setProperty("role", "cardTitle");
-            name->setAlignment(Qt::AlignCenter);
-            inside->addWidget(name);
-            inside->addWidget(*chart, 1);
-            (*chart)->setMinimumHeight(150);
-            grid->addWidget(card, 0, column);
-            grid->setColumnStretch(column++, 1);
-            continue;
-        }
-        (*chart)->setFixedHeight(130);
-        grid->addWidget(name, 0, column);
-        grid->addWidget(*chart, 1, column);
+        // each reading a card of its own, as tall as the page can give
+        auto *card = new QFrame(box);
+        card->setObjectName(QStringLiteral("healthCard"));
+        auto *inside = new QVBoxLayout(card);
+        inside->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+        name->setProperty("role", "cardTitle");
+        name->setAlignment(Qt::AlignCenter);
+        inside->addWidget(name);
+        inside->addWidget(*chart, 1);
+        (*chart)->setMinimumHeight(150);
+        grid->addWidget(card, 0, column);
         grid->setColumnStretch(column++, 1);
     }
     box->hide();
     auto *layout = qobject_cast<QVBoxLayout *>(pane.widget->layout());
-    layout->insertWidget(layout->indexOf(pane.view), box, studio ? 1 : 0);
-    if (studio) layout->setStretchFactor(pane.view, 2);
+    layout->insertWidget(layout->indexOf(pane.view), box, 1);
+    layout->setStretchFactor(pane.view, 2);
     return box;
 }
 
@@ -971,14 +950,10 @@ void TestingPage::showPower() {
     limitsGpuName_->setText(name);
     limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
-    if (theme::experimentalEnabled()) limitsGpuPower_->parentWidget()->setVisible(!gpu.isEmpty());
-    else {
-        limitsGpuPower_->setVisible(!gpu.isEmpty());
-        limitsGpuName_->setVisible(!gpu.isEmpty());
-    }
+    limitsGpuPower_->parentWidget()->setVisible(!gpu.isEmpty());
     auto *grid = qobject_cast<QGridLayout *>(limitsCharts_->layout());
     grid->setColumnStretch(1, gpu.isEmpty() ? 0 : 1);
-    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : theme::experimentalEnabled() ? theme::GAP_M : 16);
+    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : theme::GAP_M);
     limitsCharts_->setVisible(cpu.size() + gpu.size() > 1);
     balance(Limits);
 }
@@ -1126,8 +1101,7 @@ void TestingPage::showLoad() {
 /// `limit` in °C, 0 when the drive names none. Experimental: the title carries the readings, and the limit is a line, so
 /// the room left below it can be seen.
 void TestingPage::showNvmeCharts(const QVector<LineChart::Point> &temperature, const QVector<LineChart::Point> &speed, const QString &speedName, double limit) {
-    const bool studio = theme::experimentalEnabled();
-    const bool limited = studio && limit > 0 && temperature.size() > 1;
+    const bool limited = limit > 0 && temperature.size() > 1;
     if (limited)
         nvmeTemperature_->setReferences({{{{temperature.first().x, limit, {}}, {temperature.last().x, limit, {}}}, theme::WARN, Qt::DashLine}});
     else nvmeTemperature_->setReferences({});
@@ -1135,19 +1109,17 @@ void TestingPage::showNvmeCharts(const QVector<LineChart::Point> &temperature, c
     nvmeSpeed_->setPoints(speed, QStringLiteral(" MB/s"), QStringLiteral("mb_per_s"));
     nvmeSpeed_->setAccessibleName(speedName);
     QString heat = tr("Temperature"), rate = speedName;
-    if (studio) {
-        const auto less = [](const LineChart::Point &a, const LineChart::Point &b) { return a.y < b.y; };
-        const auto part = [](const char *color, const QString &text) {
-            return QStringLiteral(" · <span style='color:%1'>%2</span>").arg(QLatin1String(color), text.toHtmlEscaped());
-        };
-        if (!temperature.isEmpty())
-            heat += part(theme::DANGER, tr("%1 °C").arg(temperature.last().y, 0, 'f', 0))
-                + part(theme::MUTED, tr("highest %1 °C").arg(std::max_element(temperature.cbegin(), temperature.cend(), less)->y, 0, 'f', 0));
-        if (limited) heat += part(theme::WARN, tr("limit %1 °C (dashed)").arg(limit, 0, 'f', 0));
-        if (!speed.isEmpty())
-            rate += part(theme::INFO, tr("%1 MB/s").arg(speed.last().y, 0, 'f', 0))
-                + part(theme::MUTED, tr("lowest %1 MB/s").arg(std::min_element(speed.cbegin(), speed.cend(), less)->y, 0, 'f', 0));
-    }
+    const auto less = [](const LineChart::Point &a, const LineChart::Point &b) { return a.y < b.y; };
+    const auto part = [](const char *color, const QString &text) {
+        return QStringLiteral(" · <span style='color:%1'>%2</span>").arg(QLatin1String(color), text.toHtmlEscaped());
+    };
+    if (!temperature.isEmpty())
+        heat += part(theme::DANGER, tr("%1 °C").arg(temperature.last().y, 0, 'f', 0))
+            + part(theme::MUTED, tr("highest %1 °C").arg(std::max_element(temperature.cbegin(), temperature.cend(), less)->y, 0, 'f', 0));
+    if (limited) heat += part(theme::WARN, tr("limit %1 °C (dashed)").arg(limit, 0, 'f', 0));
+    if (!speed.isEmpty())
+        rate += part(theme::INFO, tr("%1 MB/s").arg(speed.last().y, 0, 'f', 0))
+            + part(theme::MUTED, tr("lowest %1 MB/s").arg(std::min_element(speed.cbegin(), speed.cend(), less)->y, 0, 'f', 0));
     nvmeTemperatureName_->setText(heat);
     nvmeSpeedName_->setText(rate);
     nvmeCharts_->show();

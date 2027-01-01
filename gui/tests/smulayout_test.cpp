@@ -34,10 +34,6 @@ int main() {
     CHECK(smulayout::rows(pair, 1300, 8, 600) == (Rows{{0, 1}}));
     CHECK(smulayout::rows(pair, 1200, 8, 600) == (Rows{{0}, {1}}));
 
-    CHECK(smulayout::tileColumns(6, 120, 1745, 8) == 6);
-    CHECK(smulayout::tileColumns(6, 120, 600, 8) == 3);
-    CHECK(smulayout::tileColumns(6, 120, 300, 8) == 2);
-    CHECK(smulayout::tileColumns(6, 120, 100, 8) == 1);
     std::puts("smulayout: ok");
     return 0;
 }

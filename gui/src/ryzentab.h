@@ -62,11 +62,9 @@ private:
     void addNotices(QVBoxLayout *root);
     void addProfileRow(QTabWidget *tabs, QVBoxLayout *outer, Keys &keys);
     void buildAllCore(Keys &keys);
-    void addAllCoreRow(QVBoxLayout *root, const Keys &keys);
     QWidget *buildModeSelector();
     void buildReadingTiles(QTabWidget *tabs, SmuTelemetryTab *smu);
     void createMonitorControls();
-    void addMonitorBox(QVBoxLayout *root);
     void createCoreKeys(Keys &keys);
     void layOutMiddle(const Keys &keys);
     void followLock(const Keys &keys);
@@ -80,7 +78,6 @@ private:
     bool monitorShown() const;
     QWidget *readings_ = nullptr;      // Experimental: the strip that holds them
     void ensureCores();
-    void fitCoreScroll();
     /// Experimental: CCD0 | all cores | CCD1 where they fit, else the middle above them, else all in one column.
     void placeCores();
     /// Experimental: gives the slot rows their share of the window's height (curvefit.h).
@@ -95,7 +92,6 @@ private:
     QBoxLayout *centre_ = nullptr;     // Experimental: the dial beside or over its keys
     QWidget *centreBox_ = nullptr;
     int coreShape_ = -1;
-    QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {
         int ccd, slot;

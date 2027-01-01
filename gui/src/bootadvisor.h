@@ -43,15 +43,13 @@ private:
         std::function<int()> state;   // 1 = already in effect, 0 = not set, -1 = unknown
         QString excl;           // items sharing a key are mutually exclusive (ticking one unticks the others)
         QCheckBox *box = nullptr;
-        QLabel *status = nullptr;
-        QPointer<knobs::Row> row{};  // Experimental instead of the label
+        QPointer<knobs::Row> row{};
     };
     void refresh();
     void updateOutput();
     void arrangeStudio();
     void untickOthers(const QString &key, const QCheckBox *self);
     QList<Item> items_;
-    QLabel *cmdline_ = nullptr;
     QPlainTextEdit *cmdOut_ = nullptr;
     int chosen_ = -1;      // of items_
     QString addition_;

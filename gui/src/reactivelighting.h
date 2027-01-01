@@ -107,7 +107,6 @@ private:
     struct LivePage;
     void buildControls(LivePage &ui);
     void fillEffectList(LivePage &ui, QGroupBox *box, bool sound);
-    void fillGallery(LivePage &ui, QGroupBox *box, bool sound);
     void buildScreenArea(LivePage &ui);
     QGroupBox *buildPreview(LivePage &ui);
     QWidget *arrangeStudio(LivePage &ui, QScrollArea *scroll, QGroupBox *keyboard, QWidget *parent);

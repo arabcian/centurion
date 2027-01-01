@@ -1,6 +1,6 @@
 #pragma once
 // The PIN prompt of the Experimental interface: boxes that take the digits, in one window for a new PIN and its
-// repetition. unlock::Manager stays free of it (Manager::setPrompt); the classic interface keeps its input dialog.
+// repetition. unlock::Manager stays free of it (Manager::setPrompt).
 #include <QString>
 
 class QWidget;

@@ -28,9 +28,8 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QTemporaryDir tmp; CHECK(tmp.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
-    qunsetenv("CENTURION_UI");
-    for (bool mode : {false,true}) for (bool compact : {false,true}) {
-        CHECK(theme::saveUiMode(mode)); CHECK(theme::saveCompactDensity(compact));
+    for (bool compact : {false,true}) {
+        CHECK(theme::saveCompactDensity(compact));
         for (const auto &[id,name] : theme::themes()) {
             CHECK(theme::saveTheme(id)); theme::load(); theme::apply(app);
             QWidget root;

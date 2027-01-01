@@ -16,7 +16,7 @@ class TrayMenu;
 QIcon appIcon();
 QIcon sessionLockIcon(bool unlocked);
 QIcon sceneMenuIcon();
-/// The picture of a live lighting effect (a ReactiveLighting::sceneModes() id); none in Classic.
+/// The picture of a live lighting effect (a ReactiveLighting::sceneModes() id).
 QIcon effectIcon(const QString &sceneMode);
 
 class Tray : public QSystemTrayIcon {

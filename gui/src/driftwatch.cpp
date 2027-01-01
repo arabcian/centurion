@@ -157,7 +157,7 @@ void DriftWatch::compare(const QHash<QString, QString> &now, const QString &sig,
 void DriftWatch::reapply() {
     const QString scene = scenes::activeScene();
     if (!scene.isEmpty() && scenes::gameSessions() == 0) win_->scenes()->apply(scene, QStringLiteral("drift watch"));
-    else if (!preset_.isEmpty()) win_->optimize()->applyNamedPreset(preset_, theme::experimentalEnabled());  // the page asks for what needs a trial
+    else if (!preset_.isEmpty()) win_->optimize()->applyNamedPreset(preset_, true);  // the page asks for what needs a trial
     last_.clear();
     Q_EMIT drift({}, {});
 }
