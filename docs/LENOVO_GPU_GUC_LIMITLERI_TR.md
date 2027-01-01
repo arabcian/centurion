@@ -39,7 +39,7 @@ Başta hatırlanan değerlerle karşılaştırma:
 
 ## Program bugün sınırları nereden alıyor
 
-Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwattrtab.cpp` (0.9.2 sonrası).
+Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwattrtab.cpp` (2027.1.0 sonrası).
 
 | Ayar | Çekirdeğin verdiği aralık | Programın kullandığı aralık | Donanımdan mı? |
 |---|---|---|---|
@@ -49,7 +49,7 @@ Kodda bakılan yer: `crates/centurion-helpers/src/legion_wmi.rs` ve `gui/src/fwa
 | `ppt_pl1_tau`, `cpu_temp`, `gpu_temp` | modele göre | çekirdek aralık vermiyorsa ve BIOS listeliyorsa `acpi_call` ile yazılır | Evet: BIOS'un kendi listeleri (`LENOVO_DISCRETE_DATA`, `LENOVO_CAPABILITY_DATA_01`) |
 | `ppt_cpu_cl`, `gpu_nv_ac_offset` | modele göre | yalnız Legion Pro 5 16IRX8'de `acpi_call` ile yazılır | Evet: BIOS'un kendi listeleri (`LENOVO_DISCRETE_DATA`, `LENOVO_CAPABILITY_DATA_01`) |
 
-Liste varsa yalnız listedeki değerler yazılır. 0.9.2'ye kadar liste yalnız 16IRX8'de okunuyordu, öteki modellerde Dynamic Boost sabit 1–25 W'tı ve cTGP'nin
+Liste varsa yalnız listedeki değerler yazılır. 2027.1.0'a kadar liste yalnız 16IRX8'de okunuyordu, öteki modellerde Dynamic Boost sabit 1–25 W'tı ve cTGP'nin
 üst sınırı hep 25 W çıkarılarak bulunuyordu. Hangi modellerin BIOS'unda listenin dolu olduğu henüz bilinmiyor.
 Çekirdeğin düzgün aralık verdiği ayarlar (`ppt_pl1_spl` gibi) bundan etkilenmez, onların sınırı donanımdan gelir.
 
