@@ -165,6 +165,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             lockButton_->style()->polish(lockButton_);
         }
     };
+    TrialBar::setKeepGate([](QWidget *bar, std::function<void()> keep) { unlock::Manager::instance().requestUnlockFor(bar, std::move(keep)); });
     theme::bindPresentation(lockButton_, [showLock] { showLock(unlock::Manager::instance().unlocked()); });
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, lockButton_, showLock);
     connect(lockButton_, &QToolButton::clicked, this, [this] {

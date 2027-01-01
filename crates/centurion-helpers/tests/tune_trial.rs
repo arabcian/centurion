@@ -583,6 +583,72 @@ fn a_locked_window_applies_approved_presets_and_nothing_else() {
     });
 }
 
+/// The grant as `unlock` leaves it for the window that entered the PIN: this process.
+fn window(unlocked: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    const GRANT: &str = "/run/centurion/unlock.json";
+    if !unlocked { return std::fs::remove_file(GRANT).unwrap(); }
+    let pid = std::process::id() as i32;
+    let start = centurion_helpers::proc_start_time(pid).unwrap();
+    std::fs::create_dir_all("/run/centurion").unwrap();
+    std::fs::write(GRANT, json!({"pid": pid, "start": start, "uid": 1000}).to_string()).unwrap();
+    std::fs::set_permissions(GRANT, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// Trying and keeping a risky value make it one that is applied without a question from then on: both take the PIN.
+#[test]
+fn a_locked_window_neither_starts_nor_keeps_a_trial() {
+    isolated("a_locked_window_neither_starts_nor_keeps_a_trial", || {
+        let stored = env!("CARGO_BIN_EXE_tune-profile-helper");
+        std::fs::write("/etc/centurion/pin.json", "{}").unwrap();
+        assert_eq!(helper(json!({"op": "preset_save", "name": "Risky", "values": {"vm.swappiness": 10, "net.busy_poll": 50}}))["ok"], true);
+        let plain = json!({"op": "apply_preset", "mode": "manual", "preset": "Risky", "replace": true});
+        let mut tried = plain.clone();
+        tried["trial_ms"] = json!(TRIAL_MS);
+        let values = || (value(SWAPPINESS), value(BUSY_POLL));
+        let is = |swappiness: &str, busy_poll: &str| (swappiness.to_owned(), busy_poll.to_owned());
+        let start = || {
+            window(true);
+            let reply = while_locked(stored, tried.clone());
+            assert_eq!((&reply["ok"], values()), (&json!(true), is("10", "50")), "{reply}");
+            reply["trial"]["id"].as_str().unwrap().to_owned()
+        };
+
+        for tool in [stored, env!("CARGO_BIN_EXE_tune-helper")] {
+            for mut request in [tried.clone(), json!({"op": "apply_scene_preset", "preset": "Risky", "trial_ms": TRIAL_MS})] {
+                request["confirm"] = json!({"net.busy_poll": "50"});
+                let reply = while_locked(tool, request);
+                assert_eq!((&reply["ok"], &reply["locked"], values()), (&json!(false), &json!(true), is("60", "0")), "{reply}");
+            }
+        }
+        // Without a trial the preset still works, without the value nobody confirmed.
+        let reply = while_locked(stored, plain.clone());
+        assert_eq!((&reply["ok"], values()), (&json!(true), is("10", "0")), "{reply}");
+
+        // It locks in the middle: nobody keeps the value, and the way back stays open.
+        let id = start();
+        window(false);
+        let reply = while_locked(stored, json!({"op": "tune_keep", "id": id}));
+        assert_eq!((&reply["ok"], &reply["locked"]), (&json!(false), &json!(true)), "{reply}");
+        let reply = while_locked(stored, json!({"op": "tune_revert", "id": id}));
+        assert_eq!((&reply["ok"], values()), (&json!(true), is("10", "0")), "{reply}");
+        // Nobody answers: the deadline does it without the PIN.
+        start();
+        let asked = Instant::now();
+        window(false);
+        wait_past_deadline(asked);
+        assert_eq!(values(), is("10", "0"));
+        assert_eq!(row(&while_locked(stored, plain.clone()), "net.busy_poll")["code"], "needs_confirm");
+        // Unlocked again in time: kept, and from then on part of the preset.
+        let id = start();
+        assert_eq!(while_locked(stored, json!({"op": "tune_keep", "id": id}))["ok"], true);
+        window(false);
+        assert_eq!(while_locked(stored, json!({"op": "restore"}))["ok"], true);
+        assert_eq!(while_locked(stored, plain)["ok"], true);
+        assert_eq!(values(), is("10", "50"));
+    });
+}
+
 #[test]
 fn values_can_be_checked_without_writing_them() {
     isolated("values_can_be_checked_without_writing_them", || {

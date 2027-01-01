@@ -3706,7 +3706,12 @@ void OptimizeTab::offerTrial(const QJsonObject &trial) {
     auto *keep = buttons->addButton(tr("Keep"), QDialogButtonBox::AcceptRole);
     auto *back = buttons->addButton(tr("Take back"), QDialogButtonBox::RejectRole);
     column->addWidget(buttons);
-    const auto decide = [this, id, dialog](bool keep) {
+    const auto decide = [this, id, dialog, button = keep](bool keep) {
+        auto &pin = unlock::Manager::instance();
+        if (keep && !pin.unlocked()) {  // it locked meanwhile; the countdown goes on
+            pin.requestUnlockFor(dialog, [button] { button->click(); });
+            return;
+        }
         dialog->close();
         runOp({{"op", keep ? "tune_keep" : "tune_revert"}, {"id", id}}, keep ? tr("Keep") : tr("Take back"), [this, keep](const QJsonObject &reply) {
             if (reply.value("ok").toBool()) showStatus(keep ? tr("Kept the applied settings.") : tr("The old values are back."), theme::OK);

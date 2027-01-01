@@ -23,6 +23,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   record stayed open, and the next preset was reported as incomplete. Such a limit now counts as accepted, as it did on AMD. A limit first
   changed while turbo is off is recorded as "no limit" instead of as the base clock, which used to stay as a cap nobody had set.
 
+### Security
+- **Trying risky settings and keeping them needs the PIN.** A saved preset could be tried while Centurion was locked, and *Keep* made its risky values
+  confirmed for good: from then on they were applied without a question. Any program of the same user could do the same. Now root refuses both unless
+  the request comes from the unlocked window. Values that are confirmed already can still be applied while locked, and the way back is always open: *Take back*, the
+  end of the countdown and the resets ask for nothing. When the window locks during a trial, *Keep* asks for the PIN and the countdown goes on. The
+  same holds for *Keep* of an NVIDIA curve; AMD GPU and Ryzen trials already worked this way.
+
 ### Changed: PGO builds
 - **The PGO training run also opens the Health pages.** It walked only the tabs before, so clang took nearly all code of the Health pages for never used and optimized it for size. What needs root, an unlocked Centurion or a click is still not covered. The run takes about 10 seconds longer, and keeps its state files in the private folder even when `XDG_STATE_HOME` is set.
 

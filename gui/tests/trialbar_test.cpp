@@ -74,6 +74,28 @@ int main(int argc, char **argv) {
         bar.offer([&] { ++reverts; });
         CHECK(!bar.kept());
     }
+    // Locked meanwhile: Keep waits for the PIN and the countdown goes on. Without the PIN, or too late, the old value comes back.
+    {
+        std::function<void()> afterPin;
+        TrialBar::setKeepGate([&](QWidget *, std::function<void()> then) { afterPin = std::move(then); });
+        TrialBar bar(QStringLiteral("test/locked"));
+        bar.findChild<QCheckBox *>()->setChecked(true);
+        int reverts = 0;
+        const auto keep = [&] { for (auto *b : bar.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Keep")) b->click(); };
+        bar.offer([&] { ++reverts; });
+        keep();
+        CHECK(bar.running() && !bar.kept());
+        afterPin();
+        CHECK(!bar.running() && bar.kept() && reverts == 0);
+        bar.offer([&] { ++reverts; });
+        keep();
+        fakeNow += 31'000; tick(bar);
+        CHECK(reverts == 1 && !bar.kept());
+        bar.offer([&] { ++reverts; });
+        afterPin();  // the PIN was for the trial that is over
+        CHECK(bar.running() && !bar.kept());
+        TrialBar::setKeepGate({});
+    }
     // 04: 35 s pass while the GUI delivers a single tick (frozen event loop or suspend): revert at once.
     {
         TrialBar bar(QStringLiteral("test/clock"));
