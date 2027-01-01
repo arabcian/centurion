@@ -1,6 +1,7 @@
 // The Health Center's rail, tool directory and start-up alert, and the System Information page.
 // Part of centurion-hometab-test (--health-nav, --system-info).
 #include "../src/diagreportview.h"
+#include "../src/dgpupage.h"
 #include "../src/healthtab.h"
 #include "../src/systeminfopage.h"
 #include "../src/theme.h"
@@ -33,6 +34,7 @@
 // The Overview's readers, replaced for the tests (hometab_test.cpp).
 extern std::function<std::optional<QJsonObject>()> testHistoryReader;
 extern std::function<bool()> testOverviewGpu;
+extern std::function<DgpuPage::Report()> testDgpuSweep;
 extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::exit(1); } } while (0)
@@ -156,6 +158,7 @@ struct HealthTabTest {
     static void run() {
         testHistoryReader = [] { return std::optional<QJsonObject>{}; };
         testOverviewGpu = [] { return false; };
+        testDgpuSweep = [] { return DgpuPage::Report{}; };
         testOverviewHelper = [](QJsonObject, userhelper::Callback) {};
         QTemporaryDir root;
         qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
