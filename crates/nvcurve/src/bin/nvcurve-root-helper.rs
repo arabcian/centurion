@@ -403,9 +403,10 @@ fn dispatch(op: &str) -> Option<fn(&Obj) -> OpResult> {
 
 /// Ops that put a new value on the GPU or change what loads at boot: only from the Centurion window that was
 /// unlocked with the PIN (centurion_helpers::unlock). Reads and resets are not. A stored profile
-/// that was applied from the unlocked window before is approved (`authorization`). The boot service is `nvcurve autoload`.
+/// that was applied from the unlocked window before is approved (`authorization`). Keeping a trial makes its value one that
+/// stays; without the PIN it goes back at its deadline. The boot service is `nvcurve autoload`.
 const NEW_VALUE_OPS: &[&str] = &["apply_gpu_offsets", "apply_named_profile", "run_gpu_autoload", "set_powermizer", "set_vram_memlock",
-                                 "set_gpu_clocklock", "write_nvcurve_profile", "set_default_gpu_profile"];
+                                 "set_gpu_clocklock", "write_nvcurve_profile", "set_default_gpu_profile", "keep_gpu_trial"];
 
 /// What the PIN gate is asked about. A stored profile counts with its values: applying it by hand from the unlocked window
 /// approves them, and until they change it can be applied while locked too, by hand or by a scene, like a saved CPU profile.
@@ -552,7 +553,8 @@ mod tests {
     #[test]
     fn stored_profiles_need_the_window_or_an_approval() {
         assert!(NEW_VALUE_OPS.contains(&"apply_named_profile") && NEW_VALUE_OPS.contains(&"run_gpu_autoload"));
-        assert!(!NEW_VALUE_OPS.iter().any(|op| op.starts_with("reset") || op.starts_with("keep") || op.starts_with("read")));
+        assert!(!NEW_VALUE_OPS.iter().any(|op| op.starts_with("reset") || op.starts_with("read")));
+        assert!(NEW_VALUE_OPS.contains(&"keep_gpu_trial"), "what is kept stays, so a window that locked in the middle asks for the PIN");
         // No such file: nothing to approve, so only the unlocked window gets past the gate.
         assert_eq!(authorization("apply_named_profile", &json!({"op":"apply_named_profile","name":"centurion test, no such profile","scene":true})), Value::Null);
         let typed = json!({"op":"set_powermizer","mode":"auto"});

@@ -18,6 +18,10 @@ inline constexpr const char *INSTALL_PREFIX = CENTURION_HELPER_DIR;
 /// Installed helper path (the one the polkit actions pin).
 QString helperPath(const QString &relative);
 QString pkexecPath();
+/// polkit keeps the password of netguard-helper and sysadmin-helper for a few minutes. Every start of a root helper is noted;
+/// locking the window drops what is kept (polkit does that for the whole session, so another program asks again too).
+void notePassword(const QString &helperName);
+void dropKeptPassword();
 
 /// legion-firmware-helper: settings that persist in firmware (BIOS memory
 /// timings, BIOS CPU OC, GPU MUX mode). polkit asks for the administrator

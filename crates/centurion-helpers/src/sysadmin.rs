@@ -1,7 +1,7 @@
 //! sysadmin-helper / sysadmin-config-helper: the system changes Health → System tools and the Health pages offer.
 //! The two binaries split the operations (see src/bin/sysadmin-helper.rs): CONFIG_OPS go through
 //! sysadmin-config-helper (com.centurion.sysadmin.config, the password every time), the rest through
-//! sysadmin-helper (com.centurion.sysadmin, the password every time too).
+//! sysadmin-helper (com.centurion.sysadmin, the password kept for a few minutes).
 //! Every operation has a fixed target:
 //!   - one-shot actions (TRIM, drop caches, a SMART self-test, load / unload a module);
 //!   - a fixed table of runtime sysfs knobs, each with its own value check (`sysfs_set`);

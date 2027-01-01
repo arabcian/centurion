@@ -42,6 +42,7 @@
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -318,8 +319,14 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     banner_ = new QLabel;
     banner_->setWordWrap(true);
     theme::setLiveSheet(banner_, [] { return theme::banner(theme::ACCENT) + QStringLiteral(" padding: 6px 10px;"); });
-    banner_->hide();
-    lay->addWidget(banner_);
+    // Both states take the same room: a mode change leaves the rows where they are.
+    auto *open = new QLabel(tr("Power profile is Custom: the firmware accepts changes to these attributes."));
+    open->setProperty("role", "muted");
+    open->setWordWrap(true);
+    profileState_ = new QStackedWidget;
+    profileState_->addWidget(open);
+    profileState_->addWidget(banner_);
+    lay->addWidget(profileState_);
 
     // Firmware CPU OC (LENOVO_CPU_METHOD via legion-gpu-helper), filled by readOc().
     oc_ = new QWidget;
@@ -429,16 +436,12 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     tabs_->setTabBarAutoHide(true);  // one device: its name stands in the bar below
     lay->addWidget(tabs_, 1);
 
-    status_ = new QLabel;
+    status_ = new pageparts::Line;  // always there: a message that comes and goes must not resize the page
     status_->setProperty("role", "muted");
-    status_->setWordWrap(true);
-    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     lay->addWidget(status_);
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, this, [this] { showStatus({}, 0); });
-    status_->hide();
-    status_->setAlignment(Qt::AlignCenter);
     waitingCount_ = new QLabel;
     waitingCount_->setObjectName(QStringLiteral("countBadge"));
     waitingCount_->setAlignment(Qt::AlignCenter);
@@ -475,6 +478,8 @@ void FwattrTab::readOc() {
 // firmware's read-back is compared with them (nextbootcheck), so a limited value shows at once. Same store as the
 // BIOS setup page; applied by the firmware at the next boot.
 void FwattrTab::showOc(const privileged::Result &r) {
+    if (r.reached && r.json == ocShown_) return;  // what stands there; drawing it again would only flash
+    ocShown_ = r.reached ? r.json : QJsonObject();
     for (const auto &[k, sb] : std::as_const(ocSpins_)) {  // a value set but not applied outlives the read
         if (sb->value() != sb->property("stored").toInt()) ocDrafts_[k] = sb->value();
         else ocDrafts_.remove(k);
@@ -583,6 +588,7 @@ void FwattrTab::refreshOc() {
 
 void FwattrTab::setOcBusy(bool b) {
     ocBusy_ = b;
+    ocShown_ = {};  // written to: the next answer is drawn whatever it says
     setBusy(busy_);
 }
 
@@ -628,19 +634,19 @@ void FwattrTab::switchOc(bool on) {
 
 void FwattrTab::showStatus(const QString &m, int t) {
     status_->setText(m);
-    status_->setVisible(!m.isEmpty());
     if (t) statusTimer_->start(t);
 }
 
 void FwattrTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
-    const bool canEdit = !b && !ocBusy_ && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
+    // Not while reading: greying out a page that is read again on every visit flickers and takes the focus away.
+    const bool canEdit = !b && !ocBusy_ && !locked_ && unlock::Manager::instance().unlocked();
     // the rows, not the page: the budget and its key stay readable
     for (const Row &row : std::as_const(rows_)) if (row.line) row.line->setEnabled(canEdit);
     refreshDrafts();
     applyAll_->setEnabled(canEdit);
-    rescan_->setEnabled(!b && !wmiReading_ && !ocBusy_);
+    rescan_->setEnabled(!b && !ocBusy_);
     refreshOc();
     if (!b && !wmiReading_ && !ocBusy_ && entryRefreshPending_ && isVisible())
         QTimer::singleShot(0, this, &FwattrTab::refreshOnEntry);
@@ -662,10 +668,9 @@ void FwattrTab::refreshLockState() {
         banner_->setText(tr("Power profile is currently \"%1\", not Custom. The firmware only accepts changes to these "
             "attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.")
             .arg(HomeTab::profileLabel(*profile)));
-        banner_->show();
-    } else {
-        banner_->hide();
     }
+    profileState_->setVisible(profile.has_value());
+    profileState_->setCurrentIndex(locked ? 1 : 0);
 }
 
 // Experimental: how a known limit is shown. The driver's own wording stays in the tooltip; an attribute that is
@@ -790,7 +795,8 @@ void FwattrTab::refreshDrafts() {
 }
 
 void FwattrTab::rebuild() {
-    if (busy_ || wmiReading_ || ocBusy_) return;
+    if (wmiReading_) { entryRefreshPending_ = true; return; }
+    if (busy_ || ocBusy_) return;
     readOc();
     entryWmiDrafts_.clear();
     const QString selectedTab = tabs_->tabText(tabs_->currentIndex());
@@ -800,7 +806,7 @@ void FwattrTab::rebuild() {
     summaries_.clear();
     tauLabel_ = nullptr; tauSlider_ = nullptr; tauSpin_ = nullptr; tauNote_ = nullptr; tauLine_ = nullptr;  // went with the old pages
 
-    const QList<FwAttr> attrs = discover();
+    const QList<FwAttr> attrs = drawnFrom_ = discover();
     {   // Remember the firmware ranges while the attributes are there.
         QJsonObject cache = readRangeCache();
         for (const FwAttr &a : attrs) {
@@ -1059,23 +1065,54 @@ void FwattrTab::rebuild() {
 void FwattrTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     // Scenes, profile changes and other tools rewrite these values while the tab is not looking, so every
-    // (re)open starts with a full rescan: sysfs attributes are re-read by rebuild(), which also queues the
-    // WMI read. rebuild() is a no-op while an apply is running; the stale flag still catches the WMI read then.
+    // (re)open reads all of them again. While an apply is running the read waits for its end.
     refreshOnEntry();
+}
+
+/// The same limits with the same ranges as the ones drawn: their new values go into the rows that stand there, so size,
+/// scroll position, focus and unsaved values stay. A WMI row keeps its last reading until the next one is in.
+/// False, and nothing touched, when the page has to be drawn again.
+bool FwattrTab::refreshInPlace() {
+    const QList<FwAttr> now = discover();
+    const auto same = [](const FwAttr &a, const FwAttr &b) {
+        return a.path == b.path && a.device == b.device && a.name == b.name && a.displayName == b.displayName && a.wmiKey == b.wmiKey
+            && a.ranged == b.ranged && a.readOnly == b.readOnly && a.def == b.def && a.min == b.min && a.max == b.max && a.step == b.step
+            && (a.ranged || (a.current == 0) == (b.current == 0));  // all zero is drawn as "not supported"
+    };
+    if (rows_.isEmpty() || !std::equal(now.cbegin(), now.cend(), drawnFrom_.cbegin(), drawnFrom_.cend(), same)) return false;
+    readOc();
+    for (Row &row : rows_) {
+        if (row.info.viaWmi()) continue;
+        const auto a = std::find_if(now.cbegin(), now.cend(), [&](const FwAttr &x) { return x.path == row.info.path; });
+        const bool draft = !row.info.readOnly && touched(row);
+        row.info.current = a->current;
+        row.info.capturedAt = a->capturedAt;
+        if (!a->ranged) row.spin->setRange(std::min(0, a->current), std::max(0, a->current));
+        if (!draft && row.spin->value() != a->current) row.spin->setValue(a->current);  // not over a number that is being typed
+    }
+    refreshDrafts();
+    wmiStale_ = true;
+    readWmi();
+    return true;
 }
 
 void FwattrTab::refreshOnEntry() {
     if (!isVisible()) return;
-    if (busy_ || wmiReading_ || ocBusy_) { entryRefreshPending_ = true; return; }
+    if (busy_ || wmiReading_ || ocBusy_ || confirming_) { entryRefreshPending_ = true; return; }
     entryRefreshPending_ = false;
     refreshLockState();
+    if (refreshInPlace()) return;
     // Explicit Rescan still rebuilds from scratch. On navigation preserve drafts by
     // hardware identity and refresh their baselines independently.
     QMap<QString, int> drafts = entryWmiDrafts_;
     for (const Row &r : std::as_const(rows_))
         if (!r.info.readOnly && (!r.info.viaWmi() || r.wmiKnown) && touched(r))
             drafts.insert(r.info.device + '/' + r.info.name, r.spin->value());
+    const auto *old = qobject_cast<QScrollArea *>(tabs_->currentWidget());
+    const int scrolled = old ? old->verticalScrollBar()->value() : 0;
     rebuild();
+    if (auto *now = qobject_cast<QScrollArea *>(tabs_->currentWidget()); now && scrolled)
+        QTimer::singleShot(0, now, [now, scrolled] { now->verticalScrollBar()->setValue(scrolled); });
     for (Row &r : rows_) {
         const auto key = r.info.device + '/' + r.info.name;
         if (!drafts.contains(key)) continue;
@@ -1165,7 +1202,11 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
     dialog.setTextFormat(Qt::PlainText);
     dialog.setInformativeText(lines.join(QLatin1Char('\n')));
     dialog.setDefaultButton(QMessageBox::Cancel);
-    if (dialog.exec() != QMessageBox::Ok) return false;
+    confirming_ = true;
+    const bool agreed = dialog.exec() == QMessageBox::Ok;
+    confirming_ = false;
+    if (entryRefreshPending_) QTimer::singleShot(0, this, &FwattrTab::refreshOnEntry);  // it waited for the answer
+    if (!agreed) return false;
     refreshLockState();
     if (busy_ || wmiReading_ || locked_ || revision != rowsRevision_) return false;
     for (const auto &change : captured) {
@@ -1180,8 +1221,15 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
     return true;
 }
 
+/// Apply pressed while the values are being read: it goes on with the new ones.
+bool FwattrTab::waitForRead(const std::function<void()> &then) {
+    if (wmiReading_) afterRead_ = [this, then, revision = rowsRevision_] { if (revision == rowsRevision_) then(); };
+    return wmiReading_;
+}
+
 void FwattrTab::applyRow(int index) {
-    if (busy_ || wmiReading_ || locked_ || index < 0 || index >= rows_.size() || rows_[index].info.readOnly) return;
+    if (waitForRead([this, index] { applyRow(index); })) return;
+    if (busy_ || locked_ || index < 0 || index >= rows_.size() || rows_[index].info.readOnly) return;
     if (!confirmChanges({index})) return;
     if (rows_[index].info.viaWmi()) { applyWmi({index}); return; }
     if (!rows_[index].info.ranged) return;
@@ -1212,7 +1260,8 @@ void FwattrTab::applyRow(int index) {
 }
 
 void FwattrTab::applyAll() {
-    if (busy_ || wmiReading_ || locked_) return;
+    if (waitForRead([this] { applyAll(); })) return;
+    if (busy_ || locked_) return;
     QList<int> changed, wmiChanged;
     QJsonArray items;
     for (int i = 0; i < rows_.size(); ++i) {
@@ -1376,6 +1425,7 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
         wmiReading_ = false;
         operations::notifyChanged();
         setBusy(false);
+        if (const auto then = std::exchange(afterRead_, {})) QTimer::singleShot(0, this, then);
         if (revision != rowsRevision_) { wmiStale_ = true; return; }
         wmiReady_ = r.ok() && r.json.value("acpi").toBool();
         wmiStale_ = !wmiReady_;
@@ -1434,6 +1484,7 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
             const bool wasKnown = row.wmiKnown;
             row.wmiKnown = have;
             row.wmiWritable = have && o.value("writable").toBool(true);
+            if (!have && wasKnown && touched(row)) entryWmiDrafts_[row.info.device + '/' + row.info.name] = row.spin->value();
             showUnknown(row, note, why.isEmpty() ? note : why);
             if (have) {
                 const auto key = row.info.device + '/' + row.info.name;
@@ -1457,7 +1508,8 @@ void FwattrTab::readWmi(const QJsonObject &requested) {
                 for (const int a : std::as_const(row.info.wmiAllowed)) step = std::gcd(step, a - row.info.wmiAllowed.first());
                 row.spin->setSingleStep(std::max({1, step, o.value("step").toInt()}));
                 if (row.info.def <= 0) row.info.def = o.value("default").toInt();  // from the firmware's list; 0 = unknown
-                row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
+                const int show = draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v;
+                if (row.spin->value() != show) row.spin->setValue(show);
             }
             row.spin->setEnabled(row.wmiWritable);
             if (row.slider) row.slider->setEnabled(row.wmiWritable);

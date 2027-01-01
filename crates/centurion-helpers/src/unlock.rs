@@ -147,6 +147,14 @@ fn same_session(pid: i32) -> bool {
     own >= 0 && own == theirs
 }
 
+/// For the helpers whose password polkit keeps for a few minutes (netguard-helper, sysadmin-helper). It keeps it for the
+/// process that ran pkexec, and a program this process started can replace itself with pkexec and have the same parent. Some(reply)
+/// when the request comes from another session than that process, as it then does (see above).
+pub fn borrowed_password() -> Option<Value> {
+    let (ppid, _) = pkexec_caller()?;
+    (!same_session(ppid)).then(|| json!({"ok": false, "error": "only the program that asked for the password can use it: it has to run pkexec itself"}))
+}
+
 fn locked_reply(why: &str) -> Value {
     json!({"ok": false, "locked": true, "pin_set": std::path::Path::new(PIN_FILE).exists(), "error": why})
 }

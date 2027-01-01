@@ -59,7 +59,7 @@ private:
     bool validate(const QJsonObject &p, bool boot = false);
     bool hardwareRead();  // false (and says so) until the CPU has been read once
     void applySelected();
-    void readStatus();
+    void readStatus(bool quiet = false);
     void showStatus(const QJsonObject &s);
     QGroupBox *buildProfileBox();
     QGroupBox *buildGlobalBox();
@@ -90,8 +90,9 @@ private:
     std::optional<bool> uvLock_;  // result of the last probe_uv_lock (session only)
     bool hardwareUnknown_ = false;  // a rollback or a probe could not put a value back; until a reset works
     static QString unknownText();
-    void runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then = {});
-    void setBusy(bool b);
+    void runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then = {}, bool quiet = false);
+    void setBusy(bool b, bool quiet = false);  // quiet: a read nobody pressed; the keys are greyed out only if it takes long
+    void showBusy();
     void setPositive(bool on);
     void importThrottleStop();
     void importThrottleStopFile(const QString &path, int idx);

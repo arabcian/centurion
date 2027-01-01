@@ -298,35 +298,32 @@ void OverviewPage::watchTemperature() {
     connect(sensorTimer_, &QTimer::timeout, this, [this] {
         if (!isVisible()) { sensorStatus_->clear(); return; }
         if (pause_->skip()) return;
-        // Keep only still-fresh evidence visible while the shared flight runs;
-        // do not flash unavailable on every timer tick before its reply arrives.
-        if (!lastCpuReading_ || !lastCpuReading_->fresh()) {
-            lastCpuReading_.reset();
-            sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
-        }
-        if (sensorPending_) return;
-        sensorPending_ = true;
-        using M = sysinfo::PresentationMetric;
-        TelemetryService::instance().request({M::CpuTemp},sensorContext_.get(),[this](TelemetryService::Results results) {
-            sensorPending_ = false;
-            if (!isVisible()) return;
-            const auto r = results.value(int(M::CpuTemp));
-            const auto value = r.freshCpuTempC();
-            if (value) {
-                lastCpuReading_ = r;
-                sensorStatus_->setText(tr("Current CPU temperature: %1 °C").arg(value.value(),0,'f',1));
-                const auto left = r.captured + r.ttl - sysinfo::presentationClock();
-                // Expire the display independently of the next acquisition.
-                QTimer::singleShot(int(std::clamp<qint64>(left.count() + 1, 1, 30000)), sensorContext_.get(), [this] {
-                    if (isVisible() && lastCpuReading_ && !lastCpuReading_->fresh()) {
-                        lastCpuReading_.reset();
-                        sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
-                    }
-                });
-            } else if (!lastCpuReading_ || !lastCpuReading_->fresh()) {
-                lastCpuReading_.reset();
-                sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
-            }
+        readTemperature();
+    });
+}
+
+/// The reading is shared with the other pages and can be over a second old when it arrives. So one that runs out asks for the
+/// next: "unavailable" stands only for a sensor that does not answer, not for the gap until the next tick.
+void OverviewPage::readTemperature() {
+    const auto missing = [this] {
+        if (lastCpuReading_ && lastCpuReading_->fresh()) return;
+        lastCpuReading_.reset();
+        sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
+    };
+    if (sensorPending_) return missing();
+    sensorPending_ = true;
+    using M = sysinfo::PresentationMetric;
+    TelemetryService::instance().request({M::CpuTemp}, sensorContext_.get(), [this, missing](TelemetryService::Results results) {
+        sensorPending_ = false;
+        if (!isVisible()) return;
+        const auto r = results.value(int(M::CpuTemp));
+        const auto value = r.freshCpuTempC();
+        if (!value) return missing();
+        lastCpuReading_ = r;
+        sensorStatus_->setText(tr("Current CPU temperature: %1 °C").arg(value.value(), 0, 'f', 1));
+        const auto left = r.captured + r.ttl - sysinfo::presentationClock();
+        QTimer::singleShot(int(std::clamp<qint64>(left.count() + 1, 1, 30000)), sensorContext_.get(), [this] {
+            if (isVisible() && lastCpuReading_ && !lastCpuReading_->fresh()) readTemperature();
         });
     });
 }

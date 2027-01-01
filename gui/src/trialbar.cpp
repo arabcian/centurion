@@ -21,6 +21,13 @@ static std::function<qint64()> &clockOverride() {
     return f;
 }
 
+static std::function<void(QWidget *, std::function<void()>)> &keepGate() {
+    static std::function<void(QWidget *, std::function<void()>)> f;
+    return f;
+}
+
+void TrialBar::setKeepGate(std::function<void(QWidget *, std::function<void()>)> gate) { keepGate() = std::move(gate); }
+
 void TrialBar::setClockForTest(std::function<qint64()> clock) { clockOverride() = std::move(clock); }
 
 qint64 TrialBar::nowMs() {
@@ -57,7 +64,10 @@ TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(pare
     keep_->setObjectName("btnAccent");
     revert_ = new QPushButton(tr("Revert now"));
     for (QPushButton *b : {keep_, revert_}) { b->setObjectName(b == keep_ ? "btnAccent" : "btnMini"); b->hide(); h->addWidget(b); }
-    connect(keep_, &QPushButton::clicked, this, [this] { finish(true); });
+    connect(keep_, &QPushButton::clicked, this, [this] {
+        if (!keepGate()) { finish(true); return; }
+        keepGate()(this, [this, deadline = deadlineMs_] { if (deadline == deadlineMs_) finish(true); });  // not a later trial
+    });
     connect(revert_, &QPushButton::clicked, this, [this] { finish(false); });
     timer_ = new QTimer(this);
     timer_->setInterval(1000);

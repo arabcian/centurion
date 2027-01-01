@@ -178,6 +178,7 @@ void Manager::submitPin(QWidget *parent, const QString &pin, bool retryWrongPin)
 
 void Manager::lock(bool keepScenes) {
     hiddenDuringUnlock_ = true;
+    privileged::dropKeptPassword();
     if (!unlocked_) return;
     setUnlocked(false);
     revokeGrant(keepScenes);

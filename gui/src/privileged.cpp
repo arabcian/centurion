@@ -187,6 +187,20 @@ QString pkexecPath() {
     return {};
 }
 
+static bool passwordKept = false;
+
+void notePassword(const QString &helperName) {
+    passwordKept |= helperName == QLatin1String("netguard-helper") || helperName == QLatin1String("sysadmin-helper");
+}
+
+void dropKeptPassword() {
+    if (!std::exchange(passwordKept, false)) return;
+    const QString program = QStringLiteral("/usr/bin/pkcheck");
+    const QStringList arguments{QStringLiteral("--revoke-temp")};
+    consolelog::detached(program, arguments);
+    QProcess::startDetached(program, arguments);
+}
+
 QString Result::message() const {
     if (!reached) return error;
     const QString e = json.value(QStringLiteral("error")).toString();
@@ -268,6 +282,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     Q_EMIT operations::events().helperChanged();
     if(!reservation) return fail(QCoreApplication::translate("privileged", "A conflicting operation is still running; no helper was started."));
     const auto operation=*reservation;
+    notePassword(basename);
     auto *proc = new QProcess(QCoreApplication::instance());
     consolelog::watch(proc, payload);
     if (ctx) QObject::connect(ctx, &QObject::destroyed, proc, [operation] {

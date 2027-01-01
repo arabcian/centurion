@@ -193,6 +193,40 @@ static void historyDialogTest() {
     testHistoryReader = {};
 }
 
+// The CPU temperature is shared with the other pages and reused for 1.5 s, so the page's tick once a second can get one that is
+// already a second old. It ran out before the next tick, and the line said "unavailable" for half a second, every two seconds.
+static void steadyTemperatureTest() {
+    std::atomic<qint64> now{100000}, taken{100000};
+    sysinfo::testReader = [&](sysinfo::PresentationMetric metric) {
+        sysinfo::PresentationReading r;
+        if (metric != sysinfo::PresentationMetric::CpuTemp) return r;
+        if (now - taken >= 1500) taken = now.load();
+        r.quality = telemetry::Quality::Fresh;
+        r.captured = telemetry::Tick(taken.load());
+        r.ttl = telemetry::Tick(1500);
+        r.values["cpu_temp_c"] = 65;
+        return r;
+    };
+    OverviewPage page;
+    page.show();
+    QStringList said;
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < 4200) {
+        now = 100000 + t.elapsed();
+        sysinfo::testClock = telemetry::Tick(now.load());
+        QApplication::processEvents(QEventLoop::AllEvents, 5);
+        for (const auto *l : page.findChildren<QLabel *>())
+            if (l->text().startsWith("Current CPU temperature") && (said.isEmpty() || said.last() != l->text())) said << l->text();
+    }
+    if (said.size() != 1) std::fprintf(stderr, "%s\n", qPrintable(said.join(" | ")));
+    CHECK(said == QStringList{"Current CPU temperature: 65.0 °C"});
+    page.hide();
+    QThreadPool::globalInstance()->waitForDone();
+    QApplication::processEvents();
+    sysinfo::testReader = {};
+}
+
 static void overviewTest() {
     QTemporaryDir root;
     CHECK(root.isValid() && qputenv("XDG_CONFIG_HOME", root.path().toUtf8()));
@@ -546,6 +580,10 @@ static void overviewTest() {
         host.hide();
     }
     testOverviewHelper = {};
+    testOverviewHelper = [](QJsonObject, userhelper::Callback) {};
+    testOverviewGpu = [] { return false; };
+    steadyTemperatureTest();
+    testOverviewHelper = {};
     testOverviewGpu = {};
 }
 
@@ -590,6 +628,15 @@ struct DgpuPageTest {
         CHECK(calls == 2 && page.last_.verdict == "2");
         testDgpuUsage({{"error", "visible"}});
         CHECK(!page.usageRows_.isEmpty());
+        // Opened again: the usage rows are there from the first moment, so nothing under them jumps when they are read again.
+        const QString drawn = page.shown_;
+        page.hide();
+        page.show();
+        CHECK(started.tryAcquire(1, 20000));
+        release.release();
+        until([&] { return !page.busy_; });
+        CHECK(!page.shown_.isEmpty() && page.shown_.contains("visible") && drawn.contains("visible"));
+        testDgpuUsage({{"error", "visible"}});
 
         QSemaphore busy, unblock;
         pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 20000)); });
@@ -599,7 +646,7 @@ struct DgpuPageTest {
         unblock.release();
         CHECK(pool->waitForDone(20000));
         QApplication::processEvents();
-        CHECK(calls == 2 && !page.busy_);
+        CHECK(calls == 3 && !page.busy_);
         testDgpuSweep = {};
         testDgpuUsage = {};
     }
@@ -866,6 +913,22 @@ struct HomeTabTest {
             }
             return out;
         };
+        {   // A trace beside a number keeps its place while the number gets shorter and longer again.
+            livetiles::TileGrid beside;
+            auto *number = new QLabel(QStringLiteral("148.8 W"));
+            auto *trace = beside.add(new QLabel(QStringLiteral("CPU power")), number, new QLabel(QStringLiteral("package")), QStringLiteral("boost"));
+            for (double v : {40., 42., 45.}) { sysinfo::testClock += telemetry::Tick(2000); trace->push(v); }
+            beside.resize(200, 120);
+            beside.show();
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+            const QRect place = trace->geometry();
+            CHECK(trace->isVisible() && place.width() > 40);
+            for (const char *text : {"9.1 W", "48.0 W", "148.8 W"}) {
+                number->setText(QString::fromLatin1(text));
+                for (int i = 0; i < 4; ++i) QApplication::processEvents();
+                CHECK(trace->geometry() == place);
+            }
+        }
         QSet<int> seen;
         settled(1700, 900);
         // A long caption that fits on one line must not push text-only values below their neighbours.
