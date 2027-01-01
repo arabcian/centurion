@@ -1722,9 +1722,8 @@ fn schedule_gpu_curve(run: &mut SceneRun) -> bool {
 /// SceneEngine::GPU_DEFER_MS: keep them equal).
 const GPU_DEFER: std::time::Duration = std::time::Duration::from_secs(20);
 const GPU_DEFERRED: &str = "GPU-DEFERRED";
-/// A sleeping GPU is not woken for its curve: looked at every 5 s for 5 minutes, as in the GUI's gpuDeferredFire().
+/// A sleeping GPU is not woken for its curve: looked at this often until it is awake, as in the GUI's gpuDeferredFire().
 const GPU_SLEEP_POLL: std::time::Duration = std::time::Duration::from_secs(5);
-const GPU_SLEEP_POLLS: u32 = 60;
 
 /// Hands the profile to a detached copy of this tool that applies it GPU_DEFER from now, so the
 /// game is not held back. scene.json `gpu_pending` names the one deferred apply still wanted: every
@@ -1772,19 +1771,16 @@ fn gpu_deferred_with(name: &str, token: &str, delay: std::time::Duration, poll: 
     std::thread::sleep(delay);
     // Waiting for the GPU must not keep CO Search from starting.
     drop(tuning_guard);
-    for _ in 0..GPU_SLEEP_POLLS {
-        if !asleep() || read_scene_state()["gpu_pending"].as_str() != Some(token) { break; }
-        std::thread::sleep(poll);
-    }
     // Claim it under the state lock: a scene applied meanwhile replaced or cleared the token.
-    let Some(_write_lock) = user_lock("scene-write.lock") else { return 1 };
+    let _write_lock = loop {
+        let Some(lock) = user_lock("scene-write.lock") else { return 1 };
+        if !asleep() || read_scene_state()["gpu_pending"].as_str() != Some(token) { break lock; }
+        drop(lock);
+        std::thread::sleep(poll);
+    };
     if !claim_gpu_curve(token) { note("dropped, the scene changed meanwhile"); return 0; }
     let tuning_guard = tuning_allowed();
-    let slept = asleep();
-    let (code, partial) = if slept {
-        note("skipped (GPU remained asleep; no wake requested)");
-        (0, true)
-    } else if !nvidia_usable() {
+    let (code, partial) = if !nvidia_usable() {
         note(GPU_OFF);
         (0, true)
     } else if tuning_guard.is_none() {
@@ -1802,10 +1798,8 @@ fn gpu_deferred_with(name: &str, token: &str, delay: std::time::Duration, poll: 
         }
         st["gpu_running"] = Value::Null;
         if partial {
-            // A GPU left asleep is no fault: the window's thermal control and rules go on (partialBlocksPolicy in the GUI).
-            let blocked = st["partial"] == true && st["partial_window_only"].as_str() != Some(token);
             st["partial"] = json!(true);
-            st["partial_window_only"] = if slept && !blocked { json!(token) } else { Value::Null };
+            st["partial_window_only"] = Value::Null;
             st["external_result"] = json!({"generation": token, "receipt": format!("{token}:gpu"),
                                           "ok": false, "detail": "Deferred GPU curve was not applied; see GPU deferred log"});
         } else if st["partial"] != true {
@@ -3269,22 +3263,16 @@ mod tests {
             let code = gpu_deferred_with("UV", "g", tick, tick, asleep);
             (code, read_scene_state())
         };
-        // Asleep to the end: skipped, without holding back the window's thermal control ...
-        let polls = std::cell::Cell::new(0);
-        let (code, st) = run(json!(false), Value::Null, &|| {
-            polls.set(polls.get() + 1);
-            if polls.get() <= GPU_SLEEP_POLLS { drop(co_search_lock()); }  // CO Search can start during the wait
-            true
-        });
-        assert_eq!((code, polls.get()), (0, GPU_SLEEP_POLLS + 1));
-        assert!(st["partial"] == true && st["partial_window_only"] == "g" && st["gpu_running"].is_null());
-        // ... unless another part of the scene already did.
-        assert!(run(json!(true), Value::Null, &|| true).1["partial_window_only"].is_null());
-        assert_eq!(run(json!(true), json!("g"), &|| true).1["partial_window_only"], "g");
-        // Awake again: the usual checks, and their usual result.
+        // Asleep: pending and not partial, for as long as it takes. Awake: the usual checks, and their usual result.
         let looks = std::cell::Cell::new(0);
-        let (_, st) = run(json!(false), Value::Null, &|| { looks.set(looks.get() + 1); looks.get() < 3 });
-        assert!(looks.get() == 4 && st["partial"] == true && st["partial_window_only"].is_null());
+        let (_, st) = run(json!(false), Value::Null, &|| {
+            looks.set(looks.get() + 1);
+            drop(co_search_lock());  // CO Search can start during the wait
+            let st = read_scene_state();
+            assert!(st["gpu_pending"] == "g" && st["partial"] == false);
+            looks.get() < 200
+        });
+        assert!(looks.get() == 200 && st["partial"] == true && st["partial_window_only"].is_null());
         // A newer scene ends the wait.
         let (code, st) = run(json!(false), Value::Null, &|| { update_scene_state(|st| st["gpu_pending"] = Value::Null); true });
         assert!(code == 0 && st["partial"] == false);

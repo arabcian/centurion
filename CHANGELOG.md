@@ -22,6 +22,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The cTGP ceiling subtracts the GPU's real Dynamic Boost,** the highest value the BIOS lists, instead of always 25 W.
 
 ### Fixed
+- **A sleeping NVIDIA GPU no longer makes a scene incomplete.** In hybrid mode the GPU was not woken for the scene's curve, but after 5 minutes the curve
+  was dropped and the scene reported as partial; *Reset to stock* was dropped at once. Now it stays pending and is applied within 5 seconds of the GPU
+  waking up by itself, also after a restart of Centurion. Failures on a GPU that is awake are reported as before.
 - **Intel: no more "was taken back" for the maximum clock after a game.** With turbo off, as in a power saving preset, intel_pstate shows the base clock
   (1500000 on the E-cores of an i7-13700HX) for every higher limit. Restoring the limit from before the game was taken for a failed write, the game's
   record stayed open, and the next preset was reported as incomplete. Such a limit now counts as accepted, as it did on AMD. A limit first

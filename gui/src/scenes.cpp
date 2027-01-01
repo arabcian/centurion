@@ -208,8 +208,8 @@ QStringList windowOnly(const Scene &s) {
     return out;
 }
 
-/// The recorded apply is partial only because centurion-gamemode left out windowOnly() options or the GPU slept
-/// through its curve. The mark holds the generation it belongs to, so a later apply never inherits it.
+/// The recorded apply is partial only because centurion-gamemode left out windowOnly() options.
+/// The mark holds the generation it belongs to, so a later apply never inherits it.
 static bool partialWindowOnly(const QJsonObject &state) {
     const auto mark = state.value("partial_window_only").toString();
     return !mark.isEmpty() && mark == state.value("scene_generation").toString();
@@ -270,15 +270,14 @@ static bool claimGpuPending(const QString &id) {
     return writeObject(stateFile(), o, nullptr);
 }
 
-static bool finishGpuPending(const QString &id, bool partial, bool slept) {
+static bool finishGpuPending(const QString &id, bool partial) {
     const StateLock lock;
     if (lock.fd < 0) return false;
     QJsonObject o = readObject(stateFile());
     if (o.value("scene_generation").toString() != id || o.value("gpu_running").toString() != id) return false;
     o["gpu_running"] = QJsonValue::Null;
     if (partial) {
-        // A GPU left asleep is no fault: thermal control and rules go on, unless something else already held them back.
-        o["partial_window_only"] = slept && !partialBlocksPolicy(o) ? QJsonValue(id) : QJsonValue(QJsonValue::Null);
+        o["partial_window_only"] = QJsonValue::Null;
         o["partial"] = true;
     }
     return writeObject(stateFile(), o, nullptr);
@@ -431,6 +430,8 @@ static constexpr int VERIFY_DELAY_MS = 8000;
 // A scene's GPU curve profile is applied this long after the scene, in the background (equal to
 // centurion-gamemode's GPU_DEFER).
 static constexpr int GPU_DEFER_MS = 20000;
+/// A sleeping GPU is not woken for its curve: looked at this often until it is awake (centurion-gamemode's GPU_SLEEP_POLL).
+static constexpr int GPU_SLEEP_POLL_MS = 5000;
 /// Seconds it then waits for a trial apply (30 s, and once more after a revert that failed) to end.
 static constexpr int GPU_TRIAL_WAITS = 75;
 
@@ -505,6 +506,7 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
     retuneRules();
     watchUevents();
     watchSceneState();
+    resumeDeferredGpu();
     retunePoll();
     retuneResume();
     // Session start: bring the machine to the scene for the current source,
@@ -1561,7 +1563,7 @@ bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
 /// skips those steps instead of trying them. Directory listing only: no GPU wake-up.
 static QString nvidiaUnavailableReason() {
 #ifdef CENTURION_HOME_TEST
-    if (testNvidiaPci && testNvidiaPci->isEmpty()) return QCoreApplication::translate("SceneEngine", "No NVIDIA GPU detected on the PCI bus");
+    if (testNvidiaPci) return testNvidiaPci->isEmpty() ? QCoreApplication::translate("SceneEngine", "No NVIDIA GPU detected on the PCI bus") : QString();
 #endif
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     bool onBus = false, bound = false, usable = false;
@@ -1679,6 +1681,7 @@ static QJsonObject ryzenAdvancedRequest(const QString &mode, const QJsonObject &
 }
 static QJsonObject intelCurveRequest(const QJsonObject &profile) { return {{"op", "apply"}, {"profile", profile}}; }
 QJsonObject scenes::gpuCurveRequest(const QString &name) { return {{"op", "apply_named_profile"}, {"name", name}}; }
+static QJsonObject gpuResetRequest() { return {{"op", "reset_gpu_curve"}, {"origin", "scene"}}; }
 static QJsonObject commandRequest(const QString &command) { return {{"op", "scene_command"}, {"command", command}}; }
 static QJsonObject wmiLimitsRequest(const QJsonObject &values) { return {{"op", "apply"}, {"values", values}}; }
 static QJsonObject fanTableRequest(const QVector<int> &levels) {
@@ -2069,8 +2072,8 @@ QStringList SceneEngine::preview(const Scene &s) const {
 }
 
 bool SceneEngine::operationActive() const {
-    // Waiting for a sleeping GPU is no operation: it can last minutes, and any other scene may replace the curve.
-    return busy_ || orphanPruneActive_ || (gpuDefer_ && gpuDefer_->isActive() && gpuDeferSleepWaits_ == 0) || deferredInFlight_ > 0;
+    // Waiting for a sleeping GPU is no operation: it can last hours, and any other scene may replace the curve.
+    return busy_ || orphanPruneActive_ || (gpuDefer_ && gpuDefer_->isActive() && !gpuDeferSleeping_) || deferredInFlight_ > 0;
 }
 
 void SceneEngine::emitStep(const QString &step, const QString &state, const QString &detail) {
@@ -2089,13 +2092,27 @@ void SceneEngine::confirmSteps(const QStringList &steps) {
     for (const auto &[step, detail] : confirmed) emitStep(step, QStringLiteral("verified"), detail);
 }
 
+/// The GPU curve scene `name` still has pending in `state`; Unchanged if none.
+static Choice pendingGpu(const QJsonObject &state, const QString &name) {
+    const auto waiting = state.value("gpu_pending").toString();
+    if (waiting.isEmpty() || waiting != state.value("scene_generation").toString()) return {};
+    const auto draft = load(name);
+    const auto scene = draft ? resolve(*draft) : std::nullopt;
+    return scene ? scene->gpu : Choice{};
+}
+
+static QString gpuLabel(const Choice &c) { return c.kind == Choice::Reset ? SceneEngine::tr("reset to stock") : c.name; }
+static QString gpuSleepNote(const Choice &c) {
+    return SceneEngine::tr("'%1' waits until the NVIDIA GPU is awake; no wake requested").arg(gpuLabel(c));
+}
+
 void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString previous, oldGeneration;
     bool ownsScene = false;
     // A thermal step changes only the power profile: what the game launcher left out of the scene is still left out.
     bool windowPartial = false;
-    QString waitingGpu;  // nor does it replace the scene's GPU curve that is still waiting
+    Choice waitingGpu;  // nor does it replace the scene's GPU curve that is still waiting
     {
         auto writeLock = std::make_shared<StateLock>(QStringLiteral("scene-write.lock"), true);
         if (writeLock->contended) {
@@ -2106,12 +2123,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         if (nextTrigger_ == QLatin1String("thermal adjustment")) {
             const auto state = readObject(stateFile());
             windowPartial = partialWindowOnly(state);
-            const auto waiting = state.value("gpu_pending").toString();
-            if (!waiting.isEmpty() && waiting == state.value("scene_generation").toString()) {
-                const auto draft = load(s.name);
-                const auto scene = draft ? resolve(*draft) : std::nullopt;
-                if (scene && scene->gpu.kind == Choice::Profile) waitingGpu = scene->gpu.name;
-            }
+            waitingGpu = pendingGpu(state, s.name);
         }
         if (writeLock->fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
         if (ownsScene) transactionLock_ = std::move(writeLock);
@@ -2144,7 +2156,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         recordDeferredGpu(gpuDeferTransactionId_, gpuDeferScene_, QStringLiteral("deferred_superseded"),
                           tr("A newer scene replaced the pending GPU curve"));
     gpuDefer_->stop();
-    if (waitingGpu.isEmpty()) gpuDeferSleepWaits_ = 0;
+    if (waitingGpu.kind == Choice::Unchanged) gpuDeferSleeping_ = false;
     operations::notifyChanged();
     gpuDeferTransactionId_.clear();
     transactionId_ = id;
@@ -2156,8 +2168,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     gpuDeferBlocker_.clear();
     if (!s.name.isEmpty()) Q_EMIT started(s.name);  // empty: only what a search changed is put back, no scene
     Q_EMIT transactionState(transactionId_, current_, {}, QStringLiteral("started"), {});
-    if (!deferGpu_.isEmpty()) emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_pending"),
-                                       tr("'%1' in %2 s, in the background").arg(deferGpu_).arg(GPU_DEFER_MS / 1000));
+    if (deferGpu_.kind != Choice::Unchanged) emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_pending"), gpuSleepNote(deferGpu_));
 
     using PlanStep = sceneplan::Step;
     const auto planned=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None, win_->optimize());
@@ -2445,12 +2456,18 @@ void SceneEngine::addGpuCurve(const Scene &s, bool cpuStep) {
         // A curve profile (undervolt / overclock) is applied GPU_DEFER_MS after the scene, in the background
         // (armed by finish()): never in the middle of the power-profile / firmware-limit / CPU-curve switch.
         if (c.kind == Choice::Profile && !trackedCpuLease_) {
-            deferGpu_ = c.name;
+            deferGpu_ = c;
             stepDisposition_ = QStringLiteral("deferred_pending");
             done(true, tr("'%1' in %2 s, in the background").arg(c.name).arg(GPU_DEFER_MS / 1000));
             return;
         }
-        // Reset to stock stays immediate. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
+        if (!trackedCpuLease_ && nvidiaRuntimeSleeping()) {
+            deferGpu_ = c;
+            stepDisposition_ = QStringLiteral("deferred_pending");
+            done(true, gpuSleepNote(c));
+            return;
+        }
+        // Reset to stock stays immediate on a GPU that is awake. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
         QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, c, generation = transactionId_] {
             if (readObject(stateFile()).value("scene_generation").toString() != generation
                 || ((autoApply_ || trackedDone_) && gameOwnsMachine())) {
@@ -2482,7 +2499,7 @@ void SceneEngine::addGpuCurve(const Scene &s, bool cpuStep) {
                 helper("nvcurve-root-helper", scenes::gpuCurveRequest(c.name), done);
                 return;
             }
-            helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}, {"origin", "scene"}}, [done](bool ok, const QString &m) {
+            helper("nvcurve-root-helper", gpuResetRequest(), [done](bool ok, const QString &m) {
                 done(ok, ok ? tr("reset") : m);
             });
         });
@@ -2738,12 +2755,12 @@ void SceneEngine::finish() {
     // the current transaction or steal its tracked completion.
     const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && gameOwnsMachine());
     gameTookOver_ = false;
-    QString n = std::exchange(deferGpu_, QString());
+    Choice n = std::exchange(deferGpu_, {});
     const auto cancelGpu = [this, &n](const QString &reason) {
-        if (n.isEmpty()) return;
+        if (n.kind == Choice::Unchanged) return;
         emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_skipped"), reason);
-        log_ << tr("GPU curve '%1' skipped: %2").arg(n, reason);
-        n.clear();
+        log_ << tr("GPU curve '%1' skipped: %2").arg(gpuLabel(n), reason);
+        n = {};
         incomplete_ = true;
     };
     if (gameOwns) cancelGpu(tr("A game took ownership before the deferred GPU curve could be scheduled"));
@@ -2769,7 +2786,7 @@ void SceneEngine::finish() {
     if (ruleCompletion && !rulePendingRestore_) rule = {current_, rulePendingBase_};
     else if (!ruleCompletion && ruleOwner_.held() && ruleOwner_.scene == current_) rule = ruleOwner_;
     const bool published = !gameOwns && publishScene(transactionId_, current_, !complete || windowPartial_,
-                                                     complete && windowPartial_, !n.isEmpty(), rule);
+                                                     complete && windowPartial_, n.kind != Choice::Unchanged, rule);
     if (published) {
         commitStudio(priorScene_, complete);
         seenActive_ = current_;
@@ -2779,8 +2796,8 @@ void SceneEngine::finish() {
         log_ << tr("Could not publish this scene as active");
     }
     if (!published) cancelGpu(tr("Could not publish this scene and its pending GPU curve as active"));
-    if (!n.isEmpty() && published) {
-        gpuDeferProfile_ = n;
+    if (n.kind != Choice::Unchanged && published) {
+        gpuDeferChoice_ = n;
         gpuDeferScene_ = current_;
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
@@ -2952,6 +2969,21 @@ void SceneEngine::recordDeferredGpu(const QString &id, const QString &scene, con
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), state, detail);
 }
 
+/// The window was restarted while a curve of its own waited for the GPU: it still waits. centurion-gamemode's
+/// curves have their own process ("published" names this window's scenes only).
+void SceneEngine::resumeDeferredGpu() {
+    const auto state = readObject(stateFile());
+    const auto id = state.value("scene_generation").toString(), name = state.value("active").toString();
+    if (state.value("published").toString() != id) return;
+    gpuDeferChoice_ = pendingGpu(state, name);
+    if (gpuDeferChoice_.kind == Choice::Unchanged) return;
+    gpuDeferScene_ = name;
+    gpuDeferTransactionId_ = id;
+    gpuDeferSince_ = TrialBar::nowMs();
+    gpuDeferSleeping_ = true;  // the scene itself is long done: nothing has to wait for this
+    gpuDefer_->start(GPU_DEFER_MS);
+}
+
 void SceneEngine::gpuDeferredFire() {
     // A search can start while the GPU sleeps: its measurements come first.
     if (privileged::coSearchActive()) { gpuDefer_->start(5000); return; }
@@ -2976,23 +3008,26 @@ void SceneEngine::gpuDeferredFire() {
             return;
         }
     }
-    // Keep the same scene generation pending for up to five minutes while
-    // the GPU sleeps naturally; a new scene/game cancels this ownership.
-    if (writeLock->fd>=0 && nvidiaRuntimeSleeping() && gpuDeferSleepWaits_<60) {
-        const auto st=readObject(stateFile());
-        if (st.value("scene_generation").toString()==gpuDeferTransactionId_ &&
-            st.value("gpu_pending").toString()==gpuDeferTransactionId_ &&
-            !gameOwnsMachine() &&
-            (!gpuDeferAuto_ || scenepolicy::deferredGpuAllowed(gpuDeferTrigger_,auto_.enabled,auto_.rulesEnabled,auto_.paused))) {
-            ++gpuDeferSleepWaits_;
-            gpuDefer_->start(5000);
-            operations::notifyChanged();
+    // Not woken for its curve, which stays pending for as long as the GPU sleeps: a new scene or game scene replaces it.
+    // An automatic scene's curve that waited leaves a game that woke the GPU alone, and comes after it.
+    if (writeLock->fd >= 0 && (nvidiaRuntimeSleeping() || (gpuDeferSleeping_ && gpuDeferAuto_ && gameOwnsMachine()))) {
+        const auto st = readObject(stateFile());
+        if (st.value("scene_generation").toString() == gpuDeferTransactionId_
+            && st.value("gpu_pending").toString() == gpuDeferTransactionId_
+            && (!gpuDeferAuto_ || scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused))) {
+            if (!std::exchange(gpuDeferSleeping_, true)) {
+                const auto state = QStringLiteral("deferred_pending"), note = gpuSleepNote(gpuDeferChoice_);
+                if (transactionId_ == gpuDeferTransactionId_) summary_.record("GPU curve", state.toStdString(), note.toStdString());
+                recordDeferredGpu(gpuDeferTransactionId_, gpuDeferScene_, state, note);
+            }
+            gpuDefer_->start(GPU_SLEEP_POLL_MS);
             return;
         }
     }
     const QString id = std::exchange(gpuDeferTransactionId_, QString());
-    gpuDeferSleepWaits_ = 0;
-    const QString name = gpuDeferProfile_, scene = gpuDeferScene_;
+    gpuDeferSleeping_ = false;
+    const Choice curve = gpuDeferChoice_;
+    const QString name = gpuLabel(curve), scene = gpuDeferScene_;
     if (writeLock->fd < 0 || !claimGpuPending(id)) {
         const auto state = writeLock->fd < 0 ? QStringLiteral("deferred_failed") : QStringLiteral("deferred_superseded");
         const auto detail = writeLock->fd < 0 ? tr("Could not acquire scene write lock")
@@ -3001,9 +3036,9 @@ void SceneEngine::gpuDeferredFire() {
         recordDeferredGpu(id, scene, state, detail);
         return;
     }
-    auto report = [this, name, scene, id](bool ok, const QString &m, bool slept = false) {
+    auto report = [this, name, scene, id](bool ok, const QString &m) {
         const QString state = !ok ? QStringLiteral("deferred_failed") : m == QStringLiteral("applied") ? QStringLiteral("deferred_returned_unverified") : QStringLiteral("deferred_skipped");
-        const bool published = finishGpuPending(id, !ok || state == QStringLiteral("deferred_skipped"), slept);
+        const bool published = finishGpuPending(id, !ok || state == QStringLiteral("deferred_skipped"));
         if (transactionId_ == id) summary_.record("GPU curve", state.toStdString(), m.toStdString());
         recordDeferredGpu(id, scene, state, m);
         if (transactionId_ != id || !published) return;
@@ -3022,7 +3057,6 @@ void SceneEngine::gpuDeferredFire() {
         report(true, tr("skipped (you kept the GPU settings under trial)"));
         return;
     }
-    if (nvidiaRuntimeSleeping()) { report(true,tr("skipped (GPU remained asleep or deferred ownership ended; no wake requested)"),true); return; }
     const auto reason = nvidiaUnavailableReason();
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();
@@ -3030,8 +3064,8 @@ void SceneEngine::gpuDeferredFire() {
     if (win_->nvidia() && win_->nvidia()->trialActive()) { report(true, tr("skipped (a GPU trial apply is still running)")); return; }
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
-    auto request = scenes::gpuCurveRequest(name);
-    request["approve"] = gpuDeferApprove_;
+    auto request = curve.kind == Choice::Profile ? scenes::gpuCurveRequest(curve.name) : gpuResetRequest();
+    if (curve.kind == Choice::Profile) request["approve"] = gpuDeferApprove_;
     helper("nvcurve-root-helper", request,
            [this, report, writeLock = std::move(writeLock)](bool ok, const QString &m) mutable {
                writeLock.reset();

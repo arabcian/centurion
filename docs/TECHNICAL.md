@@ -268,8 +268,12 @@ notification when the window is hidden.
   names the one deferred apply still wanted: any scene applied meanwhile, by
   either side, cancels it; only a thermal step keeps it waiting. *Reset to
   stock* is still immediate. A runtime-suspended GPU is not woken: both sides
-  look every 5 s for 5 minutes, then skip the curve. Neither the wait nor the
-  skip holds back thermal control and rules.
+  look at its sysfs state every 5 s and apply the curve once it is awake,
+  however long that takes. Until then the scene is complete with the curve
+  pending (in the GUI a *Reset to stock* too), and the wait does not hold back
+  thermal control and rules. The GUI takes its own waiting curve up again after
+  a restart. An automatic scene's curve does not interrupt a game that woke the
+  GPU: it follows when the game is over.
 
 - **Game start** (Optimizations → Game launch → *System at game start*): pick
   a scene and the first game started through `centurion-gamemode PRE` / `WRAP`

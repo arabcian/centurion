@@ -39044,7 +39044,7 @@ sysfs limitleri önceki değerlerine döndürülsün mü?</numerusform>
         </message>
         <message><source>No NVIDIA GPU detected on the PCI bus</source><translation>PCI veri yolunda NVIDIA GPU bulunamadı</translation></message>
         <message><source>GPU is runtime suspended; no wake requested</source><translation>GPU çalışma zamanında askıda; uyandırma istenmedi</translation></message>
-        <message><source>skipped (GPU remained asleep or deferred ownership ended; no wake requested)</source><translation>atlandı (GPU uykuda kaldı veya ertelenen sahiplik sona erdi; uyandırma istenmedi)</translation></message>
+        <message><source>&apos;%1&apos; waits until the NVIDIA GPU is awake; no wake requested</source><translation>&apos;%1&apos;, NVIDIA GPU uyanana kadar bekliyor; uyandırma istenmedi</translation></message>
     </context>
 <context>
     <name>FirewallDiff</name>
