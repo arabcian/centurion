@@ -211,7 +211,8 @@ src_compile() {
 		einfo "PGO training run (offscreen, every tab) ..."
 		env QT_QPA_PLATFORM=offscreen XDG_RUNTIME_DIR="${rt}/run" HOME="${rt}/home" \
 			XDG_CONFIG_HOME="${rt}/home/.config" XDG_CACHE_HOME="${rt}/home/.cache" \
-			XDG_DATA_HOME="${rt}/home/.local/share" CENTURION_PGO_TRAIN=5 \
+			XDG_DATA_HOME="${rt}/home/.local/share" \
+			XDG_STATE_HOME="${rt}/home/.local/state" CENTURION_PGO_TRAIN=5 \
 			timeout 180 "${WORKDIR}/${P}_pgo"/centurion >/dev/null 2>&1 \
 			|| ewarn "PGO training run exited with status $?"
 
